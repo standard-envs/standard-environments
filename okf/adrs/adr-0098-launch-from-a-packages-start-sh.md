@@ -298,6 +298,21 @@ shows when an optional one is missing. Nothing is refused for a missing one.
 The names a login is written under are the same for every package. The Import from GitHub
 guide lists them for package authors. A launcher that does not read a name ignores that pick.
 
+### Comparing package teams
+
+The worker records agent funding from the saved key bindings the launcher receives and
+its agent gateway routes. A saved subscription takes precedence over a user's API key
+or proxy, then platform funding. Judge bindings and address-only picks do not establish
+funding. A missing agent credential leaves the source unknown when its kind was not
+frozen by a route or recorded at launch.
+
+Scoring verifies the package launch on the stored agent job, including when a regrade
+uses an earlier run. It uses the run's retained seats when the job has no frozen seats.
+The configuration includes `launcher: "package"` and the package's custom class
+references, so a platform team with the same lineup has a different configuration.
+The existing verifier and judge checks still apply. A saved judge key passed to the
+launcher is accessible to the agent and leaves the run unranked.
+
 ## Who may launch
 
 A launcher with the Docker socket controls its machine, and that machine holds

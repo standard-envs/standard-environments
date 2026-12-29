@@ -868,7 +868,7 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
     }
     lineage = {regrade: (trials[before].trial_id, before)}
     job_rows = [
-        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config)
+        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config, None)
         for job_id, config in configs.items()
     ]
 
@@ -881,8 +881,11 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
     async def execute(stmt: Any) -> Any:
         """Serve the job and source rows; every other read is empty."""
         sql = str(stmt)
-        if "FROM job_submissions" in sql and "credential_source" in sql:
-            return Rows([(before, None, None, CredentialSource.OWNER_KEYS)])
+        if (
+            "FROM job_submissions" in sql
+            and "job_gateway_routes.model_quantization" in sql
+        ):
+            return Rows([(before, None, {}, CredentialSource.OWNER_KEYS)])
         return Rows(job_rows if "job_submissions.harbor_job_config" in sql else [])
 
     monkeypatch.setattr(
@@ -2799,11 +2802,13 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         harbor_payload=spoofed_payload,
     )
     job_rows: list[tuple[Any, ...]] = [
-        (job_id, None, None, "gcp_batch", FINISHED, {}),
-        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}),
-        (missing_job_id, None, None, "gcp_batch", FINISHED, {}),
+        (job_id, None, None, "gcp_batch", FINISHED, {}, None),
+        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}, None),
+        (missing_job_id, None, None, "gcp_batch", FINISHED, {}, None),
     ]
-    source_rows = [(job_id, None, None, CredentialSource.OWNER_KEYS)]
+    source_rows: list[tuple[UUID, None, dict[str, object], CredentialSource]] = [
+        (job_id, None, {}, CredentialSource.OWNER_KEYS)
+    ]
     backfill_seat_queries = 0
 
     async def bf_scalars(stmt: Any) -> list[Any]:
@@ -2825,7 +2830,10 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     async def bf_execute(stmt: Any) -> Any:
         """Serve lineage/env/route/credential reads for backfill dry_run."""
         sql = str(stmt.compile(dialect=postgresql.dialect()))
-        if "FROM job_submissions" in sql and "credential_source" in sql:
+        if (
+            "FROM job_submissions" in sql
+            and "job_gateway_routes.model_quantization" in sql
+        ):
             return Rows(source_rows)
         if "FROM job_submissions" in sql and "harbor_job_config" in sql:
             return Rows(job_rows)

@@ -1,0 +1,299 @@
+"""Package team scoring uses the same stored lineups as other team launches."""
+
+from copy import deepcopy
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from session_reads_support import Rows
+from test_run_group_skill_overlay_visibility import (
+    NOW,
+    SHARE_USER_ID,
+    _group,
+    _sample_read,
+)
+from test_team_ingest_and_rubrics import FINISHED
+
+from ge_api.db.tables import RunGroup, RunGroupSummary, Trial
+from ge_api.schemas import RunGroupSeatRead, RunGroupTargetRead
+from ge_api.services import run_group_summaries as summaries
+from ge_api.services.evaluation_config import (
+    UnrecordedReason,
+    evaluate_configuration,
+    judge_credential_exposed_to_agent,
+)
+from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.evaluation_config_lineage import package_credential_sources
+from ge_api.services.run_groups import _package_target_rosters
+from ge_core.harbor.team_contract import PLAIN_TEAM_CLASS
+from ge_core.models.credential import CredentialKind
+from ge_core.models.market import CredentialSource
+from ge_core.ports.identity import Principal, Role
+
+
+def _package_payload() -> dict[str, Any]:
+    """Use the agent and container settings retained by the historical team trials."""
+    return {
+        "agent_info": {"name": "team-harness", "version": "0.1.0"},
+        "config": {
+            "agent": {
+                "name": "fixture.team:TeamAgent",
+                "import_path": None,
+                "kwargs": {},
+            },
+            "environment": {
+                "type": None,
+                "import_path": "fixture.team:TeamEnvironment",
+                "delete": False,
+                "kwargs": {"keep_containers": True},
+            },
+            "verifier": {"env": {"ANTHROPIC_API_KEY": ""}, "disable": False},
+        },
+    }
+
+
+def _evaluate(payload: dict[str, Any], model: str, **launch: Any) -> Any:
+    """Evaluate a planned roster like the ones stored by the two reference trials."""
+    return evaluate_configuration(
+        payload,
+        credential_source=CredentialSource.BYO_OAUTH,
+        team_seats={
+            "agent1": {"cli": "claude", "model": model},
+            "agent4": {"cli": "codex", "model": "gpt-6.1-terra", "reasoning": "high"},
+        },
+        **launch,
+    )
+
+
+def test_start_sh_teams_with_different_rosters_score_separately() -> None:
+    """The reference trials have different seat plans under the same classes."""
+    payload = _package_payload()
+    haiku = _evaluate(payload, "claude-haiku-5-5", is_package_launcher=True)
+    sonnet = _evaluate(payload, "claude-sonnet-5-6", is_package_launcher=True)
+    assert not isinstance(haiku, UnrecordedReason)
+    assert not isinstance(sonnet, UnrecordedReason)
+    assert haiku[0]["agent_options"]["launcher"] == "package"
+    assert sonnet[0]["agent_options"]["launcher"] == "package"
+    assert haiku[1] != sonnet[1]
+
+
+def test_package_and_platform_team_score_separately() -> None:
+    """A shared roster cannot combine independently launched packages and teams."""
+    payload = _package_payload()
+    alternative = deepcopy(payload)
+    alternative["config"]["agent"] = {"import_path": "another_pkg:TeamAgent"}
+    platform = {
+        "agent_info": payload["agent_info"],
+        "config": {
+            "agent": {"name": "team-harness", "import_path": PLAIN_TEAM_CLASS},
+            "environment": {"type": "docker"},
+        },
+    }
+    package = _evaluate(payload, "claude-haiku-5-5", is_package_launcher=True)
+    other = _evaluate(alternative, "claude-haiku-5-5", is_package_launcher=True)
+    ordinary = _evaluate(platform, "claude-haiku-5-5")
+    assert all(
+        not isinstance(record, UnrecordedReason)
+        for record in (package, other, ordinary)
+    )
+    assert "launcher" not in ordinary[0]["agent_options"]
+    assert len({package[1], other[1], ordinary[1]}) == 3
+
+
+def test_payload_cannot_supply_package_launch_proof() -> None:
+    """Names in a retained result cannot make the job a verified package launch."""
+    result = _evaluate(_package_payload(), "claude-haiku-5-5")
+    assert result is UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
+
+
+@pytest.mark.parametrize("flag", ["judge_credential_exposed", "judge_model_exposed"])
+def test_package_launch_keeps_judge_isolation(flag: str) -> None:
+    """The package exception applies to classes and retention settings only."""
+    result = _evaluate(
+        _package_payload(), "claude-haiku-5-5", is_package_launcher=True, **{flag: True}
+    )
+    assert result is UnrecordedReason.JUDGE_EXPOSED_TO_AGENT
+
+
+def test_package_launch_keeps_verifier_environment_checks() -> None:
+    """An arbitrary verifier variable still invalidates a package configuration."""
+    payload = _package_payload()
+    payload["config"]["verifier"]["env"]["UNREVIEWED"] = "different"
+    result = _evaluate(payload, "claude-haiku-5-5", is_package_launcher=True)
+    assert result is UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
+
+
+async def test_backfill_scores_the_retained_package_roster() -> None:
+    """An unknown historical source is resolved without adding platform team rows."""
+    trial_id, job_id, login = uuid4(), uuid4(), uuid4()
+    trial = Trial(
+        trial_id=trial_id,
+        job_id=job_id,
+        agent_name="team-harness",
+        task_name="team/task",
+        trial_name="team-task__t1",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload=_package_payload(),
+    )
+    launch = {"env": {"AGENT_TOKEN": {"credential": str(login), "part": "key"}}}
+    member = _member("agent1", "claude-haiku-5-5", "claude-opus-5-6")
+
+    async def read(statement: Any) -> Rows:
+        """Serve the retained seat, original launch and the bound key's kind."""
+        sql = str(statement)
+        if "trial_team_members" in sql:
+            return Rows([SimpleNamespace(trial_id=trial_id, _mapping=member)])
+        if "user_credentials" in sql and "job_credentials" not in sql:
+            return Rows([(job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
+        if "job_submissions.environment" in sql:
+            return Rows(
+                [(job_id, None, None, "gcpbatch", FINISHED, {"start_sh": launch}, None)]
+            )
+        return Rows([])
+
+    session = AsyncMock()
+    session.scalars.side_effect = [[trial], []]
+    session.execute.side_effect = read
+    session.scalar.return_value = trial_id
+    report = await backfill_evaluation_configs(session)
+    assert report.projected_trial_ids == [trial_id]
+    written = session.scalar.await_args.args[0].compile().params["evaluation_config"]
+    assert written["credential_source"] == "byo_oauth"
+    assert written["agent_options"]["launcher"] == "package"
+    assert written["agent_options"]["seats"] == {
+        "agent1": {"cli": "claude", "model": "claude-haiku-5-5"}
+    }
+    assert all(not item.args[0].is_insert for item in session.execute.await_args_list)
+
+
+def _member(name: str, planned: str, observed: str | None = None) -> dict[str, Any]:
+    """Build the member projection shared by backfill and group reads."""
+    return {
+        "seat_name": name,
+        "role": "reviewer",
+        "planned_cli": "claude",
+        "planned_model": planned,
+        "planned_reasoning": None,
+        "observed_cli": "claude-code" if observed else None,
+        "observed_model": observed,
+        "observed_version": None,
+        "observed_reasoning": None,
+    }
+
+
+async def test_package_group_target_uses_only_an_agreed_lineup() -> None:
+    """Disagreeing executions leave the target without one lineup."""
+    group_id, first, second, other = (uuid4() for _ in range(4))
+    member = _member("agent1", "claude-haiku-5-5")
+    changed = _member("agent1", "claude-sonnet-5-6")
+    rows = [
+        SimpleNamespace(
+            group_id=group_id, target_ordinal=ordinal, trial_id=trial, _mapping=row
+        )
+        for ordinal, trial, row in (
+            (0, first, member),
+            (0, second, changed),
+            (1, other, member),
+        )
+    ]
+    session = AsyncMock()
+    session.execute.return_value = rows
+    rosters = await _package_target_rosters(session, {(group_id, 0), (group_id, 1)})
+    assert set(rosters) == {(group_id, 1)}
+    digest, seats = rosters[(group_id, 1)]
+    assert digest.startswith("sha256:")
+    assert [(seat.seat_name, seat.model, seat.role) for seat in seats] == [
+        ("agent1", "claude-haiku-5-5", "reviewer")
+    ]
+
+
+async def test_package_funding_precedence_uses_only_agent_bindings() -> None:
+    """A judge, address-only pick or deleted agent login cannot prove agent funding."""
+    oauth, api, owner, judge_only, missing = (uuid4() for _ in range(5))
+    oauth_key, api_key, judge_key, missing_key = (uuid4() for _ in range(4))
+    session = AsyncMock()
+    session.execute.return_value = Rows(
+        [
+            (oauth, oauth_key, CredentialKind.OAUTH_SUBSCRIPTION),
+            (oauth, api_key, CredentialKind.API_KEY),
+            (api, api_key, CredentialKind.API_PROXY),
+            (judge_only, judge_key, CredentialKind.OAUTH_SUBSCRIPTION),
+        ]
+    )
+    sources = await package_credential_sources(
+        session,
+        {
+            oauth: {
+                "env": {
+                    "AGENT_TOKEN": {"credential": str(oauth_key)},
+                    "AGENT_KEY": {"credential": str(api_key)},
+                }
+            },
+            api: {"env": {"PROXY_KEY": {"credential": str(api_key)}}},
+            owner: {},
+            judge_only: {
+                "env": {
+                    "JUDGE_ENV_ANTHROPIC_API_KEY": {"credential": str(judge_key)},
+                    "PROXY_ADDRESS": {"credential": str(judge_key), "part": "address"},
+                    "LITERAL": {"value": "setting"},
+                }
+            },
+            missing: {"env": {"AGENT_TOKEN": {"credential": str(missing_key)}}},
+        },
+        {oauth: CredentialSource.OWNER_KEYS, owner: CredentialSource.OWNER_KEYS},
+    )
+    assert sources == {
+        oauth: CredentialSource.BYO_OAUTH,
+        api: CredentialSource.BYO_API_KEY,
+        owner: CredentialSource.OWNER_KEYS,
+        judge_only: CredentialSource.UNKNOWN,
+        missing: CredentialSource.UNKNOWN,
+    }
+
+
+def test_script_with_a_bound_judge_login_exposes_it_to_its_agents() -> None:
+    """A judge token stored in the script's environment bypasses separate grading."""
+    assert judge_credential_exposed_to_agent(
+        "gcpbatch",
+        FINISHED,
+        {
+            "start_sh": {
+                "env": {"JUDGE_ENV_ANTHROPIC_API_KEY": {"credential": str(uuid4())}}
+            }
+        },
+        has_distinct_judge_credential=False,
+    )
+
+
+async def test_stored_package_roster_is_hidden_when_trial_access_is_revoked() -> None:
+    """Revoking trial access hides the derived roster and keeps the frozen target."""
+    group = _group()
+    read = await _sample_read(group)
+    seat = RunGroupSeatRead(seat_name="lead", cli="codex", model="gpt-6.1-terra")
+    frozen = RunGroupTargetRead(
+        harness="team-harness",
+        model_name=None,
+        lineup_digest="sha256:" + "c" * 64,
+        seat_summary=[seat],
+    )
+    package = frozen.model_copy(update={"lineup_digest": "sha256:" + "d" * 64})
+    read.targets = [frozen, package]
+    read._trial_lineup_targets = frozenset({1})
+    summary, detail = summaries._parts(read)
+    stored = RunGroupSummary(summary=summary, detail=detail, shape=summaries.SHAPE)
+    restored = summaries._stored_read(group.group_id, stored, NOW)
+    assert restored is not None
+    assert restored.targets == [frozen, package]
+
+    withheld = summaries._viewer_read(
+        cast(RunGroup, group),
+        restored,
+        principal=Principal(user_id=SHARE_USER_ID, role=Role.CONTRIBUTOR),
+        can_read_trials=False,
+    )
+    assert withheld.targets[0] == frozen
+    assert withheld.targets[1].lineup_digest is None
+    assert withheld.targets[1].seat_summary == []
+    assert summaries._parts(withheld)[0]["targets"][1]["seat_summary"] == []

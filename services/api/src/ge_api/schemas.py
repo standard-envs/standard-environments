@@ -2280,6 +2280,7 @@ class RunGroupRead(BaseModel):
     #: STA-67: the failed child whose error is *root_error*, so the trace names it.
     root_error_task_id: UUID | None = None
     targets: list[RunGroupTargetRead]
+    _trial_lineup_targets: frozenset[int] = PrivateAttr(default_factory=frozenset)
     #: The skill overlay every child injects; None runs the image's own skills.
     skill_overlay: RunSkillOverlayRead | None = None
     children: list[RunGroupChildRead]

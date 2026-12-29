@@ -31,18 +31,20 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.evaluation_config_lineage import (
     EVALUATION_CREDENTIALS,
-    FROZEN_COMPACTION,
     FrozenCompaction,
     ModelParameters,
     frozen_settings,
     load_job_team_seat_rows,
     load_run_teams,
     member_seat_config_map,
+    package_credential_sources,
+    package_launch,
     scoring_seats,
     self_hosted_route_facts,
     team_operator_classes,
     team_seat_config_map,
 )
+from ge_api.services.jobs import start_sh_judge_env
 from ge_api.services.reasoning_effort_backfill import source_trial_id
 from ge_core.config import get_settings
 from ge_core.harbor.team_evidence import is_team_trial_payload
@@ -155,6 +157,8 @@ async def backfill_evaluation_configs(
     gateway_models_by_job: dict[UUID, tuple[str | None, str | None]] = {}
     lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
     execution_by_job: dict[UUID, tuple[str, datetime, dict[str, object]]] = {}
+    config_by_agent_job: dict[UUID, Mapping[str, Any]] = {}
+    job_credential_sources: dict[UUID, CredentialSource | None] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
     source_credential_sources: dict[UUID, CredentialSource | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
@@ -176,6 +180,7 @@ async def backfill_evaluation_configs(
                 JobSubmission.environment,
                 JobSubmission.submitted_at,
                 JobSubmission.harbor_job_config,
+                JobSubmission.credential_source,
             )
             .where(JobSubmission.job_id.in_(job_ids))
             .order_by(JobSubmission.job_id)
@@ -192,6 +197,7 @@ async def backfill_evaluation_configs(
                 _,
                 _,
                 _,
+                _,
             ) in job_rows
         }
         execution_by_job = {
@@ -203,8 +209,14 @@ async def backfill_evaluation_configs(
                 environment,
                 submitted_at,
                 harbor_job_config,
+                _,
             ) in job_rows
         }
+        config_by_agent_job = {
+            row_job_id: config
+            for row_job_id, (_, _, config) in execution_by_job.items()
+        }
+        job_credential_sources = {row[0]: row[6] for row in job_rows}
         frozen_by_job = {
             row_job_id: frozen_settings(config.get("gateway_compaction"))
             for row_job_id, (_, _, config) in execution_by_job.items()
@@ -219,7 +231,7 @@ async def backfill_evaluation_configs(
                 sa.select(
                     JobSubmission.job_id,
                     JobGatewayRoute.model_quantization,
-                    FROZEN_COMPACTION,
+                    JobSubmission.harbor_job_config,
                     JobSubmission.credential_source,
                 )
                 .outerjoin(
@@ -228,10 +240,14 @@ async def backfill_evaluation_configs(
                 )
                 .where(JobSubmission.job_id.in_(source_job_ids))
             )
-            for source_job_id, model_quantization, frozen, source in source_rows:
+            for source_job_id, model_quantization, config, source in source_rows:
                 source_quantizations_by_job[source_job_id] = model_quantization
-                frozen_by_job[source_job_id] = frozen_settings(frozen)
+                frozen_by_job[source_job_id] = frozen_settings(
+                    config.get("gateway_compaction")
+                )
                 source_credential_sources[source_job_id] = source
+                config_by_agent_job[source_job_id] = config
+                job_credential_sources[source_job_id] = source
     if job_ids:
         env_rows = await session.execute(
             sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
@@ -281,6 +297,7 @@ async def backfill_evaluation_configs(
 
         route_facts = await self_hosted_route_facts(session, job_ids | source_job_ids)
     members = await _run_seats(session, trials)
+    package_sources: dict[UUID, CredentialSource] = {}
     if job_ids:
         team_agent_job_ids = {
             lineage_by_job.get(trial.job_id, (None, None))[1] or trial.job_id
@@ -300,6 +317,19 @@ async def backfill_evaluation_configs(
                 for seat_job_id, rows in seat_rows.items()
                 if rows
             }
+            unresolved_package_launches: dict[UUID, Mapping[str, Any]] = {}
+            for agent_job_id in team_agent_job_ids:
+                launch = package_launch(config_by_agent_job.get(agent_job_id, {}))
+                if launch is None:
+                    continue
+                funding = job_credential_sources.get(agent_job_id)
+                if funding is None or funding is CredentialSource.UNKNOWN:
+                    unresolved_package_launches[agent_job_id] = launch
+                else:
+                    package_sources[agent_job_id] = funding
+            package_sources.update(
+                await package_credential_sources(session, unresolved_package_launches)
+            )
 
     projected: list[UUID] = []
     unresolved: list[UUID] = []
@@ -352,16 +382,20 @@ async def backfill_evaluation_configs(
             operator = (
                 team_operator_classes(execution[2], installed) if execution else None
             )
+            judge_env = start_sh_judge_env(
+                package_launch(execution[2]) if execution else None,
+                env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {},
+            )
+            package_source = package_sources.get(agent_job_id)
             document = evaluate_configuration(
                 payload,
                 agent_proxy=agent_credential_job_id is not None
                 and (agent_credential_job_id, CredentialRole.AGENT) in proxy_roles,
                 judge_proxy=trial.job_id is not None
                 and (trial.job_id, CredentialRole.JUDGE) in proxy_roles,
-                judge_env=(
-                    env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
-                ),
-                credential_source=configuration_credential_source(
+                judge_env=judge_env,
+                credential_source=package_source
+                or configuration_credential_source(
                     trial.credential_source,
                     source_credential_sources.get(source_agent_job_id)
                     if source_agent_job_id is not None
@@ -428,6 +462,7 @@ async def backfill_evaluation_configs(
                 )
                 or ({} if trial.trial_id in members else None),
                 team_operator=operator,
+                is_package_launcher=package_source is not None,
             )
         except (TypeError, ValueError, OverflowError):
             document = UnrecordedReason.RECORD_UNREADABLE

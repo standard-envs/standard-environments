@@ -29,6 +29,7 @@ from ge_api.services.evaluation_config import (
 from ge_cli_core.models.model_shapes import self_hosted_canonical_model
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.gcp_batch.manifest import InstalledTeamOperator
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.compaction import compaction_values
 from ge_core.harbor.provider_support import seat_harnesses
 from ge_core.harbor.team_evidence import (
@@ -36,9 +37,15 @@ from ge_core.harbor.team_evidence import (
     is_team_trial_payload,
     parse_team_evidence,
 )
-from ge_core.models.credential import CredentialKind, CredentialRole
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialRole,
+    credential_source_for,
+)
 from ge_core.models.load_settings import LOAD_SETTINGS, published_load_settings
+from ge_core.models.market import CredentialSource
 from ge_core.models.sampling import SAMPLING_FIELDS
+from ge_core.models.start_env import JUDGE_ENV_PREFIX
 
 # Proxy agents bind the credential to their gateway route. Judges and direct
 # agents bind it to the job. Use the same evidence on ingestion and backfill.
@@ -62,6 +69,83 @@ EVALUATION_CREDENTIALS = sa.union(
     .join(UserCredential, UserCredential.credential_id == JobGatewayRoute.credential_id)
     .where(UserCredential.kind == CredentialKind.API_PROXY),
 ).subquery("evaluation_credentials")
+
+
+def package_launch(config: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The package launch recorded by the same job config the runner consumes."""
+    launch = config.get(START_SH_KEY)
+    return launch if isinstance(launch, Mapping) else None
+
+
+async def package_credential_sources(
+    session: AsyncSession,
+    jobs: Mapping[UUID, Mapping[str, Any]],
+    gateway: Mapping[UUID, CredentialSource] | None = None,
+) -> dict[UUID, CredentialSource]:
+    """Prove package agent funding from the bound kinds and frozen routes as a batch."""
+    picks: dict[UUID, set[tuple[UUID, UUID]]] = {}
+    routes = dict(gateway or {})
+    if jobs and gateway is None:
+        rows = await session.execute(
+            sa.select(JobGatewayRoute.job_id, JobGatewayRoute.is_byok).where(
+                JobGatewayRoute.job_id.in_(jobs)
+            )
+        )
+        routes = {
+            job_id: CredentialSource.BYO_API_KEY
+            if byok
+            else CredentialSource.OWNER_KEYS
+            for job_id, byok in rows.all()
+        }
+    for job_id, launch in jobs.items():
+        picks[job_id] = {
+            (job_id, UUID(entry["credential"]))
+            for name, entry in (launch.get("env") or {}).items()
+            if not name.startswith(JUDGE_ENV_PREFIX)
+            and "credential" in entry
+            and entry.get("part", "key") == "key"
+        }
+        if any(
+            seat.get("binding", {}).get("route") == "byok"
+            for seat in (launch.get("gateway_seats") or {}).values()
+        ):
+            routes[job_id] = CredentialSource.BYO_API_KEY
+    bindings = set().union(*picks.values())
+    kinds = {}
+    if bindings:
+        rows = await session.execute(
+            sa.select(
+                JobSubmission.job_id, UserCredential.credential_id, UserCredential.kind
+            )
+            .join(UserCredential, UserCredential.user_id == JobSubmission.submitted_by)
+            .where(
+                sa.tuple_(JobSubmission.job_id, UserCredential.credential_id).in_(
+                    bindings
+                )
+            )
+        )
+        kinds = {(job_id, key): kind for job_id, key, kind in rows.all()}
+    sources = {}
+    for job_id, keys in picks.items():
+        if keys - kinds.keys():
+            sources[job_id] = CredentialSource.UNKNOWN
+            continue
+        tiers = {credential_source_for(kinds[key]) for key in keys}
+        if job_id in routes:
+            tiers.add(routes[job_id])
+        sources[job_id] = next(
+            (
+                tier
+                for tier in (
+                    CredentialSource.BYO_OAUTH,
+                    CredentialSource.BYO_API_KEY,
+                    CredentialSource.OWNER_KEYS,
+                )
+                if tier in tiers
+            ),
+            CredentialSource.UNKNOWN,
+        )
+    return sources
 
 
 #: What a route froze for its model: the context window, the token count its agents

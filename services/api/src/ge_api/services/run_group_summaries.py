@@ -62,7 +62,8 @@ SPACING_SECONDS = 5
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates", "skill_overlay"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 9
+CALCULATION_VERSION = 10
+_TRIAL_LINEUP_TARGETS = "trial_lineup_targets"
 #: The summary key a campaign group's newer task versions are stored under.
 NEWER_VERSIONS = "newer_version_task_ids"
 
@@ -127,6 +128,8 @@ def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split a read into `summary` and `detail`; clock-derived fields are never stored,
     so a stockout keeps only its marks and a reader derives the rest."""
     summary = read.model_dump(mode="json", exclude=set(DETAIL_FIELDS))
+    if read.trial_data_visible and read._trial_lineup_targets:
+        summary[_TRIAL_LINEUP_TARGETS] = sorted(read._trial_lineup_targets)
     if read.stockout is not None:
         summary["stockout"] = read.stockout.model_dump(
             mode="json", include={"machine_type", "region", "marks"}
@@ -372,6 +375,7 @@ def _stored_read(
     # and an older read model already reads live through the SHAPE check above.
     summary = dict(stored.summary)
     stockout = summary.pop("stockout", None)
+    trial_lineup_targets = summary.pop(_TRIAL_LINEUP_TARGETS, ())
     try:
         read = RunGroupRead.model_validate(
             {
@@ -389,6 +393,7 @@ def _stored_read(
                 ),
             }
         )
+        read._trial_lineup_targets = frozenset(trial_lineup_targets)
         return read if read.trial_data_visible else withhold_trial_derived_data(read)
     except (KeyError, TypeError, ValidationError):
         logger.warning("run_group_live_read group=%s reason=schema", group_id)

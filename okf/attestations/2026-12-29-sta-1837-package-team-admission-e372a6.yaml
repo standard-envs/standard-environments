@@ -1,0 +1,126 @@
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:08.517429Z"
+  kind: reread
+  status: pass
+  method: "Read the edited package score and run-group passages against the worker handoff, retained lineup evaluator and backfill, query, trial visibility redactor, stored summary, and the public llms.txt entry. Scope is the changed passages."
+  details: "Score a package team under its proven agent funding and separate package identity. Fill an absent target roster from agreeing finished trials and apply the existing trial access checks."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:08.517429Z"
+  kind: reread
+  status: pass
+  method: "Read the edited package score and run-group passages against the worker handoff, retained lineup evaluator and backfill, query, trial visibility redactor, stored summary, and the public llms.txt entry. Scope is the changed passages."
+  details: "Score a package team under its proven agent funding and separate package identity. Fill an absent target roster from agreeing finished trials and apply the existing trial access checks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:08.517429Z"
+  kind: reread
+  status: pass
+  method: "Read the edited package score and run-group passages against the worker handoff, retained lineup evaluator and backfill, query, trial visibility redactor, stored summary, and the public llms.txt entry. Scope is the changed passages."
+  details: "Score a package team under its proven agent funding and separate package identity. Fill an absent target roster from agreeing finished trials and apply the existing trial access checks."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:08.517429Z"
+  kind: reread
+  status: pass
+  method: "Read the edited package score and run-group passages against the worker handoff, retained lineup evaluator and backfill, query, trial visibility redactor, stored summary, and the public llms.txt entry. Scope is the changed passages."
+  details: "Score a package team under its proven agent funding and separate package identity. Fill an absent target roster from agreeing finished trials and apply the existing trial access checks."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T03:56:10.309835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for JobSpec, credential_source, start.sh, lineup_digest, seat_summary, trial_data_visible, run_group_summaries, llms.txt and the updated guide paths. Scope is dependency passages that mention the touched contracts."
+  details: "Package funding and target roster changes are covered in ADR-0098 and Run Submission. The other matched references cover hosted seats, launch geometry, guide authoring or landing distribution."

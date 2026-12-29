@@ -1009,6 +1009,19 @@ every judge that takes a level one, so `provider_default` remains only on earlie
 a judge with no levels (a self-hosted endpoint, an agy Claude slug). A campaign compares judges by model and level only (principal, 2026-11-28): the model reads as `<provider>/<slug>` under the provider row's Harbor prefix, so the claude-code CLI, the Anthropic route and a saved Anthropic key name one judge, while agy, OpenRouter and a selector the registry cannot resolve keep their own; it reads a record with no level as the level a judge naming none runs at now (`_judge_key` in `evaluation_config.py`, [campaigns](campaigns.md)). Credential identifiers, worker lane, paths, registry coordinates,
 and rejected option values are never part of this public identity.
 
+A stored `start_sh` agent job can score as a package team when it has a proven funding
+source and a usable team roster. Ingest and `evaluation-config-backfill` use the agent
+job's frozen seats, then the root run's stored member plans or their observed runtimes
+when no plan exists. A package team keeps `agent_options.launcher = "package"` and the
+custom import identifiers Harbor retained, accepting the package environment's
+container-retention switches. The normal verifier and judge rules still apply, including
+rejecting a saved judge key exposed in the launcher's environment. Changes to a
+trial's configuration queue a score refresh. Hosted team rows come from platform launches.
+
+For a package run-group target without a frozen lineup, its summary uses the roster
+when the lineups from finished, retained package trials agree. The shared summary and
+per-viewer read apply the same trial-access checks as for the group's other trial data.
+
 A run's model identity comes from its route. A gateway-routed run must name the
 harness's gateway channel prefix; a run without a gateway route on a harness that also
 has a channel (grok-build's channel is `openai/`, its own provider `xai/`) resolves

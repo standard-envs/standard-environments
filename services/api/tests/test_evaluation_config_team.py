@@ -246,9 +246,9 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
                 ]
             )
         if "harbor_job_config" in sql and "job_submissions.environment" in sql:
-            return Rows([(job_id, None, source_job, "gcpbatch", FINISHED, {})])
+            return Rows([(job_id, None, source_job, "gcpbatch", FINISHED, {}, None)])
         if source_job and "job_submissions.credential_source" in sql:
-            return Rows([(source_job, None, None, CredentialSource.BYO_API_KEY)])
+            return Rows([(source_job, None, {}, CredentialSource.BYO_API_KEY)])
         return Rows([])
 
     session = AsyncMock()

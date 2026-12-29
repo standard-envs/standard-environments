@@ -134,6 +134,10 @@ from ge_api.services.credentials import (
 from ge_api.services.dataset_images import (
     image_liveness_from_settings,
 )
+from ge_api.services.evaluation_config_lineage import (
+    package_credential_sources,
+    package_launch,
+)
 from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
@@ -2074,7 +2078,9 @@ class JobService:
                             else "bearer",
                         }
                     )
-                job.credential_source = CredentialSource.BYO_API_KEY
+                job.credential_source = (
+                    spec.package_credential_source or CredentialSource.BYO_API_KEY
+                )
                 await session.commit()
         except BaseException:
             await session.rollback()
@@ -3774,6 +3780,26 @@ class JobService:
                     failure_retryable=False,
                 )
             return job
+        package_source = None
+        launch = package_launch(job.harbor_job_config)
+        if launch is not None:
+            agent = credentials.get(CredentialRole.AGENT)
+            funding = (
+                agent.source
+                if agent is not None
+                else CredentialSource.BYO_API_KEY
+                if job.gateway_route is not None and job.gateway_route.is_byok
+                else CredentialSource.OWNER_KEYS
+                if gateway_runtime is not None or job.litellm_key is not None
+                else None
+            )
+            package_source = (
+                await package_credential_sources(
+                    session,
+                    {job.job_id: launch},
+                    {job.job_id: funding} if funding is not None else {},
+                )
+            )[job.job_id]
         spec = launch_spec(
             job.job_id,
             job,
@@ -3802,6 +3828,7 @@ class JobService:
             litellm_key=job.litellm_key,
             gateway_runtime=gateway_runtime,
             judge_gateway_runtime=judge_gateway_runtime,
+            package_credential_source=package_source,
             # Review finding (a mixed team's owner-paid seats recorded as the user's)
             # shown invalid: a job has one label and the user's side wins (ADR-0082).
             # Nothing sums money by it, and a seat with a NULL credential is owner-paid.

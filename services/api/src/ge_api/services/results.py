@@ -110,6 +110,8 @@ from ge_api.services.evaluation_config_lineage import (
     load_job_team_seat_rows,
     load_run_teams,
     member_seat_config_map,
+    package_credential_sources,
+    package_launch,
     route_frozen_compaction,
     route_model_parameters,
     scoring_seats,
@@ -119,6 +121,7 @@ from ge_api.services.evaluation_config_lineage import (
     team_seat_config_map,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
+from ge_api.services.jobs import start_sh_judge_env
 from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
 from ge_api.services.reasoning_effort_backfill import source_trial_id
@@ -1875,6 +1878,9 @@ async def ingest_job_result(
             )
         ).tuples()
     }
+    judge_env = start_sh_judge_env(
+        package_launch(locked_job.harbor_job_config), judge_env
+    )
     gateway_quantizations_row = (
         await session.execute(
             sa.select(
@@ -1981,7 +1987,26 @@ async def ingest_job_result(
             len(trial_candidates),
         )
     job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET
-    if _any_team_trial(trial_candidates) and (
+    any_team = _any_team_trial(trial_candidates)
+    package_source = None
+    if any_team or locked_job.source_agent_job_id is not None:
+        agent_job = (
+            await session.get(JobSubmission, locked_job.source_agent_job_id)
+            if locked_job.source_agent_job_id is not None
+            else locked_job
+        )
+        if (
+            agent_job is not None
+            and (launch := package_launch(agent_job.harbor_job_config)) is not None
+        ):
+            package_source = agent_job.credential_source
+            if package_source in (None, CredentialSource.UNKNOWN):
+                package_source = (
+                    await package_credential_sources(
+                        session, {agent_job.job_id: launch}
+                    )
+                )[agent_job.job_id]
+    if any_team and (
         locked_job.source_agent_job_id is not None
         or locked_job.retry_of_trial_id is None
     ):
@@ -2045,6 +2070,7 @@ async def ingest_job_result(
                     _job_team_seats=job_team_seats,
                     _job_roster=job_roster,
                     _team_operator=team_operator,
+                    _package_source=package_source,
                     _source_task_snapshot=source_task_snapshot,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
@@ -2490,6 +2516,7 @@ async def ingest_trial_result(
     _job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET,
     _job_roster: Mapping[str, PlannedSeatSpec] | None = None,
     _team_operator: TeamClasses | None = None,
+    _package_source: CredentialSource | None = None,
     _source_task_snapshot: _SourceTaskSnapshot | None = None,
 ) -> tuple[int, bool]:
     """Write TrialResult; return (reward count, cost recorded).
@@ -3387,6 +3414,9 @@ async def ingest_trial_result(
         if is_team
         else None
     )
+    package_team = is_team and _package_source is not None
+    if is_team and _package_source is not None:
+        configuration_source = _package_source
     evaluated = (
         evaluate_configuration(
             scrubbed_trial,
@@ -3410,6 +3440,7 @@ async def ingest_trial_result(
             agent_uses_gateway_route=agent_routed,
             team_seats=team_seats_config,
             team_operator=_team_operator,
+            is_package_launcher=package_team,
         )
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
@@ -3693,8 +3724,10 @@ async def ingest_trial_result(
     )
     if persisted_source is None:  # pragma: no cover -- NOT NULL + RETURNING
         raise RuntimeError("trial credential provenance was not persisted")
-    persisted_configuration_source = configuration_credential_source(
-        persisted_source, source_agent_source
+    persisted_configuration_source = (
+        configuration_source
+        if package_team
+        else configuration_credential_source(persisted_source, source_agent_source)
     )
     if persisted_configuration_source != configuration_source:
         evaluated = (
@@ -3720,6 +3753,7 @@ async def ingest_trial_result(
                 agent_uses_gateway_route=agent_routed,
                 team_seats=team_seats_config,
                 team_operator=_team_operator,
+                is_package_launcher=package_team,
             )
             if source_quantization_proven
             else UnrecordedReason.REGRADE_SOURCE_UNPROVEN

@@ -771,6 +771,12 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
     return read.model_copy(
         update={
             "trial_data_visible": False,
+            "targets": [
+                target.model_copy(update={"lineup_digest": None, "seat_summary": []})
+                if index in read._trial_lineup_targets
+                else target
+                for index, target in enumerate(read.targets)
+            ],
             "root_error": None,
             "root_error_trial_id": None,
             "root_error_task_id": None,
