@@ -430,6 +430,74 @@ resource "google_monitoring_alert_policy" "billing_failures" {
   depends_on = [google_project_service.required]
 }
 
+# Cloud Run counts a timed-out execution as result "failed", covering non-zero exits and 2 h timeouts.
+resource "google_monitoring_alert_policy" "sandbox_bake_failures" {
+  for_each              = local.sandbox_bake_job
+  display_name          = "GE sandbox base bake failed"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "A ge-sandbox-base-bake execution failed or timed out"
+    condition_threshold {
+      filter = join(" AND ", [
+        "resource.type = \"cloud_run_job\"",
+        "resource.labels.job_name = \"${google_cloud_run_v2_job.sandbox_bake[each.key].name}\"",
+        "metric.type = \"run.googleapis.com/job/completed_execution_count\"",
+        "metric.label.result = \"failed\"",
+      ])
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "A `ge-sandbox-base-bake` execution ended failed or hit its two-hour timeout. Inspect the execution logs and `sandbox-base/state.json` in the release bucket; the current `sandbox-base` image family stays in place until a later bake promotes. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
+# Catches failed job updates (v2 UpdateJob PATCH with startExecutionToken or v1 ReplaceJob)
+# that never create an execution; Jobs.RunJob is DATA_WRITE and not logged in activity.
+resource "google_monitoring_alert_policy" "sandbox_bake_update_failures" {
+  for_each              = local.sandbox_bake_job
+  display_name          = "GE sandbox base bake job update failed"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "A ge-sandbox-base-bake update failed without an execution"
+    condition_matched_log {
+      filter = join(" AND ", [
+        "resource.type=\"cloud_run_job\"",
+        "resource.labels.job_name=\"${google_cloud_run_v2_job.sandbox_bake[each.key].name}\"",
+        "logName=(\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Factivity\" OR \"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fsystem_event\")",
+        "protoPayload.methodName=~\"Jobs[.](UpdateJob|ReplaceJob)$\"",
+        "(protoPayload.status.code>0 OR severity>=ERROR)",
+      ])
+    }
+  }
+  alert_strategy {
+    # Review finding invalid (PR 5128, Code rule 12): Cloud Monitoring requires
+    # notification_rate_limit on condition_matched_log policies (300 s minimum).
+    notification_rate_limit {
+      period = "300s"
+    }
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "An update call on `ge-sandbox-base-bake` failed before an execution could run. Check the Cloud Audit log entry for `protoPayload.status` and the Deploy `sandbox-base` job summary. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
 # ERROR and above from the Cloud Run gateway and jobs, which no other policy reads; the 300s rate
 # limit records the 2026-11-14 burst of 1,134 gateway error events in one day.
 resource "google_monitoring_alert_policy" "cloud_run_errors" {

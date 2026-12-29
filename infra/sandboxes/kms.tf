@@ -35,3 +35,9 @@ resource "google_kms_crypto_key_iam_member" "deployer_reads_ssh_ca" {
   role          = "roles/cloudkms.publicKeyViewer"
   member        = local.deployer_member
 }
+
+resource "google_kms_crypto_key_iam_member" "baker_reads_ssh_ca" {
+  crypto_key_id = google_kms_crypto_key.ssh_ca.id
+  role          = "roles/cloudkms.publicKeyViewer"
+  member        = local.baker_member
+}

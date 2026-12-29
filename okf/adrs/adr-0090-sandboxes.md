@@ -325,9 +325,18 @@ migrates before deployment and replaces the gateway when its image or startup in
 change. The [rollout procedure](../runbooks/main-vm.md#sandbox-gateway-rollouts)
 describes template selection and image reuse.
 
-The production Deploy identity will refresh the shared host image
+Shared host image bakes run in the `ge-sandbox-base-bake` Cloud Run job in the
+control-plane project under the dedicated `ge-dev-sandbox-baker` service account,
+instead of on a second Beast runner
 ([STA-1845](https://linear.app/standard-environments/issue/STA-1845)).
-Terraform grants that identity [bake resource access and a separate subscription to sandbox VM events](../../infra/sandboxes/README.md#shared-host-image-bake).
+`infra/control-plane/dev/sandbox_bake_job.tf` declares the job, its baker
+account, exact-object release-bucket access (`sandbox-base/input` read-only and
+`sandbox-base/state.json` create/read/delete) and job-scoped deployer dispatch
+grants (`run.executions.get`, `run.jobs.get`, `run.jobs.run`, `run.jobs.update`
+and `roles/iam.serviceAccountUser` on the baker). `infra/sandboxes` grants the
+baker [scoped bake resource access and the `se-sandbox-host-bake-events` subscription](../../infra/sandboxes/README.md#shared-host-image-bake)
+alongside the existing deployer bake grants until post-canary cleanup removes
+the deployer's direct bake bindings.
 
 ## Alternatives considered
 
