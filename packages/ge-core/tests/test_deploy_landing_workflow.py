@@ -152,6 +152,26 @@ done
     assert output.read_text() == f"deploy={str(deploy).lower()}\n"
 
 
+def test_landing_compare_queries_and_filters_every_build_input() -> None:
+    """Guard against dropping any input from the GraphQL query or --jq comparison."""
+    step = next(
+        step
+        for step in _workflow()["jobs"]["deploy"]["steps"]
+        if step.get("id") == "newest"
+    )
+    run = step["run"]
+    expected = {
+        "site": "landing",
+        "docs_public": "$DOCS_PUBLIC_SOURCE",
+        "public_docs": "$PUBLIC_DOCS_SOURCE",
+    }
+    for alias, target in expected.items():
+        assert f'-f {alias}="$1:{target}"' in run
+        assert f"{alias}: object(expression: ${alias}) {{ oid }}" in run
+    jq_entries = ", ".join(f".{alias}.oid" for alias in expected)
+    assert f"--jq '.data.repository | [{jq_entries}]'" in run
+
+
 def test_dependabot_keeps_the_landing_package_current() -> None:
     """Codex: dependabot watched only /web, so the deploy CLI would age silently."""
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())

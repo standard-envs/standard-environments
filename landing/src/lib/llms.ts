@@ -31,7 +31,7 @@ export async function fetchBenchmarkCount(origin: string, fetchImpl: typeof fetc
       headers: { Accept: "text/html" },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (!response.ok || !(response.headers.get("content-type") ?? "").toLowerCase().includes("text/html")) return null;
+    if (response.status !== 200 || !(response.headers.get("content-type") ?? "").toLowerCase().includes("text/html")) return null;
     return parseBenchmarkCount(await response.text());
   } catch {
     return null;
@@ -57,8 +57,10 @@ export function renderLlmsTxt({
   const guideEntries = entries.filter(/** Keep the setup guide only under Setup. */ (entry) => entry.slug !== setupSlug);
   const billingEntry = entries.find(/** Reuse the billing guide's title from docs_public.json when present. */ (entry) => entry.slug === "billing");
   const billingTitle = billingEntry?.title ?? "Billing";
+  // Review note: STA-1811 and ADR-0113 fetch this count at build time and serve /llms.txt statically outside
+  // run_worker_first, so the text frames it as a build-time snapshot instead of claiming live state.
   const countLine = typeof benchmarkCount === "number" && Number.isSafeInteger(benchmarkCount) && benchmarkCount >= 0
-    ? `The catalog currently lists ${benchmarkCount.toLocaleString("en-US")} ${benchmarkCount === 1 ? "open benchmark" : "open benchmarks"}.`
+    ? `The catalog lists ${benchmarkCount.toLocaleString("en-US")} ${benchmarkCount === 1 ? "open benchmark" : "open benchmarks"} (as of the latest site build).`
     : null;
 
   const publicPages = [

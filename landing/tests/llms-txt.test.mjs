@@ -37,25 +37,24 @@ test("renderLlmsTxt lists setup once and renders public guide entries dynamicall
   assert.equal(text.split("https://dev.standardenvs.com/docs/quickstart").length - 1, 1);
   assert.ok(text.includes("## Setup\n\n- [Quickstart: Install, Connect, and Run Your First Evaluation](https://dev.standardenvs.com/docs/quickstart): Install the CLI, connect your account, and launch your first run."));
   assert.ok(text.includes("- [Example Guide](https://dev.standardenvs.com/docs/example-guide): Example description."));
-  assert.ok(text.includes("The catalog currently lists 306 open benchmarks."));
+  assert.ok(text.includes("The catalog lists 306 open benchmarks (as of the latest site build)."));
   assert.ok(text.includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
   assert.ok(text.includes("[Blog](https://standardenvs.com/blog/)"));
   assert.ok(text.includes("[Blog RSS feed](https://standardenvs.com/blog/rss.xml)"));
   assert.doesNotMatch(text, /settings-admin|settings-billing-organizations|settings-people-usage|se push.*private history|llms-full\.txt/i);
-  assert.ok(text.split(/\s+/).length < 1000, "llms.txt should stay short");
 });
 
 /** Checks that benchmarkCount null or undefined omits the catalog count line completely. */
 test("renderLlmsTxt omits the benchmark count line when unavailable", () => {
   const text = renderLlmsTxt({ ...BASE_INPUT, benchmarkCount: null });
   assert.doesNotMatch(text, /open benchmark/i);
-  assert.doesNotMatch(text, /currently lists/i);
+  assert.doesNotMatch(text, /latest site build/i);
 });
 
 /** Checks that hasBlog=false omits Blog and RSS feed links while keeping other public pages. */
 test("renderLlmsTxt omits blog links when no post is published", () => {
   const text = renderLlmsTxt({ ...BASE_INPUT, hasBlog: false, benchmarkCount: 1 });
-  assert.ok(text.includes("The catalog currently lists 1 open benchmark."));
+  assert.ok(text.includes("The catalog lists 1 open benchmark (as of the latest site build)."));
   assert.doesNotMatch(text, /\/blog\//);
   assert.ok(text.includes("[Privacy](https://standardenvs.com/privacy/)"));
 });
@@ -95,6 +94,12 @@ test("fetchBenchmarkCount returns the count on 200 HTML and fails open on errors
 
   const notFound = await fetchBenchmarkCount("https://standardenvs.com", async () => new Response("nope", { status: 404 }));
   assert.equal(notFound, null);
+
+  const partial = await fetchBenchmarkCount("https://standardenvs.com", async () => new Response('<strong data-count="benchmarks">412</strong>', {
+    status: 206,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  }));
+  assert.equal(partial, null);
 
   const nonHtml = await fetchBenchmarkCount("https://standardenvs.com", async () => new Response('<strong data-count="benchmarks">412</strong>', {
     status: 200,

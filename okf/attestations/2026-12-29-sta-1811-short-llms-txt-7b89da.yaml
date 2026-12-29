@@ -1,9 +1,9 @@
 - note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
   by: "agent4/sta-1811-short-llms-txt"
-  at: "2026-12-29T02:53:51.207862Z"
+  at: "2026-12-29T04:59:59.000000Z"
   kind: reread
   status: pass
-  method: "Re-read in full after final edits: landing/src/lib/llms.ts (1-125), landing/src/pages/llms.txt.ts (1-27), landing/tests/llms-txt.test.mjs (1-109), .github/workflows/deploy-landing.yml (1-88), okf/adrs/adr-0113-generated-short-llms-txt.md (1-61), services/api/src/ge_api/docs_public.json (1-152), and web/src/lib/public-docs.ts (1-256). Read slices of landing/tests/landing-build.test.mjs (1-100, 628-655, 1000-1068) and CLAUDE.md (1-228 before edit, 28-36 after edit)."
+  method: "Re-read in full after Round 1 edits: landing/src/lib/llms.ts (1-127), landing/src/pages/llms.txt.ts (1-27), landing/tests/llms-txt.test.mjs (1-114), .github/workflows/deploy-landing.yml (1-88), okf/adrs/adr-0113-generated-short-llms-txt.md (1-61), services/api/src/ge_api/docs_public.json (1-152), and web/src/lib/public-docs.ts (1-298). Read slices of landing/tests/landing-build.test.mjs (1-100, 628-655, 1000-1068) and CLAUDE.md (28-35 after Round 1 edit)."
   details: "Added ADR-0113 superseding ADR-0033."
 - note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
   by: "agent4/sta-1811-short-llms-txt"
