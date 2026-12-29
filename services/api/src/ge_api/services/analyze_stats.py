@@ -1502,6 +1502,7 @@ async def _keep_page(
         rows = [*page.items, *page.incomplete]
         if isinstance(session, _AsyncSession):
             await enrich_benchmark_rows(session, rows)
+            page.workflows = None
             await attach_workflows(
                 session,
                 page,

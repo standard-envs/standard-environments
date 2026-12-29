@@ -601,3 +601,111 @@ def test_read_dataset_groups_replaces_a_stale_persisted_automatic_row(
     assert len(read.groups) == 1
     assert read.groups[0].task_ids == [new_task.task_id]
     assert read.groups[0].editable is False
+
+
+@pytest.mark.asyncio
+async def test_keep_page_recomputes_workflows_after_row_enrichment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enriched stored rows replace the pre-enrichment descriptor with real facets."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.db.tables import AnalyzeGroupStats
+    from ge_api.leaderboard_serialization import public_configuration
+    from ge_api.schemas import (
+        BenchmarkLeaderboardPage,
+        BenchmarkLeaderboardRow,
+        LeaderboardTeamRead,
+        LeaderboardTeamSeatRead,
+        LeaderboardWorkflowsRead,
+    )
+    from ge_api.services import analyze_stats, leaderboard_workflows
+
+    async def fake_enrich(_session: Any, specs: list[Any]) -> list[Any]:
+        return [
+            (
+                "team",
+                LeaderboardTeamRead(
+                    label="Opus/orchestrator",
+                    seats=[
+                        LeaderboardTeamSeatRead(
+                            name="lead",
+                            role="orchestrator",
+                            cli="claude",
+                            model="Opus",
+                        )
+                    ],
+                ),
+                {"plan": 0.5},
+            )
+            for _ in specs
+        ]
+
+    async def store_evidence(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    async def scores_state(*_args: object, **_kwargs: object) -> tuple[bool, bool]:
+        return False, False
+
+    async def marks_of(*_args: object, **_kwargs: object) -> dict[Any, Any]:
+        return {}
+
+    class _FakeSession(AsyncSession):
+        def __init__(self) -> None:
+            pass
+
+        async def execute(self, *_args: object, **_kwargs: object) -> Any:
+            return _Result([(["team-harness"], False)])
+
+    config = public_configuration(
+        {**_single_config(), "harness": "team-harness"}, [], levels=()
+    )
+    row = BenchmarkLeaderboardRow(
+        configuration_id="c1",
+        configuration=config,
+        mean_score=0.5,
+        completed_rounds=1,
+        task_count=1,
+        covered_tasks=1,
+        next_round_covered_tasks=1,
+        pass_at_k={},
+        evidence=[],
+    )
+    page = BenchmarkLeaderboardPage(
+        items=[row],
+        total=1,
+        limit=50,
+        offset=0,
+        benchmark_id=uuid4(),
+        group_id=uuid4(),
+        revision="rev-1",
+        revisions=[],
+        incomplete=[],
+        unresolved_group_ids=[],
+        workflows=LeaderboardWorkflowsRead(),
+    )
+    stored = AnalyzeGroupStats(
+        benchmark_id=page.benchmark_id,
+        group_id=page.group_id,
+        partition_id="",
+        board_id=uuid4(),
+    )
+    monkeypatch.setattr(leaderboard_workflows, "enrich_row_metadata", fake_enrich)
+    monkeypatch.setattr(analyze_stats, "store_evidence", store_evidence)
+    monkeypatch.setattr(analyze_stats, "scores_state", scores_state)
+    monkeypatch.setattr(analyze_stats, "marks_of", marks_of)
+    await analyze_stats._keep_page(
+        _FakeSession(),
+        stored,
+        page,
+        (page.benchmark_id, page.group_id or uuid4(), ""),
+        [],
+        [],
+        [],
+        [uuid4()],
+    )
+    assert stored.page is not None
+    assert stored.page["workflows"]["modes"] == ["team", "multi_step"]
+    assert stored.page["workflows"]["counts"]["team"] == 1
+    assert stored.page["workflows"]["roles"] == ["orchestrator"]
+    assert stored.page["workflows"]["steps"] == ["plan"]
