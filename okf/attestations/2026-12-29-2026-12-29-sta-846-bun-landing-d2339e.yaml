@@ -19,31 +19,3 @@
   status: pass
   method: "Read changed landing lock, override, workspace and deployment passages against package manifests, workspace files, Bun config and deploy workflow; other passages were not re-read."
   details: "Landing now uses Bun; remaining pnpm roots and manual deploy commands updated."
-- note: "okf/research/aikido-2026-10-20.md"
-  by: "codex/sta-846-bun-landing"
-  at: "2026-12-29T09:00:27.137529Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the four landing-lock frontmatter links and checked the historical lock exists at the referenced commit; research bodies were not re-read."
-  details: "Preserve links to the deleted historical landing pnpm lock."
-- note: "okf/research/aikido-undici-2026-11-03.md"
-  by: "codex/sta-846-bun-landing"
-  at: "2026-12-29T09:00:27.137529Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the four landing-lock frontmatter links and checked the historical lock exists at the referenced commit; research bodies were not re-read."
-  details: "Preserve links to the deleted historical landing pnpm lock."
-- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
-  by: "codex/sta-846-bun-landing"
-  at: "2026-12-29T09:00:27.137529Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the four landing-lock frontmatter links and checked the historical lock exists at the referenced commit; research bodies were not re-read."
-  details: "Preserve links to the deleted historical landing pnpm lock."
-- note: "okf/research/dependabot-2026-12-22.md"
-  by: "codex/sta-846-bun-landing"
-  at: "2026-12-29T09:00:27.137529Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the four landing-lock frontmatter links and checked the historical lock exists at the referenced commit; research bodies were not re-read."
-  details: "Preserve links to the deleted historical landing pnpm lock."
