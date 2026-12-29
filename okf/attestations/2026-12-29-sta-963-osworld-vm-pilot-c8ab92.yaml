@@ -22,3 +22,9 @@
   kind: reread
   status: pass
   method: "Reread the SN-U14 paragraph against test_control_plane_stores_nothing.py, the boot-scoped EH row and the grader prefix read. Other sections were outside this check."
+- note: "okf/adrs/adr-0118-nested-vm-pilot.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T07:54:40.871603Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0118 against the pilot, guest init, Batch Disk schema and client._build. Simulated both submissions with a named image and inspected the serialized disk. Trusted publishers remain an operator prerequisite. No live boot or IAM verification."

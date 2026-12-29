@@ -98,6 +98,8 @@ def request(args: argparse.Namespace, trial: UUID, grade: bool) -> BatchJobReque
         container_volumes=(),
         plain_env=env,
         secret_env={},
+        # Batch receives a name. Only trusted publishers may
+        # control it because the license check cannot pin the image ID.
         boot_image=f"projects/{args.project}/global/images/{args.boot_image}",
         boot_disk_gb=50,
         provisioning_model="STANDARD",

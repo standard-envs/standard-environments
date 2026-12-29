@@ -36,6 +36,11 @@ Keep untrusted code out of this experiment.
 
 ## Operator procedure
 
+Use a project where only publishers trusted with the VM service account can
+create or replace the selected boot image. Batch accepts a named image URL
+without a separate immutable image ID. The license check cannot prevent a
+publisher from replacing the image before Batch provisions either VM.
+
 Prepare a Batch-compatible boot image in the job project and a digest-pinned
 runner containing Python, this ge-core build, qemu-img and qemu-system-x86_64.
 The runner starts as root to change ownership and drop privileges. Supply

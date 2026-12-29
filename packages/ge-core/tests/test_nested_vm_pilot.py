@@ -175,6 +175,61 @@ def test_unprivileged_kvm_overlay(
     assert TRIAL.hex in args[args.index("-append") + 1]
 
 
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "",
+        "extra-nic",
+        "no-lo",
+        "no-local-route",
+        "169.254.169.254",
+        "10.0.2.2",
+        "1.1.1.1",
+        "bad-read",
+    ],
+)
+def test_guest_isolation_proof(tmp_path: Path, fault: str) -> None:
+    """Guest init checks routes, interfaces and trial readback before proof."""
+    net = tmp_path / "sys/class/net"
+    net.mkdir(parents=True)
+    if fault != "no-lo":
+        (net / "lo").mkdir()
+    if fault in {"extra-nic", "no-lo"}:
+        (net / "eth0").mkdir()
+
+    init = Path(__file__).resolve().parents[3] / "scripts/nested-vm-init.sh"
+    guest = init.read_text().replace("/bin/busybox", "busybox")
+    guest = guest.replace("/sys", "./sys").replace("/trial", "./trial")
+    applets = """
+busybox() {
+    case "$*" in
+        "mount "*|"ip link "*|"ip addr "*|"poweroff -f") return 0 ;;
+        "ip route get 127.0.0.1") [ "$FAULT" != no-local-route ] ;;
+        "ip route get "*) [ "$4" = "$FAULT" ] ;;
+        "cat "*) if [ "$FAULT" = bad-read ]; then echo stale; else cat "$2"; fi ;;
+        *) exit 2 ;;
+    esac
+}
+"""
+    result = subprocess.run(
+        ["sh", "-c", applets + guest, "init", TRIAL.hex],
+        cwd=tmp_path,
+        env={"FAULT": fault},
+        capture_output=True,
+        text=True,
+        timeout=1,
+    )
+    if fault:
+        assert result.returncode == 1, result
+        assert "isolation.txt" not in result.stdout
+    else:
+        assert result.returncode == 0, result
+        assert (tmp_path / "trial").read_text() == f"{TRIAL.hex}\n"
+        assert result.stdout.splitlines() == [
+            f"isolation.txt {TRIAL.hex} loopback-only overlay-ok"
+        ]
+
+
 async def test_declared_artifact(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
