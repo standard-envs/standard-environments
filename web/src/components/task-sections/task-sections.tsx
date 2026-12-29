@@ -20,7 +20,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { Fragment, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalyzeControl } from "@/components/analyze-control";
-import { PaidDownloadLink } from "@/components/paid-download-link";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { SourceBrowser } from "@/components/source-browser";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { Button } from "@/components/ui/button";
@@ -89,7 +89,7 @@ export function TaskPageSection({ id, label, root, lazy = false, focused = false
 /** The task's runtime profile, MCP servers and bundle download, read from its workspace. */
 export function TaskEnvironment({ task }: { task: Task }) {
   const { environment, mcpServers } = readTaskToml(task.taskToml ?? "");
-  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [bundleError, setBundleError] = useScopedDownloadError(task.id);
   return (
     <div className={styles.root}>
       <SectionHeader label="Environment" />

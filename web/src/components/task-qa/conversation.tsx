@@ -26,7 +26,7 @@ import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
-import { PaidDownloadLink } from "@/components/paid-download-link";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
 import { BUILDER } from "./builder";
 import { EvidencePicker } from "./evidence-picker";
@@ -104,7 +104,7 @@ function ConversationExports({ sessionId, artifacts, evidence }: {
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useScopedDownloadError(sessionId);
   const sessionUrl = `${API_BASE_URL}/task-qa/sessions/${encodeURIComponent(sessionId)}`;
   /** Close the menu on a press outside it. */
   useEffect(() => {

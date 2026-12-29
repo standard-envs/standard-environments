@@ -8,7 +8,7 @@ export interface SourceTree {
 }
 import type { ManifestEntry } from "@/data/dataset-client";
 import { FileTree } from "@/components/file-tree";
-import { PaidDownloadLink } from "@/components/paid-download-link";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { SourceCode } from "@/components/source-code";
 
 const PAGE_SIZE = 500;
@@ -176,8 +176,7 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
   copied: boolean;
   onCopy: (value: string) => Promise<void>;
 }) {
-  const [downloadFailure, setDownloadFailure] = useState<{ url: string; message: string } | null>(null);
-  const downloadError = downloadFailure && downloadFailure.url === rawUrl ? downloadFailure.message : null;
+  const [downloadError, setDownloadError] = useScopedDownloadError(rawUrl);
   const fallbackFilename = path?.split("/").at(-1) || "source";
   return (
     <div className="grid overflow-hidden rounded-lg border border-border lg:grid-cols-[300px_minmax(0,1fr)]">
@@ -192,7 +191,7 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
               href={rawUrl}
               fallbackFilename={fallbackFilename}
               className={actionButtonClass}
-              onError={(message) => setDownloadFailure(message ? { url: rawUrl, message } : null)}
+              onError={setDownloadError}
             >
               Raw / download
             </PaidDownloadLink>

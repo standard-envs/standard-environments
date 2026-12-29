@@ -4,6 +4,16 @@ import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { isApiDownloadUrl, isPlainLeftClick, savePaidDownload } from "@/lib/download";
 
+/** A download failure that ends when *scopeKey* changes; a setter from an earlier scope does nothing. */
+export function useScopedDownloadError<Failure = string>(scopeKey: string | undefined) {
+  const [held, setHeld] = useState<{ scopeKey: string | undefined; failure: Failure | null }>({ scopeKey, failure: null });
+  if (held.scopeKey !== scopeKey) setHeld({ scopeKey, failure: null });
+  /** Record or clear the failure while this render's scope is still the shown one. */
+  const setFailure = (failure: Failure | null) =>
+    setHeld((current) => (current.scopeKey === scopeKey ? { scopeKey, failure } : current));
+  return [held.scopeKey === scopeKey ? held.failure : null, setFailure] as const;
+}
+
 /** Anchor for API downloads that preserves link semantics and surfaces HTTP 402/error text inline. */
 export function PaidDownloadLink({
   href,
@@ -23,15 +33,15 @@ export function PaidDownloadLink({
   onError?: (message: string | null) => void;
   children: ReactNode;
 }) {
-  const busyRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef<string | null>(null);
+  const [error, setError] = useScopedDownloadError(href);
 
   /** Intercept unmodified primary clicks on API URLs so refusals stay on the page. */
   async function handleClick(event: MouseEvent<HTMLAnchorElement>) {
     if (!isApiDownloadUrl(href) || !isPlainLeftClick(event)) return;
     event.preventDefault();
-    if (busyRef.current) return;
-    busyRef.current = true;
+    if (busyRef.current === href) return;
+    busyRef.current = href;
     setError(null);
     onError?.(null);
     try {
@@ -41,7 +51,7 @@ export function PaidDownloadLink({
       if (onError) onError(message);
       else setError(message);
     } finally {
-      busyRef.current = false;
+      if (busyRef.current === href) busyRef.current = null;
     }
   }
 

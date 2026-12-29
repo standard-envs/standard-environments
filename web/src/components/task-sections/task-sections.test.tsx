@@ -281,6 +281,17 @@ describe("TaskEnvironment", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
     vi.unstubAllGlobals();
   });
+
+  it("clears a bundle refusal when the page shows another task", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: "Ask an owner to add credit" }, { status: 402 })));
+    const view = render(<TaskEnvironment task={task()} />);
+    await userEvent.click(screen.getByRole("link", { name: "Download task bundle" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ask an owner to add credit");
+
+    view.rerender(<TaskEnvironment task={task({ id: "another-task" })} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("TaskFiles", () => {

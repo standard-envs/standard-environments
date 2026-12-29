@@ -20,7 +20,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadStarting } from "@/lib/zero-connection";
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { PaidDownloadLink } from "@/components/paid-download-link";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { SourceIntegration } from "./source-integration";
 
@@ -83,7 +83,6 @@ export function HarnessSource({
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
   const external = !privateVersion && view === "original"
     ? safeHttpsUrl(harness?.upstreamUrl, ["github.com"]) : null;
   // The catalog's reason a view has no source here: shown as status, with no request that would fail.
@@ -175,6 +174,9 @@ export function HarnessSource({
   // A pending catalog leaves the default undecided even if the query already has a cached tree.
   const displayedView = privateVersion || !catalog.isPending ? view : chosen;
   const displayedTree = displayedView && tree.data;
+  const [downloadError, setDownloadError] = useScopedDownloadError(
+    `${privateVersion}:${name}:${view}:${displayedTree?.revision ?? ""}`,
+  );
   const installedSource = displayedTree?.kind === "harbor" || displayedTree?.kind === "ge";
   const repository = displayedTree?.repository.startsWith("https://github.com/")
     ? displayedTree.repository

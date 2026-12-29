@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PaidDownloadLink } from "@/components/paid-download-link";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
@@ -24,7 +24,9 @@ export function HarnessLibrary() {
   const [mine, setMine] = useState(false);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [downloadFailure, setDownloadFailure] = useState<{ id: string; message: string } | null>(null);
+  const [downloadFailure, setDownloadFailure] = useScopedDownloadError<{ id: string; message: string }>(
+    `${mine}:${offset}:${query}`,
+  );
   const [uploading, setUploading] = useState(false);
   const cache = useQueryClient();
   const [sourceId, setSourceId] = useState("");

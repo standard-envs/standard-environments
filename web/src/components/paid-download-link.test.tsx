@@ -1,8 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { PaidDownloadLink } from "./paid-download-link";
+import { PaidDownloadLink, useScopedDownloadError } from "./paid-download-link";
 import { contentDispositionFilename } from "@/lib/download";
 
 const REMEDY =
@@ -225,4 +225,95 @@ it("cancels the stream quietly on picker AbortError and falls back to saveBlob o
 
   await userEvent.click(link);
   await waitFor(() => expect(savedNames).toEqual(["task-1.tar.gz"]));
+});
+
+/** Answer every download with the prepaid refusal. */
+function refuse() {
+  return Response.json({ detail: REMEDY }, { status: 402 });
+}
+
+/** Hold each download open so a test decides when it is refused. */
+function heldRefusals() {
+  const refusals: (() => void)[] = [];
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => {
+    refusals.push(() => resolve(refuse()));
+  })));
+  return refusals;
+}
+
+it("drops an inline failure when the link moves to another file and does not bring it back", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => refuse()));
+  /** The same link, pointed at one file or another. */
+  const link = (file: string) => (
+    <PaidDownloadLink href={`/api/ge/files/${file}`} fallbackFilename={file}>Raw</PaidDownloadLink>
+  );
+  const view = render(link("a"));
+  await userEvent.click(screen.getByRole("link", { name: "Raw" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(REMEDY);
+
+  view.rerender(link("b"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.rerender(link("a"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("ignores a failure that arrives after the link moved to another file", async () => {
+  const refusals = heldRefusals();
+  /** The same link, pointed at one file or another. */
+  const link = (file: string) => (
+    <PaidDownloadLink href={`/api/ge/files/${file}`} fallbackFilename={file}>Raw</PaidDownloadLink>
+  );
+  const view = render(link("a"));
+  await userEvent.click(screen.getByRole("link", { name: "Raw" }));
+  view.rerender(link("b"));
+  await act(async () => refusals[0]!());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+/** A page whose links report outside themselves, as the harness list does. */
+function ScopedPage({ page, files }: { page: string; files: readonly string[] }) {
+  const [error, setError] = useScopedDownloadError(page);
+  return (
+    <>
+      {files.map((file) => (
+        <PaidDownloadLink key={file} href={`/api/ge/files/${file}`} fallbackFilename={file} onError={setError}>
+          {file}
+        </PaidDownloadLink>
+      ))}
+      {error ? <p role="alert">{error}</p> : null}
+    </>
+  );
+}
+
+it("ignores a failure from a link its page has since removed", async () => {
+  const refusals = heldRefusals();
+  const view = render(<ScopedPage page="1" files={["a"]} />);
+  await userEvent.click(screen.getByRole("link", { name: "a" }));
+  view.rerender(<ScopedPage page="2" files={["b"]} />);
+  await act(async () => refusals[0]!());
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  await userEvent.click(screen.getByRole("link", { name: "b" }));
+  await act(async () => refusals[1]!());
+  expect(screen.getByRole("alert")).toHaveTextContent(REMEDY);
+});
+
+it("downloads another file while the first is still running, and each file only once", async () => {
+  const refusals = heldRefusals();
+  /** The same link, pointed at one file or another. */
+  const link = (file: string) => (
+    <PaidDownloadLink href={`/api/ge/files/${file}`} fallbackFilename={file}>Raw</PaidDownloadLink>
+  );
+  const view = render(link("a"));
+  const raw = screen.getByRole("link", { name: "Raw" });
+  await userEvent.click(raw);
+  await userEvent.click(raw);
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  view.rerender(link("b"));
+  await userEvent.click(raw);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => refusals[0]!());
+  await userEvent.click(raw);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

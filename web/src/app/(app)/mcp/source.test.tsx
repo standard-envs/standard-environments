@@ -581,3 +581,32 @@ it("shows the HTTP 402 remedy inline for MCP archive downloads", /** Verify paid
   await userEvent.click(await screen.findByRole("link", { name: "Download source" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
 });
+
+it("does not bring back a raw file refusal when the reader returns to that file", /** Verify a refusal ends once another file is opened. */ async () => {
+  const user = userEvent.setup();
+  const remedy = "Ask an owner to add credit in Settings → Usage, then retry.";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve MCP metadata/tree/previews and refuse raw files with HTTP 402. */ async (url: string) => {
+      if (url.includes("raw=true")) return Response.json({ detail: remedy }, { status: 402 });
+      if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(sampleTree);
+      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) return new Response("contents\n");
+      return Response.json(sampleServer);
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <McpSource slug="github-mcp" />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("link", { name: "Raw / download" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+
+  await user.click(screen.getByRole("button", { name: /src\s*\// }));
+  await user.click(screen.getByRole("button", { name: /index\.ts/ }));
+  await screen.findByRole("region", { name: "Preview src/index.ts" });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /README\.md/ }));
+  await screen.findByRole("region", { name: "Preview README.md" });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});

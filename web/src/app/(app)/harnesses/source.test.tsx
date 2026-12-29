@@ -98,6 +98,27 @@ it("shows the HTTP 402 remedy inline for installed harness archives and raw down
   expect(await screen.findAllByRole("alert")).toHaveLength(2);
 });
 
+it("clears an archive refusal when the source view changes", /** Check one view's refusal never shows beside the other view. */ async () => {
+  const remedy =
+    "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+  vi.stubGlobal("fetch", vi.fn(/** Serve both views and refuse every archive. */ async (url: string) => {
+    if (url.includes("/archive")) return Response.json({ detail: remedy }, { status: 402 });
+    if (!url.includes("/tree")) return new Response("print(42)\n");
+    const adapter = url.includes("view=adapter");
+    return Response.json({ kind: "harbor", repository: "Installed", revision: adapter ? "sha256:def" : "sha256:abc", paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: adapter ? "adapter" : "original" });
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  await userEvent.click(await screen.findByRole("link", { name: "Download installed source" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+
+  await userEvent.click(screen.getByRole("button", { name: "Harbor adapter" }));
+  expect(await screen.findByRole("link", { name: "Download adapter source" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Original source" }));
+  expect(await screen.findByRole("link", { name: "Download installed source" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 
 it("does not offer Harbor as an unavailable original project", /** Check unavailable originals never masquerade as Harbor. */ async () => {
   catalog.upstreamUrl = "https://github.com/example/harbor";

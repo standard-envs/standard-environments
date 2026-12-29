@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { PaidDownloadLink } from "@/components/paid-download-link";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import {
   fetchMcpFile,
@@ -55,7 +55,6 @@ export function McpSource({
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
   const copyTokenRef = useRef(0);
   if (slug !== prevNav.slug || initialPath !== prevNav.initialPath) {
     if (slug !== prevNav.slug) setCopiedSnippet(false);
@@ -63,7 +62,6 @@ export function McpSource({
     setSelected(initialPath);
     setCopiedPath(null);
     setCopyError(null);
-    setDownloadError(null);
   }
 
   const server = useQuery({
@@ -79,6 +77,8 @@ export function McpSource({
     retry: false,
     refetchOnWindowFocus: false,
   });
+
+  const [downloadError, setDownloadError] = useScopedDownloadError(`${slug}:${tree.data?.revision ?? ""}`);
 
   const path = useMemo(
     /** Prefer the selected path, then server entrypoints, README, or the first path. */

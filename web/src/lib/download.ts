@@ -86,6 +86,9 @@ async function streamWithPicker(
   if (!picker) return "fallback";
   let handle: WritableFileHandleLike;
   try {
+    // Review (2026-12-29), shown invalid: this bare call cannot throw "Illegal invocation".
+    // A module calls it with `this` undefined, which Web IDL reads as the global object;
+    // Chromium 160 ran it the same as `picker.call(window, ...)`.
     handle = await picker({ suggestedName: filename });
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") {

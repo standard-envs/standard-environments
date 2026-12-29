@@ -128,6 +128,27 @@ it("shows the HTTP 402 remedy when downloading a private harness version is refu
   expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
 });
 
+it("clears a refused version download when the list changes", /** Check the refusal does not return with its row. */ async () => {
+  const remedy = "Ask an owner to add credit in Settings → Usage, then retry.";
+  vi.stubGlobal("fetch", vi.fn(/** List the version and refuse its archive. */ async (url: string) =>
+    url.endsWith("/archive") ? Response.json({ detail: remedy }, { status: 402 }) : Response.json([savedVersion])));
+  renderLibrary();
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  await userEvent.click(await screen.findByRole("link", { name: "Download version" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+
+  await userEvent.click(screen.getByRole("button", { name: "Library" }));
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  const link = await screen.findByRole("link", { name: "Download version" });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  await userEvent.click(link);
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "m");
+  expect(await screen.findByRole("link", { name: "Download version" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 /** Hold a mutation response so loading and cache refresh are observable. */
 function mutationResponse() {
   let complete!: (response: Response) => void;
