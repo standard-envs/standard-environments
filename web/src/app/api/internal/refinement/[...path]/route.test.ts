@@ -41,7 +41,7 @@ it("passes a finish's empty answer on", async () => {
   expect(response.status).toBe(204);
 });
 
-it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `jobs/${job}/linear`, `jobs/${job}/session`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
+it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `jobs/${job}/linear`, `jobs/${job}/eval-inputs`, `jobs/${job}/session`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
   const fetch = vi.fn(async () => Response.json({}));
   await call(path.split("/"), fetch as never);
   expect(fetch.mock.calls).toEqual([[`http://127.0.0.1:8001/internal/refinement/${path}`, expect.anything()]]);
@@ -55,6 +55,7 @@ it.each([
   "run", "jobs/run", `jobs/${job}/run/more`, `workflows/${job}/run`,
   "database", `jobs/${job}/database/more`, `workflows/${job}/database`,
   "linear", `jobs/${job}/linear/more`, `workflows/${job}/linear`,
+  "eval-inputs", `jobs/${job}/eval-inputs/more`, `workflows/${job}/eval-inputs`,
 ])("never calls the API for %s, which it does not list", async (path) => {
   const fetch = vi.fn();
   const response = await call(path.split("/"), fetch);

@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     ComputeUsageAttempt,
     PluginRunGatewayRoute,
@@ -55,6 +56,7 @@ from ge_api.services.plugin_runs import (
 )
 from ge_api.services.refinement_collected import end_collected
 from ge_api.services.refinement_credentials import (
+    EVAL_PLUGIN,
     REFINEMENT_PLUGIN,
     choose_credentials,
     plugin_of,
@@ -150,6 +152,57 @@ class NamedRun(BaseModel):
 
     lane: Text
     folder: Text
+
+
+class EvalRunSelector(BaseModel):
+    """One ended run selected for a team eval, by exact UUID, lane and folder."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: UUID
+    lane: Text
+    folder: Text
+
+
+class EvalInputsAsk(BaseModel):
+    """Distinct ended runs whose verified metadata an eval job asks for."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    runs: Annotated[list[EvalRunSelector], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def distinct_runs(self) -> EvalInputsAsk:
+        """Refuse repeated run UUIDs or repeated lane-and-folder selectors."""
+        ids = {run.run_id for run in self.runs}
+        names = {(run.lane, run.folder) for run in self.runs}
+        if len(ids) != len(self.runs) or len(names) != len(self.runs):
+            raise ValueError("runs must be distinct")
+        return self
+
+
+class EvalRunInput(BaseModel):
+    """Verified identity, UTC run times, and optional historical refs for one run."""
+
+    run_id: UUID
+    lane: str
+    folder: str
+    started_at: datetime
+    ended_at: datetime
+    work_repository_id: int | None = None
+    work_repo: str | None = None
+    initial_checkout: str | None = None
+    captured_at: datetime | None = None
+    board_snapshot_ref: UUID | None = None
+    sanitized_state_pack_id: str | None = None
+
+
+class EvalInputs(BaseModel):
+    """Verified run metadata scoped to an admitted eval job's owner and workflow."""
+
+    owner_id: str
+    workflow_id: UUID
+    runs: list[EvalRunInput]
 
 
 class RepositoryExpectation(BaseModel):
@@ -1034,6 +1087,78 @@ async def working_job(session: AsyncSession, job_id: UUID, key: str | None) -> K
 def _workflow_deleted() -> RefinementRefused:
     """The refusal once the job's workflow is gone."""
     return RefinementRefused("workflow_deleted", "this job's workflow was deleted")
+
+
+def _utc(moment: datetime) -> datetime:
+    """Convert a timezone-aware run instant to UTC; refuse a naive timestamp."""
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ValueError("run timestamps must be timezone-aware")
+    return moment.astimezone(UTC)
+
+
+async def job_eval_inputs(
+    session: AsyncSession, job_id: UUID, key: str | None, asked: EvalInputsAsk
+) -> EvalInputs:
+    """Verified identity and UTC run times for the ended runs an eval job selects."""
+    if not key:
+        raise RefinementJobMissing(job_id)
+    known = await working_job(session, job_id, key)
+    job, started = known.job, known.round
+    assert started.workflow_id is not None  # working_job refuses a deleted workflow.
+    workflow_id, owner_id = started.workflow_id, started.user_id
+    await _check_owned(session, workflow_id, owner_id)
+    roles = await _job_roles(session, job_id)
+    if "builder" not in roles or plugin_of(roles, job.may_write) != EVAL_PLUGIN:
+        raise RefinementRefused("no-access", "this job cannot read eval run inputs")
+    lanes = {selector.lane for selector in asked.runs}
+    if started.lane:
+        if lanes != {started.lane}:
+            raise RefinementRefused(
+                "no-access", "selected runs must belong to the admitted lane"
+            )
+    elif len(lanes) != 1:
+        raise RefinementRefused(
+            "no-access", "selected runs must share one lane in the workflow"
+        )
+    (selected_lane,) = lanes
+    if await has_blocking_lane_removal(
+        session, workflow_id, {selected_lane}, workflow_wide=not started.lane
+    ):
+        raise RefinementRefused("lane_deleting", "this lane is being deleted")
+    run_ids = [selector.run_id for selector in asked.runs]
+    rows = await session.scalars(
+        sa.select(TraceRun).where(
+            TraceRun.workflow_id == workflow_id,
+            TraceRun.source_workflow_id.is_(None),
+            TraceRun.run_id == sa.any_(uuid_array(run_ids)),
+        )
+    )
+    by_id = {row.run_id: row for row in rows}
+    matched: list[TraceRun] = []
+    for selector in asked.runs:
+        row = by_id.get(selector.run_id)
+        if row is None or row.lane != selector.lane or row.folder != selector.folder:
+            raise RefinementRefused("run_missing", "this workflow has no such run")
+        matched.append(row)
+    verified: list[tuple[TraceRun, datetime]] = []
+    for row in matched:
+        if row.ended_at is None:
+            raise RefinementRefused("run_not_ended", "this run has not ended yet")
+        verified.append((row, row.ended_at))
+    return EvalInputs(
+        owner_id=owner_id,
+        workflow_id=workflow_id,
+        runs=[
+            EvalRunInput(
+                run_id=row.run_id,
+                lane=row.lane,
+                folder=row.folder,
+                started_at=_utc(row.started_at),
+                ended_at=_utc(ended_at),
+            )
+            for row, ended_at in verified
+        ],
+    )
 
 
 async def job_run(

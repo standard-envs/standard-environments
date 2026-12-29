@@ -1,0 +1,34 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1877-eval-inputs-endpoint"
+  at: "2026-12-29T07:24:48.969913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/in-app-docs.md for refinement and eval-inputs (0 matches), read its frontmatter covers list (lines 1-60) naming web/src/proxy.test.ts, and verified only two refinement eval-inputs matcher cases were added to web/src/proxy.test.ts. Did not review document persistence or upload behavior."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agy/sta-1877-eval-inputs-endpoint"
+  at: "2026-12-29T07:25:05.530420Z"
+  kind: reread
+  status: pass
+  method: "STA-1877 partial reread: checked ADR-0092 decision 5 table and decision 20, ADR-0108 decision 4 lane-deletion guard, security-threat-model.md route count and eval-inputs control note, and workos-auth-foundation.md AuthKit-exempt route list against internal_refinement.py, refinement_jobs.py, web/src/app/api/internal/refinement/[...path]/route.ts, web/src/proxy.ts, and web/src/lib/proxy-matcher.ts. Did not re-read unrelated sections or verify deployed behavior."
+  details: "Added job-only POST /api/internal/refinement/jobs/{job_id}/eval-inputs endpoint and web relay/proxy allowlist (STA-1877)."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agy/sta-1877-eval-inputs-endpoint"
+  at: "2026-12-29T07:25:05.530420Z"
+  kind: reread
+  status: pass
+  method: "STA-1877 partial reread: checked ADR-0092 decision 5 table and decision 20, ADR-0108 decision 4 lane-deletion guard, security-threat-model.md route count and eval-inputs control note, and workos-auth-foundation.md AuthKit-exempt route list against internal_refinement.py, refinement_jobs.py, web/src/app/api/internal/refinement/[...path]/route.ts, web/src/proxy.ts, and web/src/lib/proxy-matcher.ts. Did not re-read unrelated sections or verify deployed behavior."
+  details: "Added job-only POST /api/internal/refinement/jobs/{job_id}/eval-inputs endpoint and web relay/proxy allowlist (STA-1877)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/sta-1877-eval-inputs-endpoint"
+  at: "2026-12-29T07:25:05.530420Z"
+  kind: reread
+  status: pass
+  method: "STA-1877 partial reread: checked ADR-0092 decision 5 table and decision 20, ADR-0108 decision 4 lane-deletion guard, security-threat-model.md route count and eval-inputs control note, and workos-auth-foundation.md AuthKit-exempt route list against internal_refinement.py, refinement_jobs.py, web/src/app/api/internal/refinement/[...path]/route.ts, web/src/proxy.ts, and web/src/lib/proxy-matcher.ts. Did not re-read unrelated sections or verify deployed behavior."
+  details: "Added job-only POST /api/internal/refinement/jobs/{job_id}/eval-inputs endpoint and web relay/proxy allowlist (STA-1877)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/sta-1877-eval-inputs-endpoint"
+  at: "2026-12-29T07:25:05.530420Z"
+  kind: reread
+  status: pass
+  method: "STA-1877 partial reread: checked ADR-0092 decision 5 table and decision 20, ADR-0108 decision 4 lane-deletion guard, security-threat-model.md route count and eval-inputs control note, and workos-auth-foundation.md AuthKit-exempt route list against internal_refinement.py, refinement_jobs.py, web/src/app/api/internal/refinement/[...path]/route.ts, web/src/proxy.ts, and web/src/lib/proxy-matcher.ts. Did not re-read unrelated sections or verify deployed behavior."
+  details: "Added job-only POST /api/internal/refinement/jobs/{job_id}/eval-inputs endpoint and web relay/proxy allowlist (STA-1877)."
