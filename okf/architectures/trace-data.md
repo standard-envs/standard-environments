@@ -851,6 +851,10 @@ The list follows one viewer-scoped refinement notice. Delivery uses the same lis
 access check as the signed read, including when a share ends before a notice is delivered.
 
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
+On the list and detail pages (STA-1858), the client retains optional `builder.cli`, `round`,
+task `previous`, trial `steps`, `model`, seat `cli`/`model`, and `criteria` from the same
+read; `round` renders as plain text because eval records carry no `workflow_id`, and a task
+with both `previous` and `retry_of` links to `#task-<previous>` on the earlier eval.
 STA-1397 adds `GET /refinement/evals/{id}/reasons`, `.../tasks/{task}/files` (with `?path=` for
 one file's text) and `.../target`, the repository a task would go to and whether it is public.
 `POST /refinement/evals/{id}/tasks/{task}/decision` accepts, takes or drops

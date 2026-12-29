@@ -91,6 +91,7 @@ function RoundSteps({ round, team, why }: { round: EvalRound; team: boolean; why
       <Step name="Lint">{lintWords(checks.lint)}</Step>
       <Step name="Task review">{reviewWords(checks.check)}</Step>
       <Scores agents={agents} trials={round.trials} />
+      <StepScores agents={agents} trials={round.trials} />
       <Step name="Review of runs">{reviewWords(checks.analyze)}</Step>
       {agents.includes("team") ? <TeamRun trial={teamTrial} /> : null}
       {checks.report.length > 0 ? (
@@ -195,6 +196,54 @@ function Scores({ agents, trials }: { agents: readonly string[]; trials: readonl
   );
 }
 
+/** Per-step dimension scores for multi-step trials, scrolled horizontally on narrow screens. */
+function StepScores({ agents, trials }: { agents: readonly string[]; trials: readonly RoundTrial[] }) {
+  const withSteps = agents
+    .map((agent) => ({ agent, steps: trials.find((trial) => trial.agent === agent)?.steps ?? [] }))
+    .filter((entry) => entry.steps.length > 0);
+  const count = Math.max(0, ...withSteps.map((entry) => entry.steps.length));
+  if (count === 0) return null;
+  const dims = [...new Set(withSteps.flatMap((entry) => entry.steps.flatMap((step) => step.map((score) => score.dimension))))]
+    .sort((a, b) => Number(b === "reward") - Number(a === "reward"));
+  const columns = Array.from({ length: count }, (_, step) => step)
+    .flatMap((step) => withSteps.map(({ agent, steps }) => ({
+      key: `${agent}-${step}`,
+      label: `${TRIAL_HEADS[agent] ?? plain(agent)} ${step + 1}`,
+      scores: steps[step] ?? [],
+    })));
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label="Step scores" className="w-full max-w-full border-collapse text-left">
+        <thead>
+          <tr>
+            <th className="py-0.5 pr-2 font-normal text-muted">Step score</th>
+            {columns.map((column) => (
+              <th key={column.key} className="whitespace-nowrap py-0.5 pr-2 font-normal text-muted">{column.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="font-mono text-[11px]">
+          {dims.map((name) => (
+            <tr key={name}>
+              <th className="break-all py-0.5 pr-2 font-normal">{name}</th>
+              {columns.map((column) => {
+                const found = column.scores.find((score) => score.dimension === name);
+                return <td key={column.key} className="whitespace-nowrap py-0.5 pr-2">{found ? found.value.toFixed(2) : "—"}</td>;
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Optional CLI and model suffix for a team seat. */
+function seatModel(seat: RoundTrial["seats"][number]): string {
+  const parts = [seat.cli, seat.model].filter(Boolean);
+  return parts.length > 0 ? ` (${parts.join(" · ")})` : "";
+}
+
 /** What an agent of the team's trial did, and whether it saved its run. */
 function seatWords({ exit, trajectory }: RoundTrial["seats"][number]): string {
   if (exit === "not_started") return "did not start";
@@ -204,26 +253,49 @@ function seatWords({ exit, trajectory }: RoundTrial["seats"][number]): string {
   return `${ran}, ${trajectory ? "saved its run" : "saved no run"}`;
 }
 
-/** The team's one trial run: how it ended, its time and reported cost, and each agent. */
+/** Format one criterion's dimension, name, optional score and weight. */
+function criterionWords(item: NonNullable<RoundTrial["criteria"]>[number]): string {
+  const head = `${item.dimension} · ${item.name}`;
+  if (item.value === null && item.weight === null) return head;
+  const score = item.value === null ? "—" : item.value.toFixed(2);
+  const weight = item.weight === null ? "" : ` (weight ${item.weight})`;
+  return `${head}: ${score}${weight}`;
+}
+
+/** The team's one trial run: how it ended, its model, time and reported cost, seats, and criteria. */
 function TeamRun({ trial }: { trial: RoundTrial | undefined }) {
   if (!trial) return <Step name="Team run">Not run</Step>;
   const seats = trial.seats;
+  const criteria = trial.criteria ?? [];
   const ran = seats.filter((seat) => seat.exit !== "not_started").length;
   const line = [
     trial.status === "scored" ? "" : ended(trial),
     trial.scores.length === 0 && trial.status !== "no_score" ? "no score" : "",
+    trial.model || "",
     trial.seconds === null ? "" : formatSeconds(trial.seconds),
     trial.cost === null ? "" : `cost ${formatUsd(trial.cost)}`,
     seats.length > 0 ? `${ran} of ${seats.length} agents ran` : "",
   ].filter(Boolean);
   return (
-    <Step name="Team run">
-      <p>{line.join(" · ") || ended(trial)}</p>
-      <ul>
-        {seats.map((seat) => (
-          <li key={seat.seat}>{`${seat.seat}: ${seatWords(seat)}`}</li>
-        ))}
-      </ul>
-    </Step>
+    <>
+      <Step name="Team run">
+        <p>{line.join(" · ") || ended(trial)}</p>
+        <ul>
+          {seats.map((seat) => (
+            <li key={seat.seat} className="break-words">{`${seat.seat}${seatModel(seat)}: ${seatWords(seat)}`}</li>
+          ))}
+        </ul>
+      </Step>
+      {criteria.length > 0 ? (
+        <Step name="Criteria">
+          <ul className="space-y-0.5 font-mono text-[11px]">
+            {criteria.map((item, at) => (
+              // Two criteria can share a dimension and name across grader outputs.
+              <li key={`${at} ${item.dimension} ${item.name}`} className="break-words">{criterionWords(item)}</li>
+            ))}
+          </ul>
+        </Step>
+      ) : null}
+    </>
   );
 }
