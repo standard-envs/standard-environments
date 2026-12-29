@@ -5,7 +5,12 @@ export interface AnalyticsPage {
   /** Local comparison only. */
   readonly pathname: string;
   readonly page: string;
-  readonly personProperties: { email: string | null; organization_id: string | null };
+  readonly personProperties: {
+    email: string | null;
+    organization_id: string | null;
+    building?: string;
+    heard_about?: string;
+  };
 }
 
 type AllowedPage = () => AnalyticsPage | null;

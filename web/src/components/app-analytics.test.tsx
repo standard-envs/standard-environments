@@ -11,12 +11,18 @@ import { AnalyticsChoicesButton, AnalyticsConsentProvider } from "./analytics-co
 const browser = vi.hoisted(/** Observe what would cross the SDK boundary. */ () => ({
   events: [] as CaptureResult[], recording: false, loads: 0, org: "shared-org", changed: false,
   config: undefined as Partial<PostHogConfig> | undefined,
+  profile: undefined as { building: string | null; heardAbout: string | null } | undefined,
 }));
 const shell = vi.hoisted(/** Keep the signed-in tree, without its network transports. */ () => ({
   children: /** Render the provider's contents. */ ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@/components/app-shell", /** No navigation chrome. */ () => ({ AppShell: shell.children }));
 vi.mock("@/components/profile-gate", /** Skip reading a profile. */ () => ({ ProfileGate: shell.children }));
+vi.mock("@/data/profile-hooks", /** Simulate saved owner profile updates. */ () => ({
+  useProfile: /** Return the current account's saved fields. */ (userId: string) => ({
+    data: userId === "viewer" ? browser.profile : undefined,
+  }),
+}));
 vi.mock("@/data/access-reset", /** No cached reads. */ () => ({ AccessReset: vi.fn() }));
 vi.mock("@/lib/live-events", /** No subscriptions. */ () => ({ LiveEventsProvider: shell.children }));
 vi.mock("@/lib/zero-reads", /** No replica. */ () => ({ ZeroReadProvider: shell.children }));
@@ -96,6 +102,7 @@ afterEach(/** Isolate each account and choice. */ () => {
   browser.recording = browser.changed = false;
   browser.org = "shared-org";
   browser.config = undefined;
+  browser.profile = undefined;
 });
 
 it("waits for Allow, sends a clean view and click, and stops on No thanks", async () => {
@@ -203,4 +210,36 @@ it("masks inputs, attributes and replay addresses and honors denial before focus
   expect(browser.events).toHaveLength(2);
   act(/** Notice the other site's choice. */ () => { window.dispatchEvent(new Event("focus")); });
   expect(browser.recording).toBe(false);
+});
+
+it("sends saved answers only on the allowed person update", /** A profile can arrive after the initial view. */ async () => {
+  writeConsent("allow");
+  const tree = render(page("/mcp"));
+  await settle();
+  const base = { email: "member@example.test", organization_id: "shared-org" };
+  expect(browser.events[0]?.$set).toEqual(base);
+  browser.profile = { building: null, heardAbout: null };
+  tree.rerender(page("/mcp"));
+  await settle();
+  expect(browser.events.map(/** A skip adds no properties. */ (event) => event.event)).toEqual(["$set", "$pageview"]);
+  browser.profile = { building: "Robotics", heardAbout: "A friend" };
+  tree.rerender(page("/mcp"));
+  await settle();
+  expect(browser.events.at(-1)?.$set).toEqual({ ...base, building: "Robotics", heard_about: "A friend" });
+  expect(browser.events.filter(/** Count views. */ (event) => event.event === "$pageview")).toHaveLength(1);
+  fireEvent.click(screen.getByText("private-text"));
+  expect(JSON.stringify(browser.events.filter(/** Exclude the person updates. */ (event) => event.event !== "$set")))
+    .not.toMatch(/Robotics|A friend/);
+});
+
+it("keeps a skipped question out of the initial person properties after Allow", /** Consent may follow a partial save. */ async () => {
+  browser.profile = { building: null, heardAbout: "A friend" };
+  render(page("/benchmarks"));
+  await settle();
+  expect(browser.events).toEqual([]);
+  fireEvent.click(screen.getByText("Allow analytics"));
+  await settle();
+  expect(browser.events[0]?.$set).toEqual({
+    email: "member@example.test", organization_id: "shared-org", heard_about: "A friend",
+  });
 });

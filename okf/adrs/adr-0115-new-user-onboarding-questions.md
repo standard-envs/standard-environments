@@ -13,6 +13,8 @@ sources:
   - "services/api/src/ge_api/profile_schemas.py"
   - "web/src/components/profile-gate.tsx"
   - "web/src/data/profile-hooks.ts"
+  - "web/src/components/app-analytics.tsx"
+  - "web/src/lib/app-analytics.ts"
   - "services/zero/src/queries.ts"
 related:
   - "okf/runbooks/workos-auth-foundation.md"
@@ -47,6 +49,11 @@ as answered even if both answers are blank. The update matches the caller's
 account while its prompt is pending.
 A second submission reads the stored result. Ordinary Profile edits omit that
 object and preserve the answers.
+
+On pages permitted by [ADR-0114](adr-0114-signed-in-analytics.md), after Allow,
+send nonempty saved answers to PostHog as `building` and `heard_about` on the
+person profile. A save can update the profile without a page view. The form
+keeps drafts local. Google receives neither answer.
 
 ## Consequences
 
