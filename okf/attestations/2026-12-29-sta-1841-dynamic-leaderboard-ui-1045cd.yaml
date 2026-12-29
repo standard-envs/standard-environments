@@ -82,13 +82,6 @@
   status: unknown
   method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
   details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
-- note: "okf/architectures/analyze-board.md"
-  by: "codex/sta-1841-dynamic-leaderboard-ui"
-  at: "2026-12-29T10:58:55.049103Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
-  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
 - note: "okf/architectures/benchmark-builder.md"
   by: "codex/sta-1841-dynamic-leaderboard-ui"
   at: "2026-12-29T10:58:55.049103Z"
@@ -159,3 +152,10 @@
   status: unknown
   method: "Dependency-only: Searched for workflow, leaderboard, zero-display-sync, comparison and publication. The campaign and comparison experiment bodies were not reread."
   details: "These notes refer to the Zero architecture note."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T11:22:40.205090Z"
+  kind: reread
+  status: pass
+  method: "Read Analyze board lines 726\u2013728 against stored_dataset_rounds.py lines 831\u2013932 and _stored_snapshot_query lines 979\u20131044. Confirmed the shared predicate feeds counts and progress, and the rank window precedes filtering. Other passages were outside the reread."
+  details: "Verified the existing stored dataset page contract used by the new controls."
