@@ -2266,7 +2266,15 @@ never refuse the delete and are purged with the run, and its Add a judge request
 (`MAX_SELECTED_RUNS`) refuses until the rest are deleted from the benchmark Runs tab or task runs. A
 completed validity gate run's row goes with the version; the gate job's own row, with
 its submitter and spend, stays. A queued or running validity gate run of the version refuses, since
-its job names the task only on `validity_gate_runs`. Each custom benchmark that loses
+its job names the task only on `validity_gate_runs`.
+
+After reading the task row afresh, `_blockers` checks the remaining references
+and saved analyses together in one query. It counts each referencing column
+separately, even when several belong to the same table. `_others` checks ownership
+in one query and, for a non-admin, checks the owner's published benchmarks in
+another. Task and draft confirmation repeat these checks after locking the versions.
+
+Each custom benchmark that loses
 the member has its `updated_at` touched, as the other membership paths do; an archived benchmark loses the member too, since no route unarchives one and a refusal would keep the version for good. A predecessor whose `superseded_by_task_id` named the version is pointed at the version's own successor, so deleting v2 of v1, v2, v3 leaves v3 the one current version. A version deleted by another confirmation mid-admission answers 404. The owner's own `task_shares` grants and
 `task_owner_trusts` go with the version (`OWNERS_OWN`); a test walks every cascade
 from `tasks` and `run_groups` at any depth and fails on a table naming a person that

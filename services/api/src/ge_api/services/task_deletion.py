@@ -131,7 +131,8 @@ async def _blockers(
     )
     if row is None:
         raise TaskDeletionNotFound(f"no task {task.task_id} of yours to delete")
-    held = []
+    # Several columns can name the same table. Keep each count with its label.
+    checks: list[tuple[str, sa.Select]] = []
     for table, column, target in _blocking_columns():
         value = row[target]
         if value is None or (table.name in cleared and cleared[table.name] is None):
@@ -139,9 +140,7 @@ async def _blockers(
         rows = sa.select(sa.func.count()).select_from(table).where(column == value)
         if (theirs := cleared.get(table.name)) is not None:
             rows = rows.where(sa.not_(theirs))
-        count = await session.scalar(rows)
-        if count:
-            held.append(f"{table.name} ({count})")
+        checks.append((table.name, rows))
     sole_groups = (
         sa.select(RunGroupTask.group_id)
         .group_by(RunGroupTask.group_id)
@@ -150,7 +149,7 @@ async def _blockers(
         )
     )
     sources = sa.select(Analysis.analysis_id).where(Analysis.group_id.in_(sole_groups))
-    comparisons = await session.scalar(
+    comparisons = (
         sa.select(sa.func.count())
         .select_from(Analysis)
         .where(
@@ -164,7 +163,7 @@ async def _blockers(
             )
         )
     )
-    followups = await session.scalar(
+    followups = (
         sa.select(sa.func.count())
         .select_from(Analysis)
         .where(
@@ -172,11 +171,18 @@ async def _blockers(
             Analysis.analysis_id.not_in(sources),
         )
     )
-    if comparisons:
-        held.append(f"saved analysis comparisons ({comparisons})")
-    if followups:
-        held.append(f"saved analysis follow-ups ({followups})")
-    if await session.scalar(sa.select(sa.exists(sources))):
+    checks.append(("saved analysis comparisons", comparisons))
+    checks.append(("saved analysis follow-ups", followups))
+    batch = sa.select(
+        *(query.scalar_subquery() for _, query in checks), sa.exists(sources)
+    )
+    *counts, has_sources = (await session.execute(batch)).one()
+    held = [
+        f"{label} ({count})"
+        for (label, _), count in zip(checks, counts, strict=True)
+        if count
+    ]
+    if has_sources:
         held.append("saved analyses; delete them first")
     return sorted(set(held))
 
@@ -236,13 +242,16 @@ async def _others(
         checks[name] = sa.select(column).where(
             match, table.c[person].is_distinct_from(owner_id)
         )
-    held = []
-    for label, query in checks.items():
-        count = await session.scalar(
-            sa.select(sa.func.count()).select_from(query.subquery())
-        )
-        if count:
-            held.append(f"{count} of other people's {label}")
+    counts = [
+        sa.select(sa.func.count()).select_from(query.subquery()).scalar_subquery()
+        for query in checks.values()
+    ]
+    row = (await session.execute(sa.select(*counts))).one()
+    held = [
+        f"{count} of other people's {label}"
+        for label, count in zip(checks, row, strict=True)
+        if count
+    ]
     if is_admin:
         return held
     # The owner's own published benchmark is frozen too, as `require_unpublished` says.

@@ -8,6 +8,8 @@ group pinning it (`run_group_tasks`), and a harbor job with a scored trial.
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -26,6 +28,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services import owned_run_deletion
+from ge_api.services import task_deletion as deletion
 from ge_api.services.task_deletion import (
     CASCADE_OWNERS,
     CHILDREN_OF_OWNERS,
@@ -35,6 +38,7 @@ from ge_api.services.task_deletion import (
     _blocking_columns,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
@@ -131,6 +135,153 @@ def test_what_refuses_a_delete_is_read_from_the_schema() -> None:
         "trials",
         "tasks",
     }
+
+
+def _mapping(task: Task) -> Mock:
+    """The fresh row holds the values referenced by the schema's foreign keys."""
+    result = Mock()
+    result.mappings.return_value.one_or_none.return_value = {
+        "task_id": task.task_id,
+        "digest": task.digest,
+        "source_draft_revision_id": None,
+    }
+    return result
+
+
+async def test_blockers_batch_preserves_distinct_counts_and_analysis_reasons(
+    monkeypatch,
+):
+    """A composite reference can repeat a count or give different counts per column."""
+    task = Task(task_id=uuid4(), digest=_digest("sample"))
+    columns = [
+        ref
+        for name in ("task_drafts", "gate_history")
+        for ref in _blocking_columns()
+        if ref[0].name == name
+    ]
+    monkeypatch.setattr(deletion, "_blocking_columns", lambda: columns)
+    session = AsyncMock()
+    session.scalar.return_value = 0
+    counts = Mock()
+    counts.one.return_value = (1, 2, 3, 3, 3, 3, 4, 5, True)
+    session.execute.side_effect = [_mapping(task), counts]
+
+    assert await deletion._blockers(session, task) == [
+        "gate_history (3)",
+        "saved analyses; delete them first",
+        "saved analysis comparisons (4)",
+        "saved analysis follow-ups (5)",
+        "task_drafts (1)",
+        "task_drafts (2)",
+    ]
+    session.scalar.assert_not_awaited()
+    mapping, batch = session.execute.await_args_list
+    assert mapping.args[0].whereclause.compare(
+        Base.metadata.tables["tasks"].c.task_id == task.task_id
+    )
+    *references, comparisons, followups, sources = batch.args[0].selected_columns
+    applicable = [ref for ref in columns if ref[2] != "source_draft_revision_id"]
+    for query, (_, column, target) in zip(references, applicable, strict=True):
+        assert query.element.whereclause.compare(column == getattr(task, target))
+    assert "baseline_analysis_id IN" in str(comparisons)
+    assert "analysis_sources.source_analysis_id IN" in str(comparisons)
+    assert "previous_analysis_id IN" in str(followups)
+    assert "NOT IN" in str(followups)
+    assert "EXISTS" in str(sources)
+
+
+async def test_disappearing_task_stops_before_counting():
+    """A missing fresh row means the version went away during admission."""
+    task = Task(task_id=uuid4())
+    session = AsyncMock()
+    result = Mock()
+    result.mappings.return_value.one_or_none.return_value = None
+    session.execute.return_value = result
+    with pytest.raises(deletion.TaskDeletionNotFound, match=str(task.task_id)):
+        await deletion._blockers(session, task)
+    session.execute.assert_awaited_once()
+    session.scalar.assert_not_awaited()
+
+
+@pytest.mark.parametrize("admin", [True, False])
+async def test_ownership_batch_preserves_refusals_and_judge_exemptions(admin):
+    """Count foreign holdings in order and check the owner's publication separately."""
+    session = AsyncMock()
+    session.scalar.return_value = 1
+    result = Mock()
+    result.one.return_value = (2, 3, 0, 0, 0, 4, 0, 5, 0)
+    session.execute.return_value = result
+    task_id = uuid4()
+    expected = [
+        "2 of other people's runs",
+        "3 of other people's trials",
+        "4 of other people's mcp_intake",
+        "5 of other people's analyses",
+    ]
+    if not admin:
+        expected.append("1 published benchmark")
+    assert await deletion._others(session, task_id, OWNER, is_admin=admin) == expected
+    session.execute.assert_awaited_once()
+    assert session.scalar.await_count == (0 if admin else 1)
+    checks = list(session.execute.await_args.args[0].selected_columns)
+    assert len(checks) == 5 + len(CASCADE_OWNERS)
+    for check in checks:
+        assert "IS DISTINCT FROM" in str(check)
+    runs, trials = [
+        str(check.compile(compile_kwargs={"literal_binds": True}))
+        for check in checks[:2]
+    ]
+    assert "NOT (job_submissions.grading_purpose" in runs
+    assert "NOT (EXISTS" in trials
+    assert "job_submissions.job_id = trials.job_id" in trials
+    for sql in (runs, trials):
+        assert "grading_purpose = 'additional'" in sql
+        assert "trial_id = job_submissions.retry_of_trial_id" in sql
+        assert f"submitted_by IN ('{OWNER}')" in sql
+
+
+async def test_confirm_rechecks_blockers_after_locking(monkeypatch):
+    """A submission arriving before the locks must keep the version."""
+    task = Task(
+        task_id=uuid4(),
+        org="acme",
+        name="task",
+        version=1,
+        contributor_id=OWNER,
+        visibility=TaskVisibility.PRIVATE,
+        digest=_digest("task"),
+    )
+    session = AsyncMock()
+    session.get.return_value = task
+    session.scalars.return_value = []
+    session.scalar.return_value = 0
+    refs = [ref for ref in _blocking_columns() if ref[0].name == "submissions"]
+    monkeypatch.setattr(deletion, "_blocking_columns", lambda: refs)
+    blockers, holdings = _mapping(task), Mock()
+    blockers.one.return_value = (0, 0, 0, False)
+    holdings.one.return_value = (0,) * (5 + len(CASCADE_OWNERS))
+    session.execute.side_effect = [_mapping(task), blockers, holdings] * 2
+
+    async def lock(*args):
+        """The other transaction committed its submission before the lock."""
+        blockers.one.return_value = (1, 0, 0, False)
+
+    monkeypatch.setattr(deletion, "lock_versions", lock)
+    remove = AsyncMock()
+    monkeypatch.setattr(deletion, "remove_version", remove)
+    with pytest.raises(
+        deletion.TaskDeletionRefused, match=r"still used by submissions \(1\)"
+    ):
+        await deletion.delete_task(
+            session,
+            OWNER,
+            task.task_id,
+            None,
+            live_relay_store=AsyncMock(),
+            data_root=Path("."),
+            is_admin=True,
+        )
+    remove.assert_not_awaited()
 
 
 async def _held(session, task: Task, table: str) -> None:
