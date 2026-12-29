@@ -29,29 +29,35 @@ from ge_api.services.search_v2_revisions import SearchV2Revisions
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject, TooLarge
 
-type Pair = tuple[LocalFileStorage, SearchV2Manifest, str]
+type Pair = tuple[LocalFileStorage, SearchV2Manifest, str, str]
 
 
 @pytest.fixture(scope="module")
 async def published(
     tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[Path, SearchV2Manifest, str]:
-    """Build the common pair once with the production Tantivy writer."""
+) -> tuple[Path, SearchV2Manifest, str, str]:
+    """Build two generations once with the production Tantivy writer."""
     root = tmp_path_factory.mktemp("published")
     cas = root / "cas"
-    manifest, digest = await _publish(LocalFileStorage(cas), root, 7)
-    return cas, manifest, digest
+    storage = LocalFileStorage(cas)
+    async with asyncio.timeout(5):
+        (manifest, first), (_, second) = await asyncio.gather(
+            _publish(storage, root, 7, count=1),
+            _publish(storage, root, 8, count=2),
+        )
+    return cas, manifest, first, second
 
 
 @pytest.fixture
-def pair(tmp_path: Path, published: tuple[Path, SearchV2Manifest, str]) -> Pair:
+def pair(tmp_path: Path, published: tuple[Path, SearchV2Manifest, str, str]) -> Pair:
     """Give each test its own copy so corrupting a manifest stays local."""
-    cas, manifest, digest = published
-    return LocalFileStorage(shutil.copytree(cas, tmp_path / "cas")), manifest, digest
+    cas, manifest, first, second = published
+    storage = LocalFileStorage(shutil.copytree(cas, tmp_path / "cas"))
+    return storage, manifest, first, second
 
 
 async def _publish(
-    storage: LocalFileStorage, root: Path, content: int, count: int = 1
+    storage: LocalFileStorage, root: Path, content: int, count: int
 ) -> tuple[SearchV2Manifest, str]:
     """Write a new benchmark with distinct member versions."""
     benchmark = BenchmarkSearchDoc(
@@ -96,8 +102,7 @@ async def test_swap_retains_both_indexes_until_last_release(
     pair: Pair, tmp_path: Path
 ) -> None:
     """Swapping under two readers must leave the old pair usable until both exit."""
-    storage, _, first = pair
-    _, second = await _publish(storage, tmp_path, 8, count=2)
+    storage, _, first, second = pair
     holder = SearchV2Holder(storage, tmp_path / "reader")
     await holder.load(first)
     async with holder.acquire() as old:
@@ -128,7 +133,7 @@ async def _manifest(
 @pytest.mark.timeout(5)
 async def test_shutdown_retires_the_active_pair(pair: Pair, tmp_path: Path) -> None:
     """A shutdown stops new searches and leaves the running one alone."""
-    storage, _, digest = pair
+    storage, _, digest, _ = pair
     holder = SearchV2Holder(storage, tmp_path / "reader")
     with pytest.raises(SearchV2Unavailable) as error:
         holder.current()
@@ -145,7 +150,7 @@ async def test_shutdown_retires_the_active_pair(pair: Pair, tmp_path: Path) -> N
 
 async def test_no_downgrade_or_reextraction(pair: Pair, tmp_path: Path) -> None:
     """Old publications and repeated notices leave the active directory alone."""
-    storage, manifest, first = pair
+    storage, manifest, first, _ = pair
     older = await _manifest(storage, manifest, content_generation=6)
     same_revision = await _manifest(storage, manifest, access_generation=4)
     root = tmp_path / "reader"
@@ -177,7 +182,7 @@ async def test_incompatible_manifest(
     field: str,
 ) -> None:
     """A different format must fail before the artifact reaches disk."""
-    storage, manifest, first = pair
+    storage, manifest, first, _ = pair
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
     await holder.load(first)
@@ -193,7 +198,7 @@ async def test_incompatible_manifest(
 
 async def test_bad_manifest(pair: Pair, tmp_path: Path) -> None:
     """Unreadable, oversized and substituted CAS manifests cannot install a pair."""
-    storage, manifest, digest = pair
+    storage, manifest, digest, _ = pair
     holder = SearchV2Holder(storage, tmp_path / "reader")
     broken = await storage.put_bytes(b"{")
     with pytest.raises(ValueError):
@@ -220,7 +225,7 @@ async def test_staging_headroom(
     resource: str,
 ) -> None:
     """One byte short for archive plus unpacked files must reject before extraction."""
-    storage, manifest, digest = pair
+    storage, manifest, digest, _ = pair
     required = manifest.unpacked_bytes + await storage.stat(manifest.artifact_digest)
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
@@ -241,7 +246,7 @@ async def test_staging_headroom(
 @pytest.mark.timeout(5)
 async def test_budget_tracks_retired_generations(pair: Pair, tmp_path: Path) -> None:
     """Exactly two unpacked generations and a download fit until a lease retires."""
-    storage, manifest, first = pair
+    storage, manifest, first, _ = pair
     second = await _manifest(storage, manifest, content_generation=8)
     third = await _manifest(storage, manifest, content_generation=9)
     budget = 2 * manifest.unpacked_bytes + await storage.stat(manifest.artifact_digest)
@@ -263,7 +268,7 @@ async def test_budget_tracks_retired_generations(pair: Pair, tmp_path: Path) -> 
 @pytest.mark.parametrize("field", ["benchmark_count", "task_count", "unpacked_bytes"])
 async def test_wrong_pair_metrics(pair: Pair, tmp_path: Path, field: str) -> None:
     """Reject a mismatched manifest and clean up both directories together."""
-    storage, manifest, first = pair
+    storage, manifest, first, _ = pair
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
     await holder.load(first)
@@ -277,7 +282,7 @@ async def test_wrong_pair_metrics(pair: Pair, tmp_path: Path, field: str) -> Non
 
 async def test_wrong_schema(pair: Pair, tmp_path: Path) -> None:
     """Matching record counts alone cannot distinguish transposed indexes."""
-    storage, manifest, first = pair
+    storage, manifest, first, _ = pair
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
     await holder.load(first)
@@ -295,7 +300,7 @@ async def test_wrong_schema(pair: Pair, tmp_path: Path) -> None:
 
 async def test_broken_archive(pair: Pair, tmp_path: Path) -> None:
     """Neither a corrupt archive nor a missing one can displace a working pair."""
-    storage, manifest, first = pair
+    storage, manifest, first, _ = pair
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
     await holder.load(first)
@@ -316,8 +321,7 @@ async def test_cancel_during_extract(
     pair: Pair, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A cancelled load waits for extraction before removing its partial tree."""
-    storage, manifest, first = pair
-    second = await _manifest(storage, manifest, content_generation=8)
+    storage, _, first, second = pair
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
     await holder.load(first)
@@ -348,7 +352,7 @@ async def test_cancel_during_extract(
 
 async def test_live_binding(pair: Pair, tmp_path: Path) -> None:
     """Grant changes invalidate cursors without asking for a rebuild."""
-    storage, _, digest = pair
+    storage, _, digest, _ = pair
     holder = SearchV2Holder(storage, tmp_path / "reader")
     await holder.load(digest)
     session = Mock(spec=AsyncSession)
@@ -380,8 +384,7 @@ async def test_concurrent_publications(
     pair: Pair, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Overlapping loads must leave one complete pair."""
-    storage, manifest, first = pair
-    second = await _manifest(storage, manifest, content_generation=8)
+    storage, _, first, second = pair
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
     started = asyncio.Event()

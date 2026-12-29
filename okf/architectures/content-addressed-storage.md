@@ -340,6 +340,9 @@ data-dir path that does not name its host and reason.
 The [Search v2 writer](catalog-search-index.md#search-v2-index-pair) uses
 `SCRATCH` for the two indexes it packs with `put_dir`. It removes the staging
 tree in `finally` and stores the manifest separately with `put_bytes`.
+The [Search v2 reader](catalog-search-index.md#loading-a-search-v2-pair)
+uses `DERIVED` for the pair it unpacks with `extract_dir`. A retired pair
+stays on disk until its last reader exits.
 The `STREAM` entry covers the [workflow ZIP](trace-data.md#downloading-a-workflow-sta-1417)
 reader's bounded in-memory GCS requests for one response.
 
