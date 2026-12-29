@@ -657,7 +657,7 @@ async def save_trial_display(
             del content, metadata, chunks
         if actors is not None:
             await session.close()
-            rows = await run_in_projection_slot(partial(actors.rows, resolved))
+            rows = await run_in_projection_slot(actors.rows)
             if await _still_asked(session, trial_id, source, generation):
                 await save_actor_rows(session, trial_id, rows)
                 await session.commit()

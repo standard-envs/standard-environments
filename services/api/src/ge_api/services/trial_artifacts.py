@@ -1320,15 +1320,11 @@ def agent_files(
     suffixes: tuple[str, ...],
     max_bytes: int,
 ) -> Iterator[list[bytes]]:
-    """Read each file whose path under a step's `agent/` matches *pattern*, once per
-    suffix; "" names the trial's own. An absent or unsafe one is empty. Blocking."""
+    """Read each file whose path under a step's `agent/`, or the root one, matches
+    *pattern*, once per suffix; an absent or unsafe one is empty. Blocking."""
     homes: list[tuple[str, ...]]
     if step_names:
-        homes = [
-            ("steps", name, "agent") if name else ("agent",)
-            for name in step_names
-            if not name or is_step_name(name)
-        ]
+        homes = [("steps", name, "agent") for name in step_names if is_step_name(name)]
     else:
         homes = [entry.segments for entry in _agent_trajectory_entries(resolved)]
     found: dict[tuple[str, ...], list[str]] = {home: [] for home in homes}
@@ -1340,13 +1336,12 @@ def agent_files(
                 inside = (os.path.relpath(f"{folder}/{name}", top) for name in names)
                 files.extend(filter(pattern.fullmatch, inside))
     else:
-        depths = {len(home) for home in found}
+        depth = max(map(len, found), default=0)
         for path in resolved.tree.entries:
-            for depth in depths if path.startswith(base) else ():
+            if path.startswith(base):
                 *folders, file = path[len(base) :].split("/", depth)
-                home = tuple(folders)
-                if len(home) == depth and home in found and pattern.fullmatch(file):
-                    found[home].append(file)
+                if tuple(folders) in found and pattern.fullmatch(file):
+                    found[tuple(folders)].append(file)
     for home, files in found.items():
         for file in files:
             *folders, filename = file.split("/")

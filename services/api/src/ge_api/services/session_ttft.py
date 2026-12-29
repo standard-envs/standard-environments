@@ -370,13 +370,14 @@ def member_session_ttft(
     step: str | None = None,
     model: str | None = None,
 ) -> tuple[tuple[float, ...], int, int] | None:
-    """Read just this member's sessions using its CLI and optional step and model; the
-    step "" is the trial's own folder."""
+    """Read just this member's sessions using its CLI and optional step and model."""
     from ge_api.services.trace_metrics import MAX_METRIC_FOLD_BYTES
 
     reader = SESSION_READERS.get(harness)
     path = f"agent/{seat_name}/trajectory.json"
-    if reader is None or not is_seat_trace(f"steps/{step}/{path}" if step else path):
+    if reader is None or not is_seat_trace(
+        path if step is None else f"steps/{step}/{path}"
+    ):
         return None
     pattern = re.compile(f"{re.escape(seat_name)}/(?:{reader.pattern.pattern})")
     files = agent_files(

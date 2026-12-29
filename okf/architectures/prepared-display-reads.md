@@ -164,16 +164,18 @@ The same preparation stores each seat's metrics in `trial_actor_metric_projectio
 prepared from a new source.
 `extract_playback` shows each seat's document to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
-written. After the last trajectory, `ActorPass.rows` reads the seats' session
-files in one more projection slot, with no database connection held. The rows are saved in one transaction, 500 to
+written. After the last trajectory, `ActorPass.rows` builds the rows in one more projection slot, with no
+database connection held. It opens no file. The rows are saved in one transaction, 500 to
 a statement, if the trial's source and queue generation have not moved.
 
 | `kind` | `phase` | `actor` | Holds |
 | -- | -- | -- | -- |
 | `seat` | empty | seat | the seat over the whole trial |
 
-A trial has one row for each seat. A trial with more than 1,024 seats gets none on any lane, the limit that
-the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an earlier import of it left are deleted.
+A trial has one row for each seat in `trial_team_members`, and one for each other seat folder with a listed
+trajectory. A trial with more than 1,024 seats in that table gets none on any lane, the limit that
+the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an earlier import of it left are
+deleted. When only the other folders bring it past 1,024, they get no row and the seats in the table keep theirs.
 The table also allows a `phase` row, one step, and a `step_seat` row, one seat in one step. Nothing writes them,
 or fills `score`, until STA-1839-C.
 
@@ -186,6 +188,11 @@ or fills `score`, until STA-1839-C.
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
   large for its column is stored as unknown, and so are both counts of a seat with no readable trace and of a
   recorded amount when no call was read.
+- A count of reasoning tokens, truncated turns or tool errors is stored only when every turn or call recorded it,
+  since the boards leave a partial value out. `document.metrics` keeps the partial count of the first and the last,
+  with how much it covers.
+- A seat's session files are not read until STA-1839-C, so until then its first-token times are the gateway's or
+  empty. A seat whose calls do not pass GE's gateway has none.
 - A seat's tokens and cost come from its own trace. The cost is the trace's own total. Else its calls are priced,
   each turn at its own time, and last comes the estimate that its CLI sealed, which stays in
   `estimated_cost_usd`.

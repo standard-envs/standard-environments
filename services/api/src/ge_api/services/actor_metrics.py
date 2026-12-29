@@ -1,4 +1,4 @@
-"""Metrics of each seat of a trial, from the files its display pass reads."""
+"""Metrics of each seat of a trial, from the trajectories its display pass reads."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     TrialActorMetricProjection,
     TrialTeamMember,
 )
-from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS, _instant, seat_ttft
+from ge_api.services.gateway_ttft import _instant, seat_ttft
 from ge_api.services.metric_registry import TrialMetricInput, _seconds, extract_metrics
 from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.seat_cost import (
@@ -31,7 +31,6 @@ from ge_api.services.seat_cost import (
     seat_cost,
     seat_prices,
 )
-from ge_api.services.session_ttft import member_session_ttft
 from ge_api.services.trace_metrics import (
     EXTRACTOR_VERSION,
     compact_trajectory,
@@ -40,7 +39,6 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.trace_outline import mapping, objects
 from ge_api.services.trace_tool_metrics import TraceProjectionLimitExceeded
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_cli_core.models.model_providers import PROXY_PROVIDERS
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_cli_core.team import is_seat_trace
@@ -52,7 +50,6 @@ from ge_core.harbor.trajectory_metrics import (
     metric_number,
     trajectory_metrics,
 )
-from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import ModelPrice
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
@@ -60,7 +57,8 @@ from ge_core.run_plugins import SEAT_ROLE_PREFIX
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
 ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 1
 #: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 32. Review
-#: finding (limit bytes) shown invalid: 122 MB peaked at 815 MB in 1 row, 822 in 400.
+#: finding (limit bytes) shown invalid: 122 MB peaked at 815 MB in 1 row, 822 in 400
+#: (2026-12-29).
 SAVE_BATCH_ROWS = 500
 #: Columns the score drain owns: a saver's rewrite of them alone is no change.
 TTFT_COLUMNS = ("ttft_p50_ms", "ttft_p90_ms", "ttft_source")
@@ -111,8 +109,6 @@ class _Part:
     figures: dict[str, Any]
     document: dict[str, Any] | None
     cost: SeatCostSummary
-    #: The session's percentiles, the calls timed and the calls made.
-    timing: tuple[tuple[float, ...], int, int] | None = None
 
 
 def _identity(
@@ -198,22 +194,6 @@ def _trace_calls(
     return calls
 
 
-def _split(
-    resolved: ResolvedTrialArtifacts, under: str
-) -> Callable[[str], ResolvedTrialArtifacts]:
-    """*resolved* by folder of *under*, in one pass: one for each of 800 took 3 s."""
-    if (tree := resolved.tree) is None:
-        return lambda _: resolved
-    start = f"{resolved.trial_dir.as_posix()}/{under}"
-    found: defaultdict[str, dict[str, LayerEntry]] = defaultdict(dict)
-    for path, entry in tree.entries.items():
-        if path.startswith(start):
-            found[path[len(start) :].partition("/")[0]][path] = entry
-    return lambda name: replace(
-        resolved, tree=replace(tree, entries=found.get(name, {}))
-    )
-
-
 def _or_harness(cost: SeatCostSummary, usage: Mapping[str, Any]) -> SeatCostSummary:
     """*cost*, else the whole estimate that the CLI sealed in its trace."""
     guess = usage.get("estimated_cost_usd")
@@ -229,7 +209,8 @@ def _own_cost(amount: float, calls: int) -> SeatCostSummary:
 
 
 def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
-    """The count columns and working time that one seat's trace states."""
+    """The count columns and working time that one seat's trace states; a count that not
+    every part of it recorded is unknown, as on the boards."""
     if document is None:
         return {}
     harness = mapping(document.get("trace_metadata")).get("agent")
@@ -239,7 +220,9 @@ def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
     stamps = [t["at"] for t in document.get("trace_steps", ()) if t["at"] is not None]
     return {
         **{
-            column: int(found[key].value) if key in found else None
+            column: int(count.value)
+            if (count := found.get(key)) is not None and count.complete
+            else None
             for column, key in _COUNTS.items()
         },
         "agent_seconds": _seconds({"started_at": stamps[0], "finished_at": stamps[-1]})
@@ -255,7 +238,7 @@ class ActorPass:
     trial_id: UUID
     source: str
     steps: dict[str, Mapping[str, Any]]
-    members: dict[str, str | None]
+    members: Collection[str]
     routes: dict[str, PluginRunGatewayRoute]
     prices: dict[str, ModelPrice]
     #: Masks what the run's own scrubber knows, before anything is kept.
@@ -277,7 +260,11 @@ class ActorPass:
         if path.startswith("steps/"):
             self.stepped = True
             return False
-        self.traces.setdefault(path.split("/")[-2], None)
+        seat = path.split("/")[-2]
+        # One folder past the limit is enough for `rows` to leave such ones out.
+        if seat not in self.members and len(self.traces) > _MAX_RETAINED_STEP_ENTRIES:
+            return False
+        self.traces.setdefault(seat, None)
         return True
 
     def observe(self, path: str, document: dict[str, Any]) -> None:
@@ -301,8 +288,8 @@ class ActorPass:
             self.room -= size
             trace.document = compact
 
-    def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
-        """A row for each seat. Blocking."""
+    def rows(self) -> list[dict[str, Any]]:
+        """A row for each seat. Blocking, though it opens no file."""
         # As the retained metrics do: 300,000 names in one import took 332 MB
         # (2026-12-29). The save then clears the rows of an earlier import.
         if len(self.members) > _MAX_RETAINED_STEP_ENTRIES:
@@ -311,15 +298,19 @@ class ActorPass:
         # seat. A seat that ran in steps keeps an empty row until STA-1839-C reads it.
         stepped = self.stepped or any(map(result_team_seats, self.steps.values()))
         empty = _Part({}, None, seat_cost([]))
-        files = _split(resolved, "agent/")
+        seats = {*self.members, *({} if stepped else self.traces)}
+        # Folders of no stored seat are left out past the limit. Were stored ones too,
+        # `current_actor_trials`, which sees no folder, would ask again each time.
+        if len(seats) > _MAX_RETAINED_STEP_ENTRIES:
+            seats = {*self.members}
         return [
-            self._row(seat, empty if stepped else self._seat(files(seat), seat))
-            for seat in sorted({*self.members, *({} if stepped else self.traces)})
+            self._row(seat, empty if stepped else self._seat(seat))
+            for seat in sorted(seats)
         ]
 
-    def _seat(self, resolved: ResolvedTrialArtifacts, seat: str) -> _Part:
-        """One seat over the whole trial, from its own trace and its CLI's session. Its
-        launch times and its hub's counts and cost come with STA-1839-C."""
+    def _seat(self, seat: str) -> _Part:
+        """One seat over the whole trial, from its own trace. Its session's first-token
+        times and its hub's times, counts and cost come with STA-1839-C."""
         trace = self.traces.get(seat)
         document = trace.document if trace else None
         usage = trace.usage if trace else {}
@@ -331,21 +322,10 @@ class ActorPass:
                 (extra[key] for key in WRITE_TOTAL_KEYS if key in extra), None
             ),
         }
-        told = mapping((document or {}).get("trace_metadata"))
-        # Review finding (a nameless trace is read as the CLI "unknown") shown invalid:
-        # ATIF requires the name, Harbor's four converters write the readers' own keys,
-        # and `observed_cli` is that same name, from the trace before the launcher.
         return _Part(
             figures if trace else {},
             document,
             _or_harness(trace.cost, usage) if trace else seat_cost([]),
-            member_session_ttft(
-                resolved,
-                seat,
-                told.get("agent") or self.members.get(seat) or "",
-                step="",
-                model=told.get("model"),
-            ),
         )
 
     def _row(self, seat: str, part: _Part) -> dict[str, Any]:
@@ -355,15 +335,7 @@ class ActorPass:
         document = part.document or {"trace_status": "unavailable"}
         metrics = document.setdefault("metrics", {})
         available = document["trace_status"] == "available"
-        cost, timing = part.cost, part.timing
-        pair: tuple[Any, ...] = (None, None, None)
-        if timing is not None:
-            values, timed, calls = timing
-            pair = (*values, "session")
-            for key, value in zip(TTFT_METRIC_KEYS, values, strict=True):
-                metrics[key] = measurement(
-                    value, "the CLI's saved session", timed, calls
-                )
+        cost = part.cost
         if cost.known_subtotal_usd is not None:
             metrics["known_cost_usd"] = measurement(
                 cost.known_subtotal_usd,
@@ -383,7 +355,7 @@ class ActorPass:
             "scrub_fingerprint": self.fingerprint,
             "status": "available" if available else "unavailable",
             **{column: part.figures.get(column) for column in _FIGURES},
-            **dict(zip(TTFT_COLUMNS, pair, strict=True)),
+            **dict.fromkeys(TTFT_COLUMNS),
             "cost_usd": cost.measured_usd,
             "estimated_cost_usd": cost.estimated_usd,
             "cost_source": cost.cost_source,
@@ -403,19 +375,34 @@ def _with_roster(source: str, roster: Iterable[tuple[str, str | None]]) -> str:
     return hashlib.sha256(json.dumps([source, sorted(roster)]).encode()).hexdigest()
 
 
+async def _rosters(
+    session: AsyncSession, trial_ids: Iterable[UUID]
+) -> defaultdict[UUID, list[tuple[str, str | None]]]:
+    """Each trial's seats and their CLIs, cut at the first past the limit: an import can
+    name 300,000, and the count is then all that is used."""
+    member = TrialTeamMember
+    given = sa.func.unnest(uuid_array(trial_ids)).table_valued("trial_id")
+    asked = given.render_derived(name="asked")
+    seats = (
+        sa.select(member.trial_id, member.seat_name, member.observed_cli)
+        .where(member.trial_id == asked.c.trial_id)
+        .limit(_MAX_RETAINED_STEP_ENTRIES + 1)
+        .lateral()
+    )
+    rosters = defaultdict[UUID, list[tuple[str, str | None]]](list)
+    for seat in await session.execute(
+        sa.select(seats).join_from(asked, seats, sa.true())
+    ):
+        rosters[seat.trial_id].append((seat.seat_name, seat.observed_cli))
+    return rosters
+
+
 async def current_actor_trials(
     session: AsyncSession, sources: Mapping[UUID, str]
 ) -> set[UUID]:
     """The trials, each with its source, whose every stored row is of that source, their
     seats and this extractor; one with too many seats must have no row."""
-    table, member = TrialActorMetricProjection, TrialTeamMember
-    rosters: defaultdict[UUID, list[tuple[str, str | None]]] = defaultdict(list)
-    for seat in await session.execute(
-        sa.select(member.trial_id, member.seat_name, member.observed_cli).where(
-            member.trial_id == sa.any_(uuid_array(sources))
-        )
-    ):
-        rosters[seat.trial_id].append((seat.seat_name, seat.observed_cli))
+    table, rosters = TrialActorMetricProjection, await _rosters(session, sources)
     versions: dict[UUID, set[tuple[str, int]]] = {}
     for row in await session.execute(
         sa.select(table.trial_id, table.source_revision, table.extractor_version).where(
@@ -459,20 +446,13 @@ async def actor_pass(
 ) -> ActorPass | None:
     """What a trial's rows need from the database; None when there is none to write."""
     table = TrialActorMetricProjection
-    members = {
-        row.seat_name: row.observed_cli
-        for row in await session.execute(
-            sa.select(TrialTeamMember.seat_name, TrialTeamMember.observed_cli).where(
-                TrialTeamMember.trial_id == trial.trial_id
-            )
-        )
-    }
+    roster = (await _rosters(session, [trial.trial_id]))[trial.trial_id]
     masked = set(
         await session.scalars(
             sa.select(table.scrub_fingerprint).where(table.trial_id == trial.trial_id)
         )
     )
-    if not members and not masked:
+    if not roster and not masked:
         return None
     # The backfill cannot see a new secret: building each trial's scrubber reads the
     # secret store. The transcripts' own check has the same limit.
@@ -495,9 +475,9 @@ async def actor_pass(
     }
     return ActorPass(
         trial.trial_id,
-        _with_roster(source, members.items()),
+        _with_roster(source, roster),
         step_records(trial.harbor_payload),
-        members,
+        {seat for seat, _ in roster},
         routes,
         await seat_prices(session),
         lambda text: scrub(scrubber(text)),
@@ -571,22 +551,18 @@ async def save_actor_rows(
 
 
 async def refresh_seat_ttft(session: AsyncSession, trials: Mapping[UUID, UUID]) -> bool:
-    """Give seats the gateway's first-token pair, else their own; True on a change."""
+    """Give seats the gateway's first-token pair while its calls are kept, else none;
+    True on a change."""
     table = TrialActorMetricProjection
     key = (table.trial_id, table.phase, table.actor)
-    p50, p90 = (
-        table.document["metrics"][name]["value"].as_float() for name in TTFT_METRIC_KEYS
-    )
     timed = await seat_ttft(session, set(trials.values()))
-    # A save shows the session's pair, so no other seat can change: reading 204,800
-    # imported ones took 1.8 s and 140 MiB (2026-12-29).
+    # No other seat can change: reading 204,800 imported ones took 1.8 s and 140 MiB
+    # (2026-12-29).
     query = (
         sa.select(
             table.trial_id,
             table.actor,
             *(getattr(table, name) for name in TTFT_COLUMNS),
-            p50.label("session_p50"),
-            p90.label("session_p90"),
         )
         .where(
             table.trial_id == sa.any_(uuid_array(trials)),
@@ -608,10 +584,8 @@ async def refresh_seat_ttft(session: AsyncSession, trials: Mapping[UUID, UUID]) 
         last = (rows[-1].trial_id, "", rows[-1].actor)
         for row in rows:
             shown = {name: getattr(row, name) for name in TTFT_COLUMNS}
-            pair, source = timed.get((row.trial_id, row.actor)), "gateway"
-            if pair is None:
-                pair, source = (row.session_p50, row.session_p90), "session"
-            wanted = (*pair, None if None in pair else source)
+            pair = timed.get((row.trial_id, row.actor))
+            wanted = (None, None, None) if pair is None else (*pair, "gateway")
             if wanted == tuple(shown.values()):
                 continue
             changed = True

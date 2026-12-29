@@ -450,8 +450,8 @@ class TrialActorMetricProjection(Base):
     n_reasoning_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     wall_seconds: Mapped[float | None] = mapped_column(sa.Float)
     agent_seconds: Mapped[float | None] = mapped_column(sa.Float)
-    #: The gateway's pair for a seat once the score drain has read it, else the
-    #: session's, which `document` keeps (ADR-0035).
+    #: The gateway's pair for a seat while its calls are kept, written by the score
+    #: drain; the session's is not stored until STA-1839-C (ADR-0035).
     ttft_p50_ms: Mapped[float | None] = mapped_column(sa.Float)
     ttft_p90_ms: Mapped[float | None] = mapped_column(sa.Float)
     ttft_source: Mapped[str | None] = mapped_column(sa.Text)

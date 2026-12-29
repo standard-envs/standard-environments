@@ -110,3 +110,24 @@
   status: pass
   method: "Read the paragraph on a seat's tokens and cost against _seat_tokens and _seat_cost in team_evidence.py. The rest of the note was not re-read."
   details: "STA-1839 round 11: the two functions keep the names they have on main."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T18:53:08.863364Z"
+  kind: reread
+  status: pass
+  method: "Read the section on seat metrics against ActorPass (expect, observe, rows, _seat, _row), _document_figures, _rosters, current_actor_trials and refresh_seat_ttft in actor_metrics.py and save_trial_display in trial_display.py. The rest of the note was not re-read."
+  details: "STA-1839 round 12: the pass opens no session file until STA-1839-C; a partial count is unknown; past 1,024 only the seats in trial_team_members get rows."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T18:53:10.220029Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on trial_actor_metric_projections against refresh_seat_ttft and ActorPass._row in actor_metrics.py. The rest of the note was not re-read."
+  details: "STA-1839 round 12: seat rows keep the gateway's first-token pair only; the session's follows in STA-1839-C."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T18:53:11.608302Z"
+  kind: reread
+  status: pass
+  method: "Read decision 4 against rows and _seat in actor_metrics.py. The other decisions were not checked again."
+  details: "STA-1839 round 12: first-token times from a seat's session files follow in STA-1839-C."

@@ -3,16 +3,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import pickle
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -27,7 +25,7 @@ from test_private_family_trigger_registry import (
     _load_module,
     _replay_trigger_chain,
 )
-from test_session_ttft import CODEX, _codex, _stored
+from test_session_ttft import CODEX, _codex
 
 from ge_api.db.tables import TrialActorMetricProjection, TrialDisplayProjection
 from ge_api.services import (
@@ -41,7 +39,7 @@ from ge_api.services import (
 from ge_api.services.actor_metrics import ActorPass
 from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.trace_metrics import compact_trajectory
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, StoredTree
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_cli_core.scrubber import Scrubber
 from ge_core.harbor.team_evidence import parse_team_evidence
 from ge_core.ports.model_gateway import ModelPrice
@@ -137,7 +135,13 @@ LEAD = _trace(
             ]
         },
     ),
-    _turn(60, (("mcp__github__search", {}),), metrics=_usage(2000, 60, 1000)),
+    _turn(
+        60,
+        (("mcp__github__search", {}),),
+        metrics=_usage(2000, 60, 1000),
+        extra={"stop_reason": "end_turn"},
+        observation={"results": [{"source_call_id": "60-0", "extra": {}}]},
+    ),
 )
 DEV_BUILD = _trace(
     "codex",
@@ -181,8 +185,8 @@ def _write(root: Path, files: dict[str, Any]) -> None:
 
 
 def _team_files() -> dict[str, Any]:
-    """A lead and a developer, each with its own trace, and their hub's logs, which
-    are not read until STA-1839-C."""
+    """A lead and a developer, each with its own trace, and their hub's logs and a
+    session, which are not read until STA-1839-C."""
     launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
     return {
         "agent/lead/trajectory.json": LEAD,
@@ -439,8 +443,7 @@ async def test_actor_metrics_extracts_all_seat_metrics_in_one_pass_off_db_sessio
     dev = rows[("", "dev")]
     assert _picked(dev, "status", *tokens, "turns") == ("available", 400, 0, 40, 2)
     assert _picked(dev, *COST) == (0.75, None, 2, 2)
-    ttft = ("ttft_p50_ms", "ttft_p90_ms", "ttft_source")
-    assert _picked(dev, *ttft) == (220, 316, "session")
+    assert _picked(dev, *actor_metrics.TTFT_COLUMNS) == (None, None, None)
     assert _picked(dev, "wall_seconds", "agent_seconds") == (None, 30)
 
     trajectories = {n: c for n, c in read.items() if n.endswith("trajectory.json")}
@@ -448,7 +451,7 @@ async def test_actor_metrics_extracts_all_seat_metrics_in_one_pass_off_db_sessio
         "agent/lead/trajectory.json": 1,
         "agent/dev/trajectory.json": 1,
     }
-    assert max(read.values()) == 1, read
+    assert not {n for n in read if "/sessions/" in n or "/hub/" in n}
 
 
 @pytest.mark.parametrize("damaged", [False, True])
@@ -460,7 +463,6 @@ async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
     files = {
         "agent/dev/trajectory.json": DEV_CHECK,
         "steps/build/agent/trajectory.json": LEAD,
-        f"steps/build/agent/{CODEX}": _codex(400),
         **{f"steps/build/{name}": body for name, body in _team_files().items()},
     }
     if damaged:
@@ -473,8 +475,8 @@ async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
     rows = run.actor_rows
     assert set(rows) == {("", "dev"), ("", "lead")}
     assert {row["status"] for row in rows.values()} == {"unavailable"}
-    shown = ("turns", "n_input_tokens", *COST, "ttft_p50_ms")
-    assert _picked(rows[("", "dev")], *shown) == (None,) * 7
+    shown = ("turns", "n_input_tokens", *COST)
+    assert _picked(rows[("", "dev")], *shown) == (None,) * 6
 
 
 async def test_a_step_that_names_seats_leaves_the_trials_own_folder_out(
@@ -583,11 +585,9 @@ def _extract(
     steps: dict[str, Any] | None = None,
     route: Any = None,
     seats: tuple[str, ...] = ("dev",),
-    stored: ResolvedTrialArtifacts | None = None,
 ) -> dict[tuple[str, str], dict[str, Any]]:
-    """The rows of the files under *root*, or of their *stored* tree, read as a display
-    pass reads them."""
-    artifacts = stored or ResolvedTrialArtifacts(
+    """The rows of the files under *root*, read as a display pass reads them."""
+    artifacts = ResolvedTrialArtifacts(
         uuid4(), root, root, "team-harness" if seats else "codex", tree=None
     )
     routes = {"dev": route} if route else {}
@@ -606,73 +606,7 @@ def _extract(
         name = path.relative_to(root).as_posix()
         if actors.expect(name):
             trial_display.extract_playback(artifacts, name, str, actors.observe)
-    return {(row["phase"], row["actor"]): row for row in actors.rows(artifacts)}
-
-
-def test_a_trials_files_are_listed_once_for_all_its_seats() -> None:
-    """Building the rows of 800 parts took 3 s when each one went through all files."""
-
-    class Listed(dict[str, Any]):
-        """Stored entries that count how often they are gone through."""
-
-        passes = 0
-
-        def items(self) -> Any:
-            """Count one pass over the entries."""
-            self.passes += 1
-            return super().items()
-
-        def __iter__(self) -> Any:
-            """Count one pass over the paths."""
-            self.passes += 1
-            return super().__iter__()
-
-    seats = [f"dev{n}" for n in range(20)]
-    root = PurePosixPath("job/trial")
-    entries = Listed({f"{root}/agent/{seat}/{CODEX}": MagicMock() for seat in seats})
-    tree = StoredTree(MagicMock(), entries)
-    artifacts = ResolvedTrialArtifacts(
-        uuid4(), root, root.parent, "team-harness", tree=tree
-    )
-    members: dict[str, str | None] = dict.fromkeys(seats, "codex")
-    actors = ActorPass(uuid4(), "rev", {}, members, {}, {}, str, "fp", 1)
-    actors.traces = dict.fromkeys(seats)
-    assert len(actors.rows(artifacts)) == 20
-    assert entries.passes == 1
-
-
-async def test_a_stored_trial_gives_the_rows_of_its_local_files(tmp_path: Path) -> None:
-    """A shipped run is read from its bucket's tree, its sessions included."""
-    root = tmp_path / "trial"
-    _write(root, _team_files())
-    seats = ("dev", "lead")
-    local = _extract(root, seats=seats)
-    stored = await _stored(root, "team-harness")
-    stored = replace(stored, trial_id=UUID(int=0), team_members_enabled=True)
-    found = await asyncio.to_thread(_extract, root, seats=seats, stored=stored)
-    assert found == {
-        key: {**row, "trial_id": stored.trial_id} for key, row in local.items()
-    }
-    assert found[("", "dev")]["ttft_p50_ms"] == 220
-
-
-async def test_seat_files_beside_a_steps_folder_keep_their_session(
-    prepare: Callable[..., Any], tmp_path: Path
-) -> None:
-    """The trial's own `agent/` is read by name, also beside a step's folder."""
-    _write(
-        tmp_path / "trial",
-        {
-            "agent/dev/trajectory.json": DEV_CHECK,
-            f"agent/dev/{CODEX}": _codex(500, model=LISTED),
-            "steps/build/verifier/reward.txt": b"1",
-        },
-    )
-    run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=("dev",))
-    await prepare(run)
-    row = run.actor_rows[("", "dev")]
-    assert _picked(row, *COST) == (None, pytest.approx(0.00147), 1, 1)
-    assert _picked(row, "ttft_p50_ms", "ttft_source") == (500, "session")
+    return {(row["phase"], row["actor"]): row for row in actors.rows()}
 
 
 @pytest.mark.parametrize(
@@ -797,9 +731,9 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     run = SavedRun({}, seats=("dev",))
     rows = actor_metrics.ActorPass.rows
 
-    def meanwhile(self: Any, resolved: Any) -> Any:
-        """Change the run while its sessions are read."""
-        found = rows(self, resolved)
+    def meanwhile(self: Any) -> Any:
+        """Change the run while its rows are built."""
+        found = rows(self)
         if moved == "generation":
             run.generation += 1
         elif moved == "revision":
@@ -821,9 +755,9 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     [
         (_one_seat("dev", DEV_BUILD), 2, 2),
         # Its last page needs no read, so no slot has released the connection.
-        ({f"agent/dev/{CODEX}": _codex(100)}, None, None),
+        ({"agent/note.txt": b""}, None, None),
     ],
-    ids=["traced", "only a session"],
+    ids=["traced", "no trace"],
 )
 async def test_a_current_playback_is_measured_and_not_written_again(
     prepare: Callable[..., Any],
@@ -869,6 +803,37 @@ async def test_seats_whose_files_no_step_received_are_read_from_the_agent_folder
     await prepare(run)
     assert set(run.actor_rows) == {("", "dev")}
     assert _picked(run.actor_rows[("", "dev")], "turns", "status") == (2, "available")
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_count_that_not_every_turn_recorded_is_unknown(
+    tmp_path: Path, whole: bool
+) -> None:
+    """The boards leave such a value out, and the columns have no mark for it."""
+
+    def turn(second: int, recorded: bool) -> dict[str, Any]:
+        """A cut-off turn with one failed tool call, which may leave no record of it."""
+        extra = {"reasoning_output_tokens": 3} if recorded else {}
+        failed = {
+            "source_call_id": f"{second}-0",
+            "extra": {"tool_result_is_error": True},
+        }
+        return _turn(
+            second,
+            (("Read", {}),),
+            metrics=_usage(10, 5, extra=extra),
+            extra={"stop_reason": "max_tokens"} if recorded else {},
+            observation={"results": [failed] if recorded else []},
+        )
+
+    trace = _trace("claude-code", LISTED, turn(0, True), turn(5, whole))
+    _write(tmp_path, _one_seat("dev", trace))
+    row = _extract(tmp_path)[("", "dev")]
+    partial = _picked(row, "n_reasoning_tokens", "truncated_turns", "tool_errors")
+    assert partial == ((6, 2, 2) if whole else (None, None, None))
+    assert _picked(row, "turns", "tool_calls") == (2, 2)
+    kept = row["document"]["metrics"]["reasoning_tokens"]
+    assert (kept["covered"], kept["eligible"]) == (2 if whole else 1, 2)
 
 
 @pytest.mark.parametrize("long", ["service_tier", "model_name"])
@@ -981,14 +946,68 @@ async def test_a_run_with_too_many_seats_stores_no_row(
     assert len(run.actor_rows) == (0 if over else len(names))
 
 
-def test_the_limit_counts_the_seats_that_a_run_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("limit", "kept"), [(2, {"dev", "late"}), (1, {"dev"})])
+async def test_past_the_limit_only_the_seats_that_a_run_names_get_a_row(
+    prepare: Callable[..., Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    kept: set[str],
 ) -> None:
-    """`current_actor_trials` sees no files. Were folders counted here too, a run of
-    many would get no row and be queued by each backfill."""
-    monkeypatch.setattr(actor_metrics, "_MAX_RETAINED_STEP_ENTRIES", 1)
-    _write(tmp_path, {**_one_seat("dev", DEV_BUILD), **_one_seat("late", DEV_BUILD)})
-    assert set(_extract(tmp_path)) == {("", "dev"), ("", "late")}
+    """`current_actor_trials` sees no folders. Were the named seats left out too, a run
+    of many folders would be queued again by each backfill."""
+    monkeypatch.setattr(actor_metrics, "_MAX_RETAINED_STEP_ENTRIES", limit)
+    traces = {**_one_seat("dev", DEV_BUILD), **_one_seat("late", DEV_BUILD)}
+    _write(tmp_path / "trial", traces)
+    run = SavedRun({}, seats=("dev",))
+    await prepare(run)
+    assert {actor for _, actor in run.actor_rows} == kept
+    run.stored = [SimpleNamespace(**row) for row in run.actor_rows.values()]
+    source = trial_display.source_revision(run.trial, run.job, is_team=True)  # type: ignore[arg-type]
+    asked = {run.trial.trial_id: source}
+    assert await actor_metrics.current_actor_trials(run.session(), asked) == set(asked)
+
+
+def test_folders_past_the_limit_are_not_noted_unless_a_run_names_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An import can hold 100,000 folders, and a named seat's can come after them."""
+    monkeypatch.setattr(actor_metrics, "_MAX_RETAINED_STEP_ENTRIES", 2)
+    actors = ActorPass(uuid4(), "rev", {}, {"zed"}, {}, PRICES, str, "fp", 1)
+    noted = [actors.expect(f"agent/{n}/trajectory.json") for n in (*"abcde", "zed")]
+    assert noted == [True, True, True, False, False, True]
+    assert [row["actor"] for row in actors.rows()] == ["zed"]
+
+
+@pytest.mark.parametrize("caller", ["a pass", "a backfill"])
+async def test_a_roster_is_read_to_one_past_the_limit(caller: str) -> None:
+    """An import can name 300,000 seats, and past the limit none is used."""
+    run = SavedRun({}, seats=("dev",))
+    session, asked = run.session(), []
+    answer = session.execute
+
+    async def execute(statement: Any) -> Any:
+        """Note what is asked of the roster."""
+        if "FROM trial_team_members" in str(statement):
+            asked.append(statement.compile(dialect=postgresql.dialect()))
+        return await answer(statement)
+
+    session.execute = execute
+    if caller == "a pass":
+        with patch.object(actor_metrics, "seat_prices", AsyncMock(return_value={})):
+            job: Any = run.job
+            trial: Any = run.trial
+            assert await actor_metrics.actor_pass(
+                session, trial, job, "rev", str, "fp", 1
+            )
+    else:
+        await actor_metrics.current_actor_trials(session, {run.trial.trial_id: "rev"})
+    assert asked
+    for query in asked:
+        [limit] = re.findall(
+            r"LATERAL \(SELECT .* LIMIT %\((\w+)\)s\)", str(query), re.S
+        )
+        assert query.params[limit] == _MAX_RETAINED_STEP_ENTRIES + 1
 
 
 async def test_a_run_imported_again_with_too_many_seats_loses_its_rows(
@@ -1096,36 +1115,50 @@ async def test_a_save_of_a_long_trial_fits_the_drivers_statement_limit() -> None
     assert saved == [row["actor"] for row in rows]
 
 
-def _seat_row(trial: UUID, actor: str, shown: Any, saved: Any) -> SimpleNamespace:
-    """One stored seat's shown first-token columns and its session's own pair."""
+async def test_a_seat_whose_files_are_gone_keeps_the_row_that_was_read() -> None:
+    """Its bucket can lose a trace, and the new row then says only that; one that was
+    read again still replaces the old."""
+    session = AsyncMock(execute=AsyncMock(return_value=[]))
+    columns = dict.fromkeys(TrialActorMetricProjection.__table__.columns.keys())
+    row = {**columns, "phase": "", "actor": "dev", "status": "unavailable"}
+    await actor_metrics.save_actor_rows(session, uuid4(), [row])
+    query = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    [old, new] = re.findall(
+        rf"DO UPDATE SET .* WHERE \({TABLE}\.status != %\((\w+)\)s"
+        r" OR excluded\.status = %\((\w+)\)s\) AND ",
+        str(query),
+        re.S,
+    )[0]
+    assert (query.params[old], query.params[new]) == ("available", "available")
+
+
+def _seat_row(trial: UUID, actor: str, *shown: Any) -> SimpleNamespace:
+    """One stored seat's shown first-token columns."""
     columns = dict(zip(actor_metrics.TTFT_COLUMNS, shown, strict=True))
-    return SimpleNamespace(
-        trial_id=trial,
-        actor=actor,
-        session_p50=saved[0],
-        session_p90=saved[1],
-        **columns,
-    )
+    return SimpleNamespace(trial_id=trial, actor=actor, **columns)
 
 
 async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A late call replaces a session's times and its expiry restores them (ADR-0035).
+    """A late call gives a seat its times and its expiry takes them away (ADR-0035).
     Only a seat that can change is read, and one saved since then is not written."""
     monkeypatch.setattr(actor_metrics, "SAVE_BATCH_ROWS", 2)
     trial, job = uuid4(), uuid4()
     rows = [
-        _seat_row(trial, "late", (200, 280, "session"), (200, 280)),
-        _seat_row(trial, "expired", (90, 95, "gateway"), (300, 380)),
-        _seat_row(trial, "gone", (90, 95, "gateway"), (None, None)),
-        _seat_row(trial, "same", (50, 60, "gateway"), (70, 80)),
-        _seat_row(trial, "none", (None, None, None), (None, None)),
-        *(_seat_row(trial, f"s{n}", (1, 2, "session"), (1, 2)) for n in range(5)),
+        _seat_row(trial, "late", None, None, None),
+        _seat_row(trial, "later", 90, 95, "gateway"),
+        _seat_row(trial, "gone", 90, 95, "gateway"),
+        _seat_row(trial, "same", 50, 60, "gateway"),
+        *(_seat_row(trial, f"s{n}", None, None, None) for n in range(5)),
     ]
     read: list[str] = []
     timed = AsyncMock(
-        return_value={(trial, "late"): (40, 45), (trial, "same"): (50, 60)}
+        return_value={
+            (trial, "late"): (40, 45),
+            (trial, "later"): (91, 96),
+            (trial, "same"): (50, 60),
+        }
     )
     monkeypatch.setattr(actor_metrics, "seat_ttft", timed)
     written: dict[str, tuple[Any, ...]] = {}
@@ -1137,7 +1170,7 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
         sql = str(statement.compile(dialect=postgresql.dialect()))
         if statement.is_select:
             assert f"{TABLE}.ttft_source = " in sql
-            named, last, size = (bound[f"param_{n}"] for n in (7, 10, 11))
+            named, last, size = (bound[f"param_{n}"] for n in (3, 6, 7))
             page = [
                 row
                 for row in sorted(rows, key=lambda row: row.actor)
@@ -1160,17 +1193,18 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     assert await actor_metrics.refresh_seat_ttft(session, {trial: job}) is True
     assert written == {
         "late": (40, 45, "gateway"),
-        "expired": (300, 380, "session"),
+        "later": (91, 96, "gateway"),
         "gone": (None, None, None),
     }
     assert held == {
-        "late": (200, 280, "session"),
-        "expired": (90, 95, "gateway"),
+        "late": (None, None, None),
+        "later": (90, 95, "gateway"),
         "gone": (90, 95, "gateway"),
     }
     timed.assert_awaited_once_with(session, {job})
-    assert read == ["expired", "gone", "late", "same"]
+    assert read == ["gone", "late", "later", "same"]
 
+    del timed.return_value[(trial, "late")], timed.return_value[(trial, "later")]
     rows[:] = rows[3:]
     assert await actor_metrics.refresh_seat_ttft(session, {trial: job}) is False
 
@@ -1291,7 +1325,8 @@ async def test_backfill_asks_for_seats_that_were_never_measured(
 
         async def execute(statement: Any, rows: Any = rows) -> Rows:
             """The seats, or the saved rows, of the trials it asks for."""
-            [asked] = statement.compile().params.values()
+            bound = statement.compile().params.values()
+            [asked] = [value for value in bound if isinstance(value, list)]
             members = [*team.members, *late.members, *many.members]
             kept = members if "trial_team_members" in str(statement) else rows
             return Rows([row for row in kept if row.trial_id in asked])
