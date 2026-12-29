@@ -664,7 +664,7 @@ keeps the command registry until the remaining client roots move.
 
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
-Every pnpm root (`web/`, `landing/`, `motion/` and `ramp-up/`) sets
+Every pnpm root (`web/` and `landing/`) sets
 `confirmModulesPurge: false` in its `pnpm-workspace.yaml`. These installs run with no TTY, so pnpm
 recreates a `node_modules` whose recorded settings no longer match instead of aborting with
 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, as the Makefile's `web/node_modules` rule did in three gate runs

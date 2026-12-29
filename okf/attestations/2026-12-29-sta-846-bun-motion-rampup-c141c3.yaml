@@ -1,0 +1,21 @@
+- note: "okf/runbooks/motion-graphics.md"
+  by: "agy/sta-846-bun-motion-rampup"
+  at: "2026-12-29T08:49:18.608073Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/motion-graphics.md against motion/package.json, motion/bunfig.toml, motion/bun.lock, and deleted motion/.npmrc/pnpm-workspace.yaml. Verified frozen install, typecheck and 4 tests pass. Did not re-render videos."
+  details: "M846: motion migrated to Bun."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agy/sta-846-bun-motion-rampup"
+  at: "2026-12-29T08:49:23.771370Z"
+  kind: reread
+  status: pass
+  method: "Read all of okf/runbooks/aikido-findings.md; updated sources (ramp-up/bunfig.toml), lockfile table and overrides bullets to list motion and ramp-up under Bun. Verified check_dependency_policy.py passes. Did not run Aikido rescan."
+  details: "M846: motion and ramp-up moved from pnpm to Bun rows."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agy/sta-846-bun-motion-rampup"
+  at: "2026-12-29T08:49:29.259563Z"
+  kind: reread
+  status: pass
+  method: "Read lines 620-690 of okf/runbooks/pre-push-reviews.md and updated line 667 to name only web/ and landing/ as remaining pnpm roots after deleting motion/ and ramp-up/ pnpm-workspace.yaml. Did not re-read lines 801-1226 outside lines 1020-1060."
+  details: "M846: updated remaining pnpm roots list."

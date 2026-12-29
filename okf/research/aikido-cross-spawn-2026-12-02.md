@@ -14,11 +14,11 @@ sources:
   - id: npm-metadata
     resource: "https://registry.npmjs.org/cross-spawn"
   - id: motion-lock
-    resource: "motion/pnpm-lock.yaml"
+    resource: "https://github.com/standard-envs/standard-environments/blob/21ddd3dce58bdcac4c8a9cff6aa734ce62253094/motion/pnpm-lock.yaml"
   - id: web-lock
     resource: "web/pnpm-lock.yaml"
   - id: ramp-up-lock
-    resource: "ramp-up/pnpm-lock.yaml"
+    resource: "https://github.com/standard-envs/standard-environments/blob/21ddd3dce58bdcac4c8a9cff6aa734ce62253094/ramp-up/pnpm-lock.yaml"
   - id: landing-lock
     resource: "landing/pnpm-lock.yaml"
   - id: zero-lock

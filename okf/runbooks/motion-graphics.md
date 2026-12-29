@@ -14,9 +14,8 @@ related:
   - "okf/architectures/campaigns.md"
 covers:
   - "motion/package.json"
-  - "motion/pnpm-lock.yaml"
-  - "motion/pnpm-workspace.yaml"
-  - "motion/.npmrc"
+  - "motion/bun.lock"
+  - "motion/bunfig.toml"
   - "motion/.gitignore"
   - "motion/remotion.config.ts"
   - "motion/tsconfig.json"
@@ -47,7 +46,7 @@ and with a plain header action button in place of `EndCampaignAction`, `Campaign
 
 - `remotion.config.ts` aliases `@` to `web/src`, replaces `next/navigation` and `next/link` with
   the stand-ins in `src/stubs/`, and resolves modules from motion's `node_modules`, then web's; `tsconfig.json` includes `src`, `tests` and `remotion.config.ts`, resolves `@types/node` and `@types/react` from motion's own `devDependencies`, and enables `allowImportingTsExtensions` because `tests/*.test.mts` and transitive `services/zero/src/*.ts` imports carry `.ts` specifiers.
-- A change to a web file motion imports must keep `pnpm run typecheck` and `pnpm test` green here: the pre-push hook runs
+- A change to a web file motion imports must keep `bun run typecheck` and `bun run test` green here: the pre-push hook runs
   them for those files (`okf/runbooks/pre-push-reviews.md`). `src/parts/setup-band.tsx` picks `benchmark`, `benchmarkOrg`,
   `datasetId` and `customBenchmarkId` from `recordedCampaign` in `src/fixture.ts` for the board's Benchmark button link.
 - `src/style.css` imports `web/src/app/globals.css`, adds web's components as Tailwind sources and
@@ -55,16 +54,16 @@ and with a plain header action button in place of `EndCampaignAction`, `Campaign
 - Data is recorded from dev's API into `fixtures/*.raw.json` and parsed with the app's own
   `campaignWireSchema`/`campaignFromWire` and `campaignTaskWireSchema`/`taskFromWire` (`src/fixture.ts`), so fixtures keep production's
   shape. Pages that need a server are screenshots in `public/screens/`, listed in `fixtures/screens.json`.
-- `pnpm-workspace.yaml` copies web's 7-day `minimumReleaseAge` and its `confirmModulesPurge: false` (excluding `cross-spawn@7.1.2` for STA-260, Dave approved 2026-12-02), and `.npmrc` pins `.nvmrc`'s Node.
+- `bunfig.toml` copies web's 7-day `minimumReleaseAge` (`604800` s) with `linker = "isolated"`, and `package.json` sets `"trustedDependencies": []`; `cross-spawn@7.1.2` is past 7 days so no exclusion is needed, and `.npmrc` is removed because Bun uses `.bun-version`.
 - Remotion's licence is free for companies of up to three employees; check it again before the
   company grows past that.
 
 ## Render and replace the docs video
 
 1. Install: `cd web && pnpm install --frozen-lockfile`, then
-   `cd ../motion && pnpm install --frozen-lockfile` (the board's imports resolve from web).
-2. Check and render: `pnpm exec tsc --noEmit`, then
-   `pnpm exec remotion render src/index.ts how-it-starts out/how-it-starts.mp4 --scale=1.5`
+   `cd ../motion && bun install --frozen-lockfile --ignore-scripts` (the board's imports resolve from web).
+2. Check and render: `bun run typecheck`, then
+   `bun run remotion render src/index.ts how-it-starts out/how-it-starts.mp4 --scale=1.5`
    (1920x1080; `out/` is ignored).
 3. Re-encode for the guide, about 2.5 MB for 30 s:
    `ffmpeg -i out/how-it-starts.mp4 -vf scale=1280:-2 -c:v libx264 -crf 24 -preset slow -pix_fmt yuv420p -movflags +faststart -an <file>`.
