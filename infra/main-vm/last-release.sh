@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | sandbox-gateway-input-snapshot [<commit>] | terraform-sha | terraform-failed | state <id>
+# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | sandbox-gateway-input-snapshot [<commit>] | terraform-sha | terraform-failed | sandbox-base-selected [latest] | sandbox-base-latest | state <id>
 set -euo pipefail
 
 # GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | sandbox-gateway-input-snapshot [<commit>] | terraform-sha | terraform-failed | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | sandbox-gateway-input-snapshot [<commit>] | terraform-sha | terraform-failed | sandbox-base-selected [latest] | sandbox-base-latest | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -289,6 +289,29 @@ if [[ "${mode}" == sandbox-gateway-digest || "${mode}" == sandbox-gateway-startu
   [[ -z "${applied}" ]] && exit 0
   "$retry_network" gh api "repos/${repo}/deployments/${applied%%:*}" \
     --jq ".payload.${field} // empty"
+  exit 0
+fi
+
+if [[ "$mode" == sandbox-base-selected || "$mode" == sandbox-base-latest ]]; then
+  path="repos/${repo}/deployments?environment=sandbox-base-release"
+  if [[ "$mode" == sandbox-base-selected ]]; then
+    path+="&task=sandbox-base-selection"
+    if [[ "$want" == latest ]]; then
+      "$retry_network" gh api "$path&per_page=1" --jq '.[].payload | @json'
+    else
+      "$retry_network" gh api --paginate "$path&per_page=100" --jq '.[].payload | @json'
+    fi
+  else
+    latest="$("$retry_network" gh api "$path&task=sandbox-base-release&per_page=1" --jq '.[0] // {}')"
+    id="$(jq -r '.id // empty' <<< "$latest")"
+    if [[ -n "$id" ]]; then
+      status="$("$retry_network" gh api "repos/${repo}/deployments/$id/statuses?per_page=1" --jq '.[0] // {}')"
+      jq -c --argjson status "$status" '. + {outcome: (if $status.state == "success"
+        then $status.description else ($status.state // "pending") end)}' <<< "$latest"
+    else
+      echo '{}'
+    fi
+  fi
   exit 0
 fi
 

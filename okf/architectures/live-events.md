@@ -1900,6 +1900,13 @@ authorization and durable evidence rules.
   let each bake acknowledge unrelated messages without consuming another bake's event.
   A timeout or broken stream leaves the VM for inspection. The script attempts to delete
   the subscription even on failure or with `--keep-vm`.
+- The sandbox host bake uses a Terraform-created subscription on the sandbox VM topic.
+  The serialized production Deploy job reads the selected VM's shutdown or completed
+  stop event via StreamingPull. The hosted baker checks the VM name, zone and numeric
+  ID, and requires a stopped VM with a successful guest result before staging its
+  image. The existing guest deadline bounds that wait. The next eligible release
+  reconciles an unfinished GitHub Deployment attempt before opening another one.
+  See [Sandbox host image releases](../runbooks/main-vm.md#sandbox-host-image-releases).
 - `packages/ge-core/src/ge_core/runner_bootstrap.py`
   installs checksum-pinned wheels and has no recurring wait loop.
 - `mise run main-vm:logs` runs `scripts/prod_logs.py`. It reads history at startup, then

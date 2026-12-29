@@ -290,9 +290,19 @@ migrates before deployment and replaces the gateway when its image or startup in
 change. The [rollout procedure](../runbooks/main-vm.md#sandbox-gateway-rollouts)
 describes template selection and image reuse.
 
-The production Deploy identity will refresh the shared host image
-([STA-1845](https://linear.app/standard-environments/issue/STA-1845)).
-Terraform grants that identity [bake resource access and a separate subscription to sandbox VM events](../../infra/sandboxes/README.md#shared-host-image-bake).
+The production Deploy `sandbox-base` job refreshes the shared host image
+([STA-1845](https://linear.app/standard-environments/issue/STA-1845)). It uses the
+verified Build pair's exact hosted recipe tree and public shell digest, with the
+SSH CA version applied to the main VM. It checks out the paired private revision
+with a read-only App token and removes that checkout on exit. Terraform grants the
+Deploy identity [bake resource access and a separate subscription to sandbox VM events](../../infra/sandboxes/README.md#shared-host-image-bake).
+
+The job compares the fingerprint against the live family and stages a changed
+image outside the family. Before publishing the READY image, it checks the
+release's eligibility again. A failed bake leaves the application release jobs
+independent. New sandboxes and customer-image builders that use the shared family
+get its updated host image. Existing disks keep their images.
+See [Sandbox host image releases](../runbooks/main-vm.md#sandbox-host-image-releases).
 
 ## Alternatives considered
 

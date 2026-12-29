@@ -288,6 +288,11 @@ def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, 
         "alembic_head": head,
         "zero": "",
     }
+    if "sandbox_recipe_tree" in record:
+        recipe = record["sandbox_recipe_tree"]
+        if not isinstance(recipe, str) or not re.fullmatch(r"[0-9a-f]{40}", recipe):
+            raise ValueError("invalid sandbox image recipe tree")
+        payload["sandbox_recipe_tree"] = recipe
     private = pair["private"]["sha"]
     for name, hosted_sha in (
         ("runtime", None),

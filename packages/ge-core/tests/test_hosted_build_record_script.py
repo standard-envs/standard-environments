@@ -256,7 +256,7 @@ def test_the_workflow_records_its_attempt_under_the_stable_artifact_name(tmp_pat
         for step in steps
         if step.get("name") == "Build and push the release images for this commit"
     )
-    assemble = build["run"][build["run"].index("jq -s ") :]
+    assemble = build["run"][build["run"].index('recipe=""') :]
     rows = tmp_path / "rows"
     rows.mkdir()
     row = _record()[3][0]
@@ -593,16 +593,42 @@ def test_private_only_change_skips_public_diff_and_builds(tmp_path):
 
 
 def test_pair_record_names_the_actual_build_attempt(tmp_path):
-    """A retry of just the Beast job keeps both pins and updates the release ID."""
+    """A retry keeps both pins and records its recipe tree with the actual attempt."""
     import subprocess
 
     steps = _jobs()["build"]["steps"]
     build = next(s for s in steps if "build_hosted_image.py" in s.get("run", ""))
-    assemble = build["run"][build["run"].index("jq -s ") :]
+    assemble = build["run"][build["run"].index('recipe=""') :]
+    recipe = tmp_path / ".hosted" / "sandbox_image"
+    recipe.mkdir(parents=True)
+    (recipe / "install.sh").write_text("true\n")
+    subprocess.run(["git", "init", "-q", str(recipe.parent)], check=True)
+    subprocess.run(
+        ["git", "-C", str(recipe.parent), "add", "sandbox_image"], check=True
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(recipe.parent),
+            "-c",
+            "user.name=Builder",
+            "-c",
+            "user.email=builder@example.com",
+            "commit",
+            "-qm",
+            "guest",
+        ],
+        check=True,
+    )
+    tree = subprocess.check_output(
+        ["git", "-C", str(recipe.parent), "rev-parse", "HEAD:sandbox_image"], text=True
+    ).strip()
     row = _record()[3][0]
     (tmp_path / "web.json").write_text(json.dumps(row))
     subprocess.run(
         ["bash", "-euc", 'rows="$RUNNER_TEMP"\n' + assemble],
+        cwd=tmp_path,
         env={
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_RUN_ATTEMPT": "3",
@@ -615,6 +641,7 @@ def test_pair_record_names_the_actual_build_attempt(tmp_path):
         "run_attempt": 3,
         "images": [row],
         "pair": {**_checked_pair(), "release_id": "14-3"},
+        "sandbox_recipe_tree": tree,
     }
 
 
@@ -892,6 +919,15 @@ def test_payload_projects_optional_sandbox_gateway_image() -> None:
     ]
     without = module._payload({"pair": pair, "images": images}, "owner/cloud", 7)
     assert "sandbox_gateway" not in without
+    assert "sandbox_recipe_tree" not in without
+    recipe_record = {"pair": pair, "images": images, "sandbox_recipe_tree": "f" * 40}
+    assert module._payload(recipe_record, "owner/cloud", 7)["sandbox_recipe_tree"] == (
+        "f" * 40
+    )
+    with pytest.raises(ValueError, match="invalid sandbox image recipe tree"):
+        module._payload(
+            {**recipe_record, "sandbox_recipe_tree": "main"}, "owner/cloud", 7
+        )
     gw_ref = (
         "us-east1-docker.pkg.dev/p/sandbox-gateway/sandbox-gateway@sha256:" + "f" * 64
     )
