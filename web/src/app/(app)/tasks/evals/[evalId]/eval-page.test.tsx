@@ -159,6 +159,7 @@ it("shows the saved setup needs and trial outlook of a mapped eval", async () =>
   expect(screen.getByText("Git history")).toBeInTheDocument();
   expect(screen.getByText(/12 minutes/)).toBeInTheDocument();
   expect(screen.getByText(/missing Git history/)).toBeInTheDocument();
+  expect(screen.getByText(/Live trial: will not run/)).toHaveClass("text-warn");
 });
 
 it("shows a saved map after a build fails", async () => {
@@ -182,7 +183,7 @@ it.each([
   } } };
   renderEval();
   expect(await screen.findByText((_, node) => node?.tagName === "P" && !!node.textContent?.includes(text))).toBeInTheDocument();
-  if (reason === "unknown_runtime") expect(screen.getByText(/Live trial: unknown/)).toBeInTheDocument();
+  if (reason === "unknown_runtime") expect(screen.getByText(/Live trial: unknown/)).toHaveClass("text-warn");
 });
 
 it("shows when a mapped trial will run", async () => {
@@ -191,7 +192,7 @@ it("shows when a mapped trial will run", async () => {
     mapped: true, needs: [], trial: { runs: true, minutes: 1, why_not: null },
   } } };
   renderEval();
-  expect(await screen.findByText("Live trial: will run if the build passes its checks · 1 minute.")).toBeInTheDocument();
+  expect(await screen.findByText("Live trial: will run if the build passes its checks · 1 minute.")).toHaveClass("text-ok");
 });
 
 it("keeps an old map without outlook and a missing map readable", async () => {

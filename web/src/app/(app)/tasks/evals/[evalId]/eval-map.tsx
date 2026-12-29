@@ -119,7 +119,7 @@ function Outlook({ outlook }: { outlook: NonNullable<EvalMap["outlook"]> }) {
           ))}
         </ul>
       ) : null}
-      <p className="break-words">
+      <p className={`break-words ${trial.runs ? "text-ok" : "text-warn"}`}>
         {`Live trial: ${status} · ${counted(trial.minutes, "minute")}.`}
         {reason ? ` ${reason}` : null}
       </p>
