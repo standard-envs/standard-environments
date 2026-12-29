@@ -106,16 +106,26 @@ of the counters it changed.
 
 ## Search v2 index pair
 
-`publish_search_v2_index` reads both revisions and the shared projection in
-one `REPEATABLE READ READ ONLY` transaction that ends before indexing.
+`publish_search_v2_index` reads revisions, current benchmarks, public
+benchmark metrics, streamed memberships and streamed tasks in one
+`REPEATABLE READ READ ONLY` transaction inside `search_v2_pair_directory`.
 Catalog and metric triggers take compatible `ROW EXCLUSIVE` locks on
 `search_v2_index_versions` before checking scope. The builder takes a
-`SHARE` lock inside a savepoint before its first read. If a task goes
-public while a private metadata edit is open, the builder waits for
-the edit to commit or roll back. Reading the revisions pins the snapshot.
-The builder rolls back and releases the savepoint to let writers proceed
-before it reads the catalog. Handlers for raw runs and score snapshots
-skip this lock.
+`SHARE` lock inside a savepoint before its first read, which on PostgreSQL
+18 requires `UPDATE`, `DELETE`, or `TRUNCATE` privilege on
+`search_v2_index_versions` (granted to `runtime_user` by
+`infra/control-plane/scripts/grant_runtime.sql`, not to `SELECT`-only
+roles). If a task goes public while a private metadata edit is open, the
+builder waits for the edit to commit or roll back. Reading the revisions
+pins the snapshot. The builder rolls back and releases the savepoint to
+let writers proceed before it reads the catalog. Handlers for raw runs and
+score snapshots skip this lock. Memberships and tasks stream in 1,000-row
+partitions (`_BATCH_ROWS`) with public `task_search_metrics` loaded per
+batch, and each batch's projection and `IndexWriter.add_document` calls
+run off the asyncio event loop via `shielded_thread`. After the read-only
+transaction closes, the builder clears its membership map, commits and
+merges the Task index, projects and writes the Benchmark index, counts
+unpacked bytes and uploads the pair archive and manifest to CAS.
 
 `read_search_v2_build_snapshot` selects both public and signed-in run
 counts. Its task query includes benchmark tasks and published Community
@@ -175,14 +185,17 @@ The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) runs
 `publish_and_announce`. The command exits on failure. Its `--selftest`
 checks imports without publishing.
 
-Automatic Search v2 build requests and execution are paused pending chunked, batched
-builds (after the 2026-12-29 outage at `publish_search_v2_index`).
-`SearchV2Coordinator.receive_changed()` returns without waking the asker,
-and `SearchV2Activities.build()` returns immediately so in-flight
-[control workflows](temporal-orchestration.md) drain cleanly. The v1
-`CatalogSearchHolder` and `CatalogSearchIndexWorkflow` remain active. A
-ready notice still prompts a fresh lookup, so its payload cannot choose the
-pair. Failed loads retry with backoff.
+Search v2 build requests and in-process worker execution remain paused
+(after the 2026-12-29 outage at `publish_search_v2_index`) pending Cloud
+Run Job offload. `SearchV2Coordinator.receive_changed()` returns without
+waking the asker, and `SearchV2Activities.build()` returns immediately so
+in-flight [control workflows](temporal-orchestration.md) drain cleanly.
+When signaled, `SearchV2IndexWorkflow` waits 60 s (`BUILD_GAP`) so a burst
+of changes shares one pass, runs one attempt (`ONE_ATTEMPT`) per pass, and
+backs off via `wait_after_failure` plus a 2 min `FAILED_BUILD_GAP` on
+failure. The v1 `CatalogSearchHolder` and `CatalogSearchIndexWorkflow`
+remain active. A ready notice still prompts a fresh lookup, so its payload
+cannot choose the pair. Failed loads retry with backoff.
 See [live events](live-events.md) for access changes and subscriber wakes.
 
 ## Loading a Search v2 pair
@@ -584,14 +597,17 @@ the v1 index and word-set builder untouched.
   `current_membership_snapshot_query`, `task_snapshot_query`,
   `empirical_metric_audience` (`"public"` for `principal is None`, `"signed_in"`
   otherwise), `load_benchmark_search_metrics_for_audience` and
-  `load_task_search_metrics_for_audience` (batched `uuid_array` primary-key lookups
-  pinning exact `(task_id, digest)` pairs and validating storage invariants),
+  `load_task_search_metrics_for_audience` (chunked `uuid_array` primary-key
+  lookups of at most 5,000 IDs pinning exact `(task_id, digest)` pairs and
+  validating storage invariants),
   `read_search_v2_snapshot` (pure caller-session read that pins membership reads to the
   loaded benchmark IDs, scopes `task_run_times` via `run_visibility.audience_keys(None)`
-  for anonymous snapshots or `account_run_keys()` for signed-in snapshots, and loads
-  empirical metrics for `empirical_metric_audience(principal)`),
-  `read_search_v2_build_snapshot` (hardcoded to `principal=None` and
-  `metric_audience="public"` with `include_run_times=False`), and
+  for anonymous snapshots or `account_run_keys()` for signed-in snapshots, loads
+  empirical metrics for `empirical_metric_audience(principal)`, and projects
+  rows off the event loop via `shielded_thread`),
+  `read_search_v2_build_snapshot` (sharing `build_benchmark_snapshot_query` and
+  `build_task_snapshot_query` with `publish_search_v2_index`, hardcoded to
+  `principal=None` and `metric_audience="public"` with `include_run_times=False`), and
   `load_search_v2_snapshot` (opening a fresh
   `REPEATABLE READ READ ONLY` transaction from an `async_sessionmaker`) reuse
   `dataset_filters.current_publication_ids`, `dataset_filters.member_task_join`

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from ge_api.services.search_v2_reader import SearchV2Holder, SearchV2Unavailable
 from ge_api.services.search_v2_revisions import read_search_v2_revisions
 from ge_core.ports.storage import ObjectStorage
 
+logger = logging.getLogger(__name__)
 READY_CHANNEL = "search_v2_index_ready"
 
 
@@ -56,6 +59,7 @@ async def publish_and_announce(
     sessions: async_sessionmaker[AsyncSession], storage: ObjectStorage, workspace: Path
 ) -> None:
     """Commit the pointer and its notification after both CAS writes succeed."""
+    started_at = time.monotonic()
     manifest, digest = await build.publish_search_v2_index(sessions, storage, workspace)
     async with sessions.begin() as session:
         await session.execute(
@@ -64,6 +68,12 @@ async def publish_and_announce(
             .on_conflict_do_nothing()
         )
         await session.execute(sa.select(sa.func.pg_notify(READY_CHANNEL, digest)))
+    logger.info(
+        "search v2 index announced: digest=%s content_gen=%d total_ms=%d",
+        digest,
+        manifest.content_generation,
+        int((time.monotonic() - started_at) * 1000),
+    )
 
 
 class SearchV2Coordinator:

@@ -8,13 +8,14 @@ import logging
 import os
 import re
 import shutil
+import time
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, get_args, get_type_hints
+from typing import Any, Literal, get_args, get_type_hints
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -24,12 +25,22 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.services.search_v2_projection import (
     SEARCH_V2_FIELD_REGISTRY,
+    BenchmarkEmpiricalMetrics,
     BenchmarkSearchDoc,
     FieldRole,
     SearchSurface,
     SearchV2Snapshot,
+    TaskEmpiricalMetrics,
     TaskSearchDoc,
-    read_search_v2_build_snapshot,
+    build_benchmark_snapshot_query,
+    build_task_snapshot_query,
+    classify_task_visibility_scope,
+    current_membership_snapshot_query,
+    load_benchmark_search_metrics_for_audience,
+    load_task_search_metrics_for_audience,
+    parse_assigned_taxonomy,
+    project_benchmark_doc,
+    project_task_doc,
 )
 from ge_api.services.search_v2_revisions import (
     SearchV2Revisions,
@@ -46,6 +57,8 @@ logger = logging.getLogger(__name__)
 
 SEARCH_V2_SCHEMA_VERSION = 2
 SEARCH_V2_NORMALIZER_VERSION = 1
+#: Rows streamed per batch off-loop (2026-12-29 QA-REL-5109: 129s loop stall).
+_BATCH_ROWS = 1_000
 
 type RebuildReason = Literal[
     "schema_version_changed",
@@ -171,6 +184,88 @@ def _documents(
         yield values
 
 
+def _elapsed_ms(started_at: float) -> int:
+    """Return elapsed whole milliseconds since *started_at*."""
+    return int((time.monotonic() - started_at) * 1000)
+
+
+def _open_writer(path: Path, schema: tantivy.Schema) -> tantivy.IndexWriter:
+    """Create a fresh single-threaded Tantivy writer under *path*."""
+    path.mkdir(parents=True)
+    index = tantivy.Index(schema, path=str(path))
+    return index.writer(num_threads=1)
+
+
+def _commit_writer(writer: tantivy.IndexWriter) -> None:
+    """Commit buffered segments and wait for background merges to finish."""
+    writer.commit()
+    writer.wait_merging_threads()
+
+
+def _unpacked_bytes(target: Path) -> int:
+    """Count total bytes across every regular file under *target*."""
+    return sum(path.stat().st_size for path in target.rglob("*") if path.is_file())
+
+
+def _accumulate_memberships(
+    rows: Sequence[Any],
+    counts: Counter[UUID],
+    memberships: dict[tuple[UUID, str], list[str]],
+    dataset_id_strings: Mapping[UUID, str],
+) -> int:
+    """Record per-benchmark counts and interned task membership edges."""
+    for row in rows:
+        dataset_id = row.dataset_id
+        dataset_id_str = dataset_id_strings.get(dataset_id) or str(dataset_id)
+        memberships[(row.task_id, str(row.task_digest))].append(dataset_id_str)
+        counts[dataset_id] += 1
+    return len(rows)
+
+
+def _write_task_batch(
+    writer: tantivy.IndexWriter,
+    schema: tantivy.Schema,
+    rows: Sequence[Any],
+    task_metrics: Mapping[tuple[UUID, str], TaskEmpiricalMetrics],
+    counts: Counter[UUID],
+    memberships: dict[tuple[UUID, str], list[str]],
+) -> int:
+    """Project one streamed batch of task rows and add them to *writer*."""
+    docs = (
+        project_task_doc(
+            row,
+            metadata_document=row.document,
+            assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
+            empirical_metrics=task_metrics.get((row.task_id, str(row.digest))),
+            visibility_scope=classify_task_visibility_scope(row),
+        )
+        for row in rows
+    )
+    for values in _documents(SearchSurface.TASK, docs, counts, memberships):
+        writer.add_document(tantivy.Document.from_dict(values, schema))
+    return len(rows)
+
+
+def _write_benchmark_index(
+    target: Path,
+    benchmark_rows: Sequence[Any],
+    benchmark_metrics: Mapping[UUID, BenchmarkEmpiricalMetrics],
+    counts: Counter[UUID],
+) -> None:
+    """Project current benchmarks and commit the Benchmark Tantivy index."""
+    schema = search_v2_schema(SearchSurface.BENCHMARK)
+    writer = _open_writer(target / SearchSurface.BENCHMARK.value, schema)
+    docs = (
+        project_benchmark_doc(
+            row, empirical_metrics=benchmark_metrics.get(row.dataset_id)
+        )
+        for row in benchmark_rows
+    )
+    for values in _documents(SearchSurface.BENCHMARK, docs, counts, {}):
+        writer.add_document(tantivy.Document.from_dict(values, schema))
+    _commit_writer(writer)
+
+
 def _write_pair(snapshot: SearchV2Snapshot, target: Path) -> int:
     """Finish both indexes under the private staging path and count file bytes."""
     counts: Counter[UUID] = Counter()
@@ -183,16 +278,12 @@ def _write_pair(snapshot: SearchV2Snapshot, target: Path) -> int:
         (SearchSurface.BENCHMARK, snapshot.benchmarks),
         (SearchSurface.TASK, snapshot.tasks),
     ):
-        path = target / surface.value
-        path.mkdir(parents=True)
         schema = search_v2_schema(surface)
-        index = tantivy.Index(schema, path=str(path))
-        writer = index.writer(num_threads=1)
+        writer = _open_writer(target / surface.value, schema)
         for values in _documents(surface, rows, counts, memberships):
             writer.add_document(tantivy.Document.from_dict(values, schema))
-        writer.commit()
-        writer.wait_merging_threads()
-    return sum(path.stat().st_size for path in target.rglob("*") if path.is_file())
+        _commit_writer(writer)
+    return _unpacked_bytes(target)
 
 
 def _remove_pair(path: Path) -> None:
@@ -236,26 +327,27 @@ async def search_v2_pair_directory(root: Path) -> AsyncIterator[Path]:
         os.close(folder)
 
 
-async def store_search_v2_snapshot(
-    snapshot: SearchV2Snapshot,
+async def _store_pair_and_manifest(
+    target: Path,
     revisions: SearchV2Revisions,
     storage: ObjectStorage,
-    workspace: Path,
+    *,
+    benchmark_count: int,
+    task_count: int,
+    membership_count: int,
+    unpacked_bytes: int,
 ) -> tuple[SearchV2Manifest, str]:
-    """Store the pair first, then return its manifest and the manifest's own digest."""
-    async with search_v2_pair_directory(workspace) as target:
-        unpacked_bytes = await shielded_thread(_write_pair, snapshot, target)
-        artifact = await joined(asyncio.create_task(storage.put_dir(target)))
-
+    """Upload the staged pair archive first, then store and return its manifest."""
+    artifact = await joined(asyncio.create_task(storage.put_dir(target)))
     manifest = SearchV2Manifest(
         schema_version=SEARCH_V2_SCHEMA_VERSION,
         normalizer_version=SEARCH_V2_NORMALIZER_VERSION,
         taxonomy_version=_taxonomy_version(),
         content_generation=revisions.content_generation,
         access_generation=revisions.access_generation,
-        benchmark_count=len(snapshot.benchmarks),
-        task_count=len(snapshot.tasks),
-        membership_count=len(snapshot.memberships),
+        benchmark_count=benchmark_count,
+        task_count=task_count,
+        membership_count=membership_count,
         built_at=datetime.now(UTC),
         artifact_digest=artifact.digest,
         unpacked_bytes=unpacked_bytes,
@@ -266,24 +358,148 @@ async def store_search_v2_snapshot(
     return manifest, stored.digest
 
 
+async def store_search_v2_snapshot(
+    snapshot: SearchV2Snapshot,
+    revisions: SearchV2Revisions,
+    storage: ObjectStorage,
+    workspace: Path,
+) -> tuple[SearchV2Manifest, str]:
+    """Store the pair first, then return its manifest and the manifest's own digest."""
+    async with search_v2_pair_directory(workspace) as target:
+        unpacked_bytes = await shielded_thread(_write_pair, snapshot, target)
+        return await _store_pair_and_manifest(
+            target,
+            revisions,
+            storage,
+            benchmark_count=len(snapshot.benchmarks),
+            task_count=len(snapshot.tasks),
+            membership_count=len(snapshot.memberships),
+            unpacked_bytes=unpacked_bytes,
+        )
+
+
 async def publish_search_v2_index(
     sessionmaker: async_sessionmaker[AsyncSession],
     storage: ObjectStorage,
     workspace: Path,
 ) -> tuple[SearchV2Manifest, str]:
-    """Read revisions and shared rows together, then build outside the transaction."""
-    async with sessionmaker() as session, session.begin():
-        await session.execute(
-            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    """Stream revisions and shared rows in one snapshot, then commit and upload."""
+    started_at = time.monotonic()
+    async with search_v2_pair_directory(workspace) as target:
+        task_schema = search_v2_schema(SearchSurface.TASK)
+        counts: Counter[UUID] = Counter()
+        memberships: dict[tuple[UUID, str], list[str]] = defaultdict(list)
+        membership_count = 0
+        task_count = 0
+        task_writer = await shielded_thread(
+            _open_writer, target / SearchSurface.TASK.value, task_schema
         )
-        # Wait for catalog writers before the first read pins the snapshot.
-        # Rolling back the savepoint releases the lock but keeps that snapshot.
-        await session.execute(sa.text("SAVEPOINT search_v2_snapshot"))
-        await session.execute(
-            sa.text("LOCK TABLE search_v2_index_versions IN SHARE MODE")
+        try:
+            async with sessionmaker() as session, session.begin():
+                await session.execute(
+                    sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                )
+                # Wait for catalog writers before the first read pins the snapshot.
+                # Rolling back the savepoint releases the lock but keeps that snapshot.
+                await session.execute(sa.text("SAVEPOINT search_v2_snapshot"))
+                # PG18 SHARE lock needs UPDATE/DELETE/TRUNCATE on this table
+                # (runtime_user has it via grant_runtime.sql; SELECT-only fails).
+                await session.execute(
+                    sa.text("LOCK TABLE search_v2_index_versions IN SHARE MODE")
+                )
+                revisions = await read_search_v2_revisions(session)
+                await session.execute(
+                    sa.text("ROLLBACK TO SAVEPOINT search_v2_snapshot")
+                )
+                await session.execute(sa.text("RELEASE SAVEPOINT search_v2_snapshot"))
+
+                benchmark_rows = (
+                    await session.execute(build_benchmark_snapshot_query())
+                ).all()
+                dataset_ids = [row.dataset_id for row in benchmark_rows]
+                dataset_id_strings = {did: str(did) for did in dataset_ids}
+                benchmark_metrics = await load_benchmark_search_metrics_for_audience(
+                    session, dataset_ids, audience="public"
+                )
+                if dataset_ids:
+                    membership_stream = await session.stream(
+                        current_membership_snapshot_query(
+                            principal=None, dataset_ids=dataset_ids
+                        )
+                    )
+                    try:
+                        async for rows in membership_stream.partitions(_BATCH_ROWS):
+                            membership_count += await shielded_thread(
+                                _accumulate_memberships,
+                                rows,
+                                counts,
+                                memberships,
+                                dataset_id_strings,
+                            )
+                    finally:
+                        await membership_stream.close()
+
+                task_stream = await session.stream(build_task_snapshot_query())
+                try:
+                    async for rows in task_stream.partitions(_BATCH_ROWS):
+                        batch_keys = [(row.task_id, str(row.digest)) for row in rows]
+                        task_metrics = await load_task_search_metrics_for_audience(
+                            session, batch_keys, audience="public"
+                        )
+                        task_count += await shielded_thread(
+                            _write_task_batch,
+                            task_writer,
+                            task_schema,
+                            rows,
+                            task_metrics,
+                            counts,
+                            memberships,
+                        )
+                finally:
+                    await task_stream.close()
+
+            snapshot_ms = _elapsed_ms(started_at)
+            memberships.clear()
+            commit_started = time.monotonic()
+            await shielded_thread(_commit_writer, task_writer)
+        finally:
+            del task_writer
+
+        await shielded_thread(
+            _write_benchmark_index,
+            target,
+            benchmark_rows,
+            benchmark_metrics,
+            counts,
         )
-        revisions = await read_search_v2_revisions(session)
-        await session.execute(sa.text("ROLLBACK TO SAVEPOINT search_v2_snapshot"))
-        await session.execute(sa.text("RELEASE SAVEPOINT search_v2_snapshot"))
-        snapshot = await read_search_v2_build_snapshot(session)
-    return await store_search_v2_snapshot(snapshot, revisions, storage, workspace)
+        unpacked_bytes = await shielded_thread(_unpacked_bytes, target)
+        commit_ms = _elapsed_ms(commit_started)
+        upload_started = time.monotonic()
+        manifest, digest = await _store_pair_and_manifest(
+            target,
+            revisions,
+            storage,
+            benchmark_count=len(benchmark_rows),
+            task_count=task_count,
+            membership_count=membership_count,
+            unpacked_bytes=unpacked_bytes,
+        )
+        upload_ms = _elapsed_ms(upload_started)
+
+    logger.info(
+        "search v2 index published: digest=%s content_gen=%d access_gen=%d "
+        "benchmarks=%d tasks=%d memberships=%d unpacked_bytes=%d "
+        "snapshot_ms=%d commit_ms=%d upload_ms=%d total_ms=%d",
+        digest,
+        manifest.content_generation,
+        manifest.access_generation,
+        manifest.benchmark_count,
+        manifest.task_count,
+        manifest.membership_count,
+        manifest.unpacked_bytes,
+        snapshot_ms,
+        commit_ms,
+        upload_ms,
+        _elapsed_ms(started_at),
+    )
+    return manifest, digest

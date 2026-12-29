@@ -1,0 +1,35 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "antigravity/sta-1347-stream-build"
+  at: "2026-12-30T18:18:38.011612Z"
+  kind: reread
+  status: pass
+  method: "Read catalog-search-index.md lines 100-210 and 540-601 against search_v2_build.py, search_v2_projection.py, search_v2_sync.py, ge_worker/search_v2.py, ge_worker/workflows/search_v2.py, and grant_runtime.sql. The v1 catalog search sections were not re-read."
+  details: "Updated Search v2 index pair, publishing/refreshing, and projection registry sections for 1,000-row streaming builds off-loop, PG18 SHARE lock privilege requirement, preserved #5123 paused worker/coordinator state, workflow 60s BUILD_GAP/ONE_ATTEMPT/backoff, and 5,000-ID chunked metric lookups."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "antigravity/sta-1347-stream-build"
+  at: "2026-12-30T18:18:40.325835Z"
+  kind: reread
+  status: pass
+  method: "Read temporal-orchestration.md lines 215-250 against services/worker/src/ge_worker/workflows/search_v2.py, services/worker/src/ge_worker/workflows/retry.py, services/worker/src/ge_worker/search_v2.py, and services/worker/tests/test_search_v2_workflow.py. Rest of note was not re-read."
+  details: "Merged SearchV2IndexWorkflow 60s BUILD_GAP, ONE_ATTEMPT, wait_after_failure, 2m FAILED_BUILD_GAP, and failed_passes carry-over while preserving #5123 paused SearchV2Activities.build() drain note."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "antigravity/sta-1347-stream-build"
+  at: "2026-12-30T18:18:42.018002Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read content-addressed-storage.md lines 335-355 and ran rg for search_v2/put_dir; SCRATCH allowlist moved from store_search_v2_snapshot to shared _store_pair_and_manifest in search_v2_build.py without changing CAS storage semantics. Rest of note was not re-read."
+  details: "Dependency check after updating control_plane_allowlist.toml function name for Search v2 put_dir."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "antigravity/sta-1347-stream-build"
+  at: "2026-12-30T18:18:43.584953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read benchmark-builder.md lines 80-165 and ran rg for search_v2/catalog-search-index; note covers v1 task_catalog_search and task_run_times audience_keys(None) and is unaffected by Search v2 streaming build. Rest of note was not re-read."
+  details: "Dependency check after updating catalog-search-index.md Search v2 sections."
+- note: "okf/architectures/capacity-model.md"
+  by: "antigravity/sta-1347-stream-build"
+  at: "2026-12-30T18:18:45.278922Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read capacity-model.md lines 1-60 and ran rg for search_v2/SearchV2/catalog_search/BUILD_GAP (zero matches); note covers VM fleet capacity only. Rest of note was not re-read."
+  details: "Dependency check after updating temporal-orchestration.md SearchV2IndexWorkflow section."

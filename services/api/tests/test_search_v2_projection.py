@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -1262,3 +1264,161 @@ def test_search_field_registry_enforces_empirical_provenance_separations() -> No
     )
     with pytest.raises(ValueError, match="empirical typical runtime and declared"):
         bad_runtime.validate()
+
+
+async def test_metric_loaders_chunk_large_uuid_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Metric loaders split large ID sets into bounded `uuid_array` queries."""
+    monkeypatch.setattr(projection, "_METRIC_LOOKUP_CHUNK_SIZE", 2)
+    bench_ids = sorted(uuid4() for _ in range(5))
+    task_ids = sorted(uuid4() for _ in range(5))
+    digests = [f"sha256:{i:064x}" for i in range(5)]
+    bench_chunks: list[list[UUID]] = []
+    task_chunks: list[list[UUID]] = []
+
+    class _Rows:
+        """Fake SQLAlchemy result returning preset rows."""
+
+        def __init__(self, items: list[Any]) -> None:
+            """Store *items* for `.all()`."""
+            self._items = items
+
+        def all(self) -> list[Any]:
+            """Return stored rows."""
+            return self._items
+
+    async def _fake_execute(stmt: Any) -> _Rows:
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        params = compiled.params
+        ids = next(val for val in params.values() if isinstance(val, list))
+        sql = str(compiled)
+        if "FROM benchmark_search_metrics" in sql:
+            bench_chunks.append(list(ids))
+            return _Rows(
+                [
+                    SimpleNamespace(
+                        dataset_id=did,
+                        source="public_leaderboard",
+                        model_count=2,
+                        strongest_score=0.9,
+                        weakest_score=0.3,
+                        mean_score=0.6,
+                        difficulty_band="medium",
+                        typical_runtime_sec=20.0,
+                        scored_task_count=1,
+                        total_task_count=1,
+                    )
+                    for did in ids
+                ]
+            )
+        task_chunks.append(list(ids))
+        digest_by_id = dict(zip(task_ids, digests, strict=True))
+        return _Rows(
+            [
+                SimpleNamespace(
+                    task_id=tid,
+                    digest=digest_by_id[tid],
+                    source="blended",
+                    model_count=3,
+                    strongest_score=0.8,
+                    weakest_score=0.2,
+                    mean_score=0.5,
+                    difficulty_band="medium",
+                    typical_runtime_sec=15.0,
+                )
+                for tid in ids
+            ]
+        )
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=_fake_execute)
+
+    bench_found = await load_benchmark_search_metrics_for_audience(
+        session, bench_ids, audience="public"
+    )
+    assert [len(chunk) for chunk in bench_chunks] == [2, 2, 1]
+    assert set(bench_found) == set(bench_ids)
+
+    task_keys = list(zip(task_ids, digests, strict=True))
+    task_found = await load_task_search_metrics_for_audience(
+        session, task_keys, audience="public"
+    )
+    assert [len(chunk) for chunk in task_chunks] == [2, 2, 1]
+    assert set(task_found) == set(task_keys)
+
+
+@pytest.mark.timeout(5, func_only=True)
+async def test_read_search_v2_snapshot_projects_off_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_read_snapshot` runs row projection off the asyncio event loop."""
+    task_row = _task_row(
+        document={"judgment": {"summary": "Generated"}},
+        assigned=["domain:software_engineering"],
+        is_community_member=False,
+        is_returned_fork=False,
+    )
+
+    class _Rows:
+        """Fake SQLAlchemy result returning preset rows."""
+
+        def __init__(self, items: list[Any]) -> None:
+            """Store *items* for `.all()`."""
+            self._items = items
+
+        def all(self) -> list[Any]:
+            """Return stored rows."""
+            return self._items
+
+    executed = 0
+
+    async def _fake_execute(_stmt: object) -> _Rows:
+        nonlocal executed
+        executed += 1
+        if executed == 2:
+            return _Rows([task_row])
+        return _Rows([])
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=_fake_execute)
+
+    loop_thread = threading.get_ident()
+    seen_threads: set[int] = set()
+    active = threading.Event()
+    ticked = threading.Event()
+    ticks = 0
+    stop = asyncio.Event()
+    real_project = projection.project_task_doc
+
+    def _guarded(*args: object, **kwargs: object) -> Any:
+        seen_threads.add(threading.get_ident())
+        active.set()
+        try:
+            ticked.wait(timeout=0.2)
+            return real_project(*args, **kwargs)  # type: ignore[arg-type]
+        finally:
+            active.clear()
+
+    monkeypatch.setattr(projection, "project_task_doc", _guarded)
+
+    async def _canary() -> None:
+        nonlocal ticks
+        while not stop.is_set():
+            if active.is_set():
+                ticks += 1
+                if ticks >= 3:
+                    ticked.set()
+            await asyncio.sleep(0.001)
+
+    canary_task = asyncio.create_task(_canary())
+    try:
+        snap = await projection.read_search_v2_build_snapshot(session)
+    finally:
+        stop.set()
+        await canary_task
+
+    assert len(snap.tasks) == 1
+    assert ticked.is_set()
+    assert ticks >= 3
+    assert seen_threads and loop_thread not in seen_threads
