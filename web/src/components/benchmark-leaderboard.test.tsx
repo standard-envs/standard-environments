@@ -2092,7 +2092,7 @@ describe("BenchmarkLeaderboard Zero reads", () => {
     act(() => boardListener()({
       datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000,
       taskCount: 4, completeRoundCount: 1, scoresUpdating: false, scoresStale: false, incompleteRows: [],
-      completedRows: [{ ...row, publicRow: { ...row.publicRow, competitor_kind: "single", step_scores: { review: 0.8 } } }],
+      completedRows: [{ ...row, publicRow: { ...row.publicRow, competitor_kind: "single", step_scores: { review: 0.8 }, workflow_enriched: true } }],
     }, "complete"));
 
     expect(await screen.findByRole("cell", { name: "0.800" })).toBeVisible();
