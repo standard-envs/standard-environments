@@ -1,0 +1,6 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-j-dual-reader"
+  at: "2026-12-29T10:07:08.131106Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder note for the catalog search link and API sources for SearchV2Holder, SearchV2Binding and search_v2_reader. Read the linked search paragraph. Did not reread the rest of the builder note or exercise builder queries."

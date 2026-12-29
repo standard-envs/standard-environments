@@ -69,22 +69,29 @@ def _taxonomy_version() -> str:
     return digest_bytes(canonical_taxonomy_report_json(asdict(TAXONOMY_REGISTRY)))
 
 
-def needs_rebuild(
-    manifest: SearchV2Manifest, live_revisions: SearchV2Revisions
-) -> RebuildReason | None:
-    """Report the first format or content change that needs a new index."""
+def incompatible_format(manifest: SearchV2Manifest) -> RebuildReason | None:
+    """Report a format the current reader cannot serve, regardless of freshness."""
     if manifest.schema_version != SEARCH_V2_SCHEMA_VERSION:
         return "schema_version_changed"
     if manifest.normalizer_version != SEARCH_V2_NORMALIZER_VERSION:
         return "normalizer_version_changed"
     if manifest.taxonomy_version != _taxonomy_version():
         return "taxonomy_version_changed"
+    return None
+
+
+def needs_rebuild(
+    manifest: SearchV2Manifest, live_revisions: SearchV2Revisions
+) -> RebuildReason | None:
+    """Report the first format or content change that needs a new index."""
+    if reason := incompatible_format(manifest):
+        return reason
     if live_revisions.content_generation > manifest.content_generation:
         return "content_generation_advanced"
     return None
 
 
-def _schema(surface: SearchSurface) -> tantivy.Schema:
+def search_v2_schema(surface: SearchSurface) -> tantivy.Schema:
     """Derive field names and roles from the registry and numbers from the row type."""
     builder = tantivy.SchemaBuilder()
     benchmark = surface is SearchSurface.BENCHMARK
@@ -171,7 +178,7 @@ def _write_pair(snapshot: SearchV2Snapshot, target: Path) -> int:
     ):
         path = target / surface.value
         path.mkdir(parents=True)
-        schema = _schema(surface)
+        schema = search_v2_schema(surface)
         index = tantivy.Index(schema, path=str(path))
         writer = index.writer(num_threads=1)
         for values in _documents(surface, rows, counts, memberships):
