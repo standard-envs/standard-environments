@@ -73,7 +73,7 @@ function evalForm(offered: boolean) {
       running: [],
       newer_round: null,
       refused: offered ? null : { summary: "The refinement is being revised." },
-      actions: offered ? [{ id: "start" }] : [],
+      actions: offered ? [offer("start", "Start eval")] : [],
     },
   };
 }
