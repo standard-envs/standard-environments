@@ -928,51 +928,42 @@ async def test_legacy_workflows_respect_member_visibility(
         team.contributor_id = OWNER.user_id
 
 
-async def test_building_group_does_not_advertise_unselected_team(
-    seams: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("case", ["saved", "legacy", "empty"])
+async def test_stored_group_does_not_guess_missing_workflows(
+    seams: SimpleNamespace, case: str
 ) -> None:
-    """A pending single-task comparison does not inherit the benchmark's team mode."""
-    from custom_benchmarks_unit_support import Result
-    from selected_reads_support import asked, selected_rows
-
-    from ge_api.services import leaderboard_groups
-
-    held = board()
-    ordinary, team = task("plain", tags=[]), task("team", tags=["team-harness"])
+    """A pending comparison or empty snapshot cannot advertise current members."""
+    ordinary = task("plain", tags=[])
+    held = board(leaderboard_task_ids=[ordinary.task_id])
     group = LeaderboardComparisonGroup(
         group_id=uuid4(), name="Ordinary", task_ids=[ordinary.task_id]
     )
     seams.stored = answered(held, "")
-    seams.stored.group_id = group.group_id
-    seams.stored.building = True
-
-    class GroupReads(Reads):
-        """Both members belong to this benchmark and are visible to its owner."""
-
-        async def execute(self, statement: Any, *args: object) -> Result:
-            """Evaluate an ID selection, or return both for benchmark membership."""
-            if asked(statement)[0] == ("tags", "runtime_has_explicit_steps"):
-                if any(isinstance(v, list) for v in bound(statement)):
-                    return Result(selected_rows(statement, [ordinary, team]))
-                return Result([(t.tags, False) for t in (ordinary, team)])
-            return await super().execute(statement, *args)
-
-    monkeypatch.setattr(
-        leaderboard_groups,
-        "visible_to",
-        lambda viewer: Task.contributor_id == viewer.user_id,
+    seams.stored.group_id = group.group_id if case == "saved" else LEGACY_GROUP_ID
+    seams.stored.building = case != "empty"
+    if case == "empty":
+        seams.stored.task_keys = []
+        seams.stored.source_unavailable = True
+    session = Reads(
+        {
+            ("tags", "runtime_has_explicit_steps"): [
+                [([], False), (["team-harness"], False)]
+            ]
+        },
+        scalars=[[saved(group, [ordinary])] if case == "saved" else []],
     )
     page = await lb.read_leaderboard(
-        GroupReads({}, scalars=[[saved(group, [ordinary])]]),
+        session,
         held,
         OWNER,
         revision=None,
-        group_id=group.group_id,
+        group_id=seams.stored.group_id,
         limit=10,
         offset=0,
     )
-    assert page.workflows is not None
-    assert page.workflows.modes == ["single"]
+    assert page.workflows is None
+    assert "workflows" not in page.model_dump()
+    assert not session.asked
 
 
 @pytest.mark.parametrize(

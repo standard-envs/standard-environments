@@ -43,7 +43,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
-from ge_api.services.leaderboard_workflows import row_workflows
+from ge_api.services.leaderboard_workflows import workflow_descriptor
 from ge_api.services.observability import (
     authorize_trial_set,
     readable_trial_sets,
@@ -434,9 +434,7 @@ def stored_page_window[PageT: BenchmarkLeaderboardPage](
     computed_at: datetime,
     board_computed_at: datetime,
 ) -> PageT:
-    """Keep the whole board's facets before cutting an authorized page for this read."""
-    if page.workflows is None:
-        page._row_workflows = row_workflows(page)
+    """Sort and slice an authorized page while preserving its saved descriptor."""
     return page.model_copy(
         update={
             "items": sort_rows(page.items, sort)[offset : offset + limit],
@@ -845,18 +843,14 @@ async def stored_groups_summary(
             return rest
         return rest | await boards_viewer_reads(session, principal, benchmark, held)
 
-    from ge_api.services.leaderboard_workflows import (
-        load_task_workflow_flags,
-        workflow_descriptor,
-    )
+    from ge_api.services.leaderboard_groups import visible_benchmark_group_tasks
 
-    flags = await load_task_workflow_flags(session, benchmark, principal)
-    workflows = workflow_descriptor(flags, ())
+    tasks = await visible_benchmark_group_tasks(session, benchmark, principal)
     return LeaderboardGroupsSummary(
         archived=benchmark.archived_at is not None,
         groups=entries,
         opens_group_id=await first_ranked_group(entries, stored, readable),
-        workflows=workflows,
+        workflows=workflow_descriptor(tasks),
     )
 
 

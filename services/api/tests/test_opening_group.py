@@ -32,7 +32,6 @@ from ge_api.schemas import (
 from ge_api.services import (
     dataset_groups,
     leaderboard_groups,
-    leaderboard_workflows,
     stored_leaderboard,
 )
 from ge_core.ports.identity import Principal, Role
@@ -137,7 +136,7 @@ def hidden(monkeypatch: pytest.MonkeyPatch) -> set[UUID]:
         stored_leaderboard, "viewer_sees_every_task", AsyncMock(return_value=True)
     )
     monkeypatch.setattr(
-        leaderboard_workflows, "load_task_workflow_flags", AsyncMock(return_value=[])
+        leaderboard_groups, "visible_benchmark_group_tasks", AsyncMock(return_value=[])
     )
     return refused
 

@@ -88,3 +88,15 @@
   kind: reread
   status: pass
   method: "Read the hidden task exception in Tasks and benchmarks against _current_tasks, _row_gap and the two task access regression tests in test_organization_access. The fixture carries the public competitor fields for successful progress. Other sections were not rechecked."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T11:46:20.083890Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed group and round paragraphs against the stored and live readers, visible_benchmark_group_tasks, workflow_descriptor, team_lineup, _safe_text, read_round_page, _replace_rows and _write_parts. Other sections and browser behavior were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T11:46:20.083890Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed group and round paragraphs against the stored and live readers, visible_benchmark_group_tasks, workflow_descriptor, team_lineup, _safe_text, read_round_page, _replace_rows and _write_parts. Other sections and browser behavior were not rechecked."

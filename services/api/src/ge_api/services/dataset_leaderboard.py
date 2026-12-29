@@ -55,6 +55,7 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     round_model_parameters,
 )
+from ge_api.services.leaderboard_workflows import batch_metadata, initial_metadata
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -1259,6 +1260,43 @@ def round_shares(eligible: sa.CTE, selected: sa.CTE) -> tuple[sa.CTE, sa.CTE]:
     return round_contributors, round_judges
 
 
+async def read_round_page(
+    session: AsyncSession, query: sa.Select[Any], offered: sa.Subquery
+) -> tuple[list[Mapping[Any, Any]], dict[str, dict[str, Any]]]:
+    """Read the page and distinct team configurations in one snapshot. A rebuilt
+    page already carries batch labels, so its query skips the peer scan."""
+    page = query.cte("round_window")
+    config = sa.type_coerce(offered.c.config, JSONB)
+    peers = sa.select(offered).where(config["agent_options"]["seats"].is_not(None))
+    if "workflows" in page.c:
+        peers = peers.where(
+            sa.exists().where(
+                page.c.workflows.is_(None),
+                page.c.published,
+                ~page.c.dependencies_revoked,
+            )
+        )
+    # DISTINCT would resolve the padding NULLs to text before UNION can type them.
+    combined = sa.union_all(
+        sa.select(page, sa.null().label("peer_digest"), sa.null().label("peer_config")),
+        sa.select(*(sa.null() for _ in page.c), peers.distinct().subquery()),
+    ).subquery()
+    result = await session.execute(
+        sa.select(combined).order_by(*complete_round_order(combined))
+    )
+    rows: list[Mapping[Any, Any]] = []
+    configs = {}
+    for row in result.mappings().all():
+        if digest := row.get("peer_digest"):
+            configs[digest] = row["peer_config"]
+        else:
+            rows.append(row)
+    metadata = batch_metadata(configs.values())
+    return rows, {
+        key: meta.model_dump() for key, meta in zip(configs, metadata, strict=True)
+    }
+
+
 async def dataset_leaderboard(
     session: AsyncSession,
     principal: Principal | None,
@@ -1400,7 +1438,12 @@ async def dataset_leaderboard(
         .correlate(CompletedRound)
         .scalar_subquery()
     )
-    result = await session.execute(
+    offered = sa.union_all(
+        sa.select(complete_rounds.c.config_digest, complete_rounds.c.config),
+        sa.select(incomplete_rounds.c.config_digest, incomplete_rounds.c.config),
+    ).subquery()
+    result_rows, metadata = await read_round_page(
+        session,
         sa.select(
             round_total.c.total,
             round_total.c.member_count.label("members"),
@@ -1443,10 +1486,11 @@ async def dataset_leaderboard(
         .outerjoin(round_judges, round_matches(page, round_judges))
         .outerjoin(round_contributors, round_matches(page, round_contributors))
         .outerjoin(progress_judges, round_matches(nearest, progress_judges))
-        .outerjoin(progress_contributors, round_matches(nearest, progress_contributors))
-        .order_by(*complete_round_order(page))
+        .outerjoin(
+            progress_contributors, round_matches(nearest, progress_contributors)
+        ),
+        offered,
     )
-    result_rows = result.mappings().all()
     task_count = int(result_rows[0]["members"])
     if task_count == 0:
         return DatasetLeaderboard([], 0, 0, None)
@@ -1463,7 +1507,11 @@ async def dataset_leaderboard(
     # The total row survives an offset past the last page through the outer join; no
     # leaderboard item does.
     rows = [
-        round_row(row, task_count=task_count, observed=observed)
+        round_row(
+            {**row, **metadata.get(row["config_digest"], {})},
+            task_count=task_count,
+            observed=observed,
+        )
         for row in result_rows
         if row["config_digest"] is not None
     ]
@@ -1476,7 +1524,8 @@ async def dataset_leaderboard(
                 key.removeprefix("progress_"): value
                 for key, value in result_rows[0].items()
                 if key.startswith("progress_")
-            },
+            }
+            | metadata.get(result_rows[0]["progress_config_digest"], {}),
             task_count=task_count,
             observed=observed,
             missing_limit=missing_limit,
@@ -1525,16 +1574,14 @@ def _levels(row: Mapping[Any, Any], observed: Mapping[str, Iterable[str]]) -> se
 
 
 def _round_metadata(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Use the stored batch label or label a live or older round from its config."""
-    from ge_api.services.leaderboard_workflows import batch_metadata
-
+    """Keep batch labels and resolve unlabelled configurations without a peer scan."""
     if row.get("competitor_kind"):
         return {
             key: row[key]
             for key in ("competitor_kind", "team", "step_scores")
             if key in row
         }
-    return batch_metadata([row["config"]])[0].model_dump()
+    return initial_metadata(row["config"]).model_dump()
 
 
 def round_row(

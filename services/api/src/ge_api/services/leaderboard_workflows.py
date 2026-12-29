@@ -12,9 +12,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.schemas import (
-    BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
     LeaderboardCompetitorMeta,
     LeaderboardTeamRead,
@@ -23,10 +22,11 @@ from ge_api.schemas import (
 )
 from ge_api.services.effective_effort import DEFAULT_EFFORT_LABEL
 from ge_api.services.leaderboard_facets import extract_workflow_facets, lineup_labels
+from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.ports.identity import Principal
 
-_SECRET = re.compile(
+_PRIVATE_TEXT = re.compile(
     r"(?:api[_ -]?key|secret|password|token|bearer)\s*[:=]|-----BEGIN |"
     r"sk-[A-Za-z0-9_-]{8,}|(?:^|[\s'\"(])(?:/(?:home|tmp|var|etc|Users|private|workspace|mnt|opt)/|[A-Za-z]:\\)",
     re.IGNORECASE,
@@ -41,7 +41,7 @@ def _safe_text(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     cleaned = value.strip()
-    if not cleaned or _SECRET.search(cleaned):
+    if not cleaned or _PRIVATE_TEXT.search(cleaned) or scrub(cleaned) != cleaned:
         return None
     return cleaned
 
@@ -93,21 +93,25 @@ def workflow_descriptor(
 ) -> LeaderboardWorkflowsRead:
     """Derive the descriptor from indexed task flags and stored row facets."""
     flags = [_flag_of(task) for task in tasks]
-    mapped_rows = [_row_mapping(row) for row in rows]
-    facets = extract_workflow_facets(mapped_rows)
-    kinds = facets.get("kinds") or {}
-    counts = {
-        kind: int(kinds.get(kind, 0)) for kind in ("single", "team", "unresolved")
-    }
-    base_modes = base.modes if base is not None else ()
+    if base is None:
+        facets = extract_workflow_facets([_row_mapping(row) for row in rows])
+        kinds = facets["kinds"]
+        base = LeaderboardWorkflowsRead(
+            roles=facets["roles"],
+            label_keys=list(facets["labels"]),
+            steps=facets["steps"],
+            counts={
+                kind: kinds.get(kind, 0) for kind in ("single", "team", "unresolved")
+            },
+        )
     team_tasks = any("team-harness" in flag.tags for flag in flags)
     multi_tasks = any(
         "multi-step" in flag.tags or flag.has_explicit_steps is True for flag in flags
     )
     single_tasks = any("team-harness" not in flag.tags for flag in flags)
-    has_team = team_tasks or counts["team"] > 0 or "team" in base_modes
-    has_single = single_tasks or counts["single"] > 0 or "single" in base_modes
-    has_multi = multi_tasks or bool(facets.get("steps")) or "multi_step" in base_modes
+    has_team = team_tasks or base.counts.get("team", 0) > 0
+    has_single = single_tasks or base.counts.get("single", 0) > 0
+    has_multi = multi_tasks or bool(base.steps)
     modes: list[Literal["single", "team", "multi_step", "mixed"]] = []
     if has_single:
         modes.append("single")
@@ -117,56 +121,26 @@ def workflow_descriptor(
         modes.append("multi_step")
     if has_single and has_team:
         modes.append("mixed")
-    labels = facets.get("labels") or {}
-    return LeaderboardWorkflowsRead(
-        modes=modes,
-        roles=list(facets.get("roles") or ()),
-        label_keys=list(labels),
-        steps=list(facets.get("steps") or ()),
-        counts=counts,
-    )
+    return base.model_copy(update={"modes": modes})
 
 
 async def load_task_workflow_flags(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal | None,
-    task_ids: Sequence[UUID] | None = None,
+    task_ids: Sequence[UUID],
 ) -> list[TaskWorkflowFlag]:
-    """Read the visible snapshot or current member flags under the group access rule."""
+    """Read visible flags for the exact task snapshot the legacy comparison scores."""
     from ge_api.services.leaderboard_groups import _group_task_access
 
-    if task_ids is not None and not task_ids:
+    if not task_ids:
         return []
     query = sa.select(Task.tags, Task.runtime_has_explicit_steps).where(
-        _group_task_access(benchmark, principal)
+        _group_task_access(benchmark, principal),
+        Task.task_id == sa.any_(uuid_array(task_ids)),
     )
-    if task_ids is None:
-        query = query.join(
-            CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id
-        ).where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-    else:
-        query = query.where(Task.task_id == sa.any_(uuid_array(task_ids)))
     result = await session.execute(query)
     return [TaskWorkflowFlag(tuple(tags or ()), steps) for tags, steps in result.all()]
-
-
-def row_workflows(page: BenchmarkLeaderboardPage) -> LeaderboardWorkflowsRead:
-    """Count each ranked or incomplete competitor once across the full page."""
-    rows = {
-        getattr(row, "model_group_id", None) or row.configuration_id: row
-        for row in (*page.items, *page.incomplete)
-    }
-    return workflow_descriptor(rows=rows.values())
-
-
-def attach_workflows(page: BenchmarkLeaderboardPage, tasks: Iterable[Any]) -> None:
-    """Add visible task modes to a stored page missing its descriptor."""
-    if page.workflows is None:
-        base = page._row_workflows or row_workflows(page)
-        page.workflows = base.model_copy(
-            update={"modes": workflow_descriptor(tasks, base=base).modes}
-        )
 
 
 def live_workflows(
@@ -182,6 +156,8 @@ def live_workflows(
 
 def _seat(name: str, plan: Mapping[str, Any]) -> LeaderboardTeamSeatRead:
     """Read the public fields of one configured seat."""
+    # Lineup identity omits roles and labels. Reading them from counted trial seats
+    # belongs to STA-1841-ENRICH under ADR-0111 decision 6.
     cli = _safe_text(plan.get("cli"))
     reasoning = _safe_text(plan.get("reasoning"))
     return LeaderboardTeamSeatRead(

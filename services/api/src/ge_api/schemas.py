@@ -5539,8 +5539,6 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
         exclude=True,
         description="The task keys the rows were scored over, for round completion.",
     )
-    #: Facets of an older stored page before pagination, pending visible task modes.
-    _row_workflows: LeaderboardWorkflowsRead | None = PrivateAttr(default=None)
     #: Every row a build scored, for round completion; empty on a page read from store
     #: until round completion fills them from `items` and `incomplete` (Review 1444).
     _scored_rows: list[BenchmarkLeaderboardRow] = PrivateAttr(default_factory=list)

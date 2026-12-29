@@ -725,17 +725,6 @@ async def dataset_group_page(
         offset=offset,
         limit=limit,
     ):
-        from ge_api.services.leaderboard_workflows import attach_workflows
-
-        if stored.workflows is None:
-            viewer = None if row.kind == "public" else principal
-            tasks = await _members(session, dataset_id, viewer)
-            group = LeaderboardComparisonGroup.model_validate(row.definition)
-            chosen = selected_families(
-                saved_definitions([row.definition]), group, [(t,) for t in tasks]
-            )
-            families = set(chosen.values())
-            attach_workflows(stored, (t for t in tasks if (t.org, t.name) in families))
         return stored
     page = await score_saved_group(
         session,

@@ -66,11 +66,11 @@ def _install_rows(
     listing = SimpleNamespace(definitions=AsyncMock(return_value=definitions))
     monkeypatch.setattr(stored_leaderboard, "benchmark_owner", lambda _b: listing)
     monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
-    from ge_api.services import leaderboard_workflows
+    from ge_api.services import leaderboard_groups
 
     monkeypatch.setattr(
-        leaderboard_workflows,
-        "load_task_workflow_flags",
+        leaderboard_groups,
+        "visible_benchmark_group_tasks",
         AsyncMock(return_value=[]),
     )
     return SimpleNamespace(
@@ -318,3 +318,42 @@ async def test_stored_groups_summary_returns_none_before_auth_on_missing_coverag
         await stored_leaderboard.stored_groups_summary(session, bench, READER) is None
     )
     auth.assert_not_awaited()
+
+
+async def test_stored_summary_includes_visible_run_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader's retained v1 contributes a team mode beside the ordinary v2."""
+    from custom_benchmarks_unit_support import task
+
+    from ge_api.services import leaderboard_groups, leaderboard_workflows
+
+    held, group_id = benchmark(), uuid4()
+    current = task("compare", version=2, tags=[])
+    earlier = task("compare", version=1, tags=["team-harness"])
+    row = _row(
+        held,
+        group_id,
+        trial_ids=[],
+        page_trial_ids=[],
+        run_group_ids=[],
+        named_run_group_ids=[],
+        task_ids=[current.task_id],
+    )
+    session = _install_rows(monkeypatch, [group_id], [row])
+    monkeypatch.setattr(
+        stored_leaderboard, "viewer_may_read_stored_page", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(
+        leaderboard_workflows,
+        "load_task_workflow_flags",
+        AsyncMock(return_value=[current]),
+    )
+    monkeypatch.setattr(
+        leaderboard_groups,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[earlier, current]),
+    )
+    summary = await stored_leaderboard.stored_groups_summary(session, held, READER)
+    assert summary is not None and summary.workflows is not None
+    assert summary.workflows.modes == ["single", "team", "mixed"]

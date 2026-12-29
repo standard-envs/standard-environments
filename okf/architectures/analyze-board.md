@@ -720,7 +720,10 @@ leaves that one mark and none of a group board's.
 
 The rounds writer labels configured lineups across complete rounds and incomplete rounds
 with public gaps. It stores their facets in the header's `["workflows"]` part in the same
-commit as the rows. The startup backfill marks unmarked headers missing that part.
+commit as the rows, skipping the part write when its digest matches. The startup
+backfill marks unmarked headers missing that part. For live rounds and published
+rounds that predate the part, REST labels teams together using the distinct configurations
+of the offered rounds in the page query. A stored part lets that query skip the roster scan.
 STA-1841-ENRICH covers root-trial seat data and step scores.
 
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
@@ -826,10 +829,10 @@ saved task becomes private, that read returns 404 while the old page awaits its 
 custom Standard, dataset group and model setup pages alike (`answer_from_store`, the one path
 all three share), logged `leaderboard_building reason=coverage`; that build's wake re-reads it.
 
-For a stored Standard or Model Groups page without `workflows`, the REST reader counts
-competitors and collects facets from the full ranked and incomplete rows before pagination.
-It adds modes from the selected visible tasks. A row without a competitor kind counts as
-`unresolved`. A page with a saved descriptor keeps it.
+Building group pages and older group pages stored without `workflows` omit it until
+rebuilt. The group summary still reports visible task modes. When a Model Groups page
+has a saved descriptor, REST derives modes from its competitor counts and steps plus
+the viewer’s visible versions of the selected families. It keeps the saved roles and label keys.
 
 Since 2026-12-24 the store's answer to each such read is logged too, as
 `leaderboard_store_read kind= owner= answer=` (`store_read`, at INFO, with no account), so a slow

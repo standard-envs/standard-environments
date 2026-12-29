@@ -72,7 +72,6 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_workflows import (
-    attach_workflows,
     live_workflows,
     workflow_descriptor,
 )
@@ -792,7 +791,10 @@ async def model_group_page(
             session, context, task_keys, limit=limit, offset=offset, sort=sort
         )
         if stored is not None:
-            attach_workflows(stored, workflow_tasks)
+            if stored.workflows is not None:
+                stored.workflows = workflow_descriptor(
+                    workflow_tasks, base=stored.workflows
+                )
             return stored
         if context.row is not None and context.groups:
             kind = setup_kind(context.row)
@@ -817,7 +819,6 @@ async def model_group_page(
                     LeaderboardModelPage,
                     (kind, context.owner.owner_id),
                     "missing",
-                    workflows=workflow_descriptor(workflow_tasks),
                     benchmark_id=context.owner.owner_id,
                     ignore_task_versions=True,
                     limit=limit,

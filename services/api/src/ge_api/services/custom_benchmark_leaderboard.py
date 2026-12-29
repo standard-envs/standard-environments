@@ -57,7 +57,6 @@ from ge_api.services.leaderboard_sources import (
     task_sources,
 )
 from ge_api.services.leaderboard_workflows import (
-    attach_workflows,
     live_workflows,
     load_task_workflow_flags,
 )
@@ -435,22 +434,6 @@ async def read_leaderboard(
         offset=offset,
         limit=limit,
     ):
-        if stored.workflows is None:
-            ids = [UUID(key) for key in stored.task_keys] or None
-            if ids is None and group_id is not None:
-                definitions = await benchmark_owner(benchmark).definitions(session)
-                ids = next(
-                    (
-                        g.task_ids
-                        for g in saved_groups(definitions)
-                        if g.group_id == group_id and not g.legacy
-                    ),
-                    None,
-                )
-            attach_workflows(
-                stored,
-                await load_task_workflow_flags(session, benchmark, principal, ids),
-            )
         return stored
     # Review finding (nothing bounds concurrent live reads) stands as decided: Code
     # rule 12 takes no cap without an incident, and production queued none of 38

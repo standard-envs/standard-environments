@@ -38,6 +38,7 @@ from ge_api.schemas import (
 from ge_api.services.analyze_parts import (
     MARK,
     Part,
+    _stored_digests,
     _write_parts,
     marks_of,
     serves_stored_page,
@@ -53,6 +54,7 @@ from ge_api.services.dataset_leaderboard import (
     pinned_task,
     progress_configuration,
     progress_read,
+    read_round_page,
     round_matches,
     round_row,
     round_shares,
@@ -467,7 +469,11 @@ async def _replace_rows(
     assert board_id is not None
     workflows = workflow_descriptor(rows=offered)
     await _write_parts(
-        session, board_id, {}, [Part(WORKFLOWS, workflows.model_dump())], ()
+        session,
+        board_id,
+        await _stored_digests(session, board_id),
+        [Part(WORKFLOWS, workflows.model_dump())],
+        (),
     )
     await session.execute(_stored_round_ids(dataset_id))
     await session.execute(_tie_ranks(dataset_id))
@@ -926,8 +932,7 @@ def _snapshot_workflows(first: Mapping[Any, Any]) -> LeaderboardWorkflowsRead:
     """Combine the offered rounds' facets with the currently public task modes."""
     stored = LeaderboardWorkflowsRead.model_validate(first.get("workflows") or {})
     flags = _workflow_flags(first.get("workflow_flags") or {})
-    stored.modes = workflow_descriptor(flags, base=stored).modes
-    return stored
+    return workflow_descriptor(flags, base=stored)
 
 
 def _stored_snapshot_query(
@@ -1109,7 +1114,6 @@ def _stored_snapshot_query(
         )
         .outerjoin(nearest, sa.true())
         .where(StoredDatasetRounds.dataset_id == dataset_id)
-        .order_by(*complete_round_order(ranked_page))
     )
 
 
@@ -1204,7 +1208,15 @@ async def stored_dataset_leaderboard(
         if held_round is not None and section != "completed"
         else []
     )
-    result = await session.execute(
+    table = StoredDatasetRoundRow
+    offered = sa.select(
+        table.config_digest, table.payload["config"].label("config")
+    ).where(
+        table.dataset_id == dataset_id,
+        sa.or_(table.complete, _has_public_missing_task(dataset_id)),
+    )
+    fetched, metadata = await read_round_page(
+        session,
         _stored_snapshot_query(
             dataset_id,
             limit=limit,
@@ -1216,9 +1228,9 @@ async def stored_dataset_leaderboard(
             held_round=held_round,
             held_digests=held_digests,
             require_settled_public=require_settled_public,
-        )
+        ),
+        offered.subquery(),
     )
-    fetched = list(result.mappings().all())
     if (
         not fetched
         or fetched[0]["stored_at"] is None
@@ -1275,6 +1287,8 @@ async def stored_dataset_leaderboard(
     raw_rounds = [_unpack_stored_row(row) for row in ranked_rows]
     if has_progress:
         raw_rounds.append(_unpack_stored_row(first, prefix="progress_"))
+    for row in raw_rounds:
+        row.update(metadata.get(row["config_digest"], {}))
     named_rounds = await with_names(session, raw_rounds) if raw_rounds else []
     observed = (
         await observed_efforts(

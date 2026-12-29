@@ -23,7 +23,6 @@ from ge_api.schemas import (
 from ge_api.services import dataset_groups
 from ge_api.services.leaderboard_workflows import (
     TaskWorkflowFlag,
-    attach_workflows,
     batch_metadata,
     initial_metadata,
     load_task_workflow_flags,
@@ -115,7 +114,7 @@ def test_workflow_discovery_reads_only_indexed_task_columns() -> None:
     session = _Session([(("team-harness", "multi-step"), True)])
     flags = __import__("asyncio").run(
         load_task_workflow_flags(
-            cast(Any, session), CustomBenchmark(benchmark_id=uuid4()), None
+            cast(Any, session), CustomBenchmark(benchmark_id=uuid4()), None, [uuid4()]
         )
     )
     assert flags == [TaskWorkflowFlag(("team-harness", "multi-step"), True)]
@@ -366,35 +365,6 @@ def test_team_schema_forbids_extra_fields() -> None:
         )
     assert LeaderboardWorkflowsRead().counts == {}
     assert LeaderboardTeamRead().label == ""
-
-
-@pytest.mark.asyncio
-async def test_attach_workflows_sets_descriptor_once() -> None:
-    """A page with a descriptor is not rewritten."""
-    from ge_api.schemas import BenchmarkLeaderboardPage
-
-    page = BenchmarkLeaderboardPage(
-        items=[],
-        total=0,
-        limit=50,
-        offset=0,
-        benchmark_id=uuid4(),
-        revision="r",
-        revisions=[],
-        incomplete=[],
-        unresolved_group_ids=[],
-    )
-    session = _Session([(("team-harness",), False)])
-    flags = await load_task_workflow_flags(
-        cast(Any, session), CustomBenchmark(benchmark_id=page.benchmark_id), None
-    )
-    attach_workflows(page, flags)
-    assert page.workflows is not None
-    assert page.workflows.modes == ["team"]
-    before = page.workflows
-    attach_workflows(page, [])
-    assert page.workflows is before
-    assert len(session.statements) == 1
 
 
 def test_dataset_workflow_flags_are_read_once_outside_the_page_query() -> None:
@@ -799,10 +769,10 @@ async def test_custom_group_cannot_claim_automatic_id(
 
 
 @pytest.mark.parametrize("building", [True, False])
-async def test_dataset_group_without_stored_keys_uses_selected_members(
+async def test_dataset_group_without_descriptor_omits_workflows(
     monkeypatch: pytest.MonkeyPatch, building: bool
 ) -> None:
-    """A dataset group gets its own modes on both building and older stored pages."""
+    """Building and older dataset group pages leave discovery to the group list."""
     from custom_benchmarks_unit_support import task
 
     from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardComparisonGroup
@@ -841,8 +811,8 @@ async def test_dataset_group_without_stored_keys_uses_selected_members(
         limit=10,
         offset=0,
     )
-    assert page.workflows is not None
-    assert page.workflows.modes == ["team"]
+    assert page.workflows is None
+    assert "workflows" not in page.model_dump()
 
 
 def test_automatic_group_includes_indexed_versions_below_the_pin() -> None:
@@ -864,7 +834,6 @@ def test_model_workflows_count_each_configured_group_once() -> None:
     from ge_api.db.tables import Task
     from ge_api.leaderboard_model_schemas import (
         LeaderboardModelGroupDefinition,
-        LeaderboardModelPage,
         LeaderboardModelSettingsWrite,
     )
     from ge_api.services import leaderboard_model_groups as models
@@ -895,29 +864,14 @@ def test_model_workflows_count_each_configured_group_once() -> None:
     )
     assert rows[0].configuration_id == rows[1].configuration_id
     assert leaderboard_workflows.live_workflows([task], rows).counts["single"] == 2
-    page = LeaderboardModelPage.model_validate(
-        dict(
-            items=rows,
-            incomplete=rows,
-            total=2,
-            limit=2,
-            offset=0,
-            benchmark_id=owner.owner_id,
-            revision="v1",
-            revisions=[],
-            unresolved_group_ids=[],
-        )
-    )
-    leaderboard_workflows.attach_workflows(page, [task])
-    assert page.workflows is not None
-    assert page.workflows.counts["single"] == 2
 
 
 @pytest.mark.parametrize("dataset", [False, True], ids=["benchmark", "dataset"])
+@pytest.mark.parametrize("rebuilt", [True, False])
 async def test_stored_group_keeps_off_page_facets_and_selected_task_modes(
-    monkeypatch: pytest.MonkeyPatch, dataset: bool
+    monkeypatch: pytest.MonkeyPatch, dataset: bool, rebuilt: bool
 ) -> None:
-    """A later page keeps the first roster and the selected task's mode."""
+    """Later windows keep saved facets and leave absent ones unset."""
     from datetime import UTC, datetime
 
     from custom_benchmarks_unit_support import OWNER, benchmark, task
@@ -968,6 +922,10 @@ async def test_stored_group_keeps_off_page_facets_and_selected_task_modes(
         )
     ).model_dump(mode="json")
     payload["task_keys"] = [str(member.task_id)]
+    if rebuilt:
+        payload["workflows"] = workflow_descriptor(
+            [member], payload["items"]
+        ).model_dump()
     stored = SimpleNamespace(board_id=uuid4(), page_id=uuid4(), page=payload)
     parts = {
         p.part: {"digest": p.digest, "content": p.content}
@@ -1024,8 +982,109 @@ async def test_stored_group_keeps_off_page_facets_and_selected_task_modes(
             limit=1,
         )
     assert [row.configuration_id for row in page.items] == ["2"]
+    if not rebuilt:
+        assert page.workflows is None
+        assert "workflows" not in page.model_dump()
+        return
     assert page.workflows is not None
     assert page.workflows.counts == {"single": 1, "team": 1, "unresolved": 0}
     assert page.workflows.roles == ["builder"]
     assert page.workflows.label_keys == ["rung"]
     assert page.workflows.modes == ["single", "team", "multi_step", "mixed"]
+
+
+@pytest.mark.parametrize("marker", ["ghp_" + "a" * 36, "AKIA" + "A" * 16])
+def test_team_display_rejects_credential_shapes(marker: str) -> None:
+    """A credential embedded in a display field cannot become a public facet."""
+    plan = {
+        "cli": "codex",
+        "model": "m",
+        "role": f"lead {marker}",
+        "labels": {"rung": "high", marker: "value", "project": marker},
+    }
+    [meta] = batch_metadata([_team_config({"dev": plan})])
+    assert meta.team is not None
+    assert marker not in meta.team.model_dump_json()
+    assert meta.team.seats[0].labels == {"rung": "high"}
+
+
+def test_configured_roster_does_not_invent_member_metadata() -> None:
+    """Role and label enrichment adds display fields outside the lineup identity."""
+    from ge_api.services.evaluation_config import team_lineup
+    from ge_api.services.evaluation_config_lineage import team_seat_config_map
+
+    member = SimpleNamespace(
+        seat_name="dev",
+        cli="codex",
+        model="m",
+        reasoning="high",
+        harness_version="1",
+        grant=None,
+        is_scripted=False,
+        options={},
+        role="builder",
+        labels={"rung": "high"},
+    )
+    plan = team_seat_config_map([cast(Any, member)])
+    assert "role" not in plan["dev"] and "labels" not in plan["dev"]
+    supplied = {"dev": dict(plan["dev"], role=member.role, labels=member.labels)}
+    normalized = team_lineup(supplied)
+    assert normalized is not None and normalized == team_lineup(plan)
+    configured, enriched = batch_metadata(
+        [_team_config(normalized[0]), _team_config(supplied)]
+    )
+    assert configured.team is not None and configured.team.label == "m"
+    assert configured.team.seats[0].role is None and not configured.team.seats[0].labels
+    assert enriched.team is not None and enriched.team.label == "m/builder"
+    assert enriched.team.seats[0].labels == {"rung": "high"}
+
+
+@pytest.mark.parametrize("reader", [True, False])
+@pytest.mark.parametrize("rebuilt", [True, False])
+@pytest.mark.parametrize("team_row", [True, False])
+async def test_model_page_scopes_stored_modes_to_visible_versions(
+    monkeypatch: pytest.MonkeyPatch, reader: bool, rebuilt: bool, team_row: bool
+) -> None:
+    """An owner's older team task cannot add a mode for an ordinary reader."""
+    from custom_benchmarks_unit_support import OWNER, benchmark, task
+
+    from ge_api.leaderboard_model_schemas import LeaderboardModelPage
+    from ge_api.services import leaderboard_model_groups as models
+
+    held = benchmark()
+    viewer = Principal(user_id="reader", role=Role.CONTRIBUTOR) if reader else OWNER
+    current = task("test", version=2, tags=[])
+    earlier = task("test", version=1, tags=["team-harness", "multi-step"])
+    descriptor = LeaderboardWorkflowsRead(
+        modes=["single", "team", "multi_step", "mixed"],
+        counts={"single": int(not team_row), "team": int(team_row), "unresolved": 0},
+        roles=["lead"] if team_row else [],
+        label_keys=["rung"] if team_row else [],
+        steps=[] if team_row else ["compile"],
+    )
+    stored = LeaderboardModelPage(
+        benchmark_id=held.benchmark_id,
+        items=[],
+        incomplete=[],
+        total=1,
+        limit=1,
+        offset=1,
+        revision="r",
+        revisions=[],
+        unresolved_group_ids=[],
+        workflows=descriptor.model_copy(deep=True) if rebuilt else None,
+    )
+    context = models.ModelGroupContext(
+        models.ModelGroupOwner(held.benchmark_id, viewer, held),
+        MagicMock(),
+        [current] if reader else [current, earlier],
+        cast(Any, SimpleNamespace(definition={"task_ids": [str(current.task_id)]})),
+        [],
+    )
+    monkeypatch.setattr(models, "_stored_model_page", AsyncMock(return_value=stored))
+    page = await models.model_group_page(MagicMock(), context, offset=1, limit=1)
+    if reader:
+        descriptor.modes = (
+            ["single", "team", "mixed"] if team_row else ["single", "multi_step"]
+        )
+    assert page.workflows == (descriptor if rebuilt else None)

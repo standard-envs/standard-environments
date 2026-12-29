@@ -641,7 +641,7 @@ async def test_a_marked_setup_without_a_page_is_building_not_live(monkeypatch):
     session = _session((False, datetime.now(UTC)))
     page = await leaderboard_model_groups.model_group_page(session, context)
     assert isinstance(page, LeaderboardModelPage) and page.building
-    assert page.workflows and page.workflows.modes == ["team"]
+    assert page.workflows is None and "workflows" not in page.model_dump()
     scored.assert_not_called()
 
 

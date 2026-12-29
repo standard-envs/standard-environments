@@ -287,14 +287,13 @@ async def test_the_page_is_cut_for_this_read_and_carries_its_flags(
 
 
 @pytest.mark.parametrize("ordinary", [True, False], ids=["reader", "owner"])
-async def test_legacy_model_page_counts_off_page_groups(
+async def test_legacy_model_page_omits_unsaved_workflows(
     stored: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, ordinary: bool
 ) -> None:
-    """A pre-workflow page counts its untyped rows even past the last rank."""
+    """Older model pages leave workflow discovery to the summary."""
     from ge_api.db.tables import AnalyzeModelStats
     from ge_api.leaderboard_model_schemas import LeaderboardModelPage
     from ge_api.services import stored_leaderboard
-    from ge_api.services.leaderboard_workflows import TaskWorkflowFlag, attach_workflows
 
     stored.page.pop("workflows")
     stored.page["items"][0].pop("competitor_kind")
@@ -318,10 +317,8 @@ async def test_legacy_model_page_counts_off_page_groups(
             table=AnalyzeModelStats,
         )
     assert page is not None and page.items == [] and page.total == 1
-    attach_workflows(page, [TaskWorkflowFlag(("team-harness",), True)])
-    assert page.workflows is not None
-    assert page.workflows.counts == {"single": 0, "team": 0, "unresolved": 1}
-    assert page.workflows.modes == ["team", "multi_step"]
+    assert page.workflows is None
+    assert "workflows" not in page.model_dump()
 
 
 async def test_the_owner_and_other_audiences_never_reach_the_readers_page(

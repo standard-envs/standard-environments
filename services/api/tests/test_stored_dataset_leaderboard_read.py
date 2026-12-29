@@ -1032,7 +1032,7 @@ async def test_round_writer_labels_configured_lineups_before_publication(
             )
         )
     writer = MagicMock(
-        execute=AsyncMock(),
+        execute=AsyncMock(return_value=_result([])),
         scalar=AsyncMock(return_value=uuid4()),
         scalars=AsyncMock(return_value=[]),
         flush=AsyncMock(),
@@ -1061,3 +1061,161 @@ async def test_round_writer_labels_configured_lineups_before_publication(
     [part] = write.args[3]
     assert part.part == stored_dataset_rounds.WORKFLOWS
     assert part.content["counts"]["team"] == 2
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["live", "legacy"])
+@pytest.mark.parametrize("progress", [False, True], ids=["completed", "progress"])
+async def test_round_labels_include_off_page_peers(
+    monkeypatch: pytest.MonkeyPatch, stored: bool, progress: bool
+) -> None:
+    """A one-section read distinguishes teams against the other section's lineups."""
+    from ge_api.services.evaluation_config import team_lineup
+
+    dataset = uuid4()
+    configs = {}
+    for key, cli in [(DIGEST_A, "codex"), (DIGEST_B, "cursor")]:
+        lineup = team_lineup(
+            {
+                "lead": {
+                    "cli": cli,
+                    "model": "m",
+                    "reasoning": "high",
+                    "harness_version": "1",
+                }
+            }
+        )
+        assert lineup is not None
+        seats, digest = lineup
+        configs[key] = _config() | {
+            "model_provider": "team-harness",
+            "model_name": digest,
+            "harness": "team-harness",
+            "agent_options": {"seats": seats, "lineup_digest": digest},
+        }
+    key = DIGEST_B if progress else DIGEST_A
+    chosen = _stored_row(
+        dataset,
+        digest=key,
+        config=configs[key],
+        complete=not progress,
+        covered_tasks=3 if progress else 4,
+        missing_ordinals=[3] if progress else None,
+    )
+    section: Any = "progress" if progress else "completed"
+    peers = [
+        {
+            "config_digest": None,
+            "progress_config_digest": None,
+            "peer_digest": digest,
+            "peer_config": config,
+        }
+        for digest, config in configs.items()
+    ]
+    if stored:
+        header = _header(dataset)
+        _wire_stored_read(monkeypatch)
+        snapshot = _snapshot_rows(
+            ranked=[] if progress else [(chosen, None, None)],
+            nearest=chosen if progress else None,
+        )
+        snapshot.mappings().all().extend(peers)
+        page = await _read(
+            _ScriptedSession(
+                header=header, scalars=[header.task_ids], executed=[snapshot]
+            ),
+            dataset,
+            section=section,
+            limit=1,
+        )
+    else:
+        monkeypatch.setattr(
+            live_service, "scores_state", AsyncMock(return_value=(False, False))
+        )
+        monkeypatch.setattr(
+            live_service, "observed_efforts", AsyncMock(return_value={})
+        )
+        projected = stored_dataset_rounds.stored_round(chosen)
+        projected["contributors"][0]["display_name"] = "Alice"
+        prefix = "progress_" if progress else ""
+        row = {
+            "members": 4,
+            "total": int(not progress),
+            "progress_total": int(progress),
+            "config_digest": None,
+            "progress_config_digest": None,
+            "progress_config": None,
+            "nearest_position": 0 if progress else None,
+            "progress_missing_tasks": [],
+            **{prefix + name: value for name, value in projected.items()},
+        }
+        session = MagicMock(
+            execute=AsyncMock(
+                side_effect=[
+                    _result([(uuid4(), True) for _ in range(4)]),
+                    _result([row, *peers], mappings=True),
+                ]
+            )
+        )
+        page = await live_service.dataset_leaderboard(
+            session,
+            None,
+            dataset,
+            limit=1,
+            offset=0,
+            incomplete_offset=0,
+            missing_limit=1,
+            missing_offset=0,
+            section=section,
+        )
+    shown = page.nearest_incomplete_round if progress else page.rows[0]
+    assert shown is not None and shown.team is not None
+    cli = "cursor" if progress else "codex"
+    assert shown.team.label == f"m [lead {cli} m high 1]"
+
+
+@pytest.mark.parametrize("unchanged", [True, False])
+async def test_rebuild_writes_changed_workflows_only(
+    monkeypatch: pytest.MonkeyPatch,
+    unchanged: bool,
+) -> None:
+    """Rebuilding an empty leaderboard touches its facet part only on change."""
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import Part
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
+
+    board = uuid4()
+    facet = Part(stored_dataset_rounds.WORKFLOWS, workflow_descriptor().model_dump())
+    before = facet.digest if unchanged else "prior"
+    monkeypatch.setattr(stored_dataset_rounds, "marks_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        stored_dataset_rounds, "observed_efforts", AsyncMock(return_value={})
+    )
+    writes = []
+
+    async def execute(query: Any) -> Any:
+        """Read the existing part, keeping the payload of any upsert."""
+        if query.is_insert and query.table.name == AnalyzeBoardPart.__tablename__:
+            writes.append(query.compile().params["value"])
+        return _result([(facet.part, before)])
+
+    session = MagicMock(
+        execute=AsyncMock(side_effect=execute),
+        scalar=AsyncMock(return_value=board),
+        flush=AsyncMock(),
+    )
+    await stored_dataset_rounds._replace_rows(
+        session, uuid4(), stored_dataset_rounds.StoredDatasetBuild([], [], [])
+    )
+    assert writes == (
+        []
+        if unchanged
+        else [
+            {
+                "modes": [],
+                "roles": [],
+                "label_keys": [],
+                "steps": [],
+                "counts": {"single": 0, "team": 0, "unresolved": 0},
+            }
+        ]
+    )
