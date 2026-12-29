@@ -118,9 +118,8 @@ its files are imported again, even if a team's plugin was edited.** On 2026-12-2
 
 Each seat's planned role, harness, model and effort come from the roster in the `task.toml` of the version
 that ran (`_roster`, 2026-12-25, [STA-1591](https://linear.app/standard-environments/issue/STA-1591)), on a
-first import and on a repeated one, only when `agent_info.name == "team-harness"` (a custom launcher with
-explicit `team.seats` keeps its own observed members from `read_attempt` without merging `task.toml`'s
-planned roster). A version named by the digest alone gives its roster too, since the
+first import and on a repeated one. This includes a custom launcher that declares seats in the trial
+or a step ([STA-1837](https://linear.app/standard-environments/issue/STA-1837)). A version named by the digest alone gives its roster too, since the
 digest counts `task.toml`. A launcher that changes the roster before Harbor starts changes the digest and
 the checksum, so such a run matches no version. A run whose version is unknown gets no plan, and a regrade
 keeps no seats.

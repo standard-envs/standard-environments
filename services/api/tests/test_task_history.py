@@ -610,6 +610,7 @@ async def test_imported_team_seats_come_from_the_uploaded_files():
     assert (one.n_output_tokens, one.cost_usd) == (541, 0.09)
     assert seats["orchestrator"].n_steps == 11
     usage = attempt.evidence.team_usage
+    assert usage is not None
     assert (usage.cost_usd, usage.requests, usage.unpriced_requests) == (0.09, 3, 0)
 
 
@@ -1106,7 +1107,7 @@ class _StoredRun:
         self.session.scalar.side_effect = self._patch
         rows = {JobSubmission: "submission", Trial: "trial", Job: "job"}
         rows[CostAttribution] = "ledger"
-        self.versions = {}
+        self.versions: dict[str, SimpleNamespace] = {}
 
         def stored(model, key):
             """The row of a table this run has one in, or a task version by its id."""
@@ -1301,3 +1302,26 @@ async def test_a_repeated_import_leaves_these_totals_alone(
     assert await run.push_again() == outcome
     assert run.rows() == before
     run.session.scalar.assert_not_awaited()
+
+
+async def test_a_custom_import_gains_its_versions_plan_on_reimport(monkeypatch):
+    """An explicit team gains a planned lineup even under another outer agent."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_history as history
+    from ge_core.harbor.team_evidence import PlannedSeatSpec
+
+    payload = _team_result()
+    payload["agent_info"]["name"] = "codex"
+    run = await _stored_run(monkeypatch, {"result.json": payload})
+    old = run.trial.harbor_payload.get("lineup_digest")
+    run.submission.task_id = "ran"
+    run.versions["ran"] = SimpleNamespace(archive_digest="sha256:ran")
+    plan = {"agent1": PlannedSeatSpec("worker", "codex", "gpt-6-luna")}
+    monkeypatch.setattr(history, "stored_roster", AsyncMock(return_value=plan))
+    assert await run.push_again() == "reused"
+    seats = {c.args[0].seat_name: c.args[0] for c in run.session.add.call_args_list}
+    assert seats["agent1"].planned_model == "gpt-6-luna"
+    assert seats["orchestrator"].observed_cli == "claude"
+    assert old and run.trial.harbor_payload["lineup_digest"] != old

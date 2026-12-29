@@ -409,9 +409,12 @@ async def test_recovery_can_replace_an_earlier_metered_zero(
         harbor_job_config={},
         submitted_at=datetime(2026, 12, 2, tzinfo=UTC),
     )
-    retained_trials = []
+    retained_trials: list[tuple[Any, ...]] = []
     for cost in trial_costs:
-        metrics = {"total_trajectories": 1, "observed_trajectories": 1}
+        metrics: dict[str, float] = {
+            "total_trajectories": 1,
+            "observed_trajectories": 1,
+        }
         if cost is not None:
             metrics.update(known_cost_usd=cost, cost_usd_covered_trajectories=1)
         retained_trials.append(
@@ -494,7 +497,7 @@ async def test_recovery_can_replace_an_earlier_metered_zero(
         call.args[0].compile(dialect=postgresql.dialect())
         for call in reversed(session.execute.await_args_list)
         if isinstance(call.args[0], (sa.Insert, sa.Update))
-        and call.args[0].table.name == "jobs"
+        and cast(sa.Table, call.args[0].table).name == "jobs"
     )
     assert written.params["cost_usd"] == expected
     if reported_cost:
@@ -517,6 +520,7 @@ async def test_recovery_can_replace_an_earlier_metered_zero(
 
 def test_partial_trial_cost_has_a_label_without_trajectory_metadata() -> None:
     """An observed subtotal keeps its partial label on a cost-only receipt."""
+    from ge_api.schemas import RunTrialSummaryRead
     from ge_api.services.public_run_labels import cost_label
     from ge_api.services.retained_metrics import retained_metrics_read
 
@@ -525,12 +529,14 @@ def test_partial_trial_cost_has_a_label_without_trajectory_metadata() -> None:
     )
     patch = values["harbor_payload"].compile(dialect=postgresql.dialect())
     (stored,) = [value for value in patch.params.values() if isinstance(value, dict)]
-    usage = SimpleNamespace(
+    usage = RunTrialSummaryRead(
+        agent="codex",
         cost_usd=values["cost_usd"],
         retained_metrics=retained_metrics_read(stored.get(RETAINED_METRICS_KEY)),
     )
 
     assert cost_label(usage) == "$0.7500 recorded · partial"
+    assert usage.retained_metrics is not None
     assert usage.retained_metrics.total_trajectories == 0
 
 
@@ -737,7 +743,7 @@ async def test_partial_recovery_keeps_newer_metered_agent_spend(
         statement = call.args[0]
         if (
             isinstance(statement, (sa.Insert, sa.Update))
-            and statement.table.name == "jobs"
+            and cast(sa.Table, statement.table).name == "jobs"
         ):
             written = statement.compile(dialect=postgresql.dialect())
             writes.update(written.params)
@@ -781,6 +787,7 @@ async def test_partial_reingest_keeps_the_stored_agent_phase(
     previous = SimpleNamespace(
         job_id=job_id,
         agent_trial_name="persisted-agent-phase",
+        has_members=False,
         credential_source=CredentialSource.OWNER_KEYS,
         cost_usd=0.25,
         cost_measurement_source=CostMeasurementSource.ATIF_FINAL_METRICS,
@@ -810,6 +817,7 @@ async def test_partial_reingest_keeps_the_stored_agent_phase(
     monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
     candidate = results._TrialCandidate({"id": str(trial_id)}, results._TrialEvidence())
 
+    assert isinstance(candidate.result, dict)
     with pytest.raises(CapturedTrialWrite):
         await results.ingest_trial_result(
             writer,
@@ -1335,6 +1343,7 @@ async def test_a_shared_key_judge_counts_its_share_over_a_harness_cost() -> None
         CostMeasurementSource.ATIF_FINAL_METRICS,
     )
 
+    source: CostMeasurementSource | None
     for source in harness:
         session = _lineage(*rows, judge_key=False, cost_source=source)
         assert await _retained_group_spend(session, uuid4()) == Decimal("1.5")

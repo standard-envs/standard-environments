@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -19,12 +19,23 @@ from ge_api.db.tables import (
     JobSubmission,
     JobTeamSeat,
     Trial,
+    TrialTeamMember,
     UserCredential,
 )
-from ge_api.services.evaluation_config import TeamClasses
+from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
+    TeamClasses,
+)
 from ge_cli_core.models.model_shapes import self_hosted_canonical_model
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.harbor.compaction import compaction_values
+from ge_core.harbor.provider_support import seat_harnesses
+from ge_core.harbor.team_evidence import (
+    LEVEL_SEPARATOR,
+    is_team_trial_payload,
+    parse_team_evidence,
+)
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.load_settings import LOAD_SETTINGS, published_load_settings
 from ge_core.models.sampling import SAMPLING_FIELDS
@@ -218,9 +229,7 @@ def team_operator_classes(
         contract = execution.get("contract_id") if isinstance(execution, dict) else None
         if contract == str(installed.contract_id):
             record = team_operator_record(installed)
-    # An import stores its uploader's config, so the record can have any shape. Review
-    # finding (#4539, it can name its own classes) shown invalid: an import has no seats
-    # and no known payment, and `evaluate_configuration` stops at either before a class.
+    # An import can name its own classes. Only a frozen lineup proves an operator.
     match record:
         case {"agent": str(agent), "environment": str(env), "verifier": str(verifier)}:
             return TeamClasses(agent, env, verifier)
@@ -279,3 +288,137 @@ def team_seat_config_map(
         }
         for row in rows
     }
+
+
+def seat_harness(cli: str | None, model: str | None) -> str | None:
+    """Resolve a program to its model's harness, leaving custom programs as named."""
+    matches = seat_harnesses(cli, model) if cli else ()
+    return matches[0] if matches else cli
+
+
+def seat_drifted(
+    planned_cli: str | None,
+    planned_model: str | None,
+    planned_reasoning: str | None,
+    observed_cli: str | None,
+    observed_model: str | None,
+    observed_reasoning: str | None,
+) -> bool:
+    """Compare known runtime choices, allowing a model reported without its provider."""
+    if (
+        planned_cli
+        and observed_cli
+        and seat_harness(planned_cli, planned_model or observed_model)
+        != seat_harness(observed_cli, observed_model or planned_model)
+    ):
+        return True
+    if (
+        planned_model
+        and observed_model
+        and planned_model != observed_model
+        and planned_model.partition("/")[2] != observed_model
+        and observed_model.partition("/")[2] != planned_model
+    ):
+        return True
+    if not planned_reasoning or not observed_reasoning:
+        return False
+    planned = set(planned_reasoning.split(LEVEL_SEPARATOR))
+    return not planned.issuperset(observed_reasoning.split(LEVEL_SEPARATOR))
+
+
+def member_seat_config_map(
+    members: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Use each seat's whole plan when known, else the runtime it reported."""
+    seats: dict[str, dict[str, Any]] = {}
+    for member in members:
+        # ADR-0111 decision 2 keeps the planned identity even when a seat drifts.
+        if cli := member["planned_cli"]:
+            seat = {
+                "cli": cli,
+                "model": member["planned_model"],
+                "reasoning": member["planned_reasoning"],
+            }
+        else:
+            model = member["observed_model"]
+            seat = {
+                "cli": seat_harness(member["observed_cli"], model),
+                "model": model,
+                "reasoning": member["observed_reasoning"],
+                "harness_version": member["observed_version"],
+            }
+        seats[member["seat_name"]] = seat
+    return seats
+
+
+def scoring_seats(
+    frozen: dict[str, dict[str, Any]],
+    fallback: dict[str, dict[str, Any]],
+    operator: TeamClasses | None,
+) -> dict[str, dict[str, Any]] | None:
+    """Operator classes require frozen rows because an import can supply a class map."""
+    return frozen or (None if operator else fallback or None)
+
+
+MEMBER_FACTS = (
+    TrialTeamMember.seat_name,
+    TrialTeamMember.planned_cli,
+    TrialTeamMember.planned_model,
+    TrialTeamMember.planned_reasoning,
+    TrialTeamMember.observed_cli,
+    TrialTeamMember.observed_model,
+    TrialTeamMember.observed_reasoning,
+    TrialTeamMember.observed_version,
+)
+
+
+@dataclass(slots=True)
+class RunTeam:
+    """The run's seats and the levels it logged, even before it stored seats."""
+
+    members: list[Mapping[str, Any]] = field(default_factory=list)
+    logged: tuple[str, ...] = ()
+    is_team: bool = False
+
+
+async def load_run_teams(
+    session: AsyncSession, owners: sa.Select[Any]
+) -> dict[UUID, RunTeam]:
+    """Read stored members or the custom seats retained on the run."""
+    targets = owners.subquery()
+    rows = await session.execute(
+        sa.select(
+            targets.c.trial_id,
+            Trial.agent_name,
+            *MEMBER_FACTS,
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("logged"),
+            sa.case((TrialTeamMember.seat_name.is_(None), Trial.harbor_payload)).label(
+                "source_payload"
+            ),
+        )
+        .select_from(targets)
+        .join(Trial, Trial.trial_id == targets.c.run_id)
+        .outerjoin(TrialTeamMember, TrialTeamMember.trial_id == Trial.trial_id)
+    )
+    teams: dict[UUID, RunTeam] = {}
+    for row in rows.all():
+        facts = dict(row._mapping)
+        team = teams.setdefault(
+            row.trial_id, RunTeam(logged=tuple(facts["logged"] or ()))
+        )
+        if facts["seat_name"] is not None:
+            team.is_team = True
+            team.members.append(facts)
+            continue
+        payload = facts["source_payload"]
+        team.is_team = is_team_trial_payload(payload, agent_name=facts["agent_name"])
+        if not team.is_team or facts["agent_name"] == TEAM_HARNESS:
+            continue
+        info = payload.get("agent_info")
+        if isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS:
+            continue
+        team.members = [
+            {column.key: getattr(member, column.key) for column in MEMBER_FACTS}
+            for member in parse_team_evidence(None, payload).members
+        ]
+    return teams

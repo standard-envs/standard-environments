@@ -83,7 +83,11 @@ from ge_api.db.tables import (
     TrialTeamMember,
 )
 from ge_api.services.bundles import harbor_content_digest_from_entries
-from ge_api.services.effective_effort import record_default_efforts
+from ge_api.services.effective_effort import (
+    SEAT_COLUMNS,
+    observed_team_levels,
+    record_default_efforts,
+)
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     PROVIDER_DEFAULT,
@@ -96,14 +100,19 @@ from ge_api.services.evaluation_config import (
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
     predates_gcp_role_isolation,
+    team_lineup,
 )
 from ge_api.services.evaluation_config_lineage import (
     EVALUATION_CREDENTIALS,
+    MEMBER_FACTS,
     FrozenCompaction,
     ModelParameters,
     load_job_team_seat_rows,
+    load_run_teams,
+    member_seat_config_map,
     route_frozen_compaction,
     route_model_parameters,
+    scoring_seats,
     self_hosted_route_facts,
     source_agent_quantization,
     team_operator_classes,
@@ -1155,16 +1164,6 @@ def _any_team_trial(candidates: Sequence[_TrialCandidate]) -> bool:
     )
 
 
-def _any_team_harness_trial(candidates: Sequence[_TrialCandidate]) -> bool:
-    """Whether a readable trial uses `team-harness`, which owns frozen job seats."""
-    return any(
-        isinstance(candidate.result, dict)
-        and isinstance(info := candidate.result.get("agent_info"), Mapping)
-        and info.get("name") == TEAM_HARNESS
-        for candidate in candidates
-    )
-
-
 def _clean_rubric_revision(value: object) -> str | None:
     """Return a stripped non-empty rubric revision string, else None."""
     if not isinstance(value, str):
@@ -1474,20 +1473,34 @@ async def _backfill_replayed_usage(
         owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
         # logs, since it selects on the missing levels alone.
-        if candidate.evidence.reasoning_efforts:
-            owned[RETAINED_REASONING_EFFORTS_KEY] = list(
-                candidate.evidence.reasoning_efforts
+        logged = candidate.evidence.reasoning_efforts
+        team = _any_team_trial([candidate])
+        if (
+            team
+            and submission is not None
+            and (submission.retry_of_trial_id or submission.source_agent_job_id)
+            and candidate.evidence.agent_record is None
+        ):
+            logged = ()
+        elif team:
+            logged = observed_team_levels(
+                (
+                    (m.planned_cli, None, m.observed_cli, m.observed_reasoning)
+                    for m in candidate.evidence.team_members
+                ),
+                (
+                    *trial.harbor_payload.get(RETAINED_REASONING_EFFORTS_KEY, ()),
+                    *logged,
+                ),
             )
+        if logged:
+            owned[RETAINED_REASONING_EFFORTS_KEY] = list(logged)
         # Every trial row before any digest row: a digest held to the commit must
         # never be held while this waits on a trial.
         await patch_payload(session, trial, owned)
-        if candidate.evidence.reasoning_efforts:
+        if logged:
             digests.append(
-                (
-                    trial.evaluation_config,
-                    trial.evaluation_config_digest,
-                    candidate.evidence.reasoning_efforts,
-                )
+                (trial.evaluation_config, trial.evaluation_config_digest, logged)
             )
         attribution = await session.get(CostAttribution, trial.trial_id)
         preserve_routed_null = (
@@ -1670,7 +1683,7 @@ async def ingest_job_result(
     # Read before the lock below, which no storage read may hold.
     job_roster = (
         await _job_roster(session, job_id, task_storage)
-        if task_storage is not None and _any_team_harness_trial(trial_candidates)
+        if task_storage is not None and _any_team_trial(trial_candidates)
         else _roster
     )
     source_task_snapshot: _SourceTaskSnapshot | None = None
@@ -1967,9 +1980,8 @@ async def ingest_job_result(
             job_id,
             len(trial_candidates),
         )
-    has_team_harness_candidate = _any_team_harness_trial(trial_candidates)
     job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET
-    if has_team_harness_candidate and (
+    if _any_team_trial(trial_candidates) and (
         locked_job.source_agent_job_id is not None
         or locked_job.retry_of_trial_id is None
     ):
@@ -2054,6 +2066,21 @@ async def ingest_job_result(
         n_rewards += rewards
         n_costs += int(costed)
 
+    team_run = (
+        ingestion_context.team_run
+        or _any_team_trial(trial_candidates)
+        or runs_team(locked_job.harbor_job_config)
+    )
+    if (
+        team_run
+        and gateway_usage is not None
+        and (
+            locked_job.source_agent_job_id is not None
+            or locked_job.retry_of_trial_id is not None
+        )
+    ):
+        # Even without a copied agent record, a regrade's key metered its judge.
+        gateway_usage = None
     await project_retained_job_metrics(
         session,
         job_id,
@@ -2070,8 +2097,7 @@ async def ingest_job_result(
         gateway_usage=gateway_usage,
         harbor_replay_costs=harbor_replay_costs,
         previous_partial_trial_cost=previous_partial_trial_cost,
-        team_run=_any_team_trial(trial_candidates)
-        or runs_team(locked_job.harbor_job_config),
+        team_run=team_run,
     )
     await session.flush()
     # Store the per-provider calls direct-lane trials counted, beside gateway rows.
@@ -2123,6 +2149,7 @@ class _TrialIngestionContext:
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
     #: Digests that gained an observed level; their pages are woken after the trials.
     labelled: set[str] = field(default_factory=set)
+    team_run: bool = False
 
 
 async def _route_default_efforts(
@@ -2786,6 +2813,22 @@ async def ingest_trial_result(
             )
         )
 
+    run_members: list[Mapping[str, Any]] = []
+    logged = evidence.reasoning_efforts
+    authoritative = team_sidecars_allowed and evidence.team_evidence_authoritative
+    if grading_only and lineage is not None:
+        owners = sa.select(
+            sa.literal(trial_id).label("trial_id"),
+            source_trial_id(sa.literal(job_id), root=True).label("run_id"),
+        )
+        run = (await load_run_teams(session, owners)).get(trial_id)
+        if evidence.agent_record is None:
+            logged = ()
+        if run is not None:
+            run_members = run.members
+            is_team = is_team or run.is_team
+            logged = (*logged, *run.logged)
+
     usage_record = (
         dict(evidence.agent_record)
         if evidence.agent_record is not None
@@ -2814,7 +2857,6 @@ async def ingest_trial_result(
         and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
     ):
         cost, cost_source = None, None
-    hub_usage = evidence.team_usage if is_team and team_sidecars_allowed else None
     trial_gateway = _per_trial_gateway_usage(
         _agent_gateway_usage(
             _gateway_usage, evidence.agent_record, grading_only=grading_only
@@ -2824,44 +2866,10 @@ async def ingest_trial_result(
     n_input, n_output, cost, cost_source = _merge_gateway_usage(
         n_input, n_output, cost, cost_source, trial_gateway
     )
-    hub = hub_usage or TeamUsageSummary()
-    if is_team and hub_usage is None:
-        # `result.json` names a seat that left no trace, even with the files withheld.
-        seats = evidence.team_usage
-        if evidence.retained_metrics is None:
-            seats = parse_team_evidence(None, usage_record).usage
-        hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
-    team_known: float | None = None
-    coverage: dict[str, Any] = {}
-    if is_team:
-        # Harbor adds up only the seats that report it a cost, and the hub skips calls
-        # it has no price for, so a total needs every trace or every call priced.
-        traces = atif_number(evidence.atif_final_metrics or {}, "total_cost_usd")
-        traced = atif_number(evidence.retained_metrics or {}, "known_cost_usd")
-        *_, metered, _ = _merge_gateway_usage(None, None, None, None, trial_gateway)
-        team_known, cost_source, whole = settled_cost(
-            (traces, CostMeasurementSource.ATIF_FINAL_METRICS, not hub.untraced_seats),
-            (hub.cost_usd, CostMeasurementSource.HARBOR_CONTEXT, hub.covers_trial),
-            (metered, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
-            (cost, None, False),
-            (traced, None, False),
-        )
-        if not whole and cost_source == CostMeasurementSource.HARBOR_CONTEXT:
-            coverage = _hub_coverage(hub)
-        cost, cost_source = (team_known, cost_source) if whole else (None, None)
-    self_hosted = _gateway_meters_agent_cost(
-        _canonical_model_provider, evidence.agent_record, grading_only=grading_only
-    )
-    if self_hosted:
-        team_known = None
-        cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
+    harbor_payload.pop("lineup_digest", None)
     harbor_payload.update(evidence_projection)
     harbor_payload.pop(RETAINED_REASONING_EFFORTS_KEY, None)
-    if evidence.reasoning_efforts:
-        harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(
-            evidence.reasoning_efforts
-        )
     if evidence.grader_window:
         harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
     if evidence.agent_trial_name:
@@ -2938,7 +2946,7 @@ async def ingest_trial_result(
         or not uses_gateway_route_loaded
         or not judge_credential_exposure_loaded
         or not judge_model_exposure_loaded
-        or (harness == TEAM_HARNESS and _job_team_seats is _JOB_TEAM_SEATS_UNSET)
+        or (is_team and _job_team_seats is _JOB_TEAM_SEATS_UNSET)
     ):
         await session.scalar(
             sa.select(JobSubmission.job_id)
@@ -3197,6 +3205,10 @@ async def ingest_trial_result(
                 .as_string()
                 .label("agent_trial_name"),
                 Trial.credential_source,
+                Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("logged"),
+                sa.exists()
+                .where(TrialTeamMember.trial_id == Trial.trial_id)
+                .label("has_members"),
                 Trial.cost_usd,
                 Trial.cost_measurement_source,
                 sa.case(
@@ -3259,7 +3271,76 @@ async def ingest_trial_result(
         source_agent_source,
     )
     team_seat_rows: tuple[JobTeamSeat, ...] = ()
-    if harness == TEAM_HARNESS:
+    if (
+        not grading_only
+        and previous_trial is not None
+        and previous_trial.has_members
+        and not authoritative
+    ):
+        previous = await session.execute(
+            sa.select(*MEMBER_FACTS)
+            .add_columns(
+                TrialTeamMember.role,
+                TrialTeamMember.labels,
+                recorded_agent().label("recorded"),
+            )
+            .where(TrialTeamMember.trial_id == trial_id)
+        )
+        prior_members: list[Mapping[str, Any]] = [
+            dict(row._mapping) for row in previous.all()
+        ]
+        if prior_members:
+            logged = (*logged, *(previous_trial.logged or ()))
+            if not is_team or any(seat["recorded"] for seat in prior_members):
+                is_team = True
+                run_members = prior_members
+            elif not _job_roster:
+                # A replay can report progress without the task bundle.
+                _job_roster = {
+                    seat["seat_name"]: PlannedSeatSpec(
+                        role=seat["role"],
+                        cli=seat["planned_cli"],
+                        model=seat["planned_model"],
+                        reasoning=seat["planned_reasoning"],
+                        labels=MappingProxyType(
+                            normalize_member_labels(seat["labels"])
+                        ),
+                    )
+                    for seat in prior_members
+                }
+    hub_usage = evidence.team_usage if is_team and team_sidecars_allowed else None
+    hub = hub_usage or TeamUsageSummary()
+    if is_team and hub_usage is None:
+        # `result.json` names a seat that left no trace, even with the files withheld.
+        seats = evidence.team_usage
+        if evidence.retained_metrics is None:
+            seats = parse_team_evidence(None, usage_record).usage
+        hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
+    team_known: float | None = None
+    coverage: dict[str, Any] = {}
+    if is_team:
+        # Harbor adds up only the seats that report it a cost, and the hub skips calls
+        # it has no price for, so a total needs every trace or every call priced.
+        traces = atif_number(evidence.atif_final_metrics or {}, "total_cost_usd")
+        traced = atif_number(evidence.retained_metrics or {}, "known_cost_usd")
+        *_, metered, _ = _merge_gateway_usage(None, None, None, None, trial_gateway)
+        team_known, cost_source, whole = settled_cost(
+            (traces, CostMeasurementSource.ATIF_FINAL_METRICS, not hub.untraced_seats),
+            (hub.cost_usd, CostMeasurementSource.HARBOR_CONTEXT, hub.covers_trial),
+            (metered, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
+            (cost, None, False),
+            (traced, None, False),
+        )
+        if not whole and cost_source == CostMeasurementSource.HARBOR_CONTEXT:
+            coverage = _hub_coverage(hub)
+        cost, cost_source = (team_known, cost_source) if whole else (None, None)
+    self_hosted = _gateway_meters_agent_cost(
+        _canonical_model_provider, evidence.agent_record, grading_only=grading_only
+    )
+    if self_hosted:
+        team_known = None
+        cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
+    if is_team:
         if _job_team_seats is not _JOB_TEAM_SEATS_UNSET:
             team_seat_rows = cast(tuple[JobTeamSeat, ...], _job_team_seats)
         else:
@@ -3276,15 +3357,35 @@ async def ingest_trial_result(
                 team_seat_rows = (
                     await load_job_team_seat_rows(session, [seat_job_id])
                 ).get(seat_job_id, ())
-    team_seats_config = (
-        team_seat_config_map(team_seat_rows) or None
-        if harness == TEAM_HARNESS
-        else None
+    write_members = (
+        is_team
+        and not run_members
+        and (not grading_only or evidence.agent_record is not None)
     )
-    planned_team_seats = (
-        _planned_team_seats(team_seat_rows) or _job_roster or {}
-        if harness == TEAM_HARNESS
-        else {}
+    rows: list[dict[str, Any]] = []
+    if write_members:
+        raw_usage_record = (
+            evidence.agent_record if evidence.agent_record is not None else trial_result
+        )
+        merged_members = merge_team_member_evidence(
+            evidence.team_members if authoritative else (),
+            planned_seats=_planned_team_seats(team_seat_rows) or _job_roster,
+            result_payload=raw_usage_record if team_sidecars_allowed else {},
+        )
+        rows = _scrub_team_member_rows(trial_id, merged_members, scrub=scrub)
+    facts = run_members or rows
+    frozen = team_seat_config_map(team_seat_rows)
+    lineup_seats = frozen or member_seat_config_map(facts)
+    if lineup := team_lineup(lineup_seats):
+        harbor_payload["lineup_digest"] = lineup[1]
+    # A bare hosted result without parsed evidence cannot establish its own plan.
+    parsed = (
+        harness != TEAM_HARNESS or _job_roster or evidence.team_members or run_members
+    )
+    team_seats_config = (
+        scoring_seats(frozen, lineup_seats if parsed else {}, _team_operator) or {}
+        if is_team
+        else None
     )
     evaluated = (
         evaluate_configuration(
@@ -3313,15 +3414,20 @@ async def ingest_trial_result(
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
     )
-    efforts_ran = evidence.reasoning_efforts or await _route_default_efforts(
-        session,
-        evaluated,
-        source_agent_job_id or job_id,
-        job_id
-        if source_agent_job_id is not None
-        or (lineage is not None and lineage.retry_of_trial_id is not None)
-        else None,
-    )
+    if is_team:
+        efforts_ran = observed_team_levels(
+            ([row[column.key] for column in SEAT_COLUMNS] for row in facts), logged
+        )
+    else:
+        efforts_ran = evidence.reasoning_efforts or await _route_default_efforts(
+            session,
+            evaluated,
+            source_agent_job_id or job_id,
+            job_id
+            if source_agent_job_id is not None
+            or (lineage is not None and lineage.retry_of_trial_id is not None)
+            else None,
+        )
     if efforts_ran:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)
 
@@ -3686,24 +3792,8 @@ async def ingest_trial_result(
             scrub=scrub,
         )
 
-    if is_team:
-        raw_usage_record = (
-            evidence.agent_record if evidence.agent_record is not None else trial_result
-        )
-        authoritative = team_sidecars_allowed and evidence.team_evidence_authoritative
-        # The plan is the job's own, so it is kept when the run's files are not trusted.
-        merged_members = merge_team_member_evidence(
-            evidence.team_members if authoritative else (),
-            planned_seats=planned_team_seats,
-            result_payload=raw_usage_record if team_sidecars_allowed else {},
-        )
-        await _ingest_team_members(
-            session,
-            trial_id,
-            merged_members,
-            authoritative=authoritative,
-            scrub=scrub,
-        )
+    if write_members and (authoritative or rows):
+        await _ingest_team_members(session, trial_id, rows)
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)) or (
@@ -3796,6 +3886,7 @@ async def ingest_trial_result(
             ),
         )
 
+    context.team_run |= is_team
     return n_rewards, costed
 
 
@@ -4367,34 +4458,14 @@ def _scrub_team_member_rows(
 async def _ingest_team_members(
     session: AsyncSession,
     trial_id: UUID,
-    members: Sequence[TeamMemberEvidence],
-    *,
-    authoritative: bool,
-    scrub: Callable[[str], str],
+    rows: list[dict[str, Any]],
 ) -> None:
-    """Persist team members; metadata-only replays preserve richer stored rows."""
-    if not members:
-        if authoritative:
-            await session.execute(
-                sa.delete(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
-            )
-        return
-    rows = _scrub_team_member_rows(trial_id, members, scrub=scrub)
-    if not authoritative:
-        has_existing = (
-            await session.scalar(
-                sa.select(TrialTeamMember.seat_name)
-                .where(TrialTeamMember.trial_id == trial_id, recorded_agent())
-                .limit(1)
-            )
-            is not None
-        )
-        if has_existing:
-            return
+    """Replace the trial's members with the scrubbed rows used for scoring."""
     await session.execute(
         sa.delete(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
     )
-    await session.execute(sa.insert(TrialTeamMember).values(rows))
+    if rows:
+        await session.execute(sa.insert(TrialTeamMember).values(rows))
 
 
 def _agent_version(agent_info: Mapping[str, Any]) -> str | None:

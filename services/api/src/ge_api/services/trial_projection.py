@@ -34,6 +34,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from ge_api.db.tables import (
     REPLACE_GRADING,
@@ -74,6 +75,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
+from ge_api.services.evaluation_config_lineage import seat_drifted
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.imported_runs import imported_run_read
 from ge_api.services.jobs import (
@@ -88,6 +90,7 @@ from ge_api.services.jobs import (
     regrade_root_trial,
     replacement_gradings,
 )
+from ge_api.services.reasoning_effort_backfill import source_trial_id
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     latest_regrade_choice,
@@ -356,16 +359,45 @@ async def load_trial_detail(
             Literal["complete", "incomplete", "withheld", "errored"],
             trial.grade_status,
         )
+    source_job = (
+        await session.get(JobSubmission, trial.job_id)
+        if trial.job_id is not None
+        else None
+    )
+    seat_owner = trial
+    if source_job is not None and (
+        source_job.retry_of_trial_id is not None
+        or source_job.source_agent_job_id is not None
+    ):
+        run = await session.scalar(
+            sa.select(Trial)
+            .options(load_only(Trial.trial_id, Trial.submitted_by, Trial.owner_only))
+            .where(
+                Trial.trial_id
+                == source_trial_id(sa.literal(source_job.job_id), root=True),
+                trial_visible_to(principal),
+                sa.exists().where(TrialTeamMember.trial_id == Trial.trial_id),
+            )
+        )
+        if run is not None:
+            seat_owner = run
     team_rows = await session.scalars(
         sa.select(TrialTeamMember)
-        .where(TrialTeamMember.trial_id == trial_id)
+        .where(TrialTeamMember.trial_id == seat_owner.trial_id)
         .order_by(TrialTeamMember.seat_name)
     )
     members = [TrialTeamMemberRead.model_validate(row) for row in team_rows]
-    if detail.redacted:
-        members = [
-            member.model_copy(update={"startup_error": None}) for member in members
-        ]
+    for member in members:
+        member.drifted = seat_drifted(
+            member.planned_cli,
+            member.planned_model,
+            member.planned_reasoning,
+            member.observed_cli,
+            member.observed_model,
+            member.observed_reasoning,
+        )
+        if detail.redacted or not viewer_owns(seat_owner, principal):
+            member.startup_error = None
     detail.team_members = members
     if trial.agent_name == TEAM_HARNESS or members:
         levels = team_levels(
@@ -409,11 +441,6 @@ async def load_trial_detail(
     )
     detail.judge = (
         (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)
-        if trial.job_id is not None
-        else None
-    )
-    source_job = (
-        await session.get(JobSubmission, trial.job_id)
         if trial.job_id is not None
         else None
     )

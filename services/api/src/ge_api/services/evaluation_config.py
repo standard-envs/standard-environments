@@ -72,6 +72,7 @@ from ge_core.harbor.team_contract import (
     TEAM_SEATS_ENV,
     TEAM_SEATS_FILE,
 )
+from ge_core.harbor.team_evidence import is_team_trial_payload
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -1536,6 +1537,14 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
     return seats
 
 
+def team_lineup(
+    seats: object,
+) -> tuple[dict[str, dict[str, object]], str] | None:
+    """Normalize a lineup and name it independently of ranking eligibility."""
+    doc = _normalize_team_seats(seats)
+    return (doc, team_digest(doc)) if doc is not None else None
+
+
 def evaluate_configuration(
     trial_payload: Mapping[str, Any],
     *,
@@ -1578,7 +1587,8 @@ def evaluate_configuration(
     # replay refuses the old round, so nothing launches into a split one.
     if harness_version is not None:
         harness_version = bare_version(harness_version)
-    is_team = harness == TEAM_HARNESS
+    hosted = harness == TEAM_HARNESS
+    is_team = team_seats is not None or is_team_trial_payload(trial_payload)
     model_info = agent_info.get("model_info")
     if not is_team and not isinstance(model_info, Mapping):
         return UnrecordedReason.NO_MODEL_INFO
@@ -1593,7 +1603,7 @@ def evaluate_configuration(
         judge_env = {**(judge_env or {}), **recorded_judge}
     agent_routed = (
         False
-        if is_team
+        if hosted
         else agent_proxy
         or (
             uses_gateway_route
@@ -1601,16 +1611,16 @@ def evaluate_configuration(
             else agent_uses_gateway_route
         )
     )
+    identity: tuple[str, str] | None
     team_seat_doc: dict[str, dict[str, object]] | None = None
     if is_team:
         if not isinstance(team_seats, Mapping) or not team_seats:
             return UnrecordedReason.NO_MODEL_INFO
-        team_seat_doc = _normalize_team_seats(team_seats)
-        identity = (
-            (TEAM_HARNESS, team_digest(team_seat_doc))
-            if team_seat_doc is not None
-            else None
-        )
+        lineup = team_lineup(team_seats)
+        if lineup is None:
+            return UnrecordedReason.MODEL_IDENTITY_UNPROVEN
+        team_seat_doc, lineup_digest = lineup
+        identity = (TEAM_HARNESS, lineup_digest)
     else:
         assert isinstance(model_info, Mapping)
         identity = _model_identity(
@@ -1644,12 +1654,12 @@ def evaluate_configuration(
         harness_version,
         agent_credential_provider,
         # `compact_at` is on a route's parameters only when it applied compaction.
-        None if is_team else _compaction_context_length(model_parameters),
-        None if is_team else compaction_settings,
+        None if hosted else _compaction_context_length(model_parameters),
+        None if hosted else compaction_settings,
         agent_routed=agent_routed,
         judge_env=_grader_judge_env(config, judge_env or {}),
         judge_proxy=judge_proxy,
-        team=team_classes if is_team else None,
+        team=team_classes if hosted else None,
     )
     if safe_options is None:
         return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
@@ -1662,6 +1672,8 @@ def evaluate_configuration(
         options = {**options, SKILL_OVERLAY_OPTION: overlay}
     if is_team and team_seat_doc is not None:
         options = {**options, "lineup_digest": model_name, "seats": team_seat_doc}
+        if not hosted:
+            options["outer_harness"] = harness
         model_quantization = None
         model_parameters = None
     provider = provider_row_for_harness(harness)
@@ -1681,7 +1693,11 @@ def evaluate_configuration(
         for setting in LOAD_SETTINGS
         if setting.configuration and setting.name in frozen
     }
-    effort = _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
+    effort = (
+        PROVIDER_DEFAULT
+        if is_team
+        else _text(options.get(effort_key)) or frozen_reasoning or PROVIDER_DEFAULT
+    )
     requested_env = {
         name: value
         for name, value in (judge_env or {}).items()
@@ -1859,6 +1875,11 @@ def explicit_reasoning_effort(*, harness: object, value: object) -> str | None:
     harness = _text(harness)
     if harness is None or not isinstance(value, str):
         return None
+    return value if value in accepted_reasoning_efforts(harness) else None
+
+
+def accepted_reasoning_efforts(harness: str) -> set[str]:
+    """The public levels plus the choices declared by this harness."""
     effort_key = reasoning_effort_kwarg(harness)
     accepted_efforts = set(PUBLIC_REASONING_EFFORTS)
     try:
@@ -1874,9 +1895,7 @@ def explicit_reasoning_effort(*, harness: object, value: object) -> str | None:
         launch_option = None
     if launch_option is not None:
         accepted_efforts.update(launch_option.choices)
-    if value not in accepted_efforts:
-        return None
-    return value
+    return accepted_efforts
 
 
 def has_own_effort(harness: object) -> bool:
