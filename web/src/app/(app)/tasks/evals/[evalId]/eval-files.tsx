@@ -6,7 +6,6 @@ import { useState } from "react";
 
 import { selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { Failure } from "@/components/workflow-refinement";
-import { ApiRequestError } from "@/data/client";
 import { fetchTaskFile, fetchTaskFiles, refinementKeys, type TaskFile } from "@/data/refinement-client";
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
@@ -19,8 +18,15 @@ export const NO_FILES: Readonly<Record<string, string>> = {
 };
 
 const TEST_FILE_PATTERN = /(^|\/)(tests?\/|test_[^/]+$|[^/]+_test\.[^/]+$|[^/]+\.test\.[^/]+$)/i;
-const TEST_ENTRYPOINTS = ["task/tests/test.sh", "task/tests/test_outputs.py", "tests/test.sh", "tests/test_outputs.py"] as const;
-const DEFAULT_ENTRYPOINTS = ["task/instruction.md", "instruction.md", "README.md"] as const;
+/** Preferred test entrypoints across original (`tests/`) and published (`task/tests/`) layouts. */
+export const TEST_ENTRYPOINTS = [
+  "task/tests/test.sh",
+  "task/tests/test_outputs.py",
+  "tests/test.sh",
+  "tests/test_outputs.py",
+] as const;
+/** Preferred instruction entrypoints across original and published (`task/`) layouts. */
+export const DEFAULT_ENTRYPOINTS = ["task/instruction.md", "instruction.md"] as const;
 
 /** Return whether *path* is a task test file. */
 export function isTestFile(path: string): boolean {
@@ -88,12 +94,14 @@ export function TaskFilesBrowser({
   missing = null,
   fileQueryKey,
   readFile,
+  retry,
   revisionKey,
 }: Of & {
   readonly files: readonly TaskFileEntry[];
   readonly missing?: string | null;
   readonly fileQueryKey?: (path: string) => readonly unknown[];
   readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
+  readonly retry?: (count: number, error: unknown) => boolean;
   readonly revisionKey?: string;
 }) {
   const [view, setView] = useState<"all" | "tests">("all");
@@ -132,6 +140,7 @@ export function TaskFilesBrowser({
           testsOnly={view === "tests"}
           fileQueryKey={fileQueryKey}
           readFile={readFile}
+          retry={retry}
         />
       )}
     </div>
@@ -153,11 +162,13 @@ function Files({
   testsOnly,
   fileQueryKey,
   readFile,
+  retry,
 }: Of & {
   readonly files: readonly TaskFileEntry[];
   readonly testsOnly: boolean;
   readonly fileQueryKey?: (path: string) => readonly unknown[];
   readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
+  readonly retry?: (count: number, error: unknown) => boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -171,14 +182,13 @@ function Files({
   const entry = files.find((file) => file.path === path);
   const knownBinary = entry?.binary === true;
   const knownWithheld = entry?.withheld === true;
-  // Review note: the app's one retry stays. This view has no Retry button of its own,
-  // and a file that is gone only repeats its 404.
+  // Review note: the app's one retry stays for eval task files; committed-eval callers pass their own retry guard.
   const file = useQuery({
     queryKey: fileQueryKey ? fileQueryKey(path) : refinementKeys.taskFile(userId, evalId, taskId, path),
     queryFn: ({ signal }) => (readFile ? readFile(path, signal) : fetchTaskFile(evalId, taskId, path, signal)),
     staleTime: Infinity,
     enabled: !knownBinary && !knownWithheld,
-    retry: (count, err) => !(err instanceof ApiRequestError && [401, 403, 404, 409, 422].includes(err.status)) && count < 1,
+    ...(retry !== undefined ? { retry } : {}),
   });
   const isBinary = knownBinary || file.data?.binary === true;
   const isWithheld =

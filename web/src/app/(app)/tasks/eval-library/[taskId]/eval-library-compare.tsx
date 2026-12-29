@@ -19,18 +19,23 @@ import {
   fetchCommittedEvalFile,
   fetchCommittedEvalTree,
   repoSourcesKeys,
+  shouldRetryCommittedEval,
 } from "@/data/repo-sources-client";
 import { diffSequence } from "@/lib/text-diff";
 import { cn } from "@/lib/utils";
 
-import { isTestFile, TaskFilesBrowser } from "../../evals/[evalId]/eval-files";
+import {
+  DEFAULT_ENTRYPOINTS,
+  isTestFile,
+  missingFilesMessage,
+  TaskFilesBrowser,
+  TEST_ENTRYPOINTS,
+} from "../../evals/[evalId]/eval-files";
 
 type FilesMode = "original" | "current" | "compare";
 
 const EVAL_FOLDER_PATTERN = /^evals\/[^/\0\\]+$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-const COMPARE_DEFAULTS = ["task/instruction.md", "instruction.md", "README.md"] as const;
-const COMPARE_TEST_DEFAULTS = ["task/tests/test.sh", "task/tests/test_outputs.py", "tests/test.sh", "tests/test_outputs.py"] as const;
 
 /** One aligned file entry comparing an original build file with a committed Git file. */
 export interface CompareFileEntry {
@@ -45,29 +50,42 @@ function isEvalFolder(path: string | null): path is string {
   return path !== null && EVAL_FOLDER_PATTERN.test(path) && path !== "evals/." && path !== "evals/..";
 }
 
-/** Derive one committed-eval query target strictly from confirmed publication receipts. */
+/** Parse an ISO timestamp for receipt ordering, returning -Infinity when missing or invalid. */
+function receiptTime(at: string | null): number {
+  if (!at) return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(at);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+/** Derive one committed-eval target strictly from confirmed receipts, preferring accepted PRs then newest. */
 export function selectCommittedTarget(publications: readonly EvalLibraryPublication[]): CommittedEvalTarget | null {
+  const candidates: { readonly pub: EvalLibraryPublication; readonly target: CommittedEvalTarget }[] = [];
   for (const pub of publications) {
     if (pub.unconfirmed || !isEvalFolder(pub.path)) continue;
     if (pub.repositoryId !== null && Number.isSafeInteger(pub.repositoryId) && pub.repositoryId > 0) {
-      return { path: pub.path, repositoryId: pub.repositoryId, repository: null };
-    }
-    if (pub.repository !== null && REPO_NAME_PATTERN.test(pub.repository)) {
-      return { path: pub.path, repositoryId: null, repository: pub.repository };
+      candidates.push({ pub, target: { path: pub.path, repositoryId: pub.repositoryId, repository: null } });
+    } else if (pub.repository !== null && REPO_NAME_PATTERN.test(pub.repository)) {
+      candidates.push({ pub, target: { path: pub.path, repositoryId: null, repository: pub.repository } });
     }
   }
-  return null;
+  candidates.sort((a, b) => {
+    const acceptDiff = Number(b.pub.action === "accept") - Number(a.pub.action === "accept");
+    if (acceptDiff !== 0) return acceptDiff;
+    const prDiff = Number(b.pub.pullRequest !== null) - Number(a.pub.pullRequest !== null);
+    if (prDiff !== 0) return prDiff;
+    return receiptTime(b.pub.at) - receiptTime(a.pub.at);
+  });
+  return candidates[0]?.target ?? null;
 }
 
-/** Align original build files (`instruction.md`) against committed Git files (`task/instruction.md`). */
+/** Align original build files (`p`) against published committed Git files (`task/p`). */
 export function alignCompareEntries(
   originalFiles: readonly EvalLibraryFile[],
   committedFiles: readonly CommittedEvalTree["files"][number][],
 ): CompareFileEntry[] {
   const byKey = new Map<string, { original: EvalLibraryFile | null; current: CommittedEvalTree["files"][number] | null }>();
   for (const file of originalFiles) {
-    const key = file.path.startsWith("task/") ? file.path : `task/${file.path}`;
-    byKey.set(key, { original: file, current: null });
+    byKey.set(`task/${file.path}`, { original: file, current: null });
   }
   for (const file of committedFiles) {
     const existing = byKey.get(file.path);
@@ -86,7 +104,7 @@ export function alignCompareEntries(
 
 /** Pick the initial file key to open in Compare mode. */
 function defaultCompareKey(entries: readonly CompareFileEntry[], testsOnly: boolean): string | null {
-  const preferred = testsOnly ? COMPARE_TEST_DEFAULTS : COMPARE_DEFAULTS;
+  const preferred: readonly string[] = testsOnly ? TEST_ENTRYPOINTS : [...DEFAULT_ENTRYPOINTS, "README.md"];
   for (const candidate of preferred) {
     if (entries.some((entry) => entry.key === candidate)) return candidate;
   }
@@ -125,7 +143,7 @@ export function EvalLibraryFilesSection({
     queryKey: target ? repoSourcesKeys.evalTree(userId, target) : ["repo-sources-eval-tree-disabled"],
     queryFn: ({ signal }) => fetchCommittedEvalTree(target!, undefined, signal),
     enabled: target !== null && effectiveMode !== "original",
-    retry: (count, err) => !(err instanceof ApiRequestError && [401, 403, 404, 409, 422].includes(err.status)) && count < 1,
+    retry: shouldRetryCommittedEval,
   });
   /** Reload the committed tree at the default branch's newest commit without a stale revision. */
   const reloadCurrent = () => void treeQuery.refetch();
@@ -188,6 +206,7 @@ export function EvalLibraryFilesSection({
           target={target!}
           mode={effectiveMode}
           originalFiles={originalFiles}
+          originalStatus={task.files.status}
           treeQuery={treeQuery}
           onReload={reloadCurrent}
         />
@@ -204,6 +223,7 @@ function CommittedView({
   target,
   mode,
   originalFiles,
+  originalStatus,
   treeQuery,
   onReload,
 }: {
@@ -213,6 +233,7 @@ function CommittedView({
   readonly target: CommittedEvalTarget;
   readonly mode: "current" | "compare";
   readonly originalFiles: readonly EvalLibraryFile[];
+  readonly originalStatus: string;
   readonly treeQuery: {
     readonly data: CommittedEvalTree | undefined;
     readonly error: Error | null;
@@ -287,8 +308,13 @@ function CommittedView({
           files={tree.files}
           fileQueryKey={(path) => repoSourcesKeys.evalFile(userId, target, tree.revision, path)}
           readFile={(path, signal) => fetchCommittedEvalFile(target, tree.revision, path, signal)}
+          retry={shouldRetryCommittedEval}
           revisionKey={tree.revision}
         />
+      ) : originalStatus !== "available" ? (
+        <p className="rounded-lg border border-border px-4 py-3 text-muted">
+          {`${missingFilesMessage(originalStatus)} Comparison requires available original files.`}
+        </p>
       ) : (
         <CompareFilesBrowser
           userId={userId}
@@ -351,7 +377,9 @@ function CompareFilesBrowser({
         </button>
       </div>
       {visible.length === 0 ? (
-        <p className="rounded-lg border border-border px-4 py-3 text-muted">No test files to compare.</p>
+        <p className="rounded-lg border border-border px-4 py-3 text-muted">
+          {view === "tests" ? "No test files to compare." : "No files to compare."}
+        </p>
       ) : (
         <div className="grid grid-cols-1 overflow-hidden rounded-lg border border-border lg:grid-cols-[300px_minmax(0,1fr)]">
           <aside className="max-h-[75vh] overflow-y-auto border-b border-border lg:border-b-0 lg:border-r">
@@ -429,7 +457,7 @@ function CompareFilePane({
     queryFn: ({ signal }) => fetchCommittedEvalFile(target, revision, entry.current!.path, signal),
     staleTime: Infinity,
     enabled: entry.current !== null,
-    retry: (count, err) => !(err instanceof ApiRequestError && [401, 403, 404, 409, 422].includes(err.status)) && count < 1,
+    retry: shouldRetryCommittedEval,
   });
 
   const gitConflict = gitQuery.error instanceof ApiRequestError && gitQuery.error.status === 409 ? gitQuery.error : null;

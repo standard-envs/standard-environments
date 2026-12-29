@@ -146,6 +146,13 @@ export interface CommittedEvalTarget {
   readonly repository: string | null;
 }
 
+const NON_RETRYABLE_EVAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 409, 422]);
+
+/** Retry committed-eval reads once on transient errors, never on terminal 4xx refusals or 409 drift. */
+export function shouldRetryCommittedEval(count: number, error: unknown): boolean {
+  return !(error instanceof ApiRequestError && NON_RETRYABLE_EVAL_STATUSES.has(error.status)) && count < 1;
+}
+
 /** Query keys for owner-scoped committed eval reads under `/repo-sources/eval-tree`. */
 export const repoSourcesKeys = {
   /** Committed eval file list at the default branch's newest commit. */

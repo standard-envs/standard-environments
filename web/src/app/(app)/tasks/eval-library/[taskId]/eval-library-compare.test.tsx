@@ -313,3 +313,49 @@ it("falls back to legacy repository name when publication receipt lacks reposito
   await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line"));
   expect(state.treeRequests).toEqual(["?path=evals%2Fclose_duplicates&repository=example-org%2Fnotes"]);
 });
+
+it("refuses Compare when original files are lost and prefers confirmed accept receipts over newer setup receipts", async () => {
+  const detail = libraryDetail(
+    [
+      {
+        repository: "example-org/notes",
+        repository_id: 99,
+        branch: "eval/setup-draft",
+        commit: "9999999999",
+        path: "evals/setup_draft",
+        pull_request: "https://github.com/example-org/notes/pull/99",
+        action: "setup",
+        at: "2026-12-25T10:00:00Z",
+        unconfirmed: false,
+      },
+      {
+        repository: "example-org/notes",
+        repository_id: 47,
+        branch: "eval/close-duplicates",
+        commit: "abc1234567890",
+        path: "evals/close_duplicates",
+        pull_request: "https://github.com/example-org/notes/pull/42",
+        action: "accept",
+        at: "2026-12-24T10:00:00Z",
+        unconfirmed: false,
+      },
+    ],
+    [],
+  );
+  detail.library_tasks[0].files.status = "files_lost";
+  const state = app({ detail: { body: detail } });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  expect(within(files).getByText("The eval's files are no longer kept.")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line"));
+  expect(state.treeRequests).toEqual(["?path=evals%2Fclose_duplicates&repository_id=47"]);
+
+  await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
+  expect(
+    within(files).getByText("The eval's files are no longer kept. Comparison requires available original files."),
+  ).toBeInTheDocument();
+  expect(within(files).queryByText("Added in Git")).toBeNull();
+});
