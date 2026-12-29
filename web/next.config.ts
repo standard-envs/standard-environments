@@ -6,6 +6,7 @@ import { zeroRuntimeAliases } from "./zero-runtime-aliases.mjs";
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const apiProxy = process.env.GE_API_PROXY_URL?.replace(/\/$/, "");
+const publicManifest = "../services/api/src/ge_api/docs_public.json";
 
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_GE_AUTH_BACKEND: process.env.GE_IDENTITY__BACKEND ?? "dev_header" },
@@ -13,14 +14,16 @@ const nextConfig: NextConfig = {
   output: process.env.GE_WEB_STANDALONE === "1" ? "standalone" : undefined,
   // Public SSR docs read checked-in guide manifests and direct JSON files at request time.
   outputFileTracingIncludes: {
+    "/sitemap.xml": [publicManifest],
+    instrumentation: [publicManifest],
     "/docs": [
       "../services/api/src/ge_api/docs_seed.json",
-      "../services/api/src/ge_api/docs_public.json",
+      publicManifest,
       "../services/api/src/ge_api/docs_seed/*.json",
     ],
     "/docs/[slug]": [
       "../services/api/src/ge_api/docs_seed.json",
-      "../services/api/src/ge_api/docs_public.json",
+      publicManifest,
       "../services/api/src/ge_api/docs_seed/*.json",
     ],
   },

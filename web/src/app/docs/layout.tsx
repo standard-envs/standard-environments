@@ -5,7 +5,7 @@ import { AnalyticsChoicesButton } from "@/components/analytics-consent";
 import surfaceStyles from "@/components/docs/docs-surface.module.css";
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { loadPublicDocsCatalog, PUBLIC_SETUP_SLUG, type PublicDocsTreeNode } from "@/lib/public-docs";
-import { LANDING_ORIGIN, SITE_NAME, TERMS_URL } from "@/lib/site";
+import { LANDING_ORIGIN, PRIVACY_URL, SITE_NAME, TERMS_URL } from "@/lib/site";
 
 const APP_DOCS_HREF = `${DEFAULT_APP_PATH}?docs=`;
 
@@ -98,6 +98,7 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
           <div className="flex flex-wrap items-center gap-4">
             <a href={LANDING_ORIGIN} className="hover:text-[var(--accent)] hover:underline">Home</a>
             <a href={TERMS_URL} className="hover:text-[var(--accent)] hover:underline">Terms</a>
+            <a href={PRIVACY_URL} className="hover:text-[var(--accent)] hover:underline">Privacy</a>
             <AnalyticsChoicesButton className="text-[var(--muted)] hover:text-[var(--accent)]" />
             <a href={APP_DOCS_HREF} className="hover:text-[var(--accent)] hover:underline">Open in the app</a>
           </div>

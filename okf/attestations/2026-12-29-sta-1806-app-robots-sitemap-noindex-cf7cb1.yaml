@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0117-app-search-indexing.md"
+  by: "codex/sta-1806-app-robots-sitemap-noindex"
+  at: "2026-12-29T02:59:07.620340Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0117, the added public guides sections and Getting started block against the Node subscriber, robots policy, metadata routes, llms handler, layouts, site URLs and manifest reader. Checked Next 16.5.3 redirect behavior with getResolveRoutes. Unchanged sections were outside this check."
+  details: "STA-1806 documents guide discovery and private response directives. Getting started points to the public index and legal links."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1806-app-robots-sitemap-noindex"
+  at: "2026-12-29T02:59:07.620340Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0117, the added public guides sections and Getting started block against the Node subscriber, robots policy, metadata routes, llms handler, layouts, site URLs and manifest reader. Checked Next 16.5.3 redirect behavior with getResolveRoutes. Unchanged sections were outside this check."
+  details: "STA-1806 documents guide discovery and private response directives. Getting started points to the public index and legal links."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1806-app-robots-sitemap-noindex"
+  at: "2026-12-29T02:59:07.620340Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0117, the added public guides sections and Getting started block against the Node subscriber, robots policy, metadata routes, llms handler, layouts, site URLs and manifest reader. Checked Next 16.5.3 redirect behavior with getResolveRoutes. Unchanged sections were outside this check."
+  details: "STA-1806 documents guide discovery and private response directives. Getting started points to the public index and legal links."
