@@ -406,6 +406,67 @@ class TrialMetricProjection(Base):
     document: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
+class TrialActorMetricProjection(Base):
+    """One seat's, step's or step seat's metrics within a trial, as the trial's own
+    projection keeps them; an absent phase or actor is the empty string."""
+
+    __tablename__ = "trial_actor_metric_projections"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "CASE kind WHEN 'seat' THEN phase = '' AND actor <> '' "
+            "WHEN 'phase' THEN phase <> '' AND actor = '' "
+            "WHEN 'step_seat' THEN phase <> '' AND actor <> '' ELSE false END",
+            name="kind_names_its_key",
+        ),
+        sa.CheckConstraint(
+            "status IN ('available', 'unavailable')", name="status_known"
+        ),
+    )
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
+    )
+    phase: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    actor: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_revision: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    extractor_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    #: The masking rules and secrets `document` was scrubbed with.
+    scrub_fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: `unavailable` with no kept `document`: its trace was not read, or was too large
+    #: to keep and gives only its tokens and cost.
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: A total only when every call had a recorded amount; else `estimated_cost_usd`,
+    #: which needs a price for every call. Neither is a subtotal.
+    cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    cost_source: Mapped[str | None] = mapped_column(sa.Text)
+    priced_calls: Mapped[int | None] = mapped_column(sa.Integer)
+    total_calls: Mapped[int | None] = mapped_column(sa.Integer)
+    n_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_reasoning_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    wall_seconds: Mapped[float | None] = mapped_column(sa.Float)
+    agent_seconds: Mapped[float | None] = mapped_column(sa.Float)
+    #: The gateway's pair for a seat while its calls are kept, written by the score
+    #: drain; the session's is not stored until STA-1839-C (ADR-0035).
+    ttft_p50_ms: Mapped[float | None] = mapped_column(sa.Float)
+    ttft_p90_ms: Mapped[float | None] = mapped_column(sa.Float)
+    ttft_source: Mapped[str | None] = mapped_column(sa.Text)
+    turns: Mapped[int | None] = mapped_column(sa.Integer)
+    llm_calls: Mapped[int | None] = mapped_column(sa.Integer)
+    truncated_turns: Mapped[int | None] = mapped_column(sa.Integer)
+    tool_calls: Mapped[int | None] = mapped_column(sa.Integer)
+    tool_errors: Mapped[int | None] = mapped_column(sa.Integer)
+    skill_calls: Mapped[int | None] = mapped_column(sa.Integer)
+    mcp_calls: Mapped[int | None] = mapped_column(sa.Integer)
+    #: A step's own reward; no step is stored until STA-1839-C.
+    score: Mapped[float | None] = mapped_column(sa.Float)
+    document: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
 class HarnessRegistrySnapshot(Base):
     """The harness registry one image's Harbor and proof ledger produce (SN-U13),
     shared by every API replica of that image and overwritten by each refresh."""

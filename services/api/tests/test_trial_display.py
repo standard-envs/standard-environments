@@ -680,7 +680,9 @@ class _Readers:
     def _step(self, resolved: object, **kwargs: Any) -> Any:
         """One step's trajectory, as a source with a document."""
         self.calls.append(("step", kwargs))
-        return None if self.step is None else SimpleNamespace(document=self.step)
+        if self.step is None:
+            return None
+        return SimpleNamespace(document=self.step, source_final_metrics=(None,))
 
     def _fold(self, folder: Path, agent: str, tree: object, **kwargs: Any) -> Any:
         """The single-step transcript folded from the agent's own log."""

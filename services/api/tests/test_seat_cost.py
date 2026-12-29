@@ -1,6 +1,7 @@
 """One seat can run models from several providers during one trial."""
 
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -16,8 +17,8 @@ from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 _NOW = datetime(2026, 12, 29, tzinfo=UTC)
 
 
-def _catalog_session() -> Any:
-    """The stored public OpenRouter snapshot at its observation time."""
+def _catalog_session(age: timedelta = timedelta()) -> Any:
+    """The stored public OpenRouter snapshot, read *age* after its observation."""
     helium = CatalogModel(
         "google/gemini-helium",
         "openrouter/google/gemini-helium",
@@ -29,10 +30,26 @@ def _catalog_session() -> Any:
             input_cache_read_usd_per_token=Decimal("0.000000075"),
         ),
     )
-    row = ("https://openrouter.ai/api/v1/models", _dump([helium], _NOW), _NOW, _NOW)
+    row = ("https://openrouter.ai/api/v1/models", _dump([helium], _NOW), _NOW)
+    stored = SimpleNamespace(endpoint=row[0], models=row[1], observed_at=row[2])
+    timed = Mock(one_or_none=Mock(return_value=(*row, _NOW + age)))
     return SimpleNamespace(
-        execute=AsyncMock(return_value=Mock(one_or_none=Mock(return_value=row)))
+        execute=AsyncMock(return_value=timed), get=AsyncMock(return_value=stored)
     )
+
+
+def _listed(name: str) -> dict[str, ModelPrice]:
+    """A stored OpenRouter row for *name* that states only flat token prices."""
+    return {name: ModelPrice(Decimal("0.000001"), Decimal("0.000001"), _NOW)}
+
+
+async def test_an_old_price_list_still_prices_a_finished_seat() -> None:
+    """Only a launch needs a fresh list: a stored row with no price is not redone."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost, seat_prices
+
+    prices = await seat_prices(_catalog_session(timedelta(days=2)))
+    call = SeatCall("google", "gemini-helium", 1000, 100)
+    assert seat_cost([call], prices=prices).estimated_usd == pytest.approx(0.00225)
 
 
 async def test_mixed_seat_pricing_rejects_a_wrong_provider(
@@ -99,6 +116,111 @@ async def test_frozen_rate_applies_only_to_its_model_and_request_fee() -> None:
     assert result.measured_usd is None
 
 
+@pytest.mark.parametrize("bucket", ["cache_read", "cache_write"])
+def test_a_catalog_price_needs_each_count_that_has_its_own_rate(bucket: str) -> None:
+    """A count of 0 was recorded and None was not; a model without a rate of its own for
+    those tokens is priced either way. No other list guesses what the turn left out."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    listed = _listed("anthropic/claude-sonnet-5-5")
+
+    def priced(count: int | None) -> int:
+        """How many of one call are priced with *count* in the bucket."""
+        call = SeatCall("anthropic", "claude-sonnet-5-5", 1000, 100)
+        call = (
+            replace(call, cache_read=count)
+            if bucket == "cache_read"
+            else replace(call, cache_write=count)
+        )
+        return seat_cost([call], prices=listed).priced_calls
+
+    assert (priced(0), priced(None)) == (1, 0)
+    entry = litellm.model_cost["claude-sonnet-5-5"]
+    flat = {key: value for key, value in entry.items() if not key.startswith("cache_")}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(litellm.model_cost, "claude-sonnet-5-5", flat)
+        assert priced(None) == 1
+
+
+@pytest.mark.parametrize(
+    ("prompt", "requests", "rate"),
+    [(272_000, 2, 1), (300_000, 1, 2), (300_000, 2, None)],
+    ids=["below for each", "one long request", "unknown for each"],
+)
+def test_a_long_context_rate_needs_the_size_of_each_request(
+    monkeypatch: pytest.MonkeyPatch, prompt: int, requests: int, rate: int | None
+) -> None:
+    """Junie and Pi record several requests as one turn, whose sum can pass a size that
+    none did. A flat list cannot tell either, but prices models the tiered one lacks."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    entry = {
+        "input_cost_per_token": 1e-6,
+        "input_cost_per_token_above_272k_tokens": 2e-6,
+        "output_cost_per_token": 1e-6,
+        "output_cost_per_token_above_272k_tokens": 2e-6,
+        "litellm_provider": "openai",
+        "mode": "chat",
+    }
+    monkeypatch.setitem(litellm.model_cost, "gpt-5.5", entry)
+    call = SeatCall("openai", "gpt-5.5", prompt, 1000, requests=requests)
+    wanted = None if rate is None else pytest.approx((prompt + 1000) * rate / 1e6)
+    listed = _listed("openai/gpt-5.5")
+    assert seat_cost([call], prices=listed).estimated_usd == wanted
+    guessed = replace(call, estimated_usd=0.5)
+    if rate is None:
+        assert seat_cost([guessed], prices=listed).cost_source == "harness"
+    monkeypatch.delitem(litellm.model_cost, "gpt-5.5")
+    monkeypatch.delitem(litellm.model_cost, "openai/gpt-5.5", raising=False)
+    flat = seat_cost([call], prices=listed)
+    assert (flat.priced_calls, flat.cost_source) == (requests, "openrouter")
+
+
+@pytest.mark.parametrize(
+    ("rate", "priced"),
+    [
+        ("input_cost_per_token", 0),
+        ("output_cost_per_token", 0),
+        ("cache_read_input_token_cost", 0),
+        ("cache_creation_input_token_cost", 0),
+        ("input_cost_per_audio_token", 2),
+    ],
+)
+def test_a_tier_of_any_text_rate_needs_the_size_of_each_request(
+    monkeypatch: pytest.MonkeyPatch, rate: str, priced: int
+) -> None:
+    """LiteLLM applies each text rate's own tier; Gemini Flash has one for audio only,
+    which no turn of a seat pays."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    entry = {
+        "input_cost_per_token": 1e-6,
+        "output_cost_per_token": 1e-6,
+        "cache_read_input_token_cost": 1e-7,
+        "cache_creation_input_token_cost": 1e-6,
+        f"{rate}_above_272k_tokens": 9e-6,
+        "litellm_provider": "openai",
+        "mode": "chat",
+    }
+    monkeypatch.setitem(litellm.model_cost, "gpt-5.5", entry)
+    call = SeatCall("openai", "gpt-5.5", 300_000, 1000, requests=2)
+    assert seat_cost([call]).priced_calls == priced
+
+
+def test_an_off_peak_model_needs_the_time_of_a_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no time and no regular price to use, a flat list does not decide it."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    timed = litellm.model_cost["deepseek/deepseek-v4-pro"]
+    monkeypatch.setitem(litellm.model_cost, "deepseek/deepseek-new", timed)
+    call = SeatCall("deepseek", "deepseek-new", 1000, 100)
+    listed = _listed("deepseek/deepseek-new")
+    assert seat_cost([call], prices=listed).cost_source == "unpriced"
+    assert seat_cost([replace(call, timestamp=_NOW)], prices=listed).priced_calls == 1
+
+
 def test_recorded_calls_supersede_estimates_only_for_the_same_request() -> None:
     """Missing IDs within one inventory do not collapse equal calls."""
     from ge_api.services.seat_cost import SeatCall, seat_cost
@@ -128,7 +250,9 @@ def test_recorded_calls_supersede_estimates_only_for_the_same_request() -> None:
 
 
 def test_request_time_and_missing_hub_row_affect_only_their_own_estimates() -> None:
-    """The recorded UTC instant selects DeepSeek's tier even on a later replay."""
+    """The recorded UTC instant selects DeepSeek's tier even on a later replay, for a
+    trace's own turn too."""
+    from ge_api.services.actor_metrics import _trace_calls
     from ge_api.services.seat_cost import SeatCall, seat_cost
 
     peak, off_peak = [
@@ -144,6 +268,15 @@ def test_request_time_and_missing_hub_row_affect_only_their_own_estimates() -> N
     ]
     assert seat_cost([peak]).estimated_usd == pytest.approx(0.000595248)
     assert seat_cost([off_peak]).estimated_usd == pytest.approx(0.000297624)
+    metrics = {"prompt_tokens": 14996, "completion_tokens": 228, "cached_tokens": 14208}
+    turn = {
+        "source": "agent",
+        "model_name": "deepseek/deepseek-flash",
+        "metrics": metrics,
+        "timestamp": "2026-12-29T04:00:00Z",
+    }
+    traced = _trace_calls({"steps": [turn]}, {}, None)
+    assert seat_cost(traced).estimated_usd == pytest.approx(0.000297624)
     missing = seat_cost([peak, off_peak], total_requests=3)
     assert missing.measured_usd is missing.estimated_usd is None
     assert missing.known_subtotal_usd == pytest.approx(0.000892872)

@@ -10,6 +10,8 @@ sources:
   - "services/api/migrations/versions/20261229_trial_team_member_triggers.py"
   - "services/api/migrations/versions/20261229_team_member_labels.py"
   - "services/api/tests/test_trial_team_member_triggers.py"
+  - "services/api/migrations/versions/20261229_trial_actor_metric_projections.py"
+  - "services/api/src/ge_api/services/actor_metrics.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
@@ -38,7 +40,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 1. Seat writes mark boards | [STA-1838](https://linear.app/standard-environments/issue/STA-1838) | built |
 | 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | PR 03 built lineup identity. PR #5062 records package funding and displays inferred run-group rosters. Package scoring admission and historical backfill are tracked in `STA-1837-C`. |
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
-| 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | agreed |
+| 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | seats built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b. Steps are tracked in STA-1839-C |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | agreed |
 | 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores and automatic dataset groups built. Filters and UI pending. |
 
@@ -70,7 +72,11 @@ they were.
 4. **Seat and step metrics are extracted off the ingest path.** The event-driven `display_preparation`
    queue reads the files once and stores the figures. First-token times come from the seat's own gateway
    route, or from its session files. A cost estimated from the catalog is stored apart from the measured
-   `cost_usd`, with how many calls each covers.
+   `cost_usd`, with how many calls each covers. The rows are in `trial_actor_metric_projections`, one for each
+   seat ([prepared display reads](../architectures/prepared-display-reads.md)). A row for each step and for each
+   seat in one step follows in STA-1839-C, and so do the figures of seats that ran in steps, the first-token
+   times from a seat's session files, and all that a team's hub files give: wall time, and the tokens, cost and
+   calls that a seat's own trace lacks.
 5. **The figures are parts of the board.** A rebuild reads the seat rows in its read phase, outside any
    write transaction, and stores `["team_seats", <config>]` and `["team_roles"]` beside the parts of
    [ADR-0089](adr-0089-analyze-first-view-parts.md). Four rules hold:

@@ -18,6 +18,8 @@ sources:
   - "services/api/src/ge_api/services/transcript_projection.py"
   - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/src/ge_api/services/display_preparation.py"
+  - "services/api/src/ge_api/services/actor_metrics.py"
+  - "services/api/migrations/versions/20261229_trial_actor_metric_projections.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_display_queue_wakes.py"
   - "services/api/migrations/versions/20261130_keep_display_transcripts.py"
@@ -116,7 +118,7 @@ file checks. A root alias needs only the first step. Report listings stream
 local directories or match registered filenames in the stored manifest. A team-only source revision
 lets backfill discover members of older trials: `team-members-v1`, or `v2` when the stored result
 has step records, applied when `trial.agent_name == "team-harness"` or persisted `TrialTeamMember`
-rows exist (`trial_is_team`; `display_preparation.backfill_display_jobs` batches non-`team-harness`
+rows exist (`trial_is_team`; `display_preparation.backfill_display_jobs` batches a page's
 ids through `trial_artifacts.trials_with_team_members` with one `uuid_array` `ANY` bind). That
 revisits previously prepared `team-harness` trials with steps and previously prepared
 custom-launcher trials with persisted `TrialTeamMember` rows (single-step or multi-step) when
@@ -154,12 +156,80 @@ during a lease; expired leases can be retried. Five failed attempts leave a visi
 failure state until re-enqueued, without deleting an already `ready` projection.
 Uploaded lane playback shares the transcript projection slots. Its read and
 cancellation sequence is documented in [Uploaded trace data](trace-data.md).
-Historical backfill (`backfill_display_jobs`) scans bounded UUID-ordered pages across
+
+### Seat metrics (2026-12-29, STA-1839)
+
+The same preparation stores each seat's metrics in `trial_actor_metric_projections`, for a trial with rows in
+`trial_team_members`. Any other trial has none, and one that no longer has seats loses its rows when it is next
+prepared from a new source.
+`extract_playback` shows each seat's document to `ActorPass.observe`, so a trajectory is decoded once
+for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
+written. After the last trajectory, `ActorPass.rows` builds the rows in one more projection slot, with no
+database connection held. It opens no file. The rows are saved in one transaction, 500 to
+a statement, if the trial's source and queue generation have not moved.
+
+| `kind` | `phase` | `actor` | Holds |
+| -- | -- | -- | -- |
+| `seat` | empty | seat | the seat over the whole trial |
+
+A trial has one row for each seat in `trial_team_members`, and one for each other seat folder with a listed
+trajectory. A trial with more than 1,024 seats in that table gets none on any lane, the limit that
+the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an earlier import of it left are
+deleted. When only the other folders bring it past 1,024, they get no row and the seats in the table keep theirs.
+The table also allows a `phase` row, one step, and a `step_seat` row, one seat in one step. Nothing writes them,
+or fills `score`, until STA-1839-C.
+
+- Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, or a step's result
+  names seats, that folder does not hold the whole of their work, so each seat of the trial keeps a row with
+  status `unavailable` and no figures until STA-1839-C reads the steps. The score drain still gives those rows the
+  gateway's first-token times.
+- `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
+  has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
+  `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
+  large for its column is stored as unknown, and so are both counts of a seat with no readable trace and of a
+  recorded amount when no call was read.
+- A count of reasoning tokens, truncated turns or tool errors is stored only when every turn or call recorded it,
+  since the boards leave a partial value out. `document.metrics` keeps the partial count of the first and the last,
+  with how much it covers.
+- A seat's session files are not read until STA-1839-C, so until then its first-token times are the gateway's or
+  empty. A seat whose calls do not pass GE's gateway has none.
+- A seat's tokens and cost come from its own trace. The cost is the trace's own total. Else its calls are priced,
+  each turn at its own time, and last comes the estimate that its CLI sealed, which stays in
+  `estimated_cost_usd`.
+- The files of the trial's `agent/hub/` folder (`lifecycle.json`, `usage.json` and `model_calls.json`) are not read
+  until STA-1839-C, so until then these rows can differ from `trial_team_members`, which has the hub's figures.
+  `wall_seconds` is empty, a seat with no trace has no tokens, cost or calls, and a traced seat whose cost only its
+  hub recorded has an estimate or none.
+- LiteLLM's bundled list prices a call before OpenRouter's flat one does. No list prices a call of a model that
+  the first one knows when the call lacks what its rates need: a cached or written count that has its own rate,
+  the prompt of each request when their sum passes a long-context limit, or the time of an off-peak price where
+  the vendor's registry row has no price either. A seat's own frozen route is used before both lists.
+- Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
+  `MAX_TRIAL_BYTES` (128 MiB). Each trajectory is priced as it is read, so none of its calls stay in memory.
+- `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of
+  `trace_metrics.check_projection_limits`, still gives its tokens and cost. Such a row never replaces an `available` one.
+- The score drain owns the three first-token columns
+  ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). The drain, a save
+  and a purge first lock the rows of the trials they change in the order of the table's key (`lock_actor_rows`).
+  The drain does not overwrite first-token columns that a save changed after it read them; that save queues
+  another drain. It reads only seats that show the gateway's times or have a timed call, 500 at a time, and
+  updates the changed ones of each 500 in one statement.
+
+A row's `source_revision` covers the trial's source and its seats' names and CLIs. A repeated import that adds a
+seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).
+Its `scrub_fingerprint` names the masking rules and secrets, as a transcript's does: a preparation that finds
+another one reads the trial again. As with transcripts, a new secret alone queues nothing.
+A saved page whose file is gone does not count as a seat, so a seat that an import dropped loses its row.
+
+Historical backfill (`backfill_display_jobs`) also queues a trial with seats whose rows are missing or
+from an older source or extractor, even when its display is current, and one that lost its seats but
+still has rows, which are then cleared. A trial past the 1,024 limit is queued only while it has rows. It scans bounded UUID-ordered pages across
 all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.
-Only admin per-run purge (`purged_at IS NOT NULL`) deletes derived playback as well as
-pending preparation work; non-purge source updates mark existing `ready` rows `pending`
+Only admin per-run purge (`purged_at IS NOT NULL`) and owned-run deletion delete derived playback, seat
+metrics and pending preparation work (`delete_job_displays`); non-purge source updates mark existing `ready` rows
+`pending`
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
 and REST stay in sync), and `save_trial_display` preserves an existing saved transcript whose projector and scrub
 versions are current when the read returns no replacement content, and with no such copy writes

@@ -1840,6 +1840,9 @@ can explicitly re-enqueue a failed projection.
 `ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
 page and prints its next cursor; pass that UUID with `--after` for the next page.
 `--drain` prepares queued work serially, and `--dry-run` rolls back the enqueue writes.
+Since 2026-12-29 (STA-1839) a page also queues finished trials with team seats whose rows in
+`trial_actor_metric_projections` are missing or old. The migration that adds the table fills nothing, so run
+`--kind trial` page by page once after that release to measure earlier trials.
 Use the release's worker restart after deploying this code; an old worker process has
 no display consumer. Raw task bundles and run artifacts remain in their original stores.
 
@@ -1955,8 +1958,9 @@ the oldest waiting row that is not a metric re-read, whenever it was queued, els
 the oldest re-read queued before the pass began. It takes all of that family's rows. A re-read
 (`METRIC_REREAD`) is a `drain_only` row that names a job: a trace re-read, which
 `project_pending` marks as its commit leaves it to the drain, first-token times, which the
-gateway's call records and `queue_missing_ttft` queue, or a team's stored seats, which the triggers on
-`trial_team_members` queue (STA-1838, 2026-12-29). Since 2026-12-24 a re-read ends no run by
+gateway's call records and `queue_missing_ttft` queue, a team's stored seats, which the triggers on
+`trial_team_members` queue (STA-1838, 2026-12-29), or seat metrics, which the triggers on
+`trial_actor_metric_projections` queue (STA-1839, 2026-12-29). Since 2026-12-24 a re-read ends no run by
 itself ([analyze-board](../architectures/analyze-board.md#run-ends)). An access trigger's `drain_only` rows
 name no job, so they count as people's changes. A row still queued after its family's turn
 (it failed, or a writer held it) is not taken again in that pass, and nothing of that outlives the
@@ -2087,7 +2091,8 @@ The same pass writes `trial_metric_values` (2026-10-20, one row per trial and me
 key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.
 Statement triggers on `trial_metric_projections` and `trial_criterion_results` join the
 sources above, so a trace projection or a criterion regrade landing after the projector
-ran re-queues its family. Scores, snapshots and direct viewer reads use the same
+ran re-queues its family. Those on `trial_actor_metric_projections` (STA-1839, 2026-12-29) watch every column but
+the three first-token ones, which the drain itself writes. Scores, snapshots and direct viewer reads use the same
 [trace compatibility rule](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#extractor-upgrades).
 The saver still requires the current extractor. A metric a trial did not record has no row.
 `score-projection-check` compares these rows too, and

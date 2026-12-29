@@ -7,6 +7,7 @@ import logging
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from itertools import product
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     ScoreRefreshQueue,
     Task,
+    TrialActorMetricProjection,
     TrialGrade,
     TrialMetricValue,
     TrialOutcome,
@@ -94,8 +96,8 @@ def _projection(**fields: Any) -> score_projection.FamilyProjection:
     """A computed projection of two outcomes, a grade, a job and two metric values."""
     rows: dict[str, Any] = {
         "outcomes": {
-            A: _row(TrialOutcome, trial_id=A, evaluation_config_digest="d1"),
-            B: _row(TrialOutcome, trial_id=B),
+            A: _row(TrialOutcome, trial_id=A, job_id=D, evaluation_config_digest="d1"),
+            B: _row(TrialOutcome, trial_id=B, job_id=D),
         },
         "grades": {C: _row(TrialGrade, grade_trial_id=C)},
         "jobs": {D: _row(JobOutcome, job_id=D)},
@@ -143,7 +145,14 @@ async def _project(
 
     monkeypatch.setattr(score_projection, "lock_families", lock)
     monkeypatch.setattr(score_projection, "compute_family", compute)
+
+    async def refresh(_session: Any, trials: Any) -> bool:
+        """Log the trials and jobs whose seats are timed again."""
+        log.append(("refresh", TrialActorMetricProjection.__tablename__, trials))
+        return log[-1][:2] in hits
+
     monkeypatch.setattr(score_projection, "_write_projection", write)
+    monkeypatch.setattr(score_projection, "refresh_seat_ttft", refresh)
     result = await score_projection.project_family(session, "acme", "task", jobs)
     deletes = {
         call.args[0].table.name: call.args[0]
@@ -160,8 +169,8 @@ async def _project(
 async def test_a_family_projection_locks_computes_deletes_stale_rows_then_writes(
     monkeypatch,
 ):
-    """The family lock comes first, stale rows go child before parent, and the four
-    tables are written parent before child, each with its own rows."""
+    """The family lock comes first, stale rows go child before parent, the four tables
+    are written parent before child, and the seats are timed last, under that lock."""
     projection = _projection()
     run = await _project(monkeypatch, projection)
     assert run.log == [
@@ -175,6 +184,7 @@ async def test_a_family_projection_locks_computes_deletes_stale_rows_then_writes
         ("write", TrialGrade.__tablename__, projection.grades),
         ("write", JobOutcome.__tablename__, projection.jobs),
         ("write", TrialMetricValue.__tablename__, projection.metric_values),
+        ("refresh", TrialActorMetricProjection.__tablename__, {A: D, B: D}),
     ]
 
 
@@ -190,12 +200,16 @@ async def test_the_replaced_digests_are_the_stored_outcomes_non_empty_ones(
     assert run.result.metric_values is projection.metric_values
 
 
-@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
-@pytest.mark.parametrize("step", ["delete", "write"])
-async def test_a_projection_names_each_table_it_changed(monkeypatch, step, model):
-    """A table is moved when a delete or a write touched a row of it, and a projection
-    that touched none moved nothing."""
-    name = model.__tablename__
+@pytest.mark.parametrize(
+    ("step", "name"),
+    [
+        *product(("delete", "write"), [model.__tablename__ for model in WRITTEN]),
+        ("refresh", TrialActorMetricProjection.__tablename__),
+    ],
+)
+async def test_a_projection_names_each_table_it_changed(monkeypatch, step, name):
+    """A table is moved when a delete, a write or the seats' refresh touched a row of
+    it, and a projection that touched none moved nothing."""
     run = await _project(monkeypatch, _projection(), hits={(step, name)})
     assert run.result.moved == {name}
     assert (await _project(monkeypatch, _projection())).result.moved == set()
@@ -273,6 +287,7 @@ async def test_the_projection_rows_carry_every_column_each_table_is_written_with
     session = _db(scalars={DIGESTS: []})
     session.execute = AsyncMock()
     monkeypatch.setattr(score_projection, "lock_families", AsyncMock())
+    monkeypatch.setattr(score_projection, "refresh_seat_ttft", AsyncMock())
     monkeypatch.setattr(
         score_projection, "compute_family", AsyncMock(return_value=_projection())
     )
