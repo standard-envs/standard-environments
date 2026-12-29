@@ -421,11 +421,23 @@ MAX_BOARD_SEAT_TASK_SEATS = 256
 #: Max board-wide `(config, task, seat)` cells in `TEAM_SEAT_TASKS`
 #: (2026-12-29: measured PG 18.7 32×500×100 board-wide bound).
 MAX_BOARD_SEAT_TASK_CELLS = 32_000
+#: Max uncompressed `trial_actor_metric_projections.document` bytes read in
+#: `TEAM_SEATS` (2026-12-29: measured PG 18.7 inline bound, zero TOAST detoast).
+MAX_ACTOR_DOCUMENT_BYTES = 2048
 _SMALL_LABEL = (
     "pg_column_compression(tm.labels) IS NULL "
     f"AND pg_column_size(tm.labels) <= {MAX_ROLE_LABEL_BYTES}"
 )
 _BOUNDED_LABELS = f"CASE WHEN {_SMALL_LABEL} THEN tm.labels ELSE '{{}}'::jsonb END"
+_SMALL_ACTOR_DOC = (
+    "pg_column_compression(am.document) IS NULL "
+    f"AND pg_column_size(am.document) <= {MAX_ACTOR_DOCUMENT_BYTES}"
+)
+
+
+def _doc_field(expr: str) -> str:
+    """Dereference `am.document` only when inline and <= MAX_ACTOR_DOCUMENT_BYTES."""
+    return f"(CASE WHEN {_SMALL_ACTOR_DOC} THEN {expr} END)"
 
 
 def _text_ok(col: str) -> str:
@@ -473,8 +485,11 @@ def _cli_harness_sql(cli_expr: str, model_expr: str) -> str:
 
 
 def _nonempty_o1(col: str) -> str:
-    """O(1) non-empty check that short-circuits before reading oversized text."""
-    return f"({col} IS NOT NULL AND (NOT ({_text_ok(col)}) OR {col} <> ''))"
+    """O(1) non-empty check using CASE so Postgres never detoasts oversized text."""
+    return (
+        f"(CASE WHEN {col} IS NULL THEN false "
+        f"WHEN {_text_ok(col)} THEN {col} <> '' ELSE true END)"
+    )
 
 
 def _oversized_mismatch(planned: str, observed: str, p: str, obs: str) -> str:
@@ -528,10 +543,7 @@ _TOP_CONFIG_SEATS = f"""
 config_seat_budget AS MATERIALIZED (
   SELECT LEAST(
            {MAX_CONFIG_SEAT_SCAN},
-           GREATEST(
-             {MAX_CONFIG_SEATS},
-             {MAX_BOARD_SEAT_SCAN} / GREATEST(count(DISTINCT config)::integer, 1)
-           )
+           {MAX_BOARD_SEAT_SCAN} / GREATEST(count(DISTINCT config)::integer, 1)
          ) AS max_scan
     FROM o
 ),
@@ -569,16 +581,24 @@ def _single_val(col: str) -> str:
     out = col.split(".", 1)[-1]
     val = _bounded_text(col)
     ok = f"bool_and({col} IS NULL OR ({_text_ok(col)}))"
-    return f"CASE WHEN {ok} AND count(DISTINCT {val}) = 1 THEN min({val}) END AS {out}"
+    return f"CASE WHEN {ok} AND min({val}) = max({val}) THEN min({val}) END AS {out}"
 
 
-_TC_TOTAL = " + ".join(
-    f"COALESCE((am.document->'tool_classes'->>'{name}')::double precision, 0)"
-    for name in TOOL_CLASS_NAMES
-)
+def _tc_val(name: str) -> str:
+    """Inline-guarded numeric tool-class count from `am.document->'tool_classes'`."""
+    return _doc_field(f"(am.document->'tool_classes'->>'{name}')::double precision")
+
+
+def _doc_metric(key: str, field: str = "value") -> str:
+    """Inline-guarded numeric metric field from `am.document->'metrics'`."""
+    return _doc_field(
+        f"NULLIF(am.document->'metrics'->'{key}'->>'{field}', '')::double precision"
+    )
+
+
+_TC_TOTAL = " + ".join(f"COALESCE({_tc_val(name)}, 0)" for name in TOOL_CLASS_NAMES)
 _TC_SHARES = ",\n       ".join(
-    f"avg(COALESCE((am.document->'tool_classes'->>'{name}')::double precision, 0)"
-    f" / NULLIF({_TC_TOTAL}, 0))"
+    f"avg(COALESCE({_tc_val(name)}, 0) / NULLIF({_TC_TOTAL}, 0))"
     f" FILTER (WHERE o.outcome_class = 'scored' AND {_TC_TOTAL} > 0) AS share_{name}"
     for name in TOOL_CLASS_NAMES
 )
@@ -655,10 +675,7 @@ _SEAT_METRIC_SELECT = f"""
        sum(COALESCE(am.cost_usd, am.estimated_cost_usd))
          FILTER (WHERE o.outcome_class = 'scored') AS effective_cost_usd_total,
        sum(COALESCE(
-         am.cost_usd, am.estimated_cost_usd,
-         NULLIF(
-           am.document->'metrics'->'known_cost_usd'->>'value', ''
-         )::double precision
+         am.cost_usd, am.estimated_cost_usd, {_doc_metric("known_cost_usd")}
        )) FILTER (WHERE o.outcome_class = 'scored') AS known_cost_usd_total,
        sum(am.priced_calls) FILTER (WHERE o.outcome_class = 'scored') AS priced_calls,
        sum(am.total_calls) FILTER (WHERE o.outcome_class = 'scored') AS total_calls,
@@ -696,41 +713,29 @@ _SEAT_METRIC_SELECT = f"""
        sum(am.tool_errors) FILTER (WHERE o.outcome_class = 'scored')
          AS tool_errors_total,
        avg(am.tool_errors::double precision
-           / NULLIF(
-               am.document->'metrics'->'tool_errors'->>'covered', ''
-             )::double precision)
+           / NULLIF({_doc_metric("tool_errors", "covered")}, 0))
          FILTER (
            WHERE o.outcome_class = 'scored' AND am.tool_errors IS NOT NULL
-             AND NULLIF(
-               am.document->'metrics'->'tool_errors'->>'covered', ''
-             )::double precision > 0
+             AND {_doc_metric("tool_errors", "covered")} > 0
          ) AS tool_error_rate,
        {_TC_SHARES},
-       avg((COALESCE((am.document->'tool_classes'->>'read')::double precision, 0)
-            + COALESCE((am.document->'tool_classes'->>'search')::double precision, 0))
-           / NULLIF((am.document->'tool_classes'->>'edit')::double precision, 0))
-         FILTER (WHERE o.outcome_class = 'scored'
-                   AND (am.document->'tool_classes'->>'edit')::double precision > 0)
+       avg((COALESCE({_tc_val("read")}, 0) + COALESCE({_tc_val("search")}, 0))
+           / NULLIF({_tc_val("edit")}, 0))
+         FILTER (WHERE o.outcome_class = 'scored' AND {_tc_val("edit")} > 0)
          AS read_edit_ratio,
-       avg(NULLIF(
-         am.document->'metrics'->'commands_total'->>'value', ''
-       )::double precision)
+       avg({_doc_metric("commands_total")})
          FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available')
          AS commands_mean,
        avg(am.skill_calls) FILTER (WHERE o.outcome_class = 'scored')
          AS skill_calls_mean,
        avg(CASE WHEN am.skill_calls = 0 THEN 0.0
-                ELSE NULLIF(
-                  am.document->'metrics'->'skills_used'->>'value', ''
-                )::double precision END)
+                ELSE {_doc_metric("skills_used")} END)
          FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
                    AND am.skill_calls IS NOT NULL)
          AS skills_used_mean,
        avg(am.mcp_calls) FILTER (WHERE o.outcome_class = 'scored') AS mcp_calls_mean,
        avg(CASE WHEN am.mcp_calls = 0 THEN 0.0
-                ELSE NULLIF(
-                  am.document->'metrics'->'mcp_servers_used'->>'value', ''
-                )::double precision END)
+                ELSE {_doc_metric("mcp_servers_used")} END)
          FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
                    AND am.mcp_calls IS NOT NULL)
          AS mcp_servers_used_mean,
@@ -745,7 +750,7 @@ SELECT o.config,
        tm.seat_name,
        {_single_val("tm.role")},
        CASE WHEN bool_and(tm.labels IS NULL OR ({_SMALL_LABEL}))
-             AND count(DISTINCT {_BOUNDED_LABELS}) = 1
+             AND min(({_BOUNDED_LABELS})::text) = max(({_BOUNDED_LABELS})::text)
             THEN min(({_BOUNDED_LABELS})::text)::jsonb END AS labels,
        {_single_val("tm.planned_cli")},
        {_single_val("tm.planned_model")},

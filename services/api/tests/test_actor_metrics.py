@@ -1430,3 +1430,30 @@ async def test_actor_metrics_persists_precomputed_scalar_map_counts(
     assert "commands_total" not in missing_metrics
     assert "skills_used" not in missing_metrics
     assert "mcp_servers_used" not in missing_metrics
+
+    # Large trace maps are dropped from persisted actor document (inline jsonb bound).
+    huge_skills = tuple(("Skill", {"skill": f"skill_{i:03d}"}) for i in range(120))
+    huge_trace = _trace(
+        "claude-code",
+        "x" * 500,
+        _turn(0, huge_skills, metrics=_usage(1000, 40)),
+    )
+    pass_obj = ActorPass(
+        uuid4(), "rev", {}, {"lead"}, {}, PRICES, str, "fp", 10_000_000
+    )
+    pass_obj.observe("agent/lead/trajectory.json", huge_trace)
+    [huge_row] = pass_obj.rows()
+    assert (
+        actor_metrics._jsonb_size_bound(huge_row["document"])
+        <= actor_metrics.MAX_ACTOR_SUMMARY_BYTES
+    )
+    assert set(huge_row["document"]) <= {
+        "trace_status",
+        "skill_reads",
+        "metrics",
+        "tool_classes",
+        "trace_metadata",
+        "mcp_servers",
+    }
+    assert "skills" not in huge_row["document"]
+    assert huge_row["document"]["metrics"]["skills_used"]["value"] == 120

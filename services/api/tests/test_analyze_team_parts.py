@@ -175,11 +175,21 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert "string_to_array(" in q.TEAM_SEATS
     assert "@>" in q.TEAM_SEATS
     assert "IS NULL OR" in q.TEAM_SEATS
+    assert "WHEN pg_column_compression(tm.planned_model) IS NULL" in q.TEAM_SEATS
     assert "has_planned_cli" in q.TEAM_SEATS
     assert "has_planned_model" in q.TEAM_SEATS
     assert "has_planned_reasoning" in q.TEAM_SEATS
     assert "known_cost_trials" in q.TEAM_SEATS
     assert "WHERE o.outcome_class = 'scored' AND am.total_calls IS NULL" in q.TEAM_SEATS
+
+    # O(1) streaming consensus (no count(DISTINCT ...) on metadata) + inline doc guard.
+    assert "count(DISTINCT " not in q.TEAM_SEATS.split("SELECT o.config,", 1)[1]
+    assert "min(" in q.TEAM_SEATS and "= max(" in q.TEAM_SEATS
+    assert q.MAX_ACTOR_DOCUMENT_BYTES == 2048
+    assert "pg_column_compression(am.document) IS NULL" in q.TEAM_SEATS
+    assert (
+        f"pg_column_size(am.document) <= {q.MAX_ACTOR_DOCUMENT_BYTES}" in q.TEAM_SEATS
+    )
 
     # TASKS workflow flag predicates for multi-step and team-tag detection.
     assert "t.runtime_has_explicit_steps" in q.TASKS
@@ -193,6 +203,7 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert q.MAX_BOARD_SEAT_SCAN == 64_000
     assert "CROSS JOIN LATERAL" in q.TEAM_SEATS
     assert "LIMIT cb.max_scan" in q.TEAM_SEATS
+    assert "GREATEST(100," not in q.TEAM_SEATS
     assert q.MAX_BOARD_SEAT_TASK_SEATS == 256
     assert q.MAX_BOARD_SEAT_TASK_CELLS == 32_000
     assert "CAST(:seat_configs AS text[])" in q.TEAM_SEAT_TASKS

@@ -208,11 +208,48 @@ def _own_cost(amount: float, calls: int) -> SeatCostSummary:
     return SeatCostSummary(amount, None, amount, calls, calls, "measured")
 
 
+#: Max estimated binary jsonb bytes for persisted actor `document` summary so
+#: full tuple stays under Postgres ~1,996 B TOAST threshold (2026-12-29: PG 18.7).
+MAX_ACTOR_SUMMARY_BYTES = 1400
+_SUMMARY_BASE_KEYS = ("trace_status", "skill_reads", "metrics", "tool_classes")
 _SCALAR_DOCUMENT_METRICS: tuple[tuple[str, str], ...] = (
     ("commands_total", "commands"),
     ("skills_used", "skills_used"),
     ("mcp_servers_used", "mcp_servers_used"),
 )
+
+
+def _jsonb_size_bound(value: Any) -> int:
+    """Estimate Postgres binary jsonb bytes (4 B JEntry + payload per element)."""
+    if isinstance(value, Mapping):
+        return 8 + sum(
+            4 + len(str(k).encode()) + _jsonb_size_bound(v) for k, v in value.items()
+        )
+    if isinstance(value, str):
+        return 4 + len(value.encode())
+    if isinstance(value, bool) or value is None:
+        return 4
+    return 12
+
+
+def _compact_actor_document(document: dict[str, Any]) -> dict[str, Any]:
+    """Keep only inline-bounded summary fields so Postgres never TOASTs `document`."""
+    summary: dict[str, Any] = {
+        key: document[key] for key in _SUMMARY_BASE_KEYS if key in document
+    }
+    meta = document.get("trace_metadata")
+    if isinstance(meta, Mapping):
+        summary["trace_metadata"] = {
+            k: v[:128] if isinstance(v, str) else v for k, v in meta.items()
+        }
+    for optional in ("skills", "mcp_servers"):
+        if optional in document:
+            candidate = {**summary, optional: document[optional]}
+            if _jsonb_size_bound(candidate) <= MAX_ACTOR_SUMMARY_BYTES:
+                summary = candidate
+    if _jsonb_size_bound(summary) > MAX_ACTOR_SUMMARY_BYTES:
+        summary.pop("trace_metadata", None)
+    return summary
 
 
 def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
@@ -379,7 +416,7 @@ class ActorPass:
             "priced_calls": cost.priced_calls if counted else None,
             "total_calls": cost.total_calls if counted else None,
             "score": None,
-            "document": document,
+            "document": _compact_actor_document(document),
         }
         for name, largest in _LARGEST.items():
             if (row[name] or 0) > largest:
