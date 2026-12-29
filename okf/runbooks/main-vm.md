@@ -409,8 +409,8 @@ re-mints every client.
   the VM, beside the Zero pilot's `zero-dev.standardenvs.com`; any other hostname gets 404.
   The main domain is not a tunnel route: it is the public-site Worker `se-landing`
   (`landing/`, which replaced `ge-coming-soon` on 2026-11-04), which `deploy-landing.yml` checks,
-builds with Astro into `landing/dist/` and deploys on owner merges touching `landing/**`
-or the shared public-docs and consent inputs listed in `deploy-landing.yml`
+  builds with Astro into `landing/dist/` and deploys on owner merges touching `landing/**`
+  or the shared public-docs and consent inputs listed in `deploy-landing.yml`
   (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
   then `corepack pnpm exec wrangler deploy`), and which claims `standardenvs.com` as its
   custom domain. It serves the landing page (the 6-card feature showcase, bespoke environments

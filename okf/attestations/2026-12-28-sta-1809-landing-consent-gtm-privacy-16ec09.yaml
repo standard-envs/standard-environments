@@ -54,3 +54,17 @@
   status: pass
   method: "Read the mobile scroll and public form paragraphs against the Astro card, Base, ContactForm and PostComments and checked the shared loader contract. Other app decisions were outside this read."
   details: "The mobile card publishes its measured height to CSS. Canonical public forms keep the approved eligibility and publisher trust boundary."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T05:35:11.588361Z"
+  kind: reread
+  status: pass
+  method: "Read the landing deploy input and recovery paragraphs in main-vm (412-413, 1085-1091) and ADR-0028 (135-138, 303-304) against deploy-landing.yml (4-12, 24, 33-65) and release_healer.py (168-200, 286-307, 334-338). Other note sections were outside this read."
+  details: "The trigger and stale-run comparison preserve both public-docs inputs from STA-1811 and the two browser consent helpers. The healer reads the same push paths from the compared commit."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T05:35:11.588361Z"
+  kind: reread
+  status: pass
+  method: "Read the landing deploy input and recovery paragraphs in main-vm (412-413, 1085-1091) and ADR-0028 (135-138, 303-304) against deploy-landing.yml (4-12, 24, 33-65) and release_healer.py (168-200, 286-307, 334-338). Other note sections were outside this read."
+  details: "The trigger and stale-run comparison preserve both public-docs inputs from STA-1811 and the two browser consent helpers. The healer reads the same push paths from the compared commit."

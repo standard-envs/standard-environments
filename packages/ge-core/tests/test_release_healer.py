@@ -215,6 +215,8 @@ def test_a_landing_change_with_no_deploy_dispatches_landing() -> None:
     ("path", "changed"),
     [
         ("landing/src/pages/privacy.astro", True),
+        ("services/api/src/ge_api/docs_public.json", True),
+        ("web/src/lib/public-docs.ts", True),
         ("web/src/lib/analytics-consent.ts", True),
         ("web/src/lib/tag-manager.ts", True),
         ("web/src/lib/analytics-settings.ts", False),
@@ -223,7 +225,7 @@ def test_a_landing_change_with_no_deploy_dispatches_landing() -> None:
 def test_landing_changed_selects_the_workflows_build_inputs(
     path: str, changed: bool
 ) -> None:
-    """Recover a missed deploy when a bundled browser helper is the only change."""
+    """Recover a missed deploy when a landing build input is the only change."""
     workflow = (ROOT / ".github" / "workflows" / healer.LANDING).read_text()
     with (
         patch.object(
