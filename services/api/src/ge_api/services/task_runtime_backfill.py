@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,6 +18,7 @@ from ge_api.services.task_runtime import (
     TaskRuntimeRequirements,
     inspect_task_runtime,
 )
+from ge_cli_core.repo_manifest import task_workflow_tags
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import admission_view
 from ge_core.ports.storage import ObjectStorage
@@ -53,9 +54,17 @@ async def facts_from_storage(
 
 
 def _view_facts(root: ManifestPath) -> tuple[TaskRuntimeRequirements, str | None]:
-    """Runtime facts (task.toml plus the Dockerfiles and Compose files it names) and the
-    case key; both grow with the step list, so the backfill runs this in a thread."""
-    return inspect_task_runtime(root), _case_key(root)
+    """Runtime facts, the case key and workflow tags, from one bundle read."""
+    raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    runtime = replace(
+        inspect_task_runtime(root),
+        workflow_tags=tuple(
+            task_workflow_tags(
+                raw, has_start_sh=(root / "team/launcher/start.sh").is_file()
+            )
+        ),
+    )
+    return runtime, _case_key(root)
 
 
 async def backfill_task_runtime(
@@ -115,7 +124,7 @@ async def backfill_task_runtime(
         task
         for task, result in zip(tasks, results, strict=True)
         if not isinstance(result, str)
-        and result[0].has_team
+        and TEAM_HARNESS in result[0].workflow_tags
         and TEAM_HARNESS not in task.tags
     ]
     if repairs:

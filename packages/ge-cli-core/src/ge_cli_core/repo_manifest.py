@@ -197,6 +197,20 @@ def has_team(raw: Mapping[str, Any]) -> bool:
     return isinstance(team, dict) and bool(team.get("members"))
 
 
+def task_workflow_tags(raw: Mapping[str, Any], *, has_start_sh: bool) -> list[str]:
+    """The workflow tags a task.toml earns: a team whose launcher is not `agent`,
+    a `package` launcher that holds its `start.sh`, and a task with `[[steps]]`."""
+    tags: list[str] = []
+    if has_team(raw) and task_launcher(raw, holds_start_sh=has_start_sh) != "agent":
+        tags.append("team-harness")
+    if has_start_sh and task_launcher(raw, holds_start_sh=True) == "package":
+        tags.append("start-sh")
+    steps = raw.get("steps")
+    if isinstance(steps, list) and steps:
+        tags.append("multi-step")
+    return tags
+
+
 def task_launcher(raw: Mapping[str, Any], *, holds_start_sh: bool) -> Launcher:
     """The launcher a parsed task.toml names, else the one its files call for: a team
     with a start.sh runs that, and the platform starts a team without one."""

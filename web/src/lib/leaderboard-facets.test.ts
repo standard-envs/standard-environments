@@ -1,0 +1,42 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+import { extractWorkflowFacets, filterCompetitors, groupCompetitors } from "./leaderboard-facets";
+
+const fixture = JSON.parse(readFileSync(
+  "../services/api/tests/fixtures/team_leaderboard_facets.json", "utf8"));
+const rows = fixture.rows;
+
+describe("filterCompetitors", () => {
+  for (const case_ of fixture.cases) {
+    it(case_.name, () => {
+      expect(filterCompetitors(rows, case_.filters).map((row) => row.id)).toEqual(case_.ids);
+    });
+  }
+
+  it("rejects a conjunction split across seats", () => {
+    expect(filterCompetitors(rows, { seat_filters: [{ model: ["M1"], reasoning: ["low"] }] })).toEqual([]);
+  });
+});
+
+describe("groupCompetitors", () => {
+  for (const case_ of fixture.groups) {
+    it(case_.name, () => {
+      const groups = groupCompetitors(rows, case_.group_by, case_.step);
+      expect(groups.map((group) => [group.key, group.rows.map((row) => row.id)])).toEqual(case_.buckets);
+    });
+  }
+
+  it("counts a two-seat lineup once in its rung bucket", () => {
+    const high = groupCompetitors(rows, "label:rung").find((group) => group.key === "HIGH");
+    expect(high?.rows.map((row) => row.id)).toEqual(["team-a", "team-b"]);
+    expect(high?.lineups).toBe(2);
+  });
+});
+
+describe("extractWorkflowFacets", () => {
+  it("matches the fixture", () => {
+    expect(extractWorkflowFacets(rows)).toEqual(fixture.facets);
+  });
+});

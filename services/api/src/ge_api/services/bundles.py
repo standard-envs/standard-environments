@@ -91,10 +91,9 @@ from ge_cli_core.harbor.task_instruction import (
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
 from ge_cli_core.repo_manifest import (
     LAUNCHER,
-    PACKAGE_TAG,
     authored_package_task,
     package_version,
-    task_launcher,
+    task_workflow_tags,
 )
 from ge_cli_core.secret_scan import task_toml_refusal
 from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
@@ -470,11 +469,7 @@ def parse_bundle(
         raise BundleError(str(exc)) from exc
     tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
     holds_start_sh = (root / LAUNCHER / "start.sh").is_file()
-    launcher = task_launcher(raw, holds_start_sh=holds_start_sh)
-    if runtime.has_team and launcher != "agent":
-        tags = [*tags, TEAM_HARNESS]
-    elif holds_start_sh and launcher == "package":
-        tags = [*tags, PACKAGE_TAG]
+    tags = [*tags, *task_workflow_tags(raw, has_start_sh=holds_start_sh)]
     return BundleMetadata(
         org=org,
         name=name,

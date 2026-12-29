@@ -65,6 +65,7 @@ class TaskRuntimeRequirements:
     image_policy: str | None = None
     declared_limits: DeclaredLimits = field(default_factory=DeclaredLimits)
     has_team: bool = False
+    workflow_tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
