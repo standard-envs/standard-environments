@@ -70,9 +70,40 @@ def _check_name(name: str) -> None:
         )
 
 
-def _fetch(client: httpx.Client, url: str, target: Path, size: int) -> int:
-    """Put the file at *url* in *target* when storage answers 200; return its status."""
-    with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
+def _api_url(login: _push.Login, url: str) -> str | None:
+    """*url* joined to the API base when it stays on that origin, else None."""
+    if not url.startswith("/") or url.startswith("//") or url.startswith("/\\"):
+        return None
+    base = httpx.URL(login.url.rstrip("/"))
+    joined = base.join(url)
+    same = (joined.scheme, joined.host, joined.port) == (
+        base.scheme,
+        base.host,
+        base.port,
+    )
+    return str(joined) if same else None
+
+
+def _fetch(
+    client: httpx.Client, url: str, target: Path, size: int, *, login: _push.Login
+) -> int:
+    """Put the file at *url* in *target* when it answers 200; return its status.
+
+    An API-relative address is fetched with the login. A credit or suspension
+    refusal is raised as the server said it; every other address stays anonymous.
+    """
+    resolved = _api_url(login, url)
+    headers = {"Accept-Encoding": "identity"}
+    if resolved is not None:
+        headers["Authorization"] = f"Bearer {login.key}"
+        url = resolved
+    with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
+        if resolved is not None and response.status_code in (402, 403):
+            response.read()
+            detail = _push._detail(response)
+            if response.status_code == 402:
+                raise _sandbox.CreditRefused(detail, 402)
+            raise _sandbox.Refused(detail, 403)
         if response.status_code == 200:
             part = target.with_name(f".se-download-{uuid4().hex}")
             try:
@@ -122,8 +153,12 @@ def _download(
             for again in (True, False):
                 if saved not in links:
                     raise _NotWritten("it is no longer saved")
-                status = _fetch(client, links[saved], target, item["size"])
-                if status not in _REFUSED_LINK or not again:
+                status = _fetch(client, links[saved], target, item["size"], login=login)
+                if (
+                    status not in _REFUSED_LINK
+                    or not again
+                    or _api_url(login, links[saved]) is not None
+                ):
                     break
                 # A link lasts 15 minutes, so a long download outlives the first ones.
                 # Review (sizes from the new list), invalid: only a verified save is
@@ -133,6 +168,8 @@ def _download(
             if status != 200:
                 raise _NotWritten(f"storage answered HTTP {status}")
             found = target.lstat()
+        except _sandbox.CreditRefused:
+            raise
         except (_NotWritten, _push.PushRefused) as exc:
             why = str(exc)
         except (httpx.HTTPError, httpx.InvalidURL) as exc:

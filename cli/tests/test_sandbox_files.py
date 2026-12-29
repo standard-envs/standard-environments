@@ -48,10 +48,17 @@ class _Server:
         self.lists: list[dict[str, bytes]] = [self.files]
         self.store: dict[tuple[str, int], httpx.Response | Exception] = {}
         self.asked: list[str] = []
+        self.authed: list[str] = []
         self.paths: list[str] = []
         self.listed = 0
+        self.relative = False
+        self.refusal_on_download: tuple[int, str] | None = None
         transport = httpx.MockTransport(self.answer)
-        monkeypatch.setattr(_push, "client", lambda: httpx.Client(transport=transport))
+        monkeypatch.setattr(
+            _push,
+            "client",
+            lambda: httpx.Client(transport=transport, base_url="https://cli.test"),
+        )
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         """An API route, or one signed address."""
@@ -68,6 +75,15 @@ class _Server:
                 return given
             return httpx.Response(200, content=_chunks(self.files[name]))
         assert request.headers["Authorization"] == "Bearer key"
+        if path.endswith("/files/download"):
+            name = request.url.params["name"]
+            self.authed.append(name)
+            if self.refusal_on_download:
+                return httpx.Response(
+                    self.refusal_on_download[0],
+                    json={"detail": self.refusal_on_download[1]},
+                )
+            return httpx.Response(200, content=_chunks(self.files[name]))
         path = path.removeprefix("/api/ge")
         self.paths.append(path)
         if path == "/sandboxes":
@@ -87,7 +103,11 @@ class _Server:
             {
                 "name": name,
                 "size": len(data),
-                "url": f"https://{STORE}/{name}?listing={turn}&sig=SECRET",
+                "url": (
+                    f"/sandboxes/{FIRST}/files/download?name={name}"
+                    if self.relative
+                    else f"https://{STORE}/{name}?listing={turn}&sig=SECRET"
+                ),
             }
             for name, data in names.items()
         ]
@@ -383,6 +403,29 @@ def test_a_refused_list_prints_the_servers_words(
     _Server(monkeypatch, rows=[_sandbox_row()], refusal=refusal)
     res = _files(target)
     assert (res.exit_code, res.stderr) == (2, f"error: {said}\n")
+
+
+def test_a_relative_download_path_sends_the_login_and_a_refusal_is_not_refreshed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An API-relative address carries the login; 402 exits 3 and 403 is not refreshed."""  # noqa: E501
+    server = _Server(monkeypatch, {"files/a": b"alpha"})
+    server.relative = True
+    out = tmp_path / "out"
+    res = _files("my-team", "--download", str(out))
+    assert res.exit_code == 0, res.output
+    assert _tree(out) == {"files/a": b"alpha"}
+    assert server.authed == ["files/a"]
+    server.refusal_on_download = (402, "No prepaid credit left.")
+    res = _files("my-team", "--download", str(tmp_path / "again"))
+    assert res.exit_code == 3, res.output
+    assert "No prepaid credit left." in res.stderr
+    server.refusal_on_download = (403, "This account is suspended.")
+    listed = server.listed
+    res = _files("my-team", "--download", str(tmp_path / "third"))
+    assert res.exit_code == 1, res.output
+    assert "This account is suspended." in res.stderr
+    assert server.listed == listed + 1
 
 
 def test_a_live_name_wins_and_two_ended_ones_are_listed(
