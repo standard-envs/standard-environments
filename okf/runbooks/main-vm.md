@@ -27,6 +27,7 @@ sources:
   - resource: "scripts/prod_logs.py"
   - resource: "images/control-plane/Dockerfile"
   - resource: "images/web/Dockerfile"
+  - resource: "images/web/register.mjs"
   - resource: "infra/main-vm/compose.yaml"
   - resource: "infra/control-plane/dev/alerting.tf"
   - resource: "infra/main-vm/env.example"
@@ -645,6 +646,10 @@ repository's older copies (an untagged one by its ID), and the image a same-tag 
 displaced, once the push lands, since the registry keeps every tag. A copy a
 container still uses stays. Without it, beast's Docker disk filled with ~965 release copies
 on 2026-10-18 and Build images failed in `apt-get`. `--no-push` builds keep every copy.
+
+Both web image builds stage `images/web/register.mjs` alongside `reuse-port.cjs`.
+Node runs the compiled [indexing hook](../adrs/adr-0117-app-search-indexing.md)
+before `web/server.js` starts listening, so the first request gets the same policy as later ones.
 
 The web image has no Docker Hub base. Its `node` stage starts from this registry's
 `ge/python` bookworm-slim image and installs `.nvmrc`'s Node release from nodejs.org;

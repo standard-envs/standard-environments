@@ -19,3 +19,17 @@
   status: pass
   method: "Read ADR-0117, the added public guides sections and Getting started block against the Node subscriber, robots policy, metadata routes, llms handler, layouts, site URLs and manifest reader. Checked Next 16.5.3 redirect behavior with getResolveRoutes. Unchanged sections were outside this check."
   details: "STA-1806 documents guide discovery and private response directives. Getting started points to the public index and legal links."
+- note: "okf/adrs/adr-0117-app-search-indexing.md"
+  by: "codex/sta-1806-app-robots-sitemap-noindex"
+  at: "2026-12-29T03:10:05.596335Z"
+  kind: reread
+  status: pass
+  method: "Compared the preload paragraphs and source lists with images/web/Dockerfile, register.mjs, both helper tuples in scripts/build_hosted_image.py, the Node registration guard, and Next start-server.js. Read the web swap and build sections, leaving unrelated runbook sections unchecked."
+  details: "STA-1806 preloads the compiled indexing hook before Next starts listening."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1806-app-robots-sitemap-noindex"
+  at: "2026-12-29T03:10:05.596335Z"
+  kind: reread
+  status: pass
+  method: "Compared the preload paragraphs and source lists with images/web/Dockerfile, register.mjs, both helper tuples in scripts/build_hosted_image.py, the Node registration guard, and Next start-server.js. Read the web swap and build sections, leaving unrelated runbook sections unchecked."
+  details: "STA-1806 preloads the compiled indexing hook before Next starts listening."

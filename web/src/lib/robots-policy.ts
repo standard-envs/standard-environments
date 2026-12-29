@@ -1,3 +1,4 @@
+import { subscribe } from "node:diagnostics_channel";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { isValidPublicSlug, loadPublicDocsEntries } from "./public-docs";
@@ -20,8 +21,13 @@ function isPublicPath(path: string): boolean {
 }
 
 /** Set only the indexing header on the Node response shared by both web builds. */
-export function applyRobotsPolicy(message: unknown) {
+function applyRobotsPolicy(message: unknown) {
   const { request, response } = message as { request: IncomingMessage; response: ServerResponse };
   const path = request.url?.split("?", 1)[0] ?? "";
   if (!isPublicPath(path)) response.setHeader("X-Robots-Tag", "noindex, nofollow");
+}
+
+/** Attach the policy before any route can send headers. */
+export function subscribeRobotsPolicy() {
+  subscribe("http.server.request.start", applyRobotsPolicy);
 }

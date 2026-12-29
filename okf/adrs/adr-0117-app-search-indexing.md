@@ -7,6 +7,9 @@ tags: [adr, web, documentation, seo]
 timestamp: "2026-12-29T00:00:00Z"
 status: stable
 sources:
+  - "images/web/Dockerfile"
+  - "images/web/register.mjs"
+  - "scripts/build_hosted_image.py"
   - "services/api/src/ge_api/docs_public.json"
   - "web/src/lib/public-docs.ts"
   - "web/src/lib/robots-policy.ts"
@@ -53,6 +56,8 @@ If the guide list cannot be read, keep the directive on guide slug requests.
 ## Consequences
 
 Next.js 16.5.3 discards configured response headers on its trailing slash redirects.
+Next also starts listening before it calls the instrumentation hook. The web image
+preloads `register.mjs` to register the same hook before the first connection.
 The Node hook runs before routing and also covers uploads that skip the proxy.
 It leaves authentication and response bodies to the existing handlers.
 When upgrading Node or Next.js, check the headers on a standalone server, including

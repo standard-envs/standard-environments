@@ -15,7 +15,6 @@ const nextConfig: NextConfig = {
   // Public SSR docs read checked-in guide manifests and direct JSON files at request time.
   outputFileTracingIncludes: {
     "/sitemap.xml": [publicManifest],
-    instrumentation: [publicManifest],
     "/docs": [
       "../services/api/src/ge_api/docs_seed.json",
       publicManifest,

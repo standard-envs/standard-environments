@@ -50,10 +50,11 @@ COPY --from=build --chown=node:node /repo/services/api/src/ge_api/docs_public.js
 COPY --from=build --chown=node:node /repo/services/api/src/ge_api/docs_seed ./services/api/src/ge_api/docs_seed
 # Lets the next release's web listen on this port beside this one (ge-release.sh).
 COPY images/web/reuse-port.cjs ./reuse-port.cjs
+COPY images/web/register.mjs ./register.mjs
 
 LABEL org.opencontainers.image.title="ge-web" \
       ge.content_version="${GE_CONTENT_VERSION}"
 
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=127.0.0.1 PORT=3000
 USER node
-CMD ["node", "--require", "./reuse-port.cjs", "web/server.js"]
+CMD ["node", "--require", "./reuse-port.cjs", "--import", "./register.mjs", "web/server.js"]
