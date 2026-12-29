@@ -9,6 +9,7 @@ import {
   CustomBenchmarkFieldsEditor,
   benchmarkFieldsReady,
 } from "@/components/custom-benchmark-form";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { Button } from "@/components/ui/button";
 import {
@@ -340,7 +341,7 @@ export function ForkDialog({
                       :{" "}
                     </>
                   ) : null}
-                  {status.error.message}
+                  <CreditRefusalText text={status.error.message} />
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {canRetry ? (

@@ -173,6 +173,7 @@ export class TrialAnalysisRefusedError extends Error {
   constructor(
     message: string,
     readonly code: TrialAnalysisBlockedCode | null,
+    readonly status?: number,
   ) {
     super(message);
     this.name = "TrialAnalysisRefusedError";
@@ -236,6 +237,7 @@ export async function startTrialAnalysis(
     throw new TrialAnalysisRefusedError(
       refusalMessage(payload, `Analysis launch failed (${response.status}).`),
       refusalCode(payload),
+      response.status,
     );
   }
   return mapTrialAnalysis(trialAnalysisSchema.parse(await response.json()));

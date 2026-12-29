@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { ApiRequestError } from "@/data/client";
 import type { Transcript } from "@/contracts";
 import {
@@ -177,7 +178,7 @@ export function Download({
       </Button>
       {state === "failed" ? (
         <span role="alert" className="text-xs text-err">
-          {error ?? "Download failed"}
+          <CreditRefusalText text={error ?? "Download failed"} />
         </span>
       ) : null}
     </>

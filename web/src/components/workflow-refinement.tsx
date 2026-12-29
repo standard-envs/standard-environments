@@ -29,7 +29,10 @@ const STALE = "Could not refresh refinement results.";
 /** What a failed press says: the service's own sentence for a refusal, else that it is unavailable. */
 export function refusalOf(error: unknown): string {
   // A 422 here is the service's: what these pages send always passes the route's own checks.
-  return error instanceof DatasetRequestError && (error.status === 409 || error.status === 422) ? error.message : UNAVAILABLE;
+  return error instanceof DatasetRequestError &&
+    (error.status === 402 || error.status === 409 || error.status === 422)
+    ? error.message
+    : UNAVAILABLE;
 }
 
 /** A failure in the error color, with Retry where reading again can help. */

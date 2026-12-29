@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { counted } from "@/components/workflow-refinement";
 import {
@@ -482,8 +483,8 @@ export function MasterActions({ workflowId, userId, workflow, group, rounds, nam
           </div>
         </fieldset>
       ) : null}
-      {nowPress.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(nowPress.error, "workflow")}</p> : null}
-      {replanPress.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(replanPress.error, "workflow")}</p> : null}
+      {nowPress.isError ? <p role="alert" className="text-[11.5px] text-err"><CreditRefusalText text={pressFailure(nowPress.error, "workflow")} /></p> : null}
+      {replanPress.isError ? <p role="alert" className="text-[11.5px] text-err"><CreditRefusalText text={pressFailure(replanPress.error, "workflow")} /></p> : null}
       <MachineCost what="Starting a master" />
     </div>
   );

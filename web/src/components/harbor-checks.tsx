@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import {
@@ -59,7 +60,7 @@ export function HarborChecks({ devUserId, subject }: { devUserId: string; subjec
       ) : null}
       {run.error ? (
         <span role="alert" className="text-[11.5px] text-err">
-          {run.error.message}
+          <CreditRefusalText text={run.error.message} />
         </span>
       ) : card.error ? (
         <span role="alert" className="text-[11.5px] text-err">

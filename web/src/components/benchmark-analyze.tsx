@@ -9,6 +9,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, refusal, rowsBuild, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { CardChoices } from "@/components/analyze-board/card-choices";
@@ -1172,7 +1173,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {pageFailed ? <p role="alert" className="text-sm text-err">Could not load this comparison.{group.query.isEnabled ? " Select Refresh to try again." : null}</p> : null}
     {showsStandardComparison && standardPage ? <ComparisonScope data={standardPage} partitionId={group.partitionId} effectiveGroupId={standardGroup} chooseComparison={group.chooseComparison} /> : null}
     {standardList && list.isPending && !split && !keptRows ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
-    {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
+    {listError || launch.error || synthesize.error ? (
+      <p role="alert">
+        <CreditRefusalText text={listError?.message ?? launch.error?.message ?? synthesize.error?.message ?? ""} />
+      </p>
+    ) : null}
     {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}

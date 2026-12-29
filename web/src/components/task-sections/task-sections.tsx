@@ -1,5 +1,6 @@
 "use client";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Accordion, Card, Chip, EmptyState, Surface } from "@heroui/react";
 import {
   Activity,
@@ -117,7 +118,7 @@ export function TaskEnvironment({ task }: { task: Task }) {
           </Accordion>
 
           <Surface className={styles.bundleStrip} variant="tertiary"><Archive size={17} /><div><small>Task bundle</small><strong>{task.archiveDigest ? "Stored" : "Not stored"}</strong></div>{task.archiveDigest ? <PaidDownloadLink href={taskArchiveUrl(task.id)} fallbackFilename={`task-${task.id}.tar.gz`} ariaLabel="Download task bundle" onError={setBundleError}><Download size={16} /></PaidDownloadLink> : null}</Surface>
-          {bundleError ? <p role="alert" className="text-xs text-err">{bundleError}</p> : null}
+          {bundleError ? <p role="alert" className="text-xs text-err"><CreditRefusalText text={bundleError} /></p> : null}
         </aside>
       </div>
     </div>

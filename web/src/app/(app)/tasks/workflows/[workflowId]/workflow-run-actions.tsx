@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ReactNode, useRef } from "react";
 
 import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { refusalOf, useSwitchedOn } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -79,7 +80,11 @@ export function useReplanPress(userId: string, workflowId: string) {
 
 /** Why a press got no yes. */
 function Refused({ error, on }: { error: unknown; on: "run" | "round" }) {
-  return <p role="alert" className="text-[11.5px] text-err">{pressFailure(error, on)}</p>;
+  return (
+    <p role="alert" className="text-[11.5px] text-err">
+      <CreditRefusalText text={pressFailure(error, on)} />
+    </p>
+  );
 }
 
 /** The owner's buttons on one finished run. */

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { Chip } from "@/components/ui/chip";
 import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
@@ -209,7 +210,7 @@ function TryAgain({ row, workflowId, userId, onStartAgain }: {
           </button>
         ) : null}
       </div>
-      {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "run")}</p> : null}
+      {press.isError ? <p role="alert" className="text-[11.5px] text-err"><CreditRefusalText text={pressFailure(press.error, "run")} /></p> : null}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { RowLink } from "@/components/ui/row-link";
 import { useEffect, useRef, useState } from "react";
 
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { FailureTrace } from "@/components/failure-trace";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { UnavailablePanel } from "@/components/unavailable-panel";
@@ -642,7 +643,7 @@ function RunError({ label, message }: { label: string; message: string }) {
     <div>
       <span className="section-label mb-1 block">{label}</span>
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-err bg-err-dim px-2 py-1.5 font-mono text-[11px] text-err">
-        {message}
+        <CreditRefusalText text={message} />
       </pre>
     </div>
   );

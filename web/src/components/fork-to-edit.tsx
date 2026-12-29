@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button } from "@/components/ui/button";
 import { openTaskDraft } from "@/data/authoring-client";
 import { forkTasks } from "@/data/custom-benchmarks-client";
@@ -59,7 +60,7 @@ export function ForkToEditButton({ taskId }: { taskId: string }) {
       {fork.error && fork.variables === taskId ? (
         <span role="alert" className="text-xs text-err">
           {forkedFor === taskId ? "Forked, but its draft did not open" : "Fork failed"}:{" "}
-          {fork.error.message}
+          <CreditRefusalText text={fork.error.message} />
         </span>
       ) : null}
     </>

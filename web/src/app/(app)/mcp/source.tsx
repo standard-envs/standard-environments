@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import {
@@ -183,7 +184,7 @@ export function McpSource({
           </div>
         </div>
 
-        {downloadError && <p role="alert" className="text-sm text-err">{downloadError}</p>}
+        {downloadError && <p role="alert" className="text-sm text-err"><CreditRefusalText text={downloadError} /></p>}
         {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
         {server.error && (
           <p role="alert" className="rounded-lg border border-border p-4 text-sm text-warn">

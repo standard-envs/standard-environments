@@ -7,6 +7,7 @@ export interface SourceTree {
   readonly sizes: Readonly<Record<string, number>>;
 }
 import type { ManifestEntry } from "@/data/dataset-client";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { FileTree } from "@/components/file-tree";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { SourceCode } from "@/components/source-code";
@@ -237,7 +238,7 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
             </PaidDownloadLink>
           ) : onDownload ? <button type="button" onClick={onDownload} className={actionButtonClass}>Raw / download</button> : null}
         </div>
-        {downloadError ? <p role="alert" className="border-b border-border px-4 py-2 text-xs text-err">{downloadError}</p> : null}
+        {downloadError ? <p role="alert" className="border-b border-border px-4 py-2 text-xs text-err"><CreditRefusalText text={downloadError} /></p> : null}
         {loading ? <p className="p-5 text-muted">Loading file…</p>
           : error ? <p role="alert" className="p-5 text-warn">{error.message}</p>
             : <SourceCode content={content ?? ""} path={path ?? ""} download={Boolean(rawUrl || onDownload)} />}

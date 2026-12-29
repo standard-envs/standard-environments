@@ -10,7 +10,9 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { isCreditRefusal } from "@/lib/credit-refusal";
 import { Chip } from "@/components/ui/chip";
 import { taskJobHref } from "@/app/(app)/runs/run-link";
 import { JudgeControls, LaneReadinessRecheck, useJudgeSetup } from "@/components/run-setup";
@@ -54,15 +56,17 @@ const SELF_HOSTED_HINT =
 
 /** One line of guidance in the 45px header: clipped, full text in the tooltip. */
 function HeaderNote({ tone, text }: { tone: "faint" | "err"; text: string }) {
+  const creditRefusal = tone === "err" && isCreditRefusal(text);
   return (
     <span
       className={cn(
-        "block max-w-[28rem] truncate font-mono text-[10.5px]",
+        "block max-w-[28rem] font-mono text-[10.5px]",
+        creditRefusal ? "whitespace-normal" : "truncate",
         tone === "err" ? "text-err" : "text-faint",
       )}
       title={text}
     >
-      {text}
+      {tone === "err" ? <CreditRefusalText text={text} /> : text}
     </span>
   );
 }

@@ -10,6 +10,7 @@ import { useModelSettings } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import { findStudioLoadModel } from "@/lib/self-hosted";
 import { AgentSelector } from "@/components/agent-selector";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { TeamLineup, TeamNames, teamGroupRun, teamLane, useTeamLineup, type LineupTask } from "@/components/team-lineup";
 import { collectTeamModelSettings, TeamModelSettingsPanel } from "@/components/team-model-settings";
 import {
@@ -1478,7 +1479,7 @@ function BenchmarkRunLauncherIntent({
       ) : null}
       {error && refusedVersionIndex < 0 ? (
         <p role="alert" className="mb-2 whitespace-pre-line font-mono text-[11px] text-err">
-          {error.message}
+          <CreditRefusalText text={error.message} />
         </p>
       ) : null}
       {launched.length > 0 ? (

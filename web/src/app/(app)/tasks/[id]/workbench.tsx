@@ -9,6 +9,7 @@ import { TranscriptReadStatus } from "@/components/transcript-read-status";
  */
 
 import { AnalyzeControl } from "@/components/analyze-control";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { TaskTomlPanel } from "@/components/task-toml-panel";
 import { TeamTranscripts, teamTracesQuery } from "@/components/team-transcripts";
@@ -817,7 +818,7 @@ export function Workbench({
                       renderJudgePicker={/** Mount the picker and its refusal in the workbench panel. */ ({ picker, onEscape, refusal }) => (
                         <WorkbenchJudgePanel toolbar={gradingToolbar} onEscape={onEscape}>
                           {picker}
-                          {refusal ? <p role="status" className="px-3 pb-3 text-xs text-err">{refusal}</p> : null}
+                          {refusal ? <p role="status" className="px-3 pb-3 text-xs text-err"><CreditRefusalText text={refusal} /></p> : null}
                         </WorkbenchJudgePanel>
                       )}
                     />
@@ -1297,11 +1298,11 @@ export function GatePanel({
       ) : null}
       {gateError ? (
         <span role="alert" className="text-err">
-          {gateError}
+          <CreditRefusalText text={gateError} />
         </span>
       ) : null}
       <div className="flex-1" />
-      {runError ? <span className="text-err">{runError}</span> : null}
+      {runError ? <span className="text-err"><CreditRefusalText text={runError} /></span> : null}
       <span title="Derived from the per-check facts by the server.">
         {outcome ? (GATE_OUTCOME_WORDS[outcome] ?? `server outcome: ${outcome}`) : "no gate row yet"}
       </span>

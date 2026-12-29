@@ -10,6 +10,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useIdentity } from "@/lib/identity";
 import { useWorkbenchNavigation } from "@/lib/workbench-navigation";
 import { AnalyzeControl } from "@/components/analyze-control";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { FailureTrace } from "@/components/failure-trace";
 import { PersonName } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
@@ -463,7 +464,7 @@ function GroupRow({
   /** One status line per refusal a press would name, with the runs it covers. */
   const withheldLine = ([reason, count]: [string, number]) => (
     <span key={reason} role="status" className="text-warn">
-      {count} × {reason}
+      {count} × <CreditRefusalText text={reason} />
     </span>
   );
   // A rerun and a regrade both replace slots, so both refresh the same reads.
@@ -972,7 +973,7 @@ function GroupRow({
               )}
               {rerun.error ? (
                 <span role="alert" className="text-err">
-                  {rerun.error.message}
+                  <CreditRefusalText text={rerun.error.message} />
                 </span>
               ) : rerun.isSuccess ? (
                 <span role="status" className="text-ok">
@@ -1028,7 +1029,7 @@ function GroupRow({
               ) : null}
               {recover.error ? (
                 <span role="alert" className="text-err">
-                  {recover.error.message}
+                  <CreditRefusalText text={recover.error.message} />
                 </span>
               ) : null}
               {retryableCount > 0 ? (
@@ -1051,7 +1052,7 @@ function GroupRow({
               {retry.data ? <OperatorRetryResult result={retry.data} /> : null}
               {retry.error ? (
                 <span role="alert" className="text-err">
-                  {retry.error.message}
+                  <CreditRefusalText text={retry.error.message} />
                 </span>
               ) : null}
               {/* Review (PR 2618): the principal asked for each withheld reason here (issue
@@ -1079,7 +1080,7 @@ function GroupRow({
               {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}
               {regrade.error ? (
                 <span role="alert" className="text-err">
-                  {regrade.error.message}
+                  <CreditRefusalText text={regrade.error.message} />
                 </span>
               ) : null}
               {/* Review finding shown invalid: the server lists no newer ids for a compared
@@ -1123,7 +1124,7 @@ function GroupRow({
               ) : null}
               {latest.error ? (
                 <span role="alert" className="text-err">
-                  {latest.error.message}
+                  <CreditRefusalText text={latest.error.message} />
                 </span>
               ) : null}
               {onSelect && (group.attempts.scoredCount ?? 0) > 0 ? (
@@ -1345,7 +1346,7 @@ function OperatorRetryResult({ result }: { result: RunGroupOperatorRetryResult }
       {result.replayed ? " · idempotent replay" : ""}
       {Object.entries(result.skippedDetails).map(([detail, count]) => (
         <span key={detail} className="block break-words">
-          {count} × {detail}
+          {count} × <CreditRefusalText text={detail} />
         </span>
       ))}
     </span>

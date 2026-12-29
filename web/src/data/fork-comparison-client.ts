@@ -17,6 +17,7 @@ import {
   type TextFieldDiff,
 } from "@/contracts";
 import { criterionRowKey } from "@/lib/criterion-key";
+import { isCreditRefusal } from "@/lib/credit-refusal";
 
 import {
   assertDraftWorkspaceCoherence,
@@ -597,6 +598,7 @@ export async function runForkGate(
   } catch (cause) {
     if (!(cause instanceof AuthoringRequestError)) throw cause;
     const code = gateErrorCode(cause);
-    throw new ComparisonGateRunError(cause.message, code, remedies[code]);
+    const remedy = code === "spend_refused" && isCreditRefusal(cause.message) ? "" : remedies[code];
+    throw new ComparisonGateRunError(cause.message, code, remedy);
   }
 }

@@ -774,6 +774,31 @@ describe("fork comparison client", () => {
       remedy: "This deployment cannot run gates. Run it where a Docker worker serves them.",
     });
   });
+
+  it("suppresses the credential suggestion only for exhausted prepaid credit 402s", async () => {
+    const creditDetail =
+      "the organization this launch is billed to has no prepaid credit left; an owner must add credit in Settings → Usage before new work starts";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ code: "spend_refused", detail: creditDetail }, 402)),
+    );
+    await expect(runForkGate(DRAFT_ID, REVISION_ID, 0.5)).rejects.toMatchObject({
+      name: "ComparisonGateRunError",
+      code: "spend_refused",
+      message: creditDetail,
+      remedy: "",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ code: "spend_refused", detail: "Spend ceiling exceeded." }, 402)),
+    );
+    await expect(runForkGate(DRAFT_ID, REVISION_ID, 0.5)).rejects.toMatchObject({
+      name: "ComparisonGateRunError",
+      code: "spend_refused",
+      remedy: "Use your own provider credential, or a smaller run under your spend ceiling, then retry.",
+    });
+  });
 });
 
 

@@ -1,0 +1,112 @@
+- note: "okf/architectures/harness-library.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:14:57.731178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
+  details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."

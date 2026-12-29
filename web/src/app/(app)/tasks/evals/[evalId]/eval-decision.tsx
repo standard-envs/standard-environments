@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { safeHttpsUrl } from "@/components/source-browser";
 import { Failure } from "@/components/workflow-refinement";
@@ -145,7 +146,7 @@ export function TaskDecision({ userId, evalId, task, team, unfinished }: {
       {task.decision !== null ? <Decided decision={task.decision} /> : null}
       {buttons}
       {Array.from(reasons, (why) => <p key={why} className="text-[11px] text-faint">{why}</p>)}
-      {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "eval")}</p> : null}
+      {press.isError ? <p role="alert" className="text-[11.5px] text-err"><CreditRefusalText text={pressFailure(press.error, "eval")} /></p> : null}
     </div>
   );
 }

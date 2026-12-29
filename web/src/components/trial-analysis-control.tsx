@@ -5,6 +5,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button } from "@/components/ui/button";
 import { isPlainLeftClick, saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
@@ -187,7 +188,7 @@ export function TrialAnalysisControl({
       {launch.isPending ? <p role="status">Starting analysis…</p> : null}
       {launch.error ? (
         <div className="space-y-2">
-          <p role="alert">{launch.error.message}</p>
+          <p role="alert"><CreditRefusalText text={launch.error.message} /></p>
           {readiness.data?.credentialOptions.length ? (
             <label>
               Credential
@@ -249,7 +250,7 @@ export function TrialAnalysisControl({
               <Markdown images={false}>{report.data}</Markdown>
             </>
           ) : null}
-          {report.error ? <p role="alert" className="text-err">{report.error.message}</p> : null}
+          {report.error ? <p role="alert" className="text-err"><CreditRefusalText text={report.error.message} /></p> : null}
         </div>
       ) : null}
       {latest.error || selected.error ? (
