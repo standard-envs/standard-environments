@@ -9,7 +9,13 @@ related:
   - "okf/architectures/in-app-docs.md"
 covers:
   - "web/src/data/docs-client.ts"
+  - "web/src/lib/docs-block-types.ts"
+  - "web/src/lib/public-docs.ts"
   - "web/src/components/docs/docs-blocks.tsx"
+  - "web/src/components/docs/public-docs-block-scroll.tsx"
+  - "web/src/app/docs/layout.tsx"
+  - "web/src/app/docs/page.tsx"
+  - "web/src/app/docs/[[]slug[]]/page.tsx"
   - "web/src/components/docs/docs-code.tsx"
   - "web/src/lib/code-languages.ts"
   - "web/src/components/docs/docs-diagram.tsx"
@@ -208,3 +214,25 @@ The operator client validates the private starter-guide import response, includi
 created pages and existing page IDs for the editor handoff. Integration tests in
 `docs-default-guide.test.tsx` verify default landing selection, follow-mode
 route and passage transitions, browser history restoration and fragment preservation.
+
+## Public guides (SSR)
+
+`/docs` and `/docs/<slug>` (`web/src/app/docs/layout.tsx`, `page.tsx`, `[slug]/page.tsx`) sit
+outside `(app)` and render the 30 guides opted into `services/api/src/ge_api/docs_public.json`
+directly from checked-in `docs_seed/*.json` files via the pure projection module
+`web/src/lib/public-docs.ts` (cached once per process as a deeply frozen snapshot outside
+`NODE_ENV === "development"`, with explicit `docsDir` loads uncached,
+[ADR-0111](../adrs/adr-0111-public-guides-from-checked-in-files.md)).
+`DocsBlocks` imports its block interfaces from `web/src/lib/docs-block-types.ts`, so public pages
+import no identity, discussion, proposal, or API client modules and never mount `DocsReader`.
+`projectPublicBlocks` unwraps links targeting unlisted `/docs/<slug>` or `/docs/<slug>/...` routes
+(such as `credentials` linking to `/docs/settings-admin`) into plain inline text and omits `video`
+and authenticated documentation `image` blocks (such as `benchmarks-start-a-campaign-video`).
+`/docs` leads with the `quickstart` setup guide followed by all 30 public guides in hierarchy order;
+`web/src/app/docs/layout.tsx` marks its outer wrapper with `data-public-guide` so Tag Manager loads
+only on public guide documents and mounts `AnalyticsChoicesButton` in the public docs footer;
+`/docs/<slug>` emits canonical URLs (`${origin}/docs/<slug>`), search titles, descriptions, and
+Open Graph tags, preserves `?docsBlock=` selection and scroll targeting via `PublicDocsBlockScroll`,
+and links into the app via plain `<a href="/benchmarks?docs=<slug>...">` full page loads. Any
+unlisted, private, or unknown slug redirects identically to `/benchmarks?docs=<slug>` (preserving
+`?docsBlock=`).

@@ -2335,3 +2335,21 @@ def test_run_setup_links_billing_and_has_no_unbilled_compute_claim():
         assert "not charged yet" not in text, other["slug"]
         assert "charged to no one yet" not in text, other["slug"]
         assert "nothing is charged for compute yet" not in text.lower(), other["slug"]
+
+
+def test_docs_public_manifest_opts_in_the_thirty_non_admin_guides():
+    """docs_public.json lists the 30 non-admin guides with unique slugs and metadata."""
+    public_entries = json.loads(
+        (ROOT / "services" / "api" / "src" / "ge_api" / "docs_public.json").read_text()
+    )
+    seed_slugs = {guide["slug"] for guide in load_seed_guides()}
+    public_slugs = [entry["slug"] for entry in public_entries]
+    assert len(public_entries) == 30
+    assert len(set(public_slugs)) == 30
+    assert "settings-admin" not in public_slugs
+    assert "quickstart" in public_slugs
+    assert "billing" in public_slugs
+    assert set(public_slugs) == seed_slugs - {"settings-admin"}
+    for entry in public_entries:
+        assert entry["title"].strip()
+        assert entry["description"].strip()

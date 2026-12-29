@@ -13,8 +13,10 @@ covers:
   - "web/src/components/docs/docs-discussion*"
   - "web/src/components/docs/docs-feedback*"
   - "web/src/components/docs/docs-contributions.test.tsx"
+  - "web/src/lib/docs-editor-return.ts"
   - "web/src/app/(app)/docs/**/edit/page.tsx"
   - "services/api/src/ge_api/docs_seed.json"
+  - "services/api/src/ge_api/docs_public.json"
   - "services/api/src/ge_api/docs_seed/*.json"
   - "services/api/src/ge_api/docs_seed/media/*"
   - "services/api/src/ge_api/services/docs_seed.py"
@@ -38,6 +40,11 @@ Recovery stays in memory for the current operator across in-app navigation; role
 change, sign-out and shell unmount clear it, and an identity change replaces the
 app's query cache before the shell remounts. History restores a selected revision
 as a private draft rather than publishing it.
+`/docs/[slug]/edit` stays inside `(app)` behind authentication. Because `/docs` and
+`/docs/<slug>` serve public SSR guides ([ADR-0111](../adrs/adr-0111-public-guides-from-checked-in-files.md)),
+`web/src/lib/docs-editor-return.ts` defaults fallback return paths to `/benchmarks?docs=`
+(`DEFAULT_DOCS_RETURN`), and `DocsFeedbackQueue` links `Read published` to
+`/benchmarks?docs=<slug>&docsBlock=<block_id>` so operators return to the authenticated reader.
 The editor test checks the settled save before asserting that its own matching
 revision is not a conflict and Publish remains enabled. The test for an edit made
 after an earlier save completes holds the clock, so the reopened editor's autosave

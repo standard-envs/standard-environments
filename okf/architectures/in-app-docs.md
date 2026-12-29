@@ -323,3 +323,9 @@ guides alone. With `publish` it also publishes them, all or nothing in one trans
 Both routes also read the guides in the folders the app was built with
 (`create_app(guide_folders=...)`). A folder's guide replaces the checked-in guide with the same
 slug and takes the help keys it names, so the import and the update see each slug and key once.
+
+`services/api/src/ge_api/docs_public.json` separately opts 30 checked-in guides (29 non-admin core
+guides plus `billing`, excluding `settings-admin` and hosted guides) into the public server-rendered
+`/docs` and `/docs/<slug>` routes ([ADR-0111](../adrs/adr-0111-public-guides-from-checked-in-files.md)).
+Public rendering reads those checked-in JSON files directly in the web server with no new
+unauthenticated API routes and no database migration.

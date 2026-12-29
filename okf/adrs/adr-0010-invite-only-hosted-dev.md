@@ -47,7 +47,7 @@ depends_on:
 
 ## Status
 
-Accepted. Decision 4 is superseded by [ADR-0011](adr-0011-main-vm-hosting.md) (2026-09-28). Decision 3 is reversed for the site (principal, 2026-09-30): sign-in is required for every page. Decision 1 is superseded by [ADR-0051](adr-0051-open-self-signup.md); decision 2 stands.
+Accepted. Decision 4 is superseded by [ADR-0011](adr-0011-main-vm-hosting.md) (2026-09-28). Decision 3 is reversed for the site (principal, 2026-09-30): sign-in is required for every page, with public exceptions for landing Benchmarks over Zero (2026-11-06), `/api/blog/*` (2026-10-25), and public SSR guides at `/docs` and `/docs/<slug>` ([ADR-0111](adr-0111-public-guides-from-checked-in-files.md), 2026-12-28). Decision 1 is superseded by [ADR-0051](adr-0051-open-self-signup.md); decision 2 stands.
 
 ## Date
 
@@ -116,6 +116,12 @@ an operator-level friend must not be able to spend them.
    them from a published post's page, which the Worker signs for that post, and reviewer
    calls carry their link token
    (`okf/runbooks/workos-auth-foundation.md`, "Blog reviews and comments").
+   **Amended 2026-12-28 ([ADR-0111](adr-0111-public-guides-from-checked-in-files.md)):**
+   `/docs` and opted-in `/docs/<slug>` pages render outside `(app)` directly from checked-in
+   `docs_seed/` files listed in `services/api/src/ge_api/docs_public.json` (30 guides, excluding
+   `settings-admin` and hosted guides), with zero unauthenticated API routes. Unlisted slugs
+   redirect identically to `/benchmarks?docs=<slug>` (into sign-in when signed out), and
+   `/docs/[slug]/edit` plus `/api/ge` remain strictly authenticated.
 4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
    host networking runs the API, worker, orchestrator, Temporal dev server, the
    Cloud SQL Auth Proxy and a deletion-sync loop; Caddy from Debian's packages

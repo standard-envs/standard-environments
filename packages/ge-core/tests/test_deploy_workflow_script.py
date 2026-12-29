@@ -652,7 +652,14 @@ def test_the_sandbox_shell_digest_is_deployable() -> None:
 
 
 def _staged(path: str, staged: list[str]) -> bool:
-    """Whether a repo path (an import may omit its extension) lies in a staged path."""
+    """Whether a repo path or glob lies in a staged path."""
+    if any(char in path for char in "*?["):
+        matches = [
+            item.relative_to(ROOT).as_posix()
+            for item in ROOT.glob(path)
+            if item.is_file()
+        ]
+        return bool(matches) and all(_staged(item, staged) for item in matches)
     return any(
         path in (item, f"{item}/")
         or path.startswith(f"{item}/")
@@ -662,7 +669,7 @@ def _staged(path: str, staged: list[str]) -> bool:
 
 
 def _archive_paths(tree: ast.Module, function: ast.FunctionDef) -> list[str]:
-    """Read literal archive paths and shared tuples from the builder's syntax."""
+    """Read literal archive paths, shared tuples, and JSON helpers from syntax."""
     groups = {
         node.targets[0].id: ast.literal_eval(node.value)
         for node in tree.body
@@ -670,6 +677,14 @@ def _archive_paths(tree: ast.Module, function: ast.FunctionDef) -> list[str]:
         and isinstance(node.targets[0], ast.Name)
         and isinstance(node.value, ast.Tuple)
         and all(isinstance(item, ast.Constant) for item in node.value.elts)
+    }
+    constants = {
+        node.targets[0].id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
     }
     paths = []
     for call in ast.walk(function):
@@ -681,6 +696,20 @@ def _archive_paths(tree: ast.Module, function: ast.FunctionDef) -> list[str]:
                 paths.append(arg.value)
             elif isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name):
                 paths.extend(groups[arg.value.id])
+            elif (
+                isinstance(arg, ast.Starred)
+                and isinstance(arg.value, ast.Call)
+                and isinstance(arg.value.func, ast.Name)
+                and arg.value.func.id == "_web_docs_inputs"
+            ):
+                docs_dir = constants["_WEB_DOCS_JSON_DIR"]
+                paths.extend(
+                    sorted(
+                        item.relative_to(ROOT).as_posix()
+                        for item in (ROOT / docs_dir).glob("*.json")
+                        if item.is_file()
+                    )
+                )
     return paths
 
 

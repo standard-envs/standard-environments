@@ -222,8 +222,13 @@ Protected app layouts load the viewer's account through `authenticatedIdentity`
 (`web/src/lib/auth-session.ts`), which here only refuses under `oidc`; the build that signs
 people in replaces it with a read of `/identity/current`. That identity carries GE's stored
 `display_name`, and the layout copies no name or email from a sign-in session (see Profiles
-and names below). Every app page needs an account (since 2026-09-30; visitors no longer
+and names below). Every `(app)` page needs an account (since 2026-09-30; visitors no longer
 browse benchmarks). The root redirects to `/benchmarks`, whose layout has the same check.
+Since 2026-12-28 ([ADR-0111](../adrs/adr-0111-public-guides-from-checked-in-files.md)), `/docs`
+and opted-in `/docs/<slug>` pages render outside `(app)` directly from checked-in guide files
+listed in `services/api/src/ge_api/docs_public.json` with no unauthenticated API routes; unlisted
+slugs redirect identically to `/benchmarks?docs=<slug>` (which enforces sign-in under `(app)`),
+and `/docs/[slug]/edit` stays inside `(app)`.
 
 The sign-in pages, and how a session starts, refreshes and ends, belong to that build. This
 repository keeps the links to them in `web/src/lib/auth-config.ts` (`signInHref`,

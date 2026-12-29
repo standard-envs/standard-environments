@@ -9,7 +9,9 @@ import { UNNAMED } from "@/components/person-name";
 import { Button } from "@/components/ui/button";
 import { docsPageSchema, fetchDocsPageById, type DocsBlock, type DocsPage, type DocsPageSummary } from "@/data/docs-client";
 import { useIdentity } from "@/lib/identity";
-import { docsEditorHref } from "@/lib/docs-editor-return";
+import { DEFAULT_APP_PATH } from "@/lib/app-path";
+import { DEFAULT_DOCS_RETURN, docsEditorHref } from "@/lib/docs-editor-return";
+import { guideHref } from "@/lib/guide-links";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks } from "./docs-blocks";
 import { DocsCommentCard } from "./docs-discussion";
@@ -134,7 +136,7 @@ function ProposalCard({ proposal, page, pages, expanded, onToggle, returnTo }: {
 }
 
 /** Show proposals with explicit status filtering and bounded pagination. */
-export function DocsProposals({ page, pages, visible = true, returnTo = "/docs" }: { page?: DocsPageSummary; pages?: DocsPageSummary[]; visible?: boolean; returnTo?: string }) {
+export function DocsProposals({ page, pages, visible = true, returnTo = DEFAULT_DOCS_RETURN }: { page?: DocsPageSummary; pages?: DocsPageSummary[]; visible?: boolean; returnTo?: string }) {
   const [status, setStatus] = useState("pending");
   const [expandedProposal, setExpandedProposal] = useState<string>();
   const { identity, capabilities } = useIdentity();
@@ -159,7 +161,7 @@ export function DocsProposals({ page, pages, visible = true, returnTo = "/docs" 
 }
 
 /** Collect unresolved discussions and suggestions for documentation operators. */
-export function DocsFeedbackQueue({ pages, publishedPages = [], returnTo = "/docs" }: { pages: DocsPageSummary[]; publishedPages?: DocsPageSummary[]; returnTo?: string }) {
+export function DocsFeedbackQueue({ pages, publishedPages = [], returnTo = DEFAULT_DOCS_RETURN }: { pages: DocsPageSummary[]; publishedPages?: DocsPageSummary[]; returnTo?: string }) {
   const { identity, capabilities } = useIdentity();
   const queryKey = ["docs", "comments", "queue", identity.userId, capabilities.isAdmin ? "operator" : "reader"];
   const comments = useInfiniteQuery({
@@ -186,7 +188,7 @@ export function DocsFeedbackQueue({ pages, publishedPages = [], returnTo = "/doc
       const page = pages.find(/** Find the page associated with this comment. */ (item) => item.id === comment.page_id);
       const published = publishedPages.find(/** Find the page associated with this comment. */ (item) => item.id === comment.page_id);
       return <div key={comment.id} className="space-y-1">
-        {page && <div className="flex flex-wrap gap-3 text-sm"><span>{page.title}</span>{published && <Link className="text-accent" href={`/docs/${encodeURIComponent(published.slug)}${comment.block_id ? `#${encodeURIComponent(comment.block_id)}` : ""}`}>Read published</Link>}<Link className="text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(page.id)}/edit`, returnTo)}>Edit draft</Link></div>}
+        {page && <div className="flex flex-wrap gap-3 text-sm"><span>{page.title}</span>{published && <Link className="text-accent" href={guideHref(DEFAULT_APP_PATH, published.slug, comment.block_id ?? undefined)}>Read published</Link>}<Link className="text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(page.id)}/edit`, returnTo)}>Edit draft</Link></div>}
         <DocsCommentCard comment={comment} />
       </div>;
     })}

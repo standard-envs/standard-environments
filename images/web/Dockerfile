@@ -21,6 +21,9 @@ RUN ln -s /repo/web/node_modules /repo/services/zero/node_modules
 COPY packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json /repo/packages/ge-cli-core/src/ge_cli_core/
 COPY packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json /repo/packages/ge-cli-core/src/ge_cli_core/
 COPY packages/plugins/run-analysis/tests/fixtures/ /repo/packages/plugins/run-analysis/tests/fixtures/
+COPY services/api/src/ge_api/docs_seed.json /repo/services/api/src/ge_api/
+COPY services/api/src/ge_api/docs_public.json /repo/services/api/src/ge_api/
+COPY services/api/src/ge_api/docs_seed/*.json /repo/services/api/src/ge_api/docs_seed/
 ENV GE_IDENTITY__BACKEND=oidc GE_WEB_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1
 ARG NEXT_PUBLIC_GE_ZERO_URL=
 ENV NEXT_PUBLIC_GE_ZERO_URL=${NEXT_PUBLIC_GE_ZERO_URL}
@@ -42,6 +45,9 @@ WORKDIR /app
 COPY --from=build --chown=node:node /repo/web/.next/standalone ./
 COPY --from=build --chown=node:node /repo/web/.next/static ./web/.next/static
 COPY --from=build --chown=node:node /repo/web/public ./web/public
+COPY --from=build --chown=node:node /repo/services/api/src/ge_api/docs_seed.json ./services/api/src/ge_api/
+COPY --from=build --chown=node:node /repo/services/api/src/ge_api/docs_public.json ./services/api/src/ge_api/
+COPY --from=build --chown=node:node /repo/services/api/src/ge_api/docs_seed ./services/api/src/ge_api/docs_seed
 # Lets the next release's web listen on this port beside this one (ge-release.sh).
 COPY images/web/reuse-port.cjs ./reuse-port.cjs
 

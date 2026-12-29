@@ -2,34 +2,9 @@ import { z } from "zod";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
 import { API_BASE_URL } from "@/lib/api-base";
+import type { DocsBlock, DocsInline, DocsTableCell, DocsTableContent } from "@/lib/docs-block-types";
 
-export interface DocsInline {
-  type: string;
-  text?: string;
-  href?: string;
-  styles?: Record<string, string | boolean>;
-  content?: DocsInline[];
-}
-
-/** The inline or structured cell stored in a documentation table. */
-export type DocsTableCell = DocsInline[] | { type?: string; content: DocsInline[]; props?: Record<string, unknown> };
-
-/** Table geometry and cells returned by the documentation API. */
-export interface DocsTableContent {
-  type: string;
-  columnWidths?: (number | null)[];
-  headerRows?: number;
-  headerCols?: number;
-  rows: { cells: DocsTableCell[] }[];
-}
-
-export interface DocsBlock {
-  id: string;
-  type: string;
-  props?: Record<string, unknown>;
-  content?: DocsInline[] | DocsTableContent;
-  children?: DocsBlock[];
-}
+export type { DocsBlock, DocsInline, DocsTableCell, DocsTableContent };
 
 const inlineSchema: z.ZodType<DocsInline> = z.lazy(/** Resolve recursive inline children. */ () => z.object({
   type: z.string(), text: z.string().optional(), href: z.string().optional(),
