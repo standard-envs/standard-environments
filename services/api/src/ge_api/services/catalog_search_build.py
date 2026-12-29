@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 import shutil
+import unicodedata
 from collections.abc import AsyncIterator, Mapping, Sequence
+from importlib.metadata import version
 from itertools import groupby
 from operator import attrgetter
 from pathlib import Path
@@ -14,12 +18,14 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     BenchmarkSearchChunk,
     BenchmarkSearchDocument,
+    CatalogSearchChange,
     CatalogSearchIndexVersion,
     Dataset,
     Task,
@@ -29,6 +35,8 @@ from ge_api.db.tables import (
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
+from ge_api.db.tables.stored_rounds import Xid8
+from ge_api.services import catalog_search, dataset_filters, publication_search
 from ge_api.services.catalog_search import (
     ADMITTED,
     BENCH,
@@ -441,6 +449,41 @@ async def write_word_sets(
             )
 
 
+def index_builder() -> str:
+    """A digest of what turns rows into an index: the queries with their values, the
+    taxonomy, the code that writes the files, and the Tantivy and Unicode releases."""
+    digest = hashlib.sha256()
+    for query in (task_rows(), current_publications(), member_texts()):
+        compiled = query.compile(dialect=postgresql.dialect())
+        digest.update(f"{compiled}{sorted(compiled.params.items())}".encode())
+    digest.update(json.dumps(TAXONOMY_REGISTRY.to_document()).encode())
+    for source in (
+        __file__,
+        catalog_search.__file__,
+        dataset_filters.__file__,
+        publication_search.__file__,
+    ):
+        digest.update(Path(source).read_bytes())
+    digest.update(f"{version('tantivy')} {unicodedata.unidata_version}".encode())
+    return digest.hexdigest()
+
+
+async def build_owed(sessionmaker: async_sessionmaker[AsyncSession]) -> bool:
+    """Whether a change waits for a build, or this code did not build the newest version
+    (none stored included)."""
+    async with sessionmaker() as session:
+        if await session.scalar(
+            sa.select(sa.exists().select_from(CatalogSearchChange))
+        ):
+            return True
+        newest = await session.scalar(
+            sa.select(CatalogSearchIndexVersion.builder)
+            .order_by(CatalogSearchIndexVersion.built_at.desc())
+            .limit(1)
+        )
+    return newest != await asyncio.to_thread(index_builder)
+
+
 async def publish_catalog_index(
     sessionmaker: async_sessionmaker[AsyncSession],
     storage: ObjectStorage,
@@ -449,11 +492,13 @@ async def publish_catalog_index(
     """Build, store and announce one version with the Library's word sets from the same
     snapshot, then drop the rows past the newest two; every version's file stays."""
     target = workspace / uuid4().hex
+    builder = await asyncio.to_thread(index_builder)
     try:
         async with sessionmaker() as session, session.begin():
             await session.execute(
                 sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             )
+            marks = list(await session.scalars(sa.select(CatalogSearchChange.txid)))
             count = await read_catalog_into(session, target)
             current, changed = await read_word_sets(session)
         stored = await storage.put_dir(target)
@@ -463,10 +508,20 @@ async def publish_catalog_index(
         # An empty catalog builds identical files, so its digest can come back.
         await session.execute(
             insert(CatalogSearchIndexVersion)
-            .values(digest=stored.digest, task_count=count)
+            .values(digest=stored.digest, task_count=count, builder=builder)
             .on_conflict_do_update(
                 index_elements=[CatalogSearchIndexVersion.digest],
-                set_={"task_count": count, "built_at": sa.func.now()},
+                set_={
+                    "task_count": count,
+                    "built_at": sa.func.now(),
+                    "builder": builder,
+                },
+            )
+        )
+        # Only what the snapshot held: a change committed since is still owed.
+        await session.execute(
+            sa.delete(CatalogSearchChange).where(
+                CatalogSearchChange.txid == sa.any_(sa.literal(marks, ARRAY(Xid8())))
             )
         )
         await session.execute(

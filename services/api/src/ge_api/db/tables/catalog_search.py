@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp
+from ge_api.db.tables.stored_rounds import Xid8
 
 
 class CatalogSearchIndexVersion(Base):
@@ -20,6 +21,20 @@ class CatalogSearchIndexVersion(Base):
     task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     built_at: Mapped[datetime] = mapped_column(
         Timestamp, nullable=False, server_default=sa.func.now()
+    )
+    #: What `index_builder` returned for this build; NULL on rows older than the column.
+    builder: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class CatalogSearchChange(Base):
+    """One committed transaction whose catalog change no stored version holds yet."""
+
+    __tablename__ = "catalog_search_changes"
+
+    txid: Mapped[int] = mapped_column(
+        Xid8(),
+        primary_key=True,
+        server_default=sa.text("pg_current_xact_id()"),
     )
 
 

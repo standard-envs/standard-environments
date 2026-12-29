@@ -149,6 +149,7 @@ from ge_api.services.catalog_search import (
     CatalogSearchHolder,
     set_catalog_search,
 )
+from ge_api.services.catalog_search_build import build_owed
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.compute_accounting import (
     ComputeAccounting,
@@ -330,6 +331,7 @@ async def _ports_lifespan(
             TemporalDatasetWorkflowClient(
                 core_settings.job_temporal
             ).start_catalog_search_build,
+            lambda: build_owed(app.state.sessionmaker),
         )
         set_catalog_search(catalog_search)
 

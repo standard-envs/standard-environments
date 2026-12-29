@@ -14,6 +14,7 @@ covers:
   - "services/api/src/ge_api/services/catalog_search_build.py"
   - "services/api/src/ge_api/db/tables/catalog_search.py"
   - "services/api/migrations/versions/20261109_catalog_search.py"
+  - "services/api/migrations/versions/20261229_catalog_search_changes.py"
   - "services/worker/src/ge_worker/catalog_search.py"
   - "services/worker/src/ge_worker/workflows/catalog_search.py"
   - "services/api/tests/test_catalog_search_index.py"
@@ -100,8 +101,9 @@ fair sample of its matches. This order differs from the md5 order an unindexed l
 ## Build
 
 Catalog triggers on `tasks`, `task_metadata_documents`, `task_taxonomy_assignments`, the publication
-and membership tables, `datasets` and `skill2env_task_origins` send `catalog_search_changed`. They do
-no other work at commit. A change counts only when it can change what the index holds: a `tasks` row fires when
+and membership tables, `datasets` and `skill2env_task_origins` send `catalog_search_changed`. Beside
+each notice they store the transaction's id in `catalog_search_changes`, one row however many rows the
+transaction changed (migration `c4e81f6a27d9`). A change counts only when it can change what the index holds: a `tasks` row fires when
 it is or was `benchmark`, and a row in a table that names a task fires when that task is `benchmark`
 (one primary-key lookup per row). So a private task, a fork's labels or a move between private and
 shared starts no build, which matters because production creates up to 269 private tasks a day. The
@@ -131,7 +133,15 @@ On 2026-11-09 the production catalog of 203,095 tasks built in 28.5 s into 54.3 
 `catalog_search_index_ready` announces it. The worker keeps the newest two versions' rows and deletes
 older rows. Every version's file stays in the CAS, where the production worker's account has no delete
 right under `sha256/`: about 3.6 GB a day at 67 builds of 52 to 55 MB (2026-12-22).
-An empty catalog builds byte-identical files, so a repeated digest refreshes its row.
+An empty catalog builds byte-identical files, so a repeated digest refreshes its row. Any other build
+gets a new digest even for an unchanged catalog, because Tantivy names its segment files at random.
+
+A build reads the stored change ids in its own snapshot and deletes those ids in the transaction that
+announces the version. A change that commits after the snapshot keeps its row, so it is still owed. The
+version row also stores `builder`, a digest from `index_builder` of what turns rows into an index: the
+three queries with their values, the taxonomy, the source of `catalog_search.py`,
+`catalog_search_build.py`, `publication_search.py` and `dataset_filters.py`, and the Tantivy and
+Unicode releases. An edit to one of those files, a comment included, costs one build at the next start.
 
 ## Library word sets
 
@@ -268,8 +278,12 @@ failed download keeps the old version serving. Before LISTEN starts, the API rem
 earlier process left there (a laptop's `.ge-data` outlives each `--reload`), and its start awaits one load.
 
 A notice can be lost only while LISTEN reconnects or while no API is up, so each API start and each
-listener reconnect ask for a build and re-read the newest version. No timer runs, and a failed ask
-retries with failure-only backoff. A deploy therefore costs one read-only build.
+listener reconnect re-read the newest version and check whether a build is owed (`build_owed`). It is
+owed when `catalog_search_changes` holds a row, when no version is stored, or when the newest version's
+`builder` is NULL or is not this code's. A start with nothing owed asks for no build
+([ADR-0118](../adrs/adr-0118-catalog-index-builds-only-when-owed.md)). LISTEN starts before the first
+check, so a change that commits after the check still sends its notice. A notice asks without checking.
+No timer runs, and a failed check or ask retries with failure-only backoff.
 
 Each build is one attempt, and the workflow runs a failed one again until it lands. Before the
 rerun it waits 30 s, doubled for each further failure in a row, and an ask ends that wait early. It
@@ -281,7 +295,7 @@ workflow still ends it.
 
 The wait has no limit, and a failure counts even when an ask ended its wait. After many failures
 with asks, the next failure with no ask can leave the build waiting days or longer, until the next
-catalog change, API start, listener reconnect or hand-sent notice.
+catalog change, hand-sent notice, or API start or listener reconnect that finds a build owed.
 
 With no usable index, a search answers 503 and there is no fallback to a database scan.
 
@@ -293,7 +307,8 @@ Send the same notice the triggers send, from any connection to the application d
 NOTIFY catalog_search_changed;
 ```
 
-The build starts within about a minute, or about 2 min when the last build failed; a build already
+An API process must be listening, because a notice sent by hand stores no change id for a later start
+to find. The build starts within about a minute, or about 2 min when the last build failed; a build already
 running finishes first. Send the notice after fixing whatever made builds fail, because the next
 rerun may be far off. `SELECT digest, task_count, built_at FROM catalog_search_indexes ORDER BY
 built_at DESC` shows the versions.

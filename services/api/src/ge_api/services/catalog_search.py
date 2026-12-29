@@ -27,7 +27,7 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
-#: Catalog triggers notify this (migration `20261109_catalog_search`).
+#: Catalog triggers notify this, beside the mark `catalog_search_changes` keeps.
 CHANGED_CHANNEL = "catalog_search_changed"
 #: A stored version notifies this; each API process swaps to it.
 READY_CHANNEL = "catalog_search_index_ready"
@@ -378,6 +378,7 @@ class CatalogSearchHolder:
         storage: ObjectStorage,
         root: Path,
         ask_for_build: Callable[[], Awaitable[None]],
+        build_owed: Callable[[], Awaitable[bool]],
     ) -> None:
         """*root* holds the extracted copies and nothing else writes there, so what an
         earlier process left goes now, before any notice can start a load."""
@@ -385,20 +386,22 @@ class CatalogSearchHolder:
         self._sessionmaker = sessionmaker
         self._storage = storage
         self._root = root
+        self._build_owed = build_owed
         self.index: CatalogIndex | None = None
         self._loading = asyncio.Lock()
         self._loader = _OnePass(self._load, "loading the index")
+        self._checker = _OnePass(self._ask_if_owed, "checking for an owed build")
         self._asker = _OnePass(ask_for_build, "asking for a build")
 
     async def start(self) -> None:
-        """API start: load what is stored, then ask for a build, because a notice sent
-        while no API was up is gone."""
+        """API start: load what is stored, then ask for a build if one is owed, because
+        a notice sent while no API was up is gone."""
         try:
             await self._load()
         except Exception:
             logger.warning("catalog search: first load failed", exc_info=True)
             self._loader.wake()
-        self._asker.wake()
+        self._checker.wake()
 
     def receive_ready(
         self, _connection: Any, _process_id: int, _channel: str, _payload: str
@@ -415,7 +418,12 @@ class CatalogSearchHolder:
     def resync(self) -> None:
         """LISTEN reconnected, so either notice may have been lost meanwhile."""
         self._loader.wake()
-        self._asker.wake()
+        self._checker.wake()
+
+    async def _ask_if_owed(self) -> None:
+        """Ask for a build when the stored rows say one is owed."""
+        if await self._build_owed():
+            self._asker.wake()
 
     async def _load(self) -> None:
         """One load at a time, so a slow one cannot put an older version back."""
@@ -447,6 +455,7 @@ class CatalogSearchHolder:
     async def close(self) -> None:
         """Shutdown: stop any running pass."""
         await self._loader.close()
+        await self._checker.close()
         await self._asker.close()
 
 
