@@ -18676,6 +18676,35 @@
         "title": "ObservedTaskRead",
         "type": "object"
       },
+      "OnboardingAnswers": {
+        "description": "An explicit first submission, including a pair of skipped questions.",
+        "properties": {
+          "building": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building"
+          },
+          "heard_about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heard About"
+          }
+        },
+        "title": "OnboardingAnswers",
+        "type": "object"
+      },
       "OpenRouterJudgeJobEnvSelectors": {
         "additionalProperties": false,
         "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT\nsets its level.",
@@ -21812,6 +21841,17 @@
       "ProfileRead": {
         "description": "An account's own profile, with the name others see, its email and its role.",
         "properties": {
+          "building": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -21856,6 +21896,17 @@
             ],
             "title": "Github Username"
           },
+          "heard_about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heard About"
+          },
           "last_name": {
             "anyOf": [
               {
@@ -21877,6 +21928,17 @@
               }
             ],
             "title": "Linkedin Url"
+          },
+          "onboarding_pending": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Onboarding Pending"
           },
           "profile_complete": {
             "description": "Whether the account may contribute: it has a first and last name.",
@@ -21905,6 +21967,9 @@
           "github_username",
           "linkedin_url",
           "website_url",
+          "building",
+          "heard_about",
+          "onboarding_pending",
           "display_name",
           "email",
           "role",
@@ -21914,7 +21979,7 @@
         "type": "object"
       },
       "ProfileWrite": {
-        "description": "Required names and optional links an account saves in its profile.",
+        "description": "Required names with either the sign-up answers or the usual profile links.",
         "properties": {
           "first_name": {
             "title": "First Name",
@@ -21945,6 +22010,16 @@
               }
             ],
             "title": "Linkedin Url"
+          },
+          "onboarding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingAnswers"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "website_url": {
             "anyOf": [
