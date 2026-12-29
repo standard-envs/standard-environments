@@ -359,3 +359,74 @@ it("refuses Compare when original files are lost and prefers confirmed accept re
   ).toBeInTheDocument();
   expect(within(files).queryByText("Added in Git")).toBeNull();
 });
+
+it("retries failed committed-file reads on Reload current files when the revision is unchanged and via file Retry in Compare", async () => {
+  const user = userEvent.setup();
+  const state = app({
+    gitFiles: {
+      [`${REV_1}:task/instruction.md`]: { status: 502, body: { detail: "GitHub transient failure" } },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await user.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  expect(await within(files).findByText("GitHub transient failure")).toBeInTheDocument();
+
+  // Recovery at the exact same revision: Reload current files must refetch the failed file query.
+  state.gitFiles[`${REV_1}:task/instruction.md`] = {
+    body: { path: "task/instruction.md", size: 22, binary: false, truncated: false, text: "# Recovered on REV_1" },
+  };
+  await user.click(within(files).getByRole("button", { name: "Reload current files" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Recovered on REV_1"));
+
+  // In Compare mode, a failed committed file also recovers via file-level Retry or Reload current files.
+  state.gitFiles[`${REV_1}:task/tests/test_outputs.py`] = { status: 502, body: { detail: "Compare fetch failed" } };
+  await user.click(within(files).getByRole("button", { name: "Compare" }));
+  await user.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
+  expect(await within(files).findByText("Compare fetch failed")).toBeInTheDocument();
+
+  state.gitFiles[`${REV_1}:task/tests/test_outputs.py`] = {
+    body: { path: "task/tests/test_outputs.py", size: 40, binary: false, truncated: false, text: "assert True\n" },
+  };
+  const comparePane = within(files).getByRole("region", { name: "Compare task/tests/test_outputs.py" });
+  await user.click(within(comparePane).getByRole("button", { name: "Retry" }));
+  expect(await within(comparePane).findByText("Identical text (no differences).")).toBeInTheDocument();
+});
+
+it("computes diffs on large files with a small changed span and falls back cleanly on large rewrites", async () => {
+  const user = userEvent.setup();
+  const sharedPrefix = Array.from({ length: 1_400 }, (_, i) => `same-${i}`);
+  const sharedSuffix = Array.from({ length: 1_400 }, (_, i) => `tail-${i}`);
+  const smallSpanOrig = [...sharedPrefix, "old-middle", ...sharedSuffix].join("\n");
+  const smallSpanGit = [...sharedPrefix, "new-middle", ...sharedSuffix].join("\n");
+  const bigRewriteOrig = Array.from({ length: 1_500 }, (_, i) => `orig-line-${i}`).join("\n");
+  const bigRewriteGit = Array.from({ length: 1_500 }, (_, i) => `git-line-${i}`).join("\n");
+
+  app({
+    origFiles: {
+      "instruction.md": { body: { binary: false, truncated: false, text: smallSpanOrig } },
+      "tests/test_outputs.py": { body: { binary: false, truncated: false, text: bigRewriteOrig } },
+    },
+    gitFiles: {
+      [`${REV_1}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: smallSpanGit.length, binary: false, truncated: false, text: smallSpanGit },
+      },
+      [`${REV_1}:task/tests/test_outputs.py`]: {
+        body: { path: "task/tests/test_outputs.py", size: bigRewriteGit.length, binary: false, truncated: false, text: bigRewriteGit },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await user.click(within(files).getByRole("button", { name: "Compare" }));
+  expect(await within(files).findByText("Modified")).toBeInTheDocument();
+  expect(within(files).getByText("- old-middle")).toBeInTheDocument();
+  expect(within(files).getByText("+ new-middle")).toBeInTheDocument();
+
+  await user.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
+  const pane = within(files).getByRole("region", { name: "Compare task/tests/test_outputs.py" });
+  expect(await within(pane).findByText("Modified")).toBeInTheDocument();
+  expect(within(pane).getByText(/changed section is too large for an inline line diff/i)).toBeInTheDocument();
+});

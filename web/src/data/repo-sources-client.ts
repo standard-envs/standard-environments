@@ -158,6 +158,9 @@ export const repoSourcesKeys = {
   /** Committed eval file list at the default branch's newest commit. */
   evalTree: (userId: string, target: CommittedEvalTarget) =>
     ["repo-sources-eval-tree", userId, target.path, target.repositoryId, target.repository] as const,
+  /** Prefix matching every cached committed-eval file read for *userId* and *target*. */
+  evalFiles: (userId: string, target: CommittedEvalTarget) =>
+    ["repo-sources-eval-file", userId, target.path, target.repositoryId, target.repository] as const,
   /** One committed eval file pinned to *revision*. */
   evalFile: (userId: string, target: CommittedEvalTarget, revision: string, file: string) =>
     ["repo-sources-eval-file", userId, target.path, target.repositoryId, target.repository, revision, file] as const,

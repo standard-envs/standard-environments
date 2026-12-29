@@ -924,9 +924,11 @@ legacy repository name), `EvalLibraryFilesSection` (`eval-library-compare.tsx`, 
 adds lazy **Original**, **Current (Git)** and **Compare** views over `fetchCommittedEvalTree`
 and `fetchCommittedEvalFile` (`repo-sources-client.ts`): Current (Git) reuses
 `TaskFilesBrowser` pinned to `tree.revision`, Compare aligns original `p` against committed
-`task/<p>` with presence chips before text loads and Myers line diffs (`text-diff.ts`) for
-non-binary, non-truncated, non-withheld text, and 409 revision drift offers **Reload current
-files** without mixing revisions.
+`task/<p>` with presence chips before text loads, trims shared prefix/suffix and runs Myers
+line diffs (`text-diff.ts`) up to 2,000 changed-span lines (falling back to a Modified notice
+for larger rewrites) for non-binary, non-truncated, non-withheld text with file-level Retry on
+read errors, and **Reload current files** refreshes the default branch (409) and retries any
+errored committed-file reads without mixing revisions.
 Evaluations → Eval library (STA-1872) reads the list route through `refinement-client.ts` under
 the shared refinement status check. It keeps one filtered query keyed by `userId` and its
 filters, follows `liveSubject.refinementEvals(userId)`, and reads older pages with the `next`
