@@ -651,7 +651,8 @@ run "sandbox_settings_on_wires_nonempty_outputs_and_subscriptions" {
         gateway_domain               = ""
         sandbox_events_subscriptions = { dev = "projects/sandboxes-test/subscriptions/se-sandbox-events-dev", prod = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod" }
 
-        sandbox_build_log_subscriptions = { prod = "projects/sandboxes-test/subscriptions/se-sandbox-build-logs-prod" }
+        sandbox_build_log_subscriptions  = { prod = "projects/sandboxes-test/subscriptions/se-sandbox-build-logs-prod" }
+        sandbox_bake_events_subscription = "projects/sandboxes-test/subscriptions/se-sandbox-host-bake-events"
       }
     }
   }
@@ -670,10 +671,42 @@ run "sandbox_settings_on_wires_nonempty_outputs_and_subscriptions" {
       ge-sandbox-ssh-ca-key       = "projects/test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca/cryptoKeyVersions/1"
       ge-sandbox-environment      = "poc"
 
-      ge-sandbox-events-subscription     = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod"
-      ge-sandbox-build-logs-subscription = "projects/sandboxes-test/subscriptions/se-sandbox-build-logs-prod"
+      ge-sandbox-events-subscription      = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod"
+      ge-sandbox-build-logs-subscription  = "projects/sandboxes-test/subscriptions/se-sandbox-build-logs-prod"
+      ge-sandbox-bake-events-subscription = "projects/sandboxes-test/subscriptions/se-sandbox-host-bake-events"
     }
     error_message = "Only non-empty sandbox outputs are set, with the prod subscriptions; empty and absent ones stay out."
+  }
+}
+
+run "sandbox_settings_on_before_the_bake_subscription_exists" {
+  command = plan
+
+  variables {
+    sandbox_settings_enabled = true
+  }
+
+  override_data {
+    target = data.terraform_remote_state.sandboxes[0]
+    values = {
+      outputs = {
+        sandbox_project_id = "sandboxes-test"
+        sandbox_events_subscriptions = {
+          prod = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = {
+      for key, value in google_compute_instance.main_vm["ge-dev-main"].metadata :
+      key => value if startswith(key, "ge-sandbox-")
+      } == {
+      ge-sandbox-project             = "sandboxes-test"
+      ge-sandbox-events-subscription = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod"
+    }
+    error_message = "Legacy sandbox state passes through its existing metadata without adding a bake subscription."
   }
 }
 

@@ -29,3 +29,9 @@ resource "google_kms_crypto_key_iam_member" "api_signs" {
   role          = "roles/cloudkms.signerVerifier"
   member        = local.api_member
 }
+
+resource "google_kms_crypto_key_iam_member" "deployer_reads_ssh_ca" {
+  crypto_key_id = google_kms_crypto_key.ssh_ca.id
+  role          = "roles/cloudkms.publicKeyViewer"
+  member        = local.deployer_member
+}

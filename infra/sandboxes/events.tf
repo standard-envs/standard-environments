@@ -9,6 +9,9 @@ locals {
   vm_calls         = ["insert", "stop", "delete"]
   vm_system_events = ["deferredStop", "guestTerminate", "hostError", "preempted"]
   audit_logs       = "projects/${var.sandbox_project_id}/logs/cloudaudit.googleapis.com%2F"
+  # As the Batch events: 60 s outlasts a slow commit without a redelivery.
+  vm_event_ack_deadline = 60
+  vm_event_retention    = "604800s"
 }
 
 resource "google_pubsub_topic" "sandbox_events" {
@@ -18,13 +21,23 @@ resource "google_pubsub_topic" "sandbox_events" {
 }
 
 resource "google_pubsub_subscription" "sandbox_events" {
-  for_each = var.event_deployments
-  name     = "${google_pubsub_topic.sandbox_events.name}-${each.key}"
-  topic    = google_pubsub_topic.sandbox_events.id
-  labels   = local.labels
-  # As the Batch events: 60 s outlasts a slow commit without a redelivery.
-  ack_deadline_seconds       = 60
-  message_retention_duration = "604800s"
+  for_each                   = var.event_deployments
+  name                       = "${google_pubsub_topic.sandbox_events.name}-${each.key}"
+  topic                      = google_pubsub_topic.sandbox_events.id
+  labels                     = local.labels
+  ack_deadline_seconds       = local.vm_event_ack_deadline
+  message_retention_duration = local.vm_event_retention
+  expiration_policy {
+    ttl = ""
+  }
+}
+
+resource "google_pubsub_subscription" "bake_events" {
+  name                       = "se-sandbox-host-bake-events"
+  topic                      = google_pubsub_topic.sandbox_events.id
+  labels                     = local.labels
+  ack_deadline_seconds       = local.vm_event_ack_deadline
+  message_retention_duration = local.vm_event_retention
   expiration_policy {
     ttl = ""
   }
@@ -58,4 +71,10 @@ resource "google_pubsub_subscription_iam_member" "launcher_reads_sandbox_events"
   subscription = each.value.name
   role         = "roles/pubsub.subscriber"
   member       = local.launcher_member
+}
+
+resource "google_pubsub_subscription_iam_member" "deployer_reads_bake_events" {
+  subscription = google_pubsub_subscription.bake_events.name
+  role         = "roles/pubsub.subscriber"
+  member       = local.deployer_member
 }

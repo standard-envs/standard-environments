@@ -35,8 +35,9 @@ locals {
       ge-sandbox-gateway-audience = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_audience, "")
       ge-sandbox-gateway-address  = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_internal_address, "")
 
-      ge-sandbox-events-subscription     = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_events_subscriptions[local.sandbox_deployment], "")
-      ge-sandbox-build-logs-subscription = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_build_log_subscriptions[local.sandbox_deployment], "")
+      ge-sandbox-events-subscription      = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_events_subscriptions[local.sandbox_deployment], "")
+      ge-sandbox-build-logs-subscription  = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_build_log_subscriptions[local.sandbox_deployment], "")
+      ge-sandbox-bake-events-subscription = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_bake_events_subscription, "")
     } : key => value if value != null && value != ""
   }
 }

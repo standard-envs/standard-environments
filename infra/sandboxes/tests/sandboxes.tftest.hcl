@@ -43,6 +43,30 @@ override_resource {
 }
 
 override_resource {
+  target          = google_project_iam_custom_role.bake_deployer["read"]
+  override_during = plan
+  values          = { id = "projects/sandboxes-test/roles/seSandboxHostBakeRead" }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.bake_deployer["named"]
+  override_during = plan
+  values          = { id = "projects/sandboxes-test/roles/seSandboxHostBakeNamed" }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.bake_recipes
+  override_during = plan
+  values          = { id = "projects/app-test/roles/seSandboxHostBakeRecipes" }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.bake_sign_urls
+  override_during = plan
+  values          = { id = "projects/app-test/roles/seSandboxHostBakeSignUrls" }
+}
+
+override_resource {
   target          = google_compute_network.sandboxes
   override_during = plan
   values          = { id = "projects/sandboxes-test/global/networks/se-sandboxes" }
@@ -229,6 +253,78 @@ run "the_launcher_only_reads_and_uses_the_vm_subnet_elsewhere" {
   }
 }
 
+run "the_host_bake_manages_only_bake_names_without_the_gateway" {
+  command = plan
+
+  variables {
+    gateway_enabled = false
+  }
+
+  assert {
+    condition = (
+      google_project_iam_custom_role.bake_deployer["read"].project == "sandboxes-test"
+      && google_project_iam_custom_role.bake_deployer["read"].permissions == toset([
+        "compute.globalOperations.get",
+        "compute.images.getFromFamily",
+        "compute.zoneOperations.get",
+      ])
+      && length(google_project_iam_member.deployer_bake_reads.condition) == 0
+    )
+    error_message = "Without a gateway, the deployer has project-wide family and operation reads but cannot list customer VMs."
+  }
+
+  assert {
+    condition = google_project_iam_custom_role.bake_deployer["named"].permissions == toset([
+      "compute.disks.create",
+      "compute.disks.delete",
+      "compute.disks.use",
+      "compute.disks.useReadOnly",
+      "compute.images.create",
+      "compute.images.get",
+      "compute.images.update",
+      "compute.instances.create",
+      "compute.instances.delete",
+      "compute.instances.get",
+      "compute.instances.getGuestAttributes",
+      "compute.instances.setLabels",
+      "compute.instances.setMetadata",
+      "compute.instances.setTags",
+      "compute.instances.stop",
+    ])
+    error_message = "The deployer manages the bake VM and its disk and can create, read and promote auto images."
+  }
+
+  assert {
+    condition = google_project_iam_member.deployer_bake_named.condition[0].expression == join(" || ", [
+      "(resource.type == \"compute.googleapis.com/Disk\" && resource.name.extract(\"/disks/{name}\").startsWith(\"se-sbx-bake-\"))",
+      "(resource.type == \"compute.googleapis.com/Image\" && resource.name.extract(\"/images/{name}\").startsWith(\"sandbox-base-auto-\"))",
+      "(resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-sbx-bake-\"))",
+    ])
+    error_message = "Both type and name must match a bake disk, bake VM or automated image. Customer resources and manual images fall outside these prefixes."
+  }
+}
+
+run "the_host_bake_manages_recipes_and_signs_with_its_own_identity" {
+  command = plan
+
+  assert {
+    condition = (
+      google_project_iam_custom_role.bake_recipes.project == "app-test"
+      && google_project_iam_custom_role.bake_recipes.permissions == toset(["storage.objects.create", "storage.objects.get", "storage.objects.delete"])
+      && google_storage_bucket_iam_member.deployer_bake_recipes.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/app-test-sandbox-outputs/objects/bake/\")"
+    )
+    error_message = "The deployer can upload, read and delete recipes under bake/ without listing or accessing other objects."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_custom_role.bake_sign_urls.project == "app-test"
+      && google_project_iam_custom_role.bake_sign_urls.permissions == toset(["iam.serviceAccounts.signBlob"])
+    )
+    error_message = "Signing a bake recipe URL requires signBlob alone."
+  }
+}
+
 # Every grant, whole, so a wrong role, member or target fails. A new grant gets a row here.
 run "each_grant_has_its_role_member_and_target" {
   command = plan
@@ -241,16 +337,24 @@ run "each_grant_has_its_role_member_and_target" {
     condition = toset(concat(
       [for g in google_service_account_iam_member.launcher_token_creators : "${g.member} ${g.role} on ${g.service_account_id}"],
       [
-        for g in concat([google_project_iam_member.launcher_reads, google_project_iam_member.launcher_writes], values(google_project_iam_member.gateway)) :
+        for g in concat([
+          google_project_iam_member.launcher_reads,
+          google_project_iam_member.launcher_writes,
+          google_project_iam_member.deployer_bake_reads,
+          google_project_iam_member.deployer_bake_named,
+        ], values(google_project_iam_member.gateway)) :
         "${g.member} ${g.role} on ${g.project}, ${try(g.condition[0].title, "no condition")}"
       ],
-      [for g in [google_compute_subnetwork_iam_member.launcher_network] : "${g.member} ${g.role} on ${g.region} ${g.subnetwork}"],
+      [for g in [google_service_account_iam_member.deployer_bake_signs_urls] : "${g.member} ${g.role} on ${g.service_account_id}"],
+      [for g in [google_compute_subnetwork_iam_member.launcher_network, google_compute_subnetwork_iam_member.deployer_bake_network] : "${g.member} ${g.role} on ${g.region} ${g.subnetwork}"],
       [for g in [google_storage_bucket_iam_member.launcher_outputs, google_storage_bucket_iam_member.api_sandbox_secrets] : "${g.member} ${g.role} on ${g.bucket}"],
+      [for g in [google_storage_bucket_iam_member.deployer_bake_recipes] : "${g.member} ${g.role} on ${g.bucket}, ${g.condition[0].title}"],
       [for g in [google_artifact_registry_repository_iam_member.gateway_pull] : "${g.member} ${g.role} on ${g.project} ${g.location} ${g.repository}"],
-      [for g in [google_kms_crypto_key_iam_member.api_signs] : "${g.member} ${g.role} on ${g.crypto_key_id}"],
+      [for g in [google_kms_crypto_key_iam_member.api_signs, google_kms_crypto_key_iam_member.deployer_reads_ssh_ca] : "${g.member} ${g.role} on ${g.crypto_key_id}"],
       [for g in [google_secret_manager_secret_iam_member.gateway_proxy_ca] : "${g.member} ${g.role} on projects/${g.project}/secrets/${g.secret_id}"],
       [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_events] : "${g.member} ${g.role} on ${g.topic}"],
       [for g in google_pubsub_subscription_iam_member.launcher_reads_sandbox_events : "${g.member} ${g.role} on ${g.subscription}"],
+      [for g in [google_pubsub_subscription_iam_member.deployer_reads_bake_events] : "${g.member} ${g.role} on ${g.subscription}"],
       [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_build_logs] : "${g.member} ${g.role} on ${g.topic}"],
       [for g in google_pubsub_subscription_iam_member.launcher_reads_sandbox_build_logs : "${g.member} ${g.role} on ${g.subscription}"],
       )) == toset([
@@ -259,6 +363,13 @@ run "each_grant_has_its_role_member_and_target" {
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/read on sandboxes-test, no condition",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/write on sandboxes-test, se-sbx-names-only",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/network on us-east1 se-sandboxes-vms",
+      "serviceAccount:deployer@app-test.iam.gserviceaccount.com projects/sandboxes-test/roles/seSandboxHostBakeRead on sandboxes-test, no condition",
+      "serviceAccount:deployer@app-test.iam.gserviceaccount.com projects/sandboxes-test/roles/seSandboxHostBakeNamed on sandboxes-test, sandbox-host-bake-names-only",
+      "serviceAccount:deployer@app-test.iam.gserviceaccount.com projects/app-test/roles/seSandboxHostBakeSignUrls on projects/app-test/serviceAccounts/deployer@app-test.iam.gserviceaccount.com",
+      "serviceAccount:deployer@app-test.iam.gserviceaccount.com projects/sandboxes-test/roles/network on us-east1 se-sandboxes-vms",
+      "serviceAccount:deployer@app-test.iam.gserviceaccount.com projects/app-test/roles/seSandboxHostBakeRecipes on app-test-sandbox-outputs, sandbox-host-bake-recipes-only",
+      "serviceAccount:deployer@app-test.iam.gserviceaccount.com roles/cloudkms.publicKeyViewer on projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca",
+      "serviceAccount:deployer@app-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-host-bake-events",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/storage.objectAdmin on app-test-sandbox-outputs",
       "serviceAccount:api@app-test.iam.gserviceaccount.com roles/storage.objectAdmin on app-test-sandbox-secrets",
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/logging.logWriter on sandboxes-test, no condition",

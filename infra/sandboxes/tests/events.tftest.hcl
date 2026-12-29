@@ -45,6 +45,34 @@ run "production_pulls_its_subscription_by_default" {
   }
 }
 
+run "the_host_bake_has_its_own_pull_subscription_on_the_sandbox_topic" {
+  command = plan
+
+  variables {
+    event_deployments = ["host-bake"]
+  }
+
+  override_resource {
+    target          = google_pubsub_subscription.bake_events
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/subscriptions/se-sandbox-host-bake-events" }
+  }
+
+  assert {
+    condition = (
+      google_pubsub_subscription.bake_events.name == "se-sandbox-host-bake-events"
+      && google_pubsub_subscription.bake_events.name != google_pubsub_subscription.sandbox_events["host-bake"].name
+      && google_pubsub_subscription.bake_events.topic == "projects/sandboxes-test/topics/se-sandbox-events"
+      && length(google_pubsub_subscription.bake_events.push_config) == 0
+      && google_pubsub_subscription.bake_events.ack_deadline_seconds == 60
+      && google_pubsub_subscription.bake_events.message_retention_duration == "604800s"
+      && google_pubsub_subscription.bake_events.expiration_policy[0].ttl == ""
+      && output.sandbox_bake_events_subscription == "projects/sandboxes-test/subscriptions/se-sandbox-host-bake-events"
+    )
+    error_message = "Deploy receives the full name of a permanent pull subscription on the sandbox topic, separate from application deployment subscriptions."
+  }
+}
+
 # The whole filter is compared, so a wider name, another log or a start entry fails.
 run "the_sink_routes_only_what_ends_or_starts_a_sandbox_vm" {
   command = plan
