@@ -168,6 +168,8 @@ UI are separate acceptance steps on STA-1070. A preview does not allocate comput
 `trial_team_members.observed_reasoning` (2026-12-25, STA-1591) is for the effort an agent ran at,
 apart from `planned_reasoning`, so a run that differs from its plan keeps both. Its migration shipped
 alone and left it empty; results stored since the next release fill it.
+Since STA-1838 (2026-12-29) a write to a seat row also marks the Analyze boards that count its run and wakes
+the pages open on it ([ADR-0111](adr-0111-team-agent-analytics.md)).
 
 A team's reasoning is its agents' own (2026-12-25, STA-1591). The harness is asked for no level, so its
 `provider_default` never stands for the team. The runs list, a run's trials and the trial read take the

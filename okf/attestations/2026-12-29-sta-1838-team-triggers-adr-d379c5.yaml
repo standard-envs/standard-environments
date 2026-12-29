@@ -1,0 +1,77 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:27:41.619232Z"
+  kind: reread
+  status: pass
+  method: "Read 'A team's stored seat is written' and the queue passages at lines 365-540, 665-690 and 2555-2580 (as numbered on main c487c284c) against queue_score_refresh in 20261205_private_family_triggers.py, _removes, project_pending, _decide and METRIC_REREAD in score_projection.py and the new migration, and ran insert, update, no-op, re-ingest, delete, cascade and no-job cases on scratch PostgreSQL 18.7. The rest of the note was not read."
+  details: "trial_team_members marks boards (revision 5c9e27d1f4a8)."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:27:43.261016Z"
+  kind: reread
+  status: pass
+  method: "Read the trial_team_members paragraph and the LIVE_TABLES paragraphs before it against 20261103_live_changes_notify.py and the new migration, and heard the subjects on scratch PostgreSQL 18.7 for insert, watched and no-op update, a retried slot, a trial with no job and a cascade. The rest of the note was not read against the code."
+  details: "trial_team_members sends trial, job and run_group subjects."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:27:45.233436Z"
+  kind: reread
+  status: pass
+  method: "Read the metric re-read passage of the stored score projection section against METRIC_REREAD and _decide in score_projection.py and the new migration. The rest of the note was not read against the code."
+  details: "Seat writes are a third source of metric re-reads."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:27:47.542197Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on observed_reasoning and the sentence added to it against the new migration. The rest of the note was not read against the code."
+  details: "Points at ADR-0111 for what a seat write marks."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:27:49.621854Z"
+  kind: reread
+  status: unknown
+  method: "Read whole. Decision 1 and the queue row section were checked against the new migration, score_projection.py and results.py, and the figures against the scratch PostgreSQL 18.7 output. Decisions 2 to 6 state the agreed epic plan and its specs; no code exists for them to be read against."
+  details: "New ADR.\nRetraction: Stamped before the final text was read whole; retracted."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:27:51.418564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for trial_team_members, TrialTeamMember, drain_only, score_refresh_queue, LIVE_TABLES and live_change_; none is named. The notes were not re-read."
+  details: "Named only because analyze-board.md and live-events.md changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:27:51.418564Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for trial_team_members, TrialTeamMember, drain_only, score_refresh_queue, LIVE_TABLES and live_change_; none is named. The notes were not re-read."
+  details: "Named only because analyze-board.md and live-events.md changed."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:28:48.859576Z"
+  kind: reread
+  status: pass
+  method: "Read the final text whole. Decision 1, the queue row section and the consequences were checked against the new migration, score_projection.py and results.py, and the figures against the scratch PostgreSQL 18.7 output. Decisions 2 to 6 state the agreed epic plan and its specs; no code exists for them to be read against."
+  details: "New ADR."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:32:26.810098Z"
+  kind: reread
+  status: pass
+  method: "Read the trial_team_members paragraph again after its edit against TrialTeamMemberRead in schemas.py, the team_members block of trial_projection.py and the new migration. The rest of the note was not read against the code."
+  details: "Corrected: the trial read returns the three columns that mark no board; only startup_error is hidden from a viewer who does not own the run."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:32:28.326516Z"
+  kind: reread
+  status: pass
+  method: "Read 'A team's stored seat is written' again after its edit against queue_score_refresh in 20261205_private_family_triggers.py and the new migration, and searched the board services for TrialTeamMember and TEAM_SEATS; none reads a seat row. The rest of the note was not read."
+  details: "A row is queued once for each statement that writes a trial's seats."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:32:29.870927Z"
+  kind: reread
+  status: pass
+  method: "Read the final text from Context on. The two edited sentences were checked against trial_projection.py and the new migration's tests. Decisions 2 to 6 have no code to be read against."
+  details: "Corrected who may see the three columns no board holds."

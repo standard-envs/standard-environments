@@ -23,6 +23,7 @@ covers:
   - "services/api/migrations/versions/20261126_heal_holed_group_boards.py"
   - "services/api/migrations/versions/20261202_benchmark_access_marks_boards.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
+  - "services/api/migrations/versions/20261229_trial_team_member_triggers.py"
   - "services/api/migrations/versions/20261217_reader_model_pages.py"
   - "services/api/migrations/versions/20261217_reader_group_pages.py"
   - "services/api/src/ge_api/services/reader_group_pages.py"
@@ -426,6 +427,14 @@ the commit (see "Marks and the rebuild"). The writers:
   below).
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
+- **A team's stored seat is written.** Since STA-1838 (2026-12-29) an insert, a delete, or an update of any
+  `trial_team_members` column but `startup_error`, `trajectory_path` and `trace_digest` queues the trial's
+  family and job, once for each statement that writes its seats. The row is `drain_only` and
+  `queued_by_insert` on all three events, so a commit that writes only seats waits for the drain where the
+  process can start one, a private run's too, and one that also writes its trial projects as before and takes
+  the seat row with it. The row names the job, so it is a metric re-read ("Run ends" below) and ends no run; a
+  trial with no job queues its whole family, as an access change does. No board reads a seat row yet
+  ([ADR-0111](../adrs/adr-0111-team-agent-analytics.md)).
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
   marks the dataset's boards and asks for the rebuild after the commit. A publish
   (`_publish_locked`) and a version removal (`mark_removed`) mark through

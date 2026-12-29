@@ -48,6 +48,7 @@ sources:
   - resource: "scripts/polling_guard/javascript_recognition.py"
   - resource: "scripts/polling_guard/parser/src/worker.mjs"
 covers:
+  - "services/api/migrations/versions/20261229_trial_team_member_triggers.py"
   - "scripts/polling_guard/bindings.py"
   - "scripts/polling_guard/python.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
@@ -402,6 +403,14 @@ sends `community` from `custom_benchmarks` only for a row that is or was public
 (an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express;
 migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
 worker's `users` function and update trigger described below.
+
+A team's stored seats are a source since 2026-12-29 (STA-1838, migration
+`20261229_trial_team_member_triggers`). A `trial_team_members` row inserted, deleted, or changed in any
+column but its key sends `trial:<id>`, `job:<id>` and `run_group:<id>`, the group found as above, a retried
+slot's included. A trial with no job sends only its own subject. The three columns that mark no board
+(`startup_error`, `trajectory_path`, `trace_digest`) are watched too, since a read of the trial returns them;
+the notice names the trial and never the value. When a trial is deleted its seats go after it, so they can
+name only `trial:<id>`, and the trigger on `trials` names the job and the group.
 
 A campaign comparison (STA-134) marks one pending generation per campaign when its
 score pool, start, pinned tasks, carried trials, source publication, or observed levels change.
