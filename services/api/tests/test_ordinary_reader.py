@@ -5,13 +5,14 @@ import logging
 import warnings
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.compiler import COLLECT_CARTESIAN_PRODUCTS, WARN_LINTING
 from test_analyze_full_round import (
     BENCHMARK_ID,
@@ -26,11 +27,12 @@ from test_reader_model_pages import _model_page
 from ge_api.db.tables import AnalyzeReaderModelStats
 from ge_api.services import analyze_stats, leaderboard_model_groups, ordinary_reader
 from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+from ge_core.ports.identity import Principal, Role
 
 BUILT = datetime(2026, 12, 17, 6, 0, tzinfo=UTC)
 #: The owner's build `BUILT`'s page follows, always the earlier of the two.
 OWNER_BUILT = datetime(2026, 12, 17, 5, 59, tzinfo=UTC)
-READER = SimpleNamespace(user_id="reader-1", is_admin=False)
+READER = Principal(user_id="reader-1", role=Role.CONTRIBUTOR)
 #: What the admission read returns: granted, organization member, published and live.
 COVERED = (True, False, False)
 LIVE = (True, False, True)
@@ -132,7 +134,7 @@ async def _dispatch(
         execute=AsyncMock(return_value=Mock(first=Mock(return_value=row)))
     )
     answer = await leaderboard_model_groups._stored_model_page(
-        session, context, [str(T1)], limit=50, offset=0, sort=()
+        cast(AsyncSession, session), context, [str(T1)], limit=50, offset=0, sort=()
     )
     return answer, gate
 
@@ -150,7 +152,7 @@ async def test_a_covered_reader_is_served_the_stored_page_with_no_trial_check(
     caplog.set_level(logging.INFO)
 
     page = await leaderboard_model_groups._stored_model_page(
-        _Reads(COVERED, row=stored),
+        cast(AsyncSession, _Reads(COVERED, row=stored)),
         _context(),
         [str(T1)],
         limit=50,
@@ -281,6 +283,45 @@ async def test_the_page_is_cut_for_this_read_and_carries_its_flags(
     assert page.board_computed_at == OWNER_BUILT
     later = await _read(_Reads(COVERED, row=stored), offset=1)
     assert later is not None and later.items == [] and later.total == 1
+    assert later.workflows is not None and later.workflows.counts["single"] == 1
+
+
+@pytest.mark.parametrize("ordinary", [True, False], ids=["reader", "owner"])
+async def test_legacy_model_page_counts_off_page_groups(
+    stored: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, ordinary: bool
+) -> None:
+    """A pre-workflow page counts its untyped rows even past the last rank."""
+    from ge_api.db.tables import AnalyzeModelStats
+    from ge_api.leaderboard_model_schemas import LeaderboardModelPage
+    from ge_api.services import stored_leaderboard
+    from ge_api.services.leaderboard_workflows import TaskWorkflowFlag, attach_workflows
+
+    stored.page.pop("workflows")
+    stored.page["items"][0].pop("competitor_kind")
+    if ordinary:
+        page = await _read(_Reads(COVERED, row=stored), offset=1)
+    else:
+        monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
+        current = (stored.page, stored.computed_at, stored.evidence_parts)
+        page = await stored_leaderboard.answer_from_store(
+            AsyncMock(
+                execute=AsyncMock(return_value=Mock(one_or_none=lambda: current))
+            ),
+            stored,
+            True,
+            LeaderboardModelPage,
+            ("benchmark", BENCHMARK_ID),
+            (False, False),
+            sort=(),
+            offset=1,
+            limit=1,
+            table=AnalyzeModelStats,
+        )
+    assert page is not None and page.items == [] and page.total == 1
+    attach_workflows(page, [TaskWorkflowFlag(("team-harness",), True)])
+    assert page.workflows is not None
+    assert page.workflows.counts == {"single": 0, "team": 0, "unresolved": 1}
+    assert page.workflows.modes == ["team", "multi_step"]
 
 
 async def test_the_owner_and_other_audiences_never_reach_the_readers_page(

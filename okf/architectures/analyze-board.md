@@ -826,6 +826,11 @@ saved task becomes private, that read returns 404 while the old page awaits its 
 custom Standard, dataset group and model setup pages alike (`answer_from_store`, the one path
 all three share), logged `leaderboard_building reason=coverage`; that build's wake re-reads it.
 
+For a stored Standard or Model Groups page without `workflows`, the REST reader counts
+competitors and collects facets from the full ranked and incomplete rows before pagination.
+It adds modes from the selected visible tasks. A row without a competitor kind counts as
+`unresolved`. A page with a saved descriptor keeps it.
+
 Since 2026-12-24 the store's answer to each such read is logged too, as
 `leaderboard_store_read kind= owner= answer=` (`store_read`, at INFO, with no account), so a slow
 read can be told from its lines, which carry no request id and join to a request by container and

@@ -64,3 +64,9 @@
   kind: reread
   status: pass
   method: "Reread decision 6 and the edited leaderboard passages against automatic_group_row, the pool pin predicate, group locking, live_workflows after projection, the stored rounds writer, settlement and snapshot. This covers configuration-derived metadata. Other sections and browser behavior were not rechecked."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T09:57:02.010190Z"
+  kind: reread
+  status: pass
+  method: "Read the stored page and ordinary reader passages against stored_page_window, answer_from_store, reader_stored_page, row_workflows, extract_workflow_facets and the three task mode callers. Other sections and browser behavior were not rechecked."

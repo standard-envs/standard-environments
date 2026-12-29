@@ -911,3 +911,121 @@ def test_model_workflows_count_each_configured_group_once() -> None:
     leaderboard_workflows.attach_workflows(page, [task])
     assert page.workflows is not None
     assert page.workflows.counts["single"] == 2
+
+
+@pytest.mark.parametrize("dataset", [False, True], ids=["benchmark", "dataset"])
+async def test_stored_group_keeps_off_page_facets_and_selected_task_modes(
+    monkeypatch: pytest.MonkeyPatch, dataset: bool
+) -> None:
+    """A later page keeps the first roster and the selected task's mode."""
+    from datetime import UTC, datetime
+
+    from custom_benchmarks_unit_support import OWNER, benchmark, task
+
+    from ge_api.db.tables import AnalyzeDatasetStats, AnalyzeGroupStats
+    from ge_api.leaderboard_serialization import public_configuration
+    from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardComparisonGroup
+    from ge_api.services import custom_benchmark_leaderboard as custom
+    from ge_api.services import stored_leaderboard
+    from ge_api.services.leaderboard_evidence_parts import split_evidence
+
+    held = benchmark()
+    member = task("plan", tags=["multi-step"])
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Plan", task_ids=[member.task_id]
+    )
+    config = _team_config(
+        {"dev": {"role": "builder", "labels": {"rung": "high"}, "model": "m"}}
+    )
+    rows = [
+        dict(
+            configuration_id=str(rank),
+            configuration=public_configuration(original, [], levels=()),
+            rank=rank,
+            mean_score=1 / rank,
+            completed_rounds=1,
+            task_count=1,
+            covered_tasks=1,
+            next_round_covered_tasks=0,
+            pass_at_k={},
+            evidence=[],
+            **initial_metadata(original).model_dump(),
+        )
+        for rank, original in enumerate([config, _single_config()], 1)
+    ]
+    payload = BenchmarkLeaderboardPage.model_validate(
+        dict(
+            benchmark_id=held.benchmark_id,
+            group_id=group.group_id,
+            items=rows,
+            total=2,
+            limit=2,
+            offset=0,
+            revision="r",
+            revisions=[],
+            incomplete=[],
+            unresolved_group_ids=[],
+        )
+    ).model_dump(mode="json")
+    payload["task_keys"] = [str(member.task_id)]
+    stored = SimpleNamespace(board_id=uuid4(), page_id=uuid4(), page=payload)
+    parts = {
+        p.part: {"digest": p.digest, "content": p.content}
+        for p in split_evidence(payload, stored.page_id)
+    }
+    current = (payload, datetime.now(UTC), parts)
+    session = MagicMock(
+        execute=AsyncMock(return_value=MagicMock(one_or_none=lambda: current))
+    )
+    monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
+    result = await stored_leaderboard.answer_from_store(
+        session,
+        stored,
+        True,
+        BenchmarkLeaderboardPage,
+        ("dataset" if dataset else "benchmark", held.benchmark_id),
+        (False, False),
+        sort=(),
+        offset=1,
+        limit=1,
+        table=AnalyzeDatasetStats if dataset else AnalyzeGroupStats,
+    )
+    if dataset:
+        row = SimpleNamespace(kind="public", definition=group.model_dump(mode="json"))
+        monkeypatch.setattr(
+            dataset_groups, "readable_group", AsyncMock(return_value=row)
+        )
+        monkeypatch.setattr(
+            dataset_groups, "stored_dataset_page", AsyncMock(return_value=result)
+        )
+        monkeypatch.setattr(
+            dataset_groups, "_members", AsyncMock(return_value=[member])
+        )
+        page = await dataset_groups.dataset_group_page(
+            session,
+            held.benchmark_id,
+            group.group_id,
+            OWNER,
+            partition_id=None,
+            offset=1,
+            limit=1,
+        )
+    else:
+        monkeypatch.setattr(
+            custom, "stored_leaderboard_page", AsyncMock(return_value=result)
+        )
+        page = await custom.read_leaderboard(
+            cast(Any, _Session([(member.tags, False)])),
+            held,
+            OWNER,
+            revision=None,
+            group_id=group.group_id,
+            offset=1,
+            limit=1,
+        )
+    assert [row.configuration_id for row in page.items] == ["2"]
+    assert page.workflows is not None
+    assert page.workflows.counts == {"single": 1, "team": 1, "unresolved": 0}
+    assert page.workflows.roles == ["builder"]
+    assert page.workflows.label_keys == ["rung"]
+    assert page.workflows.modes == ["single", "team", "multi_step", "mixed"]

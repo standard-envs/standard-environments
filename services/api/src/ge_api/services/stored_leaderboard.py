@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -42,6 +43,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
+from ge_api.services.leaderboard_workflows import row_workflows
 from ge_api.services.observability import (
     authorize_trial_set,
     readable_trial_sets,
@@ -421,6 +423,33 @@ async def _build_pending(
     return bool(boards) and bool(await marks_of(session, boards, owed=owed))
 
 
+def stored_page_window[PageT: BenchmarkLeaderboardPage](
+    page: PageT,
+    *,
+    sort: Sequence[SortKey],
+    offset: int,
+    limit: int,
+    updating: bool,
+    stale: bool,
+    computed_at: datetime,
+    board_computed_at: datetime,
+) -> PageT:
+    """Keep the whole board's facets before cutting an authorized page for this read."""
+    if page.workflows is None:
+        page._row_workflows = row_workflows(page)
+    return page.model_copy(
+        update={
+            "items": sort_rows(page.items, sort)[offset : offset + limit],
+            "limit": limit,
+            "offset": offset,
+            "scores_updating": updating,
+            "scores_stale": stale,
+            "computed_at": computed_at,
+            "board_computed_at": board_computed_at,
+        }
+    )
+
+
 async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
     session: AsyncSession,
     stored: Any,
@@ -511,17 +540,15 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         return None
     store_read(owner, "stored")
     updating, stale = flags
-    rows: list[Any] = page.items
-    return page.model_copy(
-        update={
-            "items": sort_rows(rows, sort)[offset : offset + limit],
-            "limit": limit,
-            "offset": offset,
-            "scores_updating": updating or bool(marks),
-            "scores_stale": stale,
-            "computed_at": current[1],
-            "board_computed_at": current[1],
-        }
+    return stored_page_window(
+        page,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+        updating=updating or bool(marks),
+        stale=stale,
+        computed_at=current[1],
+        board_computed_at=current[1],
     )
 
 

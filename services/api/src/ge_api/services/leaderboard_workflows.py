@@ -151,14 +151,22 @@ async def load_task_workflow_flags(
     return [TaskWorkflowFlag(tuple(tags or ()), steps) for tags, steps in result.all()]
 
 
+def row_workflows(page: BenchmarkLeaderboardPage) -> LeaderboardWorkflowsRead:
+    """Count each ranked or incomplete competitor once across the full page."""
+    rows = {
+        getattr(row, "model_group_id", None) or row.configuration_id: row
+        for row in (*page.items, *page.incomplete)
+    }
+    return workflow_descriptor(rows=rows.values())
+
+
 def attach_workflows(page: BenchmarkLeaderboardPage, tasks: Iterable[Any]) -> None:
-    """Preserve the complete descriptor when a stored page has been sliced."""
+    """Add visible task modes to a stored page missing its descriptor."""
     if page.workflows is None:
-        rows = {
-            getattr(row, "model_group_id", None) or row.configuration_id: row
-            for row in (*page.items, *page.incomplete)
-        }
-        page.workflows = workflow_descriptor(tasks, rows.values())
+        base = page._row_workflows or row_workflows(page)
+        page.workflows = base.model_copy(
+            update={"modes": workflow_descriptor(tasks, base=base).modes}
+        )
 
 
 def live_workflows(

@@ -22,9 +22,10 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
-from ge_api.services.leaderboard_sort import SortKey, sort_rows
+from ge_api.services.leaderboard_sort import SortKey
 from ge_api.services.organization_access import own_organizations
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.stored_leaderboard import stored_page_window
 from ge_api.services.task_access import benchmark_grant, public_benchmark, visible_to
 from ge_api.services.visibility import job_evidence_allowed
 from ge_core.ports.identity import Principal
@@ -201,16 +202,14 @@ async def reader_stored_page(
     # Review (add the board's marks to `updating`) shown invalid: a reader page keeps
     # no board parts (ADR-0056), so its board holds no mark to add.
     updating, stale = flags
-    rows: list[Any] = page.items
-    return page.model_copy(
-        update={
-            "items": sort_rows(rows, sort)[offset : offset + limit],
-            "limit": limit,
-            "offset": offset,
-            "scores_updating": updating,
-            "scores_stale": stale,
-            "computed_at": row.computed_at,
-            # This page is stored after the owner's board, which the status names.
-            "board_computed_at": row.owner_computed_at,
-        }
+    return stored_page_window(
+        page,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+        updating=updating,
+        stale=stale,
+        computed_at=row.computed_at,
+        # This page is stored after the owner's board, which the status names.
+        board_computed_at=row.owner_computed_at,
     )

@@ -88,6 +88,8 @@ def automatic_group_row(
         group_id=group_id,
         name=AUTOMATIC_GROUP_NAME,
         task_ids=[task.task_id for task in members],
+        # Review (mixed pins) checked on live and folded evidence. Each family
+        # already stops at its own pin before this shared range applies.
         task_version_to=max(task.version for task in members),
     )
     return LeaderboardGroup(
