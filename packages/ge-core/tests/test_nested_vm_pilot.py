@@ -2,6 +2,7 @@
 
 import hashlib
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -68,7 +69,7 @@ def test_isolated_batch_jobs() -> None:
         assert nic.no_external_ip_address
         (group,) = job.task_groups
         assert group.task_count == 1
-        assert group.task_spec.max_run_duration.total_seconds() == 300
+        assert group.task_spec.max_run_duration == timedelta(seconds=300)
         runner = group.task_spec.runnables[-1].container
         assert not runner.volumes
         assert runner.image_uri == IMAGE
