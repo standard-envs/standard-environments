@@ -762,11 +762,12 @@ def test_a_turn_is_priced_by_what_it_says_of_its_cache_and_requests(
     [
         (DEV_CHECK, {**_tokens(100, 10), "cache_write": 7}, 7),
         (None, {**_tokens(100, 10), "cache_write": 7}, 7),
+        (None, {"input": 100, "output": 10, "cache_write": 7}, 7),
         (None, {"input": 100, "output": 10}, None),
         # More than the trace's whole input cannot be part of it.
         (DEV_CHECK, {**_tokens(100, 10), "cache_write": 701}, None),
     ],
-    ids=["trace says none", "hub alone", "never recorded", "past the input"],
+    ids=["trace says none", "hub alone", "one bucket", "never recorded", "past input"],
 )
 def test_cache_writes_come_from_the_hub_only_where_it_counted_them(
     tmp_path: Path, trace: Any, tokens: dict[str, int], written: int | None

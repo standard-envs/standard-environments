@@ -1,5 +1,6 @@
 """One seat can run models from several providers during one trial."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -97,6 +98,30 @@ async def test_frozen_rate_applies_only_to_its_model_and_request_fee() -> None:
     assert result.estimated_usd == pytest.approx(0.0113 + 0.0026)
     assert "frozen" in result.cost_source
     assert result.measured_usd is None
+
+
+@pytest.mark.parametrize("bucket", ["cache_read", "cache_write"])
+def test_a_catalog_price_needs_each_count_that_has_its_own_rate(bucket: str) -> None:
+    """A count of 0 was recorded and None was not; a model without a rate of its own for
+    those tokens is priced either way."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    def priced(count: int | None) -> int:
+        """How many of one call are priced with *count* in the bucket."""
+        call = SeatCall("anthropic", "claude-sonnet-5-5", 1000, 100)
+        call = (
+            replace(call, cache_read=count)
+            if bucket == "cache_read"
+            else replace(call, cache_write=count)
+        )
+        return seat_cost([call], prices={}).priced_calls
+
+    assert (priced(0), priced(None)) == (1, 0)
+    entry = litellm.model_cost["claude-sonnet-5-5"]
+    flat = {key: value for key, value in entry.items() if not key.startswith("cache_")}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(litellm.model_cost, "claude-sonnet-5-5", flat)
+        assert priced(None) == 1
 
 
 def test_recorded_calls_supersede_estimates_only_for_the_same_request() -> None:
