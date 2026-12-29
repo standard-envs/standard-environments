@@ -185,6 +185,8 @@ def measure_playback(
     observe: Observer,
 ) -> None:
     """Show *observe* an artifact whose saved playback is already current."""
+    # Review finding (a read error fails the job) shown invalid: the job is tried again
+    # and the saved page still served, where a row stored as unread would stay.
     try:
         document, sealed = read_playback(resolved, path)
     except TooLarge:

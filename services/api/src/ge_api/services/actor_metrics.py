@@ -299,8 +299,7 @@ def _read_hub(
 def _cache_writes(
     usage: Mapping[str, Any], buckets: Mapping[str, Any], n_in: int | None, cached: Any
 ) -> int | None:
-    """The cache writes a trace sealed, else those its hub counted, which must fit the
-    seat's input; None when neither recorded any."""
+    """Cache writes a trace sealed, else its hub's where they fit the seat's input."""
     extra = mapping(usage.get("extra"))
     sealed = next((extra[key] for key in WRITE_TOTAL_KEYS if key in extra), None)
     counted = (metric_number(buckets.get(k), count=True) for k in _HUB_BUCKETS[3:])
@@ -507,8 +506,7 @@ class ActorPass:
         )
 
     def _phase(self, resolved: ResolvedTrialArtifacts, step: str) -> _Part:
-        """One step: its only agent's trace, under Harbor's own usage and times. A
-        team's step has Harbor's alone, as one trace is not the step's."""
+        """Harbor's figures over its one agent's trace; a team's step has only those."""
         record = self.steps.get(step, {})
         team = self._seated(step)
         trace = None if team else self.traces.get(step, {}).get("")
