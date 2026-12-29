@@ -194,6 +194,8 @@ def test_model_page_counts_matching_unranked_rows(
                         **row["configuration"],
                     }
                 ]
+    else:
+        page["workflows"] = GOLDEN["workflows"]
     for row in rows[2:]:
         row.update(rank=None, completed_rounds=0, unfinished=True)
     page.update(benchmark_id=str(OWNER), items=rows, incomplete=rows[2:], total=4)
