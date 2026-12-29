@@ -525,6 +525,15 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
             "appearances": [{"role": "orchestrator", "seat_trials": 2}],
             "matched_substitutions": [],
         },
+        "workflow_steps": [
+            {
+                "config": "c1",
+                "step": "plan",
+                "trials": 2,
+                "dimensions": {HIDDEN: {"mean": 0.5, "n": 2}},
+            },
+            {"config": "c2", "step": "run", "trials": 1},
+        ],
         "team_seats": [
             {
                 "config": "c1",
@@ -550,12 +559,19 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     names, cases = {HIDDEN: "hidden task 1"}, {CASE: "hidden case 1"}
     texts = _texts(document)
     assert '["team_roles"]' in dict(texts)
+    assert [name for name, _ in texts if name.startswith('["workflow_steps"')] == [
+        '["workflow_steps"]'
+    ]
     body, _ = await _serve(monkeypatch, names, cases, texts)
     served = _loads(body)
     assert not {HIDDEN, CASE} & _strings(served)
     board = served["board"]
     assert board["workflow_modes"] == ["team"]
     assert board["team_roles"] == document["team_roles"]
+    assert board["workflow_steps"][0]["dimensions"] == {
+        "hidden task 1": {"mean": 0.5, "n": 2}
+    }
+    assert board["workflow_steps"][1] == {"config": "c2", "step": "run", "trials": 1}
     assert board["team_seats"] == document["team_seats"]
     assert board["team_seat_tasks"] == [
         {

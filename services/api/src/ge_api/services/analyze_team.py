@@ -241,6 +241,12 @@ _SEAT_NUM_SPECS: tuple[tuple[str, int], ...] = tuple(
     )
     for k in keys.split()
 )
+_SEAT_ONLY = {
+    "n_steps_mean",
+    "unpriced_requests_total",
+    "assignment_count_mean",
+    "team_reward_mean",
+}
 _SEAT_INT_KEYS = ("ttft_trials", "estimated_cost_trials")
 
 
@@ -282,11 +288,10 @@ _SEAT_ID_FIELDS = (
 )
 
 
-def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Format direct metrics shared by seats and roles."""
-    seat_trials = _int(row.get("seat_trials"))
-    scored = _int(row.get("scored_trials"))
-    assigned = _int(row.get("assigned_trials"))
+def _actor_fields(
+    row: Mapping[str, Any], scored: int, *, step: bool = False
+) -> dict[str, Any]:
+    """Format usage metrics shared by seats, roles and steps."""
     priced = _int(row.get("cost_priced_trials"))
     known = (
         _int(row["known_cost_trials"])
@@ -294,11 +299,6 @@ def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
         else max(priced, _int(row.get("estimated_cost_trials")))
     )
     return {
-        "seat_trials": seat_trials,
-        "scored_trials": scored,
-        "lifecycle": {s: _int(row.get(s)) for s in _LIFECYCLE},
-        "assigned_trials": assigned,
-        "assignment_rate": round(assigned / seat_trials, 4) if seat_trials else None,
         "cost_priced_trials": priced,
         "cost_coverage": _coverage(
             row.get("priced_calls"),
@@ -309,7 +309,28 @@ def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "tool_mix": _tool_mix(row),
         **{key: _int(row.get(key)) for key in _SEAT_INT_KEYS},
-        **{key: _num(row.get(key), d) for key, d in _SEAT_NUM_SPECS},
+        **{
+            key: _num(
+                row.get(key), None if step and d == 0 and key.endswith("_mean") else d
+            )
+            for key, d in _SEAT_NUM_SPECS
+            if not step or key not in _SEAT_ONLY
+        },
+    }
+
+
+def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Format direct metrics shared by seats and roles."""
+    seat_trials = _int(row.get("seat_trials"))
+    scored = _int(row.get("scored_trials"))
+    assigned = _int(row.get("assigned_trials"))
+    return {
+        "seat_trials": seat_trials,
+        "scored_trials": scored,
+        "lifecycle": {s: _int(row.get(s)) for s in _LIFECYCLE},
+        "assigned_trials": assigned,
+        "assignment_rate": round(assigned / seat_trials, 4) if seat_trials else None,
+        **_actor_fields(row, scored),
     }
 
 
@@ -685,6 +706,43 @@ def build_team_seat_tasks(
     return parts
 
 
+def _workflow_steps(
+    rows: Sequence[Mapping[str, Any]], seats: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Attach step usage to the matching seat and keep grade dimensions on phases."""
+    by_seat = {(s["config"], s["seat_name"]): s for s in seats}
+    phases = []
+    for row in rows:
+        config, seat = row["config"], row["seat_name"]
+        trials = _int(row["trials"])
+        entry = _strip_none(
+            {
+                "step": row["step"],
+                "trials": trials,
+                **_actor_fields(row, trials, step=True),
+            }
+        )
+        if seat is not None:
+            if (target := by_seat.get((config, seat))) is not None:
+                target.setdefault("steps", []).append(entry)
+            continue
+        entry["config"] = config
+        dimensions = {
+            name: {"mean": mean, "n": _int(values["n"])}
+            for name, values in (row.get("dimensions") or {}).items()
+            if (mean := _num(values["mean"], 6)) is not None
+        }
+        if dimensions:
+            entry["dimensions"] = dimensions
+        if reward := dimensions.get("reward"):
+            entry["reward_mean"] = reward["mean"]
+            entry["reward_trials"] = reward["n"]
+        if findings := dimensions.get("findings"):
+            entry["findings_mean"] = findings["mean"]
+        phases.append(entry)
+    return phases
+
+
 def build_team_sections(
     *,
     configs_meta: Sequence[Mapping[str, Any]],
@@ -695,6 +753,7 @@ def build_team_sections(
     values: Sequence[TrialValue] = (),
     map_rows: Sequence[Mapping[str, Any]] = (),
     match_rows: Sequence[Mapping[str, Any]] = (),
+    step_rows: Sequence[Mapping[str, Any]] = (),
     has_steps: bool = False,
 ) -> dict[str, Any]:
     """Assemble the team roster and rollups off the event loop."""
@@ -703,10 +762,17 @@ def build_team_sections(
         _matched_substitutions(team_options, match_rows, values) if match_rows else []
     )
     team_roles = build_team_roles(role_rows, matches) if role_rows or matches else None
+    team_seats = format_team_seats(seat_rows, map_rows)
     return {
         "team_meta": team_meta,
         "workflow_modes": workflow_modes(configs_meta, team_meta, has_steps),
-        "team_seats": format_team_seats(seat_rows, map_rows),
+        "team_seats": team_seats,
         "team_roles": team_roles,
         "team_seat_tasks": build_team_seat_tasks(task_rows),
+        "workflow_steps": _workflow_steps(step_rows, team_seats),
+        "oversized": {
+            row["config"]: count
+            for row in step_rows
+            if (count := _int(row.get("oversized_reward_records")))
+        },
     }

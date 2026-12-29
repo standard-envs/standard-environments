@@ -49,7 +49,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | PR 03 built lineup identity. PR #5062 records package funding and displays inferred run-group rosters. Package scoring admission and historical backfill are tracked in `STA-1837-C`. |
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b, steps, the hub's call log and session files in PR 04c, the hub's record of its seats in PR 04d |
-| 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | built (PR 06: roster, `team_seats`, `team_seat_tasks`; PR 06b adds substitutions and bounded skill/MCP name maps; `workflow_steps` & `team_seats[*].steps` in `STA-1840-C`; `team_roles` in `STA-1840-D`) |
+| 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | built (PR 06: roster, `team_seats`, `team_seat_tasks`; PR 06b adds substitutions and bounded skill/MCP name maps; PR 06c adds workflow and seat steps; PR 06d adds roles) |
 | 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero are built. Standard and Model groups display rosters and workflow filters. Analyze workflow views follow in PR 09. |
 
 ## Context
@@ -91,10 +91,11 @@ they were.
    some of these figures and does not hold the queue: 2 GiB of sessions took 67 to 156 s, and a full budget
    about 12 s, or up to 22 s on a busy host (synthetic files, 2026-12-29 and 2026-12-30).
 5. **The figures are parts of the board.** A rebuild reads the seat rows in its read phase, outside any
-   write transaction, and stores `["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]`
-   beside the parts of [ADR-0089](adr-0089-analyze-first-view-parts.md).
+   write transaction, and stores `["team_seats"]`, `["team_seat_tasks"]`, `["team_roles"]` and
+   `["workflow_steps"]` beside the parts of [ADR-0089](adr-0089-analyze-first-view-parts.md).
    It keeps sanitized `configurations[*].team` and optional `workflow_modes` in `["board"]`.
-   `["workflow_steps", <config>]` and `team_seats[*].steps` follow in `STA-1840-C`.
+   - Workflow usage, counted grade dimensions and `team_seats[*].steps` share
+     [one ranking per configuration](../architectures/analyze-board.md#stored-as-parts).
    - The join is on `trial_outcomes.root_trial_id`, because a Replace regrade keeps its seats on the run it
      regrades ([ADR-0067](adr-0067-run-facts-and-grade-facts.md)).
    - Their digest is `first_view.team_later`. `first_view.later` keeps its meaning, so a page from an older
@@ -185,8 +186,7 @@ read. The table sizes and row widths were chosen for the test and are not produc
   seats returned, 373.2 ms warm median, 0 disk spill. Adversarial 32-config × 500-task × 100-seat
   `TEAM_SEATS` board-wide final-join budget (`MAX_BOARD_SEAT_ROWS = 160,000`): 320 seats across
   32 configs, 160,000 joined rows (<=160,000), 1,843.1 ms warm median, 0 disk spill.
-  These measurements predate PR 06b. `workflow_steps` and `team_seats[*].steps`
-  follow in `STA-1840-C`.
+  These measurements predate PR 06b and the step rollups in PR 06c.
 - On PostgreSQL 18.7 with 4 MB `work_mem`, 500 tasks × 8 attempts each had one seat
   with 256 KiB repeated strings in the role, planned model and label value. The bounded
   role query produced one 565-byte compact part. Neither automatic nor forced generic

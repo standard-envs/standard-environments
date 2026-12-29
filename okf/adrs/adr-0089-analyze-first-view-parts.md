@@ -113,8 +113,8 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    and every figure over the whole board, is read as stored. A test on each side holds the two
    workings to one file, `sector-folds.json`.
 10. **Team lazy parts carry their own digest, `first_view.team_later` (STA-1840).**
-    `TEAM_APART` stores `["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]` once
-    per board. It leaves no placeholders in `["board"]`, so readers from an earlier release
+    `TEAM_APART` stores `["team_seats"]`, `["team_seat_tasks"]`, `["team_roles"]` and
+    `["workflow_steps"]` once per board. It leaves no placeholders in `["board"]`, so readers from an earlier release
     can assemble the sections in any order. The existing `analyzeBoards.values` and
     `publicValues` queries deliver the parts, and REST assembles them into the document.
     Their names and digests hash into `first_view.team_later`, omitted when a board has none.

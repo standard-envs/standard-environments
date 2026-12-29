@@ -35,7 +35,7 @@ SPLIT: dict[str, tuple[str, ...]] = {
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
 #: Team sections stored as unkeyed lazy parts, hashed in `first_view.team_later`.
-TEAM_APART = ("team_seats", "team_seat_tasks", "team_roles")
+TEAM_APART = ("team_seats", "team_seat_tasks", "team_roles", "workflow_steps")
 REST = "board"
 
 

@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:31.815389Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections on startup, lazy parts, ranking and measurements against analyze_queries.py, analyze_team.py, analyze_stats.py, analyze_parts.py and Zero queries.ts. Checked local PostgreSQL plans and counts. Did not reread unrelated sections."
+  details: "Recorded workflow step parts, reward provenance, overflow and selective startup repair."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:31.815389Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections on startup, lazy parts, ranking and measurements against analyze_queries.py, analyze_team.py, analyze_stats.py, analyze_parts.py and Zero queries.ts. Checked local PostgreSQL plans and counts. Did not reread unrelated sections."
+  details: "Recorded workflow step parts, reward provenance, overflow and selective startup repair."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:31.815389Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections on startup, lazy parts, ranking and measurements against analyze_queries.py, analyze_team.py, analyze_stats.py, analyze_parts.py and Zero queries.ts. Checked local PostgreSQL plans and counts. Did not reread unrelated sections."
+  details: "Recorded workflow step parts, reward provenance, overflow and selective startup repair."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:33.350646Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for workflow_steps, workflow_modes, step_rollups, team_seats, team_later, TEAM_SPLIT and oversized_reward_records. No matches. Did not read the full note."
+  details: "Dependency on analyze-board.md."

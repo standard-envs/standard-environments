@@ -1190,7 +1190,9 @@ boards rebuild once; since 2026-12-22 (STA-1232) it includes `written_calls`, wh
 built after Tool calls and MCP calls took the counts Tools called lists. A board without the
 `tools_by_task` key (`TOOLS_BY_TASK`, STA-1307) is marked only when a run group's tasks have uneven
 repeats, read from its Tool calls cells: with even repeats both averages are equal (3 of 32 stored
-boards, read-only on production, 2026-12-22). Since 2026-12-22 (STA-1224)
+boards, read-only on production, 2026-12-22). The step check marks a board if its stored
+`workflow_modes` contains `multi_step` and it lacks `step_rollups`. A rebuild with declared steps
+writes the marker even if no phase rows have arrived yet (STA-1840-C). Since 2026-12-22 (STA-1224)
 the same query also marks a board whose stored
 `metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
 as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
@@ -2075,10 +2077,9 @@ reads it yet.
   multi-step boards also store sanitized `configurations[*].team` roster metadata and optional
   `workflow_modes` (derived from team detection and declared task steps `has_steps`, with no
   `trial_rewards` slash scan) in `["board"]`, plus unkeyed lazy document parts popped by
-  `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]`). No empty
+  `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]`, `["team_roles"]` and `["workflow_steps"]`). No empty
   placeholders remain in `["board"]` to overwrite these parts when earlier readers
-  assemble them during a rolling deploy. Workflow-step rollups
-  (`["workflow_steps", <config>]` and `team_seats[*].steps`) follow in `STA-1840-C`. Each seat inside
+  assemble them during a rolling deploy. Each seat inside
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
   unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
   rows per config before `GROUP BY` (`CROSS JOIN LATERAL` over `tm.trial_id = ANY(ct.trial_ids)`
@@ -2111,6 +2112,23 @@ reads it yet.
   names, identity fields, and labels via shared `leaderboard_workflows.safe_team_text` /
   `safe_team_labels` (dropping unsafe seat names, private paths, and secret markers), and no
   part holds `startup_error`, `trajectory_path`, or `trace_digest`.
+- A board reads steps when any selected task has `runtime_has_explicit_steps` or the
+  `multi-step` tag (STA-1840-C). Undeclared phase rows alone cannot trigger the read.
+  A plain single-agent board with a `judge/quality` reward runs zero actor queries.
+  For each configuration, scored roots contribute their phase rows. The 50 most frequent
+  uncompressed phase names of stored size at most 256 bytes keep their names, breaking
+  ties in C order. The reserved name `__other__` and every excluded phase share one bucket.
+  Usage, rewards and `team_seats[*].steps` use the same names. A seat must be among the
+  configuration's retained seats and on the root's roster. Totals and means use the
+  contributing records. Each distinct grade counts once toward the bucket's trial count.
+- Step dimensions come from scored `trial_rewards` on the counted grade, including a
+  Replace regrade. The prefix before the first slash must name a projected phase and
+  occur once in the grade's `step_results`. Its verifier must name the full suffix.
+  Repeated step names have ordinal reward keys that cannot identify a single raw phase.
+  There is no dimension count limit. For grades with projected phases, the configuration's
+  `oversized_reward_records` counts scored records whose flattened names are compressed
+  or exceed 256 stored bytes, including root keys that cannot safely be classified.
+  The field is absent at zero.
 - When the seat query returns rows, `TEAM_ROLES` applies the same sample and cumulative
   join budgets as `TEAM_SEATS`. The role query omits the 100-seat display limit.
   It groups retained seats across configurations by role, labels, CLI, model and reasoning.

@@ -103,6 +103,7 @@ from ge_api.services.analyze_parts import (
     OWED,
     SCORE,
     SCORED,
+    TEAM_APART,
     TEAM_ROLES_PART,
     TEAM_SEATS_PART,
     CountedBy,
@@ -1160,6 +1161,12 @@ async def _team_sections(
                 ]
     if not seat_rows and not team_options and not has_steps:
         return None
+    step_rows = []
+    if has_steps:
+        sql = q.TEAM_STEP_SEATS if seat_rows else q.WORKFLOW_STEPS
+        step_rows = [
+            dict(r._mapping) for r in await session.execute(sa.text(sql), binds)
+        ]
     return await asyncio.to_thread(
         build_team_sections,
         configs_meta=chosen["meta"],
@@ -1170,6 +1177,7 @@ async def _team_sections(
         seat_rows=seat_rows,
         role_rows=role_rows,
         task_rows=task_rows,
+        step_rows=step_rows,
         has_steps=has_steps,
     )
 
@@ -1307,15 +1315,17 @@ async def _document(
                 team_info = team_sections["team_meta"].get(cfg_meta["key"])
                 if team_info is not None:
                     cfg_meta["team"] = team_info
+                if skipped := team_sections["oversized"].get(cfg_meta["key"]):
+                    cfg_meta["oversized_reward_records"] = skipped
             if team_sections["workflow_modes"] is not None:
                 document["workflow_modes"] = team_sections["workflow_modes"]
             if team_sections["team_seats"]:
-                document["team_seats"] = team_sections["team_seats"]
                 document[TEAM_COMPARISONS] = True
-            if team_sections["team_roles"]:
-                document["team_roles"] = team_sections["team_roles"]
-            if team_sections["team_seat_tasks"]:
-                document["team_seat_tasks"] = team_sections["team_seat_tasks"]
+            if has_steps:
+                document[STEP_ROLLUPS] = True
+            for section in TEAM_APART:
+                if team_sections[section]:
+                    document[section] = team_sections[section]
     # Up to a second of numpy work per group: off the event loop, so requests move.
     with pass_lap("statistics"):
         stats = await asyncio.to_thread(
@@ -3021,6 +3031,8 @@ BOARD_SECTIONS = (
 #: `BOARD_SECTIONS`: a board without it is wrong only where repeats are uneven.
 TOOLS_BY_TASK = "tools_by_task"
 TEAM_COMPARISONS = "team_comparisons"
+#: A declared multi-step board has tried the phase read, even before extraction.
+STEP_ROLLUPS = "step_rollups"
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
@@ -3090,6 +3102,10 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
                     ~holding(AnalyzeBoardPart.board_id, TEAM_ROLES_PART),
                     ~AnalyzeBoardPart.content.has_key(TEAM_COMPARISONS),
                 ),
+            ),
+            sa.and_(
+                ~AnalyzeBoardPart.content.has_key(STEP_ROLLUPS),
+                AnalyzeBoardPart.content["workflow_modes"].has_key("multi_step"),
             ),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
