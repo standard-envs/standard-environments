@@ -40,6 +40,7 @@ from ge_api.services.bundles import (
     harbor_content_digest_from_entries,
     parse_bundle,
 )
+from ge_api.services.dataset_source_metadata import SourcePublishedAtKind
 from ge_api.services.image_spec import directory_digest
 from ge_api.settings import DEFAULT_MAX_TASK_BYTES
 from ge_core.layer_manifest import (
@@ -225,6 +226,8 @@ class ProvenanceRecord(_ClosedModel):
     license_source: str | None
     source_digest: Digest | None
     source_published_at: datetime | None = None
+    source_published_at_source: str | None = None
+    source_published_at_kind: SourcePublishedAtKind | None = None
     notices: list[str]
 
     @field_validator("source_published_at", mode="before")
@@ -256,6 +259,21 @@ class ProvenanceRecord(_ClosedModel):
             or self.license_source.startswith("urn:")
         ):
             raise ValueError("license source required")
+        if self.source_published_at is None and (
+            self.source_published_at_kind is not None
+            or self.source_published_at_source is not None
+        ):
+            raise ValueError("publication date provenance requires source_published_at")
+        if self.source_published_at_source is not None:
+            if self.source_published_at_kind is None:
+                raise ValueError(
+                    "publication date source requires source_published_at_kind"
+                )
+            if not (
+                self.source_published_at_source.startswith("https://")
+                or self.source_published_at_source.startswith("urn:")
+            ):
+                raise ValueError("invalid source publication date source")
         return self
 
 

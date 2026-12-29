@@ -1,0 +1,63 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:40.436232Z"
+  kind: reread
+  status: pass
+  method: "Read line 381 against dataset_source_metadata.py (_adapter_metadata, _github_metadata, _hugging_face_metadata, resolve_source_metadata), dataset_activities.py (prepare, _approved_source_published_provenance, _curate_candidate), canonical_datasets.py, and dataset_pipelines.py; rest of note not re-read."
+  details: "Documented source_published_at_source/source_published_at_kind persistence and adapter:* pinned-upstream date resolution."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:43.275199Z"
+  kind: reread
+  status: pass
+  method: "Read the provenance row of Top-level fields (line 62) against ProvenanceRecord in harbor_dataset_import.py, curate_dataset in harbor_dataset_curate.py, and _resolve_source_published_at/_publish_locked in harbor_dataset_publish.py; rest of note not re-read."
+  details: "Documented optional source_published_at_source and source_published_at_kind fields and sibling provenance inheritance."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:46.064690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 7 notes for source_published_at, resolve_source_metadata, source_publication_date, and adapter:; only zero-display-sync.md had unrelated matches and services/zero/publication.json is unchanged. None of the 7 notes was re-read."
+  details: "Added unpublished source_published_at_source and source_published_at_kind columns on canonical_dataset_publications and dataset_pipeline_runs and fixed adapter:* metadata resolution."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:46.064690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 7 notes for source_published_at, resolve_source_metadata, source_publication_date, and adapter:; only zero-display-sync.md had unrelated matches and services/zero/publication.json is unchanged. None of the 7 notes was re-read."
+  details: "Added unpublished source_published_at_source and source_published_at_kind columns on canonical_dataset_publications and dataset_pipeline_runs and fixed adapter:* metadata resolution."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:46.064690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 7 notes for source_published_at, resolve_source_metadata, source_publication_date, and adapter:; only zero-display-sync.md had unrelated matches and services/zero/publication.json is unchanged. None of the 7 notes was re-read."
+  details: "Added unpublished source_published_at_source and source_published_at_kind columns on canonical_dataset_publications and dataset_pipeline_runs and fixed adapter:* metadata resolution."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:46.064690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 7 notes for source_published_at, resolve_source_metadata, source_publication_date, and adapter:; only zero-display-sync.md had unrelated matches and services/zero/publication.json is unchanged. None of the 7 notes was re-read."
+  details: "Added unpublished source_published_at_source and source_published_at_kind columns on canonical_dataset_publications and dataset_pipeline_runs and fixed adapter:* metadata resolution."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:46.064690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 7 notes for source_published_at, resolve_source_metadata, source_publication_date, and adapter:; only zero-display-sync.md had unrelated matches and services/zero/publication.json is unchanged. None of the 7 notes was re-read."
+  details: "Added unpublished source_published_at_source and source_published_at_kind columns on canonical_dataset_publications and dataset_pipeline_runs and fixed adapter:* metadata resolution."
+- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:46.064690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 7 notes for source_published_at, resolve_source_metadata, source_publication_date, and adapter:; only zero-display-sync.md had unrelated matches and services/zero/publication.json is unchanged. None of the 7 notes was re-read."
+  details: "Added unpublished source_published_at_source and source_published_at_kind columns on canonical_dataset_publications and dataset_pipeline_runs and fixed adapter:* metadata resolution."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent3/sta-1350-p1-release-provenance"
+  at: "2026-12-29T06:27:46.064690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 7 notes for source_published_at, resolve_source_metadata, source_publication_date, and adapter:; only zero-display-sync.md had unrelated matches and services/zero/publication.json is unchanged. None of the 7 notes was re-read."
+  details: "Added unpublished source_published_at_source and source_published_at_kind columns on canonical_dataset_publications and dataset_pipeline_runs and fixed adapter:* metadata resolution."

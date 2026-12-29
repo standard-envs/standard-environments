@@ -36,6 +36,9 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import PG_DIGEST_REGEX, Base, Timestamp, created_at, digest_check
+from ge_api.services.dataset_source_metadata import SOURCE_PUBLISHED_AT_KINDS
+
+_PUBLISHED_AT_KINDS_SQL = ",".join(repr(kind) for kind in SOURCE_PUBLISHED_AT_KINDS)
 
 
 class DatasetCasGenerationProof(Base):
@@ -131,6 +134,20 @@ class CanonicalDatasetPublication(Base):
         ),
         digest_check("source_digest"),
         sa.CheckConstraint(
+            "source_published_at_kind IS NULL "
+            f"OR source_published_at_kind IN ({_PUBLISHED_AT_KINDS_SQL})",
+            name="published_at_kind_closed",
+        ),
+        sa.CheckConstraint(
+            "(source_published_at IS NOT NULL OR "
+            "(source_published_at_kind IS NULL AND source_published_at_source IS NULL))"
+            " AND (source_published_at_source IS NULL OR "
+            "(source_published_at_kind IS NOT NULL AND "
+            "(source_published_at_source LIKE 'https://%' "
+            "OR source_published_at_source LIKE 'urn:%')))",
+            name="published_at_source_coherent",
+        ),
+        sa.CheckConstraint(
             "signed_in_scored_run_count >= 0", name="signed_in_runs_nonnegative"
         ),
         sa.CheckConstraint(
@@ -164,6 +181,8 @@ class CanonicalDatasetPublication(Base):
     source_upstream: Mapped[str] = mapped_column(sa.Text, nullable=False)
     source_digest: Mapped[str | None] = mapped_column(sa.Text)
     source_published_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    source_published_at_source: Mapped[str | None] = mapped_column(sa.Text)
+    source_published_at_kind: Mapped[str | None] = mapped_column(sa.Text)
     license_expression: Mapped[str] = mapped_column(sa.Text, nullable=False)
     license_source: Mapped[str | None] = mapped_column(sa.Text)
     notices: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)

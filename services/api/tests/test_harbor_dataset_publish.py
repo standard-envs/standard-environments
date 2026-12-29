@@ -549,6 +549,42 @@ async def test_license_change_is_allowed_only_as_a_metadata_backfill(
     assert outcome == expected
 
 
+async def test_license_diff_accepts_added_date_provenance_on_already_dated_row() -> (
+    None
+):
+    """Adding provenance to a dated stored manifest stays a license backfill."""
+    validated = _validated_import()
+    stored = validated.manifest.model_copy(
+        update={
+            "provenance": validated.manifest.provenance.model_copy(
+                update={"source_published_at": FINISHED_AT}
+            )
+        }
+    )
+    incoming = stored.model_copy(
+        update={
+            "provenance": stored.provenance.model_copy(
+                update={
+                    "license_expression": "MIT",
+                    "license_source": "https://example.test/license",
+                    "source_published_at_source": "https://github.com/example/repo",
+                    "source_published_at_kind": "upstream_repo_created",
+                }
+            )
+        }
+    )
+    publication = _publication(
+        validated, license_expression="UNKNOWN", license_source=None
+    )
+    publication.source_published_at = FINISHED_AT
+    storage = AsyncMock()
+    storage.get_prefix.return_value = stored.model_dump_json().encode()
+
+    outcome = await _classify_license_diff(storage, publication, incoming)
+
+    assert outcome == "backfill"
+
+
 @pytest.mark.parametrize(
     ("stored_bytes", "max_manifest_bytes"),
     [
@@ -734,15 +770,21 @@ def test_taxonomy_evidence_expectation_is_the_same_for_every_dataset_version(
 async def test_publish_locked_inherits_earliest_sibling_source_published_at(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A dateless new version inherits the earliest non-null sibling source date."""
+    """A dateless new version inherits the earliest sibling's date and provenance."""
     validated = _validated_import(with_task=False)
     assert validated.manifest.provenance.source_published_at is None
     sibling_date = datetime(2025, 4, 22, 1, 10, 50, tzinfo=UTC)
+    sibling_source = "https://github.com/example/bench"
+    sibling_kind = "upstream_repo_created"
     added: list[object] = []
 
+    sibling_result = Mock()
+    sibling_result.one_or_none = Mock(
+        return_value=(sibling_date, sibling_source, sibling_kind)
+    )
     session = AsyncMock(spec=AsyncSession)
     session.add = Mock(side_effect=added.append)
-    session.scalar = AsyncMock(return_value=sibling_date)
+    session.execute = AsyncMock(return_value=sibling_result)
 
     monkeypatch.setattr(
         "ge_api.services.publication_ranking.publication_families_for_name",
@@ -793,25 +835,42 @@ async def test_publish_locked_inherits_earliest_sibling_source_published_at(
     ]
     assert len(publications) == 1
     assert publications[0].source_published_at == sibling_date
-    session.scalar.assert_awaited_once()
-    compiled = session.scalar.await_args.args[0].compile()
-    query_sql = str(compiled)
-    assert "min(" in query_sql.lower()
-    assert "canonical_dataset_publications.source_published_at IS NOT NULL" in query_sql
+    assert publications[0].source_published_at_source == sibling_source
+    assert publications[0].source_published_at_kind == sibling_kind
+    sibling_queries = [
+        call.args[0].compile()
+        for call in session.execute.await_args_list
+        if call.args
+        and "canonical_dataset_publications.source_published_at IS NOT NULL"
+        in str(call.args[0].compile())
+    ]
+    assert len(sibling_queries) == 1
+    query_sql = str(sibling_queries[0])
     assert "canonical_dataset_publications.name =" in query_sql
-    assert list(compiled.params.values()) == [validated.manifest.dataset.name]
+    assert (
+        "ORDER BY canonical_dataset_publications.source_published_at ASC" in query_sql
+    )
+    assert list(sibling_queries[0].params.values()) == [
+        validated.manifest.dataset.name,
+        1,
+    ]
 
 
 async def test_publish_locked_keeps_manifest_source_published_at_without_sibling_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An explicit manifest source date is written without querying siblings."""
+    """An explicit manifest date and provenance skip the sibling lookup."""
     base = _validated_import(with_task=False)
     manifest_date = datetime(2026, 6, 5, tzinfo=UTC)
+    manifest_source = "https://github.com/example/bench/releases/tag/v1.0.0"
     manifest = base.manifest.model_copy(
         update={
             "provenance": base.manifest.provenance.model_copy(
-                update={"source_published_at": manifest_date}
+                update={
+                    "source_published_at": manifest_date,
+                    "source_published_at_source": manifest_source,
+                    "source_published_at_kind": "upstream_release",
+                }
             )
         }
     )
@@ -827,7 +886,7 @@ async def test_publish_locked_keeps_manifest_source_published_at_without_sibling
 
     session = AsyncMock(spec=AsyncSession)
     session.add = Mock(side_effect=added.append)
-    session.scalar = AsyncMock(return_value=FINISHED_AT)
+    session.execute = AsyncMock()
 
     monkeypatch.setattr(
         "ge_api.services.publication_ranking.publication_families_for_name",
@@ -878,7 +937,16 @@ async def test_publish_locked_keeps_manifest_source_published_at_without_sibling
     ]
     assert len(publications) == 1
     assert publications[0].source_published_at == manifest_date
-    session.scalar.assert_not_awaited()
+    assert publications[0].source_published_at_source == manifest_source
+    assert publications[0].source_published_at_kind == "upstream_release"
+    sibling_queries = [
+        call.args[0].compile()
+        for call in session.execute.await_args_list
+        if call.args
+        and "canonical_dataset_publications.source_published_at IS NOT NULL"
+        in str(call.args[0].compile())
+    ]
+    assert sibling_queries == []
 
 
 async def test_publish_bounds_standalone_workers_and_orders_receipts() -> None:

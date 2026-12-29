@@ -72,6 +72,7 @@ from ge_api.services.dataset_license import (
     LicenseCandidate,
     extract_license,
 )
+from ge_api.services.dataset_source_metadata import SourcePublishedAtKind
 
 # The private names below are imported rather than reimplemented on purpose.
 # Every one of them is an algorithm the importer re-derives and compares against
@@ -1442,6 +1443,8 @@ def curate_dataset(
     source_tasks_path: PurePosixPath = DEFAULT_SOURCE_TASKS_PATH,
     source_upstream: str | None = None,
     source_published_at: datetime | None = None,
+    source_published_at_source: str | None = None,
+    source_published_at_kind: SourcePublishedAtKind | None = None,
     product_metadata: Mapping[str, str | None] | None = None,
     license_evidence: Mapping[str, str] | None = None,
 ) -> CuratedEnvelope:
@@ -1602,6 +1605,8 @@ def curate_dataset(
                 license_source=license_source,
                 source_digest=f"sha256:{dataset.source_revision.value}",
                 source_published_at=source_published_at,
+                source_published_at_source=source_published_at_source,
+                source_published_at_kind=source_published_at_kind,
                 notices=[],
             ),
             tasks=tasks,
@@ -1611,10 +1616,14 @@ def curate_dataset(
     with _refusals(MANIFEST_NAME):
         _validate_manifest(manifest, limits)
     manifest_document = manifest.model_dump(mode="json")
-    if manifest.provenance.source_published_at is None:
-        # Dateless V1 manifests stay byte-compatible with pre-field envelopes;
-        # a real date remains part of the canonical document and its digest.
-        manifest_document["provenance"].pop("source_published_at")
+    for optional_field in (
+        "source_published_at",
+        "source_published_at_source",
+        "source_published_at_kind",
+    ):
+        if getattr(manifest.provenance, optional_field) is None:
+            # Optional provenance fields stay absent when None for byte-compatibility.
+            manifest_document["provenance"].pop(optional_field)
     manifest_digest = write_manifest(root, manifest_document)
 
     unique_bytes = sum(store.blobs.values())

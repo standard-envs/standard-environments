@@ -189,3 +189,117 @@ def test_source_published_dates_backfill_migration_sql_and_dates(
     assert "dolphinbench/dolphinbench" in executed[2]
     assert "swtbench/swtbench" in executed[2]
     assert "terminal-bench-4/terminal-bench-4" in executed[2]
+
+
+def test_source_published_at_provenance_migration_sql_and_dates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Provenance migration adds columns, backfills 32 nulls, and fixes TB 4.1."""
+    from datetime import datetime
+    from importlib import util as importlib_util
+
+    import alembic.op
+
+    from ge_api.db.tables import CanonicalDatasetPublication, DatasetPipelineRun
+    from ge_api.services.dataset_source_metadata import SOURCE_PUBLISHED_AT_KINDS
+
+    path = (
+        API_ROOT
+        / "migrations"
+        / "versions"
+        / "20261229_source_published_at_provenance.py"
+    )
+    spec = importlib_util.spec_from_file_location("m_20261229_provenance", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib_util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    rows = module._BACKFILL_DATES
+    names = [name for name, _, _, _ in rows]
+    assert len(rows) == 32
+    assert len(names) == len(set(names))
+    assert "terminal-bench-4/terminal-bench-4" not in names
+    kinds = [kind for _, _, _, kind in rows]
+    assert kinds.count("upstream_repo_created") == 21
+    assert kinds.count("harbor_hub_fallback") == 11
+    for _, ts, source, kind in rows:
+        parsed = datetime.fromisoformat(ts)
+        assert parsed.tzinfo is not None
+        assert source.startswith("https://")
+        assert kind in SOURCE_PUBLISHED_AT_KINDS
+
+    tb_name, tb_version, tb_old_day, tb_ts, tb_source, tb_kind = module._TB41_CORRECTION
+    assert (tb_name, tb_version, tb_old_day, tb_kind) == (
+        "terminal-bench-4/terminal-bench-4",
+        "1.2.0",
+        "2026-07-23",
+        "upstream_release",
+    )
+    assert datetime.fromisoformat(tb_ts).date().isoformat() == "2026-11-03"
+    assert tb_source.startswith("https://github.com/harbor-framework/terminal-bench/")
+
+    import sqlalchemy as sa
+
+    for table in (
+        CanonicalDatasetPublication.__table__,
+        DatasetPipelineRun.__table__,
+    ):
+        assert isinstance(table, sa.Table)
+        for constraint in table.constraints:
+            if constraint.name is not None:
+                assert len(str(constraint.name).encode()) <= 63
+
+    executed: list[str] = []
+    added_cols: list[tuple[str, str]] = []
+    added_checks: list[tuple[str, str]] = []
+    dropped_cols: list[tuple[str, str]] = []
+    dropped_checks: list[tuple[str, str]] = []
+    monkeypatch.setattr(alembic.op, "execute", executed.append)
+    monkeypatch.setattr(
+        alembic.op,
+        "add_column",
+        lambda table, col: added_cols.append((table, col.name)),
+    )
+    monkeypatch.setattr(
+        alembic.op,
+        "create_check_constraint",
+        lambda name, table, expr: added_checks.append((table, name)),
+    )
+    monkeypatch.setattr(
+        alembic.op,
+        "drop_column",
+        lambda table, name: dropped_cols.append((table, name)),
+    )
+    monkeypatch.setattr(
+        alembic.op,
+        "drop_constraint",
+        lambda name, table, type_=None: dropped_checks.append((table, name)),
+    )
+
+    module.upgrade()
+    module.downgrade()
+
+    assert added_cols == [
+        ("canonical_dataset_publications", "source_published_at_source"),
+        ("canonical_dataset_publications", "source_published_at_kind"),
+        ("dataset_pipeline_runs", "source_published_at_source"),
+        ("dataset_pipeline_runs", "source_published_at_kind"),
+    ]
+    assert added_checks == [
+        ("canonical_dataset_publications", "published_at_kind_closed"),
+        ("canonical_dataset_publications", "published_at_source_coherent"),
+        ("dataset_pipeline_runs", "published_at_kind_closed"),
+        ("dataset_pipeline_runs", "published_at_source_coherent"),
+    ]
+    assert set(dropped_cols) == set(added_cols)
+    assert set(dropped_checks) == set(added_checks)
+    assert len(executed) == 4
+    assert executed[0] == "SET LOCAL lock_timeout = '2s'"
+    assert executed[1].endswith(
+        "WHERE p.name = v.name AND p.source_published_at IS NULL"
+    )
+    assert (
+        "WHERE name = 'terminal-bench-4/terminal-bench-4' AND version = '1.2.0'"
+        in (executed[2])
+    )
+    assert executed[3] == "SET LOCAL lock_timeout = '2s'"

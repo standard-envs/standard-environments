@@ -59,6 +59,7 @@ from ge_api.services.dataset_pipelines import (
     resume_run,
 )
 from ge_api.services.dataset_source_metadata import (
+    SourcePublishedAtKind,
     resolve_source_metadata,
     source_upstream_url,
 )
@@ -301,6 +302,22 @@ def _approved_source_published_at(
     return datetime.combine(parsed, time.min, tzinfo=UTC)
 
 
+def _approved_source_published_provenance(
+    admission_report: AdmissionReport,
+    run: object,
+) -> tuple[str | None, SourcePublishedAtKind | None]:
+    """Return `(source, kind)` matching `_approved_source_published_at`."""
+    metadata = admission_report.product_metadata
+    if metadata is not None and metadata.source_publication_date is not None:
+        return (None, "manual_verified")
+    if getattr(run, "source_published_at", None) is None:
+        return (None, None)
+    return (
+        getattr(run, "source_published_at_source", None),
+        getattr(run, "source_published_at_kind", None),
+    )
+
+
 def _curated_task_tree_digests(envelope: CuratedEnvelope) -> dict[str, str]:
     digests: dict[str, str] = {}
     for task in envelope.manifest.tasks:
@@ -362,15 +379,21 @@ def _curate_candidate(
     definition = context.definition
     name = definition.catalog_dataset_id
     start_pass("dataset_curate", name, tasks=definition.task_count)
+    source_published_at = _approved_source_published_at(
+        admission_report, context.run.source_published_at
+    )
+    source_published_at_source, source_published_at_kind = (
+        _approved_source_published_provenance(admission_report, context.run)
+    )
     envelope = curate_dataset(
         context.source_root,
         attempt_root,
         limits=limits,
         source_tasks_path=context.source_tasks_path,
         source_upstream=source_upstream_url(context.definition.source_id),
-        source_published_at=_approved_source_published_at(
-            admission_report, context.run.source_published_at
-        ),
+        source_published_at=source_published_at,
+        source_published_at_source=source_published_at_source,
+        source_published_at_kind=source_published_at_kind,
         product_metadata=(
             None
             if metadata is None
@@ -871,15 +894,26 @@ class DatasetActivities:
             context.definition.source_id,
             context.definition.source_revision,
         )
+        published_at: datetime | None
+        if source_metadata.published_at is not None:
+            published_at = source_metadata.published_at
+            published_at_source = getattr(source_metadata, "published_at_source", None)
+            published_at_kind = getattr(source_metadata, "published_at_kind", None)
+        else:
+            published_at = context.run.source_published_at
+            published_at_source = getattr(
+                context.run, "source_published_at_source", None
+            )
+            published_at_kind = getattr(context.run, "source_published_at_kind", None)
         await self._update(
             request.run_id,
             preserve_cancel_requested=True,
             status="running",
             stage="prepare",
             started_at=datetime.now(UTC),
-            source_published_at=(
-                source_metadata.published_at or context.run.source_published_at
-            ),
+            source_published_at=published_at,
+            source_published_at_source=published_at_source,
+            source_published_at_kind=published_at_kind,
         )
         return total
 

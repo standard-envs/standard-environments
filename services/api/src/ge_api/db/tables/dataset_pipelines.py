@@ -11,6 +11,9 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check
+from ge_api.services.dataset_source_metadata import SOURCE_PUBLISHED_AT_KINDS
+
+_PUBLISHED_AT_KINDS_SQL = ",".join(repr(kind) for kind in SOURCE_PUBLISHED_AT_KINDS)
 
 #: A run's stages in the order its workflow runs them; a stage write never moves back.
 DATASET_PIPELINE_STAGES = (
@@ -154,6 +157,20 @@ class DatasetPipelineRun(Base):
             "classification_unresolved_total >= 0)",
             name="classification_metrics_nonnegative",
         ),
+        sa.CheckConstraint(
+            "source_published_at_kind IS NULL "
+            f"OR source_published_at_kind IN ({_PUBLISHED_AT_KINDS_SQL})",
+            name="published_at_kind_closed",
+        ),
+        sa.CheckConstraint(
+            "(source_published_at IS NOT NULL OR "
+            "(source_published_at_kind IS NULL AND source_published_at_source IS NULL))"
+            " AND (source_published_at_source IS NULL OR "
+            "(source_published_at_kind IS NOT NULL AND "
+            "(source_published_at_source LIKE 'https://%' "
+            "OR source_published_at_source LIKE 'urn:%')))",
+            name="published_at_source_coherent",
+        ),
         sa.Index(
             "uq_dataset_pipeline_runs_unfinished_definition",
             "definition_id",
@@ -223,6 +240,8 @@ class DatasetPipelineRun(Base):
     walk_seconds: Mapped[float | None] = mapped_column(sa.Float)
     upload_seconds: Mapped[float | None] = mapped_column(sa.Float)
     source_published_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    source_published_at_source: Mapped[str | None] = mapped_column(sa.Text)
+    source_published_at_kind: Mapped[str | None] = mapped_column(sa.Text)
     replay_verified: Mapped[bool | None] = mapped_column(sa.Boolean)
     error_code: Mapped[str | None] = mapped_column(sa.Text)
     error_detail: Mapped[str | None] = mapped_column(sa.Text)
