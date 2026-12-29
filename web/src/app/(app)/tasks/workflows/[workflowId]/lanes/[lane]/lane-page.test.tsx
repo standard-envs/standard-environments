@@ -532,7 +532,8 @@ it.each([
   expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
   made.pause = undefined;
   release();
-  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
+  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
+  expect(within(unsent).queryByText("End report missing")).not.toBeInTheDocument();
   expect(within(unsent).queryByRole("button", { name: "Send end report" })).not.toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.workflow(USER, WF) });
 });
