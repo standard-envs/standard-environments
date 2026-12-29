@@ -48,6 +48,8 @@ function app(first: Answer = { body: evalDocument() }, evalId = EVAL) {
       answer = { body: made.reasons };
     } else if (pathname.endsWith(`${base}/map`)) {
       answer = { body: await made.map };
+    } else if (pathname.endsWith(`${base}/resume-form`)) {
+      answer = { status: 404, body: { detail: "Eval not found" } };
     } else if (pathname.endsWith(`${base}/cancel`) && init?.method === "POST") {
       made.presses += 1;
       answer = await made.onCancel();
