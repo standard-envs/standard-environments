@@ -1,5 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
+import { invalidFilterText } from "@/data/leaderboard-filters";
 import { useWorkflowScope } from "./workflow-scope-url";
 
 /** Read the selected workflow scope using the same URL convention as a shared link. */
@@ -9,6 +10,16 @@ function readScope(params: Record<string, string>) {
 }
 
 afterEach(() => window.history.replaceState(null, "", "/"));
+
+it.each([["\0", undefined], ["review\0draft", undefined], ["review 🏁", "review 🏁"]] as const)("sends only valid shared step text (%j)", (step, expected) => {
+  expect(readScope({ step, min_score: "0.4" }).filters).toMatchObject({ step: expected, min_score: 0.4 });
+});
+
+it("rejects unpaired surrogate code units before filter text reaches a read", () => {
+  expect(invalidFilterText("review\ud800")).toBe(true);
+  expect(invalidFilterText("review\udfff")).toBe(true);
+  expect(invalidFilterText("review 🏁")).toBe(false);
+});
 
 it("drops empty shared seat predicates while preserving valid predicates and the score bound", () => {
   const scope = readScope({ min_score: "0.4", seat_filter: JSON.stringify([{}, { role: [], labels: { ignored: [] } }, { role: ["builder"] }]) });

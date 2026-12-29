@@ -540,11 +540,14 @@ operates on the loaded rows and keeps their original ranks. If the rest of the b
 identify the count as the current page's. Saved Standard and Model groups remain selectable.
 
 The workflow query parameters travel across benchmark tabs. Changing a filter starts the scores at
-the first page. A Standard comparison's REST placeholder retains scores while paging or sorting
+the first page. Model groups also returns to the first page when its owner or setup changes. A
+Standard comparison's REST placeholder retains scores while paging or sorting
 within the same filter set and authorization scope. Active filters can be cleared on a comparison with
-no workflow controls. The filter editor preserves each allowed value in a shared seat predicate.
+no workflow controls. They can be cleared while Standard reports Building. The filter editor
+preserves each allowed value in a shared seat predicate.
 Shared links ignore empty seat predicates, reject predicate lists that exceed the REST limits,
-and discard unsupported grouping names. The Library Standard completion action holds the current
+discard unsupported grouping names, and omit step names the read cannot encode. The Library
+Standard completion action holds the current
 filters until release, then applies any change from a shared link or browser history.
 Changing viewers or losing access to a leaderboard clears the workflow selection. A custom benchmark
 detail refusal (401, 403 or 404) clears it even before the Leaderboard mounts and keeps the selected

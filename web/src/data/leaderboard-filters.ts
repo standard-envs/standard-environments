@@ -72,7 +72,7 @@ function choices(fields: Record<string, string[] | undefined>) {
 }
 
 /** Match the text PostgreSQL accepts in arrays, label objects and step names. */
-function invalidText(value: string) {
+export function invalidFilterText(value: string) {
   return value.includes("\0") || /[\uD800-\uDFFF]/u.test(value);
 }
 
@@ -83,7 +83,7 @@ export function normalizeSeatPredicates(predicates: SeatPredicate[], { dropEmpty
   for (const predicate of predicates) {
     const { labels, ...fields } = predicate;
     const values = choices(fields), keys = choices(labels ?? {});
-    if (Object.keys(labels ?? {}).some(invalidText) || [...values, ...keys].some(([, options]) => options.some(invalidText))) return undefined;
+    if (Object.keys(labels ?? {}).some(invalidFilterText) || [...values, ...keys].some(([, options]) => options.some(invalidFilterText))) return undefined;
     if (!values.length && !keys.length) {
       if (dropEmpty) continue;
       return undefined;
@@ -107,7 +107,7 @@ export function fitsSeatFilterBytes(json: string) {
 export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
   const { min_score: low, max_score: high, step, seat_filters = [] } = filters;
   if ((low !== undefined && !Number.isFinite(low)) || (high !== undefined && !Number.isFinite(high))
-    || (low !== undefined && high !== undefined && low > high) || (step && invalidText(step))) return undefined;
+    || (low !== undefined && high !== undefined && low > high) || (step && invalidFilterText(step))) return undefined;
   if (seat_filters.length && !fitsSeatFilterBytes(JSON.stringify(seat_filters))) return undefined;
   const predicates = normalizeSeatPredicates(seat_filters);
   if (!predicates) return undefined;

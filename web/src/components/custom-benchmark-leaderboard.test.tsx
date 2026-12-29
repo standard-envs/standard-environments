@@ -212,6 +212,20 @@ it("shows Building for a group with no stored page, and reads it again once the 
   expect(screen.queryByText(BUILDING_PAGE)).toBeNull();
 });
 
+it("clears a shared filter while Custom Standard is building", async () => {
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&kind=team`);
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups/summary")) return groupSettings();
+    if (url.includes("competitor_kind=team")) return page({ items: [], total: 0, building: true });
+    return page();
+  });
+
+  expect(await screen.findByText(BUILDING_PAGE)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  expect(lastPageRead(fetch)).not.toContain("competitor_kind");
+});
+
 /** Use the Standard comparison hook for a Library dataset without a Zero page. */
 function LibraryComparison() {
   const comparison = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "dataset", devUserId: "owner" });

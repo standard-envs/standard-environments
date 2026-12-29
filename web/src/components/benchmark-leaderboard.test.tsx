@@ -527,6 +527,20 @@ describe("BenchmarkLeaderboard", () => {
     expect(progress).toHaveBeenCalledTimes(1);
   });
 
+  it("clears a shared filter while Library Standard is building", async () => {
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&kind=team`);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(async (_id, _signal, filters) =>
+      settledBoard({ building: filters?.competitor_kind === "team" }));
+    vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(settledBoard());
+    renderLeaderboard();
+
+    expect(await screen.findByText(BUILDING_PAGE)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeVisible();
+    expect(snapshot.mock.lastCall?.[2]).toBeUndefined();
+  });
+
   it.each([
     { button: "Next incomplete round", incompleteOffset: 1, missingOffset: 0 },
     { button: "Next missing tasks", incompleteOffset: 0, missingOffset: 20 },

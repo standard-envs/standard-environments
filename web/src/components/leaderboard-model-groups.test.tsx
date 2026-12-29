@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
-import { modelGroupKey } from "@/data/leaderboard-model-groups";
+import { modelGroupKey, modelGroupScopes } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
-import { LeaderboardGrouping } from "./leaderboard-model-groups";
+import { LeaderboardGrouping, ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { GROUP, ID, SECOND, SETUP, groupingKey, model, modelUrl, mount, opening, page, resetOpening, row, saved, settings } from "./leaderboard-model-groups.test-support";
 
 /** Open the management panel when it is closed, then find a control inside it. */
@@ -1094,4 +1094,38 @@ it.each(["dataset", "custom"] as const)("restarts %s Model groups pagination whe
   expect(params.get("offset")).toBe("0");
   expect(params.has("step")).toBe(false);
   expect(params.get("min_score")).toBe("0.25");
+});
+
+it.each(["benchmark", "owner kind", "setup"])("starts Model groups at the first page after changing the %s", async (change) => {
+  const fetch = vi.fn(async (url: string) => {
+    const { pathname, searchParams } = new URL(url, "http://localhost");
+    if (pathname.endsWith("/default")) return Response.json(opening.answer);
+    if (pathname.endsWith("/summary")) return Response.json(settings());
+    const offset = Number(searchParams.get("offset"));
+    return Response.json(page({ offset, total: 2, limit: 1 }));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Reuse the same mounted Model groups view while the selected owner changes. */
+  const view = (benchmarkId = ID, ownerKind: "custom" | "dataset" = "custom") => <QueryClientProvider client={client}>
+    <ModelGroupsLeaderboard benchmarkId={benchmarkId} devUserId="owner" ownerKind={ownerKind} />
+  </QueryClientProvider>;
+  const { rerender } = render(view());
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  expect(await screen.findByText("2–2 of 2")).toBeVisible();
+
+  if (change === "setup") {
+    act(() => client.setQueryData(modelGroupScopes.summary(modelGroupKey("custom", "owner", ID, "custom")), settings({ settings_id: SECOND })));
+  } else {
+    rerender(view(change === "benchmark" ? SECOND : ID, change === "owner kind" ? "dataset" : "custom"));
+  }
+
+  expect(await screen.findByText("1–1 of 2", {}, { timeout: 400 })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  if (change === "setup") {
+    act(() => client.setQueryData(modelGroupScopes.summary(modelGroupKey("custom", "owner", ID, "custom")), settings()));
+  } else {
+    rerender(view());
+  }
+  expect(await screen.findByText("1–1 of 2")).toBeVisible();
 });

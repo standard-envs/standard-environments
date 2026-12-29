@@ -191,7 +191,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const noPage = settingsId === null || summaryQuery.data?.groups.length === 0;
   const [filters, rememberSteps] = useLeaderboardStepFilters(scope.filters, JSON.stringify([ownerKey, settingsId]));
   const [position, setPosition] = useState({ key: "", offset: 0 });
-  const selection = JSON.stringify([devUserId, audience, sort, filters]);
+  const selection = JSON.stringify([ownerKey, settingsId, sort, filters]);
+  if (position.offset !== 0 && position.key !== selection) setPosition({ key: selection, offset: 0 });
   const offset = position.key === selection ? position.offset : 0;
   const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort, filters }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;

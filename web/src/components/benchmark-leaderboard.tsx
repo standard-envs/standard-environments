@@ -204,7 +204,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     return <p className="mb-4 py-3 text-faint">Leaderboard unavailable.</p>;
   }
   if (page.building) {
-    return <p role="status" className="mb-4 py-3 text-faint">{BUILDING_PAGE}</p>;
+    return <>{filters && toolbar}<p role="status" className="mb-4 py-3 text-faint">{BUILDING_PAGE}</p></>;
   }
   const shown = page.items.length;
   const visibleColumns = COLUMNS.filter((heading) => !hidden.has(heading));

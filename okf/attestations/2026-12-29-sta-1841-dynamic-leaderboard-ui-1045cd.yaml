@@ -208,3 +208,10 @@
   status: pass
   method: "Read the edited workflow paragraphs against team-facet-bar.tsx, workflow-scope-url.ts, leaderboard-filters.ts, leaderboard_facets.py and benchmark-leaderboard.tsx. Other passages were outside this reread."
   details: "The seat editor uses the REST predicate limit, shared URL parsing omits invalid predicates and groups, and a Library completion keeps its filter scope until release."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T22:54:28.939740Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow passage against leaderboard-model-groups.tsx, benchmark-leaderboard.tsx, custom-benchmark-leaderboard.tsx, workflow-scope-url.ts and leaderboard-filters.ts. Other passages were outside this reread."
+  details: "Model groups resets on an owner or setup change. Building Standard reads keep active filter controls. Shared step text uses the same check as the replica predicates."

@@ -68,7 +68,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   if (!data) return null;
   // A disabled button drops focus, so paging stays enabled while placeholder rows show the prior page's total.
   const settled = !query.isPlaceholderData;
-  if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p role="status">{BUILDING_PAGE}</p></section>;
+  if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}{filters && toolbar}<p role="status">{BUILDING_PAGE}</p></section>;
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>

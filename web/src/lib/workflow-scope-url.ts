@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
+import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
 import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
 import { replaceUrl } from "@/lib/url-view";
 
@@ -58,9 +58,10 @@ function parseScope(search: string) {
   const query = new URLSearchParams(search);
   const low = bound(query.get("min_score")), high = bound(query.get("max_score"));
   const validRange = low === undefined || high === undefined || low <= high;
+  const step = query.get("step");
   const filters = {
     competitor_kind: competitorKind.safeParse(query.get("kind")).data,
-    step: query.get("step") || undefined,
+    step: step && !invalidFilterText(step) ? step : undefined,
     seat_filters: seatPredicates(query.get("seat_filter")),
     min_score: validRange ? low : undefined,
     max_score: validRange ? high : undefined,
