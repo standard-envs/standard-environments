@@ -2,7 +2,7 @@
 
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 
-import { fetchPaidDownload, isApiDownloadUrl, isPlainLeftClick, saveBlob } from "@/lib/download";
+import { isApiDownloadUrl, isPlainLeftClick, savePaidDownload } from "@/lib/download";
 
 /** Anchor for API downloads that preserves link semantics and surfaces HTTP 402/error text inline. */
 export function PaidDownloadLink({
@@ -35,8 +35,7 @@ export function PaidDownloadLink({
     setError(null);
     onError?.(null);
     try {
-      const file = await fetchPaidDownload(href, fallbackFilename);
-      saveBlob(file.filename, file.blob);
+      await savePaidDownload(href, fallbackFilename);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Download failed";
       if (onError) onError(message);

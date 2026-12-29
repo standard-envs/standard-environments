@@ -1,21 +1,30 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { PaidDownloadLink } from "./paid-download-link";
-import { contentDispositionFilename, saveBlob } from "@/lib/download";
-
-vi.mock("@/lib/download", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/download")>()),
-  saveBlob: vi.fn(),
-}));
+import { contentDispositionFilename } from "@/lib/download";
 
 const REMEDY =
   "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
 
+let savedNames: string[] = [];
+
+beforeEach(() => {
+  savedNames = [];
+  vi.stubGlobal("URL", Object.assign(URL, {
+    createObjectURL: vi.fn(() => "blob:test"),
+    revokeObjectURL: vi.fn(),
+  }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    savedNames.push(this.download);
+  });
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  vi.mocked(saveBlob).mockReset();
+  delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
 });
 
 it("parses plain and RFC 5987 Content-Disposition filenames safely", () => {
@@ -43,7 +52,7 @@ it("surfaces HTTP 402 detail inline on plain left-click without saving a blob", 
   await userEvent.click(screen.getByRole("link", { name: "Download bundle" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent(REMEDY);
-  expect(saveBlob).not.toHaveBeenCalled();
+  expect(savedNames).toEqual([]);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
@@ -64,8 +73,7 @@ it("fetches a successful API download once and saves with Content-Disposition fi
 
   await userEvent.click(screen.getByRole("link", { name: "Download bundle" }));
 
-  await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(saveBlob).mock.calls[0]?.[0]).toBe("task-t1.tar.gz");
+  await waitFor(() => expect(savedNames).toEqual(["task-t1.tar.gz"]));
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
@@ -80,7 +88,7 @@ it("falls back cleanly when a non-402 API error has no JSON detail", async () =>
   await userEvent.click(screen.getByRole("link", { name: "Download source" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Download failed with HTTP 404");
-  expect(saveBlob).not.toHaveBeenCalled();
+  expect(savedNames).toEqual([]);
 });
 
 it("leaves external GitHub archive links and modifier-clicks unintercepted", async () => {
@@ -151,6 +159,70 @@ it("delivers errors to onError and clears them when retried", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 
   await userEvent.click(link);
-  await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(savedNames).toEqual(["artifact-0"]));
   expect(onError).toHaveBeenLastCalledWith(null);
+});
+
+it("streams large successful downloads through showSaveFilePicker without buffering a Blob", async () => {
+  const written: Uint8Array[] = [];
+  const writable = new WritableStream<Uint8Array>({
+    write(chunk) {
+      written.push(chunk);
+    },
+  });
+  const picker = vi.fn(async () => ({ createWritable: async () => writable }));
+  Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: picker });
+  const bytes = new TextEncoder().encode("streamed-gz");
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes);
+        controller.close();
+      },
+    }),
+    { status: 200, headers: { "content-disposition": 'attachment; filename="task-1.tar.gz"' } },
+  );
+  const blobSpy = vi.spyOn(response, "blob");
+  vi.stubGlobal("fetch", vi.fn(async () => response));
+
+  render(
+    <PaidDownloadLink href="/api/ge/tasks/t1/archive" fallbackFilename="fallback.tar.gz">
+      Download bundle
+    </PaidDownloadLink>,
+  );
+  await userEvent.click(screen.getByRole("link", { name: "Download bundle" }));
+  await waitFor(() => expect(picker).toHaveBeenCalledWith({ suggestedName: "task-1.tar.gz" }));
+  await waitFor(() => expect(written).toHaveLength(1));
+  expect(new TextDecoder().decode(written[0])).toBe("streamed-gz");
+  expect(blobSpy).not.toHaveBeenCalled();
+  expect(savedNames).toEqual([]);
+});
+
+it("cancels the stream quietly on picker AbortError and falls back to saveBlob on SecurityError", async () => {
+  const cancelAbort = vi.fn(async () => {});
+  const abortStream = new ReadableStream<Uint8Array>({ cancel: cancelAbort });
+  Object.defineProperty(window, "showSaveFilePicker", {
+    configurable: true,
+    value: vi.fn().mockRejectedValueOnce(new DOMException("cancelled", "AbortError"))
+      .mockRejectedValueOnce(new DOMException("expired", "SecurityError")),
+  });
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(abortStream, { status: 200 }))
+    .mockResolvedValueOnce(new Response("fallback-bytes", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(
+    <PaidDownloadLink href="/api/ge/tasks/t1/archive" fallbackFilename="task-1.tar.gz">
+      Download bundle
+    </PaidDownloadLink>,
+  );
+  const link = screen.getByRole("link", { name: "Download bundle" });
+  await userEvent.click(link);
+  await waitFor(() => expect(cancelAbort).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(savedNames).toEqual([]);
+
+  await userEvent.click(link);
+  await waitFor(() => expect(savedNames).toEqual(["task-1.tar.gz"]));
 });

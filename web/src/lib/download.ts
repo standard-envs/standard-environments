@@ -66,12 +66,58 @@ export function contentDispositionFilename(header: string | null): string | null
   return cleaned || null;
 }
 
-/** Fetch one paid API download once, preserving the server's error detail on refusal. */
-export async function fetchPaidDownload(
+interface WritableFileHandleLike {
+  createWritable(): Promise<WritableStream<Uint8Array>>;
+}
+
+type SaveFilePicker = (options: {
+  suggestedName?: string;
+}) => Promise<WritableFileHandleLike>;
+
+/** Stream *body* to a user-chosen file when supported, or return false on cancel or fallback. */
+async function streamWithPicker(
+  body: ReadableStream<Uint8Array>,
+  filename: string,
+): Promise<"saved" | "cancelled" | "fallback"> {
+  const picker =
+    typeof window === "undefined"
+      ? undefined
+      : (window as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker;
+  if (!picker) return "fallback";
+  let handle: WritableFileHandleLike;
+  try {
+    handle = await picker({ suggestedName: filename });
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === "AbortError") {
+      await body.cancel().catch(() => {});
+      return "cancelled";
+    }
+    if (
+      cause instanceof DOMException &&
+      (cause.name === "SecurityError" || cause.name === "NotAllowedError")
+    ) {
+      return "fallback";
+    }
+    await body.cancel().catch(() => {});
+    throw cause;
+  }
+  let writable: WritableStream<Uint8Array>;
+  try {
+    writable = await handle.createWritable();
+  } catch (cause) {
+    await body.cancel().catch(() => {});
+    throw cause;
+  }
+  await body.pipeTo(writable);
+  return "saved";
+}
+
+/** Fetch one paid API download once, preserving error detail and streaming when supported. */
+export async function savePaidDownload(
   url: string,
   fallbackFilename: string,
   signal?: AbortSignal,
-): Promise<{ readonly filename: string; readonly blob: Blob }> {
+): Promise<boolean> {
   const response = await fetch(url, { method: "GET", cache: "no-store", signal });
   if (!response.ok) {
     throw new ApiRequestError(
@@ -81,5 +127,11 @@ export async function fetchPaidDownload(
   }
   const filename =
     contentDispositionFilename(response.headers.get("content-disposition")) ?? fallbackFilename;
-  return { filename, blob: await response.blob() };
+  if (response.body) {
+    const outcome = await streamWithPicker(response.body, filename);
+    if (outcome === "saved") return true;
+    if (outcome === "cancelled") return false;
+  }
+  saveBlob(filename, await response.blob());
+  return true;
 }
