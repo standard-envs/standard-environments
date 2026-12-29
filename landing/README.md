@@ -46,10 +46,12 @@ static files in `dist/`, and neither is in `run_worker_first`, the list of paths
 runs first for, so the Worker does not run for them. `astro dev` serves `/robots.txt` but none
 of the sitemap files, since only `astro build` writes them.
 
-`public/llms.txt` is a hand-written file in the shape llmstxt.org describes: what the product is,
-how to get access, an H3 per feature area, then the public pages and Harbor's documentation as
-link lists (ADR-0033). It is copied into `dist/` as written and is not in `run_worker_first`, so the
-Worker does not run for it. The PR that changes a feature updates it when the change alters what it says.
+`src/pages/llms.txt.ts` builds `/llms.txt` at build time using `src/lib/llms.ts` and
+`web/src/lib/public-docs.ts` (ADR-0113): a short summary of the product, main features, billing,
+an optional open-benchmark count fetched from `${SITE_ORIGIN}/` (omitted when unavailable), setup
+(`quickstart`), the remaining entries from `services/api/src/ge_api/docs_public.json`, public
+pages, and Harbor's documentation. It is written to `dist/llms.txt` and is not in
+`run_worker_first`, so the Worker does not run for it. There is no `llms-full.txt`.
 
 `public/_headers` gives every file under `/_astro/` `Cache-Control: public, max-age=31536000, immutable`.
 Astro puts a content hash in each of those file names, so a changed file is a new URL, and `/_astro` is not
@@ -293,7 +295,8 @@ The Worker HMACs the Cloudflare-provided `CF-Connecting-IP` into its signed clie
 
 ## Deploy
 
-Every owner merge to `main` that touches `landing/**` deploys it:
+Every owner merge to `main` that touches `landing/**`, `services/api/src/ge_api/docs_public.json`,
+or `web/src/lib/public-docs.ts` deploys it:
 `.github/workflows/deploy-landing.yml` installs the lockfile, runs `pnpm run check` and
 `pnpm run build`, then `wrangler deploy`, which uploads `dist/` and the Worker script
 using `wrangler.jsonc`. The workflow needs, in the repository's `landing` environment,

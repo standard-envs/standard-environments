@@ -627,9 +627,16 @@ test("the sitemap robots.txt names is built, and is the index of the page sitema
   assert.match(readBuilt(site.out, "sitemap-0.xml"), /<loc>[^<]*\/terms\/<\/loc>/, "the page sitemap omits a public page");
 });
 
-/** Checks the hand-written llms.txt ships at the site root, headed by the site name as llmstxt.org asks. */
+/** Checks the generated llms.txt ships at the site root, headed by the site name, listing every public guide with no llms-full.txt. */
 test("llms.txt ships at the site root, headed by the site name", () => {
-  assert.ok((readBuilt(site.out, "llms.txt") ?? "").startsWith(`# ${workerVars().SITE_NAME}\n`), "llms.txt is missing or not headed by the site name");
+  const llms = readBuilt(site.out, "llms.txt") ?? "";
+  assert.ok(llms.startsWith(`# ${workerVars().SITE_NAME}\n`), "llms.txt is missing or not headed by the site name");
+  const entries = JSON.parse(readFileSync(new URL("../../services/api/src/ge_api/docs_public.json", import.meta.url), "utf8"));
+  for (const entry of entries) {
+    assert.ok(llms.includes(`(${workerVars().APP_ORIGIN}/docs/${entry.slug})`), `llms.txt omits public guide ${entry.slug}`);
+  }
+  assert.doesNotMatch(llms, /settings-admin|settings-billing-organizations|settings-people-usage/);
+  assert.equal(readBuilt(site.out, "llms-full.txt"), null, "llms-full.txt should not be generated");
 });
 
 /** Checks that llms.txt names the exception wherever it says a task runs under stock `harbor run`: a task relying on a platform change to Harbor. */
