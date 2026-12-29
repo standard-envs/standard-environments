@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { clearTrackerCookies, consentCookie, onConsentChange, readConsent, trackingAllowed, writeConsent } from "./analytics-consent";
+import { clearTrackerCookies, consentCookie, onConsentChange, readConsent, readSource, rememberSource, trackingAllowed, writeConsent } from "./analytics-consent";
 
 /** Expire every cookie this page can see, so one test's choice never reaches the next. */
 function clearCookies() {
@@ -72,4 +72,60 @@ it("tells subscribers about a choice here, and about one made in another tab whe
   writeConsent("deny");
   window.dispatchEvent(new Event("focus"));
   expect(listener).toHaveBeenCalledTimes(2);
+});
+
+/** Pretend this document opened at `address`, reached from `referrer`. */
+function arrive(address: string, referrer = "") {
+  vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ name: `${window.location.origin}${address}` } as PerformanceEntry]);
+  vi.spyOn(document, "referrer", "get").mockReturnValue(referrer);
+  rememberSource();
+}
+
+it("remembers an ad link's tags, its click ID and the site it was on, and nothing else in the address", () => {
+  writeConsent("allow");
+  arrive("/docs/quickstart?utm_source=test&utm_campaign=big+launch&gclid=CLICK&secret=PRIVATE", "https://news.example/story/PRIVATE?q=PRIVATE");
+  expect(Object.fromEntries(readSource()!)).toEqual({ utm_source: "test", utm_campaign: "big launch", gclid: "CLICK", referring_site: "https://news.example" });
+  expect(document.cookie).not.toContain("PRIVATE");
+});
+
+it("finds an ad link's tags after the app sent a signed-out visitor to sign in", () => {
+  writeConsent("allow");
+  arrive(`/auth/sign-in?returnTo=${encodeURIComponent("/benchmarks/PRIVATE?utm_source=test&secret=PRIVATE")}`);
+  expect(readSource()!.toString()).toBe("utm_source=test");
+  expect(document.cookie).not.toContain("PRIVATE");
+});
+
+it("remembers nothing before Allow, after No thanks, or for one of our agents", () => {
+  arrive("/?utm_source=test");
+  writeConsent("deny");
+  arrive("/?utm_source=test");
+  writeConsent("allow");
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 HeadlessChrome/140.0.0.0");
+  arrive("/?utm_source=test");
+  expect(readSource()).toBeNull();
+});
+
+it("lets a tagged link replace the source, and a plain visit or another site leave it alone", () => {
+  writeConsent("allow");
+  arrive("/?utm_source=first");
+  arrive("/benchmarks");
+  arrive("/benchmarks", "https://sign-in.example/");
+  expect(readSource()!.toString()).toBe("utm_source=first");
+  arrive("/?gclid=CLICK", "https://www.google.com/");
+  expect(Object.fromEntries(readSource()!)).toEqual({ gclid: "CLICK", referring_site: "https://www.google.com" });
+});
+
+it("counts someone who came straight here, and lets the first other site fill the empty source", () => {
+  writeConsent("allow");
+  arrive("/", `${window.location.origin}/benchmarks/PRIVATE`);
+  expect(readSource()!.toString()).toBe("");
+  arrive("/", "https://news.example/story");
+  expect(readSource()!.toString()).toBe("referring_site=https%3A%2F%2Fnews.example");
+});
+
+it("forgets the source on No thanks", () => {
+  writeConsent("allow");
+  arrive("/?utm_source=test");
+  writeConsent("deny");
+  expect(document.cookie).toBe("se_consent=1.deny");
 });

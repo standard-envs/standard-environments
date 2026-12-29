@@ -372,6 +372,27 @@ def _forget_rechecks(session: Session) -> None:
         session.info.pop(RECHECK_KEY, None)
 
 
+@event.listens_for(Session, "after_commit")
+def _note_moments_after_commit(session: Session) -> None:
+    """Ask for the account moments this transaction reached, once it has committed."""
+    from ge_api.services.account_moments import MOMENTS_KEY, note_moment
+
+    # A released savepoint also fires after_commit: the ask waits for the outermost.
+    if session.get_nested_transaction() is None:
+        for user_id, moment in session.info.pop(MOMENTS_KEY, ()):
+            note_moment(user_id, moment)
+
+
+@event.listens_for(Session, "after_rollback")
+def _forget_moments(session: Session) -> None:
+    """A rolled-back transaction reached no moment, so it asks for none."""
+    from ge_api.services.account_moments import MOMENTS_KEY
+
+    # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
+    if session.get_nested_transaction() is None:
+        session.info.pop(MOMENTS_KEY, None)
+
+
 #: Where a pooled connection keeps its server backend's pid and start time.
 _BACKEND_KEY = "ge_backend"
 _ends: set[asyncio.Task[None]] = set()

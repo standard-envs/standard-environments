@@ -1,5 +1,7 @@
 /** Google Tag Manager on the public guides, only after Allow (ADR-0112). */
 
+import { rememberSource } from "./analytics-consent.ts";
+
 const SCRIPT_ID = "google-tag-manager";
 
 /** Google's own field for each ad tag in an address, sent apart because the address goes out clean. */
@@ -29,9 +31,11 @@ export function tagManagerLoaded(): boolean {
   return document.getElementById(SCRIPT_ID) !== null;
 }
 
-/** Load container `id` once and send this document's one page view, with no query string. */
+/** Load container `id` once, remember the visitor's source and send this document's one page view, with no query string. */
 export function loadTagManager(id: string): void {
   if (tagManagerLoaded()) return;
+  // Here as well as in the app's provider, for the public site, which has no provider.
+  rememberSource();
   const { origin, pathname, search } = window.location;
   const layer: object[] = ((window as unknown as { dataLayer?: object[] }).dataLayer ??= []);
   /** Queue one Google command; Google reads commands only from an `arguments` object. */

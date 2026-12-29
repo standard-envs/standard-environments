@@ -14,6 +14,7 @@ sources:
 related:
   - "okf/architectures/security-threat-model.md"
   - "okf/runbooks/workos-auth-foundation.md"
+  - "okf/adrs/adr-0116-account-moments.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1749"
   - "https://linear.app/standard-environments/issue/STA-1808"
@@ -43,7 +44,8 @@ the referrer, the address of the private benchmark the visitor came from.
    no choice, so raising the version asks everyone again (`web/src/lib/analytics-consent.ts`).
 2. **A tracker asks `trackingAllowed()` before it loads.** It is true after Allow, and false for
    `navigator.webdriver` or `HeadlessChrome`, which is how our own agents browse.
-3. **No thanks undoes Allow.** It removes Google's and PostHog's cookies, sets Google's off switch
+3. **No thanks undoes Allow.** It removes Google's and PostHog's cookies and our own `se_source`
+   ([ADR-0116](adr-0116-account-moments.md)), sets Google's off switch
    (`ga-disable-<property>`) and reloads a page that already loaded the container. A page that
    opens with No thanks stored removes any such cookie again. A tag's click listener on the page does not
    get the No thanks click, unless it listens in the capture phase, which runs before the choice is made.

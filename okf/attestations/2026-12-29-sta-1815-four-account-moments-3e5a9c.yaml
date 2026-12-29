@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0116-account-moments.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:37.361063Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against account_moments.py, routers/identity.py, the users columns, the migration, JobService._ack_terminal, analytics-consent.ts and account-source.ts. The header's sender and the paid call live in another build and were not read."
+  details: "New decision: four account moments, each claimed once on the account row and sent by the server after Allow; the PostHog funnel starts at sign-up."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:39.130262Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this change edits: No thanks against TRACKER_COOKIE and writeConsent, TM-34 against _send, the first finished run section against _ack_terminal, the /identity/current sentence against routers/identity.py, and the Getting started sentence against the guide seed. The rest of each note was not re-read."
+  details: "Each names the account moments and links ADR-0116."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:39.130262Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this change edits: No thanks against TRACKER_COOKIE and writeConsent, TM-34 against _send, the first finished run section against _ack_terminal, the /identity/current sentence against routers/identity.py, and the Getting started sentence against the guide seed. The rest of each note was not re-read."
+  details: "Each names the account moments and links ADR-0116."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:39.130262Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this change edits: No thanks against TRACKER_COOKIE and writeConsent, TM-34 against _send, the first finished run section against _ack_terminal, the /identity/current sentence against routers/identity.py, and the Getting started sentence against the guide seed. The rest of each note was not re-read."
+  details: "Each names the account moments and links ADR-0116."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:39.130262Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this change edits: No thanks against TRACKER_COOKIE and writeConsent, TM-34 against _send, the first finished run section against _ack_terminal, the /identity/current sentence against routers/identity.py, and the Getting started sentence against the guide seed. The rest of each note was not re-read."
+  details: "Each names the account moments and links ADR-0116."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:39.130262Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this change edits: No thanks against TRACKER_COOKIE and writeConsent, TM-34 against _send, the first finished run section against _ack_terminal, the /identity/current sentence against routers/identity.py, and the Getting started sentence against the guide seed. The rest of each note was not re-read."
+  details: "Each names the account moments and links ADR-0116."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:40.753695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PostHog, Google, analytics, GE_ANALYTICS and env.example, and read main-vm.md's env file paragraphs. Did not re-read the notes in full."
+  details: "env.example gains three blank GE_ANALYTICS rows in the control-plane file."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:40.753695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PostHog, Google, analytics, GE_ANALYTICS and env.example, and read main-vm.md's env file paragraphs. Did not re-read the notes in full."
+  details: "env.example gains three blank GE_ANALYTICS rows in the control-plane file."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:40.753695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PostHog, Google, analytics, GE_ANALYTICS and env.example, and read main-vm.md's env file paragraphs. Did not re-read the notes in full."
+  details: "env.example gains three blank GE_ANALYTICS rows in the control-plane file."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:10:40.753695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PostHog, Google, analytics, GE_ANALYTICS and env.example, and read main-vm.md's env file paragraphs. Did not re-read the notes in full."
+  details: "env.example gains three blank GE_ANALYTICS rows in the control-plane file."
+- note: "okf/adrs/adr-0116-account-moments.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:24:25.421383Z"
+  kind: reread
+  status: pass
+  method: "After the review's fixes, read the moments table, points 5 to 8 and the consequences of ADR-0116, and the first finished run section of the worker note, against note_moment, note_moment_on_commit, the two session.py hooks and _ack_terminal. The rest of the worker note was not re-read."
+  details: "A first run is asked for once its transaction commits, and Google needs both of its settings."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:24:25.421383Z"
+  kind: reread
+  status: pass
+  method: "After the review's fixes, read the moments table, points 5 to 8 and the consequences of ADR-0116, and the first finished run section of the worker note, against note_moment, note_moment_on_commit, the two session.py hooks and _ack_terminal. The rest of the worker note was not re-read."
+  details: "A first run is asked for once its transaction commits, and Google needs both of its settings."

@@ -53735,6 +53735,7 @@
     },
     "/identity/current": {
       "get": {
+        "description": "The caller's account; the web asks as a page opens, the CLI as it signs in.",
         "operationId": "getCurrentIdentity",
         "responses": {
           "200": {

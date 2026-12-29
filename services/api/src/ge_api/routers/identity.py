@@ -2,11 +2,17 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 
 from ge_api.authoring_schemas import AuthenticationErrorRead
-from ge_api.deps import CurrentUser, DbSession
+from ge_api.deps import CurrentUser, DbSession, presented_api_key
 from ge_api.profile_schemas import PersonNameRead
+from ge_api.services.account_moments import (
+    CHOICE_HEADER,
+    AccountMoment,
+    note_moment,
+    note_sign_up,
+)
 from ge_api.services.profile import person_names
 from ge_core.ports.identity import Principal
 
@@ -24,8 +30,19 @@ router = APIRouter(prefix="/identity", tags=["identity"])
         }
     },
 )
-async def get_current_identity(principal: CurrentUser, response: Response) -> Principal:
+async def get_current_identity(
+    request: Request, principal: CurrentUser, response: Response
+) -> Principal:
+    """The caller's account; the web asks as a page opens, the CLI as it signs in."""
     response.headers["Cache-Control"] = "no-store"
+    sessions = getattr(request.app.state, "sessionmaker", None)
+    if presented_api_key(request) is not None:
+        note_moment(principal.user_id, AccountMoment.CLI_CONNECTED, sessions)
+    else:
+        # Read off the request, as the dev header is, so it never reaches OpenAPI.
+        # Review finding shown invalid: reading the row first costs the same checkout,
+        # and once signed up this UPDATE matches no row, so it takes no row lock.
+        note_sign_up(principal.user_id, request.headers.get(CHOICE_HEADER), sessions)
     return principal
 
 

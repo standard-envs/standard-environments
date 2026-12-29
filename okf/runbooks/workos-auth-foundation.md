@@ -220,7 +220,9 @@ the boundary retains existing `Vary` values and adds `X-Dev-User`.
 
 Protected app layouts load the viewer's account through `authenticatedIdentity`
 (`web/src/lib/auth-session.ts`), which here only refuses under `oidc`; the build that signs
-people in replaces it with a read of `/identity/current`. That identity carries GE's stored
+people in replaces it with a read of `/identity/current`. That read also marks a new account signed
+up, with the analytics choice in its `X-GE-Analytics` header when the build sends one; the same route
+called with an API key marks the CLI connected ([ADR-0116](../adrs/adr-0116-account-moments.md)). That identity carries GE's stored
 `display_name`, and the layout copies no name or email from a sign-in session (see Profiles
 and names below). Every `(app)` page needs an account (since 2026-09-30; visitors no longer
 browse benchmarks). The root redirects to `/benchmarks`, whose layout has the same check.

@@ -83,3 +83,11 @@ it("makes a same-site link a full page load and leaves every other click alone",
   expect(click({ href: "/benchmarks" }, { metaKey: true })).toBeNull();
   expect(click({ href: "/benchmarks" }, { button: 1 })).toBeNull();
 });
+
+it("remembers an allowed visitor's source for the public site, which has no consent provider", () => {
+  document.cookie = "se_consent=1.allow; Path=/";
+  vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ name: window.location.href } as PerformanceEntry]);
+  loadTagManager("GTM-TEST");
+  expect(document.cookie).toContain("se_source=1.utm_source=test&utm_campaign=launch");
+  for (const name of ["se_consent", "se_source"]) document.cookie = `${name}=; Max-Age=0; Path=/`;
+});
