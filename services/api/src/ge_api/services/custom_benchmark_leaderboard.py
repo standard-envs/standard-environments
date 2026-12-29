@@ -433,7 +433,12 @@ async def read_leaderboard(
         limit=limit,
     ):
         if stored.workflows is None:
-            await attach_workflows(session, stored, tasks=())
+            await attach_workflows(
+                session,
+                stored,
+                benchmark_id=benchmark.benchmark_id,
+                principal=principal,
+            )
         return stored
     # Review finding (nothing bounds concurrent live reads) stands as decided: Code
     # rule 12 takes no cap without an incident, and production queued none of 38

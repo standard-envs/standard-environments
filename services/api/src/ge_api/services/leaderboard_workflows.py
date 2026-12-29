@@ -31,6 +31,8 @@ from ge_api.services.effective_effort import DEFAULT_EFFORT_LABEL
 from ge_api.services.evaluation_config_lineage import seat_drifted
 from ge_api.services.leaderboard_facets import build_team_label, extract_workflow_facets
 from ge_api.services.reward_policy import pick_reward
+from ge_api.services.visibility import public_task_clause, visible_to
+from ge_core.ports.identity import Principal
 
 _SECRET = re.compile(
     r"(?:api[_ -]?key|secret|password|token|bearer)\s*[:=]|-----BEGIN |"
@@ -135,17 +137,19 @@ async def load_task_workflow_flags(
     task_ids: Iterable[UUID] | None = None,
     benchmark_id: UUID | None = None,
     dataset_id: UUID | None = None,
+    principal: Principal | None = None,
 ) -> list[TaskWorkflowFlag]:
     """Read only indexed task columns for this viewer's authorized task set."""
     statement = sa.select(Task.tags, Task.runtime_has_explicit_steps)
+    visible = public_task_clause() if principal is None else visible_to(principal)
     if benchmark_id is not None:
         statement = statement.join(
             CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id
-        ).where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+        ).where(CustomBenchmarkTask.benchmark_id == benchmark_id, visible)
     elif dataset_id is not None:
         statement = statement.join(
             CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id
-        ).where(CanonicalDatasetTask.dataset_id == dataset_id)
+        ).where(CanonicalDatasetTask.dataset_id == dataset_id, visible)
     elif task_ids is not None:
         wanted = list(dict.fromkeys(task_ids))
         if not wanted:
@@ -168,6 +172,7 @@ async def attach_workflows(
     task_ids: Iterable[UUID] | None = None,
     benchmark_id: UUID | None = None,
     dataset_id: UUID | None = None,
+    principal: Principal | None = None,
     rows: Iterable[Any] | None = None,
 ) -> Any:
     """Set a page's `workflows` once, from provided task rows or indexed columns."""
@@ -188,6 +193,7 @@ async def attach_workflows(
                 task_ids=ids or None,
                 benchmark_id=benchmark_id,
                 dataset_id=dataset_id,
+                principal=principal,
             )
     page.workflows = workflow_descriptor(tasks, page_rows)
     return page

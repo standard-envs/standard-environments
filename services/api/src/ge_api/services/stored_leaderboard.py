@@ -824,7 +824,9 @@ async def stored_groups_summary(
         workflow_descriptor,
     )
 
-    flags = await load_task_workflow_flags(session, benchmark_id=benchmark.benchmark_id)
+    flags = await load_task_workflow_flags(
+        session, benchmark_id=benchmark.benchmark_id, principal=principal
+    )
     workflows = workflow_descriptor(flags, ())
     return LeaderboardGroupsSummary(
         archived=benchmark.archived_at is not None,
