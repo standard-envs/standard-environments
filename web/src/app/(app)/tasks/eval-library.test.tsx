@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -106,9 +107,9 @@ function app(answer: (params: URLSearchParams) => Answer | Promise<Answer>) {
 }
 
 /** Mount the list inside the tab's live stream. */
-function renderLibrary() {
-  const { client, Wrapper } = liveWrapper();
-  return { client, ...render(<EvalLibrary userId={USER} />, { wrapper: Wrapper }) };
+function renderLibrary(client?: QueryClient) {
+  const { client: made, Wrapper } = liveWrapper(client);
+  return { client: made, ...render(<EvalLibrary userId={USER} />, { wrapper: Wrapper }) };
 }
 
 beforeEach(() => {
@@ -311,6 +312,60 @@ it("keeps every project button when the service narrows projects to the active f
   await user.click(within(projectsGroup).getByRole("button", { name: /Shop/ }));
   await waitFor(() => expect(made.asked.at(-1)).toMatchObject({ project: "workflow:shop" }));
   expect(screen.getByRole("button", { name: "All projects" })).toBeVisible();
+});
+
+it("keeps project buttons after a cached unfiltered remount within the stale window", async () => {
+  const projects = [
+    rawProject({ key: "example/notes", label: "Notes" }),
+    rawProject({ key: "workflow:shop", label: "Shop" }),
+  ];
+  const made = app((params) =>
+    page(
+      [rawTask({ status: params.get("status") ? "gated" : "held" })],
+      params.get("project") ? projects.filter((project) => project.key === params.get("project")) : projects,
+    ),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
+  });
+  const first = renderLibrary(client);
+  await screen.findByRole("list", { name: /Eval library tasks/ });
+  expect(made.asked).toHaveLength(1);
+  first.unmount();
+  renderLibrary(client);
+  await screen.findByRole("list", { name: /Eval library tasks/ });
+  expect(made.asked).toHaveLength(1);
+  const user = userEvent.setup();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "gated");
+  await waitFor(() =>
+    expect(screen.getByRole("list", { name: /Eval library tasks/ })).toHaveTextContent("Gated"),
+  );
+  expect(made.asked).toHaveLength(2);
+  expect(made.asked.at(-1)).toMatchObject({ status: "gated" });
+  expect(screen.getByRole("button", { name: /Notes/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Shop/ })).toBeVisible();
+});
+
+it("updates project buttons while a filter is active when the library changes", async () => {
+  const projects = [rawProject({ key: "example/notes", label: "Notes" })];
+  const added = rawProject({ key: "workflow:shop", label: "Shop", task_count: 1 });
+  let showShop = false;
+  app((params) =>
+    page(
+      [rawTask({ status: params.get("status") ? "gated" : "held" })],
+      params.get("status") ? projects : showShop ? [...projects, added] : projects,
+    ),
+  );
+  renderLibrary();
+  await screen.findByRole("list", { name: /Eval library tasks/ });
+  const user = userEvent.setup();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "gated");
+  await waitFor(() =>
+    expect(screen.getByRole("list", { name: /Eval library tasks/ })).toHaveTextContent("Gated"),
+  );
+  showShop = true;
+  act(() => emitChange([NOTICE]));
+  expect(await screen.findByRole("button", { name: /Shop/ })).toBeVisible();
 });
 
 it("reads a confirmed branch receipt as Published even when the summary says unpublished", async () => {

@@ -16,7 +16,7 @@ import {
   fetchEvalLibrary,
   refinementKeys,
 } from "@/data/refinement-client";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveReads } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn, formatViewerDate } from "@/lib/utils";
 
@@ -86,30 +86,40 @@ export function EvalLibrary({ userId }: { userId: string }) {
 /** Read and follow the caller's Eval library once refinement is configured. */
 function ConfiguredEvalLibrary({ userId }: { userId: string }) {
   const [state, setState] = useState<FilterState>(NO_FILTERS);
-  const [allProjects, setAllProjects] = useState<readonly EvalLibraryProject[]>([]);
   const filters = filtersOf(state);
   const filtered = Object.keys(filters).length > 0;
   const key = refinementKeys.evalLibrary(userId, filters);
+  const unfilteredKey = refinementKeys.evalLibrary(userId);
   const list = useInfiniteQuery({
     queryKey: key,
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam, signal }) => {
-      const fetched = await fetchEvalLibrary(filters, pageParam, signal);
-      // The service narrows project summaries to the active filters; keep the unfiltered choices to switch between them.
-      if (!filtered && pageParam === undefined) setAllProjects(fetched.projects);
-      return fetched;
-    },
+    queryFn: ({ pageParam, signal }) => fetchEvalLibrary(filters, pageParam, signal),
     getNextPageParam: (page) => page.next ?? undefined,
     placeholderData: (previous) => previous,
   });
-  useLiveSubjects([liveSubject.refinementEvals(userId)], key);
+  // The service narrows project summaries to the active filters; keep its unfiltered page for the switcher.
+  const unfiltered = useInfiniteQuery({
+    queryKey: unfilteredKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => fetchEvalLibrary({}, pageParam, signal),
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: filtered,
+    staleTime: 30_000,
+  });
+  useLiveReads(filtered
+    ? [
+        { subjects: [liveSubject.refinementEvals(userId)], queryKey: key },
+        { subjects: [liveSubject.refinementEvals(userId)], queryKey: unfilteredKey },
+      ]
+    : [{ subjects: [liveSubject.refinementEvals(userId)], queryKey: key }]);
   useMarkContent(queryView(list, { keepsData: true }) === "content");
   const retry = () => void list.refetch();
   const pages = list.data?.pages ?? [];
   const tasks = pages.flatMap((page) => page.tasks);
   const status = list.error instanceof DatasetRequestError ? list.error.status : undefined;
   const fetchedProjects = pages[0]?.projects;
-  const projects = filtered || list.isPlaceholderData ? allProjects : (fetchedProjects ?? []);
+  const unfilteredProjects = unfiltered.data?.pages[0]?.projects;
+  const projects = filtered || list.isPlaceholderData ? (unfilteredProjects ?? fetchedProjects ?? []) : (fetchedProjects ?? []);
   let body: ReactNode = null;
   if (!list.data && list.isError) {
     body = <Failure text={status === 503 ? UNAVAILABLE : "Could not load your Eval library."} onRetry={retry} />;
