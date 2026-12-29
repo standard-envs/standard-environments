@@ -188,6 +188,12 @@ def test_model_page_counts_matching_unranked_rows(
                     "model_name": digest,
                     "agent_options": {"lineup_digest": digest, "seats": seats},
                 }
+                row["original_configurations"] = [
+                    {
+                        "configuration_id": row["configuration_id"],
+                        **row["configuration"],
+                    }
+                ]
     for row in rows[2:]:
         row.update(rank=None, completed_rounds=0, unfinished=True)
     page.update(benchmark_id=str(OWNER), items=rows, incomplete=rows[2:], total=4)
@@ -254,6 +260,7 @@ def test_model_page_counts_matching_unranked_rows(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["total"] == 2
+    assert body["workflows"]["counts"] == GOLDEN["workflows"]["counts"]
     assert [(row["model_group_name"], row["rank"]) for row in body["items"]] == [
         ("Group 4", None)
     ]
