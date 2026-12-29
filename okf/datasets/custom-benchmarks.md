@@ -2602,11 +2602,12 @@ membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL 
 Legacy wildcard family resolution also uses one bounded JSON parameter.
 
 Standard and Model Group summaries expose `workflows` before a trial scores (STA-1841).
-Stored and live Standard summaries use the same visible versions of member families,
-including versions retained by visible runs. Building and older group pages without a
-saved descriptor omit it until rebuilt. Task tags and the explicit-step flag supply modes
-for visible tasks. Live and rebuilt pages label teams from `agent_options.seats`
-after merging configurations and before pagination.
+Stored and live Standard summaries include readable saved versions of a family
+when a member or authorized run makes that family visible in the editor.
+Building and older group pages without a saved descriptor omit it until rebuilt.
+Task tags and the explicit-step flag supply modes for visible tasks.
+Live and rebuilt pages label teams from `agent_options.seats` after merging
+configurations and before pagination.
 For a roster without a recorded launcher, the leaderboard shows `team` for the
 `team-harness` harness and `package` for other harnesses.
 Mixed seat maps or launchers give an `unresolved` competitor without a roster.

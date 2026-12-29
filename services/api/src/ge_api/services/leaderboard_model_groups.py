@@ -791,6 +791,7 @@ async def model_group_page(
             session, context, task_keys, limit=limit, offset=offset, sort=sort
         )
         if stored is not None:
+            # Older pages omit the descriptor until rebuilt. Summaries supply modes.
             if stored.workflows is not None:
                 stored.workflows = workflow_descriptor(
                     workflow_tasks, base=stored.workflows

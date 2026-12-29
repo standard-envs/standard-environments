@@ -845,7 +845,8 @@ async def stored_groups_summary(
 
     from ge_api.services.leaderboard_groups import visible_benchmark_group_tasks
 
-    tasks = await visible_benchmark_group_tasks(session, benchmark, principal)
+    saved = {tid for group in groups for tid in group.task_ids}
+    tasks = await visible_benchmark_group_tasks(session, benchmark, principal, saved)
     return LeaderboardGroupsSummary(
         archived=benchmark.archived_at is not None,
         groups=entries,

@@ -697,14 +697,11 @@ async def with_names(
 
 
 def _workflow_flags(flags: Mapping[str, Any]) -> list[TaskWorkflowFlag]:
-    """Build descriptor flags from the scalar SQL summary without losing tags."""
+    """Represent each declared mode in the scalar SQL summary."""
     multi = bool(flags.get("multi"))
-    tag: tuple[str, ...] = ("multi-step",) if multi else ()
-    out: list[TaskWorkflowFlag] = []
-    if flags.get("team"):
-        out.append(TaskWorkflowFlag(("team-harness", *tag), multi))
-    if flags.get("single") or (multi and not flags.get("team")):
-        out.append(TaskWorkflowFlag(tag, multi))
+    out = [TaskWorkflowFlag(("team-harness",), multi)] if flags.get("team") else []
+    if flags.get("single") or (multi and not out):
+        out.append(TaskWorkflowFlag((), multi))
     return out
 
 

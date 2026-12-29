@@ -1118,7 +1118,7 @@ async def test_round_labels_include_off_page_peers(
             ranked=[] if progress else [(chosen, None, None)],
             nearest=chosen if progress else None,
         )
-        snapshot.mappings().all().extend(peers)
+        snapshot.mappings().all()[:0] = peers
         page = await _read(
             _ScriptedSession(
                 header=header, scalars=[header.task_ids], executed=[snapshot]
@@ -1152,7 +1152,7 @@ async def test_round_labels_include_off_page_peers(
             execute=AsyncMock(
                 side_effect=[
                     _result([(uuid4(), True) for _ in range(4)]),
-                    _result([row, *peers], mappings=True),
+                    _result([*peers, row], mappings=True),
                 ]
             )
         )

@@ -64,19 +64,7 @@ class TaskWorkflowFlag:
     """The indexed task columns workflow discovery reads, with no bundle open."""
 
     tags: tuple[str, ...] = ()
-    has_explicit_steps: bool | None = None
-
-
-def _flag_of(value: Any) -> TaskWorkflowFlag:
-    """The task's workflow tags and explicit-step flag from a row or mapping."""
-    if isinstance(value, TaskWorkflowFlag):
-        return value
-    if isinstance(value, Mapping):
-        tags, steps = value.get("tags") or (), value.get("runtime_has_explicit_steps")
-    else:
-        tags = getattr(value, "tags", None) or ()
-        steps = getattr(value, "runtime_has_explicit_steps", None)
-    return TaskWorkflowFlag(tuple(str(tag) for tag in tags), steps)
+    runtime_has_explicit_steps: bool | None = None
 
 
 def _row_mapping(row: Any) -> Mapping[str, Any]:
@@ -92,7 +80,6 @@ def workflow_descriptor(
     base: LeaderboardWorkflowsRead | None = None,
 ) -> LeaderboardWorkflowsRead:
     """Derive the descriptor from indexed task flags and stored row facets."""
-    flags = [_flag_of(task) for task in tasks]
     if base is None:
         facets = extract_workflow_facets([_row_mapping(row) for row in rows])
         kinds = facets["kinds"]
@@ -104,24 +91,17 @@ def workflow_descriptor(
                 kind: kinds.get(kind, 0) for kind in ("single", "team", "unresolved")
             },
         )
-    team_tasks = any("team-harness" in flag.tags for flag in flags)
-    multi_tasks = any(
-        "multi-step" in flag.tags or flag.has_explicit_steps is True for flag in flags
-    )
-    single_tasks = any("team-harness" not in flag.tags for flag in flags)
-    has_team = team_tasks or base.counts.get("team", 0) > 0
-    has_single = single_tasks or base.counts.get("single", 0) > 0
-    has_multi = multi_tasks or bool(base.steps)
-    modes: list[Literal["single", "team", "multi_step", "mixed"]] = []
-    if has_single:
-        modes.append("single")
-    if has_team:
-        modes.append("team")
-    if has_multi:
-        modes.append("multi_step")
-    if has_single and has_team:
-        modes.append("mixed")
-    return base.model_copy(update={"modes": modes})
+    team = base.counts.get("team", 0) > 0
+    single = base.counts.get("single", 0) > 0
+    multi = bool(base.steps)
+    for task in tasks:
+        tags = getattr(task, "tags", None) or ()
+        team |= TEAM_HARNESS in tags
+        single |= TEAM_HARNESS not in tags
+        steps = getattr(task, "runtime_has_explicit_steps", None)
+        multi |= "multi-step" in tags or steps is True
+    modes = dict(single=single, team=team, multi_step=multi, mixed=single and team)
+    return base.model_copy(update={"modes": [name for name, on in modes.items() if on]})
 
 
 async def load_task_workflow_flags(

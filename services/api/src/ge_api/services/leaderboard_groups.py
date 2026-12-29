@@ -526,34 +526,39 @@ async def visible_benchmark_group_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal | None,
+    saved_ids: Collection[UUID] = (),
 ) -> list[Task]:
-    """Read current members' task families: a member, or another version of one that
-    ran in an authorized slot; with no principal, as its ordinary readers see them."""
+    """Include readable saved versions of families with a visible member or run."""
     members = _member_families(benchmark).subquery()
     ran = (
         sa.select(RunGroupTask.task_id)
         .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
         .where(*visible_run_scope(benchmark, principal))
     )
-    tasks = await fetch_rows(
-        session,
+    current = sa.select(CustomBenchmarkTask.task_id).where(
+        CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+    )
+    query = (
         sa.select(Task)
         .join(members, sa.and_(Task.org == members.c.org, Task.name == members.c.name))
-        .where(
-            _group_task_access(benchmark, principal),
-            sa.or_(
-                Task.task_id.in_(ran),
-                Task.task_id.in_(
-                    sa.select(CustomBenchmarkTask.task_id).where(
-                        CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
-                    )
-                ),
-            ),
-        )
-        # The picker lists families in the benchmark's own order.
-        .order_by(members.c.ordinal, Task.version, Task.task_id),
+        .where(_group_task_access(benchmark, principal))
+        .order_by(members.c.ordinal, Task.version, Task.task_id)
     )
-    return [r[0] for r in tasks]
+    if not saved_ids:
+        tasks = await fetch_rows(
+            session, query.where(Task.task_id.in_(ran) | Task.task_id.in_(current))
+        )
+        return [r[0] for r in tasks]
+    active = ran.union(current).subquery()
+    offered = active.c.task_id.is_not(None)
+    rows = await fetch_rows(
+        session,
+        query.outerjoin(active, Task.task_id == active.c.task_id)
+        .add_columns(offered)
+        .where(offered | (Task.task_id == sa.any_(uuid_array(saved_ids)))),
+    )
+    families = {(t.org, t.name) for t, visible in rows if visible}
+    return [t for t, _ in rows if (t.org, t.name) in families]
 
 
 def _member_families(benchmark: CustomBenchmark) -> sa.Select[Any]:
@@ -760,16 +765,17 @@ async def read_groups(
         )
         for g in groups
     ]
+    choices = visible_tasks + [r[0] for r in saved]
     if summary_only:
         return LeaderboardGroupsSummary(
             archived=benchmark.archived_at is not None,
             groups=visible_groups,
-            workflows=workflow_descriptor(visible_tasks, ()),
+            workflows=workflow_descriptor(choices),
         )
     # Built only here: every open reader takes the summary after a group save.
     evidence = benchmark_evidence(benchmark, principal)
     # Members first, in member order; a saved row only adds versions to its family.
-    for task in visible_tasks + [r[0] for r in saved]:
+    for task in choices:
         family = families.setdefault(
             (task.org, task.name),
             {
@@ -809,7 +815,7 @@ async def read_groups(
         task_versions=sorted({v for f in families.values() for v in f["versions"]}),
         harness_versions=harness_versions,
         harness_models=harness_models,
-        workflows=workflow_descriptor(visible_tasks + [r[0] for r in saved], ()),
+        workflows=workflow_descriptor(choices),
     )
 
 
@@ -1162,22 +1168,21 @@ def _exclusion(
             "Task version outside range",
         ),
     ]
-    if not automatic:
-        cases.extend(
-            [
-                (fails(allowed.has_key(harness)), "Harness not allowed"),
-                (
-                    fails(
-                        sa.type_coerce(
-                            allowed.op("->", return_type=JSONB)(harness), JSONB
-                        ).has_key(version)
-                    ),
-                    "Harness version not allowed",
-                ),
-                (fails(listed.is_(None) | listed.contains(model)), "Model not allowed"),
-            ]
-        )
-    return sa.case(*cases)
+    if automatic:
+        return sa.case(*cases)
+    return sa.case(
+        *cases,
+        (fails(allowed.has_key(harness)), "Harness not allowed"),
+        (
+            fails(
+                sa.type_coerce(
+                    allowed.op("->", return_type=JSONB)(harness), JSONB
+                ).has_key(version)
+            ),
+            "Harness version not allowed",
+        ),
+        (fails(listed.is_(None) | listed.contains(model)), "Model not allowed"),
+    )
 
 
 def selected_family_rows(families: dict[tuple[str, str], str]) -> sa.TableValuedAlias:

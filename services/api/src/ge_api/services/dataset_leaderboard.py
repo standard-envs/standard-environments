@@ -1265,9 +1265,13 @@ async def read_round_page(
 ) -> tuple[list[Mapping[Any, Any]], dict[str, dict[str, Any]]]:
     """Read the page and distinct team configurations in one snapshot. A rebuilt
     page already carries batch labels, so its query skips the peer scan."""
+
+    def has_seats(config: Any) -> sa.ColumnElement[bool]:
+        """A team roster can require a label shared with an off-page peer."""
+        return sa.type_coerce(config, JSONB)["agent_options"]["seats"].is_not(None)
+
     page = query.cte("round_window")
-    config = sa.type_coerce(offered.c.config, JSONB)
-    peers = sa.select(offered).where(config["agent_options"]["seats"].is_not(None))
+    peers = sa.select(offered).where(has_seats(offered.c.config))
     if "workflows" in page.c:
         peers = peers.where(
             sa.exists().where(
@@ -1276,6 +1280,9 @@ async def read_round_page(
                 ~page.c.dependencies_revoked,
             )
         )
+    else:
+        team = has_seats(page.c.config) | has_seats(page.c.progress_config)
+        peers = peers.where(sa.exists().where(team))
     # DISTINCT would resolve the padding NULLs to text before UNION can type them.
     combined = sa.union_all(
         sa.select(page, sa.null().label("peer_digest"), sa.null().label("peer_config")),
@@ -1287,6 +1294,7 @@ async def read_round_page(
     rows: list[Mapping[Any, Any]] = []
     configs = {}
     for row in result.mappings().all():
+        # Peers can sort first. Separate them before either reader takes rows[0].
         if digest := row.get("peer_digest"):
             configs[digest] = row["peer_config"]
         else:

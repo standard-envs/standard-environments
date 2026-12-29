@@ -73,6 +73,7 @@ from ge_api.services.credentials import (
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
 from ge_api.services.dataset_leaderboard import (
+    DatasetLeaderboard,
     community_scope,
     contributor_label,
     dataset_leaderboard,
@@ -797,11 +798,22 @@ async def _stored_round_gap(
         or board.stored_at is None
     ):
         return None
+    return _page_gap(board, page_size, config_digest, round_key)
+
+
+def _page_gap(
+    board: DatasetLeaderboard,
+    page_size: int,
+    config_digest: str,
+    round_key: DatasetRoundKey | None,
+) -> tuple[DatasetLeaderboardProgressRead, list[UUID]] | None:
+    """Keep the preview and full gap from the same round snapshot."""
     page = board.nearest_incomplete_round
     if page is None:
         raise RoundCompletionRefused(
             "this round is complete or no longer offered; refresh the leaderboard"
         )
+    # Review (require round_key) declined. Existing clients use digest and offset.
     if page.configuration.digest != config_digest or (
         round_key is not None and page.round_key != round_key
     ):
@@ -836,45 +848,21 @@ async def _live_round_gap(
     round_key: DatasetRoundKey | None,
 ) -> tuple[DatasetLeaderboardProgressRead, list[UUID]]:
     """The round at this panel position and every task it misses, scored live."""
-    missing: list[UUID] = []
-    progress: DatasetLeaderboardProgressRead | None = None
-    while progress is None or len(missing) < progress.missing_task_total:
-        board = await dataset_leaderboard(
-            session,
-            principal,
-            dataset_id,
-            limit=1,
-            offset=0,
-            incomplete_offset=incomplete_offset,
-            missing_limit=page_size,
-            missing_offset=len(missing),
-        )
-        page = board.nearest_incomplete_round
-        if page is None or (
-            progress is not None
-            and (
-                page.round_key != progress.round_key
-                or page.configuration.stored_digest
-                != progress.configuration.stored_digest
-            )
-        ):
-            raise RoundCompletionRefused(
-                "this round is complete or no longer offered; refresh the leaderboard"
-            )
-        # Review finding (require round_key) shown invalid:
-        # Existing completion and conversion requests use only the digest and offset.
-        if page.configuration.digest != config_digest or (
-            round_key is not None and page.round_key != round_key
-        ):
-            raise RoundCompletionRefused(ROUNDS_CHANGED)
-        progress = page
-        if not page.missing_tasks:
-            break
-        missing.extend(task.task_id for task in page.missing_tasks)
-    assert progress is not None
-    if not missing:
+    board = await dataset_leaderboard(
+        session,
+        principal,
+        dataset_id,
+        limit=1,
+        offset=0,
+        incomplete_offset=incomplete_offset,
+        missing_limit=ALL_ROWS,
+        missing_offset=0,
+        section="progress",
+    )
+    gap = _page_gap(board, page_size, config_digest, round_key)
+    if gap is None:
         raise RoundCompletionRefused("this round has no missing tasks left")
-    return progress, missing
+    return gap
 
 
 async def _round_gap(

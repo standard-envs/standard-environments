@@ -723,7 +723,8 @@ with public gaps. It stores their facets in the header's `["workflows"]` part in
 commit as the rows, skipping the part write when its digest matches. The startup
 backfill marks unmarked headers missing that part. For live rounds and published
 rounds that predate the part, REST labels teams together using the distinct configurations
-of the offered rounds in the page query. A stored part lets that query skip the roster scan.
+of the offered rounds in the page query. A stored part or a live window without
+seat maps lets that query skip the roster scan.
 STA-1841-ENRICH covers root-trial seat data and step scores.
 
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
@@ -2150,8 +2151,8 @@ score is queued (`_dataset_queued`), and no board mark is pending (`_has_board_m
 drain racing between `marks_of` and the read cannot serve an unsettled board, a partly hidden
 earlier round cannot shift `incomplete_offset`, and a concurrent rebuild cannot tear
 missing-task windows; when building, updating, stale, marked, queued, or holding any non-public
-pinned member, `_round_gap` falls back to the existing multi-page live `dataset_leaderboard`
-read and logs `leaderboard_live_read reason=round_gap` once (normal dataset leaderboard reads
+pinned member, `_round_gap` reads the full gap in one live `dataset_leaderboard` progress
+query, slices the preview and logs `leaderboard_live_read reason=round_gap` (normal dataset leaderboard reads
 keep `require_settled_public=False` unchanged). Custom and dataset groups are both scored by `group_page`,
 so every row of either lists evidence in the group's saved task order. `_keep_page` marks
 each page it stores with `saved_order`. A custom or dataset group page without that key may
