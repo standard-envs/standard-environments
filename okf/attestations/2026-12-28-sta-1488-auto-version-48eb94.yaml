@@ -53,3 +53,17 @@
   status: pass
   method: "Read the changed paragraph of each note against the paths list in pypi-publish.yml and the sdist only-include list in both pyproject.toml files. The rest was not re-read for this edit."
   details: "The release run also starts for README.md, LICENSE and hatch_build.py, which the packages are built from."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-29T00:14:55.711517Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences, and the runbook's paragraph on how the version is picked, against pypi-publish.yml. Ran the workflow's three build steps from a scratch clone, once as is and once with a broken import, which the last step stopped. The rest was not re-read for this edit."
+  details: "The run installs both built wheels and runs se --help before any upload, and prerelease tags count when the version is picked."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-29T00:14:55.711517Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences, and the runbook's paragraph on how the version is picked, against pypi-publish.yml. Ran the workflow's three build steps from a scratch clone, once as is and once with a broken import, which the last step stopped. The rest was not re-read for this edit."
+  details: "The run installs both built wheels and runs se --help before any upload, and prerelease tags count when the version is picked."

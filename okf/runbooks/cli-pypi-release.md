@@ -23,8 +23,8 @@ links:
 # Release the se CLI to PyPI
 
 Publish the `standardenvs-core` and `standardenvs` distributions together. The workflow builds
-a wheel and source distribution for each package, uploads the four files as one
-artifact, and publishes those files to TestPyPI, then to PyPI. Both indexes publish core
+a wheel and source distribution for each package, installs the two wheels and runs `se --help`,
+uploads the four files as one artifact, and publishes those files to TestPyPI, then to PyPI. Both indexes publish core
 before the CLI. **Run workflow** in GitHub Actions builds and saves the artifact
 and publishes nothing.
 

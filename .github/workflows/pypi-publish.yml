@@ -58,10 +58,11 @@ jobs:
           import re
           import subprocess
           import tomllib
+          from contextlib import suppress
           from pathlib import Path
           from urllib.request import urlopen
 
-          from packaging.version import Version
+          from packaging.version import InvalidVersion, Version
 
           ref = os.environ["GITHUB_REF_NAME"]
           on_tag = os.environ["GITHUB_REF_TYPE"] == "tag"
@@ -85,10 +86,11 @@ jobs:
           version = max(declared)
           publish = version > max(taken)
           if not on_tag:
-              # A tagged release belongs to that tag's own run, so main goes past it. A
-              # prerelease tag can't collide: the next patch is always a final version.
+              # A tagged version belongs to that tag's own run, so main goes past it.
               listed = subprocess.check_output(["git", "ls-remote", "origin", "refs/tags/cli-v*"], text=True)
-              taken |= {Version(v) for v in re.findall(r"refs/tags/cli-v(\d+\.\d+\.\d+)$", listed, re.M)}
+              for tag in re.findall(r"refs/tags/cli-v(\S+)$", listed, re.M):
+                  with suppress(InvalidVersion):
+                      taken.add(Version(tag))
               newest = max(taken)
               if version <= newest:
                   version = Version(f"{newest.major}.{newest.minor}.{newest.micro + 1}")
@@ -107,6 +109,9 @@ jobs:
             --build-constraints "$build_constraints" --require-build-hashes
           uv build --no-sources --package standardenvs --out-dir dist/standardenvs \
             --build-constraints "$build_constraints" --require-build-hashes
+      # PyPI never replaces a version, so a command that cannot start stops here.
+      - name: Run the built command
+        run: uv tool run --from dist/standardenvs/*.whl --with dist/standardenvs-core/*.whl se --help
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-distributions

@@ -331,7 +331,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   published as it is, which is how a minor or major version is made.
   The run writes the version into its own checkout: both manifests and the CLI's pin on core. `main`
   keeps the version it declares, so a build from a checkout shows an older number than PyPI.
-  An index that cannot be read fails the run. A tag's run still publishes only the version its
+  An index that cannot be read fails the run, and so does a built `se` that cannot start: the run
+  installs both wheels and runs `se --help` before any upload. It checks nothing else, so the
+  packages' own tests are the PR's. A tag's run still publishes only the version its
   commit declares. The install commands on the site, in the guides and in the README name no version.
   The four environments allow `main` beside `cli-v*`, so whoever may merge to `main` can publish.
   Three other designs were left out:

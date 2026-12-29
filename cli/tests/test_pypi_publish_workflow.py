@@ -129,7 +129,8 @@ def _built(tmp_path: Path) -> set[str]:
         (("0.2.5",) * 2, ("0.2.6", "0.2.5"), None, (), "0.2.7"),
         (("0.2.5",) * 2, ("0.2.5",) * 2, ("0.2.6", "0.2.5"), (), "0.2.7"),
         (("0.2.6",) * 2, ("0.2.5",) * 2, None, ("cli-v0.2.6",), "0.2.7"),
-        (("0.2.5",) * 2, ("0.2.5",) * 2, None, ("cli-v0.3-beta",), "0.2.6"),
+        (("0.2.5",) * 2, ("0.2.5",) * 2, None, ("cli-vnext",), "0.2.6"),
+        (("0.2.5",) * 2, ("0.2.5",) * 2, None, ("cli-v0.3.0rc1",), "0.3.1"),
         (("0.2.6",) * 2, ("0.2.5 0.3.0rc1",) * 2, None, (), "0.3.1"),
     ],
     ids=[
@@ -140,7 +141,8 @@ def _built(tmp_path: Path) -> set[str]:
         "half-on-pypi",
         "half-on-testpypi",
         "its-tag-exists",
-        "past-a-tag-that-is-no-release",
+        "a-tag-names-no-version",
+        "a-prerelease-is-tagged",
         "past-a-pre-release",
     ],
 )
@@ -198,6 +200,18 @@ def test_only_a_decided_release_reaches_an_index() -> None:
     assert jobs["publish-testpypi-core"]["if"] == (
         "github.event_name == 'push' && needs.build.outputs.publish == 'true'"
     )
+
+
+def test_the_built_command_runs_before_its_files_are_kept() -> None:
+    """Every publish job takes the kept files, so a broken command stops them all."""
+    steps = _workflow()["jobs"]["build"]["steps"]
+    order = [step.get("name", step.get("uses", "").partition("@")[0]) for step in steps]
+    assert order[-3:] == [
+        "Build both distributions",
+        "Run the built command",
+        "actions/upload-artifact",
+    ]
+    assert steps[-2]["run"].endswith(" se --help")
 
 
 def test_cli_release_build_uses_no_shared_uv_cache() -> None:
