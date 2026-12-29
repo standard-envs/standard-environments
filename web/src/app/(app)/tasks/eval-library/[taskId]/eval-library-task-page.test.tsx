@@ -203,7 +203,7 @@ it("renders task metadata, provenance, safe PR history, map link, gate rounds, a
   expect(await screen.findByRole("heading", { name: "close_duplicates" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Evals" })).toHaveAttribute("href", "/tasks?section=evals");
   expect(screen.getByRole("link", { name: "Open eval" })).toHaveAttribute("href", `/tasks/evals/${EVAL_ID}`);
-  expect(screen.getByText(/acme · team · model-a · high/)).toBeInTheDocument();
+  expect(screen.getByText(/acme · team · claude · model-a · high/)).toBeInTheDocument();
 
   const provenance = screen.getByRole("region", { name: "Provenance" });
   expect(within(provenance).getByRole("link", { name: "Notes workflow" })).toHaveAttribute(
