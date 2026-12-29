@@ -21,6 +21,7 @@ import {
   repoSourcesKeys,
   shouldRetryCommittedEval,
 } from "@/data/repo-sources-client";
+import { diffSequence } from "@/lib/text-diff";
 import { cn } from "@/lib/utils";
 
 import {
@@ -35,6 +36,9 @@ type FilesMode = "original" | "current" | "compare";
 
 const EVAL_FOLDER_PATTERN = /^evals\/[^/\0\\]+$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+// 2026-12-29, PR #5119: 4,000 rewritten lines used ~296 MiB / 1.26s in the Myers trace.
+const MAX_DIFF_SPAN_LINES = 2_000;
+const DIFF_CONTEXT_LINES = 3;
 const COMMITTED_TEST_ENTRYPOINTS = [
   ...TEST_ENTRYPOINTS.map((path) => `task/${path}`),
   ...TEST_ENTRYPOINTS,
@@ -449,7 +453,7 @@ function CompareFilesBrowser({
   );
 }
 
-/** Load original and committed versions of *entry* and render presence, equality, or status notice. */
+/** Load original and committed versions of *entry* and render their line diff or status notice. */
 function CompareFilePane({
   userId,
   evalId,
@@ -556,7 +560,12 @@ function CompareFilePane({
     body = <p className="p-4 text-muted">Displayed text matches (no visible differences).</p>;
   } else {
     statusChip = <Chip tone="accent">Modified</Chip>;
-    body = <p className="p-4 text-muted">Files differ. Switch to Original or Current (Git) to view the files.</p>;
+    const rows = boundedLineDiff(origText, gitText);
+    body = rows === null ? (
+      <p className="p-4 text-warn">
+        Files differ, but the changed section is too large for an inline line diff. Switch to Original or Current (Git) to view the files.
+      </p>
+    ) : <UnifiedDiffLines rows={rows} />;
   }
 
   return (
@@ -566,6 +575,77 @@ function CompareFilePane({
         {statusChip}
       </div>
       {body}
+    </div>
+  );
+}
+
+type DiffRow =
+  | { readonly kind: "equal" | "delete" | "insert"; readonly text: string }
+  | { readonly kind: "skip"; readonly count: number };
+
+/** Trim shared lines, bound the changed span, and collapse equal runs around changes. */
+function boundedLineDiff(original: string, current: string): DiffRow[] | null {
+  const oldLines = original === "" ? [] : original.split("\n");
+  const newLines = current === "" ? [] : current.split("\n");
+  let prefix = 0;
+  while (prefix < Math.min(oldLines.length, newLines.length) && oldLines[prefix] === newLines[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < Math.min(oldLines.length - prefix, newLines.length - prefix) &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) suffix += 1;
+
+  const oldMid = oldLines.slice(prefix, oldLines.length - suffix);
+  const newMid = newLines.slice(prefix, newLines.length - suffix);
+  if (oldMid.length + newMid.length > MAX_DIFF_SPAN_LINES) return null;
+
+  const rows: DiffRow[] = [];
+  if (prefix > DIFF_CONTEXT_LINES) rows.push({ kind: "skip", count: prefix - DIFF_CONTEXT_LINES });
+  for (let i = Math.max(0, prefix - DIFF_CONTEXT_LINES); i < prefix; i += 1) {
+    rows.push({ kind: "equal", text: oldLines[i] });
+  }
+  const ops = diffSequence(oldMid, newMid);
+  for (let i = 0; i < ops.length;) {
+    const op = ops[i];
+    if (op.kind !== "equal") {
+      rows.push(op.kind === "delete" ? { kind: "delete", text: oldMid[op.a] } : { kind: "insert", text: newMid[op.b] });
+      i += 1;
+      continue;
+    }
+    let end = i;
+    while (end < ops.length && ops[end].kind === "equal") end += 1;
+    for (let j = i; j < end; j += 1) {
+      if (j === i + DIFF_CONTEXT_LINES && end - i > 2 * DIFF_CONTEXT_LINES) {
+        rows.push({ kind: "skip", count: end - i - 2 * DIFF_CONTEXT_LINES });
+        j = end - DIFF_CONTEXT_LINES;
+      }
+      const equal = ops[j];
+      if (equal.kind === "equal") rows.push({ kind: "equal", text: oldMid[equal.a] });
+    }
+    i = end;
+  }
+  for (let i = oldLines.length - suffix; i < Math.min(oldLines.length, oldLines.length - suffix + DIFF_CONTEXT_LINES); i += 1) {
+    rows.push({ kind: "equal", text: oldLines[i] });
+  }
+  if (suffix > DIFF_CONTEXT_LINES) rows.push({ kind: "skip", count: suffix - DIFF_CONTEXT_LINES });
+  return rows;
+}
+
+/** Display one unified diff in a scrollable, selectable text region. */
+function UnifiedDiffLines({ rows }: { readonly rows: readonly DiffRow[] }) {
+  return (
+    <div role="region" aria-label="Unified line diff" tabIndex={0} className="max-h-[75vh] overflow-auto">
+      <pre className="m-0 py-2 font-mono text-[11.5px] leading-5">
+        {rows.map((row, index) => (
+          <div
+            key={index}
+            data-diff-row=""
+            className={cn("whitespace-pre px-4", row.kind === "insert" && "bg-ok-dim text-ok", row.kind === "delete" && "bg-err-dim text-err", row.kind === "skip" && "text-muted")}
+          >
+            {row.kind === "skip" ? `… ${row.count} unchanged lines …` : `${row.kind === "insert" ? "+" : row.kind === "delete" ? "-" : " "} ${row.text}`}
+          </div>
+        ))}
+      </pre>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as identityStore from "@/lib/identity-store";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import * as textDiff from "@/lib/text-diff";
 
 import { AT, evalRecord, taskRecord } from "../../evals/eval-records.test-support";
 import { selectCommittedTarget } from "./eval-library-compare";
@@ -200,6 +201,75 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("collapses unchanged context around a small edit in a long file", async () => {
+  const lines = Array.from({ length: 2801 }, (_, index) => `line ${index}`);
+  const changed = [...lines];
+  changed[1400] = "replacement";
+  app({
+    origFiles: { "instruction.md": { body: { binary: false, truncated: false, text: lines.join("\n") } } },
+    gitFiles: {
+      [`${REV_1}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: 30000, binary: false, truncated: false, text: changed.join("\n") },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
+  const pane = within(files).getByRole("region", { name: "Compare task/instruction.md" });
+  const diff = await within(pane).findByLabelText("Unified line diff");
+  expect(within(diff).getAllByText("… 1397 unchanged lines …")).toHaveLength(2);
+  expect(within(diff).getByText("- line 1400")).toBeInTheDocument();
+  expect(within(diff).getByText("+ replacement")).toBeInTheDocument();
+  expect(diff.querySelectorAll("[data-diff-row]").length).toBeLessThanOrEqual(20);
+});
+
+it("shows both changed hunks and collapses the unchanged lines between them", async () => {
+  const middle = Array.from({ length: 10 }, (_, index) => `common ${index}`);
+  const original = ["start", "old first", ...middle, "old second", "end"].join("\n");
+  const current = ["start", "new first", ...middle, "new second", "end"].join("\n");
+  app({
+    origFiles: { "instruction.md": { body: { binary: false, truncated: false, text: original } } },
+    gitFiles: {
+      [`${REV_1}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: current.length, binary: false, truncated: false, text: current },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
+  const diff = await within(files).findByLabelText("Unified line diff");
+  for (const line of ["- old first", "+ new first", "- old second", "+ new second", "common 0", "common 9"]) {
+    expect(within(diff).getByText(line)).toBeInTheDocument();
+  }
+  expect(within(diff).getByText("… 4 unchanged lines …")).toBeInTheDocument();
+  expect(within(diff).queryByText("common 4")).toBeNull();
+});
+
+it.each([
+  ["", "new", "+ new"],
+  ["same", "same\n", "+"],
+  ["same\n", "same", "-"],
+])("shows line changes for empty or newline-only text differences", async (original, current, changedLine) => {
+  app({
+    origFiles: { "instruction.md": { body: { binary: false, truncated: false, text: original } } },
+    gitFiles: {
+      [`${REV_1}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: current.length, binary: false, truncated: false, text: current },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
+  const diff = await within(files).findByLabelText("Unified line diff");
+  expect(within(diff).getByText(changedLine)).toBeInTheDocument();
+});
+
 it("switches between Original, Current (Git), and Compare views with Tests filter, exact equality, and non-text guards", async () => {
   const state = app();
   renderTask();
@@ -218,7 +288,8 @@ it("switches between Original, Current (Git), and Compare views with Tests filte
 
   await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
   expect(await within(files).findByText("Modified")).toBeInTheDocument();
-  expect(within(files).getByText("Files differ. Switch to Original or Current (Git) to view the files.")).toBeInTheDocument();
+  expect(within(files).getByText("- Old line")).toBeInTheDocument();
+  expect(within(files).getByText("+ New line")).toBeInTheDocument();
   expect(within(files).getAllByText("Added in Git")).toHaveLength(2);
   expect(within(files).getByText("Only in original")).toBeInTheDocument();
 
@@ -418,8 +489,9 @@ it("retries failed committed-file reads on Reload current files when the revisio
   expect(await within(comparePane).findByText("Displayed text matches (no visible differences).")).toBeInTheDocument();
 });
 
-it("compares large multi-thousand-line files in O(N) without mounting diff rows", async () => {
+it("falls back on large rewrites without computing a diff", async () => {
   const user = userEvent.setup();
+  const diffSpy = vi.spyOn(textDiff, "diffSequence");
   const bigOrig = Array.from({ length: 4_000 }, (_, i) => `orig-line-${i}`).join("\n");
   const bigGit = Array.from({ length: 4_000 }, (_, i) => `git-line-${i}`).join("\n");
 
@@ -439,8 +511,9 @@ it("compares large multi-thousand-line files in O(N) without mounting diff rows"
   await user.click(within(files).getByRole("button", { name: "Compare" }));
   const instrPane = within(files).getByRole("region", { name: "Compare task/instruction.md" });
   expect(await within(instrPane).findByText("Modified")).toBeInTheDocument();
-  expect(within(instrPane).getByText("Files differ. Switch to Original or Current (Git) to view the files.")).toBeInTheDocument();
+  expect(within(instrPane).getByText(/changed section is too large for an inline line diff/)).toBeInTheDocument();
   expect(instrPane.querySelectorAll("pre")).toHaveLength(0);
+  expect(diffSpy).not.toHaveBeenCalled();
 });
 
 it("ranks confirmed publication receipts strictly by accept first, then newest timestamp", () => {
