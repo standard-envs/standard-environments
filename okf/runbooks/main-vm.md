@@ -1991,32 +1991,6 @@ The switch is `sandbox_settings_enabled = true` in `infra/control-plane/dev/dev.
 3. Rerun the main VM startup script over IAP SSH so `/etc/ge/release.conf` picks up the new metadata: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --command 'sudo google_metadata_script_runner startup'`. Check with `sudo grep '^GE_SANDBOX_' /etc/ge/release.conf` that only the non-empty keys are listed, both subscriptions among them.
 4. Trigger a release (or wait for the next release) so `ge-release.sh` refreshes `/opt/ge/deploy.env` and recreates `api` and `worker`. Check with `sudo grep '^GE_SANDBOX_' /opt/ge/deploy.env` and `docker inspect` (or `docker exec <api|worker> env | grep '^GE_SANDBOX_'`) that only the configured keys are present and `score-worker`, `finish-worker`, and `web` have none. No code in this repository reads the two subscriptions yet.
 
-## Sandbox host image releases
-
-The production `sandbox-base` job follows release selection, Build and Terraform.
-Pausing releases and rolling back app images exclude this job. A private guest
-recipe change, a public shell pin change, a CA configuration change or an
-unfinished attempt can arm it independently of the app jobs. An infra-only
-release can carry its previous verified recipe and shell pin. The job reads
-`ge-sandbox-bake-events-subscription` directly from the main VM. If the
-subscription is absent, the job skips the bake. Allow the next eligible
-control-plane apply to pick up the sandboxes root's output.
-
-The job uses the production deployer's WIF identity and a read-only checkout of
-the paired hosted SHA. It checks the family against the selected recipe, shell
-digest and applied SSH CA before creating resources. A matching fingerprint
-records an unchanged-family result. A change stages a READY image before updating
-the family. Before promotion, the job rechecks the admitted release selections
-and the sandbox metadata read for that attempt.
-
-The GitHub `sandbox-base-release` environment has selection records and
-`sandbox-base-release` attempt Deployments. The job records the planned VM, image,
-recipe object and request IDs before uploading. A later eligible release
-reconciles the unfinished attempt first. Recovery leaves published images in the
-family and retains the temporary disk and recipe while an image copy is pending.
-Read the attempt status and job log for the selected release. If the job reports a
-provider error, use that attempt's identifiers to find its private Cloud logs.
-
 ### Sandbox gateway rollouts
 
 Deploy replaces a gateway when its image or startup hash differs from the last
@@ -2079,3 +2053,29 @@ With `gateway_enabled = true`, the deployer can read and change IAM policies on 
 The deployer's `roles/iap.tunnelResourceAccessor` grant covers `TunnelInstance` port 22 only. On the sandbox network, `admin-ssh-to-gateway` admits IAP SSH only to VMs tagged `sandbox-gateway`. The `gateway-to-sandbox-ssh` rule allows SSH from the gateway subnet to VMs tagged `sandbox`.
 
 For manual recovery, run `scripts/deploy_sandbox_gateway.py` with `--deployer-account` set to the deployer service account email and the image digest from the last successful `sandbox-gateway-release` Deployment. Every `gcloud compute ssh` call passes `--account=<deployer_account>`, so manual recovery needs credentials for that account (or `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, `CLOUDSDK_AUTH_ACCESS_TOKEN`, or `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE`). The `sandbox-gateway-apply` concurrency group serializes workflow runs only; it does not lock out a local operator. Before running the script by hand, pause releases (`DEPLOY_PAUSED=true`) and confirm no `Deploy` run's `sandbox-gateway` job is queued or in progress.
+
+## Sandbox host image releases
+
+The production `sandbox-base` job follows release selection, Build and Terraform.
+Pausing releases and rolling back app images exclude this job. A private guest
+recipe change, a public shell pin change, a CA configuration change or an
+unfinished attempt can arm it independently of the app jobs. An infra-only
+release can carry its previous verified recipe and shell pin. The job reads
+`ge-sandbox-bake-events-subscription` directly from the main VM. If the
+subscription is absent, the job marks the selection as waiting. A later
+Terraform apply that sees the subscription and SSH CA can resume it.
+
+The job uses the production deployer's WIF identity and a read-only checkout of
+the paired hosted SHA. It checks the family against the selected recipe, shell
+digest and applied SSH CA before creating resources. A matching fingerprint
+records an unchanged-family result. A change stages a READY image before updating
+the family. Before promotion, the job rechecks the admitted release selections
+and the sandbox metadata read for that attempt.
+
+The GitHub `sandbox-base-release` environment has selection records and
+`sandbox-base-release` attempt Deployments. The job records the planned VM, image,
+recipe object and request IDs before uploading. A later eligible release
+reconciles the unfinished attempt first. Recovery leaves published images in the
+family and retains the temporary disk and recipe while an image copy is pending.
+Read the attempt status and job log for the selected release. If the job reports a
+provider error, use that attempt's identifiers to find its private Cloud logs.

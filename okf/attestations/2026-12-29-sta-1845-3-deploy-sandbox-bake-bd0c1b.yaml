@@ -31,3 +31,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Read the docs live-subjects section for the live-events dependency. Publication and editor code were not reread."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1845-3"
+  at: "2026-12-29T03:51:27.730048Z"
+  kind: reread
+  status: pass
+  method: "Checked the Bake preflight and Terraform output conditions, the selection status lookup, and the runbook heading order. The rest of the note and live provisioning were not reverified."
+  details: "Record waiting for the bake subscription and keep the gateway procedure under Terraform settings."

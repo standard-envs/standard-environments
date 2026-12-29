@@ -48,6 +48,8 @@ jobs:
       sandbox_base_planned: ${{ steps.sandbox_base.outputs.sandbox_base }}
       sandbox_base_release: ${{ steps.sandbox_base.outputs.release }}
       sandbox_base_ca: ${{ steps.sandbox_base.outputs.ca }}
+      sandbox_base_selection: ${{ steps.sandbox_base.outputs.selection }}
+      sandbox_base_waiting: ${{ steps.sandbox_base.outputs.waiting }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1072,7 +1074,7 @@ jobs:
             -f state="$OUTCOME" "${description[@]}" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
-      - name: Read the applied SSH CA version for the sandbox host release
+      - name: Find the applied sandbox bake subscription and SSH CA version
         id: sandbox_ca
         if: env.SUPERSEDED != 'true' && needs.pending.outputs.sandbox_base_release != '' && needs.pending.outputs.sandbox_base != 'true'
         continue-on-error: true
@@ -1080,7 +1082,9 @@ jobs:
           set -euo pipefail
           project="$(awk -F'"' '/^project_id *=/ {print $2}' infra/control-plane/dev/*.auto.tfvars)"
           ca="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --project "$project" --format=json \
-            | jq -r '.metadata.items[]? | select(.key == "ge-sandbox-ssh-ca-key").value')"
+            | jq -r '(.metadata.items // [] | from_entries)
+                | select(."ge-sandbox-bake-events-subscription" // "" | length > 0)
+                | ."ge-sandbox-ssh-ca-key" // empty')"
           printf 'ca=%s\n' "$ca" >> "$GITHUB_OUTPUT"
 
       - name: Remove the saved plans
@@ -1252,10 +1256,13 @@ jobs:
 
   sandbox-base:
     needs: [pending, build, terraform]
+    # An app no-op can still carry a host image change or recover a failed bake.
     if: >-
       !cancelled() && needs.pending.result == 'success'
       && (needs.pending.outputs.sandbox_base == 'true'
-        || (needs.terraform.outputs.sandbox_ca != '' && needs.terraform.outputs.sandbox_ca != needs.pending.outputs.sandbox_base_ca))
+        || (needs.terraform.outputs.sandbox_ca != ''
+          && (needs.pending.outputs.sandbox_base_waiting == 'true'
+            || needs.terraform.outputs.sandbox_ca != needs.pending.outputs.sandbox_base_ca)))
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
       && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
@@ -1273,6 +1280,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BAKE_RELEASE: ${{ needs.pending.outputs.sandbox_base_release || needs.pending.outputs.selected }}
       BAKE_PLANNED: ${{ needs.pending.outputs.sandbox_base_planned == 'true' || needs.terraform.outputs.sandbox_ca != '' }}
+      BAKE_SELECTION: ${{ needs.pending.outputs.sandbox_base_selection }}
+      BAKE_WAITING: ${{ needs.pending.outputs.sandbox_base_waiting }}
       INFRA_COMMIT: ${{ needs.pending.outputs.infra_commit }}
       GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}

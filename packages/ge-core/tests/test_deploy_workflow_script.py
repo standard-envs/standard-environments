@@ -203,6 +203,18 @@ def test_sandbox_base_job_pins_hosted_and_runs_independently() -> None:
         s for s in job["steps"] if "Remove the hosted checkout" in s.get("name", "")
     )
     assert "always()" in cleanup["if"]
+    assert "needs.pending.outputs.sandbox_base_waiting == 'true'" in job["if"]
+
+
+def test_sandbox_gateway_runbook_stays_under_terraform_settings() -> None:
+    """Keep the gateway procedure with the metadata and Terraform steps it uses."""
+    note = (ROOT / "okf/runbooks/main-vm.md").read_text()
+    gateway = note.index("\n### Sandbox gateway rollouts\n")
+    assert (
+        note[:gateway]
+        .rsplit("\n## ", 1)[-1]
+        .startswith("Sandbox settings from Terraform\n")
+    )
 
 
 def test_sandbox_base_fresh_compares_a_newer_commit_and_same_commit_build(

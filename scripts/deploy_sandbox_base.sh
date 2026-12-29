@@ -23,7 +23,7 @@ status() {
 
 # Compare the current pair with selections admitted by other Deploy runs.
 fresh() {
-  git fetch --quiet --no-tags --no-recurse-submodules origin refs/heads/main || return
+  scripts/retry_network.sh git fetch --quiet --no-tags --no-recurse-submodules origin refs/heads/main || return
   python3 scripts/deploy_decide.py sandbox-base-fresh --candidate "$BAKE_RELEASE" \
     --main-ref FETCH_HEAD <<< "$1"
 }
@@ -36,6 +36,17 @@ metadata() {
       "ge-sandbox-project", "ge-sandbox-outputs-bucket", "ge-sandbox-ssh-ca-key",
       "ge-sandbox-bake-events-subscription", "ge-sandbox-subnetwork", "ge-sandbox-environment"
     ))] | from_entries'
+}
+
+# A missing subscription is recorded against the selection, before any attempt exists.
+require_subscription() {
+  if [[ -z "$(jq -r '."ge-sandbox-bake-events-subscription" // empty' <<< "$settings")" ]]; then
+    if [[ -n "${BAKE_SELECTION:-}" ]]; then
+      status "$BAKE_SELECTION" success waiting-for-subscription
+    fi
+    echo "Sandbox host bake skipped because the main VM has no bake event subscription."
+    exit 0
+  fi
 }
 
 # Run the pinned private controller and keep its diagnostic stream off public logs.
@@ -62,9 +73,11 @@ release_id="$(jq -er .pair.release_id <<< "$BAKE_RELEASE")"
 case "$1" in
   plan)
     prior="$(history latest)"
-    # A skipped Build may reuse an app pair older than the last verified host pair.
-    if [[ "$public" != "$INFRA_COMMIT" && "$(jq -r .id <<< "$prior")" != null ]]; then
-      previous_pair="$(jq -ce '.payload | {commit,pair,run_number,sandbox_recipe_tree:.inputs.recipe}' <<< "$prior")"
+    latest="$(history selected latest)"
+    selection_id="$(jq -r '.id // empty' <<< "$latest")"
+    # A skipped Build can reuse an app pair older than the admitted host pair.
+    if [[ "$public" != "$INFRA_COMMIT" && -n "$selection_id" ]]; then
+      previous_pair="$(jq -ce '.payload | {commit,pair,run_number,sandbox_recipe_tree:.inputs.recipe}' <<< "$latest")"
       previous_public="$(jq -er .commit <<< "$previous_pair")"
       if git merge-base --is-ancestor "$previous_public" "$INFRA_COMMIT"; then
         current="$(python3 scripts/deploy_decide.py sandbox-base-fresh --candidate "$BAKE_RELEASE" \
@@ -81,20 +94,26 @@ case "$1" in
     inputs="$(jq -cS .inputs <<< "$decision")"
     [[ "$inputs" != '{}' ]] || exit 0
     printf 'release=%s\nca=%s\n' "$BAKE_RELEASE" "$(jq -r '.payload.ca // empty' <<< "$prior")" >> "$GITHUB_OUTPUT"
-    latest="$(history selected latest)"
-    latest="$(jq -scS '.[0] // {}' <<< "$latest")"
-    previous_inputs="$(jq -cS '.inputs // {}' <<< "$latest")"
+    previous_inputs="$(jq -cS '.payload.inputs // {}' <<< "$latest")"
     if [[ "$(jq -r .pending <<< "$decision")" == true || "$inputs" != "$previous_inputs" ]]; then
+      if [[ -n "$selection_id" && "$inputs" == "$previous_inputs" ]]; then
+        selection_status="$(history selected "$selection_id")"
+        if [[ "$selection_status" == waiting-for-subscription ]]; then
+          printf 'waiting=true\nselection=%s\n' "$selection_id" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+      fi
       selections="$(history selected)"
       current="$(fresh "$selections")"
       [[ "$current" == true ]] || exit 0
       selection="$(jq -cS --argjson inputs "$inputs" '{commit,pair,run_number,inputs:$inputs}' <<< "$BAKE_RELEASE")"
-      if [[ "$selection" != "$latest" ]]; then
+      if [[ "$selection" != "$(jq -cS .payload <<< "$latest")" ]]; then
         selection_id="$(deployment selection "$selection")"
         status "$selection_id" success selected
       fi
       printf 'sandbox_base=true\n' >> "$GITHUB_OUTPUT"
     fi
+    printf 'selection=%s\n' "$selection_id" >> "$GITHUB_OUTPUT"
     ;;
   preflight)
     [[ "$BAKE_PLANNED" == true ]] || { echo "The sandbox host release could not be planned." >&2; exit 1; }
@@ -105,9 +124,9 @@ case "$1" in
       exit 0
     fi
     settings="$(metadata)"
-    if [[ -z "$(jq -r '."ge-sandbox-bake-events-subscription" // empty' <<< "$settings")" ]]; then
-      echo "Sandbox host bake skipped because the main VM has no bake event subscription."
-      exit 0
+    require_subscription
+    if [[ "${BAKE_WAITING:-false}" == true ]]; then
+      status "$BAKE_SELECTION" success selected
     fi
     printf 'public_sha=%s\nhosted_sha=%s\n' "$public" "$hosted" >> "$GITHUB_OUTPUT"
     ;;
@@ -124,10 +143,7 @@ case "$1" in
     value() {
       jq -er --arg key "ge-sandbox-$1" '.[$key] | select(length > 0)' <<< "$settings"
     }
-    if [[ -z "$(jq -r '."ge-sandbox-bake-events-subscription" // empty' <<< "$settings")" ]]; then
-      echo "Sandbox host bake skipped because the main VM has no bake event subscription."
-      exit 0
-    fi
+    require_subscription
     selections="$(history selected)"
     current="$(fresh "$selections")"
     [[ "$current" == true ]] || exit 0
@@ -179,6 +195,7 @@ case "$1" in
       current="$(fresh "$selections")"
       if [[ "$current" != true || "$settings" != "$applied" ]]; then
         echo "Sandbox host release $release_id was superseded before promotion."
+        # Stage-only has already removed the VM and recipe. The image stays off-family.
         echo 'BAKE_RESULT=reconciled' >> "$GITHUB_ENV"
         exit 0
       fi

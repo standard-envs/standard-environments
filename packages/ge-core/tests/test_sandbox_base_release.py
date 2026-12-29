@@ -22,13 +22,23 @@ from pathlib import Path
 state = Path(os.environ["PROVIDER"])
 program = Path(sys.argv[0]).name
 args = sys.argv[1:]
-if program == "gcloud":
+if program == "git":
+    failed = state / "fetch-failed"
+    if args[0] == "fetch" and not failed.exists():
+        failed.touch()
+        sys.exit("fatal: connection reset by peer")
+    os.execv(os.environ["REAL_GIT"], ["git", *args])
+elif program == "gcloud":
     print((state / "metadata.json").read_text())
 elif program == "gh":
     route = next(arg for arg in args if arg.startswith("repos/"))
     endpoint = route.partition("?")[0]
     if "task=sandbox-base-selection" in route:
-        print((state / "selections.jsonl").read_text().strip())
+        if "per_page=1" in route and "per_page=100" not in route:
+            latest = state / "latest-selection.json"
+            print(latest.read_text() if latest.exists() else "{}")
+        else:
+            print((state / "selections.jsonl").read_text().strip())
     elif "task=sandbox-base-release" in route:
         print((state / "prior.json").read_text())
     elif endpoint.endswith("/statuses") and "-F" in args:
@@ -37,6 +47,9 @@ elif program == "gh":
         (state / f"status-{identifier}").write_text(description.partition("=")[2])
     elif endpoint.endswith("/statuses"):
         previous = state / f"status-{endpoint.split('/')[-2]}"
+        if "select(.state" in args[-1]:
+            print(previous.read_text() if previous.is_file() else "")
+            sys.exit(0)
         print(json.dumps(
             {"state":"success", "description": previous.read_text()}
             if previous.is_file() else {"state":"failure"}
@@ -45,6 +58,8 @@ elif program == "gh":
         record = json.load(sys.stdin)
         payload = record["payload"]
         if record["task"] == "sandbox-base-selection":
+            selection = {**record, "id": 12}
+            (state / "latest-selection.json").write_text(json.dumps(selection))
             with (state / "selections.jsonl").open("a") as output:
                 print(json.dumps(payload), file=output)
             print("12")
@@ -287,3 +302,46 @@ def test_preflight_skips_an_unprovisioned_subscription(tmp_path: Path) -> None:
     result = _run(work, {**env, "BAKE_PLANNED": "true"}, "preflight")
     assert "no bake event subscription" in result
     assert not Path(env["GITHUB_OUTPUT"]).exists()
+
+
+def test_missing_subscription_leaves_identical_release_unarmed(tmp_path: Path) -> None:
+    """A pre-provisioning release records its wait on the selected recipe."""
+    work, provider, env = _release_fixture(tmp_path)
+    _run(work, env, "plan")
+    output = Path(env["GITHUB_OUTPUT"])
+    assert "sandbox_base=true\n" in output.read_text()
+    (provider / "metadata.json").write_text('{"metadata": {"items":[]}}')
+    _run(work, {**env, "BAKE_PLANNED": "true", "BAKE_SELECTION": "12"}, "preflight")
+    output.unlink()
+    _run(work, env, "plan")
+    assert "sandbox_base=true\n" not in output.read_text()
+    assert "waiting=true\n" in output.read_text()
+
+
+def test_freshness_retries_a_transient_git_fetch(tmp_path: Path) -> None:
+    """A transient Git error does not discard an otherwise eligible recipe."""
+    work, provider, env = _release_fixture(tmp_path)
+    real_git = shutil.which("git")
+    assert real_git
+    shutil.copy2(provider / "uv", provider / "git")
+    (provider / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    (provider / "sleep").chmod(0o755)
+    _run(work, {**env, "REAL_GIT": real_git}, "plan")
+    assert (provider / "fetch-failed").is_file()
+    assert "sandbox_base=true\n" in Path(env["GITHUB_OUTPUT"]).read_text()
+
+
+def test_preflight_resumes_a_waiting_selection_after_provisioning(
+    tmp_path: Path,
+) -> None:
+    """A provisioned subscription reopens the same admitted host selection."""
+    work, provider, env = _release_fixture(tmp_path)
+    status = provider / "status-12"
+    status.write_text("waiting-for-subscription")
+    _run(
+        work,
+        {**env, "BAKE_PLANNED": "true", "BAKE_SELECTION": "12", "BAKE_WAITING": "true"},
+        "preflight",
+    )
+    assert "hosted_sha=" in Path(env["GITHUB_OUTPUT"]).read_text()
+    assert status.read_text() == "selected"
