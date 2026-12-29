@@ -25,11 +25,18 @@ export function MakeVariationLink({ workflow, round, source }: { workflow: strin
   );
 }
 
+/** Name the parent in the form preview or on the saved variation. */
+function sourceLabel(task: boolean, preview: boolean): string {
+  if (preview && task) return "Source task";
+  if (preview) return "Source eval";
+  if (task) return "Variation of a task";
+  return "Variation of an eval";
+}
+
 /** The immediate source is either a library task or an eval, including one without tasks. */
 export function VariationSource({ source, preview = false }: { source: string; preview?: boolean }) {
   if (!isVariationSource(source)) return null;
   const task = !source.startsWith("eval-");
   const href = task ? `/tasks/eval-library/${encodeURIComponent(source)}` : evalHref(source);
-  const label = preview ? (task ? "Source task" : "Source eval") : (task ? "Variation of a task" : "Variation of an eval");
-  return <Link className="text-accent underline" href={href}>{label}</Link>;
+  return <Link className="text-accent underline" href={href}>{sourceLabel(task, preview)}</Link>;
 }

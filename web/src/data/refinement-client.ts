@@ -1551,6 +1551,7 @@ const evalSchema = z.object({
   cancel_requested_at: z.string().nullable().optional(),
   stages: z.array(evalStageSchema).optional(),
   round: z.string().nullable().optional(),
+  // Review note: records-v1 omits variation_of on parentless evals. Library tasks use a nullable field.
   variation_of: z.string().optional(),
   retry_of: z.string().nullable(),
   from_map: z.string().nullable(),

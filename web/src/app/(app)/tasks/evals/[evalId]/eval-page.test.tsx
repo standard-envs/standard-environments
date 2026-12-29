@@ -717,7 +717,7 @@ it.each([true, false])("links to the variation form with a saved task present: %
   renderEval(PARENT);
   const link = await screen.findByRole("link", { name: "Make variation" });
   expect(link).toHaveAttribute("href", `/tasks/workflows/${WORKFLOW}/rounds/round-1/eval?variation=${hasTask ? record.id : PARENT}`);
-  expect(screen.getByRole("link", { name: /Variation of/ })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: hasTask ? "Variation of an eval" : "Variation of a task" })).toHaveAttribute(
     "href", hasTask ? `/tasks/evals/${ancestor}` : `/tasks/eval-library/${ancestor}`,
   );
 });
