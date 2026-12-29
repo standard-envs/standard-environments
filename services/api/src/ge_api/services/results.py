@@ -1911,13 +1911,14 @@ async def ingest_job_result(
                 EVALUATION_CREDENTIALS.c.credential_id,
                 EVALUATION_CREDENTIALS.c.kind,
                 EVALUATION_CREDENTIALS.c.provider,
+                EVALUATION_CREDENTIALS.c.scoped_proxy_key,
             ).where(EVALUATION_CREDENTIALS.c.job_id == job_id)
         )
     ).all()
     agent_credential = next(
         (
             (row_credential_id, provider, kind)
-            for role, row_credential_id, kind, provider in credential_rows
+            for role, row_credential_id, kind, provider, _ in credential_rows
             if role == CredentialRole.AGENT
         ),
         None,
@@ -1947,14 +1948,14 @@ async def ingest_job_result(
     )
     judge_credential = next(
         (
-            (row_credential_id, kind, provider)
-            for role, row_credential_id, kind, provider in credential_rows
+            (row_credential_id, kind, provider, scoped)
+            for role, row_credential_id, kind, provider, scoped in credential_rows
             if role == CredentialRole.JUDGE
         ),
         None,
     )
-    judge_credential_id, judge_kind, judge_credential_provider = (
-        judge_credential if judge_credential is not None else (None, None, None)
+    judge_credential_id, judge_kind, judge_credential_provider, judge_scoped_proxy = (
+        judge_credential if judge_credential is not None else (None, None, None, False)
     )
     judge_credential_source = (
         credential_source_for(judge_kind) if judge_kind is not None else None
@@ -2005,6 +2006,7 @@ async def ingest_job_result(
             and judge_credential_id != agent_credential_id
         ),
         source_package_launch=source_package_launch,
+        raw_judge_credential_id=judge_credential_id if not judge_scoped_proxy else None,
     )
     if any_team and (
         locked_job.source_agent_job_id is not None
@@ -3070,13 +3072,14 @@ async def ingest_trial_result(
                     EVALUATION_CREDENTIALS.c.credential_id,
                     EVALUATION_CREDENTIALS.c.kind,
                     EVALUATION_CREDENTIALS.c.provider,
+                    EVALUATION_CREDENTIALS.c.scoped_proxy_key,
                 ).where(EVALUATION_CREDENTIALS.c.job_id == job_id)
             )
         ).all()
         loaded_agent_credential = next(
             (
                 (row_credential_id, provider, kind)
-                for role, row_credential_id, kind, provider in credential_rows
+                for role, row_credential_id, kind, provider, _ in credential_rows
                 if role == CredentialRole.AGENT
             ),
             None,
@@ -3105,14 +3108,16 @@ async def ingest_trial_result(
         )
         judge_credential = next(
             (
-                (row_credential_id, kind, provider)
-                for role, row_credential_id, kind, provider in credential_rows
+                (row_credential_id, kind, provider, scoped)
+                for role, row_credential_id, kind, provider, scoped in credential_rows
                 if role == CredentialRole.JUDGE
             ),
             None,
         )
-        judge_credential_id, judge_kind, loaded_provider = (
-            judge_credential if judge_credential is not None else (None, None, None)
+        judge_credential_id, judge_kind, loaded_provider, judge_scoped_proxy = (
+            judge_credential
+            if judge_credential is not None
+            else (None, None, None, False)
         )
         _agent_proxy = agent_kind is CredentialKind.API_PROXY
         _judge_proxy = judge_kind is CredentialKind.API_PROXY
@@ -3130,6 +3135,7 @@ async def ingest_trial_result(
     else:
         loaded_agent_credential_id = credential_id
         judge_credential_id = None
+        judge_scoped_proxy = False
     judge_credential_exposed = (
         bool(_judge_credential_exposed) if judge_credential_exposure_loaded else False
     )
@@ -3161,6 +3167,11 @@ async def ingest_trial_result(
             else True
         )
     if not judge_credential_exposure_loaded and job_id is not None:
+        source_job = (
+            await session.get(JobSubmission, source_agent_job_id)
+            if source_agent_job_id is not None and job_execution is not None
+            else None
+        )
         judge_credential_exposed = (
             judge_credential_exposed_to_agent(
                 job_execution.environment,
@@ -3169,6 +3180,12 @@ async def ingest_trial_result(
                 has_distinct_judge_credential=(
                     judge_credential_id is not None
                     and judge_credential_id != loaded_agent_credential_id
+                ),
+                source_package_launch=(
+                    package_launch(source_job.harbor_job_config) if source_job else None
+                ),
+                raw_judge_credential_id=(
+                    judge_credential_id if not judge_scoped_proxy else None
                 ),
             )
             if job_execution is not None

@@ -349,12 +349,15 @@ def judge_credential_exposed_to_agent(
     *,
     has_distinct_judge_credential: bool,
     source_package_launch: Mapping[str, object] | None = None,
+    raw_judge_credential_id: UUID | None = None,
 ) -> bool:
     """Whether a package launcher got a judge key or a run predates role isolation."""
+    judge_key = str(raw_judge_credential_id) if raw_judge_credential_id else None
     if any(
-        name.startswith(JUDGE_ENV_PREFIX)
-        and "credential" in entry
+        isinstance(entry, Mapping)
         and entry.get("part", "key") == "key"
+        and entry.get("credential") is not None
+        and (name.startswith(JUDGE_ENV_PREFIX) or entry["credential"] == judge_key)
         for launch in (harbor_job_config.get(START_SH_KEY), source_package_launch)
         if isinstance(launch, Mapping)
         for name, entry in (launch.get("env") or {}).items()

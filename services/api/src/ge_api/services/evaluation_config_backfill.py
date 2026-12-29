@@ -165,7 +165,7 @@ async def backfill_evaluation_configs(
     proxy_roles: set[tuple[UUID, CredentialRole]] = set()
     agent_providers_by_job: dict[UUID, CredentialProvider] = {}
     agent_credential_ids_by_job: dict[UUID, UUID] = {}
-    judge_credential_ids_by_job: dict[UUID, UUID] = {}
+    judge_credentials_by_job: dict[UUID, tuple[UUID, bool]] = {}
     source_job_ids: set[UUID] = set()
     route_facts: dict[UUID, tuple[str | None, ModelParameters | None]] = {}
     frozen_by_job: dict[UUID, FrozenCompaction | None] = {}
@@ -278,14 +278,24 @@ async def backfill_evaluation_configs(
                 EVALUATION_CREDENTIALS.c.job_id.in_(job_ids | source_job_ids)
             )
         )
-        for source_job_id, role, credential_id, kind, provider in credential_rows:
+        for (
+            source_job_id,
+            role,
+            credential_id,
+            kind,
+            provider,
+            scoped_proxy_key,
+        ) in credential_rows:
             if kind is CredentialKind.API_PROXY:
                 proxy_roles.add((source_job_id, role))
             if role == CredentialRole.AGENT:
                 agent_providers_by_job[source_job_id] = provider
                 agent_credential_ids_by_job[source_job_id] = credential_id
             else:
-                judge_credential_ids_by_job[source_job_id] = credential_id
+                judge_credentials_by_job[source_job_id] = (
+                    credential_id,
+                    scoped_proxy_key,
+                )
                 judge_sources_by_job[source_job_id] = credential_source_for(kind)
                 judge_providers_by_job[source_job_id] = provider
 
@@ -365,6 +375,12 @@ async def backfill_evaluation_configs(
         agent_job_id = source_agent_job_id or trial.job_id or UUID(int=0)
         agent_route = route_facts.get(agent_job_id, (None, None))
         try:
+            judge_credential_id, judge_scoped_proxy = (
+                judge_credentials_by_job.get(trial.job_id, (None, False))
+                if trial.job_id is not None
+                else (None, False)
+            )
+            judge_proxy = (trial.job_id, CredentialRole.JUDGE) in proxy_roles
             judge_credential_source = (
                 judge_sources_by_job.get(trial.job_id)
                 if trial.job_id is not None
@@ -385,8 +401,7 @@ async def backfill_evaluation_configs(
                 payload,
                 agent_proxy=agent_credential_job_id is not None
                 and (agent_credential_job_id, CredentialRole.AGENT) in proxy_roles,
-                judge_proxy=trial.job_id is not None
-                and (trial.job_id, CredentialRole.JUDGE) in proxy_roles,
+                judge_proxy=judge_proxy,
                 judge_env=judge_env,
                 credential_source=package_source
                 or configuration_credential_source(
@@ -429,9 +444,9 @@ async def backfill_evaluation_configs(
                         execution[1],
                         execution[2],
                         has_distinct_judge_credential=(
-                            trial.job_id in judge_credential_ids_by_job
+                            judge_credential_id is not None
                             and agent_credential_job_id is not None
-                            and judge_credential_ids_by_job[trial.job_id]
+                            and judge_credential_id
                             != agent_credential_ids_by_job.get(agent_credential_job_id)
                         ),
                         source_package_launch=(
@@ -440,6 +455,9 @@ async def backfill_evaluation_configs(
                             )
                             if source_agent_job_id is not None
                             else None
+                        ),
+                        raw_judge_credential_id=(
+                            judge_credential_id if not judge_scoped_proxy else None
                         ),
                     )
                     if execution is not None

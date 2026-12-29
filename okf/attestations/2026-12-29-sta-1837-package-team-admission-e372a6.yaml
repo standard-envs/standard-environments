@@ -159,3 +159,17 @@
   status: pass
   method: "Read ADR-0113 against the generated endpoint, renderer, public guide loader, and the package lineup scoring and comparison documentation. Scope is the public feature summary and its source."
   details: "The generated Analyze feature bullet now names eligible package lineups. The previous hand-written file remains removed."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:12:59.721899Z"
+  kind: reread
+  status: pass
+  method: "Read the edited exposure paragraphs against the package and grade binding checks in evaluation_config, terminal ingest, and historical backfill. Checked the proxy materialization split and source job lineage."
+  details: "A package grade stays out of comparisons when the launcher received an explicit judge key or shares a raw key with the effective judge. Address bindings and matching scoped proxy IDs alone do not prove exposure."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:12:59.721899Z"
+  kind: reread
+  status: pass
+  method: "Read the edited exposure paragraphs against the package and grade binding checks in evaluation_config, terminal ingest, and historical backfill. Checked the proxy materialization split and source job lineage."
+  details: "A package grade stays out of comparisons when the launcher received an explicit judge key or shares a raw key with the effective judge. Address bindings and matching scoped proxy IDs alone do not prove exposure."

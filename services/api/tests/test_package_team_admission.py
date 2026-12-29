@@ -15,7 +15,7 @@ from test_run_group_skill_overlay_visibility import (
     _group,
     _sample_read,
 )
-from test_start_sh_judge import _regrade, _start_sh_job
+from test_start_sh_judge import JUDGE_LOGIN, LOGIN, _regrade, _start_sh_job
 from test_team_ingest_and_rubrics import (
     FINISHED,
     _MockIngestSession,
@@ -40,7 +40,7 @@ from ge_api.services.evaluation_config_lineage import (
 from ge_api.services.run_groups import _package_target_rosters
 from ge_core.harbor.team_contract import PLAIN_TEAM_CLASS
 from ge_core.harbor.team_evidence import PlannedSeatSpec
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 
@@ -152,18 +152,34 @@ def _mixed_launch(login: UUID, key: UUID) -> dict[str, Any]:
     }
 
 
-async def test_ingest_recovers_oauth_from_a_legacy_mixed_package(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "judge_binding",
+    ["none", "distinct", "shared_raw", "direct_proxy", "scoped_proxy", "proxy_address"],
+)
+async def test_ingest_recovers_package_funding_and_checks_judge_isolation(
+    monkeypatch: pytest.MonkeyPatch, judge_binding: str
 ) -> None:
-    """The old handoff saved the API-key tier despite the package's OAuth login."""
-    job_id, trial_id, login, key = (uuid4() for _ in range(4))
+    """Recover saved OAuth and keep a shared raw judge key out of comparisons."""
+    job_id, trial_id, login, gateway_key, key = (uuid4() for _ in range(5))
+    launch = _mixed_launch(login, gateway_key)
+    judge_id = uuid4() if judge_binding == "distinct" else key
+    kind = (
+        CredentialKind.API_PROXY if "proxy" in judge_binding else CredentialKind.API_KEY
+    )
+    if judge_binding != "none":
+        name, part = (
+            ("AGENT_PROVIDER_ADDRESS", "address")
+            if judge_binding == "proxy_address"
+            else ("AGENT_PROVIDER_KEY", "key")
+        )
+        launch["env"][name] = {"credential": str(key), "part": part}
     job = JobSubmission(
         job_id=job_id,
         environment="gcpbatch",
         submitted_by="package-owner",
         submitted_at=FINISHED,
         credential_source=CredentialSource.BYO_API_KEY,
-        harbor_job_config={"start_sh": _mixed_launch(login, key)},
+        harbor_job_config={"start_sh": launch},
     )
     session = _MockIngestSession(job_submission=job)
     _stub_ingest(monkeypatch, session, CredentialSource.BYO_API_KEY)
@@ -173,7 +189,26 @@ async def test_ingest_recovers_oauth_from_a_legacy_mixed_package(
         """Supply the saved OAuth kind in the package binding lookup."""
         sql = str(statement)
         if "JOIN user_credentials" in sql and "job_submissions.submitted_by" in sql:
-            return Rows([(job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
+            return Rows(
+                [
+                    (job_id, login, CredentialKind.OAUTH_SUBSCRIPTION),
+                    (job_id, key, kind),
+                ]
+            )
+        if judge_binding != "none" and sql.startswith(
+            "SELECT evaluation_credentials.role"
+        ):
+            return Rows(
+                [
+                    (
+                        CredentialRole.JUDGE,
+                        judge_id,
+                        kind,
+                        CredentialProvider.ANTHROPIC,
+                        judge_binding == "scoped_proxy",
+                    )
+                ]
+            )
         return await real_read(statement, params)
 
     monkeypatch.setattr(session, "execute", read)
@@ -188,9 +223,15 @@ async def test_ingest_recovers_oauth_from_a_legacy_mixed_package(
             "orchestrator": PlannedSeatSpec(cli="claude", model="claude-haiku-5-5"),
         },
     )
-    stored = session.trials[trial_id]["evaluation_config"]
-    assert stored["agent_options"]["launcher"] == "package"
-    assert stored["credential_source"] == "byo_oauth"
+    stored = session.trials[trial_id]
+    if judge_binding in {"shared_raw", "direct_proxy"}:
+        assert (
+            stored["evaluation_config_unrecorded"]
+            == UnrecordedReason.JUDGE_EXPOSED_TO_AGENT.value
+        )
+    else:
+        assert stored["evaluation_config"]["agent_options"]["launcher"] == "package"
+        assert stored["evaluation_config"]["credential_source"] == "byo_oauth"
 
 
 def test_payload_cannot_supply_package_launch_proof() -> None:
@@ -275,17 +316,22 @@ async def test_backfill_scores_the_retained_package_roster(
     assert all(not item.args[0].is_insert for item in session.execute.await_args_list)
 
 
-@pytest.fixture
+@pytest.fixture(params=["explicit", "shared_raw"])
 async def package_regrade(
     monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> tuple[JobSubmission, JobSubmission, UUID]:
-    """Queue a supported in-place package regrade using its original judge."""
+    """Queue a supported package regrade using its original judge."""
     source = _start_sh_job()
     login = uuid4()
-    source.harbor_job_config["start_sh"]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] = {
-        "credential": str(login),
-        "part": "key",
-    }
+    env = source.harbor_job_config["start_sh"]["env"]
+    env["CLAUDE_CODE_OAUTH_TOKEN"] = {"credential": str(login), "part": "key"}
+    if request.param == "shared_raw":
+        for name in JUDGE_LOGIN:
+            env.pop(name)
+        env["AGENT_PROVIDER_KEY"] = {"credential": str(LOGIN), "part": "key"}
+        source.sandbox_graded_in_place = False
+        source.credential_for.return_value = LOGIN
     regrade = _regrade(monkeypatch, source)
     await regrade.press()
     return (
@@ -328,7 +374,24 @@ async def test_ingest_regrade_keeps_package_judge_exposure(
                 )
             )
         if "JOIN user_credentials" in sql and "job_submissions.submitted_by" in sql:
-            return Rows([(source.job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
+            return Rows(
+                [
+                    (source.job_id, login, CredentialKind.OAUTH_SUBSCRIPTION),
+                    (source.job_id, LOGIN, CredentialKind.API_KEY),
+                ]
+            )
+        if sql.startswith("SELECT evaluation_credentials.role"):
+            return Rows(
+                [
+                    (
+                        CredentialRole.JUDGE,
+                        LOGIN,
+                        CredentialKind.API_KEY,
+                        CredentialProvider.ANTHROPIC,
+                        False,
+                    )
+                ]
+            )
         if sql.startswith("SELECT evaluation_credentials.credential_id"):
             return SimpleNamespace(
                 tuples=lambda: SimpleNamespace(one_or_none=lambda: None)
@@ -434,7 +497,25 @@ async def test_backfill_regrade_keeps_package_judge_exposure(
                 ]
             )
         if "JOIN user_credentials" in sql and "job_submissions.submitted_by" in sql:
-            return Rows([(source.job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
+            return Rows(
+                [
+                    (source.job_id, login, CredentialKind.OAUTH_SUBSCRIPTION),
+                    (source.job_id, LOGIN, CredentialKind.API_KEY),
+                ]
+            )
+        if sql.startswith("SELECT evaluation_credentials.job_id"):
+            return Rows(
+                [
+                    (
+                        grade.job_id,
+                        CredentialRole.JUDGE,
+                        LOGIN,
+                        CredentialKind.API_KEY,
+                        CredentialProvider.ANTHROPIC,
+                        False,
+                    )
+                ]
+            )
         return Rows([])
 
     session = AsyncMock()
