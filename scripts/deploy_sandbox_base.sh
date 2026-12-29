@@ -6,6 +6,14 @@ history() {
   infra/main-vm/last-release.sh "sandbox-base-$1" "${2:-}"
 }
 
+# Both steps run on Beast as the release user, as with the billing image lock.
+lock_selection() {
+  local release_state="${GE_RELEASE_STATE:-${HOME}/.local/state/ge}"
+  mkdir -p "$release_state"
+  exec 9>"$release_state/sandbox-base-selection.lock"
+  flock 9
+}
+
 # Store a selection or a planned attempt in the isolated bake environment.
 deployment() {
   jq -n --arg ref "$public" --arg task "sandbox-base-$1" --argjson payload "$2" \
@@ -103,10 +111,13 @@ case "$1" in
           exit 0
         fi
       fi
+      lock_selection
       selections="$(history selected)"
       current="$(fresh "$selections")"
       [[ "$current" == true ]] || exit 0
       selection="$(jq -cS --argjson inputs "$inputs" '{commit,pair,run_number,inputs:$inputs}' <<< "$BAKE_RELEASE")"
+      latest="$(history selected latest)"
+      selection_id="$(jq -r '.id // empty' <<< "$latest")"
       if [[ "$selection" != "$(jq -cS .payload <<< "$latest")" ]]; then
         selection_id="$(deployment selection "$selection")"
         status "$selection_id" success selected
@@ -190,6 +201,7 @@ case "$1" in
       --attempt-id "$name" --state-file "$state/attempt.json")"
     action="$(jq -er .action <<< "$baked")"
     if [[ "$action" == staged ]]; then
+      lock_selection
       applied="$(metadata)"
       selections="$(history selected)"
       current="$(fresh "$selections")"
@@ -200,6 +212,7 @@ case "$1" in
         exit 0
       fi
       baked="$(baker promote --project "$project" --state-file "$state/attempt.json")"
+      flock -u 9
     fi
     jq -ce 'select(.action == "promoted" or .action == "noop") | {action,image,fingerprint}' <<< "$baked"
     echo 'BAKE_RESULT=ready' >> "$GITHUB_ENV"

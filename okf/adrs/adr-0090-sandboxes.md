@@ -299,9 +299,10 @@ Deploy identity [bake resource access and a separate subscription to sandbox VM 
 
 The job compares the fingerprint against the live family and stages a changed
 image outside the family. Before publishing the READY image, it checks the
-release's eligibility again. A failed bake leaves the application release jobs
-independent. New sandboxes and customer-image builders that use the shared family
-get its updated host image. Existing disks keep their images.
+release's eligibility again under the Beast lock used to record new selections.
+A failed bake leaves the application release jobs independent. New sandboxes and
+customer-image builders that use the shared family get its updated host image.
+Existing disks keep their images.
 See [Sandbox host image releases](../runbooks/main-vm.md#sandbox-host-image-releases).
 
 ## Alternatives considered

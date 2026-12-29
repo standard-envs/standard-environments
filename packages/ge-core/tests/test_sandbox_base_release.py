@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = "scripts/deploy_sandbox_base.sh"
 PROVIDER = """
+import fcntl
 import json
 import os
 import sys
@@ -28,6 +30,15 @@ if program == "git":
         failed.touch()
         sys.exit("fatal: connection reset by peer")
     os.execv(os.environ["REAL_GIT"], ["git", *args])
+elif program == "flock":
+    fd = int(args[-1])
+    mode = fcntl.LOCK_EX | (fcntl.LOCK_NB if os.getenv("CHECK_LOCK_BUSY") else 0)
+    if "-u" in args:
+        mode = fcntl.LOCK_UN
+    try:
+        fcntl.flock(fd, mode)
+    except BlockingIOError:
+        sys.exit(75)
 elif program == "gcloud":
     print((state / "metadata.json").read_text())
 elif program == "gh":
@@ -95,6 +106,14 @@ elif program == "uv":
     elif action == "promote":
         local = Path(args[args.index("--state-file") + 1])
         assert json.loads(local.read_text())["phase"] == "staged"
+        lock_path = Path(os.environ["GE_RELEASE_STATE"]) / "sandbox-base-selection.lock"
+        with lock_path.open("a") as competing:
+            try:
+                fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                sys.exit("promotion ran without holding the selection lock")
         (state / "family").write_text("sandbox-base-auto-test")
         print(json.dumps({
             "action": "promoted", "image": "sandbox-base-auto-test",
@@ -196,16 +215,21 @@ def _release_fixture(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
             }
         )
     )
+    release_state = tmp_path / "release-state"
+    release_state.mkdir()
     for binary in ("gh", "uv", "gcloud"):
         path = provider / binary
         path.write_text(f"#!{sys.executable}\n{PROVIDER}")
         path.chmod(0o755)
+    if not shutil.which("flock"):
+        shutil.copy2(provider / "uv", provider / "flock")
     return (
         work,
         provider,
         {
             "PATH": f"{provider}:{os.environ['PATH']}",
             "PROVIDER": str(provider),
+            "GE_RELEASE_STATE": str(release_state),
             "BAKE_RELEASE": json.dumps(release, separators=(",", ":")),
             "INFRA_COMMIT": sha,
             "GITHUB_REPOSITORY": "owner/environments",
@@ -275,10 +299,16 @@ def test_bake_recovers_and_publishes_only_the_current_pair(
     result = dict(
         line.split("=", 1) for line in Path(env["GITHUB_ENV"]).read_text().splitlines()
     )
-    _run(work, {**env, **result, "BAKE_OUTCOME": "success"}, "outcome")
-    assert (provider / "status-13").read_text() == (
-        "reconciled" if superseded else "ready"
-    )
+    assert result["BAKE_DEPLOYMENT"] == "13"
+    assert result["BAKE_RESULT"] == ("reconciled" if superseded else "ready")
+
+
+def test_bake_outcome_records_the_attempt_status(tmp_path: Path) -> None:
+    """The workflow reports the outcome on the deployment opened by the bake."""
+    work, provider, env = _release_fixture(tmp_path)
+    outcome = {**env, "BAKE_DEPLOYMENT": "13", "BAKE_OUTCOME": "success"}
+    _run(work, {**outcome, "BAKE_RESULT": "ready"}, "outcome")
+    assert (provider / "status-13").read_text() == "ready"
 
 
 def test_unchanged_release_does_not_arm_another_bake(tmp_path: Path) -> None:
@@ -293,6 +323,27 @@ def test_unchanged_release_does_not_arm_another_bake(tmp_path: Path) -> None:
     outputs.unlink()
     _run(work, env, "plan")
     assert "sandbox_base=true\n" not in outputs.read_text()
+
+
+def test_selection_waits_while_a_promotion_is_in_progress(tmp_path: Path) -> None:
+    """A pending release can publish its selection after promotion releases the lock."""
+    work, provider, env = _release_fixture(tmp_path)
+    shutil.copy2(provider / "uv", provider / "flock")
+    lock = Path(env["GE_RELEASE_STATE"]) / "sandbox-base-selection.lock"
+    with lock.open("a") as promotion:
+        fcntl.flock(promotion, fcntl.LOCK_EX)
+        denied = subprocess.run(
+            ["bash", SCRIPT, "plan"],
+            cwd=work,
+            env={**env, "CHECK_LOCK_BUSY": "true"},
+            timeout=5,
+            check=False,
+        )
+        assert denied.returncode == 75
+        assert not (provider / "latest-selection.json").exists()
+
+    _run(work, env, "plan")
+    assert (provider / "latest-selection.json").is_file()
 
 
 def test_preflight_skips_an_unprovisioned_subscription(tmp_path: Path) -> None:

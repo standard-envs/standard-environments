@@ -38,3 +38,17 @@
   status: pass
   method: "Checked the Bake preflight and Terraform output conditions, the selection status lookup, and the runbook heading order. The rest of the note and live provisioning were not reverified."
   details: "Record waiting for the bake subscription and keep the gateway procedure under Terraform settings."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1845-3"
+  at: "2026-12-29T04:41:18.043040Z"
+  kind: reread
+  status: pass
+  method: "Read the two lock scopes in deploy_sandbox_base.sh and the Beast runner and release user requirements in Deploy and this runbook. The rest of the notes and live runner configuration were not reverified."
+  details: "Document the Beast lock shared by selection writes and final eligibility and promotion."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1845-3"
+  at: "2026-12-29T04:41:18.043040Z"
+  kind: reread
+  status: pass
+  method: "Read the two lock scopes in deploy_sandbox_base.sh and the Beast runner and release user requirements in Deploy and this runbook. The rest of the notes and live runner configuration were not reverified."
+  details: "Document the Beast lock shared by selection writes and final eligibility and promotion."

@@ -2069,8 +2069,10 @@ The job uses the production deployer's WIF identity and a read-only checkout of
 the paired hosted SHA. It checks the family against the selected recipe, shell
 digest and applied SSH CA before creating resources. A matching fingerprint
 records an unchanged-family result. A change stages a READY image before updating
-the family. Before promotion, the job rechecks the admitted release selections
-and the sandbox metadata read for that attempt.
+the family. The final eligibility check and promotion hold the same Beast lock as
+selection writes. The job also rechecks the sandbox metadata read for that attempt.
+Both steps use the release user's lock directory under `GE_RELEASE_STATE` or
+`~/.local/state/ge`. The lock relies on Beast being the sole host with its runner label.
 
 The GitHub `sandbox-base-release` environment has selection records and
 `sandbox-base-release` attempt Deployments. The job records the planned VM, image,
