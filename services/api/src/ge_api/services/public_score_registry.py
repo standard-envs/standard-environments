@@ -86,6 +86,165 @@ _APPSCI_RESULTS = (
     "scripts/paper_plots/data/results_per_trial_sheet_optimization_enabled_runs.csv"
 )
 _ROBO_SWE_RESULTS = "results/complete-cycles.csv"
+_CAD_REVISION = "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369"
+_DISTDEBUG_REVISION = "7f33ae27797ceb40e0017c71afd32ee7af702e85"
+_OTEL_REVISION = "e2c2b1e7e8e8652db00577155494d7404852a625"
+_WEBARENA_PRO_REVISION = "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0"
+_BIGCODEBENCH_HARD_RESULTS = (
+    "adapters/bigcodebench_hard/results_collection/"
+    "result_harbor_trial1_2025-12-24__14-21-58.json"
+)
+_CAD_RESULTS = "data/primary_population.jsonl"
+_DISTDEBUG_RESULTS = "data/attempts.parquet"
+_OTEL_RESULTS = "benchmark-results/otel/results.json"
+_WEBARENA_PRO_RESULTS = "metadata/selected.jsonl"
+_BIGCODEBENCH_HARD_TASKS = {
+    "bigcodebench_1003__mhTpGxY": "bigcodebench_1003",
+    "bigcodebench_1004__MD2W9dr": "bigcodebench_1004",
+    "bigcodebench_1006__JJUcoD2": "bigcodebench_1006",
+    "bigcodebench_1008__rS7Lpur": "bigcodebench_1008",
+    "bigcodebench_100__JnApxso": "bigcodebench_100",
+    "bigcodebench_1012__Avry2ps": "bigcodebench_1012",
+    "bigcodebench_1013__cHbohWM": "bigcodebench_1013",
+    "bigcodebench_1015__fcGPFeV": "bigcodebench_1015",
+    "bigcodebench_1019__HSNLZ6S": "bigcodebench_1019",
+    "bigcodebench_1020__Tnw9Svz": "bigcodebench_1020",
+    "bigcodebench_1022__LsEv2cD": "bigcodebench_1022",
+    "bigcodebench_1039__uV79qck": "bigcodebench_1039",
+    "bigcodebench_1040__vTa8YoF": "bigcodebench_1040",
+    "bigcodebench_1042__UMkQD6P": "bigcodebench_1042",
+    "bigcodebench_1053__mijxB24": "bigcodebench_1053",
+    "bigcodebench_1057__rLxoHho": "bigcodebench_1057",
+    "bigcodebench_1077__v4cfA4K": "bigcodebench_1077",
+    "bigcodebench_1085__Jr2a9Gv": "bigcodebench_1085",
+    "bigcodebench_108__xoWWuLZ": "bigcodebench_108",
+    "bigcodebench_1124__LiEhtkN": "bigcodebench_1124",
+    "bigcodebench_1129__uxYyr44": "bigcodebench_1129",
+    "bigcodebench_1137__AnY5hDY": "bigcodebench_1137",
+    "bigcodebench_120__5Aq65Nu": "bigcodebench_120",
+    "bigcodebench_123__kpAbcKC": "bigcodebench_123",
+    "bigcodebench_124__Nyjyd8D": "bigcodebench_124",
+    "bigcodebench_129__sVFPec5": "bigcodebench_129",
+    "bigcodebench_139__hUU3D2r": "bigcodebench_139",
+    "bigcodebench_13__Qq3dWse": "bigcodebench_13",
+    "bigcodebench_147__mFYUQCd": "bigcodebench_147",
+    "bigcodebench_15__XBrrBtB": "bigcodebench_15",
+    "bigcodebench_161__vDctiZs": "bigcodebench_161",
+    "bigcodebench_162__aTC4fMA": "bigcodebench_162",
+    "bigcodebench_177__6y6kDmz": "bigcodebench_177",
+    "bigcodebench_17__ofVf932": "bigcodebench_17",
+    "bigcodebench_184__RCgB7xY": "bigcodebench_184",
+    "bigcodebench_187__pMyLVsn": "bigcodebench_187",
+    "bigcodebench_199__ZzrhSHv": "bigcodebench_199",
+    "bigcodebench_19__JNPnm3w": "bigcodebench_19",
+    "bigcodebench_208__GCaBPVE": "bigcodebench_208",
+    "bigcodebench_211__QWf3yFN": "bigcodebench_211",
+    "bigcodebench_214__gEQFjZp": "bigcodebench_214",
+    "bigcodebench_227__vpFFaHo": "bigcodebench_227",
+    "bigcodebench_239__Jt4tczu": "bigcodebench_239",
+    "bigcodebench_241__g9Ss6uM": "bigcodebench_241",
+    "bigcodebench_267__BZAfWJF": "bigcodebench_267",
+    "bigcodebench_273__fN5vUjV": "bigcodebench_273",
+    "bigcodebench_274__8gvUVtt": "bigcodebench_274",
+    "bigcodebench_287__YfD3mPa": "bigcodebench_287",
+    "bigcodebench_302__dYoWA5g": "bigcodebench_302",
+    "bigcodebench_308__ffNzWHP": "bigcodebench_308",
+    "bigcodebench_310__5TeMPc5": "bigcodebench_310",
+    "bigcodebench_313__NbUAo3S": "bigcodebench_313",
+    "bigcodebench_324__ho7CtLs": "bigcodebench_324",
+    "bigcodebench_326__ZfnrxTr": "bigcodebench_326",
+    "bigcodebench_341__rx9fUtp": "bigcodebench_341",
+    "bigcodebench_346__AswqCg2": "bigcodebench_346",
+    "bigcodebench_34__fNbionP": "bigcodebench_34",
+    "bigcodebench_360__4shw4G3": "bigcodebench_360",
+    "bigcodebench_367__EotEtRo": "bigcodebench_367",
+    "bigcodebench_368__Rw9VYqW": "bigcodebench_368",
+    "bigcodebench_374__623eara": "bigcodebench_374",
+    "bigcodebench_37__f2tppiG": "bigcodebench_37",
+    "bigcodebench_399__x52dwqq": "bigcodebench_399",
+    "bigcodebench_401__TWNQ83y": "bigcodebench_401",
+    "bigcodebench_409__Bx9aHJa": "bigcodebench_409",
+    "bigcodebench_417__PtkBTKe": "bigcodebench_417",
+    "bigcodebench_418__7eKDgge": "bigcodebench_418",
+    "bigcodebench_424__SzWQWFe": "bigcodebench_424",
+    "bigcodebench_443__5SUnMWZ": "bigcodebench_443",
+    "bigcodebench_445__berAGhZ": "bigcodebench_445",
+    "bigcodebench_454__Yop6Vyx": "bigcodebench_454",
+    "bigcodebench_458__ZDqqnFr": "bigcodebench_458",
+    "bigcodebench_461__UJkcbvL": "bigcodebench_461",
+    "bigcodebench_477__kACvc7n": "bigcodebench_477",
+    "bigcodebench_486__99JYTTi": "bigcodebench_486",
+    "bigcodebench_492__wZdgbwo": "bigcodebench_492",
+    "bigcodebench_501__E47Ye3D": "bigcodebench_501",
+    "bigcodebench_502__zjdz4ts": "bigcodebench_502",
+    "bigcodebench_503__td9mUXe": "bigcodebench_503",
+    "bigcodebench_509__vgXq3Lb": "bigcodebench_509",
+    "bigcodebench_511__DM3fbkb": "bigcodebench_511",
+    "bigcodebench_513__agRiAzm": "bigcodebench_513",
+    "bigcodebench_526__EXMrP5R": "bigcodebench_526",
+    "bigcodebench_528__qDKuguU": "bigcodebench_528",
+    "bigcodebench_530__7kSzkft": "bigcodebench_530",
+    "bigcodebench_532__v2baCGV": "bigcodebench_532",
+    "bigcodebench_553__LEkm8aj": "bigcodebench_553",
+    "bigcodebench_560__i2xtEkk": "bigcodebench_560",
+    "bigcodebench_567__KiAjCBa": "bigcodebench_567",
+    "bigcodebench_574__S35v6uH": "bigcodebench_574",
+    "bigcodebench_579__hbmp9uN": "bigcodebench_579",
+    "bigcodebench_582__BtYvLW9": "bigcodebench_582",
+    "bigcodebench_583__9g2jp5e": "bigcodebench_583",
+    "bigcodebench_587__DobN976": "bigcodebench_587",
+    "bigcodebench_592__73utN8V": "bigcodebench_592",
+    "bigcodebench_594__qTa4NDF": "bigcodebench_594",
+    "bigcodebench_618__9S6mL9Y": "bigcodebench_618",
+    "bigcodebench_636__QEMAVjY": "bigcodebench_636",
+    "bigcodebench_637__bmP7voF": "bigcodebench_637",
+    "bigcodebench_654__VUzoJUZ": "bigcodebench_654",
+    "bigcodebench_655__ZK42Eiu": "bigcodebench_655",
+    "bigcodebench_657__ESR8zne": "bigcodebench_657",
+    "bigcodebench_678__KuCT7iT": "bigcodebench_678",
+    "bigcodebench_720__KqsnGtt": "bigcodebench_720",
+    "bigcodebench_723__kBJEnRb": "bigcodebench_723",
+    "bigcodebench_752__FocrqUh": "bigcodebench_752",
+    "bigcodebench_760__CW7DpF5": "bigcodebench_760",
+    "bigcodebench_763__ddnaRsU": "bigcodebench_763",
+    "bigcodebench_765__w3cZqoh": "bigcodebench_765",
+    "bigcodebench_771__ESd4Fky": "bigcodebench_771",
+    "bigcodebench_777__6sMo5Ft": "bigcodebench_777",
+    "bigcodebench_785__vwp7Bov": "bigcodebench_785",
+    "bigcodebench_800__fJDtmHs": "bigcodebench_800",
+    "bigcodebench_826__CVotQeq": "bigcodebench_826",
+    "bigcodebench_82__FXDMsuT": "bigcodebench_82",
+    "bigcodebench_845__wugJS4d": "bigcodebench_845",
+    "bigcodebench_854__LvmJE7x": "bigcodebench_854",
+    "bigcodebench_857__XVnidmU": "bigcodebench_857",
+    "bigcodebench_865__BycTz7p": "bigcodebench_865",
+    "bigcodebench_870__p6huAFr": "bigcodebench_870",
+    "bigcodebench_879__WmDWLkk": "bigcodebench_879",
+    "bigcodebench_897__TwJZxCG": "bigcodebench_897",
+    "bigcodebench_89__yr2GH59": "bigcodebench_89",
+    "bigcodebench_906__54yCTao": "bigcodebench_906",
+    "bigcodebench_914__4JB22WB": "bigcodebench_914",
+    "bigcodebench_915__QbiQgjz": "bigcodebench_915",
+    "bigcodebench_916__y8vZzb8": "bigcodebench_916",
+    "bigcodebench_917__vNVScEE": "bigcodebench_917",
+    "bigcodebench_928__tgrQpzo": "bigcodebench_928",
+    "bigcodebench_92__wntMNC4": "bigcodebench_92",
+    "bigcodebench_93__25K47LD": "bigcodebench_93",
+    "bigcodebench_942__y42x6U8": "bigcodebench_942",
+    "bigcodebench_945__YoWiZdD": "bigcodebench_945",
+    "bigcodebench_952__hzHTxTE": "bigcodebench_952",
+    "bigcodebench_955__Pq3sy83": "bigcodebench_955",
+    "bigcodebench_963__m7JKPno": "bigcodebench_963",
+    "bigcodebench_964__R6JJR4E": "bigcodebench_964",
+    "bigcodebench_969__SECuetp": "bigcodebench_969",
+    "bigcodebench_971__MPCvk2E": "bigcodebench_971",
+    "bigcodebench_985__zxptSPi": "bigcodebench_985",
+    "bigcodebench_988__JF7KMH3": "bigcodebench_988",
+    "bigcodebench_990__Jy2y9Cd": "bigcodebench_990",
+    "bigcodebench_998__NFreqer": "bigcodebench_998",
+    "bigcodebench_999__5VhSaxF": "bigcodebench_999",
+    "bigcodebench_99__kPNZwSk": "bigcodebench_99",
+}
 
 PUBLIC_SCORE_SOURCES = build_public_score_registry(
     (
@@ -121,6 +280,92 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             ),
         ),
         PublicScoreSourceSpec(
+            benchmark="bigcodebench-hard",
+            adapter_id="harbor_parity",
+            source_url=(
+                "https://huggingface.co/datasets/harborframework/parity-experiments/"
+                f"resolve/{_HARBOR_REVISION}/{_BIGCODEBENCH_HARD_RESULTS}"
+            ),
+            source_revision=_HARBOR_REVISION,
+            score_unit=ScoreUnit.BINARY_PASS,
+            artifact_path_hint=_BIGCODEBENCH_HARD_RESULTS,
+            notes=(
+                "Single-model Harbor summary; model from config.yaml "
+                "and explicit 145-trial alias map. No agent timing."
+            ),
+            harbor_options=HarborScoreOptions(
+                model_by_evaluation={
+                    "codex__bigcodebench_hard_complete": "openai/gpt-5-mini-2025-08-07"
+                },
+                task_by_trial=_BIGCODEBENCH_HARD_TASKS,
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="cad-silent-failure-bench",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://raw.githubusercontent.com/rodriguescarson/"
+                "cad-silent-failure-bench/"
+                f"{_CAD_REVISION}/{_CAD_RESULTS}"
+            ),
+            source_revision=_CAD_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_CAD_RESULTS,
+            notes=(
+                "tool_use condition matching cad-measure feedback; "
+                "passed outcomes, source_task_id casing, no runtime."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="task_id",
+                model_col="model",
+                score_col="passed",
+                eligibility_col="condition",
+                eligible_values=frozenset({"tool_use"}),
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="distdebug-bench",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://huggingface.co/datasets/OrderLab/distdebug-bench-traces/"
+                f"resolve/{_DISTDEBUG_REVISION}/{_DISTDEBUG_RESULTS}"
+            ),
+            source_revision=_DISTDEBUG_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_DISTDEBUG_RESULTS,
+            notes=(
+                "Primary block_coverage metric grouped by harness config "
+                "with measured duration_seconds."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="bug",
+                model_col="config",
+                score_col="block_coverage",
+                runtime_col="duration_seconds",
+                runtime_unit=RuntimeUnit.SECONDS,
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="otel-bench",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://raw.githubusercontent.com/QuesmaOrg/otel-bench/"
+                f"{_OTEL_REVISION}/{_OTEL_RESULTS}"
+            ),
+            source_revision=_OTEL_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_OTEL_RESULTS,
+            notes=(
+                "Multi-model Reward outcomes. Nanosecond Duration omitted "
+                "pending runtime_unit CHECK widening."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="TaskName",
+                model_col="ModelName",
+                score_col="Reward",
+            ),
+        ),
+        PublicScoreSourceSpec(
             benchmark="robo-swe",
             adapter_id="hf_github_per_task",
             source_url=(
@@ -137,6 +382,28 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 score_col="resolved",
                 runtime_col="trial_seconds",
                 runtime_unit=RuntimeUnit.SECONDS,
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="webarena-pro",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://huggingface.co/datasets/WebArena-Pro/"
+                "traces_codex_gpt-6.2_astra_high/"
+                f"resolve/{_WEBARENA_PRO_REVISION}/{_WEBARENA_PRO_RESULTS}"
+            ),
+            source_revision=_WEBARENA_PRO_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_WEBARENA_PRO_RESULTS,
+            notes=(
+                "Single-model test split; task_id prefixed with test- "
+                "to match source_task_id. All 300 rows selected=true."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="task_id",
+                model_col="model",
+                score_col="reward",
+                task_id_prefix="test-",
             ),
         ),
     )

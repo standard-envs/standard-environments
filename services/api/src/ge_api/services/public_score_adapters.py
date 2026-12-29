@@ -244,6 +244,7 @@ class PublicScoreFieldMap:
     records_key: str | None = None
     eligibility_col: str | None = None
     eligible_values: frozenset[str] = frozenset()
+    task_id_prefix: str | None = None
 
     def __post_init__(self) -> None:
         """Pair the optional runtime and eligibility settings."""
@@ -256,6 +257,8 @@ class PublicScoreFieldMap:
         for optional_col in (self.runtime_col, self.records_key, self.eligibility_col):
             if optional_col is not None:
                 _label(optional_col, "optional column")
+        if self.task_id_prefix is not None:
+            _label(self.task_id_prefix, "task_id_prefix")
         if self.runtime_unit is not None:
             object.__setattr__(self, "runtime_unit", RuntimeUnit(self.runtime_unit))
 
@@ -372,8 +375,16 @@ def _mapped_rows(
             ):
                 yield None
                 continue
+        task_id = _value(row, mapping.task_id_col)
+        if (
+            mapping.task_id_prefix is not None
+            and isinstance(task_id, str)
+            and task_id.strip()
+            and "\0" not in task_id
+        ):
+            task_id = f"{mapping.task_id_prefix}{task_id}"
         yield _ScoreRow(
-            _value(row, mapping.task_id_col),
+            task_id,
             _value(row, mapping.model_col),
             _value(row, mapping.score_col),
             _value(row, mapping.runtime_col)

@@ -10,6 +10,7 @@ covers:
   - "services/api/src/ge_api/services/public_score_adapters.py"
   - "services/api/tests/test_public_score_adapters.py"
   - "services/api/src/ge_api/services/public_score_registry.py"
+  - "services/api/tests/test_public_score_registry.py"
   - "services/api/src/ge_api/services/public_score_extract.py"
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/docs_seed/settings-admin.json"
@@ -34,7 +35,8 @@ retrieval, canonical task matching and storage.
 
 The `hf_github_per_task` adapter takes field mappings for JSON, JSONL, CSV,
 TSV and Parquet. A mapping can select a JSON array, include rows with named
-eligibility values, and identify a measured duration column and unit.
+eligibility values, prepend a literal `task_id_prefix` to valid string task IDs,
+and identify a measured duration column and unit.
 `harbor_parity` also reads Harbor trial results and job directories. It uses
 explicit model and task mappings for legacy job reward buckets because trial
 aliases can shorten task names. A false `reward_valid` marker on a Harbor
@@ -82,6 +84,38 @@ HumanEvalFix supplies one native Harbor trial with measured agent execution.
 AppSci scores use the published valid-trial status and leave task runtime
 unknown. Robo-SWE uses the complete-cycle resolved outcomes and measured
 `trial_seconds`. The same model ID groups that model's effort profiles.
+
+Five more general single-file sources are registered from full pinned
+artifacts:
+
+- `bigcodebench-hard` uses the Harbor summary JSON at the same revision as
+  HumanEvalFix, mapping `codex__bigcodebench_hard_complete` to
+  `openai/gpt-5-mini-2025-08-07` (per upstream `config.yaml`) and all 145 trial
+  aliases explicitly, with no agent timing.
+- `cad-silent-failure-bench` filters `primary_population.jsonl` to
+  `condition = "tool_use"` (matching `cad-measure` feedback) and uses `passed`
+  as `pass_rate` with no runtime column; `task_id` matches `source_task_id`
+  casing (`T1-bushing`).
+- `distdebug-bench` reads `data/attempts.parquet` using `block_coverage`
+  (`normalized_0_1`), `config` as the model key (keeping harness runs
+  separate), and measured `duration_seconds`.
+- `otel-bench` reads `benchmark-results/otel/results.json` using `Reward` as
+  `pass_rate`. Its nanosecond `Duration` column is omitted until a database
+  migration widens the `runtime_unit` check constraint beyond `milliseconds`,
+  `seconds`, `minutes` and `hours`. Eight upstream task names outside the 26
+  canonical tasks are left for canonical task matching to ignore.
+- `webarena-pro` reads `metadata/selected.jsonl` for the single-model test
+  split (`openai/gpt-6.2-astra`), prepending `test-` via `task_id_prefix` to
+  match `source_task_id` and keeping partial `reward` values as
+  `normalized_0_1`. All 300 rows have boolean `selected = true` and
+  `valid_grade = true`, so no eligibility filter is needed. No numeric runtime
+  column is published.
+
+`goldibench` (`episodes_paper.parquet`) is skipped: its `task_id` values
+(`b000`, ...) collide across apps and levels against canonical IDs
+(`b1-blender-b000-L1`, ...), program-channel rows lack `seconds` while GUI
+rows are deferred, and single-column `eligibility_col` cannot jointly filter
+`channel` and `condition`.
 
 ## Snapshot identity and search metrics
 
