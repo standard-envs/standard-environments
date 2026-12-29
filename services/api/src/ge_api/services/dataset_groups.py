@@ -709,11 +709,12 @@ async def dataset_group_page(
         offset=offset,
         limit=limit,
     ):
-        from ge_api.services.leaderboard_workflows import workflow_descriptor
+        from ge_api.services.leaderboard_workflows import attach_workflows
 
-        stored.workflows = stored.workflows or workflow_descriptor(
-            (), [*stored.items, *stored.incomplete]
-        )
+        if stored.workflows is None:
+            stored = await attach_workflows(
+                session, stored, tasks=await _members(session, dataset_id, principal)
+            )
         return stored
     page = await score_saved_group(
         session,

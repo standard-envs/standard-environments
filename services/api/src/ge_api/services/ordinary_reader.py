@@ -201,8 +201,6 @@ async def reader_stored_page(
     # Review (add the board's marks to `updating`) shown invalid: a reader page keeps
     # no board parts (ADR-0056), so its board holds no mark to add.
     updating, stale = flags
-    from ge_api.services.leaderboard_workflows import workflow_descriptor
-
     rows: list[Any] = page.items
     return page.model_copy(
         update={
@@ -214,7 +212,5 @@ async def reader_stored_page(
             "computed_at": row.computed_at,
             # This page is stored after the owner's board, which the status names.
             "board_computed_at": row.owner_computed_at,
-            "workflows": page.workflows
-            or workflow_descriptor((), [*page.items, *page.incomplete]),
         }
     )

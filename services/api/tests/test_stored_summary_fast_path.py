@@ -66,6 +66,13 @@ def _install_rows(
     listing = SimpleNamespace(definitions=AsyncMock(return_value=definitions))
     monkeypatch.setattr(stored_leaderboard, "benchmark_owner", lambda _b: listing)
     monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
+    from ge_api.services import leaderboard_workflows
+
+    monkeypatch.setattr(
+        leaderboard_workflows,
+        "load_task_workflow_flags",
+        AsyncMock(return_value=[]),
+    )
     return SimpleNamespace(
         execute=AsyncMock(return_value=SimpleNamespace(all=lambda: list(rows)))
     )
