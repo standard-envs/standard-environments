@@ -6,8 +6,8 @@ DECLARE
   made boolean := after OR EXISTS (SELECT FROM pg_roles WHERE rolname IN ('t2s_maker', 't2s_logins'))
                         OR to_regnamespace('t2s_shared') IS NOT NULL;
   jobs boolean := after OR to_regrole('t2s_jobs') IS NOT NULL;
-  -- On Cloud SQL its own superuser counts as the giver of what cloudsqlsuperuser gives, and whoever creates a
-  -- role does not become its admin. On plain Postgres both are the other way round.
+  -- On Cloud SQL its own superuser counts as the giver of what cloudsqlsuperuser gives, and cloudsqlsuperuser does
+  -- not become the admin of a role it creates. t2s_maker does, as on plain Postgres (seen with a person and jobs).
   google boolean := EXISTS (SELECT FROM pg_roles WHERE oid = 10 AND rolname = 'cloudsqladmin');
   giver text := CASE WHEN google THEN 'the first superuser' ELSE 'cloudsqlsuperuser' END;
   difference text;
@@ -45,9 +45,8 @@ BEGIN
   acl(object, items) AS (
     SELECT 'the database', coalesce(datacl, acldefault('d', datdba)) FROM pg_database WHERE datname = current_database()
     -- In a new database Cloud SQL gives cloudsqlsuperuser by name what it has on public as the owner: this one entry.
-    UNION ALL SELECT 'schema ' || nspname, CASE WHEN google AND nspname = 'public'
-        THEN array_remove(nspacl, 'cloudsqlsuperuser=UC/pg_database_owner'::aclitem)
-        ELSE coalesce(nspacl, acldefault('n', nspowner)) END FROM pg_namespace
+    UNION ALL SELECT 'schema ' || nspname, array_remove(coalesce(nspacl, acldefault('n', nspowner)),
+        CASE WHEN google AND nspname = 'public' THEN 'cloudsqlsuperuser=UC/pg_database_owner'::aclitem END) FROM pg_namespace
       WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'
     UNION ALL SELECT 'function ' || proname, coalesce(proacl, acldefault('f', proowner)) FROM pg_proc p
       WHERE pronamespace = to_regnamespace('t2s_shared')

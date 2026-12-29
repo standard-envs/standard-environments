@@ -349,7 +349,8 @@ tables in each owner's schema from job grants. The
 responsibility for revoking default grants and the role scripts' ACL checks.
 `check_roles.sql` compares every role, membership and grant with a fixed list before and after the
 setup. On Cloud SQL the list names Google's own superuser, `cloudsqladmin`, as the giver of what
-`cloudsqlsuperuser` gives.
+`cloudsqlsuperuser` gives, doesn't expect `cloudsqlsuperuser` to be the admin of the roles it creates,
+and leaves out the one entry Google adds on `public`.
 
 The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
 2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before
