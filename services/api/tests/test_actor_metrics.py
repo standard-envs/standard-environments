@@ -115,23 +115,6 @@ def _trace(cli: str, model: str, *turns: dict[str, Any]) -> dict[str, Any]:
     return {"schema_version": "ATIF-v1.7", "agent": agent, "steps": list(turns)}
 
 
-def _hub_call(
-    seat: str, model: str, tokens: Any, usd: Any = None, **row: Any
-) -> dict[str, Any]:
-    """One `model_calls.json` row: `provider` is the wire protocol the CLI spoke and
-    `tokens` is JSON text, as on a live team run."""
-    return {
-        "agent": seat,
-        "provider": "openai",
-        "model": model,
-        "path": "v1/chat/completions",
-        "status": 200,
-        "tokens": json.dumps(tokens),
-        "usd": usd,
-        **row,
-    }
-
-
 def _tokens(fresh: int, output: int, read: int = 0) -> dict[str, int]:
     """The hub's disjoint token buckets."""
     return {
@@ -141,6 +124,17 @@ def _tokens(fresh: int, output: int, read: int = 0) -> dict[str, int]:
         "cache_write": 0,
         "cache_write_1h": 0,
     }
+
+
+def _one_seat(seat: str, trace: Any) -> dict[str, Any]:
+    """The files of a team whose one seat left *trace*."""
+    return {f"agent/{seat}/trajectory.json": trace}
+
+
+def _hub_usage(**entry: Any) -> dict[str, Any]:
+    """A hub's `usage.json` for one seat, `dev`."""
+    counts = {"requests": 3, "unpriced": 0, "usd": 0.2, "tokens": _tokens(100, 10)}
+    return {"agent/hub/usage.json": {"agents": {"dev": {**counts, **entry}}}}
 
 
 LEAD = _trace(
@@ -210,11 +204,16 @@ def _team_files() -> dict[str, Any]:
         "agent/dev/trajectory.json": DEV_BUILD,
         f"agent/dev/{CODEX}": _codex(100, 300),
         "agent/hub/lifecycle.json": {"seats": {"lead": launched}},
-        "agent/hub/model_calls.json": [
-            _hub_call("lead", "claude-haiku-5-5", _tokens(600, 40, 400), 0.01),
-            _hub_call("lead", "claude-haiku-5-5", _tokens(1000, 60, 1000), 0.02),
-            _hub_call("lead", "", "", 0, path="v1/models"),
-        ],
+        "agent/hub/usage.json": {
+            "agents": {
+                "lead": {
+                    "requests": 2,
+                    "unpriced": 0,
+                    "usd": 0.03,
+                    "tokens": _tokens(1600, 100, 1400),
+                }
+            }
+        },
     }
 
 
@@ -448,13 +447,12 @@ async def test_actor_metrics_extracts_all_seat_and_step_metrics_in_one_pass_off_
     assert (classes["read"], classes["edit"]) == (1, 1)
     tokens = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
     assert _picked(lead, *tokens) == (3000, 1400, 100)
-    cost = ("cost_usd", "estimated_cost_usd", "priced_calls", "total_calls")
-    assert _picked(lead, *cost) == (pytest.approx(0.03), None, 2, 2)
+    assert _picked(lead, *COST) == (pytest.approx(0.03), None, 2, 2)
     assert _picked(lead, "wall_seconds", "agent_seconds") == (70, 60)
 
     dev = rows[("", "dev")]
     assert _picked(dev, "status", *tokens, "turns") == ("available", 400, 0, 40, 2)
-    assert _picked(dev, *cost) == (0.75, None, 2, 2)
+    assert _picked(dev, *COST) == (0.75, None, 2, 2)
     ttft = ("ttft_p50_ms", "ttft_p90_ms", "ttft_source")
     assert _picked(dev, *ttft) == (220, 316, "session")
     assert _picked(dev, "wall_seconds", "agent_seconds") == (None, 30)
@@ -504,6 +502,28 @@ async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
     assert build["agent_seconds"] == 80
 
 
+@pytest.mark.parametrize("evidence", ["declared", "roster"])
+async def test_a_team_steps_lead_trace_is_not_shown_as_the_whole_step(
+    prepare: Callable[..., Any], tmp_path: Path, evidence: str
+) -> None:
+    """Seats can leave no trace of their own: the step's result names them, or only the
+    trial's roster does, as when the step's hub alone was kept."""
+    lead = {"steps/build/agent/trajectory.json": LEAD}
+    _write(tmp_path / "trial", {**lead, **_one_seat("dev", DEV_CHECK)})
+    result: dict[str, Any] = {}
+    if evidence == "declared":
+        result = {"metadata": {"team": {"seats": {"dev": {}, "lead": {}}}}}
+    record = {"step_name": "build", "agent_result": result}
+    seats = ("dev", "lead") if evidence == "roster" else ()
+    run = SavedRun({"step_results": [record]}, seats=seats)
+    await prepare(run)
+    build = run.actor_rows[("build", "")]
+    shown = _picked(build, "status", "turns", "n_input_tokens", *COST)
+    assert shown == ("unavailable", None, None, None, None, 0, 0)
+    # As `parse_team_evidence`: the trial's own folder counts when no step names a seat.
+    assert (("", "dev") in run.actor_rows) == (evidence == "roster")
+
+
 async def test_a_steps_estimated_cost_is_not_stored_as_measured(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
@@ -534,55 +554,37 @@ async def test_a_steps_estimated_cost_is_not_stored_as_measured(
     assert run.actor_rows[("one", "")]["n_reasoning_tokens"] == 7
 
 
-def _one_seat(seat: str, trace: Any, *calls: dict[str, Any]) -> dict[str, Any]:
-    """The files of a team whose one seat left *trace* and its hub's log."""
-    return {
-        f"agent/{seat}/trajectory.json": trace,
-        "agent/hub/model_calls.json": list(calls),
-    }
-
-
-async def test_a_call_is_priced_by_its_vendor_not_the_protocol_it_spoke(
+async def test_a_call_is_priced_by_the_vendor_of_its_model(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
-    """The hub names the protocol: a DeepSeek call sent as `openai` pays DeepSeek's
-    listed price, and a model of no known family leaves the seat without a total."""
-    trace = _trace("claude-code", LISTED, _turn(0, metrics=_usage(700, 7, 200)))
-    listed = _hub_call("dev", LISTED, _tokens(500, 7, 200))
-    _write(tmp_path / "trial", _one_seat("dev", trace, listed))
+    """A DeepSeek turn pays DeepSeek's listed price in any CLI, and a model of no known
+    family leaves the seat without a total."""
+    listed = _turn(0, metrics=_usage(700, 7, 200))
+    _write(tmp_path / "trial", _one_seat("dev", _trace("claude-code", LISTED, listed)))
     run = SavedRun({}, seats=("dev",))
     await prepare(run)
-    cost = ("cost_usd", "estimated_cost_usd", "priced_calls", "total_calls")
     # 500 x $2 + 200 x $1 + 7 x $10, each per million.
-    assert _picked(run.actor_rows[("", "dev")], *cost) == (
-        None,
-        pytest.approx(0.00127),
-        1,
-        1,
-    )
+    price = pytest.approx(0.00127)
+    assert _picked(run.actor_rows[("", "dev")], *COST) == (None, price, 1, 1)
 
-    unknown = _hub_call("dev", "mystery-1", _tokens(500, 7))
-    refused = _hub_call("dev", LISTED, "", status=429)
-    _write(tmp_path / "trial", _one_seat("dev", trace, listed, unknown, refused))
+    unknown = _turn(9, model_name="mystery-1", metrics=_usage(500, 7))
+    trace = _trace("claude-code", LISTED, listed, unknown)
+    _write(tmp_path / "trial", _one_seat("dev", trace))
     run = SavedRun({}, seats=("dev",))
     await prepare(run)
     row = run.actor_rows[("", "dev")]
-    assert _picked(row, *cost) == (None, None, 1, 2)
+    assert _picked(row, *COST) == (None, None, 1, 2)
     known = row["document"]["metrics"]["known_cost_usd"]
-    assert (known["value"], known["covered"], known["eligible"]) == (
-        pytest.approx(0.00127),
-        1,
-        2,
-    )
+    assert (known["value"], known["covered"], known["eligible"]) == (price, 1, 2)
 
 
 async def test_a_seats_own_recorded_cost_wins_over_unpriced_hub_calls(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
     """As its `trial_team_members` row does: Codex seats of a live run recorded a cost
-    on every turn while the hub logged each call without one."""
-    calls = [_hub_call("dev", "gpt-6-luna", _tokens(100, 10))] * 2
-    _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD, *calls))
+    on every turn while the hub counted each call without one."""
+    unpriced = _hub_usage(requests=2, unpriced=2, usd=0)
+    _write(tmp_path / "trial", {**_one_seat("dev", DEV_BUILD), **unpriced})
     run = SavedRun({}, seats=("dev", "idle"))
     await prepare(run)
     row = run.actor_rows[("", "dev")]
@@ -616,12 +618,6 @@ ROUTE = SimpleNamespace(
     request_cost=Decimal("0.01"),
 )
 COST = ("cost_usd", "estimated_cost_usd", "priced_calls", "total_calls")
-
-
-def _hub_usage(**entry: Any) -> dict[str, Any]:
-    """A hub's `usage.json` for one seat, `dev`."""
-    counts = {"requests": 3, "unpriced": 0, "usd": 0.2, "tokens": _tokens(100, 10)}
-    return {"agent/hub/usage.json": {"agents": {"dev": {**counts, **entry}}}}
 
 
 def _sealed(trace: dict[str, Any], **final: Any) -> dict[str, Any]:
@@ -701,39 +697,23 @@ def _extract(
     ],
     ids=["part priced", "none priced"],
 )
-def test_a_hub_that_kept_no_call_log_still_counts_its_calls(
+def test_a_hub_counts_the_calls_of_a_seat_that_left_no_trace(
     tmp_path: Path, entry: dict[str, Any], counted: tuple[Any, ...]
 ) -> None:
-    """Its summary says how many calls there were and what the priced ones cost, also
-    when the log is there but cannot be read."""
-    for number, log in enumerate(({}, {"agent/hub/model_calls.json": b"{"})):
-        _write(tmp_path / str(number), {**_hub_usage(**entry), **log})
-        row = _extract(tmp_path / str(number))[("", "dev")]
-        known = row["document"]["metrics"].get("known_cost_usd", {}).get("value")
-        assert (*_picked(row, *COST), known) == counted
-
-
-@pytest.mark.parametrize(
-    ("turn", "expected"),
-    [
-        ({"metrics": _usage(700, 7)}, (None, None, 1, 2)),
-        ({"metrics": _usage(700, 7), "llm_call_count": 4}, (None, None, 1, 5)),
-        # As Claude Code's converter writes a refused request, which used no tokens.
-        ({"model_name": "<synthetic>", "llm_call_count": 1}, (0.1, None, 1, 1)),
-    ],
-    ids=["one call", "four calls", "an API error"],
-)
-def test_a_call_that_only_the_trace_recorded_leaves_the_hubs_sum_partial(
-    tmp_path: Path, turn: dict[str, Any], expected: tuple[Any, ...]
-) -> None:
-    """The hub's log can miss a call that the seat's own trace counted tokens for."""
-    logged = _turn(0, metrics=_usage(700, 7))
-    trace = _trace("claude-code", LISTED, logged, _turn(9, **turn))
-    call = _hub_call("dev", LISTED, _tokens(700, 7), 0.1)
-    _write(tmp_path, _one_seat("dev", trace, call))
+    """Its summary says how many calls there were and what the priced ones cost."""
+    _write(tmp_path, _hub_usage(**entry))
     row = _extract(tmp_path)[("", "dev")]
-    assert _picked(row, *COST) == expected
-    assert row["document"]["metrics"]["known_cost_usd"]["value"] == 0.1
+    known = row["document"]["metrics"].get("known_cost_usd", {}).get("value")
+    assert (*_picked(row, *COST), known) == counted
+
+
+def test_a_traced_seat_is_counted_by_its_trace_beside_the_hub(tmp_path: Path) -> None:
+    """The hub also counts refused calls, which would hide the price of every turn."""
+    trace = _trace("claude-code", LISTED, _turn(0, metrics=_usage(700, 7, 200)))
+    hub = _hub_usage(requests=2, unpriced=1)
+    _write(tmp_path, {**_one_seat("dev", trace), **hub})
+    row = _extract(tmp_path)[("", "dev")]
+    assert _picked(row, *COST) == (None, pytest.approx(0.00127), 1, 1)
 
 
 @pytest.mark.parametrize(
@@ -1022,13 +1002,9 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     [
         (_one_seat("dev", DEV_BUILD), 2, 2),
         # Its last page needs no read, so no slot has released the connection.
-        (
-            {"agent/hub/model_calls.json": [_hub_call("dev", LISTED, _tokens(5, 7))]},
-            None,
-            1,
-        ),
+        (_hub_usage(), None, 3),
     ],
-    ids=["traced", "only the hub's log"],
+    ids=["traced", "only the hub's count"],
 )
 async def test_a_current_playback_is_measured_and_not_written_again(
     prepare: Callable[..., Any],
@@ -1069,8 +1045,7 @@ async def test_seats_whose_files_no_step_received_are_read_from_the_agent_folder
 ) -> None:
     """As `parse_team_evidence` does for a run that ended before its files were moved
     into the step; the step itself claims none of them."""
-    calls = [_hub_call("dev", LISTED, _tokens(5, 7))]
-    _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD, *calls))
+    _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD))
     run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=("dev",))
     await prepare(run)
     assert set(run.actor_rows) == {("", "dev"), ("build", "")}

@@ -884,8 +884,9 @@ async def project_family(
         if await _write_projection(session, table, rows):
             moved.add(table.__tablename__)
     jobs_of = {row["trial_id"]: row["job_id"] for row in projection.outcomes.values()}
-    # Review finding (a regrade misses its source job's calls) shown invalid: a trial's
-    # own times come from its own job too (`trial_ttft`), and a session's are kept.
+    # Review finding (a regrade misses its source job's calls) shown invalid: boards
+    # join these rows on `root_trial_id` (ADR-0111). That trial is in this family too,
+    # and is timed by its own job, as in `trial_ttft`.
     if await refresh_seat_ttft(session, jobs_of):
         moved.add(TrialActorMetricProjection.__tablename__)
     return replace(projection, moved=frozenset(moved))

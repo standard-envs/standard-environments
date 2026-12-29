@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -56,6 +56,7 @@ from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID
 from ge_core.harbor.team_evidence import (
     TeamUsageSummary,
     parse_usage,
+    result_team_seats,
     seat_recorded_cost,
     seat_tokens,
     step_records,
@@ -99,7 +100,6 @@ _TOKENS = {
 }
 #: Every column of figures but cost and first-token times.
 _FIGURES = (*_COUNTS, *_TOKENS, "n_cache_write_tokens", "wall_seconds", "agent_seconds")
-_HUB_BUCKETS = ("input", "output", "cache_read", "cache_write", "cache_write_1h")
 #: The names a response gives the ordinary service tier (Anthropic, OpenAI).
 _STANDARD_TIERS = frozenset({"", "standard", "default"})
 
@@ -111,16 +111,6 @@ class _Trace:
     document: dict[str, Any]
     usage: dict[str, Any]
     calls: list[SeatCall]
-
-
-@dataclass(slots=True)
-class _Hub:
-    """One team hub's logs, by seat."""
-
-    calls: dict[str, list[SeatCall]] = field(default_factory=dict)
-    logged: Counter[str] = field(default_factory=Counter)
-    usage: dict[str, Mapping[str, Any]] = field(default_factory=dict)
-    seats: dict[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -246,54 +236,13 @@ def _read_json(resolved: ResolvedTrialArtifacts, name: str) -> Any:
     return None
 
 
-def _read_hub(
-    resolved: ResolvedTrialArtifacts,
-    routes: Mapping[str, PluginRunGatewayRoute],
-) -> _Hub:
-    """Read a team hub's logs. A call's `provider` is its CLI's protocol, no vendor."""
-    hub = _Hub()
-    for target, name, key in (
-        (hub.seats, "lifecycle.json", "seats"),
-        (hub.usage, "usage.json", "agents"),
-    ):
-        found = mapping(mapping(_read_json(resolved, name)).get(key))
-        target.update({k: v for k, v in found.items() if isinstance(v, dict)})
-    for row in objects(_read_json(resolved, "model_calls.json")):
-        seat = row.get("agent") if isinstance(row, dict) else None
-        if not isinstance(seat, str) or not seat:
-            continue
-        hub.logged[seat] += 1
-        model, status = row.get("model"), metric_number(row.get("status"))
-        # A listing names no model, and a refused call bills nothing.
-        if not isinstance(model, str) or not model or (status or 200) >= 400:
-            continue
-        tokens = row.get("tokens")
-        if isinstance(tokens, str):
-            try:
-                tokens = json.loads(tokens)
-            except (ValueError, RecursionError):
-                tokens = None
-        counts = [
-            None if n is None else int(n)
-            for n in (
-                metric_number(mapping(tokens).get(key), count=True)
-                for key in _HUB_BUCKETS
-            )
-        ]
-        fresh, output, read, write, hour = counts
-        usd = metric_number(row.get("usd"))
-        hub.calls.setdefault(seat, []).append(
-            SeatCall(
-                *_identity(model, None, routes.get(seat)),
-                fresh,
-                output,
-                read,
-                write,
-                hour or 0,
-                None if usd is None else float(usd),
-            )
-        )
-    return hub
+def _hub_seats(
+    resolved: ResolvedTrialArtifacts, name: str, key: str
+) -> dict[str, Mapping[str, Any]]:
+    """One of a team hub's logs, by seat. Its `model_calls.json` can list a million
+    calls, so STA-1839-C is to stream it."""
+    found = mapping(mapping(_read_json(resolved, name)).get(key))
+    return {seat: entry for seat, entry in found.items() if isinstance(entry, dict)}
 
 
 def _cache_writes(
@@ -302,7 +251,8 @@ def _cache_writes(
     """Cache writes a trace sealed, else its hub's where they fit the seat's input."""
     extra = mapping(usage.get("extra"))
     sealed = next((extra[key] for key in WRITE_TOTAL_KEYS if key in extra), None)
-    counted = (metric_number(buckets.get(k), count=True) for k in _HUB_BUCKETS[3:])
+    names = ("cache_write", "cache_write_1h")
+    counted = (metric_number(buckets.get(name), count=True) for name in names)
     known = [n for n in counted if n is not None]
     if sealed is not None or not known:
         return sealed
@@ -422,26 +372,37 @@ class ActorPass:
         ]
 
     def _seated(self, step: str) -> bool:
-        """Whether a seat left a trajectory in *step*."""
-        return any(self.traces.get(step, {}))
+        """Whether a seat left a trajectory in *step*, or its result names seats."""
+        named = result_team_seats(self.steps.get(step))
+        return bool(named) or any(self.traces.get(step, {}))
 
     def _seats(self, resolved: ResolvedTrialArtifacts) -> dict[str, _Part]:
         """Each seat with a trace or a hub record in the trial's own folder."""
         files = _split(resolved, "agent/")
-        hub = _read_hub(files("hub"), self.routes)
+        lives = _hub_seats(files("hub"), "lifecycle.json", "seats")
+        usage = _hub_seats(files("hub"), "usage.json", "agents")
         traced = {*self.traces.get("", {})}
-        found = {*traced, *hub.calls, *hub.seats, *hub.usage}
-        # The hub also logs calls it could not name a seat for.
-        known = found & {*self.members, *traced}
-        return {seat: self._seat(files(seat), seat, hub) for seat in sorted(known)}
+        # The hub also counts calls it could not name a seat for.
+        known = {*traced, *lives, *usage} & {*self.members, *traced}
+        return {
+            seat: self._seat(
+                files(seat), seat, lives.get(seat, {}), usage.get(seat, {})
+            )
+            for seat in sorted(known)
+        }
 
-    def _seat(self, resolved: ResolvedTrialArtifacts, seat: str, hub: _Hub) -> _Part:
-        """One seat over the whole trial."""
+    def _seat(
+        self,
+        resolved: ResolvedTrialArtifacts,
+        seat: str,
+        life: Mapping[str, Any],
+        entry: Mapping[str, Any],
+    ) -> _Part:
+        """One seat over the whole trial, with its hub's *life* and usage *entry*."""
         trace = self.traces.get("", {}).get(seat)
         document = trace.document if trace else None
         usage = trace.usage if trace else {}
         own = tuple(usage.get(key) for key in _TOKENS.values())
-        entry = hub.usage.get(seat, {})
         summary = parse_usage(entry)
         tokens = (
             seat_tokens(dict(zip(("in", "cache", "out"), own, strict=True)), summary)
@@ -453,29 +414,24 @@ class ActorPass:
             traced, mapping(entry.get("tokens")), tokens[0], tokens[1]
         )
         # The amount its `trial_team_members` row records, else a price for each call.
-        turns = trace.calls if trace else []
-        calls = hub.calls.get(seat) or turns
+        calls = trace.calls if trace else []
         sealed = {"usd": usage.get("total_cost_usd")}
         amount, _ = seat_recorded_cost(sealed, summary or TeamUsageSummary())
         asked = (summary.requests if summary else None) or 0
         if amount is not None:
-            made = sum(c.requests for c in turns)
+            made = sum(c.requests for c in calls)
             cost = _own_cost(amount, max(asked if sealed["usd"] is None else made, 1))
         else:
-            counted = seat in hub.calls or not calls
-            missing = max(asked - hub.logged[seat], 0) if counted else 0
-            # The log can miss a traced call. A turn with no tokens may be an API error.
-            used = sum(c.requests for c in turns if c.output is not None)
-            made = sum(c.requests for c in calls) + missing
+            # The hub counts refused calls too, so its count stands only with no trace.
             cost = seat_cost(
                 calls,
                 prices=self.prices,
                 route=self.routes.get(seat),
-                total_requests=max(made, used),
+                total_requests=None if calls else asked,
             )
             if not calls and summary is not None and summary.cost_usd is not None:
                 # No call to price: the hub's own sum over those it priced.
-                priced = max(missing - (summary.unpriced_requests or missing), 0)
+                priced = max(asked - (summary.unpriced_requests or asked), 0)
                 if priced:
                     cost = replace(
                         cost,
@@ -484,7 +440,6 @@ class ActorPass:
                         cost_source="measured",
                     )
             cost = _or_harness(cost, usage)
-        life = hub.seats.get(seat, {})
         launched = {
             "started_at": life.get("launch_utc"),
             "finished_at": life.get("exit_utc"),
@@ -511,7 +466,7 @@ class ActorPass:
     def _phase(self, resolved: ResolvedTrialArtifacts, step: str) -> _Part:
         """Harbor's figures over its one agent's trace; a team's step has only those."""
         record = self.steps.get(step, {})
-        team = self._seated(step)
+        team = bool(self.members) or self._seated(step)
         trace = None if team else self.traces.get(step, {}).get("")
         document = trace.document if trace else None
         calls, usage = (trace.calls, trace.usage) if trace else ([], {})

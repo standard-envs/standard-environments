@@ -61,13 +61,6 @@
   status: pass
   method: "Read the paragraph on trial_actor_metric_projections against actor_metrics.refresh_seat_ttft, ActorPass._row and migration 20261229_trial_actor_metric_projections. The rest of the note was not re-read."
   details: "STA-1839: seat rows keep the gateway's or the session's first-token pair; no row for a seat in one step is written, so the sentence on them is gone."
-- note: "okf/adrs/adr-0111-team-agent-analytics.md"
-  by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T08:06:46.541878Z"
-  kind: reread
-  status: pass
-  method: "Read decision 4 and the STA-1839 status row against actor_metrics.py and migration 20261229_trial_actor_metric_projections. The other decisions and the measurements were not checked again."
-  details: "STA-1839: the table holds one row for each seat and each step; a seat in one step, and figures of seats that ran in steps, follow in STA-1839-C."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sta-1839-actor-metrics-projection"
   at: "2026-12-29T08:43:02.821585Z"
@@ -77,8 +70,15 @@
   details: "STA-1839: seat prices read the stored OpenRouter list at any age; seat_tokens and seat_recorded_cost are public names now."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T10:34:59.879201Z"
+  at: "2026-12-29T11:40:43.537976Z"
   kind: reread
   status: pass
-  method: "Read the bullets on cost and call counts in 'Seat and step metrics' against ActorPass._seat, seat_cost and seat_recorded_cost at this change, and earlier the whole section against actor_metrics.py, _bundled in seat_cost.py, _agent_directories and _team_seat_directories in retained_agent_metadata.py and save_trial_display, and the backfill paragraph against backfill_display_jobs. The rest of the note was not re-read."
-  details: "STA-1839: one row for each seat and each step, none past 1,024 of either, saved 500 to a statement; seats that ran in steps keep empty rows until STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows; a trace's turn is priced at its own time; calls that only the trace counted stay unpriced."
+  method: "Read the bullets on seats, steps, cost and call counts in 'Seat and step metrics' against ActorPass.rows, _seated, _seats, _seat, _phase and _hub_seats, seat_cost, seat_recorded_cost and result_team_seats at this change, and earlier the whole section against actor_metrics.py, _bundled in seat_cost.py, retained_agent_metadata.py and save_trial_display, and the backfill paragraph against backfill_display_jobs. The rest of the note was not re-read."
+  details: "STA-1839: one row for each seat and each step, none past 1,024 of either, saved 500 to a statement; a step is a team's by the trial's roster, its result's seats or a seat's trajectory; the hub's log of each call and the seats that ran in steps follow in STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows; a trace's turn is priced at its own time."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T11:40:45.874362Z"
+  kind: reread
+  status: pass
+  method: "Read decision 4 against actor_metrics.py (rows, _seats, _seat, _hub_seats) at this change, and earlier the STA-1839 status row and migration 20261229_trial_actor_metric_projections. The other decisions and the measurements were not checked again."
+  details: "STA-1839: the table holds one row for each seat and each step; a seat in one step, figures of seats that ran in steps, and prices from the hub's log of each call follow in STA-1839-C."

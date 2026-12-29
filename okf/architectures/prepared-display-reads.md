@@ -177,19 +177,21 @@ A trial has one row for each step and one for each seat. A trial whose result na
 has more than 1,024 seats, gets none on any lane, as its retained metadata is unknown too (`_MAX_RETAINED_STEP_ENTRIES`).
 The table also allows a `step_seat` row, one seat in one step, which nothing writes yet (STA-1839-C).
 
-- Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, that folder does
-  not hold the whole of its work, so each seat of the trial keeps a row with status `unavailable` and no figures
-  until STA-1839-C reads the steps. The score drain still gives those rows the gateway's first-token times.
+- Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, or a step's result
+  names seats, that folder does not hold the whole of their work, so each seat of the trial keeps a row with
+  status `unavailable` and no figures until STA-1839-C reads the steps. The score drain still gives those rows the
+  gateway's first-token times.
 - A step of one agent takes its counts from that agent's trajectory. A team's step has only what Harbor recorded
-  for it: tokens, cost, times and score.
+  for it: tokens, cost, times and score. A step is a team's when the trial has rows in `trial_team_members`, the
+  step's result names seats, or a seat left a trajectory in it.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls.
 - A seat's cost is the amount of `team_evidence.seat_recorded_cost`: its trace's own total, else its hub's when
-  that priced every call. Else its hub's calls are priced, or else its trace's, and last comes the estimate that
-  its CLI sealed. If the trace's turns with output tokens made more calls than the hub's count, the rest are unpriced.
-  With no call to price and no such estimate, the call counts and the partial sum come from the
-  hub's `usage.json`, less the calls its log shows were not billed. A CLI's estimate stays in
+  that priced every call. Else its trace's calls are priced, and last comes the estimate that its CLI sealed.
+  `total_calls` is then the trace's count, because the hub's also has refused calls. With no call to price and no
+  such estimate, the call counts and the partial sum come from the hub's `usage.json`. The hub's log of each call,
+  `model_calls.json`, is not read until STA-1839-C, which is to stream it. A CLI's estimate stays in
   `estimated_cost_usd`, also when Harbor copied it as a step's cost (`harness_estimate_total`). A trace's turn is
   priced at its own time. A call whose cached or written count is unknown has no price if those have a rate of their own.
 - `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
