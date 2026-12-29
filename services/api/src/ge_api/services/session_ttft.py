@@ -294,7 +294,7 @@ SESSION_READERS: dict[str, SessionReader] = {
 
 
 @dataclass(slots=True)
-class _Timed:
+class TimedCalls:
     """One model's calls: how many were made, and each delay that was recorded."""
 
     calls: int = 0
@@ -307,12 +307,12 @@ class _Timed:
             self.delays.append(delay)
 
 
-def _own_calls(calls: Iterable[Call], model: Any) -> _Timed:
+def _own_calls(calls: Iterable[Call], model: Any) -> TimedCalls:
     """The calls to the trial's *model*, else to the only model named, since a CLI may
     write an alias; none when several are. A call naming no model is kept."""
     tail = str(model).rsplit("/", 1)[-1]
     # Two models at most are kept, as a session can name a new one in every row.
-    own, other = _Timed(), _Timed()
+    own, other = TimedCalls(), TimedCalls()
     alias = None
     matched = several = False
     for name, delay in calls:
@@ -334,8 +334,8 @@ def _own_calls(calls: Iterable[Call], model: Any) -> _Timed:
     if matched or alias is None:
         return own
     if several:
-        return _Timed()
-    return _Timed(own.calls + other.calls, own.delays + other.delays)
+        return TimedCalls()
+    return TimedCalls(own.calls + other.calls, own.delays + other.delays)
 
 
 def _percentile(ordered: list[float], percent: int) -> float:
@@ -359,7 +359,7 @@ def session_ttft(
     files = agent_files(
         resolved, step_names, reader.pattern, reader.suffixes, max_bytes
     )
-    return _timings(reader, files, model)
+    return pooled_ttft([_timed(reader, files, model)])
 
 
 def member_session_ttft(
@@ -371,6 +371,20 @@ def member_session_ttft(
     model: str | None = None,
 ) -> tuple[tuple[float, ...], int, int] | None:
     """Read just this member's sessions using its CLI and optional step and model."""
+    return pooled_ttft(
+        [member_session_calls(artifacts, seat_name, harness, step=step, model=model)]
+    )
+
+
+def member_session_calls(
+    artifacts: ResolvedTrialArtifacts,
+    seat_name: str,
+    harness: str,
+    *,
+    step: str | None = None,
+    model: str | None = None,
+) -> TimedCalls | None:
+    """One member's calls in one step, to pool over its steps; None when unreadable."""
     from ge_api.services.trace_metrics import MAX_METRIC_FOLD_BYTES
 
     reader = SESSION_READERS.get(harness)
@@ -387,23 +401,36 @@ def member_session_ttft(
         reader.suffixes,
         MAX_METRIC_FOLD_BYTES,
     )
-    return _timings(reader, files, model)
+    return _timed(reader, files, model)
 
 
-def _timings(
+def _timed(
     reader: SessionReader, files: Iterable[list[bytes]], model: Any
-) -> tuple[tuple[float, ...], int, int] | None:
-    """Pool calls from the selected sessions before computing both percentiles."""
+) -> TimedCalls | None:
+    """The model's calls in the selected sessions; None when a file is unreadable."""
     try:
         # Review finding (cap a trial's files, bytes or calls) does not hold: a timed
         # call keeps 8 bytes, 40 while sorted, and a file is let go before the next is
         # read. The most seen on boards was 28 MB in one of 96 trials sized, and 264
         # calls in one of 208 counted (2026-12-23).
-        own = _own_calls(chain.from_iterable(starmap(reader.calls, files)), model)
+        return _own_calls(chain.from_iterable(starmap(reader.calls, files)), model)
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
-    timed = sorted(own.delays)
+
+
+def pooled_ttft(
+    parts: Iterable[TimedCalls | None],
+) -> tuple[tuple[float, ...], int, int] | None:
+    """Both percentiles over every part's calls, the calls timed and the calls made;
+    None with no timed call or a part that could not be read."""
+    pooled = TimedCalls()
+    for part in parts:
+        if part is None:
+            return None
+        pooled.calls += part.calls
+        pooled.delays.extend(part.delays)
+    timed = sorted(pooled.delays)
     if not timed:
         return None
     values = tuple(_percentile(timed, percent) for percent in TTFT_PERCENTILES)
-    return values, len(timed), own.calls
+    return values, len(timed), pooled.calls

@@ -78,7 +78,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_tree import LazyFiles, ManifestTree, StoredTreeCorrupt
 
-#: What `_seat_tokens` and `_seat_cost` pick together for one seat.
+#: What `seat_tokens` and `_seat_cost` pick together for one seat.
 _SEAT_FIGURES = (
     "n_input_tokens",
     "n_cache_tokens",

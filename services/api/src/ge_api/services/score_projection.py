@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     Trial,
+    TrialActorMetricProjection,
     TrialGrade,
     TrialMetricProjection,
     TrialMetricValue,
@@ -39,6 +40,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.db.tables.gateway_routes import TTFT_CALL_PREDICATE
+from ge_api.services.actor_metrics import refresh_seat_ttft
 from ge_api.services.agent_receipts import agent_spent_sql
 from ge_api.services.board_inputs import (
     backfill_stored_inputs,
@@ -881,6 +883,9 @@ async def project_family(
     ):
         if await _write_projection(session, table, rows):
             moved.add(table.__tablename__)
+    jobs_of = {row["trial_id"]: row["job_id"] for row in projection.outcomes.values()}
+    if await refresh_seat_ttft(session, jobs_of):
+        moved.add(TrialActorMetricProjection.__tablename__)
     return replace(projection, moved=frozenset(moved))
 
 

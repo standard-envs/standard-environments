@@ -5,15 +5,26 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import DisplayProjectionJob, Trial, TrialDisplayProjection
+from ge_api.db.tables import (
+    DisplayProjectionJob,
+    Trial,
+    TrialActorMetricProjection,
+    TrialDisplayProjection,
+)
 
 
 async def delete_job_displays(session: AsyncSession, job_id: UUID) -> None:
-    """Remove prepared display scopes and queued work for every trial in one job."""
+    """Remove prepared display scopes, the seat and step metrics read with them, and
+    queued work for every trial in one job."""
     trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job_id)
     await session.execute(
         sa.delete(TrialDisplayProjection).where(
             TrialDisplayProjection.trial_id.in_(trial_ids)
+        )
+    )
+    await session.execute(
+        sa.delete(TrialActorMetricProjection).where(
+            TrialActorMetricProjection.trial_id.in_(trial_ids)
         )
     )
     await session.execute(

@@ -237,7 +237,7 @@ def _discover_trajectories(agent: TaskPath, root: TaskPath) -> dict[str, TaskPat
     return out
 
 
-def _parse_usage(entry: object) -> TeamUsageSummary | None:
+def parse_usage(entry: object) -> TeamUsageSummary | None:
     """Convert one `usage.json` total or agent entry into Harbor token semantics."""
     if not isinstance(entry, Mapping):
         return None
@@ -391,7 +391,7 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
     }
 
 
-def _seat_tokens(
+def seat_tokens(
     trace: Mapping[str, Any], hub: TeamUsageSummary
 ) -> tuple[int | None, int | None, int | None]:
     """A seat's input, cached and output tokens from one source: its own trace, as for
@@ -712,7 +712,7 @@ def _parse_agent_folder(
     }
     has_hub = bool(life_doc or msg_present or traj_facts)
     agents = _seat_map(usage_doc.get("agents"))
-    usage_map = {s: u for s, e in agents.items() if (u := _parse_usage(e))}
+    usage_map = {s: u for s, e in agents.items() if (u := parse_usage(e))}
     res_seats = result_team_seats(result_payload)
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
     members: list[TeamMemberEvidence] = []
@@ -773,14 +773,14 @@ def _parse_agent_folder(
                 startup_err,
                 f"{folder}/{seat}/trajectory.json" if t else None,
                 n_steps,
-                *_seat_tokens(tf, us),
+                *seat_tokens(tf, us),
                 cost,
                 unpriced,
                 tf.get("digest"),
                 labels,
             )
         )
-    total_usage = _parse_usage(usage_doc.get("total"))
+    total_usage = parse_usage(usage_doc.get("total"))
     # The hub counts a call it refused for want of a seat's token under `(unknown)`.
     called = {
         seat

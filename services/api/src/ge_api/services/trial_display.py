@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     TrialDisplayChunk,
     TrialDisplayProjection,
 )
+from ge_api.services.actor_metrics import actor_pass, save_actor_rows
 from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.job_logs import (
     build_run_scrubber_with_fingerprint,
@@ -72,6 +73,10 @@ MAX_PLAYBACK_CHUNKS = 4096
 MAX_TRIAL_BYTES = 128 * 1024 * 1024
 INSERT_BATCH_CHUNKS = 32
 MAX_PREPARATION_ATTEMPTS = 5
+#: The `final_metrics` of each file a document was read from.
+Sealed = tuple[dict[str, Any] | None, ...]
+#: Shown an artifact's path, the document read from it and its files' own totals.
+Observer = Callable[[str, dict[str, Any], Sealed], None]
 TERMINAL_RUN_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
@@ -157,18 +162,52 @@ def playback_chunks(
 
 
 def extract_playback(
-    resolved: ResolvedTrialArtifacts, path: str, scrubber: Callable[[str], str]
+    resolved: ResolvedTrialArtifacts,
+    path: str,
+    scrubber: Callable[[str], str],
+    observe: Observer | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int] | None:
-    """Reuse the general artifact reader and its single-step native transcript fold."""
+    """The playback of one artifact; *observe* is shown the document it was read into,
+    so nothing else decodes the file."""
+    document, sealed = read_playback(resolved, path)
+    if document is None:
+        return None
+    if observe is not None:
+        observe(path, document, sealed)
+    return playback_chunks(document, scrubber)
+
+
+def measure_playback(
+    resolved: ResolvedTrialArtifacts,
+    path: str,
+    observe: Observer,
+) -> None:
+    """Show *observe* an artifact whose saved playback is already current."""
+    try:
+        document, sealed = read_playback(resolved, path)
+    except TooLarge:
+        return
+    if document is not None:
+        observe(path, document, sealed)
+
+
+def read_playback(
+    resolved: ResolvedTrialArtifacts, path: str
+) -> tuple[dict[str, Any] | None, Sealed]:
+    """Reuse the general artifact reader and its single-step native transcript fold,
+    with the totals each file sealed, which a combined step's document drops."""
     if is_seat_trace(path):
         member = read_trajectory_metrics_source(
             resolved, member_path=path, max_bytes=MAX_PLAYBACK_BYTES
         )
-        if member is None or member.document is None:
-            return None
-        return playback_chunks(member.document, scrubber)
+        return (
+            (member.document, member.source_final_metrics)
+            if member is not None
+            else (None, ())
+        )
     step_name = artifact_step_name(path)
     step_names = [step_name] if step_name else None
+    sealed: Sealed = ()
     if path == "agent/root-trajectory.json":
         from ge_api.services.trial_artifacts import read_root_trajectory_source
 
@@ -179,6 +218,7 @@ def extract_playback(
             resolved, step_names=step_names, max_bytes=MAX_PLAYBACK_BYTES
         )
         document = source.document if source is not None else None
+        sealed = source.source_final_metrics if source is not None else ()
     else:
         document = read_sealed_trajectory(resolved, max_bytes=MAX_PLAYBACK_BYTES)
     if projection_eligible(resolved.agent_name) and (
@@ -197,7 +237,8 @@ def extract_playback(
                 **(document or {}),
                 **{key: value for key, value in projected.items() if value is not None},
             }
-    return playback_chunks(document, scrubber) if document is not None else None
+            sealed = ()
+    return document, sealed
 
 
 async def enqueue_display(
@@ -399,6 +440,26 @@ async def read_chunks(
     return response
 
 
+async def _still_asked(
+    session: AsyncSession, trial_id: UUID, source: str, generation: int | None
+) -> bool:
+    """Lock the run and its request, and check that neither moved during a read."""
+    current = await finished_trial(session, trial_id, lock=True)
+    if (
+        current is None
+        or source_revision(*current, is_team=await trial_is_team(session, current[0]))
+        != source
+    ):
+        # Non-purge source updates bump generation; purges drop the request.
+        return False
+    current_generation = await session.scalar(
+        sa.select(DisplayProjectionJob.generation)
+        .where(DisplayProjectionJob.trial_id == trial_id)
+        .with_for_update()
+    )
+    return current_generation == generation
+
+
 async def save_trial_display(
     session: AsyncSession,
     trial_id: UUID,
@@ -427,6 +488,7 @@ async def save_trial_display(
     if built is None:
         raise OSError("credential_scrubber_unavailable")
     scrubber, fingerprint = built
+    actors = await actor_pass(session, trial, job, source)
     resolved = await locate_trial_artifacts(
         session,
         trial,
@@ -487,6 +549,7 @@ async def save_trial_display(
         for path in paths:
             if not valid_artifact_path(path):
                 continue
+            observe = actors.observe if actors and actors.scope(path) else None
             cached = await session.get(TrialDisplayProjection, (trial_id, path))
             revision = display_revision(source, path, fingerprint)
             if (
@@ -495,32 +558,22 @@ async def save_trial_display(
                 and cached.state == "ready"
                 and current_display(cached, trial, job, is_team=is_team)
             ):
+                if observe is not None:
+                    await session.close()
+                    await run_in_projection_slot(
+                        partial(measure_playback, resolved, path, observe)
+                    )
                 continue
             await session.close()
             reason = None
             try:
                 content = await run_in_projection_slot(
-                    partial(extract_playback, resolved, path, scrubber)
+                    partial(extract_playback, resolved, path, scrubber, observe)
                 )
             except TooLarge:
                 content = None
                 reason = "display_limit"
-            current = await finished_trial(session, trial_id, lock=True)
-            if (
-                current is None
-                or source_revision(
-                    *current, is_team=await trial_is_team(session, current[0])
-                )
-                != source
-            ):
-                # Non-purge source updates bump generation; purges drop the request.
-                return
-            current_generation = await session.scalar(
-                sa.select(DisplayProjectionJob.generation)
-                .where(DisplayProjectionJob.trial_id == trial_id)
-                .with_for_update()
-            )
-            if current_generation != generation:
+            if not await _still_asked(session, trial_id, source, generation):
                 return
             current_row = await session.get(
                 TrialDisplayProjection, (trial_id, path), populate_existing=True
@@ -605,6 +658,12 @@ async def save_trial_display(
                 )
             await session.commit()
             del content, metadata, chunks
+        if actors is not None:
+            await session.close()
+            rows = await run_in_projection_slot(partial(actors.rows, resolved))
+            if await _still_asked(session, trial_id, source, generation):
+                await save_actor_rows(session, trial_id, rows)
+                await session.commit()
     finally:
         await resolved.aclose()
 

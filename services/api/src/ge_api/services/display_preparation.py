@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     Trial,
     TrialDisplayProjection,
 )
+from ge_api.services.actor_metrics import current_actor_trials
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.task_display import (
     PROJECTOR_VERSION as TASK_PROJECTOR_VERSION,
@@ -44,6 +45,7 @@ from ge_api.services.trial_display import (
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.team_evidence import step_records
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
@@ -91,23 +93,34 @@ async def backfill_display_jobs(
     trials = list(
         await session.scalars(trial_query.order_by(Trial.trial_id).limit(limit))
     )
-    non_harness = [t.trial_id for t in trials if t.agent_name != TEAM_HARNESS]
-    with_members = await trials_with_team_members(session, non_harness)
+    with_members = await trials_with_team_members(session, [t.trial_id for t in trials])
+    # The revision of each trial with seats or steps, whose metrics are stored apart.
+    acting: dict[UUID, str] = {}
+    pending: list[UUID] = []
     for trial in trials:
         job = await session.get(JobSubmission, trial.job_id)
         cached_trial = await session.get(
             TrialDisplayProjection, (trial.trial_id, DEFAULT_ARTIFACT)
         )
         is_team = trial.agent_name == TEAM_HARNESS or trial.trial_id in with_members
-        if job and (
+        if job is None:
+            continue
+        source = source_revision(trial, job, is_team=is_team)
+        if trial.trial_id in with_members or step_records(trial.harbor_payload):
+            acting[trial.trial_id] = source
+        if (
             not cached_trial
-            or cached_trial.source_revision
-            != source_revision(trial, job, is_team=is_team)
+            or cached_trial.source_revision != source
             or cached_trial.projector_version != TRIAL_PROJECTOR_VERSION
             or cached_trial.scrub_version != SCRUB_VERSION
             or cached_trial.state != "ready"
         ):
-            await enqueue_display(session, trial_id=trial.trial_id, retry_failed=True)
+            pending.append(trial.trial_id)
+    if acting:
+        measured = await current_actor_trials(session, acting)
+        pending += [t for t in acting if t not in measured and t not in pending]
+    for trial_id in pending:
+        await enqueue_display(session, trial_id=trial_id, retry_failed=True)
     return len(trials), trials[-1].trial_id if trials else None
 
 
