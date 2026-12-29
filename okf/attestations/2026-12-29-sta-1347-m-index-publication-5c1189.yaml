@@ -1,0 +1,43 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-m-index-publication"
+  at: "2026-12-29T11:54:20.269782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Search v2, catalog search, control queue, linked architecture notes and the tables export. Checked the SearchV2IndexVersion export and worker registration diff. Did not reread the full notes or exercise their features."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1347-m-index-publication"
+  at: "2026-12-29T11:54:20.269782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Search v2, catalog search, control queue, linked architecture notes and the tables export. Checked the SearchV2IndexVersion export and worker registration diff. Did not reread the full notes or exercise their features."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1347-m-index-publication"
+  at: "2026-12-29T11:54:20.269782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Search v2, catalog search, control queue, linked architecture notes and the tables export. Checked the SearchV2IndexVersion export and worker registration diff. Did not reread the full notes or exercise their features."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1347-m-index-publication"
+  at: "2026-12-29T11:54:20.269782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Search v2, catalog search, control queue, linked architecture notes and the tables export. Checked the SearchV2IndexVersion export and worker registration diff. Did not reread the full notes or exercise their features."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1347-m-index-publication"
+  at: "2026-12-29T11:54:20.269782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Search v2, catalog search, control queue, linked architecture notes and the tables export. Checked the SearchV2IndexVersion export and worker registration diff. Did not reread the full notes or exercise their features."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1347-m-index-publication"
+  at: "2026-12-29T11:54:20.269782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for Search v2, catalog search, control queue, linked architecture notes and the tables export. Checked the SearchV2IndexVersion export and worker registration diff. Did not reread the full notes or exercise their features."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "codex/sta-1347-m-index-publication"
+  at: "2026-12-29T11:57:30.633026Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0081 against live_changes.py registration, notification, admission, batching and reauthorization, routers/live.py delivery, benchmark_access.py, read_groups and the two leaderboard subscriber components. Did not repeat historical measurements or browser checks."
+  details: "The new search_v2 subject is open and carries no ID. Benchmark group notices keep their guarded admission and delivery checks."

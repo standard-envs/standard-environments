@@ -8,7 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, Timestamp
+from ge_api.db.base import Base, Timestamp, digest_check
 from ge_api.db.tables.stored_rounds import Xid8
 
 
@@ -73,3 +73,36 @@ class SearchV2Revision(Base):
     id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(), primary_key=True)
     content_generation: Mapped[int] = mapped_column(sa.BigInteger)
     access_generation: Mapped[int] = mapped_column(sa.BigInteger)
+
+
+class SearchV2IndexVersion(Base):
+    """One published pair, ordered by content generation within its format."""
+
+    __tablename__ = "search_v2_index_versions"
+    __table_args__ = (
+        digest_check("manifest_digest"),
+        digest_check("artifact_digest"),
+        digest_check("taxonomy_version"),
+        sa.Index(
+            "ix_search_v2_index_versions_latest",
+            "schema_version",
+            "normalizer_version",
+            "taxonomy_version",
+            "content_generation",
+            "built_at",
+            "manifest_digest",
+        ),
+    )
+
+    manifest_digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    artifact_digest: Mapped[str] = mapped_column(sa.Text)
+    schema_version: Mapped[int] = mapped_column(sa.Integer)
+    normalizer_version: Mapped[int] = mapped_column(sa.Integer)
+    taxonomy_version: Mapped[str] = mapped_column(sa.Text)
+    content_generation: Mapped[int] = mapped_column(sa.BigInteger)
+    access_generation: Mapped[int] = mapped_column(sa.BigInteger)
+    benchmark_count: Mapped[int] = mapped_column(sa.Integer)
+    task_count: Mapped[int] = mapped_column(sa.Integer)
+    membership_count: Mapped[int] = mapped_column(sa.Integer)
+    unpacked_bytes: Mapped[int] = mapped_column(sa.BigInteger)
+    built_at: Mapped[datetime] = mapped_column(Timestamp)

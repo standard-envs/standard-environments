@@ -421,7 +421,7 @@ module = "services/worker/src/ge_worker/main.py"
 function = "_serve"
 names = ["data_dir"]
 host = "SCRATCH"
-reason = "names the catalog search build's folder under GE_DATA_DIR; publish_catalog_index removes each version it builds there before it returns"
+reason = "names the catalog and Search v2 build folders under GE_DATA_DIR, where each writer attempts cleanup after upload or failure"
 
 [[allow]]
 module = "services/api/src/ge_api/services/catalog_search_build.py"
@@ -707,7 +707,7 @@ module = "services/api/src/ge_api/main.py"
 function = "_ports_lifespan"
 names = ["data_dir"]
 host = "DERIVED"
-reason = "names the folder under GE_DATA_DIR where CatalogSearchHolder keeps its serving copy of the catalog search index"
+reason = "names the separate folders under GE_DATA_DIR where CatalogSearchHolder and SearchV2Holder keep their serving copies"
 
 [[allow]]
 module = "services/api/src/ge_api/services/search_v2_reader.py"

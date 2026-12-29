@@ -66,6 +66,10 @@ def test_every_worker_runs_its_workflows_in_the_shared_sandbox(
     worker_main._worker(object(), scope, "q", activities, WorkerSettings())  # type: ignore[arg-type]
 
     assert built[0]["workflow_runner"] is WORKFLOW_RUNNER
+    names = {
+        workflow._Definition.must_from_class(cls).name for cls in built[0]["workflows"]
+    }
+    assert ("SearchV2IndexWorkflow" in names) == (scope == "control")
 
 
 def test_the_finish_worker_runs_only_the_steps_that_walk_a_run_tree(

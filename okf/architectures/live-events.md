@@ -982,6 +982,15 @@ A run folder removed after the stream resolved but before its watch starts fails
 `FileNotFoundError`; `_close_watch` absorbs that, and the stream, finding no meta, closes from the
 database (issue 2304).
 
+The API uses the same LISTEN connection for
+[Search v2](catalog-search-index.md#publishing-and-refreshing-search-v2).
+A `search_v2_content_changed` notice requests a build and
+`search_v2_index_ready` requests a reload. After a swap, the API wakes
+streams subscribed to `search_v2`. A `search_v2_access_changed` notice
+wakes those streams immediately without requesting a build. The open
+subject carries no resource ID or digest. Callers must still check permissions
+on each page.
+
 `main.py` adds `ge_live_changes` (`_receive_live_change`, delegating to
 `live_changes.receive_live_change`) to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was

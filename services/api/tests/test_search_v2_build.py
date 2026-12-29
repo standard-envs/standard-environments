@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 import tantivy
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -319,6 +320,33 @@ async def test_rebuild_for_format_taxonomy_or_new_content(
     assert build.needs_rebuild(manifest, _REVISIONS) == "taxonomy_version_changed"
 
 
+@pytest.mark.timeout(5, func_only=True)
+async def test_builder_reclaims_abandoned_staging_and_preserves_active_upload(
+    tmp_path: Path,
+) -> None:
+    """A second builder can use the workspace during the first upload."""
+    workspace = tmp_path / "build"
+    abandoned = workspace / uuid4().hex / "benchmark"
+    abandoned.mkdir(parents=True)
+    peer = LocalFileStorage(tmp_path / "cas")
+    snapshot = _snapshot()
+
+    class Storage(LocalFileStorage):
+        """Start a second publication while the first pair is on disk."""
+
+        async def put_dir(self, source: Path, **kwargs: object) -> StoredObject:
+            """Require the pending upload to survive the second build."""
+            assert not abandoned.parent.exists()
+            await build.store_search_v2_snapshot(snapshot, _REVISIONS, peer, workspace)
+            assert (source / "task").is_dir()
+            return await super().put_dir(source)
+
+    await build.store_search_v2_snapshot(
+        snapshot, _REVISIONS, Storage(tmp_path / "cas"), workspace
+    )
+    assert not list(workspace.iterdir())
+
+
 async def test_failed_pair_upload_leaves_no_manifest_or_scratch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -359,14 +387,16 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     publications.all.return_value = [row]
     empty = MagicMock()
     empty.all.return_value = []
-    results = iter([None, counters, publications, empty, empty, empty])
+    results = iter([counters, publications, empty, empty, empty])
     transaction = session.begin.return_value
 
     async def execute(statement: object) -> MagicMock | None:
         """Reject either read outside the original transaction."""
         assert transaction.__aenter__.await_count == 1
         assert not transaction.__aexit__.await_count
-        return next(results)
+        if isinstance(statement, sa.Select):
+            return next(results)
+        return None
 
     class Storage(LocalFileStorage):
         """Observe the transaction boundary at the external write."""
@@ -388,9 +418,13 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     assert "REPEATABLE READ READ ONLY" in str(
         session.execute.await_args_list[0].args[0]
     )
-    publications_query, tasks_query, members_query, bench_metrics_query = (
-        call.args[0] for call in session.execute.await_args_list[2:]
-    )
+    statements = [call.args[0] for call in session.execute.await_args_list]
+    assert str(statements[1]) == "SAVEPOINT search_v2_snapshot"
+    assert str(statements[2]) == "LOCK TABLE search_v2_index_versions IN SHARE MODE"
+    assert "FROM search_v2_revisions" in str(statements[3])
+    assert str(statements[4]) == "ROLLBACK TO SAVEPOINT search_v2_snapshot"
+    assert str(statements[5]) == "RELEASE SAVEPOINT search_v2_snapshot"
+    publications_query, tasks_query, members_query, bench_metrics_query = statements[6:]
     signed_in = publications_query.selected_columns.signed_in_scored_run_count
     assert signed_in.table is not None
     assert signed_in.table.name == "canonical_dataset_publications"

@@ -44,35 +44,57 @@ covers:
   - "services/api/tests/test_search_v2_reader.py"
   - "services/api/src/ge_api/services/search_v2_query.py"
   - "services/api/tests/test_search_v2_query.py"
+  - "services/api/migrations/versions/20261229_search_v2_index_versions.py"
+  - "services/api/src/ge_api/services/search_v2_sync.py"
+  - "services/api/tests/test_search_v2_sync.py"
+  - "services/worker/src/ge_worker/search_v2.py"
+  - "services/worker/src/ge_worker/workflows/search_v2.py"
+  - "services/worker/tests/test_search_v2_workflow.py"
 ---
 
 # Catalog search index
 
-**Planned v2.** [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md)
-calls for separate positional Benchmark and Task indexes published as one
-generation. The ranked API will return results and exact facets together for
-keywords, advanced filters and Task Search. Live Library browsing stays on
-Zero.
+Search v2 publishes separate positional Benchmark and Task indexes as one
+generation under [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md).
+The ranked API will return results and exact facets together for keywords,
+advanced filters and Task Search. Live Library browsing stays on Zero.
 
 ## Search v2 input revisions
 
-A direct task share or benchmark grant can change access before the next
-index build. Its trigger advances `access_generation` and sends
-`search_v2_access_changed` at commit. A change to indexed text, membership
-or runtime evidence advances `content_generation` and sends
-`search_v2_content_changed`. Task visibility and Community publication affect
-both. The channels carry empty payloads. Consumers should subscribe before
-reading revisions, read again on reconnect and check `task_access.visible_to`
-on each request.
+A change to shared index inputs advances `content_generation` and sends
+`search_v2_content_changed` at commit. Grants, revocations and changes to
+live results advance `access_generation` and send `search_v2_access_changed`.
+Both channels carry empty payloads. An access change can restart paging
+for other viewers, but does not request a build. Subscribe before reading
+revisions, read again on reconnect and check `task_access.visible_to` on
+each request.
 
-Migration `a2f7c4e91d68` lists the inputs for each counter in `_INPUTS`.
-Statement triggers check for matching rows on insert and delete. Truncation
-advances the table's counters. Updates compare the selected columns in
-bulk except on `trial_outcomes`. There, an `UPDATE OF` row trigger skips
-the score worker's `projected_at` writes and advances content once per
-transaction when a selected value changes.
-Runtime metric and audience filters follow `task_run_times.TIMINGS` and
-`run_visibility.account_run_keys`.
+Migration `e7c153e1bd42` routes the inputs from `a2f7c4e91d68` and
+`d3a8b62f10ce` in `_ROUTES`. Statement triggers check matching rows on
+insert and delete and compare watched columns on both sides of an update.
+Truncation advances the counters assigned to the table.
+
+- Canonical publication selection takes the newest `created_at` per name,
+  breaking ties by descending dataset ID. Content includes both stored run
+  counts, the selected dataset’s organization and description, and exact
+  membership pins visible to anonymous readers.
+- Community benchmarks must be public, unarchived and not being deleted.
+  Publishing and withdrawing a benchmark both request a build. Tasks enter
+  the pair through benchmark visibility or Community membership without
+  an unapproved generated origin. Metadata must match the task ID and
+  digest. Assignment changes on shared tasks can request a build. Taxonomy
+  labels come from the packaged registry, so editing the database registry
+  has no direct effect on the pair.
+- Private task and Community edits invalidate live results. So do watched
+  changes to jobs, trials, outcomes, retry slots, run returns, timing
+  measurements and audience keys. The filters follow `task_run_times.TIMINGS`
+  and `run_visibility.account_run_keys`. The `trial_outcomes` row trigger
+  ignores updates to `projected_at` alone and coalesces watched changes
+  from updates into one access increment per transaction.
+- Raw [score snapshots](../adrs/adr-0120-public-task-score-adapters.md#snapshot-identity-and-search-metrics)
+  send no direct revision notice. Changes to public metrics on shared task
+  versions or selected publications request a build. Other metric changes
+  advance access. Updating just `updated_at` changes neither revision.
 
 Writers take a free row in `search_v2_revisions` with `FOR UPDATE SKIP LOCKED`
 or insert one when none is available. `read_search_v2_revisions(session)`
@@ -80,23 +102,27 @@ sums both columns in one query, returning zero for each on an empty table.
 Two writers can commit in either order and each commit increases the sum
 of the counters it changed.
 
-Migration `d3a8b62f10ce` adds statement triggers to the four
-[score and metric tables](../adrs/adr-0120-public-task-score-adapters.md#snapshot-identity-and-search-metrics).
-They advance the v2 content counter for nonempty inserts and deletes,
-updates that change the set of rows, and truncations. They leave the
-access counter and the v1 `catalog_search_changed` channel alone.
-
 ## Search v2 index pair
 
 `publish_search_v2_index` reads both revisions and the shared projection in
 one `REPEATABLE READ READ ONLY` transaction that ends before indexing.
+Catalog and metric triggers take compatible `ROW EXCLUSIVE` locks on
+`search_v2_index_versions` before checking scope. The builder takes a
+`SHARE` lock inside a savepoint before its first read. If a task goes
+public while a private metadata edit is open, the builder waits for
+the edit to commit or roll back. Reading the revisions pins the snapshot.
+The builder rolls back and releases the savepoint to let writers proceed
+before it reads the catalog. Handlers for raw runs and score snapshots
+skip this lock.
+
 `read_search_v2_build_snapshot` selects both public and signed-in run
 counts. Its task query includes benchmark tasks and published Community
-members. Membership, runtime, and empirical metric queries use the
-anonymous `public` audience (`audience = 'public'`), so `signed_in` rows
-from `task_search_metrics` and `benchmark_search_metrics` never enter the
-shared Tantivy index or CAS artifact. The anonymous viewer query still
-omits Community-only tasks and signed-in counts.
+members. Membership uses anonymous visibility. Empirical metrics come
+from `task_search_metrics` and `benchmark_search_metrics` with
+`audience = 'public'`. Builds skip raw timings. Both ranked surfaces read
+`task_run_times` live for the viewer’s audience. The writer accepts observed
+runtimes in supplied snapshots. The anonymous viewer query omits
+Community-only tasks and signed-in counts.
 
 The writer uses the projection registry for positional text, raw terms
 and numeric fields (`SEARCH_V2_SCHEMA_VERSION = 2`). A task keeps its
@@ -126,12 +152,43 @@ generation. A label edit changes the digest even under the same taxonomy
 version. An access revision alone leaves the pair usable under live
 permission checks.
 
+## Publishing and refreshing Search v2
+
+After both CAS writes, the worker inserts the manifest fields and digest into
+`search_v2_index_versions` and sends the digest on `search_v2_index_ready`
+in the same transaction. Repeating the digest leaves its row unchanged.
+Migration `e7c153e1bd42` creates the table and its lookup index. The v1
+worker prunes rows in its own table, `catalog_search_indexes`.
+
+Each API process subscribes before checking for a stored pair. On the
+first connection and each reconnect, it starts a load and an independent
+build check in the background. Startup can proceed without a pair.
+Both reads match schema, normalizer and taxonomy versions. They choose the
+highest content generation, breaking ties by latest build time and then
+greatest manifest digest. A late build of an older snapshot cannot win
+by finishing last.
+
+The API requests a build when the check finds no compatible row or newer
+content, and on each `search_v2_content_changed` notice. Concurrent requests
+share a [control workflow](temporal-orchestration.md). The worker checks
+again before building. A ready notice prompts a fresh lookup, so its payload
+cannot choose the pair. Failed checks, requests and loads retry with backoff.
+See [live events](live-events.md) for access changes and subscriber wakes.
+
 ## Loading a Search v2 pair
 
 `SearchV2Holder.load` loads one manifest at a time. It skips the
 active digest and ignores a lower content generation. The reader checks
 the manifest size against `SMALL_OBJECT_BYTES`, verifies the CAS stream
 and rejects an incompatible schema, normalizer or taxonomy before extraction.
+
+The reader and builder use separate scratch roots. Before staging, each
+tries to lock its root exclusively without waiting. On success it removes
+leftover directories named with 32 lowercase hexadecimal digits, skipping
+symlinks. If the lock is busy it skips cleanup. In either case it takes a
+shared lock before creating a directory and holds it through cleanup after
+upload, a failed load or the last reader’s release. A crashed process drops
+its locks, so the next exclusive owner can reclaim the space.
 
 The staged archive and incoming files must fit in the free space on the
 reader filesystem. In the API container, v1 and other scratch files share
@@ -517,7 +574,8 @@ the v1 index and word-set builder untouched.
   for anonymous snapshots or `account_run_keys()` for signed-in snapshots, and loads
   empirical metrics for `empirical_metric_audience(principal)`),
   `read_search_v2_build_snapshot` (hardcoded to `principal=None` and
-  `metric_audience="public"`), and `load_search_v2_snapshot` (opening a fresh
+  `metric_audience="public"` with `include_run_times=False`), and
+  `load_search_v2_snapshot` (opening a fresh
   `REPEATABLE READ READ ONLY` transaction from an `async_sessionmaker`) reuse
   `dataset_filters.current_publication_ids`, `dataset_filters.member_task_join`
   (retaining pinned superseded versions), `task_access.visible_to`,

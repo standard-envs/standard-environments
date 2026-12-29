@@ -1533,7 +1533,7 @@ async def read_search_v2_snapshot(
 
 
 async def read_search_v2_build_snapshot(session: AsyncSession) -> SearchV2Snapshot:
-    """Include publication counts, Community tasks, and public metrics only."""
+    """Index public rollups and both publication counts. Read raw timings live."""
     community = public_member()
     return await _read_snapshot(
         session,
@@ -1545,7 +1545,7 @@ async def read_search_v2_build_snapshot(session: AsyncSession) -> SearchV2Snapsh
         ),
         principal=None,
         metric_audience="public",
-        include_run_times=True,
+        include_run_times=False,
     )
 
 
