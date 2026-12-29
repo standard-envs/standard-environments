@@ -76,10 +76,19 @@ describe("parsePostgresConnectionString", () => {
     expect(withoutPassword("  postgresql://reader:pw@db.example.com/lanes")).toBe(
       "postgresql://reader@db.example.com/lanes",
     );
+    expect(withoutPassword("postgresql://reader:pw@db.example.com/lanes?opt=a@b#c@d")).toBe(
+      "postgresql://reader@db.example.com/lanes?opt=a@b#c@d",
+    );
     const raw = ["p", "ss"].join("@");
     expect(
       withoutPassword(`postgresql://reader:${raw}@db.example.com/lanes`),
     ).toBe("postgresql://reader@db.example.com/lanes");
+  });
+
+  it("names a broken percent encoding", () => {
+    expect(parsePostgresConnectionString("postgresql://reader:p%zz@db.example.com/lanes")).toEqual({
+      error: "The connection string has a percent sign that is not an encoding.",
+    });
   });
 
   it.each([

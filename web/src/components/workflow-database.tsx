@@ -1,20 +1,11 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Fragment,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { Fragment, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { SettingFailure } from "@/components/loop-settings-alert";
-import {
-  accessErrorStatus,
-  type SettingPlace,
-} from "@/components/workflow-setting-field";
+import { accessErrorStatus, type SettingPlace } from "@/components/workflow-setting-field";
 import type { SavedTailnet } from "@/contracts";
 import { savedTailnets } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -27,10 +18,7 @@ import {
   type SavedDatabase,
 } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import {
-  keyRefusal,
-  useObserveQueryRefusals,
-} from "@/lib/zero-revocation-gate";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 import {
   connectionStringFrom,
   parsePostgresConnectionString,
@@ -42,9 +30,7 @@ export type DatabaseSavePayload = Omit<DatabaseWrite, "password">;
 
 /** A saved key by its name, with the day it was saved where one was kept. */
 export function keyName({ label, saved_at }: SavedTailnet): string {
-  return saved_at
-    ? `${label} (saved ${new Date(saved_at).toLocaleDateString()})`
-    : label;
+  return saved_at ? `${label} (saved ${new Date(saved_at).toLocaleDateString()})` : label;
 }
 
 /** The caller's saved Tailscale keys, read only while one is to be shown or picked. */
@@ -60,10 +46,7 @@ export function useTailnetKeys(userId: string, wanted: boolean) {
 }
 
 /** The team database of a workflow, or with a lane that lane's. */
-export function WorkflowDatabase({
-  place,
-  embedded = false,
-}: {
+export function WorkflowDatabase({ place, embedded = false }: {
   place: SettingPlace;
   /** When true, renders as a field row inside the Loop settings card instead of a standalone section. */
   embedded?: boolean;
@@ -81,56 +64,33 @@ export function WorkflowDatabase({
   // A save and a removal are announced as a change of the workflow's folder.
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   const heading = lane ? `Database · ${lane}` : "Database";
-  const errStatus =
-    accessErrorStatus(databases.error) ?? accessErrorStatus(refused);
+  const errStatus = accessErrorStatus(databases.error) ?? accessErrorStatus(refused);
   const accessLost = errStatus !== null;
   const data = accessLost ? undefined : databases.data;
   const content = (
     <div className="space-y-2 text-[12px]">
       {accessLost ? (
         <SettingFailure
-          text={
-            errStatus === 404
-              ? "Database settings were not found."
-              : "You don't have access to this database."
-          }
+          text={errStatus === 404 ? "Database settings were not found." : "You don't have access to this database."}
         />
       ) : databases.isError ? (
-        <SettingFailure
-          text="Could not load the database."
-          onRetry={() => void databases.refetch()}
-        />
+        <SettingFailure text="Could not load the database." onRetry={() => void databases.refetch()} />
       ) : null}
-      {!data && !databases.isError ? (
-        <p role="status" className="font-mono text-[11px] text-faint">
-          Loading database…
-        </p>
-      ) : null}
-      {data?.connections ? (
-        <OwnerDatabase connections={data.connections} place={place} />
-      ) : null}
+      {!data && !databases.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading database…</p> : null}
+      {data?.connections ? <OwnerDatabase connections={data.connections} place={place} /> : null}
       {data && !data.connections ? (
-        <p>
-          {data.is_set
-            ? "This workflow has a database connection."
-            : "This workflow has no database connection."}
-        </p>
+        <p>{data.is_set ? "This workflow has a database connection." : "This workflow has no database connection."}</p>
       ) : null}
     </div>
   );
   if (embedded) {
     return (
-      <div
-        role="group"
-        aria-label="Database"
-        className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3"
-      >
+      <div role="group" aria-label="Database" className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
         <span className="self-start text-[12px] text-muted">Database</span>
         <div className="min-w-0 space-y-1">
           {content}
           <p className="text-[11px] text-muted">
-            Postgres database holding the run&apos;s board (tickets, messages,
-            grades) that refinement jobs read.
+            Postgres database holding the run&apos;s board (tickets, messages, grades) that refinement jobs read.
           </p>
         </div>
       </div>
@@ -147,28 +107,18 @@ export function WorkflowDatabase({
 }
 
 /** The owner's view of one level: its saved connection, the workflow's it uses, or none, and the form. */
-function OwnerDatabase({
-  connections,
-  place,
-}: {
-  connections: SavedDatabase[];
-  place: SettingPlace;
-}) {
+function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; place: SettingPlace }) {
   const { workflowId, userId, lane = "" } = place;
   const client = useQueryClient();
   const [step, setStep] = useState<"view" | "form" | "removal">("view");
   const own = connections.find((each) => each.lane === lane);
-  const inherited = lane
-    ? connections.find((each) => each.lane === "")
-    : undefined;
+  const inherited = lane ? connections.find((each) => each.lane === "") : undefined;
   /** Read the connections again after a change, syncing Settings -> Databases too. */
   // Review note: a re-read that fails is not silent. The query turns to error with its old data kept,
   // and `WorkflowDatabase` shows "Could not load the database." with Retry above this view.
   const reread = () =>
     Promise.all([
-      client.invalidateQueries({
-        queryKey: refinementKeys.database(userId, workflowId),
-      }),
+      client.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId) }),
       client.invalidateQueries({ queryKey: refinementKeys.databases(userId) }),
     ]);
   /** The password of a save not yet sent: the query client keeps a mutation's argument, so it isn't in it. */
@@ -178,11 +128,7 @@ function OwnerDatabase({
     mutationFn: (connection: DatabaseSavePayload) => {
       const password = unsent.current;
       unsent.current = "";
-      return saveWorkflowDatabase(
-        workflowId,
-        { ...connection, password },
-        lane,
-      );
+      return saveWorkflowDatabase(workflowId, { ...connection, password }, lane);
     },
     /** Stays "Saving…" until the connection is read again. */
     onSuccess: async () => {
@@ -204,36 +150,21 @@ function OwnerDatabase({
     setStep(next);
   };
   /** Save what the form typed, and tell it of a refusal. */
-  const send = (
-    { password, ...connection }: DatabaseWrite,
-    refused: () => void,
-  ) => {
+  const send = ({ password, ...connection }: DatabaseWrite, refused: () => void) => {
     unsent.current = password;
     save.mutate(connection, { onError: refused });
   };
 
   if (step === "form") {
-    return (
-      <DatabaseForm
-        saved={own}
-        userId={userId}
-        save={save}
-        onSave={send}
-        onCancel={() => go("view")}
-      />
-    );
+    return <DatabaseForm saved={own} userId={userId} save={save} onSave={send} onCancel={() => go("view")} />;
   }
   if (!own) {
     return (
       <>
         <p className="break-words">
-          {inherited
-            ? `Uses the workflow's database: ${inherited.host}:${inherited.port}, ${inherited.database}.`
-            : "No database connected."}
+          {inherited ? `Uses the workflow's database: ${inherited.host}:${inherited.port}, ${inherited.database}.` : "No database connected."}
         </p>
-        <Button onClick={() => go("form")}>
-          {lane ? "Connect one for this lane" : "Connect a database"}
-        </Button>
+        <Button onClick={() => go("form")}>{lane ? "Connect one for this lane" : "Connect a database"}</Button>
       </>
     );
   }
@@ -243,59 +174,28 @@ function OwnerDatabase({
       {step === "removal" ? (
         <div className="flex flex-wrap items-center gap-2">
           {/* Review note: asked for with STA-1431; it says what confirming does, nothing about a figure. */}
-          {inherited ? (
-            <span className="text-muted">
-              The lane goes back to the workflow&apos;s database.
-            </span>
-          ) : null}
-          <Button disabled={remove.isPending} onClick={() => go("view")}>
-            Cancel
-          </Button>
-          <Button
-            variant="danger"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            Confirm removal
-          </Button>
+          {inherited ? <span className="text-muted">The lane goes back to the workflow&apos;s database.</span> : null}
+          <Button disabled={remove.isPending} onClick={() => go("view")}>Cancel</Button>
+          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>Confirm removal</Button>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => go("form")}>Change</Button>
-          <Button variant="danger" onClick={() => go("removal")}>
-            Remove
-          </Button>
+          <Button variant="danger" onClick={() => go("removal")}>Remove</Button>
         </div>
       )}
-      {save.isSuccess ? (
-        <p role="status" className="text-[11px] text-ok">
-          Saved.
-        </p>
-      ) : null}
-      {remove.isError ? (
-        <SettingFailure text="Could not remove the database." />
-      ) : null}
+      {save.isSuccess ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}
+      {remove.isError ? <SettingFailure text="Could not remove the database." /> : null}
     </>
   );
 }
 
 /** One saved connection as its owner reads it; the app never sends the password back. */
-function SavedConnection({
-  connection,
-  userId,
-}: {
-  connection: SavedDatabase;
-  userId: string;
-}) {
+function SavedConnection({ connection, userId }: { connection: SavedDatabase; userId: string }) {
   const keys = useTailnetKeys(userId, connection.tailnet_id !== null);
-  const key = keys.data?.find(
-    (each) => each.tailnet_id === connection.tailnet_id,
-  );
-  let way = connection.ca_certificate
-    ? "Public address, with your CA certificate"
-    : "Public address";
-  if (connection.tailnet_id)
-    way = key ? `Tailscale · ${keyName(key)}` : "Tailscale";
+  const key = keys.data?.find((each) => each.tailnet_id === connection.tailnet_id);
+  let way = connection.ca_certificate ? "Public address, with your CA certificate" : "Public address";
+  if (connection.tailnet_id) way = key ? `Tailscale · ${keyName(key)}` : "Tailscale";
   const rows = [
     ["Server", `${connection.host}:${connection.port}`],
     ["Database name", connection.database],
@@ -312,12 +212,7 @@ function SavedConnection({
           </Fragment>
         ))}
       </dl>
-      {keys.isError ? (
-        <SettingFailure
-          text="Could not load Tailscale keys."
-          onRetry={() => void keys.refetch()}
-        />
-      ) : null}
+      {keys.isError ? <SettingFailure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
     </>
   );
 }
@@ -333,20 +228,10 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** The fields of one connection. The password starts empty and is emptied again by a refusal. */
-export function DatabaseForm({
-  saved,
-  userId,
-  save,
-  onSave,
-  onCancel,
-}: {
+export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   saved: SavedDatabase | undefined;
   userId: string;
-  save: {
-    readonly isPending: boolean;
-    readonly isError: boolean;
-    readonly error: Error | null;
-  };
+  save: { readonly isPending: boolean; readonly isError: boolean; readonly error: Error | null };
   onSave: (connection: DatabaseWrite, refused: () => void) => void;
   onCancel: () => void;
 }) {
@@ -453,18 +338,19 @@ export function DatabaseForm({
         setPort(String(parsed.port));
         setDatabase(parsed.database);
         setLogin(parsed.login);
-        setPassword(parsed.password);
+        // A string with no password keeps whatever was typed in the fields.
+        if (parsed.password) setPassword(parsed.password);
         setTailscale(parsed.tailscale);
       }
     } else if (host && database && login) {
-      setConnectionString(
-        connectionStringFrom({
-          host,
-          port: Number(port) || 5432,
-          database,
-          login,
-        }),
-      );
+      const built = connectionStringFrom({
+        host,
+        port: Number(port) || 5432,
+        database,
+        login,
+      });
+      // The shown string never holds the password; the field keeps it for the way back.
+      setConnectionString(password ? built.replace("@", `:${encodeURIComponent(password)}@`) : built);
     }
     setStringError("");
     setAsString(!asString);
@@ -500,149 +386,70 @@ export function DatabaseForm({
       ) : (
         <>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem]">
-            <Field label="Server name">
-              <input
-                className="input w-full text-[12px]"
-                required
-                autoComplete="off"
-                placeholder="db.example.com"
-                value={host}
-                onChange={(event) => hostChanged(event.target.value)}
-              />
-            </Field>
-            <Field label="Port">
-              <input
-                className="input w-full text-[12px]"
-                type="number"
-                required
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(event) => setPort(event.target.value)}
-              />
-            </Field>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-3">
-            <Field label="Database name">
-              <input
-                className="input w-full text-[12px]"
-                required
-                autoComplete="off"
-                value={database}
-                onChange={(event) => setDatabase(event.target.value)}
-              />
-            </Field>
-            <Field label="Login">
-              <input
-                className="input w-full text-[12px]"
-                required
-                autoComplete="off"
-                value={login}
-                onChange={(event) => setLogin(event.target.value)}
-              />
-            </Field>
-            <Field
-              label={passwordOptional ? "Password (optional)" : "Password"}
-            >
-              <input
-                className="input w-full text-[12px]"
-                type="password"
-                required={!passwordOptional}
-                autoComplete="new-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </Field>
-          </div>
-        </>
+        <Field label="Server name">
+          <input className="input w-full text-[12px]" required autoComplete="off" placeholder="db.example.com"
+            value={host} onChange={(event) => hostChanged(event.target.value)} />
+        </Field>
+        <Field label="Port">
+          <input className="input w-full text-[12px]" type="number" required min={1} max={65535}
+            value={port} onChange={(event) => setPort(event.target.value)} />
+        </Field>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <Field label="Database name">
+          <input className="input w-full text-[12px]" required autoComplete="off"
+            value={database} onChange={(event) => setDatabase(event.target.value)} />
+        </Field>
+        <Field label="Login">
+          <input className="input w-full text-[12px]" required autoComplete="off"
+            value={login} onChange={(event) => setLogin(event.target.value)} />
+        </Field>
+        <Field label={passwordOptional ? "Password (optional)" : "Password"}>
+          <input className="input w-full text-[12px]" type="password" required={!passwordOptional} autoComplete="new-password"
+            value={password} onChange={(event) => setPassword(event.target.value)} />
+        </Field>
+      </div>
+      </>
       )}
       <Field label="Reached by">
-        <select
-          className="input w-fit max-w-full text-[12px]"
-          value={tailscale ? "tailscale" : "public"}
-          onChange={(event) => setTailscale(event.target.value === "tailscale")}
-        >
+        <select className="input w-fit max-w-full text-[12px]" value={tailscale ? "tailscale" : "public"}
+          onChange={(event) => setTailscale(event.target.value === "tailscale")}>
           <option value="public">Public address</option>
           <option value="tailscale">Tailscale</option>
         </select>
       </Field>
       {!tailscale ? (
         <Field label="CA certificate (optional)">
-          <textarea
-            className="input min-h-20 w-full font-mono text-[11px]"
-            placeholder="-----BEGIN CERTIFICATE-----"
-            value={certificate}
-            onChange={(event) => setCertificate(event.target.value)}
-          />
+          <textarea className="input min-h-20 w-full font-mono text-[11px]" placeholder="-----BEGIN CERTIFICATE-----"
+            value={certificate} onChange={(event) => setCertificate(event.target.value)} />
         </Field>
       ) : null}
-      {tailscale && noKey ? (
-        <p className="text-warn">
-          No saved Tailscale key. Add one in Settings, under Tailscale keys.
-        </p>
-      ) : null}
+      {tailscale && noKey ? <p className="text-warn">No saved Tailscale key. Add one in Settings, under Tailscale keys.</p> : null}
       {tailscale && !noKey ? (
         <Field label="Tailscale key">
-          <select
-            className="input w-fit max-w-full text-[12px]"
-            required
-            value={tailnet}
-            onChange={(event) => setTailnet(event.target.value)}
-          >
-            <option value="">
-              {keys.isPending ? "Loading Tailscale keys…" : "Choose a key"}
-            </option>
+          <select className="input w-fit max-w-full text-[12px]" required value={tailnet}
+            onChange={(event) => setTailnet(event.target.value)}>
+            <option value="">{keys.isPending ? "Loading Tailscale keys…" : "Choose a key"}</option>
             {keys.data?.map((each) => (
-              <option key={each.tailnet_id} value={each.tailnet_id}>
-                {keyName(each)}
-              </option>
+              <option key={each.tailnet_id} value={each.tailnet_id}>{keyName(each)}</option>
             ))}
             {/* Review note: the app won't remove a key a saved connection uses (`remove_tailnet` answers
                 409), so the saved one is missing here only while the list is unread. */}
-            {tailnet &&
-            !keys.data?.some((each) => each.tailnet_id === tailnet) ? (
+            {tailnet && !keys.data?.some((each) => each.tailnet_id === tailnet) ? (
               <option value={tailnet}>Linked Tailscale key</option>
             ) : null}
           </select>
         </Field>
       ) : null}
-      {tailscale && keys.isError ? (
-        <SettingFailure
-          text="Could not load Tailscale keys."
-          onRetry={() => void keys.refetch()}
-        />
-      ) : null}
+      {tailscale && keys.isError ? <SettingFailure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={save.isPending || noKey}
-        >
-          Save
-        </Button>
-        <Button type="button" disabled={save.isPending} onClick={onCancel}>
-          Cancel
-        </Button>
-        {save.isPending ? (
-          <span role="status" className="text-[11px] text-muted">
-            Saving…
-          </span>
-        ) : null}
+        <Button type="submit" variant="primary" disabled={save.isPending || noKey}>Save</Button>
+        <Button type="button" disabled={save.isPending} onClick={onCancel}>Cancel</Button>
+        {save.isPending ? <span role="status" className="text-[11px] text-muted">Saving…</span> : null}
       </div>
-      {stringError ? (
-        <p role="alert" className="text-[11px] text-warn">
-          {stringError}
-        </p>
-      ) : null}
+      {stringError ? <p role="alert" className="text-[11px] text-warn">{stringError}</p> : null}
       {save.isError ? (
-        <SettingFailure
-          field="Database"
-          text={
-            save.error instanceof DatasetRequestError
-              ? save.error.message
-              : "Could not save the database."
-          }
-        />
+        <SettingFailure field="Database" text={save.error instanceof DatasetRequestError ? save.error.message : "Could not save the database."} />
       ) : null}
     </form>
   );

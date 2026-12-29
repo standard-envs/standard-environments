@@ -147,8 +147,10 @@ describe("DatabaseForm connection string", () => {
       screen.getByRole("button", { name: "Use a connection string" }),
     );
     expect(screen.getByLabelText("Connection string")).toHaveValue(
-      "postgresql://reader@db.example.com:5433/lanes",
+      "postgresql://reader:pw@db.example.com:5433/lanes",
     );
+    await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
+    expect(screen.getByLabelText("Password")).toHaveValue("pw");
   });
 
   it("fills every field when a URI is pasted into Server name", async () => {

@@ -18,6 +18,7 @@ const DATABASE = "The connection string needs a database name.";
 const LOGIN = "The connection string needs a login.";
 const PASSWORD =
   "The connection string needs a password. Add :password after the login.";
+const ENCODING = "The connection string has a percent sign that is not an encoding.";
 const PORT = "The connection string's port is not between 1 and 65535.";
 
 /** Percent-decode one URI part, or null when the encoding is broken. */
@@ -50,11 +51,13 @@ export function parsePostgresConnectionString(
     return { error: SCHEME };
   if (!url.hostname) return { error: HOST };
   const database = decoded(url.pathname.replace(/^\//, ""));
+  if (database === null) return { error: ENCODING };
   if (!database) return { error: DATABASE };
   const login = decoded(url.username);
+  if (login === null) return { error: ENCODING };
   if (!login) return { error: LOGIN };
   const password = url.password ? decoded(url.password) : "";
-  if (password === null) return { error: PASSWORD };
+  if (password === null) return { error: ENCODING };
   const tailscale = url.hostname.toLowerCase().endsWith(".ts.net");
   if (!password && !tailscale) return { error: PASSWORD };
   const port = url.port ? Number(url.port) : 5432;
@@ -82,13 +85,18 @@ export function connectionStringFrom(parts: {
   return `postgresql://${login}@${parts.host}:${parts.port}/${database}`;
 }
 
-/** The same URI with its password removed, so a refusal keeps no secret. */
+/**
+ * The same URI with its password removed, so a refusal keeps no secret. The
+ * password ends at the last "@" before the path, query or fragment.
+ */
 export function withoutPassword(value: string): string {
-  // The password ends at the last "@": an unencoded "@" inside it is still the password.
   const text = value.trim();
-  const at = text.lastIndexOf("@");
   const scheme = text.match(/^postgres(?:ql)?:\/\//i);
-  if (!scheme || at < 0) return value;
-  const login = text.slice(scheme[0].length, at).split(":")[0];
-  return `${scheme[0]}${login}@${text.slice(at + 1)}`;
+  if (!scheme) return value;
+  const rest = text.slice(scheme[0].length);
+  const authority = rest.split(/[/?#]/)[0];
+  const at = authority.lastIndexOf("@");
+  if (at < 0) return text;
+  const login = authority.slice(0, at).split(":")[0];
+  return `${scheme[0]}${login}@${authority.slice(at + 1)}${rest.slice(authority.length)}`;
 }
