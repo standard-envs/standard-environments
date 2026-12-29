@@ -539,6 +539,11 @@ it("brings Send end report back when the records still have no report", async ()
   await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
   expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
 
+  made.answer = doc({ runs: [record("nightly")] });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
+  });
+  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
   made.answer = doc({ runs: [record("nightly"), record("unsent")] });
   await act(async () => {
     await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });

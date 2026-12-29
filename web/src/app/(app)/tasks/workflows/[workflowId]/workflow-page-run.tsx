@@ -109,11 +109,11 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           {owned ? null : "End report missing"}
           {owned ? (
             <EndRun
+              key={(records?.runs ?? []).map((each) => each.folder).join(" ")}
               workflowId={run.workflow_id}
               lane={run.lane}
               name={run.name}
               variant="report"
-              unsent={unsent}
               disabled={disabled}
               onEnded={() => void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, run.workflow_id) })}
             />
