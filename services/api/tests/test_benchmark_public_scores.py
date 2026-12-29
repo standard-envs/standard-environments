@@ -302,10 +302,16 @@ def test_missing_total_score_still_extracts_present_split_scores(
     assert report["unscored_rows"] == 2
 
 
-def test_generic_json_reader_supports_records_key_and_ms_runtime(
+@pytest.mark.parametrize(
+    ("unit", "duration"),
+    [("milliseconds", 1_500), ("nanoseconds", 1_500_000_000)],
+)
+def test_generic_json_reader_supports_records_key_and_runtime(
     tmp_path: Path,
+    unit: str,
+    duration: int,
 ) -> None:
-    """Read keyed JSON rows with millisecond durations and zero-as-unmeasured."""
+    """Convert measured totals to seconds and skip zero and unscored durations."""
     revision = "a" * 40
     spec = BenchmarkPublicScoreSourceSpec(
         benchmark="synthetic-json",
@@ -319,8 +325,8 @@ def test_generic_json_reader_supports_records_key_and_ms_runtime(
             model_col="model",
             score_col="metrics.score",
             score_scale=ScoreScale(0.0, 100.0),
-            runtime_col="metrics.duration_ms",
-            runtime_unit=RuntimeUnit.MILLISECONDS,
+            runtime_col="metrics.duration",
+            runtime_unit=RuntimeUnit(unit),
             records_key="entries",
         ),
     )
@@ -331,15 +337,15 @@ def test_generic_json_reader_supports_records_key_and_ms_runtime(
                 "entries": [
                     {
                         "model": "m1",
-                        "metrics": {"score": 75.0, "duration_ms": 1500},
+                        "metrics": {"score": 75.0, "duration": duration},
                     },
                     {
                         "model": "m2",
-                        "metrics": {"score": 25.0, "duration_ms": 0},
+                        "metrics": {"score": 25.0, "duration": 0},
                     },
                     {
                         "model": "m3",
-                        "metrics": {"score": None, "duration_ms": 500},
+                        "metrics": {"score": None, "duration": 500},
                     },
                 ]
             }
@@ -350,7 +356,8 @@ def test_generic_json_reader_supports_records_key_and_ms_runtime(
     (record,) = _assert_all_lines_importable(export.jsonl)
     assert record.per_model_scores == pytest.approx({"m1": 0.75, "m2": 0.25})
     assert record.typical_runtime_sec == pytest.approx(1.5)
-    assert record.runtime_unit == "milliseconds"
+    assert record.runtime_unit == unit
+    assert record.runtime_field_name == "metrics.duration"
     report = json.loads(export.report_json)
     assert report["unscored_rows"] == 1
 

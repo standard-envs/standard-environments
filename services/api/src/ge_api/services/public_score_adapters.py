@@ -591,7 +591,7 @@ class _TaskObservations:
     runtimes: list[float] = field(default_factory=list)
 
 
-def _seconds(value: object, unit: RuntimeUnit) -> float | None:
+def runtime_seconds(value: object, unit: RuntimeUnit) -> float | None:
     """Convert a measured duration and treat a source zero as unmeasured."""
     if _missing(value):
         return None
@@ -631,7 +631,7 @@ def _aggregate(
         models.add(model)
         if (
             runtime_unit is not None
-            and (runtime := _seconds(row.runtime, runtime_unit)) is not None
+            and (runtime := runtime_seconds(row.runtime, runtime_unit)) is not None
         ):
             task.runtimes.append(runtime)
     records = tuple(
