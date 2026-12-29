@@ -2453,3 +2453,23 @@ def test_tasks_evals_guides_cover_unscored_setup_pull_request_decisions():
         "same repository and ID",
     ):
         assert phrase in decided
+
+
+def test_evals_guide_documents_eval_library_uuid_detail_and_tests_filter():
+    """Tasks guide documents /tasks/eval-library/<taskId> and the Files Tests filter."""
+    files_text = _text(_block("tasks", "tasks-evals-files-p"))
+    assert "All files" in files_text
+    assert "Tests" in files_text
+    assert "256 KB" in files_text
+    assert "withheld" in files_text
+
+    detail_text = _text(_block("tasks", "tasks-evals-library-detail-p"))
+    assert "/tasks/eval-library/<taskId>" in detail_text
+    assert "Refinement is not switched on yet." in detail_text
+    assert "Task not found." in detail_text
+    assert "Provenance" in detail_text
+    assert "Publication & PR history" in detail_text
+    assert "View workflow map" in detail_text
+    assert "Gate rounds" in detail_text
+    assert "Task files" in detail_text
+    assert "Open eval" in detail_text

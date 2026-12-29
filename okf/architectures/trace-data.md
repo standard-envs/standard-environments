@@ -88,6 +88,9 @@ sources:
   - resource: "web/src/data/refinement-status-client.ts"
   - resource: "web/src/components/refinement-availability.tsx"
   - resource: "web/src/app/(app)/tasks/evals-list.tsx"
+  - resource: "web/src/app/(app)/tasks/evals/[evalId]/eval-files.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/page.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
   - resource: "web/src/components/workflow-lane-controls.tsx"
   - resource: "web/src/components/refinements.tsx"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
@@ -130,6 +133,7 @@ covers:
   - "web/src/data/refinement-cards-client.test.ts"
   - "web/src/components/refinements.test.tsx"
   - "web/src/components/refinement-availability.test.tsx"
+  - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.test.tsx"
   - "services/api/tests/test_refinement_status.py"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
@@ -888,6 +892,18 @@ NUL. The detail returns one `library_tasks` entry with `evals`, `tasks`, `gates`
 answers 404 `Eval not found` before calling the service. Invalid filters answer 422,
 an unconfigured service answers 404, and an unreachable or erroring service answers 503
 with the same sentence as the other refinement reads.
+
+`/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
+UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
+UUID for owner-only isolation, and refreshes live on `refinement_evals:<user_id>`. Missing
+or foreign UUIDs render `Task not found.`, 401/403 refusals clear cached state, and 503
+reads offer Retry while preserving loaded data under a refresh banner on stale failures.
+The page renders task status, org/type/builder metadata, provenance (project, workflow/lane,
+source round, refinements, `retry_of`, `from_map`, `variation_of`, `previous`, and map link
+when `has_map`/`map_eval` is present), confirmed/unconfirmed publication history with
+`safeHttpsUrl`-filtered PR links, gate rounds via `RoundLine` and `fetchEvalReasons`, and
+original task files via `TaskFilesBrowser` (`eval-files.tsx`) with `All files`/`Tests`
+filtering plus binary, >256 KB truncated, withheld, `still_running` and `files_lost` states.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the

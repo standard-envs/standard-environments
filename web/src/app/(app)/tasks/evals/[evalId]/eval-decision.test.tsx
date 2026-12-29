@@ -445,3 +445,31 @@ it("shows disabled why_not text for a setup button that cannot run", async () =>
   expect(within(task()).getByRole("button", { name: "Push setup PR" })).toBeDisabled();
   expect(within(task()).getByText(why)).toBeInTheDocument();
 });
+
+it("filters test files and hides Copy and Download for withheld task file text", async () => {
+  const at = (path: string) => `${FILES}?${new URLSearchParams({ path })}`;
+  const { page } = await open({
+    [BASE]: decidable(),
+    [FILES]: {
+      files: ["instruction.md", "tests/test_outputs.py", "withheld.txt"].map((path) => ({ path, size: 40 })),
+      missing: null,
+    },
+    [at("instruction.md")]: file({ text: "# Guide" }),
+    [at("tests/test_outputs.py")]: file({ text: "assert 1 == 1" }),
+    [at("withheld.txt")]: file({ binary: false, truncated: false, text: null }),
+  });
+  await userEvent.click(within(task()).getByRole("button", { name: "Files" }));
+  await waitFor(() => expect(page.container.querySelector("pre code")?.textContent).toBe("# Guide"));
+
+  await userEvent.click(within(task()).getByRole("button", { name: "Tests (1)" }));
+  await waitFor(() => expect(page.container.querySelector("pre code")?.textContent).toBe("assert 1 == 1"));
+  expect(within(task()).queryByRole("button", { name: /instruction\.md/ })).toBeNull();
+
+  await userEvent.click(within(task()).getByRole("button", { name: "All files (3)" }));
+  await userEvent.click(within(task()).getByRole("button", { name: /withheld\.txt/ }));
+  expect(
+    await within(task()).findByText("This file's text is withheld and cannot be shown or downloaded."),
+  ).toBeInTheDocument();
+  expect(within(task()).queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(within(task()).queryByRole("button", { name: "Raw / download" })).toBeNull();
+});

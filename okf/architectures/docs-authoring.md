@@ -274,7 +274,11 @@ the confirmed GitHub repository ID, Retry and earlier pull requests. STA-1858 ad
 source round reference, earlier task attempt links, step scores, team model, seat CLI/model,
 and criteria. STA-1879 adds the unscored Setup PR decision flow (`Push setup PR` / `Retry setup
 PR`, `Open setup pull request`, `Setup PR (unscored)` in warning color, `branch_taken` and
-`files_lost` handling, and same-target repeat safety).
+`files_lost` handling, and same-target repeat safety). STA-1893 extends `tasks-evals-files-p`
+with `All files`/`Tests` filtering and withheld text handling, and adds
+`tasks-evals-library-detail-p` covering `/tasks/eval-library/<taskId>` availability,
+not-found/retry states, owner isolation, provenance, safe PR history, map links, gate
+rounds, original files, and live refresh.
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the visible list and per-card plan counts,
 the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.

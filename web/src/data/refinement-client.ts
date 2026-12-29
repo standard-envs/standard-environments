@@ -1038,6 +1038,8 @@ export const refinementKeys = {
   evals: (userId: string) => ["refinement-evals", userId] as const,
   /** One filtered Eval library list; a filter change asks again from the top. */
   evalLibrary: (userId: string, filters: EvalLibraryFilters = {}) => ["refinement-eval-library", userId, filters] as const,
+  /** One Eval library task detail by deterministic UUID. */
+  evalLibraryTask: (userId: string, taskId: string) => ["refinement-eval-library-task", userId, taskId] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
   /** A saved file never changes, so no notice about the eval reads it again. */
   taskFile: (userId: string, evalId: string, taskId: string, path: string) =>
@@ -1855,6 +1857,7 @@ const libraryFileSchema = z.object({
   size: countSchema,
   binary: z.boolean(),
   truncated: z.boolean(),
+  withheld: z.boolean().optional(),
 });
 const evalLibrarySchema = z.object({
   format: z.literal(1),
@@ -1949,6 +1952,7 @@ export interface EvalLibraryFile {
   readonly size: number;
   readonly binary: boolean;
   readonly truncated: boolean;
+  readonly withheld?: boolean;
 }
 
 /** One page of the caller's Eval library, newest first. */
@@ -2194,7 +2198,12 @@ const taskFilesSchema = z.object({
   /** Why there is none: "still_running" or "files_lost". */
   missing: z.string().nullable(),
 });
-const taskFileSchema = z.object({ binary: z.boolean(), truncated: z.boolean(), text: z.string().nullable() });
+const taskFileSchema = z.object({
+  binary: z.boolean(),
+  truncated: z.boolean(),
+  text: z.string().nullable(),
+  withheld: z.boolean().optional(),
+});
 
 /** The names and sizes of a task's files. */
 export type TaskFileList = z.infer<typeof taskFilesSchema>;

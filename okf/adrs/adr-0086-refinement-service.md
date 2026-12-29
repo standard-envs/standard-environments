@@ -25,6 +25,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1713"
   - "https://linear.app/standard-environments/issue/STA-1774"
   - "https://linear.app/standard-environments/issue/STA-1871"
+  - "https://linear.app/standard-environments/issue/STA-1893"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -80,6 +81,12 @@ file-availability filters, and the detail returns one library task with its eval
 gate rounds and sanitized files. Malformed cursors and task IDs answer 404 `Eval not
 found`, and invalid filters answer 422, before the service is called (decisions 2–3, 5).
 The Evaluations list that reads these routes is a later stacked change.
+[STA-1893](https://linear.app/standard-environments/issue/STA-1893) adds the owner-scoped
+UUID task detail page at `/tasks/eval-library/[taskId]`, gated by `RefinementAvailability`
+and refreshed live on `refinement_evals`. It reads `GET /refinement/eval-library/{task_id}`
+through `fetchEvalLibraryTask`, renders provenance, confirmed/unconfirmed HTTPS PR history,
+saved map links, gate rounds with reasons, and original task files with `All files`/`Tests`
+filtering and binary/truncated/withheld/missing states (decisions 2–3, 5, 8).
 
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.
