@@ -45,9 +45,8 @@ general GitHub API credential.
 
 Grant issuance and use refuse suspended accounts with HTTP 403. The launch payer
 must be enrolled and, when billed from prepaid credit, have credit available;
-otherwise they return HTTP 402. Internal organizations are exempt from these
-billing requirements. Git fetches count toward download transfer usage; pushes
-are not metered.
+otherwise they return HTTP 402. Internal organizations are exempt from enrollment.
+Git fetches count toward download transfer usage; pushes are not metered.
 
 Both `se github docker` and `se github pr create` also accept `--source UUID` in
 place of `--secret NAME`, to use a personal repository connected in Settings ->
