@@ -157,6 +157,7 @@ it("shows the saved setup needs and trial outlook of a mapped eval", async () =>
   renderEval();
   expect(await screen.findByText("Export worker")).toBeInTheDocument();
   expect(screen.getByText("Git history")).toBeInTheDocument();
+  expect(screen.getByText("Needs Git history")).toBeInTheDocument();
   expect(screen.getByText(/12 minutes/)).toBeInTheDocument();
   expect(screen.getByText(/missing Git history/)).toBeInTheDocument();
   expect(screen.getByText(/Live trial: will not run/)).toHaveClass("text-warn");

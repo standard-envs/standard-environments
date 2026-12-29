@@ -19,7 +19,7 @@ const SECTION_WORDS = new Map([
 ]);
 const SUPPORT_WORDS = new Map([
   ["adapter_required", "Needs adapter"], ["infrastructure_required", "Needs infrastructure"],
-  ["unknown", "Unknown"], ["workflow", "Workflow"], ["harness", "Harness"],
+  ["unknown", "Unknown"], ["workflow", "Workflow"], ["harness", "Harness"], ["git_history", "Needs Git history"],
 ]);
 const BASIS_WORDS = new Map([["observed", "Observed"], ["configured", "Configured"], ["inferred", "Inferred"]]);
 
