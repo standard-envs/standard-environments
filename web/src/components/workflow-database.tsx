@@ -259,8 +259,6 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
       : "",
   );
   const [stringError, setStringError] = useState("");
-  // The string as last typed, read back by a refusal that arrives after this render.
-  const connectionStringNow = useRef(connectionString);
   const keys = useTailnetKeys(userId, tailscale);
   const noKey = tailscale && keys.data?.length === 0;
   const passwordOptional = tailscale;
@@ -276,9 +274,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         setLogin(parsed.login);
         setPassword(parsed.password);
         setTailscale(parsed.tailscale);
-        const shown = connectionStringFrom(parsed);
-        connectionStringNow.current = shown;
-        setConnectionString(shown);
+        setConnectionString(connectionStringFrom(parsed));
         return;
       }
     }
@@ -299,7 +295,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
     };
     if (asString) {
       const parsed = parsePostgresConnectionString(
-        withFieldPassword(connectionStringNow.current || connectionString, password),
+        withFieldPassword(connectionString, password),
       );
       if ("error" in parsed) {
         setStringError(parsed.error);
@@ -329,12 +325,10 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
       return;
     }
     setStringError("");
+    setShowConnectionString(false);
     onSave(connection, () => {
       setPassword("");
-      setShowConnectionString(false);
-      const shown = connectionStringNow.current || connectionString;
-      connectionStringNow.current = withoutPassword(shown);
-      setConnectionString(connectionStringNow.current);
+      setConnectionString(withoutPassword);
     });
   }
 
@@ -354,12 +348,9 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         setTailscale(parsed.tailscale);
       }
     } else if (host && database && login) {
-      const shown = connectionStringFrom({ host, port: Number(port) || 5432, database, login });
-      connectionStringNow.current = shown;
-      setConnectionString(shown);
+      setConnectionString(connectionStringFrom({ host, port: Number(port) || 5432, database, login }));
     } else {
       // A cleared field leaves no URI, so the switch cannot submit the previous one.
-      connectionStringNow.current = "";
       setConnectionString("");
     }
     setStringError("");
@@ -368,105 +359,106 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
 
   return (
     <form className="grid gap-2" onSubmit={submit}>
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          className="font-mono text-[10.5px] text-link"
-          onClick={toggleMode}
-        >
-          {asString ? "Enter fields separately" : "Use a connection string"}
-        </button>
-        {asString ? (
-          <Button
+      <fieldset className="grid min-w-0 gap-2" disabled={save.isPending}>
+        <div className="flex items-center justify-between gap-2">
+          <button
             type="button"
-            size="sm"
-            aria-pressed={showConnectionString}
-            onClick={() => setShowConnectionString(!showConnectionString)}
+            className="font-mono text-[10.5px] text-link"
+            onClick={toggleMode}
           >
-            {showConnectionString ? "Hide" : "Show"}
-          </Button>
-        ) : null}
-      </div>
-      {asString ? (
-        <Field label="Connection string">
-          <input
-            type={showConnectionString ? "text" : "password"}
-            className="input w-full text-[12px]"
-            required
-            autoComplete="off"
-            placeholder="postgresql://login@host:5432/database"
-            aria-invalid={stringError ? true : undefined}
-            value={connectionString}
-            onChange={(event) => {
-              connectionStringNow.current = event.target.value;
-              setConnectionString(event.target.value);
-              setStringError("");
-              // Editing the string drops the password typed for the host before it.
-              setPassword("");
-              // Reachability follows the host, even while the password is still missing.
-              const tailscaleHost = tailscaleHostOf(event.target.value);
-              if (tailscaleHost !== null) setTailscale(tailscaleHost);
-            }}
-          />
-        </Field>
-      ) : (
-        <>
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem]">
-        <Field label="Server name">
-          <input className="input w-full text-[12px]" required autoComplete="off" placeholder="db.example.com"
-            value={host} onChange={(event) => hostChanged(event.target.value)} />
-        </Field>
-        <Field label="Port">
-          <input className="input w-full text-[12px]" type="number" required min={1} max={65535}
-            value={port} onChange={(event) => setPort(event.target.value)} />
-        </Field>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <Field label="Database name">
-          <input className="input w-full text-[12px]" required autoComplete="off"
-            value={database} onChange={(event) => setDatabase(event.target.value)} />
-        </Field>
-        <Field label="Login">
-          <input className="input w-full text-[12px]" required autoComplete="off"
-            value={login} onChange={(event) => setLogin(event.target.value)} />
-        </Field>
-        <Field label={passwordOptional ? "Password (optional)" : "Password"}>
-          <input className="input w-full text-[12px]" type="password" required={!passwordOptional} autoComplete="new-password"
-            value={password} onChange={(event) => setPassword(event.target.value)} />
-        </Field>
-      </div>
-      </>
-      )}
-      <Field label="Reached by">
-        <select className="input w-fit max-w-full text-[12px]" value={tailscale ? "tailscale" : "public"}
-          onChange={(event) => setTailscale(event.target.value === "tailscale")}>
-          <option value="public">Public address</option>
-          <option value="tailscale">Tailscale</option>
-        </select>
-      </Field>
-      {!tailscale ? (
-        <Field label="CA certificate (optional)">
-          <textarea className="input min-h-20 w-full font-mono text-[11px]" placeholder="-----BEGIN CERTIFICATE-----"
-            value={certificate} onChange={(event) => setCertificate(event.target.value)} />
-        </Field>
-      ) : null}
-      {tailscale && noKey ? <p className="text-warn">No saved Tailscale key. Add one in Settings, under Tailscale keys.</p> : null}
-      {tailscale && !noKey ? (
-        <Field label="Tailscale key">
-          <select className="input w-fit max-w-full text-[12px]" required value={tailnet}
-            onChange={(event) => setTailnet(event.target.value)}>
-            <option value="">{keys.isPending ? "Loading Tailscale keys…" : "Choose a key"}</option>
-            {keys.data?.map((each) => (
-              <option key={each.tailnet_id} value={each.tailnet_id}>{keyName(each)}</option>
-            ))}
-            {/* Review note: the app won't remove a key a saved connection uses (`remove_tailnet` answers
-                409), so the saved one is missing here only while the list is unread. */}
-            {tailnet && !keys.data?.some((each) => each.tailnet_id === tailnet) ? (
-              <option value={tailnet}>Linked Tailscale key</option>
-            ) : null}
+            {asString ? "Enter fields separately" : "Use a connection string"}
+          </button>
+          {asString ? (
+            <Button
+              type="button"
+              size="sm"
+              aria-pressed={showConnectionString}
+              onClick={() => setShowConnectionString(!showConnectionString)}
+            >
+              {showConnectionString ? "Hide" : "Show"}
+            </Button>
+          ) : null}
+        </div>
+        {asString ? (
+          <Field label="Connection string">
+            <input
+              type={showConnectionString ? "text" : "password"}
+              className="input w-full text-[12px]"
+              required
+              autoComplete="off"
+              placeholder="postgresql://login@host:5432/database"
+              aria-invalid={stringError ? true : undefined}
+              value={connectionString}
+              onChange={(event) => {
+                setConnectionString(event.target.value);
+                setStringError("");
+                // Editing the string drops the password typed for the host before it.
+                setPassword("");
+                // Reachability follows the host, even while the password is still missing.
+                const tailscaleHost = tailscaleHostOf(event.target.value);
+                if (tailscaleHost !== null) setTailscale(tailscaleHost);
+              }}
+            />
+          </Field>
+        ) : (
+          <>
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem]">
+              <Field label="Server name">
+                <input className="input w-full text-[12px]" required autoComplete="off" placeholder="db.example.com"
+                  value={host} onChange={(event) => hostChanged(event.target.value)} />
+              </Field>
+              <Field label="Port">
+                <input className="input w-full text-[12px]" type="number" required min={1} max={65535}
+                  value={port} onChange={(event) => setPort(event.target.value)} />
+              </Field>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <Field label="Database name">
+                <input className="input w-full text-[12px]" required autoComplete="off"
+                  value={database} onChange={(event) => setDatabase(event.target.value)} />
+              </Field>
+              <Field label="Login">
+                <input className="input w-full text-[12px]" required autoComplete="off"
+                  value={login} onChange={(event) => setLogin(event.target.value)} />
+              </Field>
+              <Field label={passwordOptional ? "Password (optional)" : "Password"}>
+                <input className="input w-full text-[12px]" type="password" required={!passwordOptional} autoComplete="new-password"
+                  value={password} onChange={(event) => setPassword(event.target.value)} />
+              </Field>
+            </div>
+          </>
+        )}
+        <Field label="Reached by">
+          <select className="input w-fit max-w-full text-[12px]" value={tailscale ? "tailscale" : "public"}
+            onChange={(event) => setTailscale(event.target.value === "tailscale")}>
+            <option value="public">Public address</option>
+            <option value="tailscale">Tailscale</option>
           </select>
         </Field>
-      ) : null}
+        {!tailscale ? (
+          <Field label="CA certificate (optional)">
+            <textarea className="input min-h-20 w-full font-mono text-[11px]" placeholder="-----BEGIN CERTIFICATE-----"
+              value={certificate} onChange={(event) => setCertificate(event.target.value)} />
+          </Field>
+        ) : null}
+        {tailscale && noKey ? <p className="text-warn">No saved Tailscale key. Add one in Settings, under Tailscale keys.</p> : null}
+        {tailscale && !noKey ? (
+          <Field label="Tailscale key">
+            <select className="input w-fit max-w-full text-[12px]" required value={tailnet}
+              onChange={(event) => setTailnet(event.target.value)}>
+              <option value="">{keys.isPending ? "Loading Tailscale keys…" : "Choose a key"}</option>
+              {keys.data?.map((each) => (
+                <option key={each.tailnet_id} value={each.tailnet_id}>{keyName(each)}</option>
+              ))}
+              {/* Review note: the app won't remove a key a saved connection uses (`remove_tailnet` answers
+                  409), so the saved one is missing here only while the list is unread. */}
+              {tailnet && !keys.data?.some((each) => each.tailnet_id === tailnet) ? (
+                <option value={tailnet}>Linked Tailscale key</option>
+              ) : null}
+            </select>
+          </Field>
+        ) : null}
+      </fieldset>
       {tailscale && keys.isError ? <SettingFailure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" variant="primary" disabled={save.isPending || noKey}>Save</Button>

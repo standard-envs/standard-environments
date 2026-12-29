@@ -32,7 +32,7 @@ const SAVED: SavedDatabase = {
 };
 
 /** Render the form against a stubbed Tailscale key list and capture each save. */
-function mount(saved?: SavedDatabase) {
+function mount(saved?: SavedDatabase, isPending = false) {
   const saves: {
     body: DatabaseSavePayload & { password: string };
     refused: () => void;
@@ -41,7 +41,7 @@ function mount(saved?: SavedDatabase) {
     "fetch",
     vi.fn(async () => new Response(JSON.stringify([KEY]))),
   );
-  const save = { isPending: false, isError: false, error: null };
+  const save = { isPending, isError: false, error: null };
   const { Wrapper } = liveWrapper();
   render(
     <DatabaseForm
@@ -62,6 +62,20 @@ afterEach(() => {
 });
 
 describe("DatabaseForm connection string", () => {
+  it("prevents replacing a URI while its save is pending", () => {
+    mount(undefined, true);
+    expect(screen.getByLabelText("Connection string")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Enter fields separately" })).toBeDisabled();
+    expect(screen.getByLabelText("Reached by")).toBeDisabled();
+  });
+
+  it("prevents replacing separate credentials while their save is pending", () => {
+    mount(SAVED, true);
+    expect(screen.getByLabelText("Password (optional)")).toBeDisabled();
+    expect(screen.getByLabelText("Server name")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Use a connection string" })).toBeDisabled();
+  });
+
   it.each(["new connection", "saved connection", "Server name"])(
     "imports public fields before asking for a password via %s",
     async (path) => {
@@ -127,6 +141,7 @@ describe("DatabaseForm connection string", () => {
 
     await user.click(screen.getByRole("button", { name: "Show" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(input).toHaveAttribute("type", "password");
     act(() => saves[0].refused());
     expect(input).toHaveValue(uri);
     expect(input).toHaveAttribute("type", "password");

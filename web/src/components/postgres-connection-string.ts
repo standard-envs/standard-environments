@@ -77,6 +77,7 @@ export function parsePostgresConnectionString(
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     return { error: PORT };
   return {
+    // Both input modes rely on the API's _one_name for DNS validation and display its 422 message.
     host: url.hostname.toLowerCase(),
     port,
     database,
