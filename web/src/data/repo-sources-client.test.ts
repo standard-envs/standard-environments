@@ -14,7 +14,7 @@ const REV = "a".repeat(40);
 const TARGET_BY_ID: CommittedEvalTarget = {
   path: "evals/close_duplicates",
   repositoryId: 47,
-  repository: "example-org/notes",
+  repository: null,
 };
 const TARGET_LEGACY: CommittedEvalTarget = {
   path: "evals/close_duplicates",
@@ -97,7 +97,7 @@ it("falls back to repository name for legacy receipts and forwards revision and 
     "u1",
     "evals/close_duplicates",
     47,
-    "example-org/notes",
+    null,
     REV,
     "task/instruction.md",
   ]);

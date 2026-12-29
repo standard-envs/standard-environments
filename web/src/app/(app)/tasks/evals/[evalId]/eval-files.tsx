@@ -85,6 +85,13 @@ function FileList(of: Of) {
   return <TaskFilesBrowser {...of} files={list.data.files} missing={list.data.missing} />;
 }
 
+/** Custom file query key, reader, and optional retry policy bundled as one source contract. */
+export interface TaskFileSource {
+  readonly fileQueryKey: (path: string) => readonly unknown[];
+  readonly readFile: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
+  readonly retry?: (count: number, error: Error) => boolean;
+}
+
 /** Browse a task's listed files with an All files / Tests filter and safe text preview. */
 export function TaskFilesBrowser({
   userId,
@@ -92,16 +99,12 @@ export function TaskFilesBrowser({
   taskId,
   files,
   missing = null,
-  fileQueryKey,
-  readFile,
-  retry,
+  fileSource,
   revisionKey,
 }: Of & {
   readonly files: readonly TaskFileEntry[];
   readonly missing?: string | null;
-  readonly fileQueryKey?: (path: string) => readonly unknown[];
-  readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
-  readonly retry?: (count: number, error: Error) => boolean;
+  readonly fileSource?: TaskFileSource;
   readonly revisionKey?: string;
 }) {
   const [view, setView] = useState<"all" | "tests">("all");
@@ -138,9 +141,7 @@ export function TaskFilesBrowser({
           taskId={taskId}
           files={visible}
           testsOnly={view === "tests"}
-          fileQueryKey={fileQueryKey}
-          readFile={readFile}
-          retry={retry}
+          fileSource={fileSource}
         />
       )}
     </div>
@@ -160,15 +161,11 @@ function Files({
   taskId,
   files,
   testsOnly,
-  fileQueryKey,
-  readFile,
-  retry,
+  fileSource,
 }: Of & {
   readonly files: readonly TaskFileEntry[];
   readonly testsOnly: boolean;
-  readonly fileQueryKey?: (path: string) => readonly unknown[];
-  readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
-  readonly retry?: (count: number, error: Error) => boolean;
+  readonly fileSource?: TaskFileSource;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -185,11 +182,11 @@ function Files({
   // Review note: the app's one retry stays for eval task files because this view has no Retry button
   // of its own and a gone file only repeats its 404; committed-eval callers pass their own retry guard.
   const file = useQuery({
-    queryKey: fileQueryKey ? fileQueryKey(path) : refinementKeys.taskFile(userId, evalId, taskId, path),
-    queryFn: ({ signal }) => (readFile ? readFile(path, signal) : fetchTaskFile(evalId, taskId, path, signal)),
+    queryKey: fileSource ? fileSource.fileQueryKey(path) : refinementKeys.taskFile(userId, evalId, taskId, path),
+    queryFn: ({ signal }) => (fileSource ? fileSource.readFile(path, signal) : fetchTaskFile(evalId, taskId, path, signal)),
     staleTime: Infinity,
     enabled: !knownBinary && !knownWithheld,
-    ...(retry !== undefined ? { retry } : {}),
+    ...(fileSource?.retry !== undefined ? { retry: fileSource.retry } : {}),
   });
   const isBinary = knownBinary || file.data?.binary === true;
   const isWithheld =

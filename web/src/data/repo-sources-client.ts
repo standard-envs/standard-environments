@@ -140,11 +140,9 @@ export type CommittedEvalTree = z.infer<typeof evalTreeSchema>;
 export type CommittedEvalFile = z.infer<typeof evalFileSchema>;
 
 /** Publication target identifying one committed eval folder (`evals/<name>`) in a connected repo. */
-export interface CommittedEvalTarget {
-  readonly path: string;
-  readonly repositoryId: number | null;
-  readonly repository: string | null;
-}
+export type CommittedEvalTarget =
+  | { readonly path: string; readonly repositoryId: number; readonly repository: null }
+  | { readonly path: string; readonly repositoryId: null; readonly repository: string };
 
 /** Retry committed-eval reads once only on transient 5xx/408/429 or network errors. */
 export function shouldRetryCommittedEval(count: number, error: Error): boolean {
@@ -175,7 +173,7 @@ function committedEvalQuery(
 ): string {
   const params = new URLSearchParams({ path: target.path });
   if (target.repositoryId !== null) params.set("repository_id", String(target.repositoryId));
-  else if (target.repository !== null) params.set("repository", target.repository);
+  else params.set("repository", target.repository);
   if (extra?.revision !== undefined) params.set("revision", extra.revision);
   if (extra?.file !== undefined) params.set("file", extra.file);
   return params.toString();

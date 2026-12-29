@@ -305,9 +305,11 @@ function CommittedView({
         evalId={evalId}
         taskId={taskId}
         files={tree.files}
-        fileQueryKey={(path) => repoSourcesKeys.evalFile(userId, target, tree.revision, path)}
-        readFile={(path, signal) => fetchCommittedEvalFile(target, tree.revision, path, signal)}
-        retry={shouldRetryCommittedEval}
+        fileSource={{
+          fileQueryKey: (path) => repoSourcesKeys.evalFile(userId, target, tree.revision, path),
+          readFile: (path, signal) => fetchCommittedEvalFile(target, tree.revision, path, signal),
+          retry: shouldRetryCommittedEval,
+        }}
         revisionKey={tree.revision}
       />
     );

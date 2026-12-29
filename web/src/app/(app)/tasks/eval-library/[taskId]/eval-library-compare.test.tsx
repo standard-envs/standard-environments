@@ -38,6 +38,7 @@ function libraryDetail(
     { path: "removed.txt", size: 14, binary: false, truncated: false },
     { path: "large.txt", size: 300_000, binary: false, truncated: true },
     { path: "data.bin", size: 128, binary: true, truncated: false },
+    { path: "withheld.txt", size: 64, binary: false, truncated: false, withheld: true },
   ],
 ) {
   return {
@@ -100,6 +101,7 @@ function committedTree(
     { path: "task/tests/test_outputs.py", size: 40 },
     { path: "task/large.txt", size: 300_000 },
     { path: "task/data.bin", size: 128 },
+    { path: "task/withheld.txt", size: 64 },
   ],
 ) {
   return {
@@ -142,6 +144,9 @@ function app(options: {
       },
       [`${REV_1}:task/data.bin`]: {
         body: { path: "task/data.bin", size: 128, binary: true, truncated: false, text: null },
+      },
+      [`${REV_1}:task/withheld.txt`]: {
+        body: { path: "task/withheld.txt", size: 64, binary: false, truncated: false, text: "clean committed text" },
       },
       ...(options.gitFiles ?? {}),
     } as Record<string, Answer>,
@@ -235,6 +240,12 @@ it("switches between Original, Current (Git), and Compare views with Tests filte
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/data\.bin/ }));
   expect(await within(files).findByText("Binary file — text comparison unavailable.")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: /task\/withheld\.txt/ }));
+  const withheldPane = within(files).getByRole("region", { name: "Compare task/withheld.txt" });
+  expect(await within(withheldPane).findByText("Withheld file text — text comparison unavailable.")).toBeInTheDocument();
+  expect(within(withheldPane).queryByText("Unchanged")).toBeNull();
+  expect(within(withheldPane).queryByText("Modified")).toBeNull();
 });
 
 it("handles 409 revision drift with Reload current files without mixing revisions", async () => {
