@@ -101,7 +101,7 @@ export function TaskFilesBrowser({
   readonly missing?: string | null;
   readonly fileQueryKey?: (path: string) => readonly unknown[];
   readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
-  readonly retry?: (count: number, error: unknown) => boolean;
+  readonly retry?: (count: number, error: Error) => boolean;
   readonly revisionKey?: string;
 }) {
   const [view, setView] = useState<"all" | "tests">("all");
@@ -168,7 +168,7 @@ function Files({
   readonly testsOnly: boolean;
   readonly fileQueryKey?: (path: string) => readonly unknown[];
   readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
-  readonly retry?: (count: number, error: unknown) => boolean;
+  readonly retry?: (count: number, error: Error) => boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);

@@ -149,7 +149,7 @@ export interface CommittedEvalTarget {
 const NON_RETRYABLE_EVAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 409, 422]);
 
 /** Retry committed-eval reads once on transient errors, never on terminal 4xx refusals or 409 drift. */
-export function shouldRetryCommittedEval(count: number, error: unknown): boolean {
+export function shouldRetryCommittedEval(count: number, error: Error): boolean {
   return !(error instanceof ApiRequestError && NON_RETRYABLE_EVAL_STATUSES.has(error.status)) && count < 1;
 }
 
