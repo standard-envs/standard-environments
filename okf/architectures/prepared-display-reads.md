@@ -18,6 +18,8 @@ sources:
   - "services/api/src/ge_api/services/transcript_projection.py"
   - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/src/ge_api/services/display_preparation.py"
+  - "services/api/src/ge_api/services/actor_metrics.py"
+  - "services/api/migrations/versions/20261229_trial_actor_metric_projections.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_display_queue_wakes.py"
   - "services/api/migrations/versions/20261130_keep_display_transcripts.py"
@@ -116,7 +118,7 @@ file checks. A root alias needs only the first step. Report listings stream
 local directories or match registered filenames in the stored manifest. A team-only source revision
 lets backfill discover members of older trials: `team-members-v1`, or `v2` when the stored result
 has step records, applied when `trial.agent_name == "team-harness"` or persisted `TrialTeamMember`
-rows exist (`trial_is_team`; `display_preparation.backfill_display_jobs` batches non-`team-harness`
+rows exist (`trial_is_team`; `display_preparation.backfill_display_jobs` batches a page's
 ids through `trial_artifacts.trials_with_team_members` with one `uuid_array` `ANY` bind). That
 revisits previously prepared `team-harness` trials with steps and previously prepared
 custom-launcher trials with persisted `TrialTeamMember` rows (single-step or multi-step) when
@@ -154,12 +156,45 @@ during a lease; expired leases can be retried. Five failed attempts leave a visi
 failure state until re-enqueued, without deleting an already `ready` projection.
 Uploaded lane playback shares the transcript projection slots. Its read and
 cancellation sequence is documented in [Uploaded trace data](trace-data.md).
-Historical backfill (`backfill_display_jobs`) scans bounded UUID-ordered pages across
+
+### Seat and step metrics (2026-12-29, STA-1839)
+
+The same preparation stores each seat's and step's metrics in `trial_actor_metric_projections`, for a trial
+with rows in `trial_team_members` or records in its result's `step_results`. Any other trial has none.
+`extract_playback` shows each document it decodes to `ActorPass.observe`, so a trajectory is decoded once
+for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
+written. After the last trajectory, `ActorPass.rows` reads each `hub/` folder and the seats' session files in
+one more projection slot, with no database connection held. The rows are saved in one statement if the trial's
+source and queue generation have not moved.
+
+| `kind` | `phase` | `actor` | Holds |
+| -- | -- | -- | -- |
+| `seat` | empty | seat | the seat over the whole trial |
+| `phase` | step | empty | one step, its seats added up when it has any |
+| `step_seat` | step | seat | one seat in one step |
+
+- A total needs every part: a step or seat with an unknown count leaves the sum empty. Session first-token
+  delays are pooled over a seat's steps before the percentiles are taken. A team's step has none, since its
+  seats run several models.
+- `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
+  has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
+  `document.metrics.known_cost_usd`. A seat's cost is its trace's own complete cost, else its hub calls, else
+  its trace's calls, the order `team_evidence._seat_cost` uses.
+- `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
+  ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
+- `status` is `unavailable` for a row with no readable trajectory, or with some of its parts' missing. Such a
+  row never replaces an `available` one. A merged document over the projection limits keeps its `metrics` and
+  loses its maps.
+- The score drain owns the three first-token columns
+  ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)).
+
+Historical backfill (`backfill_display_jobs`) also queues a trial with seats or steps whose rows are missing or
+from an older source or extractor, even when its display is current. It scans bounded UUID-ordered pages across
 all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.
-Only admin per-run purge (`purged_at IS NOT NULL`) deletes derived playback as well as
-pending preparation work; non-purge source updates mark existing `ready` rows `pending`
+Only admin per-run purge (`purged_at IS NOT NULL`) and owned-run deletion delete derived playback, seat and step
+metrics and pending preparation work (`delete_job_displays`); non-purge source updates mark existing `ready` rows `pending`
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
 and REST stay in sync), and `save_trial_display` preserves an existing saved transcript whose projector and scrub
 versions are current when the read returns no replacement content, and with no such copy writes

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from array import array
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -35,6 +36,10 @@ from ge_api.services import (
     trial_artifacts,
     trial_display,
 )
+from ge_api.services.actor_metrics import ActorPass
+from ge_api.services.session_ttft import TimedCalls
+from ge_api.services.trace_metrics import compact_trajectory
+from ge_api.services.trace_tool_metrics import MAX_TOOL_MAP_ENTRIES
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_cli_core.scrubber import Scrubber
 from ge_core.ports.model_gateway import ModelPrice
@@ -641,6 +646,28 @@ async def test_a_current_playback_is_measured_and_not_written_again(
     await prepare(plain)
     assert plain.actor_rows == {}
     assert len(plain.added) == 2
+
+
+def test_a_seat_past_the_document_limit_keeps_the_figures_its_drain_reads() -> None:
+    """Two steps whose tools fit apart but not together lose the maps only, so the
+    drain still finds the session's times to fall back to."""
+    parts = {}
+    for step in ("build", "check"):
+        names = [f"{step}_{n}" for n in range(MAX_TOOL_MAP_ENTRIES // 2 + 1)]
+        turn = _turn(0, tuple((name, {}) for name in names))
+        document = compact_trajectory(_trace("codex", LISTED, turn))
+        parts[step] = actor_metrics._Part(
+            {"tool_calls": len(names)},
+            document,
+            actor_metrics._own_cost(0.5, 1),
+            TimedCalls(1, array("d", [100.0])),
+        )
+    actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, {})
+    row = actors._row("", "dev", actors._total(parts))
+    assert _picked(row, "tool_calls", "cost_usd", "ttft_p50_ms") == (1026, 1.0, 100)
+    assert "tools" not in row["document"]
+    saved = row["document"]["metrics"]
+    assert (saved["ttft_p50_ms"]["value"], saved["known_cost_usd"]["value"]) == (100, 1)
 
 
 def _seat_row(trial: UUID, actor: str, shown: Any, saved: Any) -> SimpleNamespace:

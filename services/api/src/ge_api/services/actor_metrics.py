@@ -620,7 +620,8 @@ class ActorPass:
         try:
             check_projection_limits(document)
         except TraceProjectionLimitExceeded:
-            document = {"trace_status": "unavailable"}
+            # The drain falls back to these times once the gateway drops its calls.
+            document = {"trace_status": "unavailable", "metrics": metrics}
         return {
             "trial_id": self.trial_id,
             "phase": step,

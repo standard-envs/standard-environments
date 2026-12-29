@@ -176,7 +176,12 @@ async def test_the_drain_projects_only_the_saved_trials_jobs(monkeypatch) -> Non
     monkeypatch.setattr(
         score_projection, "lineage_jobs", AsyncMock(side_effect=lambda _s, jobs: jobs)
     )
-    for name in ("lock_families", "_write_projection", "_advance_projection_maxima"):
+    for name in (
+        "lock_families",
+        "_write_projection",
+        "refresh_seat_ttft",
+        "_advance_projection_maxima",
+    ):
         monkeypatch.setattr(score_projection, name, AsyncMock())
     monkeypatch.setattr(
         score_projection, "_projection_maxima", AsyncMock(return_value={})

@@ -5880,7 +5880,8 @@ the executed revision overrides to the snapshot. The overall private leaderboard
 uses this snapshot to pool comparable attempts across launches; see
 [custom benchmarks](../datasets/custom-benchmarks.md#overall-leaderboard).
 
-Owner deletion and admin run purge also remove `trial_metric_projections` rows;
+Owner deletion and admin run purge also remove `trial_metric_projections` and
+`trial_actor_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
 Runtime schema readiness uses xAI-provider revision head `9e1a2b3c4d5f`, which adds

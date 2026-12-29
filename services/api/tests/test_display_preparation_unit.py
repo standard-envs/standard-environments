@@ -338,9 +338,10 @@ async def test_save_trial_display_scrubs_regrade_source_agent_opaque_secret(
         return 0
 
     async def fake_execute(stmt, params=None):
-        """Capture inserted TrialDisplayChunk rows."""
+        """Capture inserted TrialDisplayChunk rows; the trial has no team seats."""
         if "INSERT INTO trial_display_chunks" in str(stmt) and params:
             inserted_chunks.extend(params)
+        return []
 
     session = SimpleNamespace(
         get=AsyncMock(side_effect=fake_get),
@@ -451,6 +452,7 @@ async def test_save_trial_display_too_large_replaces_existing_ready_projection(
             deleted_targets.append(
                 (params.get("trial_id_1"), params.get("artifact_path_1"))
             )
+        return []
 
     added: list[object] = []
     session = SimpleNamespace(
@@ -547,9 +549,10 @@ async def test_save_trial_display_reads_agent_tree_when_refused_regrade_has_none
         return 1 if "display_projection_jobs" in str(stmt) else 0
 
     async def fake_execute(stmt, params=None):
-        """Capture inserted TrialDisplayChunk rows."""
+        """Capture inserted TrialDisplayChunk rows; the trial has no team seats."""
         if "INSERT INTO trial_display_chunks" in str(stmt) and params:
             inserted_chunks.extend(params)
+        return []
 
     added: list[object] = []
     session = SimpleNamespace(

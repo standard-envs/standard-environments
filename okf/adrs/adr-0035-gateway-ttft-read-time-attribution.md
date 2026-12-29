@@ -11,6 +11,8 @@ sources:
   - "services/api/src/ge_api/services/session_ttft.py"
   - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/migrations/versions/20261212_gateway_call_ttft.py"
+  - "services/api/migrations/versions/20261229_trial_actor_metric_projections.py"
+  - "services/api/src/ge_api/services/actor_metrics.py"
   - "services/api/src/ge_api/services/metric_registry.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
@@ -114,6 +116,14 @@ share a model and session name.
 or `steps/<step>/agent/<name>/`. Pi needs gateway timing. Its saved stream in
 `packages/ge-core/tests/fixtures/pi-stream.jsonl` repeats each assistant message's
 timestamp at the start and end and has no first-token event.
+
+Both are kept in `trial_actor_metric_projections`. Display preparation stores the session's pair, in the
+columns and in `document`. When the score drain projects a trial's job, `refresh_seat_ttft` puts the gateway's pair
+in the columns of each `seat` row that has one, and the session's back in the others. `ttft_source` names which. A
+late call is seen through two triggers on `gateway_call_records`, for an insert and for an update, which find
+the job through the call's `seat/<name>` route. As for a trial, no trigger fires when calls expire or are deleted:
+the pair stays until the job is next projected. A late call never changes a stored cost. Rows for one step of a
+seat keep the session's pair, because a call is not placed in a step.
 
 ## Alternatives considered
 
