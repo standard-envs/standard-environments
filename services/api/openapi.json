@@ -11549,7 +11549,8 @@
             "enum": [
               "accept",
               "take",
-              "drop"
+              "drop",
+              "setup"
             ],
             "title": "Action",
             "type": "string"
@@ -56116,7 +56117,7 @@
             "description": "Refinement is unavailable"
           }
         },
-        "summary": "Accept, take or drop one task of the caller's eval",
+        "summary": "Accept, take, drop or open a setup PR for one task of the caller's eval",
         "tags": [
           "refinement"
         ]

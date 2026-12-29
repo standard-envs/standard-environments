@@ -242,6 +242,7 @@ FILES = f"{ONE}/tasks/{TASK}/files"
 TARGET = f"{ONE}/target"
 DECIDE = f"{ONE}/tasks/{TASK}/decision"
 ACCEPT = {"action": "accept", "repository": "example-org/notes"}
+SETUP = {"action": "setup", "repository": "example-org/notes"}
 GONE = (404, {"error": "file_gone"}, "This file is no longer kept.")
 LOST = (404, {"error": "not_found"}, "Eval not found")
 
@@ -309,8 +310,14 @@ async def test_no_other_read_passes_a_409_on(world: Presses) -> None:
 
 @pytest.mark.parametrize(
     "sent",
-    [ACCEPT, ACCEPT | {"repository_id": 47}, {"action": "drop"}],
-    ids=["accept-legacy", "accept-with-id", "drop"],
+    [
+        ACCEPT,
+        ACCEPT | {"repository_id": 47},
+        SETUP,
+        SETUP | {"repository_id": 47},
+        {"action": "drop"},
+    ],
+    ids=["accept-legacy", "accept-with-id", "setup-legacy", "setup-with-id", "drop"],
 )
 async def test_a_decision_goes_as_confirmed_and_the_owners_pages_hear_of_it(
     world: Presses, sent: dict[str, str | int]
@@ -335,18 +342,41 @@ async def test_a_decision_goes_as_confirmed_and_the_owners_pages_hear_of_it(
     assert world.store.log == ["call", *TOLD]
 
 
+@pytest.mark.parametrize("action", ["accept", "setup"])
 @pytest.mark.parametrize("value", [True, "47", 0, -1])
 async def test_a_nonpositive_or_noninteger_repository_id_is_not_forwarded(
-    world: Presses, value: bool | str | int
+    world: Presses, action: str, value: bool | str | int
 ) -> None:
     """Invalid GitHub IDs do not reach the hosted decision service."""
-    answer = await world.press(OWNER, DECIDE, ACCEPT | {"repository_id": value})
+    answer = await world.press(
+        OWNER, DECIDE, {**ACCEPT, "action": action, "repository_id": value}
+    )
     assert (answer.status_code, world.calls) == (422, [])
 
 
 @pytest.mark.parametrize(
+    ("code", "summary"),
+    [
+        ("files_lost", "The eval's files are no longer kept."),
+        ("still_running", "The eval has yet to end and save its files."),
+        ("not_offered", "This setup draft already has a pull request."),
+    ],
+)
+async def test_a_refused_setup_decision_passes_the_reason_and_tells_nobody(
+    world: Presses, code: str, summary: str
+) -> None:
+    """Refused setup decisions surface the service sentence without notifying."""
+    world.answer = lambda _request: httpx.Response(
+        409, json={"error": code, "summary": summary}
+    )
+    answer = await world.press(OWNER, DECIDE, SETUP | {"repository_id": 47})
+    assert (answer.status_code, answer.json()) == (409, {"detail": summary})
+    assert world.store.log == ["call"]
+
+
+@pytest.mark.parametrize(
     ("action", "status"),
-    [("accept", 200), ("take", 200), ("drop", 503)],
+    [("accept", 200), ("take", 200), ("setup", 200), ("drop", 503)],
 )
 async def test_only_a_decision_that_starts_a_machine_is_waited_for(
     world: Presses, monkeypatch: pytest.MonkeyPatch, action: str, status: int

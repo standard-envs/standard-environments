@@ -26,12 +26,16 @@ import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions"
 /** The confirmed press that can't be taken back, red as the app's other destructive confirms are. */
 export const DANGER = "button-secondary border-err/50 bg-err-dim hover:border-err";
 
-const UNDER_WAY: Readonly<Record<string, string>> = { accept: "Opening the pull request…", take: "Pushing the branch…" };
+const UNDER_WAY: Readonly<Record<string, string>> = {
+  accept: "Opening the pull request…",
+  setup: "Opening the setup pull request…",
+  take: "Pushing the branch…",
+};
 
 /** A pending or failed decision can still carry an earlier pull request in its own field. */
 function pullRequestsOf(decision: EvalDecision) {
   const direct = safeHttpsUrl(decision.pull_request);
-  const current = decision.state === "made" && decision.action === "accept" ? direct : null;
+  const current = decision.state === "made" && (decision.action === "accept" || decision.action === "setup") ? direct : null;
   const earlier = new Set<string>();
   for (const push of decision.shared.toReversed()) {
     const link = safeHttpsUrl(push.pull_request);
@@ -58,6 +62,9 @@ function Decided({ decision }: { decision: EvalDecision }) {
   } else if (decision.action === "accept") {
     words = "Accepted";
     color = "text-ok";
+  } else if (decision.action === "setup") {
+    words = "Setup PR (unscored)";
+    color = "text-warn";
   } else if (decision.action === "take") {
     words = `Branch ${decision.branch ?? "pushed"}${decision.repository === null ? "" : ` on ${decision.repository}`}`;
     color = "text-ok";
@@ -69,7 +76,12 @@ function Decided({ decision }: { decision: EvalDecision }) {
       <p role="status" className={cn("break-words text-[12px]", color)}>
         {words}
         {current && (
-          <>{" "}<a className="text-accent underline" href={current} target="_blank" rel="noreferrer">Pull request</a></>
+          <>
+            {" "}
+            <a className="text-accent underline" href={current} target="_blank" rel="noreferrer">
+              {decision.action === "setup" ? "Setup pull request" : "Pull request"}
+            </a>
+          </>
         )}
       </p>
       {earlier.map((link) => (
@@ -211,22 +223,39 @@ function Confirm({ userId, evalId, task, action, team, unfinished, onBack, onSen
   // Review note: the refusal above is shown as it comes: this read's one 409 sentence,
   // and the app's stand-in for none, both start with a capital.
   const where = `${found.repository} (${found.visibility})`;
+  const isSetup = action === "setup";
+  let summary = `Pushes this task to a branch on ${where}. No pull request.`;
+  let costWhat = "Pushing the branch";
+  let sendLabel = "Push branch";
+  if (action === "accept") {
+    summary = `Opens a pull request on ${where} with this task, its gate report and its scores.`;
+    costWhat = "Opening the pull request";
+    sendLabel = "Open pull request";
+  } else if (isSetup) {
+    summary = `Opens an unscored setup pull request on ${where} for this team setup draft. It is not a passing eval.`;
+    costWhat = "Opening the setup pull request";
+    sendLabel = "Open setup pull request";
+  }
   return (
     <div className="space-y-1 text-[12px]">
       <p className="break-words text-muted">
-        {action === "accept"
-          ? `Opens a pull request on ${where} with this task, its gate report and its scores.`
-          : `Pushes this task to a branch on ${where}. No pull request.`}
+        {summary}
         {` Repository ID ${found.repository_id}.`}
         {team ? " The opening message is part of the task." : null} It takes a few minutes.
       </p>
-      {unfinished ? <p className="text-err">The team run didn&apos;t finish and has no score.</p> : null}
-      <p className="text-warn">Check the files for private details first.</p>
-      <MachineCost what={action === "accept" ? "Opening the pull request" : "Pushing the branch"} model={false} />
+      {isSetup ? (
+        <p className="text-warn">Unscored setup scaffold only — review the setup changes and check files for private details first.</p>
+      ) : (
+        <>
+          {unfinished ? <p className="text-err">The team run didn&apos;t finish and has no score.</p> : null}
+          <p className="text-warn">Check the files for private details first.</p>
+        </>
+      )}
+      <MachineCost what={costWhat} model={false} />
       <div className="flex flex-wrap gap-2">
         {back}
         <button type="button" className="button-secondary" onClick={() => onSend({ action, target: found })}>
-          {action === "accept" ? "Open pull request" : "Push branch"}
+          {sendLabel}
         </button>
       </div>
     </div>

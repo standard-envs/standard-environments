@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "./dataset-client";
 import {
+  decideEvalTask,
+  DECISIONS,
   fetchEval,
   fetchEvalLibrary,
   fetchEvalLibraryTask,
@@ -1694,4 +1696,80 @@ it("keeps older eval list and detail records readable when new fields are null o
   expect(detail.rounds[0]?.trials[0]?.model).toBeUndefined();
   expect(detail.rounds[0]?.trials[0]?.seats[0]?.cli).toBeUndefined();
   expect(detail.rounds[0]?.trials[0]?.criteria).toBeUndefined();
+});
+
+it("exposes setup decisions only on setup_draft tasks and forwards confirmed targets", async () => {
+  expect(DECISIONS).toContain("setup");
+  const evalId = "eval-0123456789ab";
+  const setupTaskId = "setup:lead/attempt-1";
+  const heldTaskId = "task-held-1";
+  const baseEval = {
+    id: evalId,
+    status: "done",
+    map_only: false,
+    type: "mac",
+    label: "Team setup",
+    builder: { model: "model-a", effort: "high" },
+    created_at: at(1),
+    retry_of: null,
+    from_map: null,
+    failure: null,
+    attempts: [],
+    actions: [],
+  };
+  mockFetch(200, {
+    format: 1,
+    evals: [baseEval],
+    tasks: [
+      {
+        id: setupTaskId,
+        name: "setup_draft_one",
+        status: "setup_draft",
+        reason: { code: "setup_required", summary: "Missing setup." },
+        setup: { missing: 2 },
+        decision: {
+          action: "setup",
+          state: "failed",
+          error: { code: "branch_taken", summary: "The branch has different commits." },
+          pull_request: null,
+          repository: "example-org/notes",
+          branch: "eval-setup",
+          shared: [],
+        },
+        actions: [{ id: "setup", label: "Retry setup PR", enabled: true, why_not: null, input: [] }],
+      },
+      {
+        id: heldTaskId,
+        name: "held_task",
+        status: "held",
+        reason: null,
+        setup: null,
+        decision: null,
+        actions: [
+          { id: "setup", label: "Push setup PR", enabled: true, why_not: null, input: [] },
+          { id: "accept", label: "Accept (PR)", enabled: true, why_not: null, input: [] },
+        ],
+      },
+    ],
+    gates: [],
+  });
+
+  const detail = await fetchEval(evalId);
+  expect(detail.tasks[0]?.buttons.map((b) => [b.id, b.label])).toEqual([["setup", "Retry setup PR"]]);
+  expect(detail.tasks[0]?.decision?.action).toBe("setup");
+  expect(detail.tasks[1]?.buttons.map((b) => b.id)).toEqual(["accept"]);
+
+  const calls = captureFetch();
+  await decideEvalTask(evalId, setupTaskId, {
+    action: "setup",
+    target: { repository: "example-org/notes", repository_id: 101, visibility: "private" },
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.method).toBe("POST");
+  expect(calls[0]?.url).toContain(`/refinement/evals/${evalId}/tasks/${encodeURIComponent(setupTaskId)}/decision`);
+  expect(JSON.parse(calls[0]?.rawBody ?? "null")).toEqual({
+    action: "setup",
+    repository: "example-org/notes",
+    repository_id: 101,
+  });
 });

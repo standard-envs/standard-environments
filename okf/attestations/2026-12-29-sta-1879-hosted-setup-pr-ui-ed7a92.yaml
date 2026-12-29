@@ -1,0 +1,42 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "antigravity/sta-1879-hosted-setup-pr-ui"
+  at: "2026-12-29T07:04:53.954510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for refinement/evals, EvalDecision, tasks/{task}/decision, and setup_draft; only rest-inventory.md:87 names the existing decision route (enum widened to include setup and summary updated in openapi.json/rest-inventory.json); full notes were not re-read."
+  details: "openapi.json Action enum widened with setup and decision route summary updated; rest-inventory.json summary updated (no new route)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1879-hosted-setup-pr-ui"
+  at: "2026-12-29T07:04:53.954510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for refinement/evals, EvalDecision, tasks/{task}/decision, and setup_draft; only rest-inventory.md:87 names the existing decision route (enum widened to include setup and summary updated in openapi.json/rest-inventory.json); full notes were not re-read."
+  details: "openapi.json Action enum widened with setup and decision route summary updated; rest-inventory.json summary updated (no new route)."
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-1879-hosted-setup-pr-ui"
+  at: "2026-12-29T07:04:53.954510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for refinement/evals, EvalDecision, tasks/{task}/decision, and setup_draft; only rest-inventory.md:87 names the existing decision route (enum widened to include setup and summary updated in openapi.json/rest-inventory.json); full notes were not re-read."
+  details: "openapi.json Action enum widened with setup and decision route summary updated; rest-inventory.json summary updated (no new route)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-1879-hosted-setup-pr-ui"
+  at: "2026-12-29T07:04:53.954510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for refinement/evals, EvalDecision, tasks/{task}/decision, and setup_draft; only rest-inventory.md:87 names the existing decision route (enum widened to include setup and summary updated in openapi.json/rest-inventory.json); full notes were not re-read."
+  details: "openapi.json Action enum widened with setup and decision route summary updated; rest-inventory.json summary updated (no new route)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "antigravity/sta-1879-hosted-setup-pr-ui"
+  at: "2026-12-29T07:04:53.954510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for refinement/evals, EvalDecision, tasks/{task}/decision, and setup_draft; only rest-inventory.md:87 names the existing decision route (enum widened to include setup and summary updated in openapi.json/rest-inventory.json); full notes were not re-read."
+  details: "openapi.json Action enum widened with setup and decision route summary updated; rest-inventory.json summary updated (no new route)."
+- note: "okf/schemas/agent-roster.md"
+  by: "antigravity/sta-1879-hosted-setup-pr-ui"
+  at: "2026-12-29T07:04:53.954510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for refinement/evals, EvalDecision, tasks/{task}/decision, and setup_draft; only rest-inventory.md:87 names the existing decision route (enum widened to include setup and summary updated in openapi.json/rest-inventory.json); full notes were not re-read."
+  details: "openapi.json Action enum widened with setup and decision route summary updated; rest-inventory.json summary updated (no new route)."

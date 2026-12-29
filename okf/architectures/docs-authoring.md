@@ -272,7 +272,9 @@ does. STA-1397 also says what a round's reasons and a draft's missing setup are,
 and cuts, and what Accept, Take and Drop do, cost and read afterwards. STA-1659 covers
 the confirmed GitHub repository ID, Retry and earlier pull requests. STA-1858 adds builder CLI,
 source round reference, earlier task attempt links, step scores, team model, seat CLI/model,
-and criteria.
+and criteria. STA-1879 adds the unscored Setup PR decision flow (`Push setup PR` / `Retry setup
+PR`, `Open setup pull request`, `Setup PR (unscored)` in warning color, `branch_taken` and
+`files_lost` handling, and same-target repeat safety).
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the visible list and per-card plan counts,
 the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.

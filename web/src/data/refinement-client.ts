@@ -1651,7 +1651,7 @@ export interface RefinementEval {
 }
 
 /** What the owner can decide on a task. */
-export const DECISIONS = ["accept", "take", "drop"] as const;
+export const DECISIONS = ["accept", "take", "drop", "setup"] as const;
 export type DecisionAction = (typeof DECISIONS)[number];
 
 /** What was decided on a task, and how far that got. */
@@ -1738,7 +1738,7 @@ function taskOf(task: z.infer<typeof evalTaskSchema>): EvalTask {
     decision: task.decision,
     buttons: DECISIONS.flatMap((id) => {
       const action = actionOf(task.actions, id);
-      return action ? [{ ...action, id }] : [];
+      return action && (id !== "setup" || task.status === "setup_draft") ? [{ ...action, id }] : [];
     }),
   };
 }
@@ -2230,7 +2230,7 @@ export async function fetchEvalTarget(evalId: string, signal?: AbortSignal): Pro
 /** A publication needs the target shown at confirmation. Drop has no destination. */
 export type EvalChoice = { action: "drop" } | { action: Exclude<DecisionAction, "drop">; target: EvalTarget };
 
-/** Send the decision with the confirmed name and ID for Accept and Take. */
+/** Send the decision with the confirmed name and ID for Accept, Take and Setup. */
 export async function decideEvalTask(evalId: string, taskId: string, choice: EvalChoice): Promise<void> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/tasks/${encodeURIComponent(taskId)}/decision`;
   const { action } = choice;
