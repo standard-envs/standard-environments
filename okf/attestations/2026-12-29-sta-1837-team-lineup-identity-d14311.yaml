@@ -76,3 +76,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T03:15:01.304686Z"
+  kind: reread
+  status: pass
+  method: "Checked the round identity decision against ROUND_EXCLUDED_PATHS, round_identity_document, round_identity_sql, evaluate_configuration and self_hosted_setup for team and solo runs. Launch forms, cohort history and migration counts were outside this check."
