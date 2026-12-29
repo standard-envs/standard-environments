@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:06.362780Z"
+  kind: reread
+  status: unknown
+  method: "Read the added Release placement paragraph against scripts/build_hosted_image.py:91-95,454-487,540-612, images/control-plane/Dockerfile:44-63, and the selected hosted migration assembler:237-323; the rest of the ADR was not rechecked against code."
+  details: "Document paired bake-controller staging, dirty checkout behavior, and recipe exclusion.\nRetraction: The earlier reread checked only the added paragraph rather than the full note."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:25.673599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for sandbox_bake, bake_sandbox_base, sandbox-base, guest recipe and bake controller; matches in main-vm.md:1940-1941,2014,2018-2019 name alerts and provisioning. These notes were not otherwise re-read."
+  details: "Paired control-plane staging adds available hosted bake scripts without the guest recipe."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:25.673599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for sandbox_bake, bake_sandbox_base, sandbox-base, guest recipe and bake controller; matches in main-vm.md:1940-1941,2014,2018-2019 name alerts and provisioning. These notes were not otherwise re-read."
+  details: "Paired control-plane staging adds available hosted bake scripts without the guest recipe."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:25.673599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for sandbox_bake, bake_sandbox_base, sandbox-base, guest recipe and bake controller; matches in main-vm.md:1940-1941,2014,2018-2019 name alerts and provisioning. These notes were not otherwise re-read."
+  details: "Paired control-plane staging adds available hosted bake scripts without the guest recipe."
+- note: "okf/adrs/adr-0117-app-search-indexing.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:25.673599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for sandbox_bake, bake_sandbox_base, sandbox-base, guest recipe and bake controller; matches in main-vm.md:1940-1941,2014,2018-2019 name alerts and provisioning. These notes were not otherwise re-read."
+  details: "Paired control-plane staging adds available hosted bake scripts without the guest recipe."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:25.673599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for sandbox_bake, bake_sandbox_base, sandbox-base, guest recipe and bake controller; matches in main-vm.md:1940-1941,2014,2018-2019 name alerts and provisioning. These notes were not otherwise re-read."
+  details: "Paired control-plane staging adds available hosted bake scripts without the guest recipe."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:25.673599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for sandbox_bake, bake_sandbox_base, sandbox-base, guest recipe and bake controller; matches in main-vm.md:1940-1941,2014,2018-2019 name alerts and provisioning. These notes were not otherwise re-read."
+  details: "Paired control-plane staging adds available hosted bake scripts without the guest recipe."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T20:41:25.673599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for sandbox_bake, bake_sandbox_base, sandbox-base, guest recipe and bake controller; matches in main-vm.md:1940-1941,2014,2018-2019 name alerts and provisioning. These notes were not otherwise re-read."
+  details: "Paired control-plane staging adds available hosted bake scripts without the guest recipe."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1845-3-sandbox-bake-image"
+  at: "2026-12-29T21:42:33.698864Z"
+  kind: reread
+  status: pass
+  method: "Read the full ADR against sandbox_manifest.py:24,105-210, _sandbox.py:427-435,1504-1523, _sandbox_ssh.py:28-60,173-195, tasks-sections.ts:16-39, firewall.tf:29-46, gateway-startup.sh:95-125, alarms.tf:20-48, build_events.tf:24-36, sandbox_bake_job.tf:4-49, build_hosted_image.py:91-95,539-604, control-plane Dockerfile:44-63, and paired hosted launch, lifecycle, SSH, gateway, guest, pricing UI and trace sources. Historical client-version observations and live deployment were not rerun."
+  details: "Reread the full sandbox target design; the earlier paragraph-only reread was retracted."

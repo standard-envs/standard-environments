@@ -88,6 +88,11 @@ _HOSTED_ZERO_CORE_HELPERS = (
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
 )
+_HOSTED_BAKE_SCRIPTS = (
+    "scripts/bake_sandbox_base.py",
+    "scripts/sandbox_bake_inputs.py",
+    "scripts/sandbox_bake_job.py",
+)
 #: Exact __main__ tails replaced in hosted control-plane wheels; main() stays intact.
 _HOSTED_LAUNCHERS: dict[str, tuple[str, str, str]] = {
     "ge_api/serve.py": (
@@ -566,8 +571,37 @@ def _stage_app(
             app / "ge_hosted",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
+        for path in _HOSTED_BAKE_SCRIPTS:
+            source = hosted.root / path
+            if source.is_file():
+                (app / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, app / path)
     else:
         _archive_from(hosted.root, hosted.sha, app, "ge_hosted")
+        available = (
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(hosted.root),
+                    "ls-tree",
+                    "-r",
+                    "--name-only",
+                    "-z",
+                    hosted.sha,
+                    "--",
+                    *_HOSTED_BAKE_SCRIPTS,
+                ],
+                check=True,
+                capture_output=True,
+                env=_clean_git_env(),
+            )
+            .stdout.decode()
+            .split("\0")
+        )
+        paths = [path for path in _HOSTED_BAKE_SCRIPTS if path in available]
+        if paths:
+            _archive_from(hosted.root, hosted.sha, app, *paths)
     # Review finding shown invalid: running this script unsandboxed adds no trust,
     # because private main's writers can all write public main, whose scripts run
     # here the same way, and this step's environment carries only the read-only
