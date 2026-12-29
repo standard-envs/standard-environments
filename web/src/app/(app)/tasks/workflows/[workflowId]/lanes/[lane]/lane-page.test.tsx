@@ -544,6 +544,11 @@ it("brings Send end report back when the records still have no report", async ()
     await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
   });
   expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
+  made.answer = doc({ runs: [record("nightly"), record("other")] });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
+  });
+  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
   made.answer = doc({ runs: [record("nightly"), record("unsent")] });
   await act(async () => {
     await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });

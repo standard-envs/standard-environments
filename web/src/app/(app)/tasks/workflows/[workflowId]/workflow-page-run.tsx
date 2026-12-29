@@ -109,7 +109,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           {owned ? null : "End report missing"}
           {owned ? (
             <EndRun
-              key={(records?.runs ?? []).map((each) => each.folder).join(" ")}
+              key={record ? "recorded" : "missing"}
               workflowId={run.workflow_id}
               lane={run.lane}
               name={run.name}
