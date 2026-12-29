@@ -21,6 +21,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1152"
   - "https://linear.app/standard-environments/issue/STA-1846"
+  - "https://linear.app/standard-environments/issue/STA-1822"
 ---
 
 # ADR-0090: Sandboxes
@@ -52,8 +53,10 @@ Launch, Triggers and Schedules offer Open (`open`), Listed hosts (`list`) and Of
 (`off`). Launch defaults to Open without a setup. With a setup, Use setup default
 inherits the mode from its revision. An explicit choice overrides the mode even
 when it matches the default. Triggers and schedules use the current setup revision
-when they run. Each launch pins that revision and its hosts regardless of the mode
-override. Later setup edits affect future launches. Carry-in and Tailscale require Open.
+when they run; Command triggers omit the network override picker and inherit the
+setup revision's network. Each launch pins that revision and its hosts regardless of
+the mode override. Later setup edits affect future launches. Carry-in and Tailscale
+require Open.
 
 An optional `registry_secret` names a build-only private registry credential used when
 pulling `FROM` images during builds and is omitted from dumps when unset; see
@@ -98,12 +101,24 @@ network = "open"              # open | list | off
 hosts = []                    # used when network = "list"
 ```
 
+A Command trigger launch is an explicit exception to normal setup prompt opt-in: it
+overrides `[sandbox.start]` with the trigger's saved `command` (preserving the saved
+lane name in `{name}` and `SE_NAME` even when a physical sandbox name collision adds a
+numbered suffix such as `-2`), composes the first message literally from optional
+`starting_command` and the press prompt without event placeholders or `event-data`
+tags, and sets `SE_PROMPT` explicitly even when `command` omits `{prompt}`. Normal
+setup prompt opt-in and `[sandbox.finish]` behavior remain unchanged.
+
 ### Lifecycle and access
 
 Match Docker's sandbox behavior where there is a choice, so an existing workflow can
 move across with familiar behavior. At its time limit, a person's sandbox is stopped
-and kept by default; a trigger's or schedule's sandbox is saved and deleted by default,
-as is a sandbox whose `finish.when` is `"time"`.
+and kept by default; an event trigger's or schedule's sandbox is saved and deleted by
+default, as is a sandbox whose `finish.when` is `"time"`. A Command trigger launch is
+an explicit exception: because a person starts it with Play, the service sets
+`on_timeout = "stop"` explicitly, overriding both the setup's `on_timeout` and the
+unattended trigger default (while early completion under `finish.when` still saves and
+deletes).
 The configuration, API and `create --on-timeout` can choose the timeout action.
 
 ### Connected repository access
