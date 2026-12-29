@@ -435,7 +435,9 @@ export function DatabaseForm({
     setStringError("");
     onSave(connection, () => {
       setPassword("");
-      setConnectionString(withoutPassword(connectionStringNow.current));
+      const shown = connectionStringNow.current || connectionString;
+      connectionStringNow.current = withoutPassword(shown);
+      setConnectionString(connectionStringNow.current);
     });
   }
 

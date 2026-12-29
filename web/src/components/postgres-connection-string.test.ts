@@ -73,6 +73,9 @@ describe("parsePostgresConnectionString", () => {
     expect(
       withoutPassword("postgresql://reader:p%40ss@db.example.com/lanes"),
     ).toBe("postgresql://reader@db.example.com/lanes");
+    expect(withoutPassword("  postgresql://reader:pw@db.example.com/lanes")).toBe(
+      "postgresql://reader@db.example.com/lanes",
+    );
     const raw = ["p", "ss"].join("@");
     expect(
       withoutPassword(`postgresql://reader:${raw}@db.example.com/lanes`),

@@ -85,9 +85,10 @@ export function connectionStringFrom(parts: {
 /** The same URI with its password removed, so a refusal keeps no secret. */
 export function withoutPassword(value: string): string {
   // The password ends at the last "@": an unencoded "@" inside it is still the password.
-  const at = value.lastIndexOf("@");
-  const scheme = value.match(/^postgres(?:ql)?:\/\//i);
+  const text = value.trim();
+  const at = text.lastIndexOf("@");
+  const scheme = text.match(/^postgres(?:ql)?:\/\//i);
   if (!scheme || at < 0) return value;
-  const login = value.slice(scheme[0].length, at).split(":")[0];
-  return `${scheme[0]}${login}@${value.slice(at + 1)}`;
+  const login = text.slice(scheme[0].length, at).split(":")[0];
+  return `${scheme[0]}${login}@${text.slice(at + 1)}`;
 }
