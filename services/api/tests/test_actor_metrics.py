@@ -1255,9 +1255,8 @@ def _seat_row(trial: UUID, actor: str, shown: Any, saved: Any) -> SimpleNamespac
 async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A late call replaces a session's times, its expiry restores them, and a seat
-    whose figures stand is not written (ADR-0035), nor one saved since it was read. A
-    seat that shows its session's times and has no call is not read."""
+    """A late call replaces a session's times and its expiry restores them (ADR-0035).
+    Only a seat that can change is read, and one saved since then is not written."""
     monkeypatch.setattr(actor_metrics, "SAVE_BATCH_ROWS", 2)
     trial, job = uuid4(), uuid4()
     rows = [
@@ -1376,9 +1375,8 @@ async def test_purge_cascades_actor_metric_projections() -> None:
 async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A team or a run with steps whose page is current is queued once while its rows
-    are missing or older, and a plain run is not. One with too many parts for any row
-    is queued only while it still has some."""
+    """A run with seats or steps is queued while its rows are missing or older, also
+    when its page is current; one with too many parts, only while it has rows."""
     names = [f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + 1)]
     many_steps = SavedRun({"step_results": [{"step_name": name} for name in names]})
     many_seats = SavedRun({}, seats=tuple(names))
