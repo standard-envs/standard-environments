@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read trace-data.md:613-636 against _workflow_batches.py Destination.post and _is_retryable_status, and _workflow_upload.py constants, _flush, _send_locked, _retry_final_send and _enqueue after the deadline redesign. The rest of the note was not re-read."
   details: "The wait limit is 8.5 s, decides only whether a retry starts, and never cuts a request."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1531-session-end-retry"
+  at: "2026-12-29T05:06:45.756028Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:179-214 (the CLI guide's workflow tracing inventory) against the cli-workflow-upload and cli-workflow-grok paragraphs of docs_seed/cli.json. The rest of the note was not re-read."
+  details: "List the session-end retry in the CLI guide's inventory."
