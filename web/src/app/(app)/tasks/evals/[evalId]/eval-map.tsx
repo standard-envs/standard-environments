@@ -104,8 +104,9 @@ const TRIAL_REASONS = new Map([
 function Outlook({ outlook }: { outlook: NonNullable<EvalMap["outlook"]> }) {
   const { needs, trial } = outlook;
   const reason = trial.why_not === null ? null : (TRIAL_REASONS.get(trial.why_not) ?? trial.why_not);
-  const status = trial.runs ? "will run if the build passes its checks" :
-    trial.why_not === "unknown_runtime" ? "unknown" : "will not run";
+  let status = "will not run";
+  if (trial.runs) status = "will run if the build passes its checks";
+  else if (trial.why_not === "unknown_runtime") status = "unknown";
   return (
     <div className="space-y-1">
       <h3 className="font-medium">Setup outlook</h3>
