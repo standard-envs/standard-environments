@@ -1,0 +1,14 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:42:21.161945Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog note against the v1 channels and builder, the Search v2 migration and reader, task visibility and runtime inputs. Exercised commits, rollback, concurrent writers, access revocation and reconnect on scratch PostgreSQL 18.7. No live rollout checked."
+  details: "Describe the two input revisions and how consumers recover after a missed notice."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:42:23.344603Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index and search_tasks. Checked the Catalog search section against public_catalog_task, _index_query and search_catalog. Did not reread the rest of the builder note."
+  details: "The builder still uses the existing catalog search channels."

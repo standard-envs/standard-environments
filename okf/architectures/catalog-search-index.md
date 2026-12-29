@@ -13,6 +13,9 @@ covers:
   - "services/api/src/ge_api/services/catalog_search.py"
   - "services/api/src/ge_api/services/catalog_search_build.py"
   - "services/api/src/ge_api/db/tables/catalog_search.py"
+  - "services/api/src/ge_api/services/search_v2_revisions.py"
+  - "services/api/migrations/versions/20261229_search_v2_revisions.py"
+  - "services/api/tests/test_search_v2_revisions.py"
   - "services/api/migrations/versions/20261109_catalog_search.py"
   - "services/api/migrations/versions/20261229_catalog_search_changes.py"
   - "services/worker/src/ge_worker/catalog_search.py"
@@ -39,7 +42,32 @@ covers:
 calls for separate positional Benchmark and Task indexes published as one
 generation. The ranked API will return results and exact facets together for
 keywords, advanced filters and Task Search. Live Library browsing stays on
-Zero. The rest of this note describes v1.
+Zero.
+
+## Search v2 input revisions
+
+A direct task share or benchmark grant can change access before the next
+index build. Its trigger advances `access_generation` and sends
+`search_v2_access_changed` at commit. A change to indexed text, membership
+or runtime evidence advances `content_generation` and sends
+`search_v2_content_changed`. Task visibility and Community publication affect
+both. The channels carry empty payloads. Consumers should subscribe before
+reading revisions, read again on reconnect and check `task_access.visible_to`
+on each request.
+
+Migration `a2f7c4e91d68` lists the inputs for each counter in `_INPUTS`.
+Statement triggers compare the selected columns on update and check for
+matching rows on insert and delete. Truncation advances the table's counters.
+Runtime metric and audience filters follow `task_run_times.TIMINGS` and
+`run_visibility.account_run_keys`.
+
+Writers take a free row in `search_v2_revisions` with `FOR UPDATE SKIP LOCKED`
+or insert one when none is available. `read_search_v2_revisions(session)`
+sums both columns in one query, returning zero for each on an empty table.
+Two writers can commit in either order and each commit increases the sum
+of the counters it changed.
+
+## Current v1 index
 
 Every catalog text search answers from one lookup in a Tantivy index, and Postgres reads only the
 rows a page shows. Before this, one word made Postgres read the text of every task: a builder search
