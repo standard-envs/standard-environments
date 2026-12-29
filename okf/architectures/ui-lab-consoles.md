@@ -676,6 +676,8 @@ VM provisioning (Standard or Spot) shows in both forms for any run on a lane who
 The published dataset launch form is unchanged.
 
 In Hub, the My benchmarks header shows Create custom benchmark for writers.
+The open form stays visible across benchmark tabs. If linking the repository or starting
+the import fails after creation, the form shows the error and a link to the benchmark.
 Once the caller's task total loads, it appears with any nonzero fork total.
 The header stays available while the list loads
 or shows a Retry. Build with agent opens `/tasks/build` for writers when

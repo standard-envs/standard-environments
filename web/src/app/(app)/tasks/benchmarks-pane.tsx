@@ -87,8 +87,10 @@ export function BenchmarksPane({
   )
     ? activeTab
     : DEFAULT_BENCHMARKS_TAB;
+  const isMine = selectedTab === "mine";
+  const owned = isMine ? benchmarks.data : undefined;
   // The other two tabs show only once their rows are read.
-  useMarkContent(selectedTab !== "mine" || queryView(benchmarks, { keepsData: true }) === "content");
+  useMarkContent(!isMine || queryView(benchmarks, { keepsData: true }) === "content");
 
   /** Switch in place on unmodified primary clicks while letting modified or middle clicks open the link. */
   function handleTabClick(event: MouseEvent<HTMLAnchorElement>, tabId: BenchmarksTab) {
@@ -163,26 +165,29 @@ export function BenchmarksPane({
         </div>
       ) : null}
 
-      {selectedTab === "mine" ? (
+      {isMine || creationForm ? (
         <section
-          data-docs-target="tasks-custom-benchmarks"
-          tabIndex={-1}
-          aria-label="My benchmarks"
+          data-docs-target={isMine ? "tasks-custom-benchmarks" : undefined}
+          tabIndex={isMine ? -1 : undefined}
+          aria-label={isMine ? "My benchmarks" : undefined}
           className="surface-card mb-4 overflow-hidden"
         >
-          <header className="flex flex-wrap items-center justify-end gap-2 border-b border-border-soft bg-elev/65 px-4 py-2">
-            <div className="mr-auto flex items-center gap-2">
-              <h2 className="section-label">My benchmarks</h2>
-              {benchmarks.data ? (
-                <span className="font-mono text-[10.5px] text-faint">{benchmarks.data.length}</span>
-              ) : null}
-            </div>
-            {actions}
-          </header>
+          {isMine ? (
+            <header className="flex flex-wrap items-center justify-end gap-2 border-b border-border-soft bg-elev/65 px-4 py-2">
+              <div className="mr-auto flex items-center gap-2">
+                <h2 className="section-label">My benchmarks</h2>
+                {owned ? (
+                  <span className="font-mono text-[10.5px] text-faint">{owned.length}</span>
+                ) : null}
+              </div>
+              {actions}
+            </header>
+          ) : null}
+          {/* Keep progress and the recovery link visible while switching benchmark tabs. */}
           {creationForm}
           {/* Keep the cards mounted after the last deletion to show its partial-delete notice. */}
-          {benchmarks.data ? <CustomBenchmarkCards benchmarks={benchmarks.data} /> : null}
-          {benchmarks.data?.length === 0 ? (
+          {owned ? <CustomBenchmarkCards benchmarks={owned} /> : null}
+          {owned?.length === 0 ? (
             <p className="px-4 py-3 font-mono text-[11px] text-faint">
               No custom benchmarks yet. Fork tasks from a{" "}
               <Link href="/benchmarks" className="underline">

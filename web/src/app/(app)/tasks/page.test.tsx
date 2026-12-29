@@ -591,18 +591,22 @@ describe("TasksPage", () => {
     expect(screen.getByRole("textbox", { name: "name" })).toHaveValue("Tuning set");
   });
 
-  it("creates a custom benchmark and opens it", async () => {
+  it("keeps creation visible on Shared with me until the benchmark opens", /** Switch tabs before creation finishes. */ async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
+    vi.mocked(customBenchmarksApi.fetchSharedCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-shared", name: "Shared suite", ownerId: "other", canShare: false }),
+    ]);
+    const pending = Promise.withResolvers<ReturnType<typeof customBenchmark>>();
     const create = vi
       .spyOn(customBenchmarksApi, "createCustomBenchmark")
-      .mockResolvedValue(customBenchmark());
+      .mockReturnValue(pending.promise);
     const user = userEvent.setup();
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
     const form = screen.getByRole("region", { name: "New custom benchmark" });
     const submit = within(form).getByRole("button", { name: "Create benchmark" });
-    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
+    fireEvent.change(within(form).getByRole("textbox", { name: "name" }), { target: { value: "Tuning set" } });
     expect(submit).toBeDisabled();
     await user.selectOptions(
       await within(form).findByRole("combobox", { name: "Add domain" }),
@@ -613,6 +617,15 @@ describe("TasksPage", () => {
       "coding_software_maintenance",
     );
     await user.click(submit);
+    await user.click(await screen.findByRole("tab", { name: /Shared with me/ }));
+    expect(screen.getByRole("link", { name: /Shared suite/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Build with agent" })).toBeNull();
+    expect.soft(submit).toBeVisible();
+    expect(routerPush).not.toHaveBeenCalled();
+    expect(submit).toHaveTextContent("Creating…");
+    expect(submit).toBeDisabled();
+    await act(/** Complete the pending creation. */ async () => pending.resolve(customBenchmark()));
 
     expect(create).toHaveBeenCalledWith(
       {
@@ -736,7 +749,7 @@ describe("TasksPage", () => {
     expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id, free);
   });
 
-  it("says why a repository benchmark's import did not start and links the benchmark", async () => {
+  it("keeps import recovery visible on My organization", /** Fail the import after switching tabs. */ async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();
     vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
@@ -745,17 +758,30 @@ describe("TasksPage", () => {
       manifest_path: "se.toml",
       import_id: null,
     });
-    vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(
-      new Error("no folder under evals/ holds a task.toml at 1a49895"),
-    );
+    vi.mocked(organizationsApi.fetchBillingOrganizations).mockResolvedValue({
+      organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+      invitations: [],
+    });
+    vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-org", name: "Org suite", ownerId: "teammate", canShare: false }),
+    ]);
+    const pending = Promise.withResolvers<never>();
+    vi.spyOn(repoSourcesApi, "startRepoImport").mockReturnValue(pending.promise);
     const { form } = await fillRepositoryBenchmark(user);
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
 
+    await user.click(await screen.findByRole("tab", { name: /My organization/ }));
+    expect(screen.getByRole("link", { name: /Org suite/ })).toBeVisible();
+    expect.soft(form).toBeVisible();
+    await act(/** Reject the import for the newly linked benchmark. */ async () =>
+      pending.reject(new Error("no folder under evals/ holds a task.toml at 1a49895")),
+    );
+    expect.soft(screen.queryByRole("link", { name: "Open the benchmark" })).toBeVisible();
     expect(
-      await within(form).findByText(
+      within(form).queryByText(
         "Created the benchmark, but its import did not start: no folder under evals/ holds a task.toml at 1a49895",
       ),
-    ).toBeInTheDocument();
+    ).toBeVisible();
     expect(within(form).getByRole("link", { name: "Open the benchmark" })).toHaveAttribute(
       "href",
       `/benchmarks/custom/${BENCHMARK_ID}`,
