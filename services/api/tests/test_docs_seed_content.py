@@ -299,6 +299,8 @@ def test_tasks_guide_documents_the_eval_library_navigation_filters_and_states():
     assert {"key": "tasks-eval-library", "block_id": "tasks-eval-library"} in guide[
         "targets"
     ]
+    intro = _inline(_block("tasks", "tasks-p")["content"])
+    assert "Eval library (/tasks?section=eval-library)" in intro
     heading = _block("tasks", "tasks-eval-library")
     assert heading["type"] == "heading"
     assert heading["content"][0]["text"] == "Eval library"

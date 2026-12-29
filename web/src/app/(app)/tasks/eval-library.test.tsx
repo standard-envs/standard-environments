@@ -226,6 +226,7 @@ it("forwards search and every filter, and filters by clicking a project or All p
   const made = app(() => page([rawTask()], projects));
   renderLibrary();
   await screen.findByRole("list", { name: /Eval library tasks/ });
+  expect(screen.getByRole("search", { name: "Eval library filters" })).toBeVisible();
 
   const user = userEvent.setup();
   const projectsGroup = screen.getByRole("group", { name: "Projects" });
@@ -258,6 +259,29 @@ it("forwards search and every filter, and filters by clicking a project or All p
   );
   expect(made.asked.at(-1)).not.toHaveProperty("q");
   expect(made.asked.at(-1)).not.toHaveProperty("project");
+});
+
+it("keeps the project filters on screen while a filter change is loading", async () => {
+  let finish: (() => void) | undefined;
+  let hold = false;
+  const made = app(() => {
+    if (!hold) return page([rawTask()], [rawProject()]);
+    return new Promise<Answer>((resolve) => {
+      finish = () => {
+        hold = false;
+        resolve(page([rawTask()], [rawProject()]));
+      };
+    });
+  });
+  renderLibrary();
+  await screen.findByRole("list", { name: /Eval library tasks/ });
+  hold = true;
+  const user = userEvent.setup();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "held");
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  expect(screen.getByRole("button", { name: /Notes/ })).toBeVisible();
+  finish?.();
+  await waitFor(() => expect(made.asked.at(-1)).toMatchObject({ status: "held" }));
 });
 
 it("shows an empty message without filters and a no-match message with filters", async () => {

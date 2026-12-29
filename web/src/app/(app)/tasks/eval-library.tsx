@@ -6,7 +6,7 @@ import { type ReactNode, useState } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
 import { safeHttpsUrl } from "@/components/source-browser";
-import { Chip, type ChipProps } from "@/components/ui/chip";
+import { Chip } from "@/components/ui/chip";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
@@ -20,28 +20,14 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn, formatViewerDate } from "@/lib/utils";
 
+import { EVAL_TASK_WORDS, EVAL_TYPE_WORDS } from "./eval-words";
 import { plain } from "./evals-list";
 
 type StatusValue = NonNullable<EvalLibraryFilters["status"]>;
 type PublishedValue = NonNullable<EvalLibraryFilters["published"]>;
 type FilesValue = NonNullable<EvalLibraryFilters["files"]>;
 
-/** What each library task status reads as, matching the eval page's task words. */
-const TASK_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
-  gated: ["Gated", "ok"],
-  held: ["Held for you", "warn"],
-  not_gated: ["Not gated", "err"],
-  no_gate: ["No gate yet", "neutral"],
-  setup_draft: ["Needs setup", "warn"],
-};
-
-const STATUS_OPTIONS: readonly (readonly [StatusValue, string])[] = [
-  ["gated", "Gated"],
-  ["held", "Held for you"],
-  ["not_gated", "Not gated"],
-  ["no_gate", "No gate yet"],
-  ["setup_draft", "Needs setup"],
-];
+const STATUS_ORDER: readonly StatusValue[] = ["gated", "held", "not_gated", "no_gate", "setup_draft"];
 
 const PUBLISHED_OPTIONS: readonly (readonly [PublishedValue, string])[] = [
   ["published", "Published"],
@@ -54,8 +40,6 @@ const FILES_OPTIONS: readonly (readonly [FilesValue, string])[] = [
   ["still_running", "Still running"],
   ["files_lost", "Files lost"],
 ];
-
-const TYPE_WORDS: Readonly<Record<string, string>> = { single: "single agent", mac: "team" };
 
 interface FilterState {
   readonly q: string;
@@ -109,6 +93,7 @@ function ConfiguredEvalLibrary({ userId }: { userId: string }) {
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => fetchEvalLibrary(filters, pageParam, signal),
     getNextPageParam: (page) => page.next ?? undefined,
+    placeholderData: (previous) => previous,
   });
   useLiveSubjects([liveSubject.refinementEvals(userId)], key);
   useMarkContent(queryView(list, { keepsData: true }) === "content");
@@ -185,7 +170,7 @@ function Filters({
     <div className="grid min-w-0 gap-2">
       <div
         role="search"
-        aria-label="Eval library"
+        aria-label="Eval library filters"
         className="grid grid-cols-2 gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr]"
       >
         <label className={cn(field, "col-span-2 sm:col-span-1")}>
@@ -210,9 +195,9 @@ function Filters({
             onChange={(event) => onChange({ ...value, status: event.target.value as FilterState["status"] })}
           >
             <option value="">All statuses</option>
-            {STATUS_OPTIONS.map(([option, words]) => (
+            {STATUS_ORDER.map((option) => (
               <option key={option} value={option}>
-                {words}
+                {EVAL_TASK_WORDS[option]?.[0] ?? plain(option)}
               </option>
             ))}
           </select>
@@ -292,7 +277,7 @@ function projectWords(project: EvalLibraryProject): string {
   return project.latestAt ? `${count} · ${formatViewerDate(project.latestAt)}` : count;
 }
 
-/** Group tasks by viewer-local day in API order, with undated tasks last. */
+/** Group tasks by viewer-local day in API order. */
 function TaskGroups({ tasks }: { tasks: readonly EvalLibraryTask[] }) {
   const groups = new Map<string, EvalLibraryTask[]>();
   for (const task of tasks) {
@@ -320,8 +305,8 @@ function TaskGroups({ tasks }: { tasks: readonly EvalLibraryTask[] }) {
 
 /** One library task: its name and status, project, org, kind, publication and file availability. */
 function TaskRow({ task }: { task: EvalLibraryTask }) {
-  const [statusWords, statusTone] = TASK_WORDS[task.status] ?? [plain(task.status), "neutral"];
-  const kind = task.type === null ? "" : (TYPE_WORDS[task.type] ?? plain(task.type));
+  const [statusWords, statusTone] = EVAL_TASK_WORDS[task.status] ?? [plain(task.status), "neutral"];
+  const kind = task.type === null ? "" : (EVAL_TYPE_WORDS[task.type] ?? plain(task.type));
   const files = fileAvailability(task);
   return (
     <li className="grid min-w-0 gap-1.5 py-3">

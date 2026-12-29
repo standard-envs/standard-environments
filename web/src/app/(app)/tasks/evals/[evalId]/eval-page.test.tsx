@@ -110,6 +110,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("gives each task section the UUID anchor the Eval library links to", async () => {
+  const record = taskRecord();
+  await open({ body: evalDocument({}, [record]) });
+  expect(task()).toHaveAttribute("id", `task-${record.id}`);
+});
+
 it("reads a held team eval as held for the reader, never as done or passed", async () => {
   await open({
     body: evalDocument(

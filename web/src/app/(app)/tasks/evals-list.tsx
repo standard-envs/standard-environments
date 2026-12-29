@@ -13,6 +13,8 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { formatRelative } from "@/lib/utils";
 
+import { EVAL_TYPE_WORDS } from "./eval-words";
+
 /** What an eval's status reads as; a status added later reads as its own word. */
 const EVAL_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
   queued: ["Starting", "accent"],
@@ -23,8 +25,6 @@ const EVAL_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>>
   failed: ["Failed", "err"],
   cancelled: ["Cancelled", "neutral"],
 };
-
-const TYPE_WORDS: Readonly<Record<string, string>> = { single: "single agent", mac: "team" };
 
 /** A code or status the pages have no words of their own for, as words. */
 export function plain(code: string): string {
@@ -53,7 +53,7 @@ export function EvalChip({ record }: { record: RefinementEval }) {
 
 /** The kind of eval, builder CLI, and model that builds it. */
 export function builderWords(record: RefinementEval): string[] {
-  const kind = record.type === null ? "" : (TYPE_WORDS[record.type] ?? record.type);
+  const kind = record.type === null ? "" : (EVAL_TYPE_WORDS[record.type] ?? record.type);
   return [kind, record.builderCli, record.model].filter((word): word is string => Boolean(word));
 }
 
