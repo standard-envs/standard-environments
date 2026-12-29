@@ -205,6 +205,7 @@ describe("Settings → Databases", () => {
     const lanePicker = within(settingsPane).getByLabelText("Lane (optional)");
     await within(lanePicker).findByRole("option", { name: "mac" });
     await user.selectOptions(lanePicker, "mac");
+    await user.click(within(settingsPane).getByRole("button", { name: "Enter fields separately" }));
     fireEvent.change(within(settingsPane).getByLabelText("Server name"), {
       target: { value: "boards.tail1234.ts.net" },
     });
@@ -243,7 +244,7 @@ describe("Settings → Databases", () => {
     const macRow = within(settingsPane).getByText("boards.tail1234.ts.net:5432").closest("li")!;
     await user.click(within(macRow).getByRole("button", { name: "Change" }));
     fireEvent.change(within(macRow).getByLabelText("Database name"), { target: { value: "lanes_v2" } });
-    fireEvent.change(within(macRow).getByLabelText("Password"), { target: { value: "secret-v2" } });
+    fireEvent.change(within(macRow).getByLabelText("Password (optional)"), { target: { value: "secret-v2" } });
     await user.click(within(macRow).getByRole("button", { name: "Save" }));
     expect(await within(macRow).findByText("lanes_v2")).toBeInTheDocument();
     expect(await within(loopCard).findByText("lanes_v2")).toBeInTheDocument();
@@ -280,6 +281,7 @@ describe("Settings → Databases", () => {
     await user.click(within(settingsPane).getByRole("button", { name: "Connect a database" }));
     await user.selectOptions(within(settingsPane).getByLabelText("Workflow"), WF_TWO);
     await user.selectOptions(within(settingsPane).getByLabelText("Lane (optional)"), "__custom__");
+    await user.click(within(settingsPane).getByRole("button", { name: "Enter fields separately" }));
     fireEvent.change(within(settingsPane).getByLabelText("Lane name"), { target: { value: "  nightly  " } });
     fireEvent.change(within(settingsPane).getByLabelText("Server name"), { target: { value: "db.example.com" } });
     fireEvent.change(within(settingsPane).getByLabelText("Database name"), { target: { value: "evals" } });
@@ -367,6 +369,7 @@ describe("Settings → Databases", () => {
     const settingsPane = document.querySelector('[data-docs-target="settings-databases"]')! as HTMLElement;
     await user.click(await within(settingsPane).findByRole("button", { name: "Connect a database" }));
     await user.selectOptions(within(settingsPane).getByLabelText("Lane (optional)"), "__custom__");
+    await user.click(within(settingsPane).getByRole("button", { name: "Enter fields separately" }));
 
     // Fill connection fields before typing a lane name, then submit with a blank custom lane.
     fireEvent.change(within(settingsPane).getByLabelText("Server name"), { target: { value: "db.example.com" } });

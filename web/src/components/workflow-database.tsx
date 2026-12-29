@@ -19,6 +19,13 @@ import {
 } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import {
+  connectionStringFrom,
+  parsePostgresConnectionString,
+  tailscaleHostOf,
+  withFieldPassword,
+  withoutPassword,
+} from "@/components/postgres-connection-string";
 
 /** What a save is given to work on: all of a connection but its password. */
 export type DatabaseSavePayload = Omit<DatabaseWrite, "password">;
@@ -238,13 +245,46 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   const [tailscale, setTailscale] = useState(Boolean(saved?.tailnet_id));
   const [tailnet, setTailnet] = useState(saved?.tailnet_id ?? "");
   const [certificate, setCertificate] = useState(saved?.ca_certificate ?? "");
+  // A fresh form takes one string; a saved connection opens on its fields.
+  const [asString, setAsString] = useState(!saved);
+  const [showConnectionString, setShowConnectionString] = useState(false);
+  const [connectionString, setConnectionString] = useState(
+    saved
+      ? connectionStringFrom({
+          host: saved.host,
+          port: saved.port,
+          database: saved.database,
+          login: saved.login,
+        })
+      : "",
+  );
+  const [stringError, setStringError] = useState("");
   const keys = useTailnetKeys(userId, tailscale);
   const noKey = tailscale && keys.data?.length === 0;
+  const passwordOptional = tailscale;
+
+  /** Apply a URI pasted into Server name; anything else stays the server name. */
+  function hostChanged(value: string) {
+    if (/^\s*postgres(ql)?:\/\//i.test(value)) {
+      const parsed = parsePostgresConnectionString(value, { allowMissingPassword: true });
+      if (!("error" in parsed)) {
+        setHost(parsed.host);
+        setPort(String(parsed.port));
+        setDatabase(parsed.database);
+        setLogin(parsed.login);
+        setPassword(parsed.password);
+        setTailscale(parsed.tailscale);
+        setConnectionString(connectionStringFrom(parsed));
+        return;
+      }
+    }
+    setHost(value);
+  }
 
   /** Send what is typed; a refusal keeps all of it but the password. */
   function submit(event: FormEvent) {
     event.preventDefault();
-    const connection = {
+    let connection = {
       host,
       port: Number(port),
       database,
@@ -253,71 +293,179 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
       tailnet_id: tailscale ? tailnet : null,
       ca_certificate: !tailscale && certificate.trim() ? certificate : null,
     };
-    onSave(connection, () => setPassword(""));
+    if (asString) {
+      const parsed = parsePostgresConnectionString(
+        withFieldPassword(connectionString, password),
+      );
+      if ("error" in parsed) {
+        setStringError(parsed.error);
+        return;
+      }
+      setStringError("");
+      if (parsed.tailscale !== tailscale) setTailscale(parsed.tailscale);
+      // The key picker renders only once Tailscale is chosen, so this click cannot have picked one.
+      if (parsed.tailscale && !tailnet) {
+        setStringError("Choose the Tailscale key that reaches this machine.");
+        return;
+      }
+      connection = {
+        ...connection,
+        host: parsed.host,
+        port: parsed.port,
+        database: parsed.database,
+        login: parsed.login,
+        // The string carries no password after a switch from the fields, which kept it.
+        password: parsed.password || password,
+        tailnet_id: parsed.tailscale ? tailnet : null,
+        ca_certificate:
+          !parsed.tailscale && certificate.trim() ? certificate : null,
+      };
+    } else if (!password && !tailscale) {
+      setStringError("A public address needs a password.");
+      return;
+    }
+    setStringError("");
+    setShowConnectionString(false);
+    onSave(connection, () => {
+      setPassword("");
+      setConnectionString(withoutPassword);
+    });
+  }
+
+  /** Swap between one string and the separate fields, keeping what was parsed. */
+  function toggleMode() {
+    setShowConnectionString(false);
+    if (asString) {
+      const parsed = parsePostgresConnectionString(connectionString, { allowMissingPassword: true });
+      if (!("error" in parsed)) {
+        setHost(parsed.host);
+        setPort(String(parsed.port));
+        setDatabase(parsed.database);
+        setLogin(parsed.login);
+        // The string's own password wins. An empty one clears the retained one only
+        // when the string was edited: its input clears it on each change.
+        if (parsed.password) setPassword(parsed.password);
+        setTailscale(parsed.tailscale);
+      }
+    } else if (host && database && login) {
+      setConnectionString(connectionStringFrom({ host, port: Number(port) || 5432, database, login }));
+    } else {
+      // A cleared field leaves no URI, so the switch cannot submit the previous one.
+      setConnectionString("");
+    }
+    setStringError("");
+    setAsString(!asString);
   }
 
   return (
     <form className="grid gap-2" onSubmit={submit}>
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem]">
-        <Field label="Server name">
-          <input className="input w-full text-[12px]" required autoComplete="off" placeholder="db.example.com"
-            value={host} onChange={(event) => setHost(event.target.value)} />
-        </Field>
-        <Field label="Port">
-          <input className="input w-full text-[12px]" type="number" required min={1} max={65535}
-            value={port} onChange={(event) => setPort(event.target.value)} />
-        </Field>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <Field label="Database name">
-          <input className="input w-full text-[12px]" required autoComplete="off"
-            value={database} onChange={(event) => setDatabase(event.target.value)} />
-        </Field>
-        <Field label="Login">
-          <input className="input w-full text-[12px]" required autoComplete="off"
-            value={login} onChange={(event) => setLogin(event.target.value)} />
-        </Field>
-        <Field label="Password">
-          <input className="input w-full text-[12px]" type="password" required autoComplete="new-password"
-            value={password} onChange={(event) => setPassword(event.target.value)} />
-        </Field>
-      </div>
-      <Field label="Reached by">
-        <select className="input w-fit max-w-full text-[12px]" value={tailscale ? "tailscale" : "public"}
-          onChange={(event) => setTailscale(event.target.value === "tailscale")}>
-          <option value="public">Public address</option>
-          <option value="tailscale">Tailscale</option>
-        </select>
-      </Field>
-      {!tailscale ? (
-        <Field label="CA certificate (optional)">
-          <textarea className="input min-h-20 w-full font-mono text-[11px]" placeholder="-----BEGIN CERTIFICATE-----"
-            value={certificate} onChange={(event) => setCertificate(event.target.value)} />
-        </Field>
-      ) : null}
-      {tailscale && noKey ? <p className="text-warn">No saved Tailscale key. Add one in Settings, under Tailscale keys.</p> : null}
-      {tailscale && !noKey ? (
-        <Field label="Tailscale key">
-          <select className="input w-fit max-w-full text-[12px]" required value={tailnet}
-            onChange={(event) => setTailnet(event.target.value)}>
-            <option value="">{keys.isPending ? "Loading Tailscale keys…" : "Choose a key"}</option>
-            {keys.data?.map((each) => (
-              <option key={each.tailnet_id} value={each.tailnet_id}>{keyName(each)}</option>
-            ))}
-            {/* Review note: the app won't remove a key a saved connection uses (`remove_tailnet` answers
-                409), so the saved one is missing here only while the list is unread. */}
-            {tailnet && !keys.data?.some((each) => each.tailnet_id === tailnet) ? (
-              <option value={tailnet}>Linked Tailscale key</option>
-            ) : null}
+      <fieldset className="grid min-w-0 gap-2" disabled={save.isPending}>
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            className="font-mono text-[10.5px] text-link"
+            onClick={toggleMode}
+          >
+            {asString ? "Enter fields separately" : "Use a connection string"}
+          </button>
+          {asString ? (
+            <Button
+              type="button"
+              size="sm"
+              aria-pressed={showConnectionString}
+              onClick={() => setShowConnectionString(!showConnectionString)}
+            >
+              {showConnectionString ? "Hide" : "Show"}
+            </Button>
+          ) : null}
+        </div>
+        {asString ? (
+          <Field label="Connection string">
+            <input
+              type={showConnectionString ? "text" : "password"}
+              className="input w-full text-[12px]"
+              required
+              autoComplete="off"
+              placeholder="postgresql://login@host:5432/database"
+              aria-invalid={stringError ? true : undefined}
+              value={connectionString}
+              onChange={(event) => {
+                setConnectionString(event.target.value);
+                setStringError("");
+                // Editing the string drops the password typed for the host before it.
+                setPassword("");
+                // Reachability follows the host, even while the password is still missing.
+                const tailscaleHost = tailscaleHostOf(event.target.value);
+                if (tailscaleHost !== null) setTailscale(tailscaleHost);
+              }}
+            />
+          </Field>
+        ) : (
+          <>
+            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_8rem]">
+              <Field label="Server name">
+                <input className="input w-full text-[12px]" required autoComplete="off" placeholder="db.example.com"
+                  value={host} onChange={(event) => hostChanged(event.target.value)} />
+              </Field>
+              <Field label="Port">
+                <input className="input w-full text-[12px]" type="number" required min={1} max={65535}
+                  value={port} onChange={(event) => setPort(event.target.value)} />
+              </Field>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <Field label="Database name">
+                <input className="input w-full text-[12px]" required autoComplete="off"
+                  value={database} onChange={(event) => setDatabase(event.target.value)} />
+              </Field>
+              <Field label="Login">
+                <input className="input w-full text-[12px]" required autoComplete="off"
+                  value={login} onChange={(event) => setLogin(event.target.value)} />
+              </Field>
+              <Field label={passwordOptional ? "Password (optional)" : "Password"}>
+                <input className="input w-full text-[12px]" type="password" required={!passwordOptional} autoComplete="new-password"
+                  value={password} onChange={(event) => setPassword(event.target.value)} />
+              </Field>
+            </div>
+          </>
+        )}
+        <Field label="Reached by">
+          <select className="input w-fit max-w-full text-[12px]" value={tailscale ? "tailscale" : "public"}
+            onChange={(event) => setTailscale(event.target.value === "tailscale")}>
+            <option value="public">Public address</option>
+            <option value="tailscale">Tailscale</option>
           </select>
         </Field>
-      ) : null}
+        {!tailscale ? (
+          <Field label="CA certificate (optional)">
+            <textarea className="input min-h-20 w-full font-mono text-[11px]" placeholder="-----BEGIN CERTIFICATE-----"
+              value={certificate} onChange={(event) => setCertificate(event.target.value)} />
+          </Field>
+        ) : null}
+        {tailscale && noKey ? <p className="text-warn">No saved Tailscale key. Add one in Settings, under Tailscale keys.</p> : null}
+        {tailscale && !noKey ? (
+          <Field label="Tailscale key">
+            <select className="input w-fit max-w-full text-[12px]" required value={tailnet}
+              onChange={(event) => setTailnet(event.target.value)}>
+              <option value="">{keys.isPending ? "Loading Tailscale keys…" : "Choose a key"}</option>
+              {keys.data?.map((each) => (
+                <option key={each.tailnet_id} value={each.tailnet_id}>{keyName(each)}</option>
+              ))}
+              {/* Review note: the app won't remove a key a saved connection uses (`remove_tailnet` answers
+                  409), so the saved one is missing here only while the list is unread. */}
+              {tailnet && !keys.data?.some((each) => each.tailnet_id === tailnet) ? (
+                <option value={tailnet}>Linked Tailscale key</option>
+              ) : null}
+            </select>
+          </Field>
+        ) : null}
+      </fieldset>
       {tailscale && keys.isError ? <SettingFailure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" variant="primary" disabled={save.isPending || noKey}>Save</Button>
         <Button type="button" disabled={save.isPending} onClick={onCancel}>Cancel</Button>
         {save.isPending ? <span role="status" className="text-[11px] text-muted">Saving…</span> : null}
       </div>
+      {stringError ? <p role="alert" className="text-[11px] text-warn">{stringError}</p> : null}
       {save.isError ? (
         <SettingFailure field="Database" text={save.error instanceof DatasetRequestError ? save.error.message : "Could not save the database."} />
       ) : null}
