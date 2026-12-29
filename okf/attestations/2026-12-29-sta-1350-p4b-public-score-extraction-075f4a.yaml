@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Read P4B clauses against public_score_registry.py:22\u2013156, public_score_extract.py:16\u201386, public_score_adapters.py:585\u2013626 and CLI parser and dispatch at cli.py:812\u2013822, 4470\u20134502 and 6007\u20136010. Confirmed the three pinned registry entries against the general rows and source schemas. Read the related Admin settings guide blocks."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/agent7"
+  at: "2026-12-29T09:15:56.963887Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120:73\u201376 against public_score_extract.py:43\u201359 and 76\u201398, public_score_adapters.py:348\u2013355 and cli.py:4492\u20134503. Checked that staging precedes replacement, regular file mode bits are retained, and delimited reader errors reach the CLI."

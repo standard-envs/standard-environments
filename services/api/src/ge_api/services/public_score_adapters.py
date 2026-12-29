@@ -347,7 +347,12 @@ def _file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
         yield from _structured_rows(path, records_key)
     elif suffix in (".csv", ".tsv"):
         with path.open(encoding="utf-8-sig", newline="") as file:
-            yield from csv.DictReader(file, delimiter="\t" if suffix == ".tsv" else ",")
+            try:
+                yield from csv.DictReader(
+                    file, delimiter="\t" if suffix == ".tsv" else ","
+                )
+            except csv.Error as exc:
+                raise ValueError(f"invalid delimited leaderboard file: {exc}") from exc
     elif suffix == ".parquet":
         yield from _parquet_rows(path)
     else:

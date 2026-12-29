@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack, suppress
 from dataclasses import asdict, fields
 from pathlib import Path
+from stat import S_IMODE, S_ISDIR, S_ISREG
 from tempfile import NamedTemporaryFile
 
 from ge_api.services.public_score_adapters import (
@@ -38,19 +40,23 @@ def _snapshot_json(record: TaskPublicScoreSnapshotRecord) -> str:
     return _json_line(payload)
 
 
-def _replace_text(path: Path, text: str) -> None:
-    """Write a complete local artifact before replacing its destination."""
-    temporary: Path | None = None
-    try:
-        with NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
-        ) as file:
-            temporary = Path(file.name)
-            file.write(text)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+def _stage_text(path: Path, text: str, cleanup: ExitStack) -> Path:
+    """Write a temporary artifact with the mode of any existing regular file."""
+    existing_mode = None
+    with suppress(FileNotFoundError):
+        existing_mode = path.lstat().st_mode
+    if existing_mode is not None and S_ISDIR(existing_mode):
+        raise IsADirectoryError(f"public score destination is a directory: {path}")
+
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
+    ) as file:
+        temporary = Path(file.name)
+        cleanup.callback(temporary.unlink, missing_ok=True)
+        file.write(text)
+    if existing_mode is not None and S_ISREG(existing_mode):
+        temporary.chmod(S_IMODE(existing_mode) & 0o777)
+    return temporary
 
 
 def extract_public_scores(
@@ -80,7 +86,13 @@ def extract_public_scores(
             **asdict(result.summary),
         }
     )
-    _replace_text(output, snapshots)
+    destinations = [(output, snapshots)]
     if report_json is not None:
-        _replace_text(report_json, report)
+        destinations.append((report_json, report))
+    with ExitStack() as cleanup:
+        staged = [
+            (_stage_text(path, text, cleanup), path) for path, text in destinations
+        ]
+        for temporary, path in staged:
+            temporary.replace(path)
     return report

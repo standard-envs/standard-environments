@@ -1,8 +1,10 @@
 """Exercise registry-backed public leaderboard extraction without network."""
 
+import csv
 import json
 from dataclasses import replace
 from pathlib import Path
+from stat import S_IMODE
 
 import pytest
 
@@ -272,3 +274,79 @@ def test_extraction_refuses_overwriting_its_input(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="paths must be distinct"):
         extract_public_scores(source, path, path)
     assert path.read_bytes() == contents
+
+
+@pytest.fixture
+def robo_swe_input(tmp_path: Path) -> Path:
+    """Write an extractable result to an isolated local CSV."""
+    path = tmp_path / "complete-cycles.csv"
+    path.write_text(
+        "instance_id,model,resolved,trial_seconds\none,alpha,True,15\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize("destination_is_directory", [False, True])
+def test_unwritable_report_keeps_existing_jsonl(
+    tmp_path: Path, robo_swe_input: Path, destination_is_directory: bool
+) -> None:
+    """Keep the previous JSONL when the report destination cannot be replaced."""
+    output = tmp_path / "out.jsonl"
+    output.write_text("previous scores\n", encoding="utf-8")
+    report = tmp_path / "missing" / "report.json"
+    if destination_is_directory:
+        report = tmp_path / "report.json"
+        report.mkdir()
+    with pytest.raises(OSError):
+        extract_public_scores(
+            get_public_score_source("robo-swe"),
+            robo_swe_input,
+            output,
+            report_json=report,
+        )
+    assert output.read_text() == "previous scores\n"
+
+
+def test_reextract_keeps_existing_output_modes(
+    tmp_path: Path, robo_swe_input: Path
+) -> None:
+    """Honor the chosen access modes when replacing a previous local export."""
+    output = tmp_path / "out.jsonl"
+    report = tmp_path / "report.json"
+    for path, permissions in ((output, 0o640), (report, 0o644)):
+        path.write_text("previous data\n", encoding="utf-8")
+        path.chmod(permissions)
+    extract_public_scores(
+        get_public_score_source("robo-swe"), robo_swe_input, output, report_json=report
+    )
+    assert (S_IMODE(output.stat().st_mode), S_IMODE(report.stat().st_mode)) == (
+        0o640,
+        0o644,
+    )
+
+
+def test_cli_reports_csv_parser_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Report a delimited field the reader rejects through the CLI error path."""
+    artifact = tmp_path / "complete-cycles.csv"
+    with artifact.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["instance_id", "model", "resolved", "trial_seconds", "notes"])
+        writer.writerow(["one", "alpha", True, 30, "a" * (csv.field_size_limit() + 1)])
+    command = [
+        "public-scores",
+        "extract",
+        "robo-swe",
+        "--input",
+        str(artifact),
+        "--output",
+        str(tmp_path / "out.jsonl"),
+    ]
+    try:
+        status = cli.main(command)
+    except csv.Error:
+        pytest.fail("CSV parser failure escaped the CLI error handler")
+    assert status == 2
+    assert "field larger than field limit" in capsys.readouterr().err
