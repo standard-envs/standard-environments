@@ -3245,15 +3245,21 @@ evidence before deciding whether a regrade or replay has a complete cost.
 
 For a GCP Batch package team, `package_scoring` reads the agent job's saved `start_sh` launch.
 A regrade follows `source_agent_job_id`. A launch copied into an external import cannot prove
-a package setup. Ingest and `evaluation-config-backfill` use `package_credential_sources` to
-check the submitter's saved bindings and routes. Unknown funding leaves the trial unrecorded
-as `credential_source_unknown`, even if its old job or trial tier is known.
+a package setup. Ingest, `evaluation-config-backfill` and the worker's
+`package_credential_sources` share the submitter's binding and route checks in
+`_package_bindings`. Unknown agent funding leaves the trial unrecorded as
+`credential_source_unknown`, even if its old job or trial tier is known.
 
 With funding established, a match between either judge credential and a login in either job's
 `start_sh.env` or `start_sh.gateway_seats` causes `judge_exposed_to_agent`. The launcher stores
-gateway seat grants separately from its environment. Addresses and private proxies count,
-as does any `JUDGE_ENV_*` binding to a credential or a nonempty literal. The current job's judge
-rows take precedence over its reviewed launcher selectors. The existing judge checks still apply.
+gateway seat grants separately from its environment. Addresses count for this match.
+Any `JUDGE_ENV_*` binding to a credential or a nonempty literal also rules out the setup.
+
+For other saved logins in either job's `start_sh.env`, the key part (also the default)
+must resolve to a credential of that job's submitter. An unresolved key or an API proxy
+key fails isolation even if neither judge uses that login. A launcher proxy key permits
+any model its proxy serves. The current job's judge rows take precedence over its reviewed
+launcher selectors. The existing judge checks still apply.
 
 A package team needs a separate grader. After the funding and exposure checks above, ingest
 and backfill leave a grade unrecorded as `package_graded_in_place` when the grading job has

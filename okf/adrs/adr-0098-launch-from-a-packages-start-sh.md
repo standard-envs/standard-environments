@@ -295,8 +295,13 @@ a grade produced there cannot count. A separate regrade can qualify.
 
 Keep the judge's login separate from agent logins. A team cannot rank if either
 launcher's `.env` or gateway seats use a saved credential bound to the original or replacement
-judge. Even a proxy address counts. A private proxy grants the launcher access to every model on it.
-A saved login or nonempty value under any `JUDGE_ENV_*` name also rules out the setup.
+judge, even for a proxy address. A saved login or nonempty value under any `JUDGE_ENV_*`
+name also rules out the setup.
+
+Either launcher's `.env` rules out ranking if it supplies an API proxy key or a saved
+key the server cannot verify for the submitter. A launcher proxy key lets the package choose
+any model the proxy serves. A different judge login or a later catalog change cannot prove
+which models were available to the launcher.
 [Run outcome classification](../architectures/run-outcome-classification.md) covers funding,
 class names and retention settings for [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
 

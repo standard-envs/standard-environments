@@ -103,3 +103,24 @@
   status: pass
   method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
   details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:58:55.327663Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited package scoring passages and Runs and Analyze blocks against _package_bindings, package_scoring, the worker launch and proxy grant, both ingest paths and backfill. Did not review unrelated guide sections or live credentials."
+  details: "Either job's launcher proxy key rules out package team scoring. The address part still counts for judge login overlap."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:58:55.327663Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited package scoring passages and Runs and Analyze blocks against _package_bindings, package_scoring, the worker launch and proxy grant, both ingest paths and backfill. Did not review unrelated guide sections or live credentials."
+  details: "Either job's launcher proxy key rules out package team scoring. The address part still counts for judge login overlap."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:58:55.327663Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited package scoring passages and Runs and Analyze blocks against _package_bindings, package_scoring, the worker launch and proxy grant, both ingest paths and backfill. Did not review unrelated guide sections or live credentials."
+  details: "Either job's launcher proxy key rules out package team scoring. The address part still counts for judge login overlap."

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from selected_reads_support import bound
 from session_reads_support import Rows
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_team_ingest_and_rubrics import (
@@ -62,6 +63,13 @@ async def _project(
     )
     provider = CredentialProvider.ANTHROPIC
     env = {"AGENT_TOKEN": {"credential": str(agent_key), "part": "key"}}
+    launcher_proxy = uuid4()
+    if case.endswith(("distinct-key", "distinct-address", "missing-key")):
+        env["AGENT_PROXY"] = {"credential": str(launcher_proxy)}
+        if case.endswith("distinct-address"):
+            env["AGENT_PROXY"]["part"] = "address"
+        elif not regrade:
+            env["AGENT_PROXY"]["part"] = "key"
     if case in ("regrade-original", "regrade-proxy", "proxy", "address"):
         env["LANE_PROXY_KEY"] = {
             "credential": str(judge),
@@ -168,13 +176,17 @@ async def _project(
                 return Rows(credentials)
             return Rows([row[1:] for row in credentials if row[0] == job_id])
         if "user_credentials.kind" in sql:
-            return Rows(
-                [
-                    (source_id, agent_key, CredentialKind.OAUTH_SUBSCRIPTION, provider),
-                    (source_id, judge, kind, provider),
-                    (source_id, replacement, kind, provider),
-                ]
-            )
+            logins = [
+                (source_id, agent_key, CredentialKind.OAUTH_SUBSCRIPTION, provider),
+                (source_id, judge, kind, provider),
+                (source_id, replacement, kind, provider),
+            ]
+            if case.endswith(("distinct-key", "distinct-address")):
+                logins.append(
+                    (source_id, launcher_proxy, CredentialKind.API_PROXY, provider)
+                )
+            [requested] = bound(stmt)
+            return Rows(row for row in logins if row[:2] in requested)
         if "job_submissions.environment" in sql and "harbor_job_config" in sql:
             if path == "backfill":
                 return Rows(
@@ -270,6 +282,27 @@ async def _project(
             credential_source=CredentialSource.BYO_API_KEY,
         )
     return stored.trials[trial_id]
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+@pytest.mark.parametrize("regrade", [False, True])
+@pytest.mark.parametrize("binding", ["distinct-key", "distinct-address", "missing-key"])
+async def test_package_launcher_proxy_scope(
+    monkeypatch: pytest.MonkeyPatch, path: str, regrade: bool, binding: str
+) -> None:
+    """A different login cannot prove isolation for an unrestricted launcher key."""
+    case = ("regrade-" if regrade else "") + binding
+    row = await _project(monkeypatch, path, case)
+    if binding == "distinct-address":
+        assert row.get("evaluation_config_digest")
+        assert row["evaluation_config"]["credential_source"] == "byo_oauth"
+    else:
+        assert row.get("evaluation_config_digest") is None
+        assert row.get("evaluation_config_unrecorded") == (
+            "credential_source_unknown"
+            if binding == "missing-key"
+            else "judge_exposed_to_agent"
+        )
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])

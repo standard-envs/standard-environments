@@ -85,6 +85,16 @@ async def package_credential_sources(
     gateway: Mapping[UUID, CredentialSource] | None = None,
 ) -> dict[UUID, CredentialSource]:
     """Classify package funding from saved launch bindings and frozen routes."""
+    sources, _ = await _package_bindings(session, jobs, gateway)
+    return sources
+
+
+async def _package_bindings(
+    session: AsyncSession,
+    jobs: Mapping[UUID, Mapping[str, Any]],
+    gateway: Mapping[UUID, CredentialSource] | None = None,
+) -> tuple[dict[UUID, CredentialSource], set[UUID]]:
+    """Resolve funding and flag unrestricted or unverified launcher keys."""
     picks: dict[UUID, set[tuple[UUID, UUID]]] = {}
     routes = dict(gateway or {})
     if jobs and gateway is None:
@@ -120,6 +130,7 @@ async def package_credential_sources(
             routes[job_id] = CredentialSource.BYO_API_KEY
     bindings = set().union(*picks.values())
     kinds = {}
+    exposed = set()
     if bindings:
         model_providers = {row.credential_provider for row in MODEL_PROVIDERS.values()}
         rows = await session.execute(
@@ -136,13 +147,16 @@ async def package_credential_sources(
                 )
             )
         )
-        kinds = {
-            (job_id, key): kind if provider in model_providers else None
-            for job_id, key, kind, provider in rows.all()
-        }
+        for job_id, key, kind, provider in rows.all():
+            # A launcher proxy key permits any model its proxy serves. The current
+            # catalog cannot establish isolation at launch or on a later regrade.
+            if kind == CredentialKind.API_PROXY:
+                exposed.add(job_id)
+            kinds[job_id, key] = kind if provider in model_providers else None
     sources = {}
     for job_id, keys in picks.items():
         if keys - kinds.keys():
+            exposed.add(job_id)
             sources[job_id] = CredentialSource.UNKNOWN
             continue
         tiers = {
@@ -164,7 +178,7 @@ async def package_credential_sources(
             ),
             CredentialSource.UNKNOWN,
         )
-    return sources
+    return sources, exposed
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,30 +232,32 @@ async def package_scoring(
             and (launch := package_launch(config)) is not None
         ):
             launches[job_id] = launch
-    funding = await package_credential_sources(
-        session,
-        {job: launches[job] for job in set(agent_jobs.values()) if job in launches},
-    )
+    funding, unsafe_jobs = await _package_bindings(session, launches)
     evidence = {}
     for job, agent in agent_jobs.items():
         if agent not in funding:
             continue
         pair = {job, agent}
         judge_ids = {judges[key] for key in pair if key in judges}
-        # A private proxy's start_sh grant covers every model, including the judge.
-        exposed = any(
-            entry.get("credential") in judge_ids
-            or (
-                name.startswith(JUDGE_ENV_PREFIX)
-                and (entry.get("credential") is not None or bool(entry.get("value")))
+        exposed = (
+            bool(pair & unsafe_jobs)
+            or any(
+                entry.get("credential") in judge_ids
+                or (
+                    name.startswith(JUDGE_ENV_PREFIX)
+                    and (
+                        entry.get("credential") is not None or bool(entry.get("value"))
+                    )
+                )
+                for key in pair
+                for name, entry in (launches.get(key, {}).get("env") or {}).items()
             )
-            for key in pair
-            for name, entry in (launches.get(key, {}).get("env") or {}).items()
-        ) or any(
-            # start_sh_picks removes gateway seat logins from the launcher env.
-            grant["credential_id"] in judge_ids
-            for key in pair
-            for grant in (launches.get(key, {}).get("gateway_seats") or {}).values()
+            or any(
+                # start_sh_picks removes gateway seat logins from the launcher env.
+                grant["credential_id"] in judge_ids
+                for key in pair
+                for grant in (launches.get(key, {}).get("gateway_seats") or {}).values()
+            )
         )
         evidence[job] = PackageScoring(
             funding=funding[agent],
