@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -828,5 +829,47 @@ describe("fallback reasons", () => {
     synced.zero = undefined;
     render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
     expect(fallbacks()).toEqual([]);
+  });
+});
+
+describe("team facet pages", () => {
+  const golden = JSON.parse(readFileSync("../services/api/tests/fixtures/team_leaderboard_facets.json", "utf8")).page;
+  const items = golden.items.map((row: { rank: number }) => ({
+    ...groupPage.items[0], ...row, configuration_id: String(row.rank),
+  }));
+  const base = pageRow({ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }, { items, total: items.length });
+  const row = { ...base, page: { ...base.page, incomplete: [], workflows: golden.workflows } };
+  const query = { filters: golden.filters, offset: golden.cut.offset, limit: golden.cut.limit };
+
+  it("cuts the same filtered ranks and total as REST before paging", () => {
+    const page = pageForRead(row, query);
+    expect({ ranks: page?.items.map((item) => item.rank), total: page?.total,
+      offset: page?.offset, limit: page?.limit }).toEqual(golden.cut);
+  });
+
+  it("recuts a single subscription as filters and replica metadata change", () => {
+    const replica = pageReplica(() => row);
+    synced.zero = replica;
+    const view = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK, ...query }} />);
+    expect(out().ids).toEqual([4]);
+    view.rerender(<Probe input={{ benchmarkId: PAGE_BENCHMARK, filters: { competitor_kind: "single" } }} />);
+    expect(out().ids).toEqual([1]);
+    expect(replica.requests).toHaveLength(1);
+    act(() => replica.publish(() => base));
+    expect(out().ids).toBeUndefined();
+    expect(out().fallback).toBe(true);
+  });
+
+  it("retains the requested column order across matching ranks", () => {
+    const page = pageForRead(row, { ...query, sort: ["rank:desc"] });
+    expect(page?.items.map((item) => item.rank)).toEqual([2]);
+  });
+
+  it("falls back when a filtered replica lacks workflows or a team roster off page", () => {
+    expect(pageForRead(base, query)).toBeUndefined();
+    const old = { ...row, page: { ...row.page, items: items.map((item: { rank: number }) =>
+      item.rank === 4 ? { ...item, team: undefined } : item) } };
+    expect(pageForRead(old, query)).toBeUndefined();
+    expect(pageForRead(old, {})).toBeDefined();
   });
 });

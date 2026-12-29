@@ -51,6 +51,7 @@ from ge_api.services.effective_effort import (
     observed_efforts,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.leaderboard_facets import FacetFilter, filtered_rows
 from ge_api.services.leaderboard_groups import (
     benchmark_evidence,
     benchmark_member_families,
@@ -612,6 +613,7 @@ async def _stored_model_page(
     limit: int,
     offset: int,
     sort: Sequence[SortKey],
+    filters: FacetFilter | None = None,
 ) -> LeaderboardModelPage | None:
     """The setup's stored page sorted and cut for this read; None when the live
     computation must answer (no saved setup, or a reason `store_read` logs)."""
@@ -638,6 +640,7 @@ async def _stored_model_page(
             sort=sort,
             offset=offset,
             limit=limit,
+            filters=filters,
         )
         if covered is not None:
             store_read(owner, "readers")
@@ -663,6 +666,7 @@ async def _stored_model_page(
         offset=offset,
         limit=limit,
         table=table,
+        filters=filters,
     )
 
 
@@ -776,6 +780,7 @@ async def model_group_page(
     sort: Sequence[SortKey] = (),
     include_usage: bool = True,
     use_prepared: bool = True,
+    filters: FacetFilter | None = None,
 ) -> LeaderboardModelPage:
     """Score all groups once, rank complete groups globally, then order the page."""
     definition = (
@@ -788,7 +793,13 @@ async def model_group_page(
     board_computed_at = None
     if body is None and use_prepared:
         stored = await _stored_model_page(
-            session, context, task_keys, limit=limit, offset=offset, sort=sort
+            session,
+            context,
+            task_keys,
+            limit=limit,
+            offset=offset,
+            sort=sort,
+            filters=filters,
         )
         if stored is not None:
             # Older pages omit the descriptor until rebuilt. Summaries supply modes.
@@ -919,6 +930,8 @@ async def model_group_page(
     # with more groups than its limit leaves one off the page; the stored page holds
     # every group (limit=len(groups)), production's one page has 4, and the model view
     # never reads `incomplete`.
+    ranked = filtered_rows(ranked, filters)
+    incomplete = filtered_rows(incomplete, filters)
     page = await order_page(
         session,
         ranked + incomplete,
@@ -931,7 +944,7 @@ async def model_group_page(
     updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     return LeaderboardModelPage(
         items=cast(list[LeaderboardModelRow], page),
-        total=len(aggregated),
+        total=len(ranked) + len(incomplete),
         limit=limit,
         offset=offset,
         benchmark_id=context.owner.owner_id,

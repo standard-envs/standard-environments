@@ -747,6 +747,10 @@ part is missing or a row payload lacks `workflow_enriched`. Live windows with se
 include offered team peers in the label calculation. Published rounds predating the part
 use stored configurations for those labels. Stored answers skip both enrichment reads.
 
+For filtered dataset rounds, `_stored_snapshot_query` numbers completed rounds in
+`complete_round_order` before filtering. The same SQL predicate selects the page,
+counts matches and limits held or nearest progress to matching rounds with public gaps.
+
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
 the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no
 transaction open, then one short commit under the dataset's advisory lock

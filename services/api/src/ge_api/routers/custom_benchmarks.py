@@ -35,6 +35,7 @@ from ge_api.routers.follow_origin_http import (
     follow_origin_http_error,
     follow_origin_read,
 )
+from ge_api.routers.leaderboard_filters import LeaderboardFilters
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
     completion_preview,
@@ -882,6 +883,7 @@ async def read_benchmark_leaderboard(
         str | None,
         Query(description="Comma-separated `column:asc|desc`, first key first."),
     ] = None,
+    filters: LeaderboardFilters = None,
 ) -> Response:
     """Compare complete rounds within one exact private benchmark revision."""
     try:
@@ -902,6 +904,7 @@ async def read_benchmark_leaderboard(
             limit=min(limit, settings.max_page_size),
             offset=offset,
             sort=sort_keys,
+            filters=filters,
         )
         return leaderboard_response(page)
     except CustomBenchmarkNotFound as exc:

@@ -31,6 +31,9 @@ sources:
   - "web/src/components/benchmark-sections.tsx"
   - "services/api/src/ge_api/leaderboard_budget.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/src/ge_api/routers/leaderboard_filters.py"
+  - "services/api/src/ge_api/services/leaderboard_facets.py"
+  - "services/api/tests/test_leaderboard_filters.py"
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
@@ -251,6 +254,9 @@ related:
   - "okf/architectures/ui-lab-consoles.md"
 covers:
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/src/ge_api/routers/leaderboard_filters.py"
+  - "services/api/src/ge_api/services/leaderboard_facets.py"
+  - "services/api/tests/test_leaderboard_filters.py"
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
@@ -2000,16 +2006,35 @@ live use.
 the "timeless language" line is a plugin checklist, not a repo rule. -->
 
 
+### Leaderboard filters
+
+Custom benchmark and dataset leaderboard GETs accept filters on Standard and Model groups,
+including the dataset rounds and snapshot reads. `competitor_kind` selects `all`, `single`,
+`team` or `unresolved`. `seat_filters` takes a JSON array of predicates. Each predicate
+requires one seat to match every nonempty list it specifies. The lists select seat names
+(`seat`), roles (`role`), models (`model`), effective reasoning levels (`reasoning`),
+CLIs (`harness`) and values under each `labels` key. Any value in a list matches.
+Predicates may match the same seat or different seats.
+
+`min_score` and `max_score` are inclusive. A named `step` uses its own score in place of the
+mean, round score or score so far. Bounds drop unscored rows unless `include_unscored=true`.
+Malformed predicates, unknown kinds and nonfinite or inverted bounds return 422.
+Pages keep the original ranks and count matches before pagination. Standard group totals
+exclude incomplete rows. Model group totals include them.
+
+### Sorting and group reads
+
 Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles
 it descending, ascending, then off, and each further column joins the order as the
 next tie-breaker, with no limit on how many. The order travels as
 `leaderboard_sort=column:dir,...` in the URL, as `sort` on the leaderboard read, and in
 the stored page's `page_orders` (every column and both directions, built by
 `sort_rows`; Zero applies one such order and reads a second key over REST). `leaderboard_sort.order_page` sorts the
-whole ranked board before paging, for legacy and saved groups alike. Values not recorded
+matching ranked rows before paging, for legacy and saved groups alike. Values not recorded
 sort last either way, and rows equal on every key keep rank order. A tokens,
-completion-time or cost sort sums stored usage for every row first; any other sort sums
-only the shown page's rows. An unknown column, a repeated one or a direction other than `asc`/`desc` is refused
+completion-time or cost sort sums usage for every matching row first. With other
+sorts, a live read that requests usage sums it for the page and any separate matching
+incomplete rows. An unknown column, a repeated one or a direction other than `asc`/`desc` is refused
 (422). Rank stays the mean-score rank. A sort bar above the table lists each key with
 its own remove button and Clear sort, and a sort change returns to page 1. Text columns
 compare case-blind with digit runs as numbers. Model compares the text its cell shows,

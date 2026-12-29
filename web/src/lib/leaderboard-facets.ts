@@ -9,7 +9,8 @@ export type Seat = {
 };
 export type CompetitorRow = {
   id: string; rank: number | null; competitor_kind: "all" | "single" | "team" | "unresolved";
-  mean_score: number | null; step_scores?: Record<string, number | null>;
+  mean_score?: number | null; score?: number | null; score_so_far?: number | null;
+  step_scores?: Record<string, number | null>;
   team?: { label?: string; launcher?: string; seats: Seat[] };
 };
 export type SeatPredicate = {
@@ -27,9 +28,9 @@ function byRank(a: CompetitorRow, b: CompetitorRow): number {
   return (a.rank ?? Infinity) - (b.rank ?? Infinity);
 }
 
-/** The step's own score when one is selected, else the row's mean. */
+/** Use the selected step score, otherwise the mean, round score or score so far. */
 function scoreOf(row: CompetitorRow, step?: string): number | null {
-  if (!step) return row.mean_score ?? null;
+  if (!step) return row.mean_score ?? row.score ?? row.score_so_far ?? null;
   const scores = row.step_scores;
   return scores && Object.hasOwn(scores, step) ? scores[step] ?? null : null;
 }
@@ -57,7 +58,7 @@ function predicatesHold(seats: Seat[], predicates: SeatPredicate[]): boolean {
 }
 
 /** Rows matching every facet, in their original rank order. */
-export function filterCompetitors(rows: CompetitorRow[], filters: FacetFilters): CompetitorRow[] {
+export function filterCompetitors<T extends CompetitorRow>(rows: T[], filters: FacetFilters): T[] {
   const kind = filters.competitor_kind ?? "all";
   const bounded = filters.min_score !== undefined || filters.max_score !== undefined;
   return rows.filter((row) => {

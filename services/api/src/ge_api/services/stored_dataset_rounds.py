@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -62,6 +62,7 @@ from ge_api.services.dataset_leaderboard import (
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
+from ge_api.services.leaderboard_facets import SEAT_FIELDS, FacetFilter
 from ge_api.services.leaderboard_workflows import (
     WORKFLOW_ENRICHED,
     TaskWorkflowFlag,
@@ -850,6 +851,49 @@ async def _held_stored_digests(
     ]
 
 
+def round_matches_facets(
+    payload: Any, score: Any, filters: FacetFilter | None
+) -> sa.ColumnElement[bool]:
+    """Apply filter_competitors to stored rounds inside the page and count snapshot."""
+    if filters is None:
+        return sa.true()
+    terms: list[sa.ColumnElement[bool]] = []
+    if filters.competitor_kind != "all":
+        terms.append(payload["competitor_kind"].astext == filters.competitor_kind)
+    if filters.min_score is not None or filters.max_score is not None:
+        if filters.step:
+            score = sa.cast(payload["step_scores"][filters.step].astext, sa.Float)
+        bounds = []
+        if filters.min_score is not None:
+            bounds.append(score >= filters.min_score)
+        if filters.max_score is not None:
+            bounds.append(score <= filters.max_score)
+        inside = sa.and_(*bounds)
+        terms.append(
+            sa.or_(score.is_(None), inside) if filters.include_unscored else inside
+        )
+    for predicate in filters.seat_filters:
+        seats = sa.func.jsonb_array_elements(payload["team"]["seats"]).table_valued(
+            sa.column("value", JSONB)
+        )
+        seat = seats.c.value
+        fields = [
+            seat[key].astext.in_(values)
+            for field, key in SEAT_FIELDS.items()
+            if (values := getattr(predicate, field))
+        ]
+        fields.extend(
+            sa.and_(
+                sa.func.jsonb_typeof(seat["labels"][key]) == "string",
+                seat["labels"][key].astext.in_(values),
+            )
+            for key, values in predicate.labels.items()
+            if values
+        )
+        terms.append(sa.exists(sa.select(1).select_from(seats).where(*fields)))
+    return sa.and_(sa.true(), *terms)
+
+
 def _nearest_stored_cte(
     dataset_id: UUID,
     incomplete_offset: int,
@@ -857,10 +901,12 @@ def _nearest_stored_cte(
     section: Literal["all", "completed", "progress"],
     held_round: DatasetRoundKey | None,
     digests: list[str],
+    matches: sa.ColumnElement[bool],
 ) -> sa.CTE:
     """One-row CTE picking the held or offset stored incomplete round and its offset."""
     table = StoredDatasetRoundRow
     selectable_incomplete = (
+        matches,
         table.dataset_id == dataset_id,
         ~table.complete,
         _has_public_missing_task(dataset_id),
@@ -965,15 +1011,17 @@ def _stored_snapshot_query(
     held_round: DatasetRoundKey | None,
     held_digests: list[str],
     require_settled_public: bool = False,
+    filters: FacetFilter | None = None,
 ) -> sa.Select[Any]:
     """One SQL statement reading header, dependency validity, counts, completed page,
     nearest incomplete round and SQL-paged public missing tasks in one snapshot."""
     table = StoredDatasetRoundRow
     mine = table.dataset_id == dataset_id
+    matches = round_matches_facets(table.payload, table.score, filters)
     complete_total = (
         sa.select(sa.func.count())
         .select_from(table)
-        .where(mine, table.complete)
+        .where(mine, table.complete, matches)
         .scalar_subquery()
         if section != "progress"
         else sa.literal(0)
@@ -981,37 +1029,41 @@ def _stored_snapshot_query(
     incomplete_total_sq = (
         sa.select(sa.func.count())
         .select_from(table)
-        .where(mine, ~table.complete, _has_public_missing_task(dataset_id))
+        .where(mine, ~table.complete, matches, _has_public_missing_task(dataset_id))
         .scalar_subquery()
         if section != "completed"
         else sa.literal(0)
     )
-    ranked_page = (
-        sa.select(
-            table.config_digest,
-            table.round_pool,
-            table.round_number,
-            table.score,
-            table.completed_at,
-            table.covered_tasks,
-            table.payload,
+    ranked = sa.select(
+        table.config_digest,
+        table.round_pool,
+        table.round_number,
+        table.score,
+        table.completed_at,
+        table.covered_tasks,
+        table.payload,
+    ).where(mine, table.complete, sa.true() if section != "progress" else sa.false())
+    if filters is not None:
+        # Window over the entire order before dropping any nonmatching round.
+        ordered = ranked.add_columns(
+            sa.func.row_number()
+            .over(order_by=complete_round_order(table))
+            .label("rank"),
+            matches.label("matches"),
+        ).subquery()
+        ranked = sa.select(ordered).where(ordered.c.matches).order_by(ordered.c.rank)
+    else:
+        ranked = ranked.add_columns(sa.null().label("rank")).order_by(
+            *complete_round_order(table)
         )
-        .where(
-            mine,
-            table.complete,
-            sa.true() if section != "progress" else sa.false(),
-        )
-        .order_by(*complete_round_order(table))
-        .limit(limit)
-        .offset(offset)
-        .cte("stored_round_page")
-    )
+    ranked_page = ranked.limit(limit).offset(offset).cte("stored_round_page")
     nearest = _nearest_stored_cte(
         dataset_id,
         incomplete_offset,
         section=section,
         held_round=held_round,
         digests=held_digests,
+        matches=matches,
     )
     latest_analysis = (
         sa.select(Analysis.analysis_id)
@@ -1095,6 +1147,7 @@ def _stored_snapshot_query(
             ),
             complete_total.label("total"),
             incomplete_total_sq.label("progress_total"),
+            ranked_page.c.rank,
             ranked_page.c.config_digest,
             ranked_page.c.round_pool,
             ranked_page.c.round_number,
@@ -1173,6 +1226,7 @@ async def stored_dataset_leaderboard(
     section: Literal["all", "completed", "progress"] = "all",
     held_round: DatasetRoundKey | None = None,
     require_settled_public: bool = False,
+    filters: FacetFilter | None = None,
 ) -> DatasetLeaderboard:
     """Read a public dataset's Standard leaderboard from stored rows only, or answer
     Building when unbuilt, definition-marked or revoked; every reader gets one board."""
@@ -1249,6 +1303,7 @@ async def stored_dataset_leaderboard(
             held_round=held_round,
             held_digests=held_digests,
             require_settled_public=require_settled_public,
+            filters=filters,
         ),
         offered.subquery(),
     )
@@ -1330,6 +1385,9 @@ async def stored_dataset_leaderboard(
         )
         for index, row in enumerate(ranked_rows)
     ]
+    if filters is not None:
+        for item, source in zip(rows, ranked_rows, strict=True):
+            item.rank = source["rank"]
     progress = (
         _project_stored_progress(
             first,

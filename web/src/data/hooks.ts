@@ -2,7 +2,7 @@
 
 import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetRoundMembers, useZeroDatasetRounds, useZeroDatasetSearchWords, useZeroDatasets, useZeroReadRevokedAt, useZeroTaskDisplay, useZeroTaskFacets, type ZeroDatasetRounds } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { selectZeroIncompleteRow, zeroDatasetRoundsToPage } from "@/lib/zero-dataset-rounds";
+import { selectZeroIncompleteRow, selectZeroRounds, selectedZeroRoundsToPage } from "@/lib/zero-dataset-rounds";
 
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, scopeRefusal, useQueryScopeAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
@@ -901,7 +901,9 @@ export function useDatasetLeaderboard(
   /** Match every cached snapshot, section, offset, and held progress entry for this viewer and dataset. */
   const matchLeaderboardScope = (candidate: readonly unknown[]) =>
     candidate[0] === "datasets" && candidate[1] === devUserId && candidate[2] === datasetId && candidate[3] === "leaderboard";
-  const completedKey = [...leaderboardKey, allCompleted ? "snapshot" : query];
+  const { filters } = query;
+  const facetKey = filters ? [filters] : [];
+  const completedKey = allCompleted ? [...leaderboardKey, "snapshot", ...facetKey] : [...leaderboardKey, query];
   const scopeRefused = useQueryScopeAccessRefused(leaderboardKey, matchLeaderboardScope);
 
   const zeroEnabled = enabled && Boolean(devUserId) && datasetId !== datasetApi.DERIVED_CORPUS_ID;
@@ -911,7 +913,9 @@ export function useDatasetLeaderboard(
   // datasets.rounds unbounded so >1,000 completed rows render without a client slice.
   const zeroHeaderRaw = useZeroDatasetRounds(datasetId, zeroEnabled);
   const headerRevokedAt = isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw.zeroReadRevokedAt : undefined;
-  const zeroHeader = zeroEnabled && zeroHeaderRaw && zeroHeaderRaw !== ZERO_PENDING && !isZeroRevoked(zeroHeaderRaw) ? zeroHeaderRaw : undefined;
+  const zeroHeader = useMemo(/** Select rounds before requesting members and names. */ () =>
+    zeroEnabled && zeroHeaderRaw && zeroHeaderRaw !== ZERO_PENDING && !isZeroRevoked(zeroHeaderRaw)
+      ? selectZeroRounds(zeroHeaderRaw, filters) : undefined, [zeroEnabled, zeroHeaderRaw, filters]);
   const selected = zeroHeader ? selectZeroIncompleteRow(zeroHeader.incompleteRows, query) : undefined;
   const membersEnabled = Boolean(zeroHeader && selected?.row?.missingOrdinals && selected.wanted.length > 0);
   const zeroMembersRaw = useZeroDatasetRoundMembers(datasetId, selected?.row?.rowId, selected?.wanted ?? EMPTY_ORDINALS, membersEnabled);
@@ -927,15 +931,15 @@ export function useDatasetLeaderboard(
   const personNames = usePersonNames(contributorIds);
   const zeroData = useMemo(/** Map the current Zero header and members (or pending progress shell) into the page contract. */ () => {
     if (!zeroHeader || (!membersReady && !(membersPending && allCompleted))) return undefined;
-    if (!includeProgress) return zeroDatasetRoundsToPage(zeroHeader, { names: EMPTY_NAMES, members: [], query: { section: "completed" } });
+    if (!includeProgress) return selectedZeroRoundsToPage(zeroHeader, { names: EMPTY_NAMES, members: [], query: { section: "completed" } });
     const names = contributorIds.length && personNames.isSuccess && personNames.data
       ? new Map(contributorIds.map(/** Pair each attributed id with its current display name. */ (id) => [id, personNames.data!.get(id)?.name ?? null])) : EMPTY_NAMES;
     const paging = { incompleteOffset: selected?.incompleteOffset ?? query.incompleteOffset ?? 0, missingLimit: query.missingLimit ?? 20, missingOffset: selected?.missingOffset ?? query.missingOffset ?? 0 };
     const zeroQuery = allCompleted ? { ...paging, ...(query.heldRound ? { heldRound: query.heldRound } : {}) } : { ...query, ...paging };
-    return zeroDatasetRoundsToPage(zeroHeader, { names, members: membersReady ? (membersEnabled && Array.isArray(zeroMembersRaw) ? zeroMembersRaw : []) : null, query: zeroQuery });
+    return selectedZeroRoundsToPage(zeroHeader, { names, members: membersReady ? (membersEnabled && Array.isArray(zeroMembersRaw) ? zeroMembersRaw : []) : null, query: zeroQuery });
   }, [zeroHeader, includeProgress, membersReady, membersPending, allCompleted, membersEnabled, zeroMembersRaw, contributorIds, personNames.isSuccess, personNames.data, selected?.incompleteOffset, selected?.missingOffset, query]);
 
-  const progressPage = [...leaderboardKey, "progress", query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
+  const progressPage = [...leaderboardKey, "progress", ...facetKey, query.incompleteOffset ?? 0, query.missingLimit ?? 20, query.missingOffset ?? 0];
   const progressKey = [...progressPage, query.heldRound ?? null];
   const completedCachedRefused = isKeyAccessRefused(queryClient, completedKey) || isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: completedKey, exact: true }));
   const progressCachedRefused = withProgress && (isKeyAccessRefused(queryClient, progressKey) || isQueryAccessRefused(queryClient.getQueryCache().find({ queryKey: progressKey, exact: true })));
@@ -977,7 +981,7 @@ export function useDatasetLeaderboard(
     queryFn: async ({ signal }) => {
       const order = ++readSequence;
       const page = (await (allCompleted
-        ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal)
+        ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal, filters)
         : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null;
       if (page) readOrders.set(page, order);
       return page;

@@ -5,10 +5,46 @@ Both suites assert one fixture, so a change here changes that file with it.
 import json
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, FiniteFloat
+
+from ge_api.schemas import BenchmarkLeaderboardRow, CompetitorKind
 
 Row = Mapping[str, Any]
-SEAT_FIELDS = ("seat", "role", "model", "reasoning", "harness")
+
+
+class SeatPredicate(BaseModel):
+    """Lists of allowed values, all matched on one seat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seat: list[str] = []
+    role: list[str] = []
+    model: list[str] = []
+    reasoning: list[str] = []
+    harness: list[str] = []
+    labels: dict[str, list[str]] = {}
+
+
+class FacetFilter(BaseModel):
+    """The same parsed filter feeds stored rounds and typed leaderboard pages."""
+
+    seat_filters: list[SeatPredicate] = []
+    competitor_kind: CompetitorKind | Literal["all"] = "all"
+    step: str = ""
+    min_score: FiniteFloat | None = None
+    max_score: FiniteFloat | None = None
+    include_unscored: bool = False
+
+
+SEAT_FIELDS = {
+    name: {"seat": "name", "reasoning": "effective_reasoning", "harness": "cli"}.get(
+        name, name
+    )
+    for name in SeatPredicate.model_fields
+    if name != "labels"
+}
 
 
 def _seats(row: Row) -> list[Mapping[str, Any]]:
@@ -20,13 +56,7 @@ def _seats(row: Row) -> list[Mapping[str, Any]]:
 
 def _seat_value(seat: Mapping[str, Any], field: str) -> Any:
     """The seat field a predicate names; harness is the cli."""
-    if field == "seat":
-        return seat.get("name")
-    if field == "reasoning":
-        return seat.get("effective_reasoning")
-    if field == "harness":
-        return seat.get("cli")
-    return seat.get(field)
+    return seat.get(SEAT_FIELDS[field])
 
 
 def _matches(seat: Mapping[str, Any], predicate: Mapping[str, Any]) -> bool:
@@ -52,9 +82,12 @@ def _predicates_hold(
 
 
 def _score(row: Row, step: str | None) -> float | None:
-    """The step's own score when one is selected, else the row's mean."""
+    """Use the selected step score, otherwise the mean, round score or score so far."""
     if not step:
-        return row.get("mean_score")
+        for field in ("mean_score", "score", "score_so_far"):
+            if row.get(field) is not None:
+                return row[field]
+        return None
     scores = row.get("step_scores") or {}
     return scores.get(step)
 
@@ -81,6 +114,19 @@ def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[
             continue
         kept.append(row)
     return sorted(kept, key=lambda row: (row.get("rank") is None, row.get("rank")))
+
+
+def filtered_rows[T: BenchmarkLeaderboardRow](
+    rows: list[T], filters: FacetFilter | None
+) -> list[T]:
+    """Match public facets without serializing evidence or replacing row objects."""
+    if filters is None:
+        return rows
+    fields = {"rank", "mean_score", "competitor_kind", "team", "step_scores"}
+    candidates = [{"row": row, **row.model_dump(include=fields)} for row in rows]
+    return [
+        item["row"] for item in filter_competitors(candidates, filters.model_dump())
+    ]
 
 
 def _bucket_values(row: Row, group_by: str) -> list[str]:

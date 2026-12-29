@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.routers.analyze_status_http import analyze_status_read
+from ge_api.routers.leaderboard_filters import LeaderboardFilters
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
     completion_preview,
@@ -83,6 +84,7 @@ from ge_api.services.dataset_reads import (
     membership_counts,
     publication_exists,
 )
+from ge_api.services.leaderboard_facets import FacetFilter
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.round_completion import RoundCompletion, round_completion
@@ -291,6 +293,7 @@ async def get_dataset_leaderboard(
     config_digest: Annotated[str | None, Query(min_length=1)] = None,
     round_pool: Annotated[str | None, Query(min_length=1)] = None,
     round_number: Annotated[int | None, Query(ge=1)] = None,
+    filters: LeaderboardFilters = None,
 ) -> DatasetLeaderboardPage:
     """Public complete rounds plus the nearest communal incomplete round; a sent round
     key reads that round at its current place while still incomplete."""
@@ -305,6 +308,7 @@ async def get_dataset_leaderboard(
         missing_offset=missing_offset,
         section=section,
         held_round=held_round,
+        filters=filters,
     )
 
 
@@ -319,6 +323,7 @@ async def _read_dataset_leaderboard(
     missing_offset: int = 0,
     section: Literal["all", "completed", "progress"] = "all",
     held_round: DatasetRoundKey | None = None,
+    filters: FacetFilter | None = None,
 ) -> DatasetLeaderboardPage:
     """Share existence checks across leaderboard routes."""
     # Keep the service's typed keywords; each route clamps its own limits.
@@ -338,6 +343,7 @@ async def _read_dataset_leaderboard(
         missing_offset=missing_offset,
         section=section,
         held_round=held_round,
+        filters=filters,
     )
     return DatasetLeaderboardPage(
         generated_at=(
@@ -371,6 +377,7 @@ async def get_dataset_leaderboard_snapshot(
     session: DbSession,
     settings: ApiConfig,
     dataset_id: UUID,
+    filters: LeaderboardFilters = None,
 ) -> DatasetLeaderboardPage:
     """Read up to 1,000 completed rounds in one statement, without progress scans."""
     return await _read_dataset_leaderboard(
@@ -379,6 +386,7 @@ async def get_dataset_leaderboard_snapshot(
         limit=1000,
         missing_limit=min(20, settings.max_page_size),
         section="completed",
+        filters=filters,
     )
 
 
@@ -764,6 +772,7 @@ async def read_leaderboard_group_page(
         str | None,
         Query(description="Comma-separated `column:asc|desc`, first key first."),
     ] = None,
+    filters: LeaderboardFilters = None,
 ) -> BenchmarkLeaderboardPage:
     """One group's ranked page over its kind's pool, as a custom group's page reads."""
     try:
@@ -784,5 +793,6 @@ async def read_leaderboard_group_page(
             limit=min(limit, settings.max_page_size),
             offset=offset,
             sort=sort_keys,
+            filters=filters,
         ),
     )

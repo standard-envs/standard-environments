@@ -1,0 +1,283 @@
+"""Leaderboard query filters over authorized stored pages, shared with Zero's tests."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from leaderboard_sort_support import RECORDED
+
+from ge_api import deps
+from ge_api.leaderboard_model_schemas import LeaderboardModelRow
+from ge_api.routers import custom_benchmarks, datasets, leaderboard_model_groups
+from ge_api.services import dataset_groups, leaderboard_sort, stored_leaderboard
+from ge_api.services import leaderboard_model_groups as models
+from ge_core.ports.identity import Principal, Role
+
+GOLDEN = json.loads(
+    (Path(__file__).parent / "fixtures" / "team_leaderboard_facets.json").read_text()
+)["page"]
+OWNER, GROUP = uuid4(), uuid4()
+CUSTOM = f"/custom-benchmarks/{OWNER}/leaderboard"
+DATASET = f"/datasets/{OWNER}/leaderboard"
+SAVED = f"{DATASET}/groups/{GROUP}/leaderboard"
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    """Expose the six GETs with a stored page and no database or login."""
+    app = FastAPI()
+    for module in (custom_benchmarks, datasets, leaderboard_model_groups):
+        app.include_router(module.router)
+    page = json.loads(RECORDED.read_text())
+    items = [
+        {**page["items"][0], **row, "configuration_id": str(row["rank"])}
+        for row in GOLDEN["items"]
+    ]
+    page.update(
+        benchmark_id=str(OWNER),
+        group_id=str(GROUP),
+        workflows=GOLDEN["workflows"],
+        items=items,
+        total=len(items),
+        offset=0,
+        incomplete=[],
+    )
+    stored = SimpleNamespace(
+        board_id=uuid4(),
+        page_id=uuid4(),
+        page=page,
+        task_ids=[],
+        trial_ids=[],
+        run_group_ids=[],
+        named_run_group_ids=[],
+        page_trial_ids=None,
+    )
+    result = SimpleNamespace(one_or_none=lambda: (page, datetime.now(UTC), {}))
+    session = SimpleNamespace(execute=AsyncMock(return_value=result))
+    app.dependency_overrides[deps.get_session] = lambda: session
+    app.dependency_overrides[deps.get_current_user] = lambda: Principal(
+        user_id="owner", role=Role.CONTRIBUTOR
+    )
+    app.dependency_overrides[deps.get_optional_user] = lambda: None
+    app.dependency_overrides[deps.get_api_config] = lambda: SimpleNamespace(
+        max_page_size=50
+    )
+    benchmark = SimpleNamespace(benchmark_id=OWNER)
+    detail = SimpleNamespace(benchmark=benchmark)
+    monkeypatch.setattr(
+        custom_benchmarks, "owned_detail", AsyncMock(return_value=detail)
+    )
+    listing = SimpleNamespace(definitions=AsyncMock(return_value=[]))
+    group = SimpleNamespace(group_id=GROUP)
+    monkeypatch.setattr(stored_leaderboard, "benchmark_owner", lambda _: listing)
+    monkeypatch.setattr(stored_leaderboard, "saved_groups", lambda _: [group])
+    monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
+    flagged = AsyncMock(return_value=(stored, (False, False)))
+    monkeypatch.setattr(stored_leaderboard, "_flagged_row", flagged)
+    for name in ("viewer_may_read_stored_page", "viewer_reads_dataset_page"):
+        monkeypatch.setattr(stored_leaderboard, name, AsyncMock(return_value=True))
+    monkeypatch.setattr(datasets, "publication_exists", AsyncMock(return_value=True))
+    monkeypatch.setattr(dataset_groups, "readable_group", AsyncMock(return_value=group))
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("path", [CUSTOM, SAVED])
+def test_zero_replica_and_rest_return_identical_filtered_team_pages_and_ranks(
+    client: TestClient, path: str
+) -> None:
+    """The second same-seat match is fourth overall in both REST and Zero."""
+    expected = GOLDEN["cut"]
+    response = client.get(
+        path,
+        params={
+            "group_id": str(GROUP),
+            "limit": expected["limit"],
+            "offset": expected["offset"],
+            "seat_filters": json.dumps(GOLDEN["filters"]["seat_filters"]),
+        },
+    )
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert {
+        "ranks": [r["rank"] for r in page["items"]],
+        "total": page["total"],
+        "offset": page["offset"],
+        "limit": page["limit"],
+    } == expected
+    assert page["workflows"] == GOLDEN["workflows"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        CUSTOM,
+        SAVED,
+        DATASET,
+        f"{DATASET}/snapshot",
+        f"{CUSTOM}/model-groups",
+        f"{DATASET}/model-groups",
+    ],
+)
+def test_malformed_predicate_rejected_before_page_lookup(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A scalar model value is malformed even if the owner has no page."""
+    for module, name in (
+        (custom_benchmarks, "owned_detail"),
+        (datasets, "publication_exists"),
+        (leaderboard_model_groups, "_owner"),
+    ):
+        monkeypatch.setattr(module, name, AsyncMock(side_effect=HTTPException(404)))
+    response = client.get(path, params={"seat_filters": '[{"model":"Astra"}]'})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("owner", "source"),
+    [
+        (CUSTOM, "live"),
+        (CUSTOM, "stored"),
+        (CUSTOM, "reader"),
+        (DATASET, "live"),
+        (DATASET, "stored"),
+    ],
+)
+def test_model_page_counts_matching_unranked_rows(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, owner: str, source: str
+) -> None:
+    """The last matching model has no rank and still counts towards the page."""
+    page = json.loads(RECORDED.read_text())
+    rows = [
+        {
+            **page["items"][0],
+            **row,
+            "configuration_id": str(row["rank"]),
+            "model_group_id": str(uuid4()),
+            "model_group_name": f"Group {row['rank']}",
+        }
+        for row in GOLDEN["items"]
+    ]
+    for row in rows[2:]:
+        row.update(rank=None, completed_rounds=0, unfinished=True)
+    page.update(benchmark_id=str(OWNER), items=rows, incomplete=rows[2:], total=4)
+    stored = SimpleNamespace(
+        page=page,
+        board_id=uuid4(),
+        page_id=uuid4(),
+        evidence_parts={},
+        computed_at=datetime.now(UTC),
+        owner_computed_at=datetime.now(UTC),
+    )
+    benchmark = (
+        SimpleNamespace(
+            benchmark_id=OWNER, owner_id="other" if source == "reader" else "owner"
+        )
+        if owner == CUSTOM
+        else None
+    )
+    principal = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+    setup = SimpleNamespace(
+        id=GROUP,
+        definition={"task_ids": []},
+        custom_benchmark_id=OWNER if benchmark else None,
+    )
+    context = SimpleNamespace(
+        owner=SimpleNamespace(owner_id=OWNER, benchmark=benchmark, principal=principal),
+        groups=[],
+        tasks=[],
+        row=None if source == "live" else setup,
+    )
+    result = Mock()
+    result.first.return_value = stored
+    result.one_or_none.side_effect = (
+        [(True, False, True), stored]
+        if source == "reader"
+        else [(page, stored.computed_at, {})]
+    )
+    session = SimpleNamespace(execute=AsyncMock(return_value=result))
+    assert isinstance(client.app, FastAPI)
+    client.app.dependency_overrides[deps.get_session] = lambda: session
+    monkeypatch.setattr(
+        leaderboard_model_groups, "_owner", AsyncMock(return_value=context.owner)
+    )
+    monkeypatch.setattr(
+        leaderboard_model_groups, "model_group_context", AsyncMock(return_value=context)
+    )
+    monkeypatch.setattr(models, "is_live_public", lambda _: False)
+    monkeypatch.setattr(models, "scores_state", AsyncMock(return_value=(False, False)))
+    monkeypatch.setattr(models, "reads_stored_setup", AsyncMock(return_value=True))
+    monkeypatch.setattr(leaderboard_sort, "populate_usage", AsyncMock())
+    monkeypatch.setattr(
+        models,
+        "_model_rows",
+        Mock(return_value=[LeaderboardModelRow.model_validate(r) for r in rows]),
+    )
+    response = client.get(
+        f"{owner}/model-groups",
+        params={
+            "seat_filters": json.dumps(GOLDEN["filters"]["seat_filters"]),
+            "offset": 1,
+            "limit": 1,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 2
+    assert [(row["model_group_name"], row["rank"]) for row in body["items"]] == [
+        ("Group 4", None)
+    ]
+    assert [row["model_group_name"] for row in body["incomplete"]] == ["Group 4"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "seat_filters=%5B",
+        'seat_filters=[{"unknown":[]}]',
+        "min_score=NaN",
+        "max_score=inf",
+        "min_score=0.5&max_score=0",
+        "competitor_kind=missing",
+    ],
+)
+def test_invalid_filter_is_unprocessable(client: TestClient, query: str) -> None:
+    """Malformed JSON, unknown fields and impossible ranges have no page."""
+    response = client.get(f"{CUSTOM}?group_id={GROUP}&{query}")
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("path", [DATASET, f"{DATASET}/snapshot"])
+def test_completed_round_keeps_its_original_position(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Carry a filtered round's full rank through both HTTP response models."""
+    from test_stored_dataset_leaderboard_read import (
+        _header,
+        _ScriptedSession,
+        _snapshot_rows,
+        _stored_row,
+        _wire_stored_read,
+    )
+
+    _wire_stored_read(monkeypatch)
+    header = _header(OWNER)
+    row = _stored_row(OWNER)
+    row.payload.update(competitor_kind="single", step_scores={"build": 0.0})
+    result = _snapshot_rows(ranked=[(row, None, None)])
+    result.mappings().all()[0]["rank"] = 4
+    session = _ScriptedSession(
+        header=header, scalars=[header.task_ids], executed=[result]
+    )
+    assert isinstance(client.app, FastAPI)
+    client.app.dependency_overrides[deps.get_session] = lambda: session
+    response = client.get(path, params={"step": "build", "max_score": 0})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [r.get("rank") for r in body["items"]] == [4]
+    assert body["items"][0]["step_scores"] == {"build": 0}

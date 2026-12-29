@@ -40,7 +40,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | agreed |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | agreed |
-| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores and automatic dataset groups built. Filters and UI pending. |
+| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero built. UI pending. |
 
 ## Context
 

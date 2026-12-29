@@ -18,6 +18,7 @@ from ge_api.leaderboard_model_schemas import (
     ModelGroupAudience,
 )
 from ge_api.routers.custom_benchmarks import http_error
+from ge_api.routers.leaderboard_filters import LeaderboardFilters
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
     completion_preview,
@@ -43,6 +44,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_reads import publication_exists
+from ge_api.services.leaderboard_facets import FacetFilter
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
     default_audience,
@@ -113,6 +115,7 @@ async def _operation(
     limit: int = 50,
     offset: int = 0,
     sort: str | None = None,
+    filters: FacetFilter | None = None,
 ):
     """Apply existing owner permissions and serialized optimistic writes."""
     try:
@@ -150,7 +153,13 @@ async def _operation(
         if summary:
             return read_model_summary(context)
         return await model_group_page(
-            session, context, body=body, limit=limit, offset=offset, sort=parsed
+            session,
+            context,
+            body=body,
+            limit=limit,
+            offset=offset,
+            sort=parsed,
+            filters=filters,
         )
     except DatasetGroupForbidden as exc:
         raise HTTPException(403, detail=str(exc)) from exc
@@ -214,6 +223,7 @@ async def benchmark_page(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     sort: Annotated[str | None, Query()] = None,
+    filters: LeaderboardFilters = None,
 ):
     """Read every configured group with global ranks and page ordering."""
     return await _operation(
@@ -224,6 +234,7 @@ async def benchmark_page(
         limit=min(limit, config.max_page_size),
         offset=offset,
         sort=sort,
+        filters=filters,
     )
 
 
@@ -343,6 +354,7 @@ async def dataset_page(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     sort: Annotated[str | None, Query()] = None,
+    filters: LeaderboardFilters = None,
 ):
     """Read the dataset audience's model groups from its eligible round pool."""
     return await _operation(
@@ -354,6 +366,7 @@ async def dataset_page(
         limit=min(limit, config.max_page_size),
         offset=offset,
         sort=sort,
+        filters=filters,
     )
 
 

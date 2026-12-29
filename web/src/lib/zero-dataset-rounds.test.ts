@@ -372,3 +372,38 @@ describe("Zero dataset rounds", () => {
     expect(page?.items.map((row) => row.roundNumber)).toEqual([2]);
   });
 });
+
+describe("team facet rounds", () => {
+  const team = { competitor_kind: "team", team: { label: "Astra/builder", seats: [{ name: "dev", role: "builder", model: "Astra" }] } };
+  const filters = { seat_filters: [{ role: ["builder"] }], min_score: 0.4 };
+  const synced = {
+    ...header, completeRoundCount: 3,
+    completedRows: [
+      { publicRow: { ...complete.publicRow, competitor_kind: "single" } },
+      { publicRow: { ...complete.publicRow, ...team, score: 0.6, round_number: 2 } },
+      { publicRow: { ...complete.publicRow, ...team, score: 0.5, round_number: 3 } },
+    ],
+    incompleteRows: [
+      { ...first, publicRow: { ...first.publicRow, ...team, score_so_far: 0.1 } },
+      { ...held, publicRow: { ...held.publicRow, ...team } },
+    ],
+  };
+
+  it("filters completed rounds before paging and preserves their original ranks", () => {
+    const page = zeroDatasetRoundsToPage(synced, { names, members, query: { ...query, filters, offset: 1 } });
+    expect(page).toMatchObject({ total: 2, offset: 1, limit: 1, items: [{ rank: 3, roundNumber: 3 }],
+      workflows: { roles: ["builder"], counts: { team: 4, single: 1 } } });
+  });
+
+  it("filters score so far before selecting progress and its missing task window", () => {
+    const page = zeroDatasetRoundsToPage(synced, { names, members, query: {
+      section: "progress", filters, missingOffset: 1, missingLimit: 1,
+    } });
+    expect(page).toMatchObject({ incompleteRoundTotal: 1, incompleteRoundOffset: 0,
+      nearestIncompleteRound: { roundKey: query.heldRound, missingTasks: [{ name: "bench/task-3" }] } });
+  });
+
+  it("requires REST for filtered rounds that predate competitor metadata", () => {
+    expect(zeroDatasetRoundsToPage(header, { names, members, query: { ...query, filters } })).toBeUndefined();
+  });
+});

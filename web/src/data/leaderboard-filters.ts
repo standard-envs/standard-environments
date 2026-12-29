@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { filterCompetitors, type CompetitorRow, type FacetFilters } from "@/lib/leaderboard-facets";
+
+const seat = z.object({
+  name: z.string(), role: z.string().optional(), labels: z.record(z.string(), z.string()).optional(),
+  cli: z.string().optional(), model: z.string().optional(), reasoning: z.string().optional(),
+  effective_reasoning: z.string().optional(), harness_version: z.string().optional(), drifted: z.boolean().optional(),
+});
+
+export const competitorSchema = z.object({
+  competitor_kind: z.enum(["single", "team", "unresolved"]).optional(),
+  team: z.object({ label: z.string(), launcher: z.enum(["team", "package"]).optional(), seats: z.array(seat) }).optional(),
+  step_scores: z.record(z.string(), z.number().nullable()).optional(),
+});
+export const workflowsSchema = z.object({
+  modes: z.array(z.enum(["single", "team", "multi_step", "mixed"])), roles: z.array(z.string()),
+  label_keys: z.array(z.string()), steps: z.array(z.string()), counts: z.record(z.string(), z.number()),
+}).optional();
+
+export type Workflows = z.infer<typeof workflowsSchema>;
+
+/** Encode a predicate list as one JSON argument, preserving zero score bounds. */
+export function appendFacetFilters(params: URLSearchParams, filters?: FacetFilters) {
+  if (!filters) return;
+  const { seat_filters, competitor_kind, step, min_score, max_score, include_unscored } = filters;
+  if (seat_filters?.length) params.set("seat_filters", JSON.stringify(seat_filters));
+  if (competitor_kind && competitor_kind !== "all") params.set("competitor_kind", competitor_kind);
+  if (step) params.set("step", step);
+  if (min_score !== undefined) params.set("min_score", String(min_score));
+  if (max_score !== undefined) params.set("max_score", String(max_score));
+  if (include_unscored) params.set("include_unscored", "true");
+}
+
+/** A replica without metadata can still serve an unfiltered request. */
+export function hasFacetFilters(filters?: FacetFilters): filters is FacetFilters {
+  return !!filters && !!(filters.seat_filters?.length || (filters.competitor_kind && filters.competitor_kind !== "all")
+    || filters.step || filters.min_score !== undefined || filters.max_score !== undefined || filters.include_unscored);
+}
+
+/** Require metadata for every candidate, including rows outside the requested slice. */
+export function replicaCompetitors(values: unknown[]): CompetitorRow[] | undefined {
+  const rows: CompetitorRow[] = [];
+  for (const [index, value] of values.entries()) {
+    const result = replicaSchema.safeParse(value);
+    if (!result.success) return undefined;
+    const { competitor_kind, team } = result.data;
+    if (!competitor_kind || (competitor_kind === "team" && !team?.seats.length)) return undefined;
+    rows.push({ ...result.data, competitor_kind, id: String(index), rank: result.data.rank ?? null });
+  }
+  return rows;
+}
+
+/** Keep the stored sort and tie order when selecting matching rows. */
+export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
+  return new Set(filterCompetitors(rows, filters).map((row) => Number(row.id)));
+}
+
+const replicaSchema = competitorSchema.extend({
+  rank: z.number().nullish(), mean_score: z.number().nullish(), score: z.number().nullish(), score_so_far: z.number().nullish(),
+});

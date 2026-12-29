@@ -5981,3 +5981,27 @@ describe("a flagged failed tool result", () => {
     expect(row?.failed).toBe(false);
   });
 });
+
+it("keeps filtered leaderboard snapshot and progress results together when changing facets", async () => {
+  const { client, Wrapper } = wrapper({ gcTime: Infinity });
+  const fetch = vi.fn(/** Return distinct totals for each section and score bound. */ async (url: string) => {
+    const { searchParams, pathname } = new URL(url, "http://localhost");
+    const count = searchParams.get("min_score") === "0" ? 4 : 1;
+    const snapshot = pathname.endsWith("/snapshot");
+    return Response.json({ items: [], offset: 0, limit: 50, task_count: 1, total: snapshot ? count : 0,
+      incomplete_round_total: snapshot ? 0 : count + 1, nearest_incomplete_round: null });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const mounted = renderHook((minimum: number) => useDatasetLeaderboard("dataset-1", "dev-contributor", true,
+    { filters: { min_score: minimum } }, true), { wrapper: Wrapper, initialProps: 0 });
+  try {
+    await waitFor(() => expect(mounted.result.current.data).toMatchObject({ total: 4, incompleteRoundTotal: 5 }));
+    mounted.rerender(0.75);
+    expect(mounted.result.current.data).toBeUndefined();
+    await waitFor(() => expect(mounted.result.current.data).toMatchObject({ total: 1, incompleteRoundTotal: 2 }));
+  } finally {
+    mounted.unmount();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});

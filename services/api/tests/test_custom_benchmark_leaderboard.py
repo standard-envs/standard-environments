@@ -755,6 +755,7 @@ async def test_a_group_page_comes_from_the_saved_group_asked_for(
                 "include_usage": False,
                 "sort": SORT,
                 "evidence": given,
+                "filters": None,
             }
         ]
 
@@ -811,7 +812,13 @@ async def test_a_stored_page_answers_first_and_a_miss_reads_live(
         sort=SORT,
     )
 
-    asked = {"partition_id": "frontier-a", "limit": 7, "offset": 3, "sort": SORT}
+    asked = {
+        "partition_id": "frontier-a",
+        "limit": 7,
+        "offset": 3,
+        "sort": SORT,
+        "filters": None,
+    }
     assert page.revision == ("stored" if stored else "comparison")
     assert seams.stored_asked == [
         asked | {"revision": None, "group_id": group.group_id}

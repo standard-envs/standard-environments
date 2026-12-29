@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T08:55:53.789522Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for seat_filters, leaderboard filters, pageForRead, selectZeroRounds, round_matches_facets, _stored_snapshot_query and useDatasetLeaderboard. Checked the campaign conversion refresh and historical comparison GET observations. Did not reread the full notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T08:55:53.789522Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for seat_filters, leaderboard filters, pageForRead, selectZeroRounds, round_matches_facets, _stored_snapshot_query and useDatasetLeaderboard. Checked the campaign conversion refresh and historical comparison GET observations. Did not reread the full notes."

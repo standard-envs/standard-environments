@@ -1,3 +1,5 @@
+import type { FacetFilters } from "@/lib/leaderboard-facets";
+import { appendFacetFilters, workflowsSchema } from "./leaderboard-filters";
 import { z } from "zod";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import { pageSchema, rowSchema, storedEvidenceSchema } from "./custom-benchmark-leaderboard";
@@ -31,6 +33,7 @@ export const modelGroupSchema = identitySchema.extend({
 });
 /** The saved setup as the panel shows it, read with no evidence behind it. */
 export const modelGroupSummarySchema = z.object({
+  workflows: workflowsSchema,
   settings_id: z.string().uuid().nullable().optional(),
   version: z.string(), task_ids: z.array(z.string().uuid()), groups: z.array(modelGroupSchema),
   archived: z.boolean(), editable: z.boolean(), unavailable: z.boolean(), task_count: z.number(),
@@ -103,8 +106,9 @@ export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId:
 // These pages stay in memory with every benchmark read.
 // The shared query client holds them, and the API admits one read per user and four per process.
 /** Read every saved group with completed rounds, partial coverage and original evidence. */
-export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal, limit = 50) {
+export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal, limit = 50, filters?: FacetFilters) {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  appendFacetFilters(params, filters);
   if (sort.length) params.set("sort", sort.join(","));
   return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
 }

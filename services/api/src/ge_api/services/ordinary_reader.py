@@ -22,6 +22,7 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
+from ge_api.services.leaderboard_facets import FacetFilter
 from ge_api.services.leaderboard_sort import SortKey
 from ge_api.services.organization_access import own_organizations
 from ge_api.services.run_group_membership import group_job_membership
@@ -149,6 +150,7 @@ async def reader_stored_page(
     sort: Sequence[SortKey],
     offset: int,
     limit: int,
+    filters: FacetFilter | None = None,
 ) -> LeaderboardModelPage | None:
     """The page stored for the ordinary readers, cut for this read, when *principal* is
     one; None, logged by reason, leaves the caller its own path, never Building."""
@@ -204,6 +206,7 @@ async def reader_stored_page(
     updating, stale = flags
     return stored_page_window(
         page,
+        filters=filters,
         sort=sort,
         offset=offset,
         limit=limit,

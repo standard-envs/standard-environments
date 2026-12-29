@@ -312,3 +312,20 @@ it("keeps Standard and community pages strict about missing judges", /** Reject 
   delete standardRow.model_group_name;
   expect(pageSchema.safeParse({ ...emptyPage(), items: [standardRow], incomplete: [] }).success).toBe(true);
 });
+
+it("encodes same-seat filters and zero score bounds on both owners' Standard and Model pages", async () => {
+  const filters = { seat_filters: [{ labels: { "team & rank": ["A+B"] } }], competitor_kind: "team" as const,
+    step: "stage #1", min_score: 0, max_score: 0.5, include_unscored: true };
+  const fetch = serve({ ...pageFields, items: [], incomplete: [], total: 0 });
+  for (const owner of ["custom", "dataset"] as const) {
+    await GROUP_OWNERS[owner].page("empty", { revision: null, groupId: "group", offset: 1, filters });
+    await fetchModelGroupPage(owner, "empty", "custom", 1, [], undefined, 50, filters);
+  }
+  expect(fetch.mock.calls).toHaveLength(4);
+  for (const [url] of fetch.mock.calls) {
+    expect(Object.fromEntries(new URL(url, "http://localhost").searchParams)).toMatchObject({
+      seat_filters: JSON.stringify(filters.seat_filters), competitor_kind: "team", step: "stage #1",
+      min_score: "0", max_score: "0.5", include_unscored: "true", offset: "1",
+    });
+  }
+});

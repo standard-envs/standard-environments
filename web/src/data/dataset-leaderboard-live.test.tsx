@@ -1122,3 +1122,29 @@ it("keeps a stable Zero snapshot data reference across rerenders in useDatasetLe
   const after = (seen.at(-1) as { data: unknown }).data;
   expect(after).toBe(before);
 });
+
+it("selects filtered round contributors and gap members before paging the Zero header", async () => {
+  enableZeroRuntime();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const view = renderZeroLeaderboard(client, { query: { filters: { competitor_kind: "team" } } });
+  await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: DATASET_A } }))).toBe(true));
+  const solo = makeZeroCompletedRow("solo", "user-1");
+  const done = makeZeroCompletedRow("done", "user-2");
+  const first = makeZeroIncompleteRow("first");
+  const partial = makeZeroIncompleteRow("partial", "edd0bd3f-cd1b-43df-94b6-dd3528b9a7ba", [3], "user-2");
+  const team = { competitor_kind: "team", team: { label: "Astra", seats: [{ name: "developer", model: "Astra" }] } };
+  act(() => boardOf()(makeZeroHeader(DATASET_A, "unused", {
+    completeRoundCount: 2,
+    completedRows: [{ ...solo, publicRow: { ...solo.publicRow, competitor_kind: "single" } },
+      { ...done, publicRow: { ...done.publicRow, ...team } }],
+    incompleteRows: [{ ...first, publicRow: { ...first.publicRow, competitor_kind: "single" } },
+      { ...partial, publicRow: { ...partial.publicRow, ...team } }],
+  }), "complete"));
+  expect(screen.getByTestId("state")).toHaveTextContent("rows:done|prog:partial");
+  act(() => {
+    membersOf(DATASET_A, [3])([makeZeroMember(3)], "complete");
+    namesOf(["user-2"])([{ userId: "user-2", displayName: "Alice", role: "contributor" }], "complete");
+  });
+  expect(view.current.data).toMatchObject({ total: 1, items: [{ rank: 2, contributors: [{ name: "Alice" }] }],
+    nearestIncompleteRound: { missingTasks: [{ name: "bench/task-3" }] } });
+});

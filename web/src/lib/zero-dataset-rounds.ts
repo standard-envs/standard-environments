@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { hasFacetFilters, matchingIndices, replicaCompetitors, type Workflows } from "@/data/leaderboard-filters";
+import { extractWorkflowFacets, type CompetitorRow, type FacetFilters } from "./leaderboard-facets";
+import { byCodePoint } from "./by-code-point";
 import {
   datasetLeaderboardFromWire,
   type DatasetLeaderboardPage,
@@ -15,12 +18,14 @@ const publicRowSchema = z.object({
 }).passthrough();
 
 type Row = {
+  readonly rank?: number;
   readonly publicRow?: unknown;
   readonly roundId?: string | null;
   readonly completedRound?: { readonly latestAnalysisId?: string | null } | null;
   readonly missingOrdinals?: readonly number[] | null;
 };
 type Header = {
+  readonly workflows?: Workflows;
   readonly taskCount?: number | null;
   readonly completeRoundCount: number;
   readonly scoresUpdating: boolean;
@@ -77,8 +82,39 @@ export function selectZeroIncompleteRow<R extends Row>(rows: readonly R[], query
   return { row, index, incompleteOffset: clamped ? index : requested, missingOffset, missingLimit, wanted: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + missingLimit) : EMPTY_ORDINALS };
 }
 
+/** Describe observed rounds before filtering. Only REST also knows the task flags. */
+function observedWorkflows(rows: CompetitorRow[]): NonNullable<Workflows> {
+  const { roles, labels, steps, kinds } = extractWorkflowFacets(rows);
+  const { single = 0, team = 0, unresolved = 0 } = kinds;
+  const modes: NonNullable<Workflows>["modes"] = [];
+  if (single) modes.push("single");
+  if (team) modes.push("team");
+  if (steps.length) modes.push("multi_step");
+  if (single && team) modes.push("mixed");
+  return { modes, roles, label_keys: Object.keys(labels).sort(byCodePoint), steps, counts: { single, team, unresolved } };
+}
+
+/** Select the same rounds for paging, contributor names and missing-task membership. */
+export function selectZeroRounds<H extends Header>(header: H, filters?: FacetFilters): H | undefined {
+  const { completedRows, incompleteRows } = header;
+  const rows = replicaCompetitors([...completedRows, ...incompleteRows].map((row) => row.publicRow));
+  if (!rows || completedRows.length !== header.completeRoundCount) return hasFacetFilters(filters) ? undefined : header;
+  const workflows = observedWorkflows(rows);
+  if (!hasFacetFilters(filters)) return { ...header, workflows };
+  const matches = matchingIndices(rows, filters);
+  const completed = completedRows.flatMap((row, index) => matches.has(index) ? [{ ...row, rank: index + 1 }] : []);
+  return { ...header, workflows, completedRows: completed, completeRoundCount: completed.length,
+    incompleteRows: incompleteRows.filter((_, index) => matches.has(completedRows.length + index)) };
+}
+
 /** Map a published Zero board and its current missing-task window to the REST client shape. */
-export function zeroDatasetRoundsToPage(header: Header, { names, members, query = {} }: Options): DatasetLeaderboardPage | undefined {
+export function zeroDatasetRoundsToPage(header: Header, options: Options): DatasetLeaderboardPage | undefined {
+  const selected = selectZeroRounds(header, options.query?.filters);
+  return selected && selectedZeroRoundsToPage(selected, options);
+}
+
+/** Page the selected rounds after resolving their contributors and missing tasks. */
+export function selectedZeroRoundsToPage(header: Header, { names, members, query = {} }: Options): DatasetLeaderboardPage | undefined {
   if (header.taskCount == null) return undefined;
   const showCompleted = query.section !== "progress";
   const showProgress = query.section !== "completed";
@@ -105,8 +141,9 @@ export function zeroDatasetRoundsToPage(header: Header, { names, members, query 
   const offset = query.offset ?? 0;
   const completedRows = query.limit == null ? header.completedRows.slice(offset) : header.completedRows.slice(offset, offset + query.limit);
   return datasetLeaderboardFromWire({
+    workflows: header.workflows,
     items: showCompleted ? completedRows.map((row) => ({
-      ...publicRow(row, names), round_id: row.roundId ?? null, latest_analysis_id: row.completedRound?.latestAnalysisId ?? null,
+      ...publicRow(row, names), rank: row.rank, round_id: row.roundId ?? null, latest_analysis_id: row.completedRound?.latestAnalysisId ?? null,
     })) : [],
     total: showCompleted ? header.completeRoundCount : 0,
     limit: query.limit ?? Math.max(1, header.completedRows.length),
