@@ -258,7 +258,7 @@ for the worker: the fork facts that depend on what the account can read
 hold a task a teammate has a version of, and its run counts on tasks where a run was retried
 or regraded on a teammate's version ([Analyze board](analyze-board.md)).
 
-**Where members find it.** Evaluations (`/tasks`) splits My organization by category
+**Where members find it.** Hub (`/tasks`) splits My organization by category
 (`organization-work.tsx`, sharing one `useSharedOrganization` lookup): teammates' private
 benchmarks appear as a conditional My organization tab inside My benchmarks
 (`benchmarks-pane.tsx`, `GET /custom-benchmarks?organization=true`), and teammates' private
@@ -475,7 +475,7 @@ list, so an open tab asks for a new token and Zero runs its queries again
 Since STA-1061 (slice 1.4), the web app has no Organizations Settings page, member or
 invitation hooks, or `useZeroOrganizationDetail` / `useZeroOrganizationInvitations`
 readers. `useBillingOrganizations` and `fetchBillingOrganizations` (`GET /organizations`)
-remain for Evaluations (`tasks/organization-work.tsx`), the one page in this repository
+remain for Hub (`tasks/organization-work.tsx`), the one page in this repository
 that calls them since STA-1061 slice 1.1.
 
 **Reads.** Zero answers first: `useBillingOrganizations` reads `billingOrganizations.usable`
