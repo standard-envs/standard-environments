@@ -32,23 +32,32 @@ def _record_build(
     path.write_text(json.dumps([row]))
 
 
+@pytest.fixture(scope="module")
+def control_plane_builder() -> Any:
+    """Load the shared image builder once for control-plane provenance tests."""
+    return _load()
+
+
 def test_bake_controller_changes_context_but_guest_recipe_does_not(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, control_plane_builder: Any
 ) -> None:
     """Private guest-only changes reuse the image; controller changes do not."""
-    from test_build_hosted_image_paired import _init_hosted_repo
-
-    mod = _load()
+    mod = control_plane_builder
     monkeypatch.setattr(mod, "_archive", lambda *_args: None)
     monkeypatch.setattr(mod, "_run_hosted_script", lambda *_args: None)
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     hosted = tmp_path / "hosted"
-    _init_hosted_repo(hosted)
+    hosted.mkdir()
+    _git(hosted, "init", "-q")
+    (hosted / "ge_hosted").mkdir()
+    (hosted / "ge_hosted/__init__.py").write_text("")
+    (hosted / "scripts").mkdir()
     controller = hosted / "scripts" / "sandbox_bake_job.py"
     controller.write_text("controller v1\n")
     recipe = hosted / "sandbox_image" / "install.sh"
     recipe.parent.mkdir()
     recipe.write_text("recipe v1\n")
-    _git(hosted, "add", "scripts/sandbox_bake_job.py", "sandbox_image")
+    _git(hosted, "add", "ge_hosted", "scripts/sandbox_bake_job.py", "sandbox_image")
     _git(hosted, "commit", "-qm", "initial inputs")
 
     def context_digest(label: str) -> str:
@@ -75,10 +84,10 @@ def test_bake_controller_changes_context_but_guest_recipe_does_not(
 
 
 def test_a_control_plane_hit_requires_the_baked_runner_contract(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, control_plane_builder: Any
 ) -> None:
     """Contract and staged-file changes rename the image; a mismatched hit builds."""
-    mod = _load()
+    mod = control_plane_builder
     row = mod.IMAGES["control-plane"]
     _git(tmp_path, "init", "-q")
     _commit(tmp_path, "scripts/hosted_image_apt.sh", "apt program")

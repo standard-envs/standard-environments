@@ -558,21 +558,37 @@ def test_a_paired_control_plane_stages_the_team_harness_wheel(
     assert wheel.read_text() == f"{core_sha} {asked}"
 
 
+@pytest.fixture(scope="module")
+def paired_app_builder() -> Any:
+    """Load the builder once for the paired app staging tests."""
+    return _load()
+
+
+def _init_bake_hosted(hosted: Path) -> None:
+    """Create the hosted paths needed by bake-script staging."""
+    hosted.mkdir()
+    _git(hosted, "init", "-q")
+    (hosted / "ge_hosted").mkdir()
+    (hosted / "ge_hosted/__init__.py").write_text("")
+    (hosted / "scripts").mkdir()
+
+
 def test_paired_app_stages_bake_controller_from_selected_commit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paired_app_builder: Any
 ) -> None:
     """Bake scripts come from the selected pair without the private guest recipe."""
-    mod = _load()
+    mod = paired_app_builder
     monkeypatch.setattr(mod, "_archive", lambda *_args: None)
     monkeypatch.setattr(mod, "_run_hosted_script", lambda *_args: None)
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     hosted = tmp_path / "hosted"
-    _init_hosted_repo(hosted)
+    _init_bake_hosted(hosted)
     names = ("bake_sandbox_base.py", "sandbox_bake_inputs.py", "sandbox_bake_job.py")
     for name in names:
         (hosted / "scripts" / name).write_text(f"selected {name}\n")
     (hosted / "sandbox_image").mkdir()
     (hosted / "sandbox_image" / "install.sh").write_text("private recipe\n")
-    _git(hosted, "add", "scripts", "sandbox_image")
+    _git(hosted, "add", "ge_hosted", "scripts", "sandbox_image")
     _git(hosted, "commit", "-qm", "controller")
     selected = _git(hosted, "rev-parse", "HEAD").strip()
     for name in names:
@@ -590,17 +606,18 @@ def test_paired_app_stages_bake_controller_from_selected_commit(
 
 
 def test_paired_app_supports_older_and_dirty_hosted_checkouts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paired_app_builder: Any
 ) -> None:
     """Old pairs stage available scripts; dirty pairs use working-tree contents."""
-    mod = _load()
+    mod = paired_app_builder
     monkeypatch.setattr(mod, "_archive", lambda *_args: None)
     monkeypatch.setattr(mod, "_run_hosted_script", lambda *_args: None)
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     hosted = tmp_path / "hosted"
-    _init_hosted_repo(hosted)
+    _init_bake_hosted(hosted)
     baker = hosted / "scripts" / "bake_sandbox_base.py"
     baker.write_text("old baker\n")
-    _git(hosted, "add", "scripts/bake_sandbox_base.py")
+    _git(hosted, "add", "ge_hosted", "scripts/bake_sandbox_base.py")
     _git(hosted, "commit", "-qm", "old baker")
     old = _git(hosted, "rev-parse", "HEAD").strip()
     baker.write_text("dirty baker\n")
