@@ -35,6 +35,7 @@ from ge_api.services.controlled_taxonomy_rollout import (
     TaxonomyExit,
     taxonomy_fallback,
     taxonomy_fallback_route,
+    taxonomy_mode,
     taxonomy_scope,
 )
 from ge_api.services.controlled_taxonomy_status import controlled_taxonomy_status
@@ -65,11 +66,14 @@ async def run_application_taxonomy_rollout(
     storage: ObjectStorage,
 ) -> int:
     """Freeze a stage's scope and commit bounded batches under the taxonomy lease."""
-    if settings.taxonomy_fallback_transport not in {"none", "subscription"} or (
-        args.task_id
-    ):
+    if settings.taxonomy_fallback_transport not in {"none", "subscription"}:
         raise ControlledBackfillInvalidSelection(
-            "application mode requires no paid fallback and a backlog scope"
+            "application mode requires no paid fallback"
+        )
+    correction = bool(args.task_id)
+    if correction and (not args.apply or taxonomy_scope(args) != "all"):
+        raise ControlledBackfillInvalidSelection(
+            "application correction requires --apply and no scope filter"
         )
     if args.budget_ledger is None or args.total_cost_usd is None:
         raise ControlledBackfillInvalidSelection(
@@ -121,6 +125,14 @@ async def run_application_taxonomy_rollout(
     scope = taxonomy_scope(args)
     stage_identity = {
         **identity,
+        **(
+            {
+                "mode": taxonomy_mode(args),
+                "task_ids": sorted(str(task_id) for task_id in args.task_id),
+            }
+            if correction
+            else {}
+        ),
         "commit_sha": commit_sha,
         "apply": args.apply,
         "scope": scope,
@@ -135,17 +147,20 @@ async def run_application_taxonomy_rollout(
     # Shared-key stages append commits while the request ledger owns exact costs.
     records = read_records(args.report_json)
     if not records:
-        async with session_scope(settings) as session:
-            candidates = await lease.run(
-                controlled_taxonomy_candidate_task_ids(
-                    session,
-                    limit=None if args.apply else args.max_tasks,
-                    scope=scope,
-                    sample_seed=args.seed
-                    if not args.apply and scope == "current"
-                    else None,
+        if correction:
+            candidates = tuple(args.task_id)
+        else:
+            async with session_scope(settings) as session:
+                candidates = await lease.run(
+                    controlled_taxonomy_candidate_task_ids(
+                        session,
+                        limit=None if args.apply else args.max_tasks,
+                        scope=scope,
+                        sample_seed=args.seed
+                        if not args.apply and scope == "current"
+                        else None,
+                    )
                 )
-            )
         append_record(
             args.report_json,
             {
@@ -264,7 +279,7 @@ async def run_application_taxonomy_rollout(
                 if attempted_unresolved - completed:
                     exit_status = TaxonomyExit.UNRESOLVED
                 break
-            if args.apply:
+            if args.apply and not correction:
                 async with session_scope(settings) as session:
                     assigned = set(
                         await lease.run(
@@ -320,7 +335,8 @@ async def run_application_taxonomy_rollout(
                                 concurrency=(
                                     args.concurrency if remaining_cost > 0 else 1
                                 ),
-                                candidate_task_ids=selected,
+                                task_ids=selected if correction else None,
+                                candidate_task_ids=None if correction else selected,
                                 scope=scope,
                                 max_cost_usd=(
                                     remaining_cost if remaining_cost > 0 else None

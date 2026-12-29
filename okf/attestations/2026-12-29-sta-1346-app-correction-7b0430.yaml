@@ -1,0 +1,19 @@
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "agy/sta-1346-app-correction"
+  at: "2026-12-29T06:11:38.812471Z"
+  kind: reread
+  status: pass
+  method: "Re-read Explicit correction section (lines 433-458) against application_taxonomy_rollout.py:69-77,125-163,282,338-339, cli.py:3183-3234, and controlled_taxonomy_rollout.py:1036-1051."
+  details: "Updated Explicit correction to note both provider mode (capped key) and application mode (with --budget-ledger and --total-cost-usd, including through the gateway) accept --task-id with --apply."
+- note: "okf/adrs/adr-0087-classification-through-the-gateway.md"
+  by: "agy/sta-1346-app-correction"
+  at: "2026-12-29T06:11:41.080178Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for application_taxonomy_rollout.py. Read lines 1-91; searched for task-id and correction (no matches). Gateway routing, settings, and provider-vs-application key behavior are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-1346-app-correction"
+  at: "2026-12-29T06:11:43.194767Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for application_taxonomy_rollout.py. Read lines 195-265 and 410-490; searched for budget-mode, task-id, and correction. Neither says application mode refuses --task-id; rest of the 1295-line note was not re-read."
