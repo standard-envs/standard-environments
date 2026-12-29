@@ -57,9 +57,9 @@ export function replicaCompetitors(values: unknown[], requireEnriched = false): 
 }
 
 // Match the REST limit. On 2026-12-29 about 9 KB of filters produced 1,000 EXISTS clauses.
-const MAX_SEAT_FILTERS = 16;
+export const MAX_SEAT_FILTERS = 16;
 // Match the REST limits. On 2026-12-29 one predicate could still carry unlimited label lists and choices.
-const MAX_SEAT_FILTERS_BYTES = 4096;
+export const MAX_SEAT_FILTERS_BYTES = 4096;
 const MAX_SEAT_LABEL_KEYS = 64;
 const MAX_SEAT_CHOICES = 128;
 
@@ -76,20 +76,18 @@ function invalidText(value: string) {
   return value.includes("\0") || /[\uD800-\uDFFF]/u.test(value);
 }
 
-/** Keep the stored sort and tie order. Defer invalid filters to REST. */
-export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
-  const { min_score: low, max_score: high, step } = filters;
-  if ((low !== undefined && !Number.isFinite(low)) || (high !== undefined && !Number.isFinite(high))
-    || (low !== undefined && high !== undefined && low > high) || (step && invalidText(step))) return undefined;
-  const predicates = filters.seat_filters;
-  if (predicates?.length && new TextEncoder().encode(JSON.stringify(predicates)).length > MAX_SEAT_FILTERS_BYTES) return undefined;
+/** Validate text and count distinct predicates, label lists and choices as REST does. */
+export function normalizeSeatPredicates(predicates: SeatPredicate[], { dropEmpty = false } = {}) {
   const distinct = new Map<string, SeatPredicate>();
   let labelCount = 0, choiceCount = 0;
-  for (const predicate of predicates ?? []) {
+  for (const predicate of predicates) {
     const { labels, ...fields } = predicate;
     const values = choices(fields), keys = choices(labels ?? {});
     if (Object.keys(labels ?? {}).some(invalidText) || [...values, ...keys].some(([, options]) => options.some(invalidText))) return undefined;
-    if (!values.length && !keys.length) return undefined;
+    if (!values.length && !keys.length) {
+      if (dropEmpty) continue;
+      return undefined;
+    }
     const identity = JSON.stringify([values, keys]);
     if (distinct.has(identity)) continue;
     distinct.set(identity, predicate);
@@ -97,7 +95,23 @@ export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
     for (const [, options] of [...values, ...keys]) choiceCount += options.length;
     if (distinct.size > MAX_SEAT_FILTERS || labelCount > MAX_SEAT_LABEL_KEYS || choiceCount > MAX_SEAT_CHOICES) return undefined;
   }
-  const normalized = { ...filters, seat_filters: [...distinct.values()] };
+  return [...distinct.values()];
+}
+
+/** Check the decoded JSON length against the seat-filter wire limit. */
+export function fitsSeatFilterBytes(json: string) {
+  return new TextEncoder().encode(json).length <= MAX_SEAT_FILTERS_BYTES;
+}
+
+/** Keep the stored sort and tie order. Defer invalid filters to REST. */
+export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
+  const { min_score: low, max_score: high, step, seat_filters = [] } = filters;
+  if ((low !== undefined && !Number.isFinite(low)) || (high !== undefined && !Number.isFinite(high))
+    || (low !== undefined && high !== undefined && low > high) || (step && invalidText(step))) return undefined;
+  if (seat_filters.length && !fitsSeatFilterBytes(JSON.stringify(seat_filters))) return undefined;
+  const predicates = normalizeSeatPredicates(seat_filters);
+  if (!predicates) return undefined;
+  const normalized = { ...filters, seat_filters: predicates };
   return new Set(filterCompetitors(rows, normalized).map((row) => Number(row.id)));
 }
 

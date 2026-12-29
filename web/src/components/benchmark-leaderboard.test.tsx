@@ -961,6 +961,39 @@ describe("BenchmarkLeaderboard", () => {
       expect(plan).toHaveBeenLastCalledWith(expect.objectContaining({ incompleteOffset: 1 }), null, null, null);
     });
 
+    it("keeps a launching Library round through shared filter navigation", async () => {
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, regrades: [], requests: [{ idempotency_key: "complete-round:filter", selection: { mode: "subset", task_ids: ["t1", "t2", "t3", "t4"] } }],
+      });
+      const result = Promise.withResolvers<runGroupsApi.RunGroup>();
+      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockReturnValue(result.promise);
+      const workflows: datasetApi.DatasetLeaderboardPage["workflows"] = {
+        modes: ["team", "mixed", "single"], roles: [], label_keys: [], steps: [], counts: { single: 1, team: 1 },
+      };
+      const groupId = "11111111-1111-4111-8111-111111111111";
+      const first = keyedProgress(1, 236);
+      vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
+      const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async (_id, _signal, query) =>
+        settledBoard({ incompleteRoundTotal: 1, nearestIncompleteRound: query?.filters?.competitor_kind === "team" ? keyedProgress(2, 238) : first }));
+      onTestFinished(() => window.history.replaceState(null, "", "/"));
+      renderLeaderboard();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Launch 4 tasks" }));
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1), { timeout: 400 });
+      act(() => {
+        window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&kind=team`);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await act(async () => result.resolve({ groupId } as runGroupsApi.RunGroup));
+
+      expect(await screen.findByRole("link", { name: "Open run group" }, { timeout: 400 })).toHaveAttribute("href", `/benchmarks/${APEX_AGENTS.id}?view=runs&group=${groupId}`);
+      expect(progress.mock.lastCall?.[2]?.filters).toBeUndefined();
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      expect(await screen.findByRole("button", { name: "Complete this round (2 tasks)" })).toBeVisible();
+      expect(progress.mock.lastCall?.[2]?.filters?.competitor_kind).toBe("team");
+    });
+
     it("pages a held round's missing tasks after a wake moves it", async () => {
       const user = userEvent.setup();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue(subsetPlan("complete-round:paged"));
@@ -2079,6 +2112,25 @@ describe("BenchmarkLeaderboard Zero reads", () => {
     expect(workflow).toHaveTextContent("Team leaderboard");
     expect(workflow).toHaveTextContent("Multi-step");
     expect(within(workflow).queryByLabelText("Step")).not.toBeInTheDocument();
+  });
+
+  it("shows a completed Library team's stored rank and roster", async () => {
+    vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [] });
+    renderWithZero();
+    await waitFor(() => expect(sync.views.some((view) => JSON.stringify(view.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    const row = zeroCompleted("gpt-5");
+    const team = { label: "Builder and reviewer", launcher: "package", seats: [{ name: "builder-01", role: "builder" }] };
+    act(() => boardListener()({
+      datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000,
+      taskCount: 4, completeRoundCount: 1, scoresUpdating: false, scoresStale: false, incompleteRows: [],
+      completedRows: [{ ...row, rank: 7, publicRow: { ...row.publicRow, competitor_kind: "team", team, workflow_enriched: true } }],
+    }, "complete"));
+
+    const table = await screen.findByRole("table", { name: "Benchmark leaderboard" });
+    expect(within(table).getByRole("columnheader", { name: "Rank" })).toBeVisible();
+    expect(within(within(table).getByRole("row", { name: /Builder and reviewer/ })).getByRole("cell", { name: "7" })).toBeVisible();
+    fireEvent.click(within(table).getByRole("button", { name: /member.*Builder and reviewer/ }));
+    expect(within(screen.getByRole("table", { name: "Builder and reviewer roster" })).getByText("builder-01")).toBeVisible();
   });
 
   it("uses the overall score for an unsupported step on a stored Library leaderboard", async () => {

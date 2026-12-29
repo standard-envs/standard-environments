@@ -23,6 +23,9 @@ export type FacetFilters = {
 };
 type Group<T> = { key: string; rows: T[]; lineups: number };
 
+export const LEADERBOARD_GROUP_FIELDS = [["lineup", "Lineup"], ["role", "Role"], ["seat", "Seat"], ["model", "Model"],
+  ["reasoning", "Reasoning"], ["harness", "Harness"], ["score_bucket", "Score band"]] as const;
+
 /** Rank order, with an unranked row last. */
 function byRank(a: CompetitorRow, b: CompetitorRow): number {
   return (a.rank ?? Infinity) - (b.rank ?? Infinity);

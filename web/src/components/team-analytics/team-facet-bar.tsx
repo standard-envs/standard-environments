@@ -1,15 +1,13 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { Workflows } from "@/data/leaderboard-filters";
+import { fitsSeatFilterBytes, MAX_SEAT_FILTERS, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
 import { byCodePoint } from "@/lib/by-code-point";
-import { extractWorkflowFacets, type CompetitorRow, type FacetFilters, type SeatPredicate } from "@/lib/leaderboard-facets";
+import { extractWorkflowFacets, LEADERBOARD_GROUP_FIELDS, type CompetitorRow, type FacetFilters, type SeatPredicate } from "@/lib/leaderboard-facets";
 import type { useWorkflowScope } from "@/lib/workflow-scope-url";
 
-const GROUP_FIELDS = [["lineup", "Lineup"], ["role", "Role"], ["seat", "Seat"], ["model", "Model"],
-  ["reasoning", "Reasoning"], ["harness", "Harness"], ["score_bucket", "Score band"]];
 const SEAT_FIELDS = { seat: "Seat", role: "Role", model: "Model", reasoning: "Reasoning", harness: "Harness" } as const;
 const KINDS = [["all", "All"], ["single", "Single"], ["team", "Teams"], ["unresolved", "Unresolved"]] as const;
 
@@ -57,22 +55,24 @@ function readPredicate(data: FormData, index: number, keys: string[]): SeatPredi
   return Object.fromEntries(labels.length ? [...fields, ["labels", Object.fromEntries(labels)]] : fields);
 }
 
-/** Edit one or two same-seat predicates and the score bounds together. */
+/** Edit same-seat predicates and score bounds together. */
 function FilterForm({ filters, rows, workflows, team, apply }: {
   filters?: FacetFilters; rows: CompetitorRow[]; workflows: Workflows; team: boolean; apply: (filters: FacetFilters) => void;
 }) {
   const held = filters?.seat_filters ?? [];
-  const [count, setCount] = useState(Math.max(1, held.length));
-  const indices = Array.from({ length: count }, (_, index) => index);
-  const [rangeError, setRangeError] = useState(false);
+  const [indices, setIndices] = useState(() => Array.from({ length: Math.max(1, held.length) }, (_, index) => index));
+  const nextIndex = useRef(indices.length);
+  const [error, setError] = useState("");
   const observed = extractWorkflowFacets(rows);
   const keys = unique(workflows?.label_keys ?? [], Object.keys(observed.labels), ...held.map((item) => Object.keys(item.labels ?? {})));
   const choices = { seat: unique(rows.flatMap((row) => row.team?.seats.map((seat) => seat.name) ?? [])),
     role: unique(workflows?.roles ?? [], observed.roles), model: observed.models, reasoning: observed.reasoning, harness: observed.harnesses };
 
-  let seatButtonLabel = "Remove last seat filter";
-  if (count === 1) seatButtonLabel = "Add second seat filter";
-  else if (count === 2) seatButtonLabel = "Remove second seat filter";
+  /** Keep each fieldset's input values stable when another predicate is removed. */
+  function addPredicate() {
+    const index = nextIndex.current++;
+    setIndices((current) => [...current, index]);
+  }
 
   /** Commit the draft after validating that the two score bounds are ordered. */
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -81,30 +81,36 @@ function FilterForm({ filters, rows, workflows, team, apply }: {
     const min = data.get("min_score"), max = data.get("max_score");
     const min_score = min ? Number(min) : undefined, max_score = max ? Number(max) : undefined;
     if (min_score !== undefined && max_score !== undefined && min_score > max_score) {
-      setRangeError(true);
+      setError("Minimum score must be at most the maximum score.");
       return;
     }
-    setRangeError(false);
     const seat_filters = team ? indices.map((index) => readPredicate(data, index, keys)).filter((item) => Object.keys(item).length) : filters?.seat_filters;
+    if (seat_filters?.length && (!fitsSeatFilterBytes(JSON.stringify(seat_filters)) || !normalizeSeatPredicates(seat_filters))) {
+      setError("Reduce the number or length of seat filter values and try again.");
+      return;
+    }
+    setError("");
     apply({ ...filters, seat_filters, min_score, max_score, include_unscored: data.has("include_unscored") || undefined });
   }
 
   return <form onSubmit={submit} className="space-y-2">
-    {team && indices.map((index) => <fieldset key={index} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-end gap-2">
-      <legend className="mb-1 text-muted">{["Seat filter", "Second seat filter"][index] ?? `Seat filter ${index + 1}`}</legend>
+    {team && indices.map((index, position) => <fieldset key={index} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-end gap-2">
+      <legend className="mb-1 text-muted">{["Seat filter", "Second seat filter"][position] ?? `Seat filter ${position + 1}`}</legend>
       {(Object.keys(SEAT_FIELDS) as (keyof typeof SEAT_FIELDS)[]).map((field) => <SuggestionInput key={field}
         label={SEAT_FIELDS[field]} name={`${index}:${field}`} choices={choices[field]} values={held[index]?.[field]} />)}
       {keys.map((key) => <SuggestionInput key={key} label={`Label: ${key}`} name={`${index}:label:${key}`}
         choices={Object.hasOwn(observed.labels, key) ? observed.labels[key] : []} values={held[index]?.labels?.[key]} />)}
+      {position > 0 && <Button size="sm" type="button" aria-label={`Remove seat filter ${position + 1}`}
+        onClick={() => setIndices((current) => current.filter((value) => value !== index))}>Remove</Button>}
     </fieldset>)}
     <div className="flex flex-wrap items-end gap-2">
-      {team && <Button size="sm" type="button" onClick={() => setCount(count === 1 ? 2 : count - 1)}>{seatButtonLabel}</Button>}
+      {team && <Button size="sm" type="button" disabled={indices.length >= MAX_SEAT_FILTERS} onClick={addPredicate}>Add seat filter</Button>}
       <label className="grid gap-1">Minimum score<input className="input w-28" type="number" step="any" name="min_score" defaultValue={filters?.min_score} /></label>
       <label className="grid gap-1">Maximum score<input className="input w-28" type="number" step="any" name="max_score" defaultValue={filters?.max_score} /></label>
       <label className="flex items-center gap-2 py-1"><input type="checkbox" name="include_unscored" defaultChecked={filters?.include_unscored} />Include unscored</label>
       <Button variant="primary" size="sm" type="submit">Apply filters</Button>
     </div>
-    {rangeError && <p role="alert" className="text-warn">Minimum score must be at most the maximum score.</p>}
+    {error && <p role="alert" className="text-warn">{error}</p>}
   </form>;
 }
 
@@ -123,7 +129,7 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
     className="flex flex-wrap items-center gap-3 rounded border border-border-soft bg-panel p-3 text-sm">
     <span className="text-muted">Filters active</span>{clear}
   </section> : null;
-  const fields = team ? [...GROUP_FIELDS, ...(workflows?.label_keys ?? []).map((key) => [`label:${key}`, `Label: ${key}`])] : GROUP_FIELDS.slice(-1);
+  const fields = team ? [...LEADERBOARD_GROUP_FIELDS, ...(workflows?.label_keys ?? []).map((key) => [`label:${key}`, `Label: ${key}`])] : LEADERBOARD_GROUP_FIELDS.slice(-1);
   const kinds = KINDS.filter(/** Offer each competitor kind when the benchmark supports it. */ ([kind]) =>
     kind === "all" || (kind === "unresolved" && unresolved > 0) || (kind === "single" && showSingle) || (kind === "team" && team));
 

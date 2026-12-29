@@ -543,6 +543,9 @@ The workflow query parameters travel across benchmark tabs. Changing a filter st
 the first page. A Standard comparison's REST placeholder retains scores while paging or sorting
 within the same filter set and authorization scope. Active filters can be cleared on a comparison with
 no workflow controls. The filter editor preserves each allowed value in a shared seat predicate.
+Shared links ignore empty seat predicates, reject predicate lists that exceed the REST limits,
+and discard unsupported grouping names. The Library Standard completion action holds the current
+filters until release, then applies any change from a shared link or browser history.
 Changing viewers or losing access to a leaderboard clears the workflow selection. A custom benchmark
 detail refusal (401, 403 or 404) clears it even before the Leaderboard mounts and keeps the selected
 tab and comparison in the address. A new Zero withdrawal clears it when no replacement page

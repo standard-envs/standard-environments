@@ -2,15 +2,15 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, hasFacetFilters, type Workflows } from "@/data/leaderboard-filters";
-import type { FacetFilters } from "@/lib/leaderboard-facets";
+import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
+import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
 import { replaceUrl } from "@/lib/url-view";
 
 const EVENT = "ge-leaderboard-workflow";
 const PARAMS = ["kind", "step", "group_by", "seat_filter", "min_score", "max_score", "include_unscored"];
 const BENCHMARK_DETAIL = /^\/benchmarks\/(?:custom\/)?[0-9a-f-]{36}\/?$/i;
 const values = z.array(z.string()).optional();
-const predicates = z.array(z.object({ seat: values, role: values, model: values, reasoning: values,
+const predicates = z.array(z.strictObject({ seat: values, role: values, model: values, reasoning: values,
   harness: values, labels: z.record(z.string(), z.array(z.string())).optional() }));
 const competitorKind = z.enum(["single", "team", "unresolved"]);
 
@@ -30,15 +30,27 @@ function read() { return window.location.search; }
 /** Render with the default workflow scope until hydration. */
 function serverSnapshot() { return ""; }
 
-/** Read a shared filter's predicates, dropping a malformed predicate list. */
+/** Read valid shared predicates and omit entries that specify no matches. */
 function seatPredicates(raw: string | null) {
-  if (!raw) return undefined;
-  try { return predicates.safeParse(JSON.parse(raw)).data; } catch { return undefined; }
+  if (!raw || !fitsSeatFilterBytes(raw)) return undefined;
+  try {
+    const parsed = predicates.safeParse(JSON.parse(raw)).data;
+    const normalized = parsed && normalizeSeatPredicates(parsed, { dropEmpty: true });
+    return normalized?.length ? normalized : undefined;
+  } catch { return undefined; }
 }
 
 /** Read a finite numeric bound, including zero. */
 function bound(raw: string | null) {
   return raw?.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined;
+}
+
+/** Use supported group names, retaining the saved Score band key. */
+function groupField(raw: string | null) {
+  const field = raw === "score_band" ? "score_bucket" : raw;
+  if (field && (LEADERBOARD_GROUP_FIELDS.some(([name]) => name === field)
+    || (field.startsWith("label:") && field.slice("label:".length).trim()))) return field;
+  return "";
 }
 
 /** Decode the workflow part of a benchmark's address. */
@@ -54,7 +66,7 @@ function parseScope(search: string) {
     max_score: validRange ? high : undefined,
     include_unscored: query.get("include_unscored") === "true" || undefined,
   };
-  return { filters: hasFacetFilters(filters) ? filters as FacetFilters : undefined, groupBy: query.get("group_by") ?? "" };
+  return { filters: hasFacetFilters(filters) ? filters as FacetFilters : undefined, groupBy: groupField(query.get("group_by")) };
 }
 
 /** Update just the workflow parameters, preserving the selected tab and comparison. */
@@ -123,7 +135,9 @@ export function useRememberLeaderboardSteps(
 }
 
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */
-export function useClearWorkflowScope(viewerId: string, refused = false, removedAt = 0, hasReplacement = false) {
+export function useClearWorkflowScope(viewerId: string, { refused = false, removedAt = 0, hasReplacement = false }: {
+  refused?: boolean; removedAt?: number; hasReplacement?: boolean;
+} = {}) {
   const previous = useRef({ viewerId, removedAt: 0 });
   useLayoutEffect(() => {
     const changedViewer = previous.current.viewerId !== viewerId;

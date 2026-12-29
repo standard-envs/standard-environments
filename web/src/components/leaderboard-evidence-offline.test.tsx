@@ -8,6 +8,7 @@ import { Evidence } from "./leaderboard-table";
 const fakes = vi.hoisted(() => ({zero: undefined as unknown, read: vi.fn()}));
 const digest = "saved-evidence";
 const fullPage = {...fixture, items: fixture.items.map(item => ({...item, evidence_digest: digest}))};
+const filters = { seat_filters: [{ role: ["builder"], labels: { rung: ["high"] } }], min_score: 0.2, max_score: 0.5 };
 vi.mock("@/lib/zero-reads", () => ({
   useZeroReadClient: () => fakes.zero,
   zeroReadQueries: {leaderboards: {evidence: (args: unknown) => args}},
@@ -38,14 +39,18 @@ function disconnected() {
     disconnect() {state.current = {name: "disconnected"}; connectionListener(state.current);}, publish(rows: unknown[]) {partListener(rows, "complete");}};
 }
 
-it("reads the authorized page once when Details opens while the replica is disconnected", async () => {
+it("reads the authorized filtered Standard page once when Details opens offline", async () => {
   const {row, boardId} = disconnected();
   fakes.read.mockResolvedValue(fullPage);
-  const {container} = render(<Evidence row={row} benchmarkId={boardId} />);
+  const {container} = render(<Evidence row={row} benchmarkId={boardId} filters={filters} />);
   expect(fakes.read).not.toHaveBeenCalled();
   await openDetails(container);
   expect(await screen.findAllByText("0.2750")).toHaveLength(2);
   expect(fakes.read).toHaveBeenCalledTimes(1);
+  const params = new URL(fakes.read.mock.calls[0][0], "http://localhost").searchParams;
+  expect(JSON.parse(params.get("seat_filters")!)).toEqual(filters.seat_filters);
+  expect(params.get("min_score")).toBe("0.2");
+  expect(params.get("max_score")).toBe("0.5");
 });
 
 it("reads a pre-digest page while disconnected", async () => {
@@ -158,7 +163,7 @@ it("shows unavailable after an open connected panel changes identity offline, th
   expect(screen.getAllByText("0.2750")).toHaveLength(2);
 });
 
-it("uses the dataset model audience, offset and sort on its one-shot read", async () => {
+it("uses the dataset model audience, offset, sort and filters on its one-shot read", async () => {
   const {boardId} = disconnected();
   const group = "00000000-0000-4000-8000-0000000000dd";
   const pageId = "00000000-0000-4000-8000-0000000000aa";
@@ -168,9 +173,15 @@ it("uses the dataset model audience, offset and sort on its one-shot read", asyn
   const model = modelGroupPageSchema.parse(response).items[0];
   const row = {...model, evidence: [], evidence_count: raw.evidence.length,
     evidence_part: JSON.stringify(["pageEvidence", pageId, group]), evidence_ref: {page: {settingsId: group, owner: "dataset" as const}, pageId, boardId}};
-  const {container} = render(<Evidence row={row} benchmarkId={boardId} ownerKind="dataset" audience="public" offset={50} sort={["mean_score:desc"]} />);
+  const {container} = render(<Evidence row={row} benchmarkId={boardId} ownerKind="dataset" audience="public" offset={50} sort={["mean_score:desc"]} filters={filters} />);
   await openDetails(container);
   expect(await screen.findAllByText("0.2750")).toHaveLength(2);
   expect(fakes.read).toHaveBeenCalledTimes(1);
-  expect(String(fakes.read.mock.calls[0][0])).toContain(`/datasets/${boardId}/leaderboard/model-groups?limit=50&offset=50&sort=mean_score%3Adesc&kind=public`);
+  const url = new URL(fakes.read.mock.calls[0][0], "http://localhost");
+  expect(url.pathname).toBe(`/datasets/${boardId}/leaderboard/model-groups`);
+  const params = url.searchParams;
+  expect(Object.fromEntries(params)).toMatchObject({ limit: "50", offset: "50", sort: "mean_score:desc", kind: "public" });
+  expect(JSON.parse(params.get("seat_filters")!)).toEqual(filters.seat_filters);
+  expect(params.get("min_score")).toBe("0.2");
+  expect(params.get("max_score")).toBe("0.5");
 });

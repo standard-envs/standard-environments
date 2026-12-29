@@ -14,6 +14,7 @@ import { GROUP_OWNERS, groupScopes } from "@/data/leaderboard-group-owners";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
+import type { FacetFilters } from "@/lib/leaderboard-facets";
 
 import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
@@ -55,6 +56,12 @@ interface ShownRound {
   readonly total: number;
 }
 
+/** The round and read scope an active completion uses until it releases them. */
+interface HeldRound extends ShownRound {
+  readonly scope: string;
+  readonly filters?: FacetFilters;
+}
+
 const COLUMNS = ["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"] as const;
 
 /** Show full judge details without changing the table's row heights. */
@@ -87,15 +94,18 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const scope = useWorkflowScope();
   const { groupBy } = scope;
-  const [filters, rememberSteps] = useLeaderboardStepFilters(scope.filters, JSON.stringify([identity.userId, datasetId]));
+  const ownerScope = JSON.stringify([identity.userId, datasetId]);
+  const [requestedFilters, rememberSteps] = useLeaderboardStepFilters(scope.filters, ownerScope);
   const { hidden, toggle } = useLeaderboardColumns<(typeof COLUMNS)[number]>();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
   // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
-  const [heldCopy, hold] = useState<ShownRound | null>(null);
-  const filterKey = JSON.stringify([identity.userId, filters]);
+  const [heldCopy, hold] = useState<HeldRound | null>(null);
+  const activeHold = heldCopy?.scope === ownerScope ? heldCopy : null;
+  const filters = activeHold ? activeHold.filters : requestedFilters;
+  const filterKey = JSON.stringify([ownerScope, filters]);
   const [priorFilter, setPriorFilter] = useState(filterKey);
   if (priorFilter !== filterKey) {
     setPriorFilter(filterKey);
@@ -113,7 +123,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     missingLimit: missingPageSize,
     missingOffset,
     ...(filters && { filters }),
-    ...(heldCopy?.progress.roundKey ? { heldRound: heldCopy.progress.roundKey } : {}),
+    ...(activeHold?.progress.roundKey ? { heldRound: activeHold.progress.roundKey } : {}),
   }, true);
   const page = leaderboard.data;
   const owner = GROUP_OWNERS.dataset;
@@ -127,19 +137,23 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const refused = accessFailure(leaderboard.error) || (fromZero && (summaryRefused || accessFailure(summary.error)));
   const removedAt = "withdrawnAt" in leaderboard ? leaderboard.withdrawnAt : undefined;
   const withdrawn = refused || removedAt !== undefined;
-  useClearWorkflowScope(identity.userId, refused, removedAt, !!page);
+  useClearWorkflowScope(identity.userId, { refused, removedAt, hasReplacement: !!page });
   useRememberLeaderboardSteps(rememberSteps, leaderboard, withdrawn);
+  if (withdrawn && activeHold) hold(null);
   const workflows = mergeWorkflows(page?.workflows, fromZero && !summaryRefused ? summary.data?.workflows : undefined);
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
-  const toolbar = !withdrawn && <TeamFacetBar scope={{ ...scope, filters }} workflows={workflows} rows={page?.items.map(roundCompetitor) ?? []} />;
+  const toolbar = !withdrawn && <fieldset disabled={!!activeHold} className="m-0 min-w-0 border-0 p-0">
+    <TeamFacetBar scope={{ ...scope, filters }} workflows={workflows} rows={page?.items.map(roundCompetitor) ?? []} />
+  </fieldset>;
   // The board is on screen once its read answered, not while it loads, builds or shows an access failure.
   useMarkContent(queryView(leaderboard, { keepsData: (error) => !accessFailure(error) }) === "content" && !!page && !page.building);
   const live: ShownRound[] = page?.nearestIncompleteRound
     ? [{ progress: page.nearestIncompleteRound, offset: page.incompleteRoundOffset, total: page.incompleteRoundTotal }]
     : [];
-  const held = heldRound(live, heldCopy, (entry) => progressActionKey(entry.progress, entry.offset));
+  const held = heldRound(live, activeHold, (entry) => progressActionKey(entry.progress, entry.offset));
   const heldGone = held !== null && held.index < 0;
   const shownRound = held?.round ?? live[0];
+  const shownOffset = (heldGone ? activeHold?.offset : shownRound?.offset) ?? 0;
   // Review finding (keyless round) shown invalid: this round comes from `progress_read`, which always sets
   // `round_key` (test_stored_dataset_leaderboard_read.py); only the group plan's progress is keyless.
   const returnedRoundKey = page?.nearestIncompleteRound
@@ -151,14 +165,14 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     page
     && held
     && !heldGone
-    && heldCopy
+    && activeHold
     && shownRound
     && !leaderboard.progressPending
     && !leaderboard.progressPlaceholder
     && !leaderboard.progressError
-    && shownRound.offset !== heldCopy.offset
+    && shownRound.offset !== activeHold.offset
   ) {
-    hold(shownRound);
+    hold({ ...activeHold, ...shownRound });
   }
   // Skipped while a round is held, and after release until the unheld page's own read answers,
   // since the held page in its place carries the held round's offset.
@@ -300,7 +314,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           datasetId={datasetId}
           progress={shownRound.progress}
           incompleteRoundTotal={heldGone ? page.incompleteRoundTotal : shownRound.total}
-          incompleteRoundOffset={heldGone && heldCopy ? heldCopy.offset : shownRound.offset}
+          incompleteRoundOffset={shownOffset}
           heldGone={heldGone}
           step={step}
           onIncompleteOffsetChange={(nextOffset) => {
@@ -313,13 +327,13 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           onBusyChange={(busy) => {
             if (busy) {
               pagedWhileHeld.current = false;
-              hold(shownRound);
+              hold({ ...shownRound, scope: ownerScope, filters });
               return;
             }
             const paged = pagedWhileHeld.current;
             pagedWhileHeld.current = false;
-            if (!paged && heldGone && heldCopy) {
-              const targetOffset = Math.min(heldCopy.offset, Math.max(0, page.incompleteRoundTotal - 1));
+            if (!paged && heldGone && activeHold) {
+              const targetOffset = Math.min(activeHold.offset, Math.max(0, page.incompleteRoundTotal - 1));
               if (targetOffset !== incompleteOffset) {
                 setIncompleteOffset(targetOffset);
                 setMissingOffset(0);

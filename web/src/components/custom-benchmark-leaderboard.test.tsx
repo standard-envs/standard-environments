@@ -1400,6 +1400,23 @@ it("restarts Custom Standard pagination when the selected step is retired", asyn
   expect(params.get("min_score")).toBe("0.1");
 });
 
+it("keeps the applied range and page when the draft score bounds are reversed", async () => {
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&min_score=0.1`);
+  const fetch = mount((url) => url.endsWith("/groups/summary") ? groupSettings()
+    : page({ workflows: TEAM_WORKFLOWS, items: [teamRow("Builder and leads", 7)] }));
+  expect(await screen.findByText("Builder and leads")).toBeVisible();
+  const address = window.location.search;
+  const pageRead = lastPageRead(fetch);
+  fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.8" } });
+  fireEvent.change(screen.getByLabelText("Maximum score"), { target: { value: "0.2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+
+  expect(screen.getByRole("alert")).toHaveTextContent("Minimum score must be at most the maximum score.");
+  expect(window.location.search).toBe(address);
+  expect(lastPageRead(fetch)).toBe(pageRead);
+  expect(screen.getByText("Builder and leads")).toBeVisible();
+});
+
 it("explains when workflow filters exclude every custom comparison row", async () => {
   const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
   mount((url) => {

@@ -194,3 +194,17 @@
   status: pass
   method: "Read the workflow and stored dataset round passages against workflow-scope-url.ts:89\u2013123, leaderboard-group-bar.tsx:359, leaderboard-model-groups.tsx:245 and benchmark-leaderboard.tsx:131. Checked the settled and refusal conditions, score selectors, competitor controls and Custom Standard empty state. Other sections were outside the reread."
   details: "The read descriptor determines its step or overall score. Custom Standard explains filtered empty results, and Single is available beside unresolved rows."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T22:13:07.646533Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow paragraphs against team-facet-bar.tsx, workflow-scope-url.ts, leaderboard-filters.ts, leaderboard_facets.py and benchmark-leaderboard.tsx. Other passages were outside this reread."
+  details: "The seat editor uses the REST predicate limit, shared URL parsing omits invalid predicates and groups, and a Library completion keeps its filter scope until release."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T22:13:07.646533Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow paragraphs against team-facet-bar.tsx, workflow-scope-url.ts, leaderboard-filters.ts, leaderboard_facets.py and benchmark-leaderboard.tsx. Other passages were outside this reread."
+  details: "The seat editor uses the REST predicate limit, shared URL parsing omits invalid predicates and groups, and a Library completion keeps its filter scope until release."
