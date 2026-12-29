@@ -1,0 +1,49 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:42:21.161945Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog note against the v1 channels and builder, the Search v2 migration and reader, task visibility and runtime inputs. Exercised commits, rollback, concurrent writers, access revocation and reconnect on scratch PostgreSQL 18.7. No live rollout checked."
+  details: "Describe the two input revisions and how consumers recover after a missed notice."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:42:23.344603Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index and search_tasks. Checked the Catalog search section against public_catalog_task, _index_query and search_catalog. Did not reread the rest of the builder note."
+  details: "The builder still uses the existing catalog search channels."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T08:27:14.446087Z"
+  kind: reread
+  status: pass
+  method: "Checked the catalog note against the v1 builder, v2 migration, reader, access predicates and runtime inputs. Exercised grants, rollback, concurrency and reconnect on PostgreSQL 18.7. EXPLAIN ANALYZE showed zero search trigger calls for projected_at updates on 200 and 1000 jobs."
+  details: "Document the outcome column filter and transaction-local coalescing. No live rollout checked."

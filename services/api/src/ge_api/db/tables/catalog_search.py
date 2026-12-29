@@ -63,3 +63,13 @@ class BenchmarkSearchChunk(Base):
     )
     chunk: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
     words: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
+class SearchV2Revision(Base):
+    """One writer's share of the durable search counters, reusable after commit."""
+
+    __tablename__ = "search_v2_revisions"
+
+    id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(), primary_key=True)
+    content_generation: Mapped[int] = mapped_column(sa.BigInteger)
+    access_generation: Mapped[int] = mapped_column(sa.BigInteger)
