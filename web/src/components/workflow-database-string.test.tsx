@@ -147,8 +147,9 @@ describe("DatabaseForm connection string", () => {
       screen.getByRole("button", { name: "Use a connection string" }),
     );
     expect(screen.getByLabelText("Connection string")).toHaveValue(
-      "postgresql://reader:pw@db.example.com:5433/lanes",
+      "postgresql://reader@db.example.com:5433/lanes",
     );
+    // The password stays in the field and comes back, never in the shown string.
     await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
     expect(screen.getByLabelText("Password")).toHaveValue("pw");
   });

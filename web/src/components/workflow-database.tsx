@@ -273,7 +273,9 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         setLogin(parsed.login);
         setPassword(parsed.password);
         setTailscale(parsed.tailscale);
-        setConnectionString(connectionStringFrom(parsed));
+        const shown = connectionStringFrom(parsed);
+        connectionStringNow.current = shown;
+        setConnectionString(shown);
         return;
       }
     }
@@ -343,14 +345,9 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         setTailscale(parsed.tailscale);
       }
     } else if (host && database && login) {
-      const built = connectionStringFrom({
-        host,
-        port: Number(port) || 5432,
-        database,
-        login,
-      });
-      // The shown string never holds the password; the field keeps it for the way back.
-      setConnectionString(password ? built.replace("@", `:${encodeURIComponent(password)}@`) : built);
+      const shown = connectionStringFrom({ host, port: Number(port) || 5432, database, login });
+      connectionStringNow.current = shown;
+      setConnectionString(shown);
     }
     setStringError("");
     setAsString(!asString);
