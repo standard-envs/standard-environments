@@ -409,7 +409,7 @@ def seat_tokens(
     return counted if hub_whole or own == (None, None, None) else own
 
 
-def _seat_cost(
+def seat_recorded_cost(
     trace: Mapping[str, Any], hub: TeamUsageSummary
 ) -> tuple[float | None, int | None]:
     """A seat's cost and its calls without a price: its own trace's cost, else the hub's
@@ -743,7 +743,7 @@ def _parse_agent_folder(
             assigned = True if active else (False if msg_present else None)
         cnt = 0 if status == "unassigned" and cnt is None else cnt
         tf = t or {}
-        cost, unpriced = _seat_cost(tf, us)
+        cost, unpriced = seat_recorded_cost(tf, us)
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
         # The CLI's own word, then what its launcher passed on. A log needs its trace,

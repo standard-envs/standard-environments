@@ -1320,11 +1320,15 @@ def agent_files(
     suffixes: tuple[str, ...],
     max_bytes: int,
 ) -> Iterator[list[bytes]]:
-    """Read each file whose path under a step's `agent/`, or the root one, matches
-    *pattern*, once per suffix; an absent or unsafe one is empty. Blocking."""
+    """Read each file whose path under a step's `agent/` matches *pattern*, once per
+    suffix; "" names the trial's own. An absent or unsafe one is empty. Blocking."""
     homes: list[tuple[str, ...]]
     if step_names:
-        homes = [("steps", name, "agent") for name in step_names if is_step_name(name)]
+        homes = [
+            ("steps", name, "agent") if name else ("agent",)
+            for name in step_names
+            if not name or is_step_name(name)
+        ]
     else:
         homes = [entry.segments for entry in _agent_trajectory_entries(resolved)]
     found: dict[tuple[str, ...], list[str]] = {home: [] for home in homes}

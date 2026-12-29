@@ -28,20 +28,22 @@ from ge_core.ports.model_gateway import ModelPrice
 
 @dataclass(frozen=True, slots=True)
 class SeatCall:
-    """One request with disjoint input buckets and its own billing identity."""
+    """One request, or a turn of several, with disjoint input buckets and its own
+    billing identity; a cache count nobody recorded is None."""
 
     provider: str
     model: str
     fresh_input: int | None
     output: int | None
-    cache_read: int = 0
-    cache_write: int = 0
+    cache_read: int | None = 0
+    cache_write: int | None = 0
     cache_write_1h: int = 0
     usd: float | None = None
     estimated_usd: float | None = None
     request_id: str | None = None
     timestamp: datetime | None = None
     tier: str = "standard"
+    requests: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +119,7 @@ def _flat_cost(
     )
     if amount is None:
         return None
-    return float(amount + Decimal(str(fee or 0)))
+    return float(amount + Decimal(str(fee or 0)) * call.requests)
 
 
 def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
@@ -140,6 +142,15 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
             call, prompt, (*rates, row.cache_read_price_for_model(slug), None)
         )
 
+    # As `_token_cost`: a count nobody recorded matters where it has its own rate.
+    for count, rate in (
+        (call.cache_read, "cache_read_input_token_cost"),
+        (call.cache_write, "cache_creation_input_token_cost"),
+    ):
+        fresh = entry.get("input_cost_per_token")
+        if count is None and (fresh is None or entry.get(rate) not in (None, fresh)):
+            return None
+
     from litellm._internal_context import pinned_billing_time
 
     with pinned_billing_time(call.timestamp) if call.timestamp else nullcontext():
@@ -148,8 +159,9 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
             {
                 "input_tokens": prompt,
                 "output_tokens": call.output,
-                "cached_input_tokens": call.cache_read,
-                "cache_write_input_tokens": call.cache_write + call.cache_write_1h,
+                "cached_input_tokens": call.cache_read or 0,
+                "cache_write_input_tokens": (call.cache_write or 0)
+                + call.cache_write_1h,
                 "cache_write_1h_input_tokens": call.cache_write_1h,
             },
         )
@@ -163,7 +175,8 @@ def _price(
     """Use a measured amount first, then a matching route or catalog estimate."""
     if (measured := metric_number(call.usd)) is not None:
         return float(measured), "measured"
-    buckets = (call.fresh_input, call.cache_read, call.cache_write, call.cache_write_1h)
+    read, write = call.cache_read or 0, call.cache_write or 0
+    buckets = (call.fresh_input, read, write, call.cache_write_1h)
     if (
         call.tier == "standard"
         and call.fresh_input is not None
@@ -171,9 +184,7 @@ def _price(
             metric_number(n, count=True) is not None for n in (*buckets, call.output)
         )
     ):
-        prompt = (
-            call.fresh_input + call.cache_read + call.cache_write + call.cache_write_1h
-        )
+        prompt = call.fresh_input + read + write + call.cache_write_1h
         for key in _identities(call):
             if (
                 route is not None
@@ -228,8 +239,10 @@ def seat_cost(
 ) -> SeatCostSummary:
     """Reconcile one call inventory by request ID and keep missing requests unpriced."""
     priced: dict[str | int, tuple[float, str] | None] = {}
+    requests: dict[str | int, int] = {}
     for index, call in enumerate(calls):
         identity = call.request_id or index
+        requests[identity] = call.requests
         previous = priced.get(identity)
         if previous is not None and previous[1] == "measured":
             continue
@@ -238,17 +251,18 @@ def seat_cost(
             reading and (reading[1] == "measured" or previous[1] == "harness")
         ):
             priced[identity] = reading
-    total = max(len(priced), total_requests or 0)
+    total = max(sum(requests.values()), total_requests or 0)
     known = [reading for reading in priced.values() if reading is not None]
+    covered = sum(requests[key] for key, found in priced.items() if found is not None)
     sources = {source for _, source in known}
     subtotal = metric_sum([amount for amount, _ in known])
-    whole = float(subtotal) if subtotal is not None and len(known) == total else None
+    whole = float(subtotal) if subtotal is not None and covered == total else None
     measured = sources == {"measured"}
     return SeatCostSummary(
         whole if measured else None,
         None if measured else whole,
         float(subtotal) if subtotal is not None else None,
-        len(known),
+        covered,
         total,
         "+".join(sorted(sources)) or "unpriced",
     )

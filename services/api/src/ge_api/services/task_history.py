@@ -78,7 +78,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_tree import LazyFiles, ManifestTree, StoredTreeCorrupt
 
-#: What `seat_tokens` and `_seat_cost` pick together for one seat.
+#: What `seat_tokens` and `seat_recorded_cost` pick together for one seat.
 _SEAT_FIGURES = (
     "n_input_tokens",
     "n_cache_tokens",
@@ -393,9 +393,9 @@ async def read_attempt(
 
 async def _fill_team_seats(
     session: AsyncSession, trial_id: UUID, members: Sequence[TeamMemberEvidence]
-) -> None:
-    """Add what an imported run's files hold to its seat rows. A seat's figures come
-    from one source, so new ones replace all of them, and nothing else is emptied."""
+) -> bool:
+    """Add what an imported run's files hold to its seat rows, and say whether a seat or
+    its CLI is new. New figures replace all of a seat's; nothing else is emptied."""
     stored = {
         row.seat_name: row
         for row in await session.scalars(
@@ -406,7 +406,8 @@ async def _fill_team_seats(
         rows = _scrub_team_member_rows(trial_id, members, scrub=scrub)
     except ValueError:
         # Names that cannot be stored leave this reused trial's rows as they are.
-        return
+        return False
+    before = {name: seat.observed_cli for name, seat in stored.items()}
     for row in rows:
         seat = stored.get(row["seat_name"])
         if seat is None:
@@ -436,6 +437,8 @@ async def _fill_team_seats(
         trial = await session.get_one(Trial, trial_id)
         if trial.harbor_payload.get("lineup_digest") != lineup[1]:
             await patch_payload(session, trial, {"lineup_digest": lineup[1]})
+    after = {name: seat.observed_cli for name, seat in stored.items()}
+    return after != before
 
 
 async def _fill_team_totals(
@@ -644,9 +647,16 @@ async def _project(
                     planned_seats=roster,
                     result_payload=attempt.payload,
                 )
-            if members:
-                await _fill_team_seats(session, trial_id, members)
+            seated = members and await _fill_team_seats(session, trial_id, members)
             await _fill_team_totals(session, old, trial_id, attempt)
+            if seated:
+                # `trial_display_enqueue` queues the run's metrics on any write of this.
+                await session.execute(
+                    sa.update(Trial)
+                    .where(Trial.trial_id == trial_id)
+                    .values(finished_at=Trial.finished_at)
+                    .execution_options(synchronize_session=False)
+                )
         return "reused"
     if parent:
         if (

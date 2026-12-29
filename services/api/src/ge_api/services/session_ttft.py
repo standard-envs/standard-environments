@@ -384,14 +384,13 @@ def member_session_calls(
     step: str | None = None,
     model: str | None = None,
 ) -> TimedCalls | None:
-    """One member's calls in one step, to pool over its steps; None when unreadable."""
+    """One member's calls in one step, or in the trial's own folder for "", to pool
+    over its steps; None when unreadable."""
     from ge_api.services.trace_metrics import MAX_METRIC_FOLD_BYTES
 
     reader = SESSION_READERS.get(harness)
     path = f"agent/{seat_name}/trajectory.json"
-    if reader is None or not is_seat_trace(
-        path if step is None else f"steps/{step}/{path}"
-    ):
+    if reader is None or not is_seat_trace(f"steps/{step}/{path}" if step else path):
         return None
     pattern = re.compile(f"{re.escape(seat_name)}/(?:{reader.pattern.pattern})")
     files = agent_files(

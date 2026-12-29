@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import re
-from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID
 
@@ -51,13 +53,20 @@ from ge_api.services.trace_tool_metrics import TraceProjectionLimitExceeded
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, agent_files
 from ge_cli_core.job_history import artifact_step_name
 from ge_cli_core.models.model_providers import PROXY_PROVIDERS
-from ge_cli_core.scrubber import scrub
+from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_cli_core.team import is_seat_trace
 from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID
-from ge_core.harbor.team_evidence import parse_usage, seat_tokens, step_records
+from ge_core.harbor.team_evidence import (
+    TeamUsageSummary,
+    parse_usage,
+    seat_recorded_cost,
+    seat_tokens,
+    step_records,
+)
 from ge_core.harbor.trajectory_metrics import (
     WRITE_TOTAL_KEYS,
     cost_is_estimated,
+    harness_estimate_total,
     metric_number,
     metric_sum,
     trajectory_metrics,
@@ -74,26 +83,25 @@ TTFT_COLUMNS = ("ttft_p50_ms", "ttft_p90_ms", "ttft_source")
 #: Each count column and the registry metric that fills it.
 _COUNTS = {
     "n_reasoning_tokens": "reasoning_tokens",
-    **{
-        name: name
-        for name in (
-            "turns",
-            "llm_calls",
-            "truncated_turns",
-            "tool_calls",
-            "tool_errors",
-            "skill_calls",
-            "mcp_calls",
-        )
-    },
+    "turns": "turns",
+    "llm_calls": "llm_calls",
+    "truncated_turns": "truncated_turns",
+    "tool_calls": "tool_calls",
+    "tool_errors": "tool_errors",
+    "skill_calls": "skill_calls",
+    "mcp_calls": "mcp_calls",
+}
+#: Each token column and the sealed total that fills it.
+_TOKENS = {
+    "n_input_tokens": "total_prompt_tokens",
+    "n_cache_tokens": "total_cached_tokens",
+    "n_output_tokens": "total_completion_tokens",
 }
 #: Columns a row over several steps or seats adds up.
 _SUMMED = (
     *_COUNTS,
-    "n_input_tokens",
-    "n_cache_tokens",
+    *_TOKENS,
     "n_cache_write_tokens",
-    "n_output_tokens",
     "wall_seconds",
     "agent_seconds",
 )
@@ -159,9 +167,12 @@ def _identity(
 
 
 def _trace_calls(
-    document: Mapping[str, Any], route: PluginRunGatewayRoute | None
+    document: Mapping[str, Any],
+    usage: Mapping[str, Any],
+    route: PluginRunGatewayRoute | None,
 ) -> list[SeatCall]:
-    """One call per agent turn, its cached and written tokens taken out of its input."""
+    """One call per agent turn, its cached and written tokens taken out of its input. A
+    turn that omits its cached count had none when the others make up the total."""
     named = mapping(document.get("agent")).get("model_name")
     estimated = cost_is_estimated(mapping(document.get("final_metrics")))
     calls = []
@@ -181,11 +192,12 @@ def _trace_calls(
             route,
         )
         prompt = metric_number(metrics.get("prompt_tokens"), count=True)
-        read = int(metric_number(metrics.get("cached_tokens"), count=True) or 0)
-        written = int(step_token_extra(step, "cache_write_tokens") or 0)
+        read = metric_number(metrics.get("cached_tokens"), count=True)
+        wrote = step_token_extra(step, "cache_write_tokens")
+        cached, written = int(read or 0), int(wrote or 0)
         hour = mapping(extra.get("cache_creation")).get("ephemeral_1h_input_tokens")
         hour = min(int(metric_number(hour, count=True) or 0), written)
-        fresh = None if prompt is None else int(prompt) - read - written
+        fresh = None if prompt is None else int(prompt) - cached - written
         output = metric_number(metrics.get("completion_tokens"), count=True)
         usd = metric_number(metrics.get("cost_usd"))
         tier = str(extra.get("service_tier") or "")
@@ -195,24 +207,29 @@ def _trace_calls(
                 model,
                 fresh if fresh is None or fresh >= 0 else None,
                 None if output is None else int(output),
-                read,
-                written - hour,
+                None if read is None else cached,
+                None if wrote is None else written - hour,
                 hour,
                 None if estimated else usd,
                 usd if estimated else None,
                 tier="standard" if tier in _STANDARD_TIERS else tier,
+                requests=int(
+                    metric_number(step.get("llm_call_count"), count=True) or 1
+                ),
             )
         )
+    if usage.get("total_cached_tokens") == sum(c.cache_read or 0 for c in calls):
+        return [replace(c, cache_read=c.cache_read or 0) for c in calls]
     return calls
 
 
-def _read_json(resolved: ResolvedTrialArtifacts, step: str | None, name: str) -> Any:
-    """One JSON file of a step's `agent/hub/`; None when absent or malformed."""
+def _read_json(resolved: ResolvedTrialArtifacts, step: str, name: str) -> Any:
+    """One JSON file of a step's `agent/hub/`, or of the trial's own for ""; None when
+    absent or malformed."""
     pattern = re.compile(rf"hub/{re.escape(name)}")
-    steps = [step] if step is not None else None
     try:
         for (body,) in agent_files(
-            resolved, steps, pattern, ("",), MAX_METRIC_FOLD_BYTES
+            resolved, [step], pattern, ("",), MAX_METRIC_FOLD_BYTES
         ):
             return json.loads(body)
     except (TooLarge, ValueError, RecursionError):
@@ -222,7 +239,7 @@ def _read_json(resolved: ResolvedTrialArtifacts, step: str | None, name: str) ->
 
 def _read_hub(
     resolved: ResolvedTrialArtifacts,
-    step: str | None,
+    step: str,
     routes: Mapping[str, PluginRunGatewayRoute],
 ) -> _Hub:
     """Read one hub's logs once. A call's `provider` is the protocol its CLI spoke, so
@@ -263,8 +280,8 @@ def _read_hub(
                 *_identity(model, None, routes.get(seat)),
                 fresh,
                 output,
-                read or 0,
-                write or 0,
+                read,
+                write,
                 hour or 0,
                 None if usd is None else float(usd),
             )
@@ -272,21 +289,27 @@ def _read_hub(
     return hub
 
 
-def _hub_usage(hub: _Hub, seat: str) -> Mapping[str, Any]:
-    """The seat's own entry of `usage.json`, else the totals of its logged calls."""
-    if seat in hub.usage or seat not in hub.calls:
-        return hub.usage.get(seat, {})
-    calls = hub.calls[seat]
-    return {
-        "requests": len(calls),
-        "tokens": {
-            "input": sum(c.fresh_input or 0 for c in calls),
-            "output": sum(c.output or 0 for c in calls),
-            "cache_read": sum(c.cache_read for c in calls),
-            "cache_write": sum(c.cache_write for c in calls),
-            "cache_write_1h": sum(c.cache_write_1h for c in calls),
-        },
-    }
+def _cache_writes(
+    usage: Mapping[str, Any], buckets: Mapping[str, Any], n_in: int | None, cached: Any
+) -> int | None:
+    """The cache writes a trace sealed, else those its hub counted, which must fit the
+    seat's input; None when neither recorded any."""
+    extra = mapping(usage.get("extra"))
+    sealed = next((extra[key] for key in WRITE_TOTAL_KEYS if key in extra), None)
+    counted = (metric_number(buckets.get(k), count=True) for k in _HUB_BUCKETS[3:])
+    known = [n for n in counted if n is not None]
+    if sealed is not None or not known:
+        return sealed
+    return int(sum(known)) if (cached or 0) + sum(known) <= (n_in or 0) else None
+
+
+def _or_harness(cost: SeatCostSummary, usage: Mapping[str, Any]) -> SeatCostSummary:
+    """*cost*, else the whole estimate that the CLI sealed in its trace."""
+    guess = usage.get("estimated_cost_usd")
+    if guess is None or (cost.measured_usd, cost.estimated_usd) != (None, None):
+        return cost
+    calls = max(cost.total_calls, 1)
+    return SeatCostSummary(None, float(guess), float(guess), calls, calls, "harness")
 
 
 def _whole(values: Iterable[Any]) -> Any:
@@ -396,7 +419,11 @@ class ActorPass:
     members: dict[str, str | None]
     routes: dict[str, PluginRunGatewayRoute]
     prices: dict[str, ModelPrice]
-    traces: dict[tuple[str, str], _Trace] = field(default_factory=dict)
+    #: Masks what the run's own scrubber knows, before anything is kept.
+    mask: Callable[[str], str]
+    #: Bytes of documents that may still be kept; a trajectory past them is unread.
+    room: int
+    traces: dict[tuple[str, str], _Trace | None] = field(default_factory=dict)
 
     @staticmethod
     def scope(path: str) -> tuple[str, str] | None:
@@ -415,21 +442,24 @@ class ActorPass:
         sealed: Sequence[dict[str, Any] | None] = (),
     ) -> None:
         """Keep the counts of a trajectory its reader holds, under the totals its file
-        *sealed*; one past the projection limits is left out. Blocking."""
+        *sealed*; one past the projection limits or the `room` is unread. Blocking."""
         scope = self.scope(path)
         if scope is None:
             return
         if sealed:
             document = {**document, "final_metrics": sealed[0]}
+        self.traces[scope] = None
         try:
-            compact = json.loads(scrub(json.dumps(compact_trajectory(document))))
+            compact = scrub_structure(compact_trajectory(document), self.mask)
         except TraceProjectionLimitExceeded:
             return
-        self.traces[scope] = _Trace(
-            compact,
-            trajectory_metrics(document),
-            _trace_calls(document, self.routes.get(scope[1])),
-        )
+        size = len(json.dumps(compact))
+        if size > self.room:
+            return
+        self.room -= size
+        usage = trajectory_metrics(document)
+        calls = _trace_calls(document, usage, self.routes.get(scope[1]))
+        self.traces[scope] = _Trace(compact, usage, calls)
 
     def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
         """Every row of the trial, reading its hub and session files once. Blocking."""
@@ -456,7 +486,7 @@ class ActorPass:
 
     def _seats(self, resolved: ResolvedTrialArtifacts, step: str) -> dict[str, _Part]:
         """Each seat with a trace or a hub record in one step, or in the whole trial."""
-        hub = _read_hub(resolved, step or None, self.routes)
+        hub = _read_hub(resolved, step, self.routes)
         seats = {seat for phase, seat in self.traces if seat and phase == step}
         seats |= {*hub.calls, *hub.seats, *hub.usage}
         # The hub also logs calls it could not name a seat for.
@@ -470,39 +500,36 @@ class ActorPass:
         trace = self.traces.get((step, seat))
         document = trace.document if trace else None
         usage = trace.usage if trace else {}
-        own = (
-            usage.get("total_prompt_tokens"),
-            usage.get("total_cached_tokens"),
-            usage.get("total_completion_tokens"),
-        )
-        entry = _hub_usage(hub, seat)
+        own = tuple(usage.get(key) for key in _TOKENS.values())
+        entry = hub.usage.get(seat, {})
         summary = parse_usage(entry)
         tokens = (
             seat_tokens(dict(zip(("in", "cache", "out"), own, strict=True)), summary)
             if summary is not None
             else own
         )
-        buckets = mapping(entry.get("tokens"))
-        sealed = mapping(usage.get("extra"))
-        written = (
-            next((sealed[key] for key in WRITE_TOTAL_KEYS if key in sealed), None)
-            if tokens == own
-            else _whole(buckets.get(key, 0) for key in _HUB_BUCKETS[3:])
+        traced = usage if tokens == own else {}
+        written = _cache_writes(
+            traced, mapping(entry.get("tokens")), tokens[0], tokens[1]
         )
-        # As `team_evidence._seat_cost`: a trace's own whole cost, then the hub's calls.
+        # The amount its `trial_team_members` row records, else a price for each call.
         calls = hub.calls.get(seat) or (trace.calls if trace else [])
-        amount = usage.get("total_cost_usd")
+        sealed = {"usd": usage.get("total_cost_usd")}
+        amount, _ = seat_recorded_cost(sealed, summary or TeamUsageSummary())
+        asked = (summary.requests if summary else None) or 0
         if amount is not None:
-            cost = _own_cost(amount, max(len(trace.calls) if trace else 0, 1))
+            traced_calls = sum(c.requests for c in trace.calls) if trace else 0
+            hubs = sealed["usd"] is None
+            cost = _own_cost(amount, max(asked if hubs else traced_calls, 1))
         else:
-            asked = (summary.requests if summary else None) or 0
             missing = max(asked - hub.logged[seat], 0) if seat in hub.calls else 0
             cost = seat_cost(
                 calls,
                 prices=self.prices,
                 route=self.routes.get(seat),
-                total_requests=len(calls) + missing,
+                total_requests=sum(c.requests for c in calls) + missing,
             )
+            cost = _or_harness(cost, usage)
         life = hub.seats.get(seat, {})
         launched = {
             "started_at": life.get("launch_utc"),
@@ -512,9 +539,7 @@ class ActorPass:
         return _Part(
             {
                 **_document_figures(document),
-                "n_input_tokens": tokens[0],
-                "n_cache_tokens": tokens[1],
-                "n_output_tokens": tokens[2],
+                **dict(zip(_TOKENS, tokens, strict=True)),
                 "n_cache_write_tokens": written,
                 "wall_seconds": _seconds(launched),
             },
@@ -524,7 +549,7 @@ class ActorPass:
                 resolved,
                 seat,
                 told.get("agent") or self.members.get(seat) or "",
-                step=step or None,
+                step=step,
                 model=told.get("model"),
             ),
         )
@@ -545,24 +570,30 @@ class ActorPass:
             part = _Part(
                 _document_figures(document),
                 document,
-                seat_cost(calls, prices=self.prices)
+                _or_harness(seat_cost(calls, prices=self.prices), usage)
                 if whole is None
-                else _own_cost(whole, max(len(calls), 1)),
+                else _own_cost(whole, max(sum(c.requests for c in calls), 1)),
             )
-            for column, key in (
-                ("n_input_tokens", "total_prompt_tokens"),
-                ("n_cache_tokens", "total_cached_tokens"),
-                ("n_output_tokens", "total_completion_tokens"),
-            ):
-                part.figures[column] = usage.get(key)
+            part.figures["n_cache_write_tokens"] = _cache_writes(usage, {}, None, None)
+            part.figures |= {column: usage.get(key) for column, key in _TOKENS.items()}
             model = mapping((document or {}).get("trace_metadata")).get("model")
             part.timing = session_ttft(resolved, [step], model, MAX_METRIC_FOLD_BYTES)
         part.timed = None
         result = mapping(record.get("agent_result"))
-        for column in ("n_input_tokens", "n_cache_tokens", "n_output_tokens"):
+        for column in _TOKENS:
             if (count := metric_number(result.get(column), count=True)) is not None:
                 part.figures[column] = int(count)
-        if (amount := metric_number(result.get("cost_usd"))) is not None:
+        traces = [t for (phase, _), t in self.traces.items() if phase == step]
+        guess = harness_estimate_total(
+            {
+                "trajectories": [{"metrics": t.usage if t else {}} for t in traces],
+                "total_trajectories": len(traces),
+            }
+        )
+        # As `copied_harness_estimate_cost`: Harbor copies a CLI's own estimate too.
+        if (amount := metric_number(result.get("cost_usd"))) is not None and not (
+            guess is not None and math.isclose(amount, guess, rel_tol=1e-12)
+        ):
             part.cost = _own_cost(float(amount), max(part.cost.total_calls, 1))
         ran, graded = mapping(record.get("agent_execution")), record.get("verifier")
         part.figures["agent_seconds"] = _seconds(ran)
@@ -645,11 +676,23 @@ class ActorPass:
         }
 
 
+def _with_roster(source: str, roster: Iterable[tuple[str, str | None]]) -> str:
+    """A trial's *source* and the seats read with it, which an import can add to."""
+    return hashlib.sha256(json.dumps([source, sorted(roster)]).encode()).hexdigest()
+
+
 async def current_actor_trials(
     session: AsyncSession, sources: Mapping[UUID, str]
 ) -> set[UUID]:
-    """The trials whose every stored row is of their source and this extractor."""
-    table = TrialActorMetricProjection
+    """The trials whose every stored row is of their source, seats and extractor."""
+    table, member = TrialActorMetricProjection, TrialTeamMember
+    rosters: defaultdict[UUID, list[tuple[str, str | None]]] = defaultdict(list)
+    for seat in await session.execute(
+        sa.select(member.trial_id, member.seat_name, member.observed_cli).where(
+            member.trial_id == sa.any_(uuid_array(sources))
+        )
+    ):
+        rosters[seat.trial_id].append((seat.seat_name, seat.observed_cli))
     versions: dict[UUID, set[tuple[str, int]]] = {}
     for row in await session.execute(
         sa.select(table.trial_id, table.source_revision, table.extractor_version).where(
@@ -658,15 +701,21 @@ async def current_actor_trials(
     ):
         found = versions.setdefault(row.trial_id, set())
         found.add((row.source_revision, row.extractor_version))
+    now = {key: _with_roster(source, rosters[key]) for key, source in sources.items()}
     return {
         trial_id
         for trial_id, found in versions.items()
-        if found == {(sources[trial_id], ACTOR_EXTRACTOR_VERSION)}
+        if found == {(now[trial_id], ACTOR_EXTRACTOR_VERSION)}
     }
 
 
 async def actor_pass(
-    session: AsyncSession, trial: Trial, job: JobSubmission, source: str
+    session: AsyncSession,
+    trial: Trial,
+    job: JobSubmission,
+    source: str,
+    scrubber: Callable[[str], str],
+    room: int,
 ) -> ActorPass | None:
     """What a trial's seats and steps need from the database, read before its files;
     None when its rows are current, or it has neither and no saved row to clear."""
@@ -698,7 +747,14 @@ async def actor_pass(
         )
     }
     return ActorPass(
-        trial.trial_id, source, steps, members, routes, await seat_prices(session)
+        trial.trial_id,
+        _with_roster(source, members.items()),
+        steps,
+        members,
+        routes,
+        await seat_prices(session),
+        lambda text: scrub(scrubber(text)),
+        room,
     )
 
 

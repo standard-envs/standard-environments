@@ -519,7 +519,9 @@ async def save_trial_display(
                 )
             )
         )
-        actors = await actor_pass(session, trial, job, source)
+        actors = await actor_pass(
+            session, trial, job, source, scrubber, MAX_TRIAL_BYTES
+        )
         # Release the connection before queuing for a slot, as each extraction does.
         await session.close()
         # Review (2026-12-01, pass original_storage here too) does not hold: with a

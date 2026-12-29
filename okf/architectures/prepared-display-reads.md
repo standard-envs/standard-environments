@@ -182,15 +182,24 @@ When no step holds a seat's files, seats are read from the trial's own `agent/` 
   seats run several models.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
-  `document.metrics.known_cost_usd`. A seat's cost is its trace's own complete cost, else its hub calls, as in
-  `team_evidence._seat_cost`, else the calls in its trace.
+  `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls.
+- A seat's cost is the amount of `team_evidence.seat_recorded_cost`: its trace's own total, else its hub's when
+  that priced every call. Else its hub's calls are priced, or else its trace's, and last comes the estimate that
+  its CLI sealed. A CLI's estimate stays in `estimated_cost_usd`, also when Harbor copied it as a step's cost
+  (`harness_estimate_total`). A call whose cached or written count is unknown has no price, unless those tokens
+  cost what other input does.
 - `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
   ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
+- Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
+  `MAX_TRIAL_BYTES` (128 MiB). A trajectory past that counts as unreadable.
 - `status` is `unavailable` for a row with no readable trajectory, or with some of its parts' missing. Such a
   row never replaces an `available` one. A merged document over the projection limits keeps its `metrics` and
   loses its maps.
 - The score drain owns the three first-token columns
   ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)).
+
+A row's `source_revision` covers the trial's source and its seats' names and CLIs. A repeated import that adds a
+seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).
 
 Historical backfill (`backfill_display_jobs`) also queues a trial with seats or steps whose rows are missing or
 from an older source or extractor, even when its display is current. It scans bounded UUID-ordered pages across

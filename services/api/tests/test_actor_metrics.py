@@ -42,6 +42,7 @@ from ge_api.services.trace_metrics import compact_trajectory
 from ge_api.services.trace_tool_metrics import MAX_TOOL_MAP_ENTRIES
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_cli_core.scrubber import Scrubber
+from ge_core.harbor.team_evidence import parse_team_evidence, step_records
 from ge_core.ports.model_gateway import ModelPrice
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
 
@@ -244,7 +245,11 @@ class SavedRun:
         )
         self.members = [
             SimpleNamespace(
-                seat_name=seat, observed_cli=None, planned_cli=None, observed_model=None
+                trial_id=self.trial.trial_id,
+                seat_name=seat,
+                observed_cli=None,
+                planned_cli=None,
+                observed_model=None,
             )
             for seat in seats
         ]
@@ -255,6 +260,7 @@ class SavedRun:
         self.open = False
         self.actor_rows: dict[tuple[str, str], dict[str, Any]] = {}
         self.cleared: list[str] = []
+        self.scrubber: Callable[[str], str] = Scrubber()
         self.added: list[Any] = []
 
     def _answer(self, statement: Any) -> Any:
@@ -387,7 +393,7 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., An
             "run_in_projection_slot": outside_session,
             "locate_trial_artifacts": AsyncMock(side_effect=located),
             "build_run_scrubber_with_fingerprint": AsyncMock(
-                return_value=(Scrubber(), "fp")
+                return_value=(saved.scrubber, "fp")
             ),
         }.items():
             monkeypatch.setattr(trial_display, name, value)
@@ -574,6 +580,254 @@ async def test_a_seats_own_recorded_cost_wins_over_unpriced_hub_calls(
     )
 
 
+#: A route whose cached input costs a tenth of fresh input, and each request a cent.
+ROUTE = SimpleNamespace(
+    role=f"{SEAT_ROLE_PREFIX}dev",
+    cli_model="m-1",
+    model="openai/m-1",
+    deployment_alias="a",
+    upstream_model="m-1",
+    provider="openai",
+    input_cost_per_token=Decimal("0.001"),
+    output_cost_per_token=Decimal("0.003"),
+    cache_read_input_token_cost=Decimal("0.0001"),
+    cache_creation_input_token_cost=None,
+    request_cost=Decimal("0.01"),
+)
+COST = ("cost_usd", "estimated_cost_usd", "priced_calls", "total_calls")
+
+
+def _hub_usage(**entry: Any) -> dict[str, Any]:
+    """A hub's `usage.json` for one seat, `dev`."""
+    counts = {"requests": 3, "unpriced": 0, "usd": 0.2, "tokens": _tokens(100, 10)}
+    return {"agent/hub/usage.json": {"agents": {"dev": {**counts, **entry}}}}
+
+
+def _sealed(trace: dict[str, Any], **final: Any) -> dict[str, Any]:
+    """*trace* with the totals its CLI wrote at the end."""
+    return {**trace, "final_metrics": final}
+
+
+def _unknown_cache(**fields: Any) -> dict[str, Any]:
+    """A turn's usage that does not say how much of its prompt was cached."""
+    usage = _usage(100, 10, **fields)
+    del usage["cached_tokens"]
+    return usage
+
+
+@pytest.mark.parametrize(
+    ("files", "folders"),
+    [
+        (_hub_usage(), ()),
+        (_hub_usage(), ("steps/build/verifier",)),
+        (_hub_usage(unpriced=1), ()),
+        ({"agent/dev/trajectory.json": DEV_BUILD, **_hub_usage()}, ()),
+        ({"agent/dev/trajectory.json": DEV_CHECK, **_hub_usage()}, ()),
+    ],
+    ids=["hub", "hub beside steps", "part priced", "both", "trace unpriced"],
+)
+def test_a_seats_recorded_figures_are_those_of_its_member_row(
+    tmp_path: Path, files: dict[str, Any], folders: tuple[str, ...]
+) -> None:
+    """Tokens and recorded cost come from the functions `trial_team_members` uses, so
+    the two tables agree on every mix of files."""
+    _write(tmp_path, files)
+    for folder in folders:
+        (tmp_path / folder).mkdir(parents=True)
+    payload = {"step_results": [{"step_name": "build"}]} if folders else {}
+    member = parse_team_evidence(tmp_path, payload).members[0]
+    row = _extract(tmp_path, dict(step_records(payload)))[("", "dev")]
+    names = ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd")
+    assert _picked(row, *names) == tuple(getattr(member, name) for name in names)
+    assert member.n_input_tokens
+
+
+def _extract(
+    root: Path,
+    steps: dict[str, Any] | None = None,
+    route: Any = None,
+    seats: tuple[str, ...] = ("dev",),
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """The rows of the files under *root*, read as a display pass reads them."""
+    artifacts = ResolvedTrialArtifacts(
+        uuid4(), root, root, "team-harness" if seats else "codex", tree=None
+    )
+    routes = {"dev": route} if route else {}
+    actors = ActorPass(
+        artifacts.trial_id,
+        "rev",
+        steps or {},
+        dict.fromkeys(seats),
+        routes,
+        PRICES,
+        str,
+        trial_display.MAX_TRIAL_BYTES,
+    )
+    for path in sorted(root.rglob("trajectory.json")):
+        name = path.relative_to(root).as_posix()
+        if actors.scope(name):
+            trial_display.extract_playback(artifacts, name, str, actors.observe)
+    return {(row["phase"], row["actor"]): row for row in actors.rows(artifacts)}
+
+
+async def test_seat_files_beside_a_steps_folder_keep_their_hub_and_session(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """The trial's own `agent/` is read by name, also beside a step's folder."""
+    launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
+    _write(
+        tmp_path / "trial",
+        {
+            "agent/dev/trajectory.json": DEV_CHECK,
+            f"agent/dev/{CODEX}": _codex(500, model=LISTED),
+            "agent/hub/lifecycle.json": {"seats": {"dev": launched}},
+            "steps/build/verifier/reward.txt": b"1",
+            **_hub_usage(),
+        },
+    )
+    run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=("dev",))
+    await prepare(run)
+    row = run.actor_rows[("", "dev")]
+    assert _picked(row, "wall_seconds", *COST) == (70, 0.2, None, 3, 3)
+    assert _picked(row, "ttft_p50_ms", "ttft_source") == (500, "session")
+
+
+def test_a_steps_cache_writes_and_copied_estimate_keep_what_its_trace_says(
+    tmp_path: Path,
+) -> None:
+    """Harbor copies the trace's total, which stays an estimate; another is a charge."""
+    guess = _sealed(
+        _trace("codex", "m-1", _turn(0, metrics=_usage(100, 10))),
+        total_prompt_tokens=100,
+        total_cost_usd=0.25,
+        extra={"cost_source": "litellm_estimate", "total_cache_write_input_tokens": 40},
+    )
+    _write(
+        tmp_path, {f"steps/{s}/agent/trajectory.json": guess for s in ("one", "two")}
+    )
+    records = {
+        "one": {"agent_result": {"cost_usd": 0.25}},
+        "two": {"agent_result": {"cost_usd": 0.3}},
+    }
+    rows = _extract(tmp_path, records, seats=())
+    names = ("n_cache_write_tokens", "cost_usd", "estimated_cost_usd", "cost_source")
+    assert _picked(rows[("one", "")], *names) == (40, None, 0.25, "harness")
+    assert _picked(rows[("two", "")], *names) == (40, 0.3, None, "measured")
+
+
+@pytest.mark.parametrize(
+    ("trace", "expected"),
+    [
+        # 100 x $0.001 + 10 x $0.003, and a cent for each request.
+        (_trace("codex", "m-1", _turn(0, metrics=_usage(100, 10))), (0.14, 1, 1)),
+        (_trace("codex", "m-1", _turn(0, metrics=_unknown_cache())), (None, 0, 1)),
+        # Codex leaves out a zero, which its own total shows.
+        (
+            _sealed(
+                _trace("codex", "m-1", _turn(0, metrics=_unknown_cache())),
+                total_cached_tokens=0,
+            ),
+            (0.14, 1, 1),
+        ),
+        # With no price for the turn, the CLI's own total stands, as an estimate.
+        (
+            _sealed(
+                _trace("codex", "m-1", _turn(0, metrics=_unknown_cache())),
+                total_cost_usd=0.25,
+                extra={"cost_source": "litellm_estimate"},
+            ),
+            (0.25, 1, 1),
+        ),
+        (
+            _trace("codex", "m-1", _turn(0, metrics=_usage(100, 10), llm_call_count=4)),
+            (0.17, 4, 4),
+        ),
+    ],
+    ids=["known", "unknown", "an omitted zero", "a sealed guess", "four requests"],
+)
+def test_a_turn_is_priced_by_what_it_says_of_its_cache_and_requests(
+    tmp_path: Path, trace: dict[str, Any], expected: tuple[Any, ...]
+) -> None:
+    """As `_token_cost`: a count nobody recorded leaves the price out when it has a rate
+    of its own, and a turn of several requests counts and pays for each."""
+    _write(tmp_path, {"agent/dev/trajectory.json": trace})
+    row = _extract(tmp_path, route=ROUTE)[("", "dev")]
+    amount, *calls = expected
+    wanted = None if amount is None else pytest.approx(amount)
+    assert _picked(row, *COST) == (None, wanted, *calls)
+
+
+@pytest.mark.parametrize(
+    ("trace", "tokens", "written"),
+    [
+        (DEV_CHECK, {**_tokens(100, 10), "cache_write": 7}, 7),
+        (None, {**_tokens(100, 10), "cache_write": 7}, 7),
+        (None, {"input": 100, "output": 10}, None),
+        # More than the trace's whole input cannot be part of it.
+        (DEV_CHECK, {**_tokens(100, 10), "cache_write": 701}, None),
+    ],
+    ids=["trace says none", "hub alone", "never recorded", "past the input"],
+)
+def test_cache_writes_come_from_the_hub_only_where_it_counted_them(
+    tmp_path: Path, trace: Any, tokens: dict[str, int], written: int | None
+) -> None:
+    """The hub fills a count the seat's trace left empty; no count is no zero."""
+    traced = {"agent/dev/trajectory.json": trace} if trace else {}
+    _write(tmp_path, {**traced, **_hub_usage(tokens=tokens)})
+    assert _extract(tmp_path)[("", "dev")]["n_cache_write_tokens"] == written
+
+
+async def test_a_credential_of_the_run_is_masked_in_its_rows(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """A run's own secret has no known shape, so only its scrubber finds it, as in the
+    transcript; a tool's name can hold it."""
+    secret = "plain-words-of-one-run"
+    trace = _trace("codex", LISTED, _turn(0, ((f"mcp__{secret}__find", {}),)))
+    _write(tmp_path / "trial", _one_seat("dev", trace))
+    run = SavedRun({}, seats=("dev",))
+    run.scrubber = lambda text: text.replace(secret, "[masked]")
+    await prepare(run)
+    document = json.dumps(run.actor_rows[("", "dev")]["document"])
+    assert secret not in document
+    assert "[masked]" in document
+
+
+async def test_documents_past_the_trials_display_limit_are_left_out(
+    prepare: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seats share the limit their transcripts have, so many large ones cannot fill the
+    worker's memory; a step that lost one is not shown as whole."""
+    names = ("ann", "bob", "cat")
+    files = {f"steps/build/agent/{n}/trajectory.json": DEV_CHECK for n in names}
+    _write(tmp_path / "trial", files)
+    kept = len(json.dumps(compact_trajectory(DEV_CHECK)))
+    monkeypatch.setattr(trial_display, "MAX_TRIAL_BYTES", int(kept * 2.5))
+    run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=names)
+    await prepare(run)
+    states = {key: row["status"] for key, row in run.actor_rows.items()}
+    assert [states[("build", name)] for name in names].count("available") == 2
+    assert states[("build", "")] == "unavailable"
+
+
+async def test_rows_of_another_roster_are_not_current(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """An import can add a seat and leave the trial's own fields alone, so the rows name
+    the roster they were read with."""
+    _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD))
+    run = SavedRun({}, seats=("dev",))
+    await prepare(run)
+    run.stored = [SimpleNamespace(**row) for row in run.actor_rows.values()]
+    source = trial_display.source_revision(run.trial, run.job, is_team=True)  # type: ignore[arg-type]
+    asked = {run.trial.trial_id: source}
+    current = actor_metrics.current_actor_trials
+    assert await current(run.session(), asked) == {run.trial.trial_id}
+    run.members += SavedRun({}, seats=("late",)).members
+    run.members[-1].trial_id = run.trial.trial_id
+    assert await current(run.session(), asked) == set()
+
+
 async def test_regrade_actor_metrics_uses_agent_phase_tree(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
@@ -729,7 +983,7 @@ def test_a_seat_past_the_document_limit_keeps_the_figures_its_drain_reads() -> N
             actor_metrics._own_cost(0.5, 1),
             TimedCalls(1, array("d", [100.0])),
         )
-    actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, {})
+    actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, {}, str, 0)
     row = actors._row("", "dev", actors._total(parts))
     assert _picked(row, "tool_calls", "cost_usd", "ttft_p50_ms") == (1026, 1.0, 100)
     assert "tools" not in row["document"]
@@ -872,8 +1126,11 @@ async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
     def stored(run: SavedRun, version: int) -> SimpleNamespace:
         """One saved row's identity."""
         key = run.trial.trial_id
+        seats = [(m.seat_name, m.observed_cli) for m in run.members]
         return SimpleNamespace(
-            trial_id=key, source_revision=sources[key], extractor_version=version
+            trial_id=key,
+            source_revision=actor_metrics._with_roster(sources[key], seats),
+            extractor_version=version,
         )
 
     now = actor_metrics.ACTOR_EXTRACTOR_VERSION
@@ -890,10 +1147,17 @@ async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
         ([stored(team, now), stored(steps, now)], set()),
     ):
         queue.reset_mock()
+
+        async def execute(statement: Any, rows: Any = rows) -> Rows:
+            """The seats, or the saved rows."""
+            return Rows(
+                team.members if "trial_team_members" in str(statement) else rows
+            )
+
         session: Any = SimpleNamespace(
             get=get,
             scalars=AsyncMock(return_value=[run.trial for run in runs.values()]),
-            execute=AsyncMock(return_value=Rows(rows)),
+            execute=execute,
         )
         await display_preparation.backfill_display_jobs(session, kind="trial")
         named = [call.kwargs["trial_id"] for call in queue.await_args_list]

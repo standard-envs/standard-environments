@@ -3124,7 +3124,7 @@ come from one source (`seat_tokens`, STA-1592): its own trace when that has inpu
 trial's do, or else its entry in `usage.json`. An input or output of 0 there is no count, because the hub logs
 0 for a call that reported no usage, and a trace whose counts are all 0 yields to an entry that has both. Its
 cost is the trace's, a token-price estimate included and stored with no mark, or else the hub's when it priced
-every call (`_seat_cost`). Without either, `cost_usd` is null and `unpriced_requests` keeps the hub's number of
+every call (`seat_recorded_cost`). Without either, `cost_usd` is null and `unpriced_requests` keeps the hub's number of
 calls it had no price for; that number is null beside a trace's cost. `usage.json` is read with Harbor's input
 sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when all requests are
 unpriced on 64-bit counts and `usd` is 0/null; and 32-bit bounds for `sa.Integer` fields.

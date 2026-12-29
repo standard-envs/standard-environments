@@ -840,6 +840,20 @@ async def _import_again(session, attempt):
     )
 
 
+async def test_a_repeated_import_asks_for_metrics_only_when_the_seats_change():
+    """No trigger watches the seat rows, so the import writes the one trial column whose
+    trigger queues a preparation; an import that adds nothing does not."""
+    session, attempt, stored = _reimport(None)
+    assert await _import_again(session, attempt) == "reused"
+    [asked] = [str(call.args[0]) for call in session.execute.await_args_list]
+    assert asked.startswith("UPDATE trials SET finished_at=trials.finished_at ")
+    [added] = [c.args[0] for c in session.add.call_args_list]
+    session.scalars.return_value = [stored, added]
+    session.execute.reset_mock()
+    assert await _import_again(session, attempt) == "reused"
+    session.execute.assert_not_awaited()
+
+
 async def test_a_repeated_import_fills_seats_and_keeps_stored_values():
     """Importing again adds what the files hold and empties nothing already stored."""
     session, attempt, stored = _reimport(None)
@@ -860,7 +874,8 @@ async def test_a_repeated_import_fills_seats_and_keeps_stored_values():
         7,
         {},
     )
-    session.execute.assert_not_awaited()
+    [asked] = [str(call.args[0]) for call in session.execute.await_args_list]
+    assert asked.startswith("UPDATE trials SET finished_at=trials.finished_at ")
 
 
 @pytest.mark.parametrize(
@@ -1144,6 +1159,19 @@ class _StoredRun:
         )
         self.session.scalar.reset_mock()
 
+    def keep_seats(self) -> None:
+        """Have the seat query find the rows that a first import of these files adds."""
+        from ge_api.db.tables import TrialTeamMember
+        from ge_api.services.results import _scrub_team_member_rows
+
+        members = self.attempt.evidence.team_members
+        rows = _scrub_team_member_rows(self.trial.trial_id, members, scrub=str)
+        self.session.scalars.side_effect = lambda query: (
+            [TrialTeamMember(**row) for row in rows]
+            if query.column_descriptions[0]["entity"] is TrialTeamMember
+            else []
+        )
+
     async def store(self, tokens, known, *, cost=None, known_cost=None) -> None:
         """Replace the stored figures with those of an older import."""
         from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
@@ -1207,6 +1235,7 @@ async def test_a_repeated_import_corrects_the_runs_token_totals(
     """The trial, run and ledger take the totals a first import stores today, and keep
     their stored cost, grade, status, submitter and dates."""
     run = await _stored_run(monkeypatch, _counted_files(**files))
+    run.keep_seats()
     [right] = run.tokens()
     assert right[2] == _ADDED[2]
     await run.store(right, [run.trial.retained_metrics[k] for k in _KNOWN], **cost)
@@ -1246,10 +1275,12 @@ async def test_a_repeated_import_of_a_run_stored_right_writes_nothing(
 ):
     """It agrees with the first import, and a write would have its trace read again."""
     run = await _stored_run(monkeypatch, _counted_files(**files))
+    run.keep_seats()
     before = run.rows()
     assert await run.push_again() == "reused"
     assert run.rows() == before
     run.session.scalar.assert_not_awaited()
+    run.session.execute.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
