@@ -23,6 +23,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1846"
   - "https://linear.app/standard-environments/issue/STA-1822"
   - "https://linear.app/standard-environments/issue/STA-1905"
+  - "https://linear.app/standard-environments/issue/STA-1908"
 ---
 
 # ADR-0090: Sandboxes
@@ -252,6 +253,30 @@ connections originally addressed to port 8444. It also permits TCP to the contro
 listener and UDP or TCP port 53 to `169.254.169.254` and `fd20:ce::254`.
 It then rejects link-local, loopback, host-local, RFC 1918, shared IPv4
 (`100.64.0.0/10`) and unique local IPv6 destinations.
+
+### Outage fallback
+
+On 2026-12-29 sandboxes lost web access when the site stopped answering for
+6 minutes 18 seconds. Gateway core asks the site before reusing an answer
+for `/web/connect` or `/web/swap`. If the call fails or returns a 5xx, core
+can reuse an approval or key substitution for the same sandbox and request.
+The site's own 502 for an unreadable key counts as an answer.
+
+A refusal immediately clears the saved answer for that request. A 401, the
+unreadable-key 502 or a detected key change clears the sandbox's previous
+answers immediately. Core excludes one-use GitHub App tokens.
+MCP tools still need the site for a separate access check.
+
+The 10-minute window starts when core sends the original request. Reuse
+doesn't extend it. Core checks age on reads and writes without a timer.
+Restarting core clears the saved answers.
+
+On 2026-12-29 the principal approved two exceptions to the Code rules in
+`CLAUDE.md` ([STA-1908](https://linear.app/standard-environments/issue/STA-1908)).
+The exception to Code rule 13 lets core keep these answers in memory across
+requests. The exception to Code rule 12 caps the cache at 2 MB per sandbox
+and 64 MB total. Core evicts the oldest entry first within a sandbox. At
+the total limit, it starts with the least recently updated sandbox.
 
 ### Sidebar
 

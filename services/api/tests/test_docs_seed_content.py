@@ -1888,6 +1888,19 @@ def test_sandboxes_guide_explains_network_picker_and_revision_hosts():
     assert "Carry-in and Tailscale require Open" in requirements
 
 
+def test_sandboxes_guide_explains_outage_fallback():
+    """Troubleshooting distinguishes repeat requests from tools that need the site."""
+    outage = _text(_block("sandboxes", "sandboxes-trouble-outage"))
+    assert "same request" in outage
+    assert "stand-in key" in outage
+    assert "up to 10 minutes from the original request" in outage
+    assert "refusal immediately clears that request" in outage
+    assert "401" in outage and "changed or unreadable key" in outage
+    assert "gateway restart" in outage
+    assert "2 MB per sandbox" in outage and "64 MB total" in outage
+    assert "MCP tools and one-use GitHub App tokens still need the server" in outage
+
+
 @cache
 def _se_root() -> TyperGroup:
     """The registered CLI used by the sandbox guide examples."""

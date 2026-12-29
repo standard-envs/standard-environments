@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "codex/sta-1908-docs"
+  at: "2026-12-29T22:44:13.733198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for ADR-0090, sandboxes.json, outage, web proxy, stand-in, gateway and the connect and swap routes. The builder uses /v1/build-auth. Did not reread the rest of either note."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1908-docs"
+  at: "2026-12-29T22:44:13.733198Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for ADR-0090, sandboxes.json, outage, web proxy, stand-in, gateway and the connect and swap routes. The builder uses /v1/build-auth. Did not reread the rest of either note."
