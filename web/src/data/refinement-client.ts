@@ -2297,6 +2297,7 @@ const variationSchema = z.object({
     image_timeout_minutes: positiveMinutes.optional(),
     solver_timeout_minutes: positiveMinutes.optional(),
     verifier_timeout_minutes: positiveMinutes.optional(),
+    // Review note: trace-to-skill docs/service-claim.md:230 and records-v1.json:1559 set the one-day team limit.
     team_timeout_minutes: positiveMinutes.max(1440).optional(),
   }),
 });

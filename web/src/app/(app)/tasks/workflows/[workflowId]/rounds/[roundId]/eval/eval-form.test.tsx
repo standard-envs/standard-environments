@@ -1175,9 +1175,27 @@ it("isolates variation drafts and restores the seed and a fresh ID on Start over
   page.rerender(await variationPage(PARENT));
   expect(await screen.findByLabelText("Scenarios")).toHaveValue("Edited");
   expect(id(PARENT)).toBe(first);
+
+  const builder = part("Builder");
+  fireEvent.change(builder.getByLabelText("Harness"), { target: { value: "codex" } });
+  fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: "codex-other" } });
+  expect(builder.getByLabelText("Sign-in or key")).toHaveValue("codex-other");
+  fireEvent.click(screen.getByLabelText("Solver: same as builder"));
+  fireEvent.change(part("Judge").getByLabelText("Harness"), { target: { value: "codex" } });
+  expect(screen.getByText("Start eval")).toBeEnabled();
+
   fireEvent.click(screen.getByRole("button", { name: "Start over" }));
   expect(screen.getByLabelText("Scenarios")).toHaveValue("Parent scenario");
   expect(id(PARENT)).not.toBe(first);
+  expect(screen.getByText("Start eval")).toBeDisabled();
+  const roles = screen.getAllByLabelText("Harness");
+  expect(roles).toHaveLength(3);
+  for (const role of roles) expect(role).toHaveValue("");
+
+  // Choosing the same builder again reveals the credential and solver controls.
+  fireEvent.change(part("Builder").getByLabelText("Harness"), { target: { value: "codex" } });
+  expect(part("Builder").getByLabelText("Sign-in or key")).toHaveValue("");
+  expect(screen.getByLabelText("Solver: same as builder")).not.toBeChecked();
   expect(window.sessionStorage.getItem(slot)).toBe(plain);
 });
 
