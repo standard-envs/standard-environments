@@ -350,16 +350,33 @@ it("renders pending fork facts as ellipsis rather than no-origin dash and update
   });
 });
 
-it("fails closed on memberForkFacts revocation without retaining stale Zero members", /** Revocation on visible fork facts clears stale rows and triggers fresh REST. */ async () => {
+it("fails closed on memberForkFacts revocation without retaining stale Zero members", /** Revocation on visible fork facts clears already-retained Zero rows before REST resolves. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const fork = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent", forkFacts: undefined };
   zeroMocks.memberList.mockReturnValue({ items: [fork], partial: false });
-  zeroMocks.memberForkFacts.mockReturnValue({ zeroReadRevokedAt: Date.now() });
-  const rest = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
-    items: [restMember(0, TASK_A, "alpha", "Rest Alpha")], total: 1, limit: 500, offset: 0,
-  });
-  const { result } = renderHook(/** Read members when fork facts are revoked. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+  zeroMocks.memberForkFacts.mockReturnValue([{
+    taskId: TASK_A, forkedFromDigest: "sha256:parent",
+    forkFacts: { ready: true, sourceBenchmark: "acme/Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 2, can_update: true } }] },
+  }]);
+  let resolveRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
+  const rest = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
+    /** Hold post-revocation REST check open so stale Zero rows must clear before REST answers. */ () => new Promise((resolve) => { resolveRest = resolve; }),
+  );
+  const { result, rerender } = renderHook(/** Read members, then revoke only memberForkFacts. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
     wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  expect(result.current.fromZero).toBe(true);
+  expect(result.current.data?.[0]?.task.title).toBe("Alpha Task");
+  expect(rest).not.toHaveBeenCalled();
+
+  zeroMocks.memberForkFacts.mockReturnValue({ zeroReadRevokedAt: Date.now() });
+  rerender();
+  await waitFor(/** Confirm fresh REST started while retained Zero rows are immediately hidden. */ () => expect(rest).toHaveBeenCalledTimes(1));
+  expect(result.current.data).toBeUndefined();
+  expect(result.current.isPending).toBe(true);
+
+  act(/** Deliver authorized REST recovery. */ () => {
+    resolveRest({ items: [restMember(0, TASK_A, "alpha", "Rest Alpha")], total: 1, limit: 500, offset: 0 });
   });
   await waitFor(/** Wait for authorized REST recovery. */ () => expect(result.current.data?.[0]?.task.title).toBe("Rest Alpha"));
   expect(result.current.fromZero).toBe(false);
