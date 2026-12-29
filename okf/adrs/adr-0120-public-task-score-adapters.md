@@ -17,6 +17,8 @@ covers:
   - "services/api/migrations/versions/20261229_public_score_storage.py"
   - "services/api/src/ge_api/db/tables/public_scores.py"
   - "services/api/tests/test_public_score_storage.py"
+  - "services/api/src/ge_api/services/search_metrics_rollup.py"
+  - "services/api/tests/test_search_metrics_rollup.py"
 related:
   - "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
   - "okf/architectures/task-metadata-documents.md"
@@ -99,3 +101,58 @@ positive finite seconds, a source field and its original unit.
 and `signed_in` rows per task version or publication. A runtime-only row
 has zero models, null scores and no empirical difficulty band. Benchmark
 metrics also record the scored and total task counts.
+
+## Audience-separated search metrics rollup
+
+`services/api/src/ge_api/services/search_metrics_rollup.py` materializes
+`task_search_metrics` and `benchmark_search_metrics` separately for `public`
+(`run_visibility.audience_keys(None)`) and `signed_in`
+(`run_visibility.account_run_keys()`). Public leaderboard snapshots feed both
+audiences. Internal GE scored trials (`build_internal_ge_scores_query`) are
+scoped to each audience's run keys, match pinned task versions through
+`run_visibility.run_family` and `pinned_version_of`, and exclude
+non-authoritative or non-`scored` outcomes, purged grading or root jobs,
+`owner_only` root or outcome trials, retried attempts (`replaced_by_retry`),
+control harnesses (`nop`, `oracle`), blank model keys, and rewards outside
+`[0, 1]`. Internal GE observed runtimes delegate directly to
+`task_run_times.task_run_times(..., run_keys=...)` using each audience's run
+keys (sharing its lineage pooling and filters, with no separate `agent_name`
+filter). Full rollups evaluate current canonical publication members, tasks
+with `task_public_score_snapshots`, and tasks with direct visible internal GE
+trials (`Trial.task_id`); `--benchmark NAME` restricts evaluation and
+stale-row pruning to that current publication and its pinned members.
+
+Multiple public snapshot revisions for the same source key
+(`(benchmark, source_adapter, source_url)` for tasks, `(source_adapter,
+source_url)` for total `split_name = ''` benchmark snapshots) resolve to the
+newest `(imported_at, source_revision)` row. Both internal GE trials and
+public snapshots canonicalize model keys via `normalize_model_key` (trimmed,
+casefolded bare model name after any provider prefix `/`) so the same model is
+never double-counted across sources. Distinct active public sources merge by
+canonical model key (averaging shared models) and take the median positive
+runtime via `task_run_times.spread`. Multiple internal GE trials for one model
+average within each model before cross-model statistics. When blending internal
+GE and public evidence on a task, internal GE takes precedence for any model
+it scored and for runtime, while public snapshots supply additional models and
+fallback runtime without reading `tasks.declared_agent_timeout_sec`. `source`
+is `blended` only when both sides contributed to the emitted scores or
+runtime.
+
+Empirical `difficulty_band` never touches `tasks.difficulty`. Tasks require
+at least two distinct scored models (`model_count >= 2`) and classify
+`mean_score >= 0.70` as `easy`, `>= 0.35` as `medium`, and `< 0.35` as
+`hard`. Benchmark rollups aggregate member tasks' per-model scores over exact
+`canonical_dataset_tasks` versions alongside total (`split_name = ''`)
+benchmark snapshots, using the total snapshot when no member is scored or
+when member coverage is below `0.5`, and blending member scores with the
+total snapshot at coverage `>= 0.5`. Member-derived benchmark rows set
+`difficulty_band` only when `model_count >= 2` and `scored_task_count /
+total_task_count >= 0.5`; full-benchmark total snapshots require only
+`model_count >= 2`.
+
+Run `ge-ingest search-metrics rollup [--apply | --dry-run] [--benchmark
+NAME]` (default `--dry-run`) to inspect or write changes. Upserts guard
+no-op writes with `ON CONFLICT (...) DO UPDATE ... WHERE (...) IS DISTINCT
+FROM (...)` so unchanged rollups leave `updated_at` and
+`search_v2_revisions.content_generation` unchanged. Stale rows whose evidence
+disappeared are pruned strictly within the full or `--benchmark` scope.
