@@ -20,7 +20,10 @@ export type FacetFilters = {
 };
 type Group = { key: string; rows: CompetitorRow[]; lineups: number };
 
-const byRank = (a: CompetitorRow, b: CompetitorRow) => (a.rank ?? Infinity) - (b.rank ?? Infinity);
+/** Rank order, with an unranked row last. */
+function byRank(a: CompetitorRow, b: CompetitorRow): number {
+  return (a.rank ?? Infinity) - (b.rank ?? Infinity);
+}
 
 /** The step's own score when one is selected, else the row's mean. */
 function scoreOf(row: CompetitorRow, step?: string): number | null {
@@ -95,6 +98,12 @@ export function buildTeamLabel(seats: Seat[], allLineups?: Seat[][]): string {
   return diffs.length ? `${label} [${diffs.join(", ")}]` : label;
 }
 
+/** The row's score bucket: unscored, or the score floored to one decimal. */
+function scoreKey(row: CompetitorRow, step?: string): string {
+  const score = scoreOf(row, step);
+  return score === null ? "unscored" : bucket(score);
+}
+
 /** The score floored to one decimal, so both languages bucket .x5 the same way. */
 function bucket(score: number): string {
   return (Math.floor(score * 10 + 1e-12) / 10).toFixed(1);
@@ -105,8 +114,7 @@ export function groupCompetitors(rows: CompetitorRow[], groupBy: string, step?: 
   const buckets = new Map<string, CompetitorRow[]>();
   const lineups = rows.map((row) => row.team?.seats ?? []);
   for (const row of [...rows].sort(byRank)) {
-    const keys = groupBy === "score_bucket"
-      ? [(() => { const score = scoreOf(row, step); return score === null ? "unscored" : bucket(score); })()]
+    const keys = groupBy === "score_bucket" ? [scoreKey(row, step)]
       : groupBy === "lineup"
         ? [buildTeamLabel(row.team?.seats ?? [], lineups)].filter(Boolean)
         : bucketValues(row, groupBy);
@@ -136,7 +144,8 @@ export function extractWorkflowFacets(rows: CompetitorRow[]) {
   const labels = new Map<string, Set<string>>();
   const kinds: Record<string, number> = {};
   for (const row of rows) {
-    kinds[row.competitor_kind] = (kinds[row.competitor_kind] ?? 0) + 1;
+    const kind = row.competitor_kind || "unresolved";
+    kinds[kind] = (kinds[kind] ?? 0) + 1;
     Object.keys(row.step_scores ?? {}).forEach((step) => steps.add(step));
     for (const seat of row.team?.seats ?? []) {
       const role = text(seat.role), model = text(seat.model);

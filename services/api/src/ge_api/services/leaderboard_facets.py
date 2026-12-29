@@ -87,6 +87,10 @@ def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[
 
 def _bucket_values(row: Row, group_by: str) -> list[str]:
     """The distinct bucket keys one row lands in for this grouping."""
+    if group_by not in ("role", "model", "reasoning", "harness") and not (
+        group_by.startswith("label:")
+    ):
+        return []
     field = group_by.removeprefix("label:")
     seen: dict[str, None] = {}
     for seat in _seats(row):
@@ -193,8 +197,8 @@ def extract_workflow_facets(rows: Sequence[Row]) -> dict[str, Any]:
     steps: set[str] = set()
     kinds: dict[str, int] = {}
     for row in rows:
-        kind = str(row.get("competitor_kind"))
-        kinds[kind] = kinds.get(kind, 0) + 1
+        kind = row.get("competitor_kind") or "unresolved"
+        kinds[str(kind)] = kinds.get(str(kind), 0) + 1
         steps.update((row.get("step_scores") or {}).keys())
         for seat in _seats(row):
             if (role := _text(seat.get("role"))) is not None:

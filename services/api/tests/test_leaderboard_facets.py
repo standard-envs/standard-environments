@@ -70,6 +70,8 @@ def test_group_by_label_rung_and_role_deduplicates_lineups() -> None:
     """Two HIGH seats put the lineup in the HIGH bucket once."""
     groups = {group["key"]: group for group in group_competitors(ROWS, "label:rung")}
     assert [row["id"] for row in groups["HIGH"]["rows"]] == [
-        "team-a", "team-b", "team-a2",
+        "team-a",
+        "team-b",
+        "team-a2",
     ]
     assert groups["HIGH"]["lineups"] == 3
