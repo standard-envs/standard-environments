@@ -53,6 +53,16 @@ describe("parsePostgresConnectionString", () => {
     });
   });
 
+  it("treats a mixed-case Tailscale host as Tailscale", () => {
+    expect(
+      parsePostgresConnectionString("postgresql://reader@BOX.TS.NET/lanes"),
+    ).toMatchObject({
+      host: "box.ts.net",
+      tailscale: true,
+      password: "",
+    });
+  });
+
   it("removes the password, encoded or not", () => {
     const secret = ["super", "secret"].join("-");
     expect(
@@ -62,6 +72,10 @@ describe("parsePostgresConnectionString", () => {
     ).toBe("postgresql://reader@db.example.com:5432/lanes");
     expect(
       withoutPassword("postgresql://reader:p%40ss@db.example.com/lanes"),
+    ).toBe("postgresql://reader@db.example.com/lanes");
+    const raw = ["p", "ss"].join("@");
+    expect(
+      withoutPassword(`postgresql://reader:${raw}@db.example.com/lanes`),
     ).toBe("postgresql://reader@db.example.com/lanes");
   });
 

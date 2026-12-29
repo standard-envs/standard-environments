@@ -55,12 +55,19 @@ export function parsePostgresConnectionString(
   if (!login) return { error: LOGIN };
   const password = url.password ? decoded(url.password) : "";
   if (password === null) return { error: PASSWORD };
-  const tailscale = url.hostname.endsWith(".ts.net");
+  const tailscale = url.hostname.toLowerCase().endsWith(".ts.net");
   if (!password && !tailscale) return { error: PASSWORD };
   const port = url.port ? Number(url.port) : 5432;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     return { error: PORT };
-  return { host: url.hostname, port, database, login, password, tailscale };
+  return {
+    host: url.hostname.toLowerCase(),
+    port,
+    database,
+    login,
+    password,
+    tailscale,
+  };
 }
 
 /** The connection as one URI with no password, for showing a saved one. */
@@ -77,8 +84,10 @@ export function connectionStringFrom(parts: {
 
 /** The same URI with its password removed, so a refusal keeps no secret. */
 export function withoutPassword(value: string): string {
-  return value.replace(
-    /^((?:postgres(?:ql)?:\/\/)(?:[^/:@]|%[0-9a-f]{2})+):[^@]*@/i,
-    "$1@",
-  );
+  // The password ends at the last "@": an unencoded "@" inside it is still the password.
+  const at = value.lastIndexOf("@");
+  const scheme = value.match(/^postgres(?:ql)?:\/\//i);
+  if (!scheme || at < 0) return value;
+  const login = value.slice(scheme[0].length, at).split(":")[0];
+  return `${scheme[0]}${login}@${value.slice(at + 1)}`;
 }
