@@ -926,7 +926,7 @@ and `fetchCommittedEvalFile` (`repo-sources-client.ts`): Current (Git) reuses
 `TaskFilesBrowser` pinned to `tree.revision`, Compare aligns original `p` against committed
 `task/<p>` with presence chips before text loads, compares non-binary, non-truncated,
 non-withheld text by exact equality (`Unchanged` or `Modified`) directing readers to Original
-or Current (Git) for full-file inspection, offers file-level Retry on read errors, and
+or Current (Git) to view the files, offers file-level Retry on read errors, and
 **Reload current files** refreshes the default branch (409) and retries any errored
 committed-file reads without mixing revisions.
 Evaluations → Eval library (STA-1872) reads the list route through `refinement-client.ts` under

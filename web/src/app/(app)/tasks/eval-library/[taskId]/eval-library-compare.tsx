@@ -517,9 +517,9 @@ function CompareFilePane({
   let statusChip: React.ReactNode = <PresenceChip presence={entry.presence} />;
 
   if (entry.presence === "added") {
-    body = <p className="p-4 text-muted">Added in Git. Switch to Current (Git) to inspect the full file.</p>;
+    body = <p className="p-4 text-muted">Added in Git. Switch to Current (Git) to view the file.</p>;
   } else if (entry.presence === "removed") {
-    body = <p className="p-4 text-muted">Only in original. Switch to Original to inspect the full file.</p>;
+    body = <p className="p-4 text-muted">Only in original. Switch to Original to view the file.</p>;
   } else if (gitConflict !== null) {
     body = (
       <p role="alert" className="break-words p-4 font-mono text-[11.5px] text-err">
@@ -556,7 +556,7 @@ function CompareFilePane({
     body = <p className="p-4 text-muted">Identical text (no differences).</p>;
   } else {
     statusChip = <Chip tone="accent">Modified</Chip>;
-    body = <p className="p-4 text-muted">Files differ. Switch to Original or Current (Git) to inspect full files.</p>;
+    body = <p className="p-4 text-muted">Files differ. Switch to Original or Current (Git) to view the files.</p>;
   }
 
   return (

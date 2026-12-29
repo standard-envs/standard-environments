@@ -218,17 +218,17 @@ it("switches between Original, Current (Git), and Compare views with Tests filte
 
   await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
   expect(await within(files).findByText("Modified")).toBeInTheDocument();
-  expect(within(files).getByText("Files differ. Switch to Original or Current (Git) to inspect full files.")).toBeInTheDocument();
+  expect(within(files).getByText("Files differ. Switch to Original or Current (Git) to view the files.")).toBeInTheDocument();
   expect(within(files).getAllByText("Added in Git")).toHaveLength(2);
   expect(within(files).getByText("Only in original")).toBeInTheDocument();
 
   const gitFetchesBeforeSingleSide = state.gitFileRequests.length;
   await userEvent.click(within(files).getByRole("button", { name: /README\.md/ }));
-  expect(await within(files).findByText("Added in Git. Switch to Current (Git) to inspect the full file.")).toBeInTheDocument();
+  expect(await within(files).findByText("Added in Git. Switch to Current (Git) to view the file.")).toBeInTheDocument();
   expect(state.gitFileRequests).toHaveLength(gitFetchesBeforeSingleSide);
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/removed\.txt/ }));
-  expect(await within(files).findByText("Only in original. Switch to Original to inspect the full file.")).toBeInTheDocument();
+  expect(await within(files).findByText("Only in original. Switch to Original to view the file.")).toBeInTheDocument();
   expect(state.gitFileRequests).toHaveLength(gitFetchesBeforeSingleSide);
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
@@ -439,7 +439,7 @@ it("compares large multi-thousand-line files in O(N) without mounting diff rows"
   await user.click(within(files).getByRole("button", { name: "Compare" }));
   const instrPane = within(files).getByRole("region", { name: "Compare task/instruction.md" });
   expect(await within(instrPane).findByText("Modified")).toBeInTheDocument();
-  expect(within(instrPane).getByText("Files differ. Switch to Original or Current (Git) to inspect full files.")).toBeInTheDocument();
+  expect(within(instrPane).getByText("Files differ. Switch to Original or Current (Git) to view the files.")).toBeInTheDocument();
   expect(instrPane.querySelectorAll("pre")).toHaveLength(0);
 });
 
