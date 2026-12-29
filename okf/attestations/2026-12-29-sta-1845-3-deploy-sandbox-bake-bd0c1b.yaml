@@ -52,3 +52,17 @@
   status: pass
   method: "Read the two lock scopes in deploy_sandbox_base.sh and the Beast runner and release user requirements in Deploy and this runbook. The rest of the notes and live runner configuration were not reverified."
   details: "Document the Beast lock shared by selection writes and final eligibility and promotion."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1845-3"
+  at: "2026-12-29T05:26:55.781618Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 lines 293\u2013310 and the runbook lines 2059\u20132075 against the plan, preflight and attempt record in deploy_sandbox_base.sh, the verified Build and CI marker checks in hosted_build_record.py, and Deploy\u2019s Terraform observer and bake conditions. Other sections and live provider behavior were outside this reread."
+  details: "Document selection admission on unchanged inputs, exact Build proof before checkout and the six-key applied bake configuration."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1845-3"
+  at: "2026-12-29T05:26:55.781618Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 lines 293\u2013310 and the runbook lines 2059\u20132075 against the plan, preflight and attempt record in deploy_sandbox_base.sh, the verified Build and CI marker checks in hosted_build_record.py, and Deploy\u2019s Terraform observer and bake conditions. Other sections and live provider behavior were outside this reread."
+  details: "Document selection admission on unchanged inputs, exact Build proof before checkout and the six-key applied bake configuration."

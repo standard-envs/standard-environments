@@ -2059,11 +2059,20 @@ For manual recovery, run `scripts/deploy_sandbox_gateway.py` with `--deployer-ac
 The production `sandbox-base` job follows release selection, Build and Terraform.
 Pausing releases and rolling back app images exclude this job. A private guest
 recipe change, a public shell pin change, a CA configuration change or an
-unfinished attempt can arm it independently of the app jobs. An infra-only
-release can carry its previous verified recipe and shell pin. The job reads
-`ge-sandbox-bake-events-subscription` directly from the main VM. If the
-subscription is absent, the job marks the selection as waiting. A later
-Terraform apply that sees the subscription and SSH CA can resume it.
+unfinished attempt can arm it independently of the app jobs. Deploy records
+newer paired Builds even when their inputs match the ready image, so a delayed
+release cannot supersede them. An infra-only release can carry a newer host
+selection after Deploy revalidates the referenced Build's artifact digest,
+producing run attempt and recorded public and hosted CI markers. The job checks
+the same evidence before emitting checkout pins. Missing or mismatched proof
+fails the sandbox host release path.
+
+Deploy can arm the job after Terraform when the digest of the applied project,
+outputs bucket, SSH CA version, bake event subscription, subnetwork and
+environment differs from the digest recorded with the last bake attempt. The job
+reads the settings from main VM metadata. If the subscription is absent, it
+marks the selection as waiting.
+A later Terraform apply that sees the subscription and SSH CA can resume it.
 
 The job uses the production deployer's WIF identity and a read-only checkout of
 the paired hosted SHA. It checks the family against the selected recipe, shell

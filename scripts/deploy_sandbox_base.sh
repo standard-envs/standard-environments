@@ -38,12 +38,19 @@ fresh() {
 
 # Read the provisioned sandbox settings as the production WIF identity.
 metadata() {
+  # The auth action exports GOOGLE_CLOUD_PROJECT from the deployer account email.
   gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" \
-    --project "$GOOGLE_CLOUD_PROJECT" --format=json |
-    jq -cS '[.metadata.items[]? | select(.key | IN(
-      "ge-sandbox-project", "ge-sandbox-outputs-bucket", "ge-sandbox-ssh-ca-key",
-      "ge-sandbox-bake-events-subscription", "ge-sandbox-subnetwork", "ge-sandbox-environment"
-    ))] | from_entries'
+    --project "$GOOGLE_CLOUD_PROJECT" --format=json | jq -cS "$SANDBOX_BAKE_SETTINGS"
+}
+
+# Load the checkout pins and order from the checked Build archive.
+verified_build() {
+  python3 scripts/hosted_build_record.py /dev/stdout --verified "$1"
+}
+
+# Compare the parts of a Build record that govern checkout and ordering.
+build_identity() {
+  jq -cS '{commit,pair,run_number,sandbox_recipe_tree}' <<< "$1"
 }
 
 # A missing subscription is recorded against the selection, before any attempt exists.
@@ -85,14 +92,17 @@ case "$1" in
     selection_id="$(jq -r '.id // empty' <<< "$latest")"
     # A skipped Build can reuse an app pair older than the admitted host pair.
     if [[ "$public" != "$INFRA_COMMIT" && -n "$selection_id" ]]; then
-      previous_pair="$(jq -ce '.payload | {commit,pair,run_number,sandbox_recipe_tree:.inputs.recipe}' <<< "$latest")"
-      previous_public="$(jq -er .commit <<< "$previous_pair")"
-      if git merge-base --is-ancestor "$previous_public" "$INFRA_COMMIT"; then
-        current="$(python3 scripts/deploy_decide.py sandbox-base-fresh --candidate "$BAKE_RELEASE" \
-          --main-ref "$INFRA_COMMIT" <<< "$previous_pair")"
-        if [[ "$current" != true ]]; then
-          BAKE_RELEASE="$previous_pair"
-          public="$previous_public"
+      previous_release="$(jq -er .payload.pair.release_id <<< "$latest")"
+      if [[ "$previous_release" != "$release_id" ]]; then
+        previous_pair="$(verified_build "$previous_release")"
+        previous_public="$(jq -er .commit <<< "$previous_pair")"
+        if git merge-base --is-ancestor "$previous_public" "$INFRA_COMMIT"; then
+          current="$(python3 scripts/deploy_decide.py sandbox-base-fresh --candidate "$BAKE_RELEASE" \
+            --main-ref "$INFRA_COMMIT" <<< "$previous_pair")"
+          if [[ "$current" != true ]]; then
+            BAKE_RELEASE="$previous_pair"
+            public="$previous_public"
+          fi
         fi
       fi
     fi
@@ -101,30 +111,35 @@ case "$1" in
       --infra "$INFRA_COMMIT" --previous "$previous")"
     inputs="$(jq -cS .inputs <<< "$decision")"
     [[ "$inputs" != '{}' ]] || exit 0
-    printf 'release=%s\nca=%s\n' "$BAKE_RELEASE" "$(jq -r '.payload.ca // empty' <<< "$prior")" >> "$GITHUB_OUTPUT"
-    previous_inputs="$(jq -cS '.payload.inputs // {}' <<< "$latest")"
-    if [[ "$(jq -r .pending <<< "$decision")" == true || "$inputs" != "$previous_inputs" ]]; then
-      if [[ -n "$selection_id" && "$inputs" == "$previous_inputs" ]]; then
-        selection_status="$(history selected "$selection_id")"
-        if [[ "$selection_status" == waiting-for-subscription ]]; then
-          printf 'waiting=true\nselection=%s\n' "$selection_id" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-      fi
+    selection="$(jq -cS --argjson inputs "$inputs" '{commit,pair,run_number,inputs:$inputs}' <<< "$BAKE_RELEASE")"
+    pending="$(jq -r .pending <<< "$decision")"
+    if [[ "$selection" != "$(jq -cS .payload <<< "$latest")" ]]; then
       lock_selection
       selections="$(history selected)"
       current="$(fresh "$selections")"
       [[ "$current" == true ]] || exit 0
-      selection="$(jq -cS --argjson inputs "$inputs" '{commit,pair,run_number,inputs:$inputs}' <<< "$BAKE_RELEASE")"
       latest="$(history selected latest)"
       selection_id="$(jq -r '.id // empty' <<< "$latest")"
-      if [[ "$selection" != "$(jq -cS .payload <<< "$latest")" ]]; then
-        selection_id="$(deployment selection "$selection")"
-        status "$selection_id" success selected
-      fi
+    fi
+    previous_inputs="$(jq -cS '.payload.inputs // {}' <<< "$latest")"
+    selection_status=selected
+    if [[ "$inputs" != "$previous_inputs" ]]; then
+      pending=true
+    elif [[ "$pending" == true && -n "$selection_id" ]]; then
+      selection_status="$(history selected "$selection_id")"
+      selection_status="${selection_status:-selected}"
+    fi
+    if [[ "$selection" != "$(jq -cS .payload <<< "$latest")" ]]; then
+      selection_id="$(deployment selection "$selection")"
+      status "$selection_id" success "$selection_status"
+    fi
+    printf 'release=%s\nconfig=%s\nselection=%s\n' "$BAKE_RELEASE" \
+      "$(jq -r '.payload.config // empty' <<< "$prior")" "$selection_id" >> "$GITHUB_OUTPUT"
+    if [[ "$selection_status" == waiting-for-subscription ]]; then
+      printf 'waiting=true\n' >> "$GITHUB_OUTPUT"
+    elif [[ "$pending" == true ]]; then
       printf 'sandbox_base=true\n' >> "$GITHUB_OUTPUT"
     fi
-    printf 'selection=%s\n' "$selection_id" >> "$GITHUB_OUTPUT"
     ;;
   preflight)
     [[ "$BAKE_PLANNED" == true ]] || { echo "The sandbox host release could not be planned." >&2; exit 1; }
@@ -136,6 +151,11 @@ case "$1" in
     fi
     settings="$(metadata)"
     require_subscription
+    verified="$(verified_build "$release_id")"
+    if [[ "$(build_identity "$verified")" != "$(build_identity "$BAKE_RELEASE")" ]]; then
+      echo "Sandbox host release $release_id does not match its checked Build." >&2
+      exit 1
+    fi
     if [[ "${BAKE_WAITING:-false}" == true ]]; then
       status "$BAKE_SELECTION" success selected
     fi
@@ -185,9 +205,10 @@ case "$1" in
       --state-file "$state/attempt.json")"
     decision="$(python3 scripts/deploy_decide.py sandbox-base --candidate "$BAKE_RELEASE" \
       --infra "$INFRA_COMMIT" --previous '{}')"
-    record="$(jq -c --arg project "$project" --arg bucket "$bucket" --arg ca "$ca" \
+    config="$(printf '%s' "$settings" | sha256sum | cut -d' ' -f1)"
+    record="$(jq -c --arg project "$project" --arg bucket "$bucket" --arg config "$config" \
       --argjson inputs "$(jq -c .inputs <<< "$decision")" --argjson attempt "$attempt" \
-      '{commit,pair,run_number,inputs:$inputs,project:$project,bucket:$bucket,ca:$ca,attempt:$attempt}' <<< "$BAKE_RELEASE")"
+      '{commit,pair,run_number,inputs:$inputs,project:$project,bucket:$bucket,config:$config,attempt:$attempt}' <<< "$BAKE_RELEASE")"
     id="$(deployment release "$record")"
     printf 'BAKE_DEPLOYMENT=%s\n' "$id" >> "$GITHUB_ENV"
     status "$id" in_progress baking

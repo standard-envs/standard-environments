@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = "scripts/deploy_sandbox_base.sh"
+PUBLIC = "owner/environments"
+HOSTED = "owner/environments-cloud"
 PROVIDER = """
 import fcntl
 import json
@@ -44,7 +49,13 @@ elif program == "gcloud":
 elif program == "gh":
     route = next(arg for arg in args if arg.startswith("repos/"))
     endpoint = route.partition("?")[0]
-    if "task=sandbox-base-selection" in route:
+    if "/actions/" in endpoint:
+        response = json.loads((state / "proof.json").read_text())[route]
+        if isinstance(response, str):
+            sys.stdout.buffer.write((state / response).read_bytes())
+        else:
+            print(json.dumps(response))
+    elif "task=sandbox-base-selection" in route:
         if "per_page=1" in route and "per_page=100" not in route:
             latest = state / "latest-selection.json"
             print(latest.read_text() if latest.exists() else "{}")
@@ -144,6 +155,107 @@ def _commit(cwd: Path) -> str:
     return _git(cwd, "rev-parse", "HEAD")
 
 
+def _build_proof(provider: Path, release: dict) -> None:
+    """Provide the checked Build archive and exact public and hosted CI markers."""
+    pair = release["pair"]
+    public, private = pair["public"]["sha"], pair["private"]["sha"]
+    build_id, attempt = map(int, pair["release_id"].split("-"))
+    artifact_id = build_id + 1_000
+    archive = f"build-{build_id}.zip"
+    images = [
+        {
+            "image": image,
+            "commit": public,
+            "ref": f"registry/{image}@sha256:" + "a" * 64,
+            "private_commit": private,
+            "alembic_head": "heads",
+        }
+        for image in (
+            "runtime",
+            "control-plane",
+            "plugin-run",
+            "web",
+            "harbor-egress-sidecar",
+        )
+    ]
+    with zipfile.ZipFile(provider / archive, "w") as stream:
+        stream.writestr(
+            "hosted-image-build.json",
+            json.dumps(
+                {
+                    "pair": pair,
+                    "run_attempt": attempt,
+                    "images": images,
+                    "sandbox_recipe_tree": release["sandbox_recipe_tree"],
+                }
+            ),
+        )
+    manifest = provider / "proof.json"
+    responses = json.loads(manifest.read_text()) if manifest.exists() else {}
+    artifact_list = f"repos/{PUBLIC}/actions/runs/{build_id}/artifacts"
+    responses.update(
+        {
+            f"repos/{PUBLIC}/actions/runs/{build_id}": {
+                "id": build_id,
+                "run_attempt": attempt,
+                "run_number": release["run_number"],
+                "path": ".github/workflows/build-images.yml",
+                "head_branch": "main",
+                "head_repository": {"full_name": PUBLIC},
+                "head_sha": public,
+                "event": "workflow_dispatch",
+                "conclusion": "success",
+            },
+            f"{artifact_list}?name=hosted-image-build": [
+                {
+                    "artifacts": [
+                        {
+                            "id": artifact_id,
+                            "workflow_run": {"id": build_id},
+                            "expired": False,
+                            "name": "hosted-image-build",
+                            "digest": "sha256:"
+                            + hashlib.sha256(
+                                (provider / archive).read_bytes()
+                            ).hexdigest(),
+                        }
+                    ]
+                }
+            ],
+            f"repos/{PUBLIC}/actions/artifacts/{artifact_id}/zip": archive,
+        }
+    )
+    for source in (pair["public"], pair["private"]):
+        repo, sha, marker = source["repository"], source["sha"], source["check_run_id"]
+        responses[f"repos/{repo}/actions/runs/{marker}"] = {
+            "id": marker,
+            "run_attempt": 1,
+            "path": ".github/workflows/ci.yml",
+            "name": "CI",
+            "head_branch": "main",
+            "event": "push",
+            "head_sha": sha,
+            "head_repository": {"full_name": repo},
+            "conclusion": "success",
+        }
+        if repo == HOSTED:
+            responses[f"repos/{repo}/actions/runs/{marker}/attempts/1/jobs"] = [
+                {
+                    "jobs": [
+                        {
+                            "name": "merged",
+                            "head_sha": sha,
+                            "run_id": marker,
+                            "run_attempt": 1,
+                            "status": "completed",
+                            "conclusion": "success",
+                        }
+                    ]
+                }
+            ]
+    manifest.write_text(json.dumps(responses))
+
+
 def _release_fixture(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     """Set up exact Git pins and replace the external services with local state."""
     work = tmp_path / "repo"
@@ -151,6 +263,7 @@ def _release_fixture(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     for name in (
         SCRIPT,
         "scripts/deploy_decide.py",
+        "scripts/hosted_build_record.py",
         "scripts/hosted_checkout.py",
         "scripts/retry_network.sh",
         "infra/main-vm/last-release.sh",
@@ -174,14 +287,15 @@ def _release_fixture(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         "commit": sha,
         "pair": {
             "release_id": "50-1",
-            "public": {"sha": sha},
-            "private": {"sha": private},
+            "public": {"sha": sha, "repository": PUBLIC, "check_run_id": 101},
+            "private": {"sha": private, "repository": HOSTED, "check_run_id": 102},
         },
         "run_number": 24,
         "sandbox_recipe_tree": _git(hosted, "rev-parse", "HEAD:sandbox_image"),
     }
     provider = tmp_path / "provider"
     provider.mkdir()
+    _build_proof(provider, release)
     (provider / "selections.jsonl").write_text("")
     (provider / "prior.json").write_text(
         json.dumps(
@@ -232,7 +346,12 @@ def _release_fixture(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
             "GE_RELEASE_STATE": str(release_state),
             "BAKE_RELEASE": json.dumps(release, separators=(",", ":")),
             "INFRA_COMMIT": sha,
-            "GITHUB_REPOSITORY": "owner/environments",
+            "GITHUB_REPOSITORY": PUBLIC,
+            "HOSTED_REPOSITORY": HOSTED,
+            "HOSTED_READER_TOKEN": "fixture",
+            **yaml.safe_load((ROOT / ".github/workflows/deploy.yml").read_text()).get(
+                "env", {}
+            ),
             "GITHUB_WORKSPACE": str(work),
             "GITHUB_OUTPUT": str(tmp_path / "output"),
             "GITHUB_ENV": str(tmp_path / "environment"),
@@ -296,6 +415,14 @@ def test_bake_recovers_and_publishes_only_the_current_pair(
     _run(work, env, "bake")
     assert (provider / "status-11").read_text() == "reconciled"
     assert (provider / "family").is_file() is not superseded
+    settings = json.loads((provider / "metadata.json").read_text())["metadata"]["items"]
+    canonical = json.dumps(
+        {item["key"]: item["value"] for item in settings},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    deployment = json.loads((provider / "deployment.json").read_text())
+    assert deployment["payload"]["config"] == hashlib.sha256(canonical).hexdigest()
     result = dict(
         line.split("=", 1) for line in Path(env["GITHUB_ENV"]).read_text().splitlines()
     )
@@ -323,6 +450,7 @@ def test_unchanged_release_does_not_arm_another_bake(tmp_path: Path) -> None:
     outputs.unlink()
     _run(work, env, "plan")
     assert "sandbox_base=true\n" not in outputs.read_text()
+    assert len((provider / "selections.jsonl").read_text().splitlines()) == 1
 
 
 def test_selection_waits_while_a_promotion_is_in_progress(tmp_path: Path) -> None:
@@ -350,23 +478,35 @@ def test_preflight_skips_an_unprovisioned_subscription(tmp_path: Path) -> None:
     """Missing metadata keeps the private checkout and the bake unarmed."""
     work, provider, env = _release_fixture(tmp_path)
     (provider / "metadata.json").write_text('{"metadata": {"items":[]}}')
-    result = _run(work, {**env, "BAKE_PLANNED": "true"}, "preflight")
+    result = _run(
+        work, {**env, "BAKE_PLANNED": "true", "BAKE_SELECTION": "12"}, "preflight"
+    )
     assert "no bake event subscription" in result
+    assert (provider / "status-12").read_text() == "waiting-for-subscription"
     assert not Path(env["GITHUB_OUTPUT"]).exists()
 
 
-def test_missing_subscription_leaves_identical_release_unarmed(tmp_path: Path) -> None:
+@pytest.mark.parametrize("newer", [False, True])
+def test_missing_subscription_leaves_identical_inputs_unarmed(
+    tmp_path: Path, newer: bool
+) -> None:
     """A pre-provisioning release records its wait on the selected recipe."""
     work, provider, env = _release_fixture(tmp_path)
     _run(work, env, "plan")
     output = Path(env["GITHUB_OUTPUT"])
     assert "sandbox_base=true\n" in output.read_text()
-    (provider / "metadata.json").write_text('{"metadata": {"items":[]}}')
-    _run(work, {**env, "BAKE_PLANNED": "true", "BAKE_SELECTION": "12"}, "preflight")
+    (provider / "status-12").write_text("waiting-for-subscription")
     output.unlink()
+    if newer:
+        candidate = json.loads(env["BAKE_RELEASE"])
+        candidate["pair"]["release_id"] = "51-1"
+        candidate["run_number"] += 1
+        env["BAKE_RELEASE"] = json.dumps(candidate)
     _run(work, env, "plan")
     assert "sandbox_base=true\n" not in output.read_text()
     assert "waiting=true\n" in output.read_text()
+    latest = json.loads((provider / "latest-selection.json").read_text())
+    assert latest["payload"]["pair"]["release_id"] == ("51-1" if newer else "50-1")
 
 
 def test_freshness_retries_a_transient_git_fetch(tmp_path: Path) -> None:
@@ -396,3 +536,163 @@ def test_preflight_resumes_a_waiting_selection_after_provisioning(
     )
     assert "hosted_sha=" in Path(env["GITHUB_OUTPUT"]).read_text()
     assert status.read_text() == "selected"
+
+
+def test_newer_noop_selection_supersedes_a_delayed_recipe(tmp_path: Path) -> None:
+    """A reversion to a ready recipe still advances the release order."""
+    work, provider, env = _release_fixture(tmp_path)
+    release = json.loads(env["BAKE_RELEASE"])
+    inputs = {
+        "recipe": release["sandbox_recipe_tree"],
+        "shell": _git(work, "rev-parse", "HEAD:sandbox_image/shell.digest"),
+        "ca": [
+            _git(work, "rev-parse", f"HEAD:{path}")
+            for path in (
+                "infra/sandboxes/kms.tf",
+                "infra/sandboxes/outputs.tf",
+                "infra/control-plane/dev/main_vm.tf",
+            )
+        ],
+    }
+    selection = {**release, "inputs": inputs}
+    existing = json.dumps({"id": 11, "payload": selection})
+    (provider / "prior.json").write_text(existing)
+    (provider / "latest-selection.json").write_text(existing)
+    (provider / "status-11").write_text("ready")
+    (provider / "selections.jsonl").write_text(json.dumps(selection) + "\n")
+
+    for build, recipe in ((26, inputs["recipe"]), (25, "b" * 40)):
+        candidate = {
+            **release,
+            "run_number": build,
+            "sandbox_recipe_tree": recipe,
+            "pair": {**release["pair"], "release_id": f"{build}-1"},
+        }
+        _run(work, {**env, "BAKE_RELEASE": json.dumps(candidate)}, "plan")
+
+    admitted = json.loads((provider / "latest-selection.json").read_text())
+    assert admitted["payload"]["run_number"] == 26
+    assert "sandbox_base=true\n" not in Path(env["GITHUB_OUTPUT"]).read_text()
+
+
+def test_infra_only_plan_reloads_the_admitted_build(tmp_path: Path) -> None:
+    """Reusing the newer host release takes its checkout pin from the Build."""
+    work, provider, env = _release_fixture(tmp_path)
+    original = json.loads(env["BAKE_RELEASE"])
+    checked = {
+        **original,
+        "pair": {**original["pair"], "release_id": "51-1"},
+        "run_number": original["run_number"] + 1,
+    }
+    _build_proof(provider, checked)
+    selected = {
+        "commit": checked["commit"],
+        "run_number": checked["run_number"],
+        "pair": {
+            **checked["pair"],
+            "private": {**checked["pair"]["private"], "sha": "e" * 40},
+        },
+        "inputs": {"recipe": checked["sandbox_recipe_tree"]},
+    }
+    (provider / "latest-selection.json").write_text(
+        json.dumps({"id": 11, "payload": selected})
+    )
+    (provider / "selections.jsonl").write_text(json.dumps(selected) + "\n")
+    _git(
+        work,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "infra-only release",
+    )
+    _run(work, {**env, "INFRA_COMMIT": _git(work, "rev-parse", "HEAD")}, "plan")
+    output = dict(
+        line.split("=", 1)
+        for line in Path(env["GITHUB_OUTPUT"]).read_text().splitlines()
+    )
+    assert json.loads(output["release"])["pair"] == checked["pair"]
+
+
+@pytest.mark.parametrize(
+    "proof", ["missing", "wrong-attempt", "failed-merge", "wrong-pin"]
+)
+def test_preflight_withholds_checkout_without_verified_build(
+    tmp_path: Path,
+    proof: str,
+) -> None:
+    """Checkout pins require the producing attempt and the successful CI markers."""
+    work, provider, env = _release_fixture(tmp_path)
+    manifest = provider / "proof.json"
+    responses = json.loads(manifest.read_text())
+    if proof == "missing":
+        endpoint = f"repos/{PUBLIC}/actions/runs/50/artifacts?name=hosted-image-build"
+        responses[endpoint] = [{"artifacts": []}]
+    elif proof == "wrong-attempt":
+        responses[f"repos/{PUBLIC}/actions/runs/50"]["run_attempt"] = 2
+    elif proof == "failed-merge":
+        jobs = responses[f"repos/{HOSTED}/actions/runs/102/attempts/1/jobs"]
+        jobs[0]["jobs"][0]["conclusion"] = "failure"
+    elif proof == "wrong-pin":
+        checkout = json.loads(env["BAKE_RELEASE"])
+        checkout["pair"]["private"]["sha"] = "e" * 40
+        env["BAKE_RELEASE"] = json.dumps(checkout)
+    manifest.write_text(json.dumps(responses))
+    result = subprocess.run(
+        ["bash", SCRIPT, "preflight"],
+        cwd=work,
+        env={**env, "BAKE_PLANNED": "true"},
+        text=True,
+        capture_output=True,
+        timeout=5,
+        check=False,
+    )
+    output = Path(env["GITHUB_OUTPUT"])
+    expected = {
+        "missing": "missing or expired Build artifact",
+        "wrong-attempt": "Build release producer or attempt does not match",
+        "failed-merge": "hosted CI marker does not match the Build",
+        "wrong-pin": "does not match its checked Build",
+    }
+    assert result.returncode != 0
+    assert expected[proof] in result.stderr
+    assert not output.exists()
+
+
+def test_terraform_observes_target_changes_with_the_same_ca(tmp_path: Path) -> None:
+    """Changing the applied sandbox project triggers another family check."""
+    work, provider, env = _release_fixture(tmp_path)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/deploy.yml").read_text())
+    observer = next(
+        s["run"]
+        for s in workflow["jobs"]["terraform"]["steps"]
+        if s.get("id") == "sandbox_config"
+    )
+    (work / "infra/control-plane/dev/dev.auto.tfvars").write_text(
+        'project_id = "fixture-main"\n'
+    )
+    metadata = provider / "metadata.json"
+    config = json.loads(metadata.read_text())
+    project = next(
+        item
+        for item in config["metadata"]["items"]
+        if item["key"] == "ge-sandbox-project"
+    )
+    output = Path(env["GITHUB_OUTPUT"])
+    snapshots = []
+    for name in ("fixture-old", "fixture-new", "fixture-new"):
+        project["value"] = name
+        metadata.write_text(json.dumps(config))
+        output.write_text("")
+        subprocess.run(
+            ["bash", "-c", observer],
+            cwd=work,
+            env={**env, **workflow.get("env", {})},
+            check=True,
+            timeout=5,
+        )
+        snapshots.append(output.read_text())
+    assert snapshots[0] != snapshots[1] == snapshots[2]

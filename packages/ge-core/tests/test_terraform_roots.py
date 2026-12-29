@@ -1414,8 +1414,8 @@ def _steps() -> dict[str, dict]:
 
 
 SUPERSEDED_GUARD = "env.SUPERSEDED != 'true'"
-SANDBOX_CA_STEP = "Find the applied sandbox bake subscription and SSH CA version"
-SANDBOX_CA_GUARD = (
+SANDBOX_CONFIG_STEP = "Read the applied sandbox bake configuration"
+SANDBOX_CONFIG_GUARD = (
     f"{SUPERSEDED_GUARD} && needs.pending.outputs.sandbox_base_release != '' "
     "&& needs.pending.outputs.sandbox_base != 'true'"
 )
@@ -1444,7 +1444,7 @@ def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() 
     assert "commits/main" not in WORKFLOW.read_text().split("  terraform:")[1]
     assert {step["if"] for step in gated} == {
         SUPERSEDED_GUARD,
-        SANDBOX_CA_GUARD,
+        SANDBOX_CONFIG_GUARD,
         "always() && env.DEPLOYMENT_ID != ''",
         "always()",
     }
@@ -1486,7 +1486,7 @@ def test_a_merge_from_before_the_registry_is_skipped_before_any_script_runs(
         "Skip a merge a newer Terraform apply already carries": SUPERSEDED_GUARD,
         "Plan, apply and re-plan each root": SUPERSEDED_GUARD,
         "Sync the Zero VM startup script when its metadata changed": SUPERSEDED_GUARD,
-        SANDBOX_CA_STEP: SANDBOX_CA_GUARD,
+        SANDBOX_CONFIG_STEP: SANDBOX_CONFIG_GUARD,
     }
 
 

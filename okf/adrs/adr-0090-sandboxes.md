@@ -293,10 +293,14 @@ describes template selection and image reuse.
 The production Deploy `sandbox-base` job refreshes the shared host image
 ([STA-1845](https://linear.app/standard-environments/issue/STA-1845)). It uses the
 verified Build pair's exact hosted recipe tree and public shell digest, with the
-SSH CA version applied to the main VM. It checks out the paired private revision
-with a read-only App token and removes that checkout on exit. Terraform grants the
-Deploy identity [bake resource access and a separate subscription to sandbox VM events](../../infra/sandboxes/README.md#shared-host-image-bake).
+SSH CA version applied to the main VM. Deploy verifies the referenced Build
+archive, producing run attempt and both CI markers before reusing a host pair on
+an infra-only release or exposing checkout pins. The job checks out the paired
+private revision with a read-only App token and removes it on exit. Terraform
+grants the Deploy identity [bake resource access and a separate subscription to sandbox VM events](../../infra/sandboxes/README.md#shared-host-image-bake).
 
+Deploy records newer selections even when their inputs match the ready image.
+A change in the applied bake configuration can trigger a fresh family check.
 The job compares the fingerprint against the live family and stages a changed
 image outside the family. Before publishing the READY image, it checks the
 release's eligibility again under the Beast lock used to record new selections.
