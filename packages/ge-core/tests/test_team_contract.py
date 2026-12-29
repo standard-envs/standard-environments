@@ -308,6 +308,9 @@ def test_team_contract_accepts_member_labels_and_rejects_non_string_values() -> 
     (contract,) = _contracts(team)
     assert contract.seats["lead"].labels == {"rung": "HIGH", "team_role": "builder"}
     assert contract.seats["watch"].labels == {}
+    dumped_seats = json.loads(contract.canonical_bytes())["seats"]
+    assert dumped_seats["lead"]["labels"] == {"rung": "HIGH", "team_role": "builder"}
+    assert "labels" not in dumped_seats["watch"]
     with pytest.raises(TypeError):
         contract.seats["lead"].labels["rung"] = "LOW"  # type: ignore[index]
 

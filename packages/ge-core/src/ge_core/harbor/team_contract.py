@@ -14,6 +14,7 @@ from pydantic import (
     StrictBool,
     field_serializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -83,6 +84,14 @@ class FrozenSeat(_Frozen):
     def _serialize_labels(self, value: Mapping[str, str]) -> dict[str, str]:
         """Return a detached dictionary for JSON encoding."""
         return dict(value)
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_labels(self, handler: Any) -> dict[str, Any]:
+        """Omit empty labels when serializing to preserve legacy contract digests."""
+        data: dict[str, Any] = handler(self)
+        if not data.get("labels"):
+            data.pop("labels", None)
+        return data
 
 
 class _Member(FrozenSeat):
