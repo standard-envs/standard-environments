@@ -1692,11 +1692,14 @@ def test_sandboxes_guide_explains_network_picker_and_revision_hosts():
 
     network = _section("sandboxes", "sandboxes-network")
     for fact in (
-        "current revision",
-        "Allowed hosts",
+        "Open (open) allows direct internet access",
+        "Listed hosts (list) uses the setup revision's Allowed hosts",
+        "Off (off) ignores the list",
+        "Triggers and schedules use the current revision",
         "launch repository",
         "save sandbox outputs",
-        "MCP",
+        "Authorized MCP tools",
+        "Reported blocked hosts",
         "Copy host",
     ):
         assert fact in network
@@ -1704,13 +1707,24 @@ def test_sandboxes_guide_explains_network_picker_and_revision_hosts():
 
     trigger = _text(_block("sandboxes", "sandboxes-trig-network"))
     schedule = _text(_block("sandboxes", "sandboxes-schedules-new-p"))
-    assert "Use setup default" in trigger
-    assert "network" in schedule
+    assert "Use setup default to follow" in trigger
+    assert "Use setup default removes a network override" in schedule
+    update = _text(_block("sandboxes", "sandboxes-schedule-update-p"))
+    assert "--network can change the override but cannot clear it" in update
+    assert "Use setup default" in update
+
     credentials = _text(_block("sandboxes", "sandboxes-secrets-stand-in"))
     assert "Credential hosts" in credentials
     assert "does not grant network access" in credentials
+    carry = _text(_block("sandboxes", "sandboxes-carry-in-p"))
+    assert "Carry-in requires an Open network" in carry
     trouble = _text(_block("sandboxes", "sandboxes-trouble-network"))
     assert "refused when the sandbox launches" not in trouble
+    assert "Reported blocked hosts" in trouble
+    assert "Allowed hosts" in trouble
+    assert "launch again with Listed hosts" in trouble
+    requirements = _text(_block("sandboxes", "sandboxes-trouble-open"))
+    assert "Carry-in and Tailscale require Open" in requirements
 
 
 @cache

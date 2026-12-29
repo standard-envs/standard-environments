@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched for ADR-0090, sandbox, network, access, proxy and host; matches concern registry build credentials and existing ADR references. Did not reread the full note."
   details: "ADR-0090 network picker changes do not change the registry build design."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1846-b-network-picker-docs"
+  at: "2026-12-29T03:16:12.931002Z"
+  kind: reread
+  status: pass
+  method: "Checked the sandbox guide inventory against sandboxes.json and ADR-0090. Compared mode names and schedule updates with the CLI and manifest. Checked the picker, host entry and reporting labels, credential scope, launch rules and proxy exceptions at hosted commit c52839fcdc49917409001ad78e84cb8e98212176. Unrelated guides were outside this review."
+  details: "Document the web and CLI network choices, schedule reset and blocked host recovery."
