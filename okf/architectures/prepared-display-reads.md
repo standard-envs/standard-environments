@@ -173,8 +173,9 @@ a statement, if the trial's source and queue generation have not moved.
 | `seat` | empty | seat | the seat over the whole trial |
 | `phase` | step | empty | one step |
 
-A trial has one row for each step and one for each seat, so their number grows with steps plus seats. The table
-also allows a `step_seat` row, one seat in one step, which nothing writes yet (STA-1839-C).
+A trial has one row for each step and one for each seat. A trial whose result names more than 1,024 steps, or that
+has more than 1,024 seats, gets none on any lane, as its retained metadata is unknown too (`_MAX_RETAINED_STEP_ENTRIES`).
+The table also allows a `step_seat` row, one seat in one step, which nothing writes yet (STA-1839-C).
 
 - Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, that folder does
   not hold the whole of its work, so each seat of the trial keeps a row with status `unavailable` and no figures

@@ -38,6 +38,7 @@ from ge_api.services import (
     trial_display,
 )
 from ge_api.services.actor_metrics import ActorPass
+from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.trace_metrics import compact_trajectory
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, StoredTree
 from ge_cli_core.scrubber import Scrubber
@@ -1064,6 +1065,22 @@ async def test_a_run_with_no_seat_or_step_stores_no_row(
     await prepare(plain)
     assert plain.actor_rows == {}
     assert len(plain.added) == 2
+
+
+@pytest.mark.parametrize("over", [0, 1])
+@pytest.mark.parametrize("named", ["steps", "seats"])
+async def test_a_result_that_names_too_many_parts_stores_no_row(
+    prepare: Callable[..., Any], tmp_path: Path, named: str, over: int
+) -> None:
+    """An imported result can name 300,000 steps, or seats, in 7 MB. Past the limit of
+    the retained metrics its parts are left unknown, as they are there."""
+    _write(tmp_path / "trial", {"agent/note.txt": b""})
+    names = [f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + over)]
+    steps = [{"step_name": name} for name in names if named == "steps"]
+    seats = tuple(name for name in names if named == "seats")
+    run = SavedRun({"step_results": steps}, seats=seats)
+    await prepare(run)
+    assert len(run.actor_rows) == (0 if over else len(names))
 
 
 async def test_a_run_whose_seats_are_gone_loses_their_rows(

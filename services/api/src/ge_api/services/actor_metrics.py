@@ -27,6 +27,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS, _instant, seat_ttft
 from ge_api.services.metric_registry import TrialMetricInput, _seconds, extract_metrics
+from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.seat_cost import (
     SeatCall,
     SeatCostSummary,
@@ -219,8 +220,7 @@ def _trace_calls(
 def _split(
     resolved: ResolvedTrialArtifacts, under: str
 ) -> Callable[[str], ResolvedTrialArtifacts]:
-    """*resolved* with only the stored files of one folder in *under*, all listed in one
-    pass: a pass for each of 800 steps took 3 s. A local tree is walked by folder."""
+    """*resolved* by folder of *under*, in one pass: one for each of 800 took 3 s."""
     if (tree := resolved.tree) is None:
         return lambda _: resolved
     start = f"{resolved.trial_dir.as_posix()}/{under}"
@@ -647,8 +647,7 @@ async def actor_pass(
     scrubber: Callable[[str], str],
     room: int,
 ) -> ActorPass | None:
-    """What a trial's seats and steps need from the database, read before its files;
-    None when its rows are current, or it has neither and no saved row to clear."""
+    """What a trial's rows need from the database; None when there is none to write."""
     table = TrialActorMetricProjection
     members = {
         row.seat_name: row.observed_cli
@@ -659,6 +658,9 @@ async def actor_pass(
         )
     }
     steps = step_records(trial.harbor_payload)
+    # As the retained metrics do: 300,000 names in one import took 332 MB (2026-12-29).
+    if max(len(steps), len(members)) > _MAX_RETAINED_STEP_ENTRIES:
+        return None
     saved = sa.select(sa.exists().where(table.trial_id == trial.trial_id))
     if not members and not steps and not await session.scalar(saved):
         return None
@@ -692,8 +694,7 @@ async def actor_pass(
 async def lock_actor_rows(
     session: AsyncSession, trials: Collection[UUID] | sa.Select[tuple[UUID]]
 ) -> list[tuple[str, str]]:
-    """Lock the stored rows of *trials* in the order `refresh_seat_ttft` updates them,
-    since any other order deadlocks with it; each row's phase and actor."""
+    """Lock *trials*' rows in `refresh_seat_ttft`'s order: any other deadlocks."""
     table = TrialActorMetricProjection
     found = await session.execute(
         sa.select(table.phase, table.actor)
@@ -707,8 +708,7 @@ async def lock_actor_rows(
 async def save_actor_rows(
     session: AsyncSession, trial_id: UUID, rows: Sequence[dict[str, Any]]
 ) -> None:
-    """Replace a trial's rows. A read row outlives files that are gone, and an
-    unchanged one is not written, so it marks no board."""
+    """Replace a trial's rows; a read one outlives its files, an unchanged one stays."""
     table = TrialActorMetricProjection
     rewards = {
         row.dimension: row.value
@@ -779,8 +779,7 @@ async def save_actor_rows(
 
 
 async def refresh_seat_ttft(session: AsyncSession, trials: Mapping[UUID, UUID]) -> bool:
-    """Give each seat of *trials* (trial to job) the gateway's first-token pair while
-    its calls are kept, else its session's own; True when any row changed."""
+    """Give seats the gateway's first-token pair, else their own; True on a change."""
     table = TrialActorMetricProjection
     saved = [table.document["metrics"][key]["value"] for key in TTFT_METRIC_KEYS]
     rows = (
