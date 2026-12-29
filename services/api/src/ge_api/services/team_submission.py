@@ -53,6 +53,7 @@ from ge_api.services.job_env import build_job_env
 from ge_api.services.jobs import (
     DraftRunSubject,
     EffortUnnamed,
+    ImagePublishPlan,
     JobSubmissionRefused,
     ModelAdmission,
     PlatformGatewayIntent,
@@ -1385,6 +1386,8 @@ async def submit_team_job(
     sandbox: ChildSandbox,
     continuation: TaskContinuation | None,
     credential_preflight: CredentialPreflight,
+    *,
+    image_publish_plan: ImagePublishPlan | None = None,
 ) -> JobSubmission:
     """Check one task's single lineup, its keys and its judge, then write its job, or
     answer with the active one when it runs the same launch."""
@@ -1441,6 +1444,10 @@ async def submit_team_job(
     )
     job.organization_id = await admit_launch(session, user_id=user_id)
     await _write_team_jobs(session, [(job, task, target, team)], context.seat_gateway)
+    # Like submit_group, publish before commit so a publisher outage
+    # returns 409 and rolls back the jobs. An after-commit outbox loses that rollback.
+    if image_publish_plan is not None:
+        await image_publish_plan.start()
     return job
 
 

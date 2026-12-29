@@ -11,6 +11,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
+from itertools import chain
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
@@ -77,6 +78,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
     longest_declared_run,
+    publish_admitted_images,
     require_stored_archive,
     subjects_admit_raw_judge,
     submit_task_job,
@@ -130,6 +132,7 @@ from ge_api.services.sandbox import (
     ImagePublishPending,
     ImagePublishStarter,
     SandboxPreflightPending,
+    defer_publish,
     gateway_when_reachable,
     resolve_run_group_sandboxes,
     version_admission,
@@ -368,7 +371,7 @@ async def _resolve_sandboxes(
     run: RunGroupLaunchRequest,
     prepared: PreparedRunGroup,
 ) -> list[ResolvedSandbox]:
-    """Resolve every task's sandbox; this may start an image publish."""
+    """Resolve every task's sandbox and defer publication until the total fits."""
     for selected in prepared.tasks:
         require_stored_archive(selected.ran)
     resolved_sandboxes = await resolve_run_group_sandboxes(
@@ -377,7 +380,7 @@ async def _resolve_sandboxes(
         # A slot's draft resolves as itself, so it is admitted like a lone draft run.
         tasks=[selected.ran for selected in prepared.tasks],
         session=session,
-        image_publisher=image_publisher if principal.is_admin else None,
+        image_publisher=defer_publish(image_publisher) if principal.is_admin else None,
         image_liveness=image_liveness,
         gateway=run.gateway,
         storage=services.storage,
@@ -834,6 +837,11 @@ async def submit_group(
         user_id=principal.user_id,
         estimated_usd=total_estimated_usd(job.estimated_usd for job in jobs),
     )
+    await publish_admitted_images(
+        entry.plan
+        for entry in resolved
+        if isinstance(entry, ImagePublishPending) and entry.plan
+    )
     read = await read_run_group(session, group.group_id, principal)
     await store_run_group(session, group, read)
     await store_group_keys(session, [group.group_id], created=True)
@@ -994,7 +1002,7 @@ async def submit_comparison(
         await benchmark_skill_default(session, principal, sibling)
         for sibling in siblings
     ]
-    # One sandbox for all, so it is resolved once and a publish starts at most once.
+    # Siblings share the sandbox selection.
     if len({sibling.run.sandbox.model_dump_json() for sibling in siblings}) != 1:
         raise RunGroupRefused("compared versions must run on one lane and sandbox")
     enabled = services.settings.harness_versions_enabled
@@ -1098,9 +1106,6 @@ async def submit_comparison(
             )
         ]
     )
-    # A later refusal can leave a publish this starts running: it is the dataset's
-    # own image workflow (admins, GCP Batch only), joined by any retry and at most
-    # one per request, exactly as on the single-group route, so it is not cancelled.
     # The gateway only adds reach refusals, so any version's route must count.
     resolve_run = siblings[0].run.model_copy(
         update={
@@ -1173,6 +1178,11 @@ async def submit_comparison(
         services.meter,
         user_id=principal.user_id,
         estimated_usd=total_estimated_usd(job.estimated_usd for job in jobs),
+    )
+    await publish_admitted_images(
+        sandbox.plan
+        for sandbox in chain.from_iterable(by_subjects.values())
+        if isinstance(sandbox, ImagePublishPending) and sandbox.plan
     )
     await record_origin(
         session, principal, comparison_id, created[0], body.origin, rerun_of

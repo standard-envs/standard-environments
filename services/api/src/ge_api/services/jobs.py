@@ -284,7 +284,7 @@ from ge_core.ports.gateway_route import (
     GatewayRoutePlan,
 )
 from ge_core.ports.identity import Principal
-from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
+from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -487,6 +487,23 @@ async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
             )
         task_id = gate.task_id
     return await session.scalar(sa.select(Task.org).where(Task.task_id == task_id))
+
+
+@dataclass(frozen=True, slots=True)
+class ImagePublishPlan:
+    """A dataset workflow a new job will wait for once its spend checks pass."""
+
+    workflow_id: str
+    start: Callable[[], Awaitable[str]]
+
+
+async def publish_admitted_images(plans: Iterable[ImagePublishPlan]) -> None:
+    """Start or join each dataset workflow once for the admitted jobs."""
+    started: set[str] = set()
+    for plan in plans:
+        if plan.workflow_id not in started:
+            await plan.start()
+            started.add(plan.workflow_id)
 
 
 def image_publish_hold(workflow_id: str | None) -> dict[str, Any]:
@@ -2783,6 +2800,7 @@ async def retry_grading_job(
     balance_checked: bool = False,
     # From a fan-out that gated first: the organization read for each one it named.
     checked_organizations: Mapping[UUID | None, UUID | None] | None = None,
+    pending_publishes: dict[UUID, ImagePublishPlan] | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
@@ -2999,11 +3017,16 @@ async def retry_grading_job(
         or switched
         or (START_SH_KEY in source.harbor_job_config and source.sandbox_graded_in_place)
     )
+    publish = None
     if admits:
         if admit_version is None:
             raise JobSubmissionRefused(VERSION_NEEDS_ADMISSION)
         selection = {"provider": lane} if switched else source_lane_selection(grading)
-        admitted, hold = await admit_version(task, selection)
+        admitted, wait = await admit_version(task, selection)
+        if isinstance(wait, ImagePublishPlan):
+            publish = wait
+        else:
+            hold = wait
         columns = sandbox_columns(admitted)
         sandbox_images = columns["sandbox_images"]
         # A fix may give its grader a GPU, so its own admission sets the grader machine.
@@ -3183,6 +3206,12 @@ async def retry_grading_job(
             may_spend_owner_keys=may_spend_owner_keys,
         )
     )
+    if publish is not None:
+        if pending_publishes is not None:
+            pending_publishes[replacement_job_id] = publish
+            hold = image_publish_hold(publish.workflow_id)
+        else:
+            hold = image_publish_hold(await publish.start())
     replacement = JobSubmission(
         job_id=replacement_job_id,
         gateway_route=gateway_route,
@@ -3220,9 +3249,10 @@ async def retry_grading_job(
 
 
 #: Admits a task version on a lane as a fresh run would: `(task, selection)` to the
-#: lane's environment kwargs and the columns of any image publish hold.
+#: lane's environment kwargs and any hold columns or deferred image publication.
 AdmitTaskVersion = Callable[
-    [Task, dict[str, Any]], Awaitable[tuple[dict[str, Any], dict[str, Any]]]
+    [Task, dict[str, Any]],
+    Awaitable[tuple[dict[str, Any], dict[str, Any] | ImagePublishPlan]],
 ]
 
 
@@ -5340,13 +5370,16 @@ async def submit_task_job(
     run_group_id: UUID | None = None,
     cheaperinference_byok_enabled: bool = False,
     model_effort: str | None = None,
+    # Replay a round recorded at the CLI's default without an effort level.
     keeps_default_effort: bool = False,
     agent_options: Mapping[str, Any] | None = None,
     image_publish_workflow_id: str | None = None,
+    image_publish_plan: ImagePublishPlan | None = None,
     sandbox_preflight_pending: bool = False,
     harness_versions: Mapping[str, str] | None = None,
     picked_harnesses: Collection[str] | None = None,
     may_spend_owner_keys: bool,
+    # Only the task decides whether to continue until budget.
     task_continuation: TaskContinuation | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
@@ -5359,12 +5392,7 @@ async def submit_task_job(
     raw_judge_admitted: Callable[[], Awaitable[bool]] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
-
-    `image_publish_workflow_id` holds the job on the publish submit started
-    (422); `sandbox_preflight_pending` on the worker's registry probe (427).
-    `task_continuation` alone decides continue-until-budget; no launch sets it.
-    `keeps_default_effort` replays a round recorded at the CLI's default: no level.
-    """
+    Start a planned image publish after replay and spend checks."""
     require_stored_archive(task)
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
@@ -6138,17 +6166,19 @@ async def submit_task_job(
         raise JobSubmissionRefused("estimated spend must be finite")
     if prepared_route is None:
         await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-    if not balance_checked:
-        try:
+    try:
+        if not balance_checked:
             organization_id = await admit_launch(
                 session, user_id=submitted_by, organization_id=organization_id
             )
-        except SpendRefused:
-            if prepared_route is not None:
-                # As a failed insert below: roll back before the gateway cleanup.
-                await session.rollback()
-                await _abandon_prepared_route(model_gateway, prepared_route)
-            raise
+        if image_publish_plan is not None:
+            image_publish_workflow_id = await image_publish_plan.start()
+    except BaseException:
+        if prepared_route is not None:
+            # As a failed insert below: roll back before the gateway cleanup.
+            await session.rollback()
+            await _abandon_prepared_route(model_gateway, prepared_route)
+        raise
 
     route_row = _model_route_row(prepared_route) if prepared_route is not None else None
 

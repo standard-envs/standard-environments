@@ -225,6 +225,13 @@ a queue with no worker fails open like an unreachable registry. The liveness che
 image is caught for every submitter. What differs by role is what happens next:
 a non-admin is refused at submit; an admin's job is held on the publish (below).
 
+On Docker and GCP Batch, the API starts or joins a dataset image publish for an
+admin's new job or team lineup after the ceiling and credit checks pass. For a
+single team lineup, the API checks the seat keys and flushes the team rows before
+requesting publication. A publisher outage returns 409 and rolls back those rows.
+A replay of an active job makes no publish request. Groups and comparisons also wait for
+the ceiling check on the sum of their child estimates.
+
 Since 422 an admin submission whose *only* refusal is local-only images is not
 refused when the publish workflow starts: the job (or that task's children in a
 run group) is created `PENDING` with `wait_reason = 'image_publish'` and
