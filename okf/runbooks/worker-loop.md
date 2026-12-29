@@ -1766,6 +1766,12 @@ An event run reaches `PluginRunWorkflow` like a click's: `dispatch_start_plugin_
 
 **Alert triage (2026-11-08)** is the first plugin to ship this whole path (`okf/architectures/alert-triage.md`). Its manifest names the subscription `alert-triage-gmail`, so the worker pulls `alert-triage-gmail-<deployment>`; the plugin stays Off until an admin sets both roles (`triage`, `executor`) and saves the settings. A run has two roles, so launch mints two gateway keys and writes two secrets, and finish releases both as any roles plugin does. The job runs the plugin's `before` and `after` steps as its own account (`ge-dev-plugin-run`), which now reads four secrets by name (`infra/control-plane/dev/alert_triage.tf`): the worker still writes each run's own secret, and Terraform grants only these four. An `after` failure fails the run with `the plugin's after step failed: <error>` and the report and usage are still filed. Nothing in the worker changed for it.
 
+## A first finished run (2026-12-29)
+
+After `store.ack`, `_ack_terminal` asks for the account's `first_run_finished` moment when the status is
+succeeded, the job is a `harbor_run` and it has a submitter. `note_moment` does the write and the send
+beside the job, so neither holds up the acknowledgement ([ADR-0116](../adrs/adr-0116-account-moments.md)).
+
 ## Compute usage metering (2026-10-18)
 
 Every Batch and Cloud Run attempt is written to the compute usage books before

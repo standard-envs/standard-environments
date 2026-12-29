@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 
 import { ConsentRobot } from "@/components/consent-robot";
 import { Button } from "@/components/ui/button";
-import { clearTrackerCookies, onConsentChange, readConsent, trackingAllowed, writeConsent, type ConsentChoice } from "@/lib/analytics-consent";
+import { clearTrackerCookies, onConsentChange, readConsent, rememberSource, trackingAllowed, writeConsent, type ConsentChoice } from "@/lib/analytics-consent";
 import type { AnalyticsSettings } from "@/lib/analytics-settings";
 import { SITE_ANALYTICS_URL } from "@/lib/site";
 import { fullLoadHref, isPublicGuide, loadTagManager, PUBLIC_GUIDE, stopTagManager, tagManagerLoaded } from "@/lib/tag-manager";
@@ -50,6 +50,7 @@ export function AnalyticsConsentProvider({ settings, children }: { settings: Ana
   };
   // The other site cannot remove this host's cookies, and Google can write one back as its page closes.
   useEffect(() => { if (enabled && choice === "deny") clearTrackerCookies(); }, [enabled, choice]);
+  useEffect(/** Keep where the visitor came from, for the account they may make (ADR-0116). */ () => { if (enabled && choice === "allow") rememberSource(); }, [enabled, choice]);
   useGuideTagManager(settings.gtmId, choice);
   return (
     <ConsentContext value={{ enabled, choice, posthogKey: settings.posthogKey, reopen }}>

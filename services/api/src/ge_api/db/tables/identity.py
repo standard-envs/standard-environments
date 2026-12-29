@@ -103,6 +103,29 @@ class User(Base):
         sa.BigInteger, nullable=False, server_default="0"
     )
     created_at: Mapped[datetime] = created_at()
+    #: When each moment was claimed (`services/account_moments.py`, ADR-0116), so it is
+    #: sent once. Accounts older than these columns hold a `signed_up_at` already.
+    signed_up_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    cli_connected_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    first_run_finished_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    paid_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    #: Set at sign-up after Allow and cleared by a later No thanks, with the visitor ID
+    #: and source below; no moment is sent while it is null.
+    analytics_allowed_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    google_client_id: Mapped[str | None] = mapped_column(sa.Text)
+    utm_source: Mapped[str | None] = mapped_column(sa.Text)
+    utm_medium: Mapped[str | None] = mapped_column(sa.Text)
+    utm_campaign: Mapped[str | None] = mapped_column(sa.Text)
+    utm_term: Mapped[str | None] = mapped_column(sa.Text)
+    utm_content: Mapped[str | None] = mapped_column(sa.Text)
+    gclid: Mapped[str | None] = mapped_column(sa.Text)
+    referring_site: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class AccountProfileRow(Base):

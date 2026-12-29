@@ -14,6 +14,7 @@ from uuid import UUID
 from pydantic import (
     BaseModel,
     Field,
+    SecretStr,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -820,6 +821,15 @@ class RelaySettings(BaseModel):
 _KMS_KEY = re.compile(r"projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+")
 
 
+class AnalyticsSettings(BaseModel):
+    """Where the server sends an account's four moments (ADR-0116); unset sends none."""
+
+    #: The project key the web's `GE_WEB_POSTHOG_KEY` holds too, in its own env file.
+    posthog_key: str | None = None
+    google_measurement_id: str | None = None
+    google_api_secret: SecretStr | None = None
+
+
 class SecretsSettings(BaseModel):
     backend: SecretsBackend = SecretsBackend.FILE
     #: Ask the provider whether a credential still works before a run spends a VM.
@@ -970,6 +980,7 @@ class Settings(BaseSettings):
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
+    analytics: AnalyticsSettings = Field(default_factory=AnalyticsSettings)
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
     openrouter_base_url: str | None = None

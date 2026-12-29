@@ -258,3 +258,12 @@ describe("room under the bar", () => {
     expect(rooms(clear, stretchy)).toEqual(["10px", "10px"]);
   });
 });
+
+it("remembers the visitor's source once they allow it, on a page that never loads Google", async () => {
+  vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ name: `${window.location.origin}/auth/sign-in?utm_source=test` } as PerformanceEntry]);
+  open("/benchmarks");
+  expect(document.cookie).not.toContain("se_source");
+  await userEvent.click(screen.getByRole("button", { name: "Allow analytics" }));
+  expect(document.cookie).toContain("se_source=1.utm_source=test");
+  expect(google.load).not.toHaveBeenCalled();
+});
