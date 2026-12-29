@@ -38,7 +38,7 @@ function app(status = "failed") {
     requestedRetryForm: false,
     readStatus: 200,
     sent: [] as Record<string, unknown>[],
-    postStatus: 200,
+    postStatus: 200 as number | "dropped",
   };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -50,6 +50,7 @@ function app(status = "failed") {
     }
     if (url.endsWith(`/evals/${EVAL}/retry`) && init?.method === "POST") {
       state.sent.push(JSON.parse(String(init.body)));
+      if (state.postStatus === "dropped") throw new TypeError("Failed to fetch");
       if (state.postStatus === 503) return Response.json({}, { status: 503 });
       if (state.postStatus === 409) return Response.json({ detail: "Build unavailable." }, { status: 409 });
       return Response.json(evalDocument({ id: "eval-child", retry_of: EVAL }));
@@ -88,9 +89,9 @@ it.each([
   expect(screen.queryByRole("region", { name: "Retry team build" })).toBeNull();
 });
 
-it("keeps fixed settings and a tab's request across a lost answer, linking the child", async () => {
+it.each([503, "dropped"] as const)("recovers the same request after a %s response and reload, linking the child", async (status) => {
   const state = app();
-  state.postStatus = 503;
+  state.postStatus = status;
   const page = open();
   expect(page.container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
   const send = await screen.findByRole("button", { name: "Retry build" });

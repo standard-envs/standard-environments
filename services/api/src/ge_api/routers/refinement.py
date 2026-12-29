@@ -1885,6 +1885,7 @@ async def retry_refinement_eval(
         eval_id, principal, session, refinement, starting=True
     )
     # The service can recover an existing child even when the form refuses new builds.
+    # Review note: Release before HTTP. New jobs recheck removals under FOR SHARE.
     await session.commit()
     return await _eval_press(
         principal.user_id,
