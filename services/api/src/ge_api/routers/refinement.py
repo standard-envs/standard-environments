@@ -2037,8 +2037,9 @@ class EvalStart(BaseModel):
     folder: Text
     roles: dict[RoleName, EvalRole]
     use_refinement_rubric: StrictBool
-    #: A team's eval that only maps its workflow, which takes the builder alone.
-    map_only: StrictBool = False
+    #: A team's eval: true only maps its workflow, with the builder alone; false builds
+    #: from a fresh map. Left out or null, the service is sent no choice.
+    map_only: StrictBool | None = None
     values: dict[str, StrictBool | StrictInt | StrictStr | None] = {}
 
 
@@ -2102,7 +2103,7 @@ async def start_refinement_eval(
             for name, role in sent.roles.items()
         },
         "use_refinement_rubric": sent.use_refinement_rubric,
-        **({"map_only": True} if sent.map_only else {}),
+        **({} if sent.map_only is None else {"map_only": sent.map_only}),
     }
     return await _eval_press(
         principal.user_id,

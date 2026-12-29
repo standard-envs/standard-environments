@@ -523,6 +523,65 @@ async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(
     )
 
 
+def _build_roles(form: Presses) -> dict[str, UserCredential]:
+    """A saved sign-in for each role of a team build, on a CLI the role can take."""
+    return {
+        "builder": _save(form),
+        "solver": _save(form, label="solver"),
+        "judge": _save(form, CredentialProvider.ANTIGRAVITY),
+        "review": _save(form, label="review"),
+    }
+
+
+async def test_a_team_s_build_says_so_and_keeps_the_pick_of_each_role(
+    form: Presses,
+) -> None:
+    """Break: `map_only: false` dropped, which the service refuses, or a role's pick."""
+    saved = _build_roles(form)
+    roles = {
+        name: _role("agy" if name == "judge" else "codex", pick)
+        for name, pick in saved.items()
+    }
+    sent = _sent(**roles) | {"map_only": False, "values": {"type": "mac"}}
+
+    answer = await form.press(OWNER, START, sent)
+
+    assert answer.status_code == 200, answer.text
+    body = json.loads(form.calls[0].content)
+    assert (body.get("map_only"), set(body["roles"])) == (False, set(saved))
+    assert "team_smoke" not in body
+    assert {(role, pick) for *_, role, _cli, pick in _kept(form)} == {
+        (name, pick.credential_id) for name, pick in saved.items()
+    }
+
+
+@pytest.mark.parametrize("extra", [{}, {"map_only": None}], ids=["left out", "null"])
+async def test_a_start_that_does_not_choose_sends_no_choice(
+    form: Presses, extra: dict[str, None]
+) -> None:
+    """Break: an older page's team start is read as a build that nobody asked for."""
+    sent = _sent(builder=_role("codex")) | {"values": {"type": "mac"}} | extra
+    answer = await form.press(OWNER, START, sent)
+    assert answer.status_code == 200, answer.text
+    assert "map_only" not in json.loads(form.calls[0].content)
+
+
+@pytest.mark.parametrize("role", ["builder", "solver", "judge", "review"])
+async def test_a_team_s_build_starts_nothing_on_a_pick_that_cannot_run_a_role(
+    form: Presses, role: str
+) -> None:
+    """Break: a role of a build whose pick is not checked, or the others' picks kept."""
+    saved: dict[str, Any] = {**_build_roles(form), role: uuid4()}
+    roles = {
+        name: _role("agy" if name == "judge" else "codex", pick)
+        for name, pick in saved.items()
+    }
+    answer = await form.press(OWNER, START, _sent(**roles) | {"map_only": False})
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["detail"].startswith(f"{role}: ")
+    assert (form.calls, _kept(form)) == ([], [])
+
+
 @pytest.mark.parametrize(("status", "answered"), [(409, 409), (422, 422), (500, 503)])
 async def test_a_start_keeps_its_pick_whatever_the_service_answers(
     form: Presses, status: int, answered: int

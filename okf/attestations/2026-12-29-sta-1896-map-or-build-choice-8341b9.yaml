@@ -1,0 +1,64 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:30.424477Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (trace-data.md eval form paragraph, docs-authoring.md eval paragraph, ADR-0086 STA-1896 paragraph, refinement-service.md Build eval lines) against eval-form.tsx:335-445,590-640, refinement-client.ts evalFormSchema and EvalStartRequest, routers/refinement.py:2029-2107, tasks.json eval blocks, and trace-to-skill 47dba5aa service/eval_form.py start_actions, eval_start.py once, put and team_of, evals.py:1302-1304,1778. Other sections were not reread."
+  details: "STA-1896: a team's eval form asks Map workflow or Build eval and sends an explicit map_only."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:30.424477Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (trace-data.md eval form paragraph, docs-authoring.md eval paragraph, ADR-0086 STA-1896 paragraph, refinement-service.md Build eval lines) against eval-form.tsx:335-445,590-640, refinement-client.ts evalFormSchema and EvalStartRequest, routers/refinement.py:2029-2107, tasks.json eval blocks, and trace-to-skill 47dba5aa service/eval_form.py start_actions, eval_start.py once, put and team_of, evals.py:1302-1304,1778. Other sections were not reread."
+  details: "STA-1896: a team's eval form asks Map workflow or Build eval and sends an explicit map_only."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:30.424477Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (trace-data.md eval form paragraph, docs-authoring.md eval paragraph, ADR-0086 STA-1896 paragraph, refinement-service.md Build eval lines) against eval-form.tsx:335-445,590-640, refinement-client.ts evalFormSchema and EvalStartRequest, routers/refinement.py:2029-2107, tasks.json eval blocks, and trace-to-skill 47dba5aa service/eval_form.py start_actions, eval_start.py once, put and team_of, evals.py:1302-1304,1778. Other sections were not reread."
+  details: "STA-1896: a team's eval form asks Map workflow or Build eval and sends an explicit map_only."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:30.424477Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (trace-data.md eval form paragraph, docs-authoring.md eval paragraph, ADR-0086 STA-1896 paragraph, refinement-service.md Build eval lines) against eval-form.tsx:335-445,590-640, refinement-client.ts evalFormSchema and EvalStartRequest, routers/refinement.py:2029-2107, tasks.json eval blocks, and trace-to-skill 47dba5aa service/eval_form.py start_actions, eval_start.py once, put and team_of, evals.py:1302-1304,1778. Other sections were not reread."
+  details: "STA-1896: a team's eval form asks Map workflow or Build eval and sends an explicit map_only."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:35.923633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch only lets EvalStart.map_only be null and drops its default. Searched each note for EvalStart, map_only, eval-form and /evals: hits only in rest-inventory.md, which lists the routes and their marks, unchanged here. The notes were not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:35.923633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch only lets EvalStart.map_only be null and drops its default. Searched each note for EvalStart, map_only, eval-form and /evals: hits only in rest-inventory.md, which lists the routes and their marks, unchanged here. The notes were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:35.923633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch only lets EvalStart.map_only be null and drops its default. Searched each note for EvalStart, map_only, eval-form and /evals: hits only in rest-inventory.md, which lists the routes and their marks, unchanged here. The notes were not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:35.923633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch only lets EvalStart.map_only be null and drops its default. Searched each note for EvalStart, map_only, eval-form and /evals: hits only in rest-inventory.md, which lists the routes and their marks, unchanged here. The notes were not reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:35.923633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch only lets EvalStart.map_only be null and drops its default. Searched each note for EvalStart, map_only, eval-form and /evals: hits only in rest-inventory.md, which lists the routes and their marks, unchanged here. The notes were not reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1896-map-or-build-choice"
+  at: "2026-12-29T10:51:35.923633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through services/api/openapi.json, where this branch only lets EvalStart.map_only be null and drops its default. Searched each note for EvalStart, map_only, eval-form and /evals: hits only in rest-inventory.md, which lists the routes and their marks, unchanged here. The notes were not reread."

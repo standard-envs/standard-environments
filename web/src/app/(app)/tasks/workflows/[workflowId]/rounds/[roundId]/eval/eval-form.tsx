@@ -44,8 +44,14 @@ import { EvalRoleField, MODEL_EFFORT_GRID, ROLE_ROW_GRID, signInOf, type RoleAge
 
 const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
 const MAP = "Map the workflow";
-/** What the form says when a start had no answer, by what its button is called. */
-const unconfirmed = (maps: boolean) => `We couldn't confirm the start. Press ${maps ? MAP : "Start"} again: it won't start a second eval.`;
+const BUILD = "Build eval";
+/** What a team's eval can do, with what each choice runs. */
+const TEAM_EVALS = [
+  { builds: false, label: MAP, says: "Reads how the team worked and writes no task. Runs the builder alone." },
+  { builds: true, label: BUILD, says: "Maps the workflow, then writes and checks tasks. Runs every role under Agents, and no live team trial." },
+];
+/** What the form says when a start had no answer, by what the button pressed is called. */
+const unconfirmed = (button: string) => `We couldn't confirm the start. Press ${button} again: it won't start a second eval.`;
 const JUDGE_HELP =
   "The judge runs in the grader's container. If a task's check runs the agent's code, that code can read the judge's login. A key ends with the eval; a sign-in or a public proxy's key stays valid.";
 /** The gates that are each a run of the review role. */
@@ -86,6 +92,10 @@ function stageLimitsHint(form: EvalForm, limits: readonly EvalField[]): { hint: 
 interface Kept {
   /** The eval's id, made by the page: the same form sent twice starts one eval. */
   readonly id: string;
+  /** A team build's own id, as the service answers a second press of one id with the first eval. */
+  readonly buildId: string;
+  /** Whether Build eval is picked for a team, not Map the workflow. */
+  readonly builds: boolean;
   readonly folder: string;
   /** A folder typed where the change is too large to list every one. */
   readonly extra: string;
@@ -99,7 +109,7 @@ interface Kept {
 
 /** A form nobody has touched. */
 function untouched(): Kept {
-  return { id: crypto.randomUUID(), folder: "", extra: "", values: {}, agents: {}, picks: {}, rubric: null, sameSolver: true };
+  return { id: crypto.randomUUID(), buildId: crypto.randomUUID(), builds: false, folder: "", extra: "", values: {}, agents: {}, picks: {}, rubric: null, sameSolver: true };
 }
 
 /** Keep *kept* in the tab; with storage off the form holds it only while it is open. */
@@ -112,6 +122,8 @@ function store(slot: string, kept: Kept): Kept {
   return kept;
 }
 
+// Review note: a form kept before builds had their own id gets one here, which `change` stores when Build eval
+// is picked. A build can't be pressed before that, so a second press sends the same id.
 /** What the tab kept of this form, or a form nobody has touched. */
 function restore(slot: string): Kept {
   try {
@@ -303,7 +315,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       // The next start is another eval, so the id this press sent is renewed, and only that one:
       // what was typed since stays, as does the id of a form opened again and started over.
       const id = crypto.randomUUID();
-      const renewed = (was: Kept) => (was.id === sent.id ? { ...was, id } : was);
+      /** *was* with a new id in place of the one this press sent. */
+      const renewed = (was: Kept) => {
+        if (was.buildId === sent.id) return { ...was, buildId: id };
+        return was.id === sent.id ? { ...was, id } : was;
+      };
       setKept(renewed);
       store(slot, renewed(restore(slot)));
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
@@ -326,21 +342,47 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const picked = form.folders.includes(kept.folder) ? kept.folder : only;
   /** The team, when the type picked is a team's eval, which is started with the team's folder. */
   const team = hasTeam && valueOf("type") === "mac" ? form.team : undefined;
-  const maps = Boolean(team?.map_only);
+  /** The action the service offers under *id*. */
+  const offer = (id: string) => form.actions.find((action) => action.id === id);
+  /** The build a team can have instead of a map, when the service offers both. */
+  const build = team && offer("map_workflow") ? offer("build_eval") : undefined;
+  const building = Boolean(build) && kept.builds;
+  // Review note: a service that offers no build only maps, and a build is never taken from what it leaves out.
+  // `team.map_only` says nothing more: every service version has sent true.
+  const maps = Boolean(team) && !building;
   const visible = form.fields.filter(
-    (field) => (!field.only_with || valueOf(field.only_with.field) === field.only_with.value) && (!maps || mapUses(field.name)),
+    (field) =>
+      (!field.only_with || valueOf(field.only_with.field) === field.only_with.value) &&
+      (!maps || mapUses(field.name)) &&
+      // The engine ignores the solver's limit for a team.
+      !(team && field.name === "solver_timeout_minutes"),
   );
   const needsLimit = Boolean(team) && form.runs.length === 1 && form.runs[0].needs_time_limit;
   const folder = team ? (team.folder ?? "") : (form.cut && kept.extra.trim()) || picked;
   const rubric = form.rubric.available && (kept.rubric ?? form.rubric.default);
 
-  const builder = form.roles.find((role) => role.role === "builder");
-  const roles = form.roles
-    .filter((role) => (maps ? role.role === "builder" : role.role !== "review" || reviewed))
+  /** What a build takes for a role, or undefined when no build is picked. */
+  const taken = (name: string) => (building ? build?.input.find((each) => each.name === name) : undefined);
+  /** Where a role's pick is kept: apart for a build that limits its CLIs, so a map's pick is there again. */
+  const place = (name: string) => (taken(name)?.choices ? `build ${name}` : name);
+  /** The roles this eval runs, each with the CLIs it may use. */
+  const offered = form.roles
+    .filter((role) => (maps ? role.role === "builder" : (!building || taken(role.role)) && (role.role !== "review" || reviewed)))
+    .map((role) => {
+      const choices = taken(role.role)?.choices;
+      return choices ? { ...role, clis: role.clis.filter((cli) => choices.includes(cli.value)) } : role;
+    });
+  const builder = offered.find((role) => role.role === "builder");
+  const roles = offered
     .map((role) => {
       /** What a role holds: what was picked here, else what it starts with. */
-      const own = (each: EvalFormRole) =>
-        kept.agents[each.role] ?? firstAgent(each, agentSetting, picksFor(credentials, "eval-creator", each.role));
+      const own = (each: EvalFormRole) => {
+        const chosen = kept.agents[place(each.role)];
+        if (chosen) return chosen;
+        const mapped = kept.agents[each.role];
+        if (mapped && each.clis.some((cli) => cli.value === mapped.cli)) return mapped;
+        return firstAgent(each, agentSetting, picksFor(credentials, "eval-creator", each.role));
+      };
       const builds = builder ? own(builder) : null;
       const sameable = role.role === "solver" && builds !== null && role.clis.some((cli) => cli.value === builds.cli);
       const same = sameable && kept.sameSolver;
@@ -387,7 +429,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
     // The form may stand on the team without anyone having picked it.
     if (team) values.type = "mac";
     return {
-      id: kept.id,
+      id: building ? kept.buildId : kept.id,
       // An empty commit is never sent: the service refuses an unpublished build, so its form has no Start.
       commit: form.source.commit ?? "",
       folder,
@@ -398,7 +440,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         ]),
       ),
       use_refinement_rubric: rubric,
-      ...(maps ? { map_only: true } : {}),
+      ...(team ? { map_only: maps } : {}),
       values,
     };
   }
@@ -424,13 +466,17 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const countsText = prefillSummary(form.counts);
   const hasSource = Boolean(form.source.repository && form.source.commit);
   const startable = form.actions.some((action) => action.id === "start");
+  const button = building ? BUILD : maps ? MAP : "Start eval";
   const error = start.error;
+  const mapped = start.variables?.map_only;
+  /** What the button that was pressed is called, whatever the form has changed to since. */
+  const pressed = mapped === undefined ? "Start" : mapped ? MAP : BUILD;
   let failed: string | null = null;
   if (error) {
     const status = error instanceof DatasetRequestError ? error.status : undefined;
     if (status === 404) failed = "This refinement was not found.";
     // A press the app says it never sent has its own words; past that, no answer may mean it was made.
-    else failed = pressFailure(error, "eval").startsWith("No answer") ? unconfirmed(maps) : pressFailure(error, "eval");
+    else failed = pressFailure(error, "eval").startsWith("No answer") ? unconfirmed(pressed) : pressFailure(error, "eval");
   }
 
   return (
@@ -535,13 +581,13 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                     userId={userId}
                     setting={setupOf(role, agentSetting)}
                     agent={agent}
-                    onAgent={(next) => change({ agents: { ...kept.agents, [role.role]: next } })}
-                    onCli={(cli) => change({ agents: { ...kept.agents, [role.role]: onCli(role, cli) } })}
+                    onAgent={(next) => change({ agents: { ...kept.agents, [place(role.role)]: next } })}
+                    onCli={(cli) => change({ agents: { ...kept.agents, [place(role.role)]: onCli(role, cli) } })}
                     signIn={signIn}
                     picked={credential}
                     onPick={(id) => change({
                       picks: { ...kept.picks, [key]: id },
-                      ...(agent.credentialId ? { agents: { ...kept.agents, [role.role]: { ...agent, credentialId: undefined } } } : {}),
+                      ...(agent.credentialId ? { agents: { ...kept.agents, [place(role.role)]: { ...agent, credentialId: undefined } } } : {}),
                     })}
                     help={role.role === "judge" ? JUDGE_HELP : undefined}
                   />
@@ -553,6 +599,16 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         <section aria-labelledby={shapeId} className="surface-card space-y-3 p-4">
           <h2 id={shapeId} className="text-[12.5px] font-medium">Shape &amp; gates</h2>
           {team ? <Team team={team} clis={form.roles.flatMap((role) => role.clis)} /> : null}
+          {build ? (
+            <TeamEvals
+              builds={building}
+              disabled={starting}
+              onBuilds={(next) => {
+                start.reset();
+                change({ builds: next });
+              }}
+            />
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             {rest.map((field) => control(field))}
             {form.team?.reason ? <p className="text-[11.5px] text-muted sm:col-span-2">{form.team.reason.summary}</p> : null}
@@ -579,11 +635,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         {form.refused ? <p className="text-[12.5px] text-err">{form.refused.summary}</p> : null}
         {startable ? (
           <div className="space-y-2">
-            <MachineCost id="eval-cost" what="This eval" />
+            <MachineCost id="eval-cost" what={building ? "This map and build" : "This eval"} />
             {failed ? <p role="alert" className="text-[12px] text-err"><CreditRefusalText text={failed} /></p> : null}
             <div className="flex flex-wrap items-center gap-3">
               <button type="submit" className="button-primary" disabled={missing.length > 0 || starting} aria-describedby="eval-cost">
-                {starting ? "Starting…" : maps ? MAP : "Start eval"}
+                {starting ? "Starting…" : button}
               </button>
               {missing.length ? <p className="text-[11.5px] text-warn">Choose {listed(missing)}.</p> : null}
             </div>
@@ -591,6 +647,31 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         ) : null}
       </div>
     </form>
+  );
+}
+
+/** Whether a team's eval stops at the map or builds from it. */
+function TeamEvals({ builds, disabled, onBuilds }: { builds: boolean; disabled: boolean; onBuilds: (builds: boolean) => void }) {
+  const id = useId();
+  return (
+    <fieldset className="space-y-2" disabled={disabled}>
+      <legend className="text-[12.5px]">What should this eval do?</legend>
+      {TEAM_EVALS.map((choice) => (
+        <div key={choice.label}>
+          <label className="flex items-center gap-1.5 text-[12.5px]">
+            <input
+              type="radio"
+              name={id}
+              checked={builds === choice.builds}
+              aria-describedby={`${id}-${choice.builds}`}
+              onChange={() => onBuilds(choice.builds)}
+            />
+            {choice.label}
+          </label>
+          <p id={`${id}-${choice.builds}`} className="pl-5 text-[11.5px] text-muted">{choice.says}</p>
+        </div>
+      ))}
+    </fieldset>
   );
 }
 

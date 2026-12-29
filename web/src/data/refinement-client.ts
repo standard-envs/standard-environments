@@ -2310,8 +2310,14 @@ const evalFormSchema = z.object({
     running: z.array(z.string()),
     newer_round: z.string().nullable(),
     refused: formNoteSchema,
-    // Review note: `start` is sent only when the form may be started, never as a disabled action.
-    actions: z.array(z.object({ id: z.string() })),
+    // Review note: an action is sent only when the form may be started with it, never as a disabled one.
+    // `input` is the roles it takes; null `choices` are the CLIs under `roles`.
+    actions: z.array(
+      z.object({
+        id: z.string(),
+        input: z.array(z.object({ name: z.string(), choices: z.array(z.string()).nullable() })),
+      }),
+    ),
   }),
 });
 
@@ -2334,7 +2340,7 @@ export interface EvalStartRequest {
   /** A role's `credential_id` is the sign-in or key picked for this eval alone. */
   readonly roles: Readonly<Record<string, { cli: string; model: string; effort: string; credential_id?: string }>>;
   readonly use_refinement_rubric: boolean;
-  /** Sent for a team's eval that only maps its workflow. */
+  /** Sent for every team's eval: true only maps its workflow, false builds it as well. */
   readonly map_only?: boolean;
   /** The form's other fields that were changed, by name. */
   readonly values: Readonly<Record<string, string | number | boolean>>;

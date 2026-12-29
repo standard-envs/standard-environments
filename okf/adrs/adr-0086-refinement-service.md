@@ -96,6 +96,11 @@ map for an ended map-only eval or a failed eval, with setup and trial outlook wh
 as a file (decision 5); the pages' schemas in `web/src/data/refinement-client.ts` are what it
 keeps of it.
 
+[STA-1896](https://linear.app/standard-environments/issue/STA-1896) lets the owner choose, for a
+team's eval, between mapping its workflow and building from a fresh map. The service offers the two
+as form actions with the roles and CLIs each takes, and the app sends an explicit `map_only` for
+either. A service that does not offer both is only asked to map (decisions 2–3).
+
 [STA-1631](https://linear.app/standard-environments/issue/STA-1631) adds model-list
 writes to the signed workflow owner path. The refinement service stores one list per
 owner and supplies its validation and settings records (decisions 1–3).
