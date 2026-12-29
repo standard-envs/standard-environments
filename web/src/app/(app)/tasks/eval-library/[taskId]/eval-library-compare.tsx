@@ -144,30 +144,8 @@ export function EvalLibraryFilesSection({
   readonly originalFiles: readonly EvalLibraryFile[];
 }) {
   const [mode, setMode] = useState<FilesMode>("original");
-  const queryClient = useQueryClient();
   const target = selectCommittedTarget(task.publications);
   const effectiveMode: FilesMode = target === null ? "original" : mode;
-  const treeQuery = useQuery({
-    queryKey: target ? repoSourcesKeys.evalTree(userId, target) : ["repo-sources-eval-tree-disabled"],
-    queryFn: ({ signal }) => {
-      if (target === null) throw new Error("No committed target.");
-      return fetchCommittedEvalTree(target, undefined, signal);
-    },
-    enabled: target !== null && effectiveMode !== "original",
-    staleTime: Infinity,
-    refetchOnMount: "always",
-    retry: shouldRetryCommittedEval,
-  });
-  /** Reload the committed tree and retry any errored committed-file reads for this target. */
-  const reloadCurrent = () => {
-    void treeQuery.refetch();
-    if (target) {
-      const filesKey = repoSourcesKeys.evalFiles(userId, target);
-      /** Match cached committed-file queries currently in an error state. */
-      const isErrored = (query: { state: { status: string } }) => query.state.status === "error";
-      void queryClient.invalidateQueries({ queryKey: filesKey, predicate: isErrored });
-    }
-  };
 
   const fileSummary =
     task.files.status === "available"
@@ -228,15 +206,13 @@ export function EvalLibraryFilesSection({
           mode={effectiveMode}
           originalFiles={originalFiles}
           originalStatus={task.files.status}
-          treeQuery={treeQuery}
-          onReload={reloadCurrent}
         />
       )}
     </section>
   );
 }
 
-/** Render either Current (Git) or Compare once the committed tree has been queried. */
+/** Query the committed tree on mount and render either Current (Git) or Compare. */
 function CommittedView({
   userId,
   evalId,
@@ -245,8 +221,6 @@ function CommittedView({
   mode,
   originalFiles,
   originalStatus,
-  treeQuery,
-  onReload,
 }: {
   readonly userId: string;
   readonly evalId: string;
@@ -255,15 +229,23 @@ function CommittedView({
   readonly mode: "current" | "compare";
   readonly originalFiles: readonly EvalLibraryFile[];
   readonly originalStatus: string;
-  readonly treeQuery: {
-    readonly data: CommittedEvalTree | undefined;
-    readonly error: Error | null;
-    readonly isPending: boolean;
-    readonly isError: boolean;
-    readonly isFetching: boolean;
-  };
-  readonly onReload: () => void;
 }) {
+  const queryClient = useQueryClient();
+  const treeQuery = useQuery({
+    queryKey: repoSourcesKeys.evalTree(userId, target),
+    queryFn: ({ signal }) => fetchCommittedEvalTree(target, undefined, signal),
+    staleTime: Infinity,
+    refetchOnMount: "always",
+    retry: shouldRetryCommittedEval,
+  });
+  /** Reload the committed tree and retry any errored committed-file reads for this target. */
+  const onReload = () => {
+    void treeQuery.refetch();
+    const filesKey = repoSourcesKeys.evalFiles(userId, target);
+    /** Match cached committed-file queries currently in an error state. */
+    const isErrored = (query: { state: { status: string } }) => query.state.status === "error";
+    void queryClient.invalidateQueries({ queryKey: filesKey, predicate: isErrored });
+  };
   if (treeQuery.isPending && !treeQuery.data) {
     return <p role="status" className="font-mono text-[11px] text-faint">Loading committed files…</p>;
   }

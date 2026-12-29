@@ -497,3 +497,26 @@ it("ranks confirmed publication receipts strictly by accept first, then newest t
     ]),
   ).toEqual({ path: "evals/legacy", repositoryId: null, repository: "example-org/legacy" });
 });
+
+it("refetches the committed tree when re-entering Current (Git) from Original", async () => {
+  const user = userEvent.setup();
+  const state = app({
+    gitFiles: {
+      [`${REV_2}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: 22, binary: false, truncated: false, text: "# Updated on REV_2" },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await user.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line"));
+  expect(state.treeRequests).toHaveLength(1);
+
+  state.tree = { body: committedTree(REV_2) };
+  await user.click(within(files).getByRole("button", { name: "Original" }));
+  await user.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Updated on REV_2"));
+  expect(state.treeRequests).toHaveLength(2);
+});
