@@ -19,6 +19,8 @@ covers:
   - "services/api/tests/test_public_score_storage.py"
   - "services/api/src/ge_api/services/search_metrics_rollup.py"
   - "services/api/tests/test_search_metrics_rollup.py"
+  - "services/api/src/ge_api/services/public_score_import.py"
+  - "services/api/tests/test_public_score_import.py"
 related:
   - "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
   - "okf/architectures/task-metadata-documents.md"
@@ -101,6 +103,32 @@ positive finite seconds, a source field and its original unit.
 and `signed_in` rows per task version or publication. A runtime-only row
 has zero models, null scores and no empirical difficulty band. Benchmark
 metrics also record the scored and total task counts.
+
+## Idempotent snapshot import
+
+`ge-ingest public-scores import <jsonl_path> [--apply | --dry-run] [--report <path>]`
+validates `schema_version: 1` JSONL rows, resolves canonical identities, and
+upserts into `task_public_score_snapshots` or `benchmark_public_score_snapshots`.
+Task rows carry `task_name` and no `split_name`; benchmark rows carry `split_name`
+(`""` for total) and no `task_name`. Validation rejects non-finite numbers, NUL
+bytes, booleans or strings in numeric fields, invalid URLs, partial runtime
+fields, mismatched summary statistics (exact count, model names, and extrema;
+mean and median within `1e-12`), and duplicate input or resolved keys.
+The importer copies `per_model_scores` to a plain `dict` before JSONB binding.
+
+Canonical resolution matches current publications (`is_current = true`) by
+exact `name` first and unique basename (`name.rsplit("/", 1)[-1]`) second,
+reporting `unknown_benchmark` or `ambiguous_benchmark` otherwise. Task rows
+match `source_task_id` or `harbor_name` joined to `tasks` on `(task_id, digest)`
+and report `unknown_task` or `ambiguous_task` when not unique.
+
+Upserts use PostgreSQL `INSERT ... ON CONFLICT (<pk>) DO UPDATE SET ... WHERE
+<non-pk columns> IS DISTINCT FROM EXCLUDED.<non-pk columns>` and update
+`imported_at` only on a real change, so unchanged reimports leave stored rows
+and `search_v2_revisions.content_generation` untouched. Dry-run is the default.
+The CLI stages `--report` through the existing allowlisted operator helper and
+exits `0` when all records settle, `1` on invalid or unmatched lines, and `2` on
+argument or file errors.
 
 ## Audience-separated search metrics rollup
 
