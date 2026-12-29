@@ -8,10 +8,14 @@ import json
 import tarfile
 import threading
 import zipfile
+import zlib
 from collections.abc import AsyncIterator, Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 import httpx
@@ -37,6 +41,7 @@ from ge_api.routers import workflows
 from ge_api.routers.settings import zipped_run_files
 from ge_api.services import workflow_archive
 from ge_api.services.refinement_service import RefinementService
+from ge_api.services.zip_stream import zipped
 from ge_api.settings import ApiSettings
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import (
@@ -381,6 +386,111 @@ async def test_workflow_zip_reads_the_listed_gcs_generation(
     assert actual == expected
 
 
+@pytest.mark.parametrize("single_run", [False, True], ids=["workflow", "run"])
+async def test_archive_prefetch_window_and_fast_deflate(
+    monkeypatch: pytest.MonkeyPatch, single_run: bool
+) -> None:
+    """Fetch 16 chunks ahead while writing pinned members in order at level 1."""
+    traces = {
+        f"{RUN}/atif/codex/{index:02}.json": f'{{"index": {index}}}'.encode()
+        for index in range(20)
+    }
+    bucket = _Bucket(traces)
+    store = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+    prefix = f"{PREFIX}{RUN}/" if single_run else PREFIX
+    listed = {
+        entry.name.removeprefix(prefix): entry
+        for entry in await store.list_objects(prefix)
+    }
+    archive: workflow_archive.RunArchive | workflow_archive.WorkflowArchive
+    if single_run:
+        archive = workflow_archive.RunArchive(
+            UUID(int=10),
+            WORKFLOW,
+            "Night shift",
+            "review",
+            "2026-12-24-nightly",
+            "Nightly",
+            prefix,
+            list(listed),
+            listed,
+        )
+        body = archive.chunks(store)
+    else:
+        archive = workflow_archive.WorkflowArchive(
+            WORKFLOW,
+            "Night shift",
+            prefix,
+            list(listed),
+            workflow_archive.Uploads(),
+            False,
+            None,
+            listed,
+        )
+        body = archive.chunks(store, Mock())
+
+    root = archive.root
+    member_prefix = "" if single_run else "traces/"
+    members = {
+        f"{root}/{member_prefix}{(PREFIX + name).removeprefix(prefix)}": data
+        for name, data in traces.items()
+    }
+
+    read_ahead = {PREFIX + name for name in list(traces)[1:17]}
+    overlapping = threading.Barrier(17, timeout=0.5)
+
+    def hold_prefetched_read(name: str) -> None:
+        """Hold all 16 lookahead reads while the writer sends the first chunk."""
+        if name in read_ahead:
+            overlapping.wait()
+
+    bucket.before_read = hold_prefetched_read
+    first_member = next(iter(members)).encode()
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        monkeypatch.setattr(workflow_archive, "blocking_pool", lambda: pool)
+        with (
+            patch.object(pool, "submit", wraps=pool.submit) as submitted,
+            patch.object(zipfile, "ZipFile", wraps=zipfile.ZipFile) as writer,
+            closing(body),
+        ):
+            parts = []
+            for part in body:
+                parts.append(part)
+                if first_member in part:
+                    break
+            assert submitted.call_count == 17  # One current chunk and 16 ahead.
+            overlapping.wait()
+            parts.extend(body)
+
+    assert writer.call_args.kwargs.get("compresslevel") == 1
+    assert bucket.reads == {PREFIX + name: [(None, None, 7)] for name in traces}
+    with zipfile.ZipFile(io.BytesIO(b"".join(parts))) as zip_archive:
+        assert zip_archive.namelist() == [f"{root}/README.md", *members]
+        assert {name: zip_archive.read(name) for name in members} == members
+
+
+@pytest.mark.parametrize("level", [None, 1], ids=["default", "fast"])
+def test_zipped_compression_round_trip(level: int | None) -> None:
+    """Preserve default compression and pass an explicit level to the ZIP writer."""
+    payload = b"saved trace\n" * 1024
+    members = [("trace.txt", lambda: io.BytesIO(payload))]
+    with patch.object(zipfile, "ZipFile", wraps=zipfile.ZipFile) as writer:
+        body = (
+            zipped(members, "r")
+            if level is None
+            else zipped(members, "r", compresslevel=level)
+        )
+        made = b"".join(body)
+    assert writer.call_args.kwargs.get("compresslevel") == level
+    expected_level = zlib.Z_DEFAULT_COMPRESSION if level is None else level
+    compressed = zlib.compress(payload, expected_level, wbits=-zlib.MAX_WBITS)
+    with zipfile.ZipFile(io.BytesIO(made)) as archive:
+        info = archive.getinfo("r/trace.txt")
+        assert info.compress_type == zipfile.ZIP_DEFLATED
+        assert info.compress_size == len(compressed)
+        assert archive.read(info) == payload
+
+
 @pytest.mark.parametrize("changed", ["missing", "replaced", "short"])
 async def test_listed_gcs_trace_failure_breaks_the_zip(
     world: World, changed: str
@@ -462,7 +572,7 @@ async def test_cancelled_gcs_zip_finishes_outstanding_reads(
     first = f"{RUN}/atif/codex/aa.json"
     bucket = _Bucket(
         {first: b"first"}
-        | {f"{RUN}/atif/codex/zz-{index}.json": b"later" for index in range(8)}
+        | {f"{RUN}/atif/codex/zz-{index}.json": b"later" for index in range(20)}
     )
     joined = threading.Event()
     original_wait = workflow_archive.wait
@@ -522,7 +632,7 @@ async def test_cancelled_gcs_zip_finishes_outstanding_reads(
         )
     assert joined.is_set()
     assert request.cancelled() is cancel_request
-    assert len(bucket.reads) <= 5  # The current chunk and at most four read ahead.
+    assert len(bucket.reads) <= 17  # The current chunk and at most 16 read ahead.
     if not cancel_request:
         assert request.result() is None
 

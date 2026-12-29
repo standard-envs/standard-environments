@@ -49,9 +49,11 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import blocking_pool
 
 _CHUNK = 1024 * 1024
-# On 2026-12-28 an owner export was incomplete after 144 s of body time.
-# Four requests overlap storage reads with ZIP writing, buffering up to 8 MiB ahead.
-_PREFETCH_CHUNKS = 4
+# In the 2026-12-28 STA-1786 profile, width 16 cut small-batch time about threefold.
+# It buffers up to 32 MiB per export and had lower ATIF read latency than width 32.
+_PREFETCH_CHUNKS = 16
+# In the same profile, DEFLATE level 1 roughly halved ATIF ZIP writer CPU.
+_ARCHIVE_COMPRESS_LEVEL = 1
 #: What every whole tar ends with.
 _END = bytes(2 * tarfile.BLOCKSIZE)
 #: What an upload's group and each of its lanes say of themselves in `group.json`.
@@ -535,7 +537,9 @@ class WorkflowArchive:
     ) -> Generator[bytes]:
         """Close the active member source when the ZIP body stops."""
         with closing(self.members(store, storage)) as members:
-            yield from zipped(members, self.root, whole=True)
+            yield from zipped(
+                members, self.root, whole=True, compresslevel=_ARCHIVE_COMPRESS_LEVEL
+            )
 
 
 class WorkflowArchiveResponse(StreamingResponse):
@@ -624,7 +628,9 @@ class RunArchive:
     def chunks(self, store: WorkflowSaveStore) -> Generator[bytes]:
         """Close the active member source when the ZIP body stops."""
         with closing(self.members(store)) as members:
-            yield from zipped(members, self.root, whole=True)
+            yield from zipped(
+                members, self.root, whole=True, compresslevel=_ARCHIVE_COMPRESS_LEVEL
+            )
 
 
 class RunArchiveResponse(StreamingResponse):

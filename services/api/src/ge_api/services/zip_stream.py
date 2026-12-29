@@ -60,11 +60,14 @@ def zipped(
     root: str,
     *,
     whole: bool = False,
+    compresslevel: int | None = None,
 ) -> Iterator[bytes]:
     """A `.zip` of *members*, each under *root*/. A name that could leave the folder and
     a file that is gone are left out, or break off one that must be *whole*."""
     sink = _Drain()
-    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(
+        sink, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel
+    ) as archive:
         for path, opened in members:
             if not inside_folder(path):
                 if whole:
