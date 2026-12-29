@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-e-search-adr"
+  at: "2026-12-29T06:58:39.250732Z"
+  kind: reread
+  status: pass
+  method: "Read the Library decision and catalog architecture against the Zero word reader, publication filters, task routes and visibility rules, catalog writer and loader. Checked the proposed contract against the Phase 0 baseline, replay and capacity estimates. Did not rerun experiments or verify a deployment."
+  details: "Record the Phase 1 dual-index decision and link the planned change from both v1 notes."
+- note: "okf/adrs/adr-0026-library-search-over-zero-word-sets.md"
+  by: "codex/sta-1347-e-search-adr"
+  at: "2026-12-29T06:58:39.250732Z"
+  kind: reread
+  status: pass
+  method: "Read the Library decision and catalog architecture against the Zero word reader, publication filters, task routes and visibility rules, catalog writer and loader. Checked the proposed contract against the Phase 0 baseline, replay and capacity estimates. Did not rerun experiments or verify a deployment."
+  details: "Record the Phase 1 dual-index decision and link the planned change from both v1 notes."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-e-search-adr"
+  at: "2026-12-29T06:58:39.250732Z"
+  kind: reread
+  status: pass
+  method: "Read the Library decision and catalog architecture against the Zero word reader, publication filters, task routes and visibility rules, catalog writer and loader. Checked the proposed contract against the Phase 0 baseline, replay and capacity estimates. Did not rerun experiments or verify a deployment."
+  details: "Record the Phase 1 dual-index decision and link the planned change from both v1 notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-e-search-adr"
+  at: "2026-12-29T06:59:58.582137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index and the builder search tools. Read the Catalog search section through the grep filters and checked the builder query scopes in task_catalog_search and dataset_filters. Did not reread the rest of the builder note."
+  details: "The catalog note links a planned change. ADR-0119 preserves existing builder clients."

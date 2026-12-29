@@ -26,6 +26,11 @@ links:
 
 ## Status
 
+[ADR-0119](adr-0119-ranked-dual-tantivy-search.md) partially supersedes this
+decision for keyword queries, advanced filters and granular Task Search.
+The planned change keeps live Library browsing on Zero. The word sets and
+routing rules below describe the original search and remain in use until cutover.
+
 Accepted on 2026-12-09 on [STA-469](https://linear.app/standard-environments/issue/STA-469). The
 principal's two rulings that day are the agreement, quoted as written:
 
