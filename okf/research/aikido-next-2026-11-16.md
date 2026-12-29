@@ -16,11 +16,11 @@ sources:
   - id: web-lock
     resource: "web/pnpm-lock.yaml"
   - id: ramp-up-lock
-    resource: "ramp-up/pnpm-lock.yaml"
+    resource: "https://github.com/standard-envs/standard-environments/blob/21ddd3dce58bdcac4c8a9cff6aa734ce62253094/ramp-up/pnpm-lock.yaml"
   - id: web-workspace
     resource: "web/pnpm-workspace.yaml"
   - id: ramp-up-workspace
-    resource: "ramp-up/pnpm-workspace.yaml"
+    resource: "https://github.com/standard-envs/standard-environments/blob/21ddd3dce58bdcac4c8a9cff6aa734ce62253094/ramp-up/pnpm-workspace.yaml"
   - id: security-floors
     resource: "cli/tests/test_aikido_dependency_floors.py"
 generated:

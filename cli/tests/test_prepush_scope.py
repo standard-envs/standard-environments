@@ -3568,9 +3568,9 @@ def test_motion_installs_web_and_its_lockfile_then_type_checks(
     gate.run_node_packages(["motion/src/fixture.ts"])
     assert commands == [
         ["make", "web/node_modules"],
-        ["pnpm", "install", "--frozen-lockfile"],
-        ["pnpm", "run", "typecheck"],
-        ["pnpm", "test"],
+        ["bun", "install", "--frozen-lockfile"],
+        ["bun", "run", "typecheck"],
+        ["bun", "run", "test"],
     ]
 
 
