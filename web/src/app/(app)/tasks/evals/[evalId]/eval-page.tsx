@@ -208,7 +208,9 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     enabled: data.rounds.length > 0,
   });
   const blocks = taskBlocks(data);
+  const taskAnchors = blocks.flatMap((block) => block.task ? [taskAnchor(block.task.id)] : []).join(" ");
   const scrolledRef = useRef<string | null>(null);
+  // The browser tries the URL's hash before this eval's task sections render; retry as tasks appear.
   useEffect(() => {
     const raw = window.location.hash.slice(1);
     if (!raw) return;
@@ -223,8 +225,8 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     const node = document.getElementById(targetId);
     if (!node) return;
     scrolledRef.current = key;
-    node.scrollIntoView?.();
-  }, [record.id, blocks.length]);
+    node.scrollIntoView?.({ block: "start" });
+  }, [record.id, taskAnchors]);
   const about = [
     ...builderWords(record),
     record.effort,

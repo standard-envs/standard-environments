@@ -280,8 +280,62 @@ it("keeps the project filters on screen while a filter change is loading", async
   await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "held");
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   expect(screen.getByRole("button", { name: /Notes/ })).toBeVisible();
+  expect(screen.getByText("Updating Eval library…")).toBeVisible();
   finish?.();
   await waitFor(() => expect(made.asked.at(-1)).toMatchObject({ status: "held" }));
+  await waitFor(() => expect(screen.queryByText("Updating Eval library…")).not.toBeInTheDocument());
+});
+
+it("keeps every project button when the service narrows projects to the active filter", async () => {
+  const projects = [
+    rawProject({ key: "example/notes", label: "Notes" }),
+    rawProject({ key: "workflow:shop", label: "Shop" }),
+  ];
+  const made = app((params) => {
+    const active = params.get("project");
+    return page(
+      [rawTask({ status: active ? "gated" : "held" })],
+      active ? projects.filter((project) => project.key === active) : projects,
+    );
+  });
+  renderLibrary();
+  await screen.findByRole("list", { name: /Eval library tasks/ });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /Notes/ }));
+  await waitFor(() =>
+    expect(screen.getByRole("list", { name: /Eval library tasks/ })).toHaveTextContent("Gated"),
+  );
+  expect(made.asked.at(-1)).toMatchObject({ project: "example/notes" });
+  const projectsGroup = screen.getByRole("group", { name: "Projects" });
+  expect(within(projectsGroup).getByRole("button", { name: /Shop/ })).toBeVisible();
+  await user.click(within(projectsGroup).getByRole("button", { name: /Shop/ }));
+  await waitFor(() => expect(made.asked.at(-1)).toMatchObject({ project: "workflow:shop" }));
+  expect(screen.getByRole("button", { name: "All projects" })).toBeVisible();
+});
+
+it("reads a confirmed branch receipt as Published even when the summary says unpublished", async () => {
+  app(() =>
+    page([
+      rawTask({
+        published: false,
+        publications: [{
+          repository: "example/notes",
+          repository_id: 47,
+          branch: "task-close",
+          commit: null,
+          path: null,
+          pull_request: null,
+          action: "accept",
+          at: "2026-12-23T10:00:00Z",
+          unconfirmed: false,
+        }],
+      }),
+    ]),
+  );
+  renderLibrary();
+  const list = await screen.findByRole("list", { name: /Eval library tasks/ });
+  expect(within(list).getByText("Published")).toBeVisible();
+  expect(within(list).queryByText("Unpublished")).not.toBeInTheDocument();
 });
 
 it("shows an empty message without filters and a no-match message with filters", async () => {

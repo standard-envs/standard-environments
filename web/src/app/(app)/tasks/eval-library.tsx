@@ -86,12 +86,19 @@ export function EvalLibrary({ userId }: { userId: string }) {
 /** Read and follow the caller's Eval library once refinement is configured. */
 function ConfiguredEvalLibrary({ userId }: { userId: string }) {
   const [state, setState] = useState<FilterState>(NO_FILTERS);
+  const [allProjects, setAllProjects] = useState<readonly EvalLibraryProject[]>([]);
   const filters = filtersOf(state);
+  const filtered = Object.keys(filters).length > 0;
   const key = refinementKeys.evalLibrary(userId, filters);
   const list = useInfiniteQuery({
     queryKey: key,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => fetchEvalLibrary(filters, pageParam, signal),
+    queryFn: async ({ pageParam, signal }) => {
+      const fetched = await fetchEvalLibrary(filters, pageParam, signal);
+      // The service narrows project summaries to the active filters; keep the unfiltered choices to switch between them.
+      if (!filtered && pageParam === undefined) setAllProjects(fetched.projects);
+      return fetched;
+    },
     getNextPageParam: (page) => page.next ?? undefined,
     placeholderData: (previous) => previous,
   });
@@ -100,9 +107,9 @@ function ConfiguredEvalLibrary({ userId }: { userId: string }) {
   const retry = () => void list.refetch();
   const pages = list.data?.pages ?? [];
   const tasks = pages.flatMap((page) => page.tasks);
-  const projects = pages[0]?.projects ?? [];
   const status = list.error instanceof DatasetRequestError ? list.error.status : undefined;
-  const filtered = Object.keys(filters).length > 0;
+  const fetchedProjects = pages[0]?.projects;
+  const projects = filtered || list.isPlaceholderData ? allProjects : (fetchedProjects ?? []);
   let body: ReactNode = null;
   if (!list.data && list.isError) {
     body = <Failure text={status === 503 ? UNAVAILABLE : "Could not load your Eval library."} onRetry={retry} />;
@@ -110,7 +117,10 @@ function ConfiguredEvalLibrary({ userId }: { userId: string }) {
     body = <p role="status" className="font-mono text-[11px] text-faint">Loading Eval library…</p>;
   } else {
     body = (
-      <>
+      <div className="grid min-w-0 gap-3" aria-busy={list.isPlaceholderData}>
+        {list.isPlaceholderData ? (
+          <p role="status" className="font-mono text-[11px] text-faint">Updating Eval library…</p>
+        ) : null}
         {list.isError && !list.isFetchNextPageError ? (
           <Failure text="Could not refresh your Eval library." onRetry={retry} />
         ) : null}
@@ -135,7 +145,7 @@ function ConfiguredEvalLibrary({ userId }: { userId: string }) {
             Show more
           </button>
         ) : null}
-      </>
+      </div>
     );
   }
   return (
@@ -343,7 +353,7 @@ function PublicationStatus({ task }: { task: EvalLibraryTask }) {
       </span>
     );
   }
-  if (task.published) return <span className="text-ok">Published</span>;
+  if (task.published || confirmed.length > 0) return <span className="text-ok">Published</span>;
   if (task.publications.some((publication) => publication.unconfirmed)) {
     return <span className="text-warn">Publication unconfirmed</span>;
   }
