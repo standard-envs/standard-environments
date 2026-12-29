@@ -2039,6 +2039,11 @@ kind, a nonempty seat filter or a score bound on a named step returns Building w
 the header lacks its workflows part or any stored round for the dataset lacks
 `workflow_enriched`, even with `include_unscored=true`.
 
+The Leaderboard puts the fields in each Seat filter into one predicate. Add second seat filter
+adds another predicate. The controls suggest values from the workflow descriptor and loaded rows
+and accept typed values for seats elsewhere on the board. Group by acts on the loaded page and
+shows distinct lineup counts. Step selects a named score without replacing the overall rank.
+
 ### Sorting and group reads
 
 Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles

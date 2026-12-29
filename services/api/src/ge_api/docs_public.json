@@ -32,7 +32,7 @@
   {
     "slug": "custom-benchmarks",
     "title": "Custom Benchmarks: Build, Share, and Compare Suites",
-    "description": "Create ordered lists of evaluations, configure model groups and teams, share or publish suites, and export training data."
+    "description": "Create ordered evaluation suites, compare model groups and filter team lineups, share or publish suites, and export training data."
   },
   {
     "slug": "import-from-github",
@@ -67,7 +67,7 @@
   {
     "slug": "benchmarks",
     "title": "Public Benchmarks Catalog and Leaderboards",
-    "description": "Explore published evaluation suites, standard and model-group leaderboards, task grades, forks, and benchmark campaigns."
+    "description": "Explore published evaluation suites and leaderboards with team rosters, step scores, task grades, forks, and benchmark campaigns."
   },
   {
     "slug": "runs",

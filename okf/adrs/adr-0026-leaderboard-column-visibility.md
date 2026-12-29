@@ -39,6 +39,9 @@ Every column starts visible. Visibility stays in the mounted table and is not sa
 mount shows all columns again. Hiding a column removes its heading and cells without changing
 ranking, sorting, or stored results.
 
+The workflow Step selector controls the extra step score column. Dataset Standard also shows an
+original-rank column in team mode. These workflow columns sit outside the Columns menu.
+
 The Library Standard table shows judge model names compactly, with full judge details on hover
 or focus, and shows contributor names without task counts. The incomplete-round panel retains
 its contributor counts. The two leaderboard tables use more neutral surfaces while keeping

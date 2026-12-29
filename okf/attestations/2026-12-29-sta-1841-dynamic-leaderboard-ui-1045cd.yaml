@@ -1,0 +1,161 @@
+- note: "okf/adrs/adr-0026-leaderboard-column-visibility.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0117-app-search-indexing.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T11:01:00.793902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow, leaderboard, zero-display-sync, comparison and publication. The campaign and comparison experiment bodies were not reread."
+  details: "These notes refer to the Zero architecture note."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T11:01:00.793902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow, leaderboard, zero-display-sync, comparison and publication. The campaign and comparison experiment bodies were not reread."
+  details: "These notes refer to the Zero architecture note."

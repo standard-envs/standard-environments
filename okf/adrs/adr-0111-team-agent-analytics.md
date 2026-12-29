@@ -48,7 +48,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | seats built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b. Steps are tracked in STA-1839-C |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | built (PR 06: roster, `team_seats`, `team_seat_tasks`; matched substitutions & bounded skill/MCP name maps in `STA-1840-B`; `workflow_steps` & `team_seats[*].steps` in `STA-1840-C`; `team_roles` in `STA-1840-D`) |
-| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero built. UI pending. |
+| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero are built. Standard and Model groups display rosters and workflow filters. Analyze workflow views follow in PR 09. |
 
 ## Context
 
@@ -104,6 +104,8 @@ they were.
    Dataset rounds keep a workflow summary under the existing header so a page read need not scan
    the rosters. The automatic public group has a stable stored identity for board and page grants
    (see [Analyze boards](../architectures/analyze-board.md)).
+   The Leaderboard applies seat and score predicates before slicing the page. Grouping runs over the
+   rows the page loaded. A named step adds its score to the table and becomes the score-range input.
 
 ## Why the queue row looks as it does
 

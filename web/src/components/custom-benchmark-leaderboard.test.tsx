@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
@@ -57,6 +58,126 @@ beforeEach(() => { vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolv
 
 /** Unmount, restore stubs and spies, and reset storage and the URL between tests. */
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
+
+const TEAM_WORKFLOWS = { modes: ["team"], roles: ["builder", "lead"], label_keys: ["rung"], steps: [], counts: { team: 2, single: 0, unresolved: 0 } };
+const ASTRA = "openai/gpt-6-astra";
+
+/** A configured package lineup using the public roster fields. */
+function teamRow(label: string, rank: number, builderModel = ASTRA) {
+  return row({
+    configuration_id: rank === 7 ? CURRENT : OLD,
+    configuration: { ...row().configuration, model_name: CURRENT },
+    rank, competitor_kind: "team", mean_score: rank === 7 ? 0.4 : 0.6,
+    team: { label, launcher: "package", seats: [
+      { name: "builder-01", role: "builder", labels: { rung: "high" }, model: builderModel, cli: "codex", harness_version: "0.200", effective_reasoning: "high" },
+      ...Array.from({ length: 10 }, (_, index) => ({ name: `lead-${index + 1}`, role: "lead", model: ASTRA, cli: "codex" })),
+    ] },
+  });
+}
+
+it("opens the configured team view and expands all 11 seats using the keyboard", async () => {
+  mount(() => page({ workflows: TEAM_WORKFLOWS, items: [teamRow("Builder and leads", 7)] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).queryByText("Builder and leads")).toBeInTheDocument();
+  expect(within(table).queryByText(CURRENT)).not.toBeInTheDocument();
+  const toggle = within(table).getByRole("button", { name: /11 members/ });
+  toggle.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(toggle).toHaveFocus();
+  const roster = screen.getByRole("table", { name: /Builder and leads/ });
+  expect(within(roster).getAllByRole("row")).toHaveLength(12);
+  expect(within(roster).getByRole("row", { name: /builder-01/ })).toHaveTextContent("rung: high");
+  await userEvent.keyboard(" ");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(toggle).toHaveFocus();
+});
+
+it("sends role and model in the same seat predicate and returns to page one with the stored team rank", async () => {
+  const match = teamRow("Astra builders", 7);
+  const other = teamRow("Different builders", 2, "anthropic/claude-opus");
+  const requests = mount((url) => {
+    if (url.endsWith("/groups/summary")) return groupSettings();
+    const params = new URL(url, "http://localhost").searchParams;
+    return params.has("seat_filters")
+      ? page({ workflows: TEAM_WORKFLOWS, items: [match] })
+      : page({ workflows: TEAM_WORKFLOWS, items: [other, match], total: 51, offset: Number(params.get("offset")) });
+  });
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Seat filter" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(new URL(lastPageRead(requests)!, "http://localhost").searchParams.get("offset")).toBe("50"));
+  const predicate = within(screen.getByRole("group", { name: "Seat filter" }));
+  fireEvent.change(predicate.getByLabelText("Role"), { target: { value: "builder" } });
+  fireEvent.change(predicate.getByLabelText("Model"), { target: { value: ASTRA } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => expect(screen.queryByText("Different builders")).not.toBeInTheDocument());
+  const sent = new URL(lastPageRead(requests)!, "http://localhost").searchParams;
+  expect(sent.get("offset")).toBe("0");
+  expect(JSON.parse(sent.get("seat_filters")!)).toEqual([{ role: ["builder"], model: [ASTRA] }]);
+  expect(within(screen.getByRole("row", { name: /Astra builders/ })).getByRole("cell", { name: "7" })).toBeInTheDocument();
+});
+
+it("keeps the existing table and controls on single-agent boards", async () => {
+  mount(() => page({ workflows: { ...TEAM_WORKFLOWS, modes: ["single"], counts: { single: 1 } } }));
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
+  expect(screen.queryByRole("region", { name: "Workflow leaderboard" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /members/ })).not.toBeInTheDocument();
+});
+
+it("shows separate mixed competitor counts and can open the unresolved bucket", async () => {
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "team", "mixed"], counts: { single: 4, team: 2, unresolved: 1 } };
+  const unresolved = row({ competitor_kind: "unresolved", configuration: { ...row().configuration, model_name: CURRENT }, mean_score: 0.275 });
+  const requests = mount((url) => {
+    const kind = new URL(url, "http://localhost").searchParams.get("competitor_kind");
+    return page({ workflows, items: kind === "unresolved" ? [unresolved] : [teamRow("Mixed lineup", 7)] });
+  });
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "All (7)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Single (4)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Teams (2)" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Unresolved (1)" }));
+  expect(await screen.findByText("0.2750")).toBeInTheDocument();
+  expect(lastPageRead(requests)).toContain("competitor_kind=unresolved");
+  expect(screen.queryByText(CURRENT)).not.toBeInTheDocument();
+});
+
+it("adds a step score independently of team mode and keeps the original rank", async () => {
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
+  const requests = mount(() => page({ workflows, items: [row({ rank: 4, competitor_kind: "single", step_scores: { review: 0.625 } })] }));
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Step")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "review" } });
+  await waitFor(() => expect(lastPageRead(requests)).toContain("step=review"));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).getByRole("cell", { name: "0.6250" })).toBeInTheDocument();
+  expect(within(table).getByRole("cell", { name: "4" })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Seat filter" })).not.toBeInTheDocument();
+});
+
+it.each(["viewer change", "access refusal"])("drops the expanded roster and clears the scope on %s", async (transition) => {
+  const { client } = boardPage();
+  const board = (viewer: string) => <QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={viewer} /></QueryClientProvider>;
+  let answer = ok(page({ workflows: TEAM_WORKFLOWS, items: [teamRow("Previous viewer lineup", 7)] }));
+  vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.endsWith("/groups/summary") ? ok(groupSettings())() : answer()));
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?compare=keep&group_by=role`);
+  const mounted = render(board("owner"));
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  const rosterToggle = screen.queryAllByRole("button", { name: /11 members/ })[0];
+  expect(rosterToggle).toBeDefined();
+  fireEvent.click(rosterToggle!);
+  expect(screen.getByRole("table", { name: "Previous viewer lineup roster" })).toBeInTheDocument();
+  if (transition === "viewer change") {
+    answer = ok(page());
+    mounted.rerender(board("another-viewer"));
+  } else {
+    answer = refused(403);
+    await act(async () => { await client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }); });
+  }
+  expect(screen.queryByText("Previous viewer lineup")).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Previous viewer lineup roster" })).not.toBeInTheDocument();
+  expect(window.location.search).toBe("?compare=keep");
+});
 
 // Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
 it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {

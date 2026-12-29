@@ -4,6 +4,9 @@ import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalS
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
+import { TeamFacetBar, mergeWorkflows, showsWorkflows } from "@/components/team-analytics/team-facet-bar";
+import { comparisonCompetitor } from "@/components/team-analytics/workflow-table";
+import { useClearWorkflowScope, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useLeaderboardGrouping, type LeaderboardGroupingMode } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
@@ -161,6 +164,7 @@ const NO_GROUPS = <p>No model groups yet. Create a group to compare its complete
 
 /** Keep the original leaderboard mounted only in Standard mode, with independent model settings and sort. */
 export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode | ((onCreateModelGroup?: () => void) => ReactNode) }) {
+  useClearWorkflowScope(props.devUserId);
   const choice = useGroupingChoice(props);
   return <div className="space-y-3">
     <GroupingControl models={choice.models} chooseGrouping={choice.chooseGrouping} />
@@ -173,8 +177,10 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const queryClient = useQueryClient();
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
+  const scope = useWorkflowScope();
+  const { groupBy, filters } = scope;
   const [position, setPosition] = useState({ key: "", offset: 0 });
-  const selection = `${audience}:${sort.join(",")}`;
+  const selection = JSON.stringify([devUserId, audience, sort, filters]);
   const offset = position.key === selection ? position.offset : 0;
   // Memoized, so the React compiler can keep the snapshot callback below memoized.
   const ownerKey = useMemo(/** The owner's key prefix. */ () => modelGroupKey(ownerKind, devUserId, benchmarkId, audience), [ownerKind, devUserId, benchmarkId, audience]);
@@ -186,13 +192,13 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     : openingSetups.data ? openingSetups.data.settings_ids[audience] ?? null : undefined;
   // A setup holding no groups has no page to read, and keeps no stored row until another editor adds one.
   const noPage = settingsId === null || summaryQuery.data?.groups.length === 0;
-  const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort }, !!settingsId);
+  const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort, filters }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
   const summaryScope = modelGroupScopes.summary(ownerKey);
   const pagesScope = useMemo(/** Keep the dedicated page scope stable for its cache reads. */ () => modelGroupScopes.page(ownerKey), [ownerKey]);
   const summaryRefused = useQueryScopeAccessRefused(summaryScope), pageRefused = useQueryScopeAccessRefused(pagesScope);
   const restKey = useMemo(/** Keep the page's key stable while its first read waits. */ () =>
-    [...pagesScope, { offset, sort: sortKey, freshAfter }], [pagesScope, offset, sortKey, freshAfter]);
+    [...pagesScope, { offset, sort: sortKey, freshAfter, ...(filters && { filters }) }], [pagesScope, offset, sortKey, freshAfter, filters]);
   // Only a REST read shows a refused page again, so it runs whatever Zero holds and whatever the setup answers.
   const restEnabled = !!settingsId && !noPage && (pageRefused ? Number.isFinite(freshAfter) : !summaryRefused && !live.page && live.fallbackReady);
   const ownerScope = JSON.stringify(ownerKey), leaderboardSubject = liveSubject.leaderboard(benchmarkId);
@@ -211,7 +217,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     enabled: readRest,
     ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
-    queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
+    queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal, undefined, filters),
   });
   useRestFollowsStoredRow(restKey, live, null, !pageRefused);
   useLiveSubjects([restEnabled && !live.row && leaderboardSubject], restKey);
@@ -233,6 +239,10 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useRefreshComparisonMetadata(changedAt, summaryScope, modelGroupScopes.settings(ownerKey));
   const summary = summaryRefused ? undefined : summaryQuery.data;
   const scopeUnavailable = summaryRefused || pageRefused || !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
+  useClearWorkflowScope(devUserId, scopeUnavailable || (!query.data && live.freshAfter > 0 && Number.isFinite(live.freshAfter)));
+  const page = query.data;
+  const workflows = mergeWorkflows(page?.workflows, summary?.workflows);
+  const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
   // An empty setup is on screen once the summary confirms it (the opening answer may predate a first save), whatever the scope:
   // `noPage` is the first branch of the render below. An unavailable scope hides the table, so a cached or stored page marks
   // nothing until the scope is available again.
@@ -260,10 +270,12 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     <ModelGroupControls benchmarkId={benchmarkId} devUserId={devUserId} ownerKind={ownerKind} audience={audience} canEdit={canEdit} isAdmin={isAdmin}
       keepComparisonFocus={keepComparisonFocus} summary={summary} scopeUnavailable={scopeUnavailable} refetchSummary={summaryQuery.refetch}
       pageScope={pageScope} page={query.data} storedAt={live.updatedAt} createRequest={createRequest} onCreateTaken={onCreateTaken} />
+    {!scopeUnavailable && <TeamFacetBar scope={scope} workflows={workflows} rows={page ? [...page.items, ...page.incomplete].map(comparisonCompetitor) : []} />}
     {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void (summaryRefused ? retrySummary() : query.refetch())}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data?.building ? <p role="status">{BUILDING_PAGE}</p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} alsoRefresh={/** A stored row keeps its stamp, so the page read asks for no setup. */ () => { if (live.updatedAt !== undefined) void summaryQuery.refetch(); }} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
-      {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups audience={audience} offset={offset} sort={sort} setSort={setSort} /> : NO_GROUPS}
+      {query.data.items.length ? <LeaderboardTable key={`${devUserId}:${audience}`} rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups audience={audience} offset={offset} sort={sort} setSort={setSort}
+        filters={filters} groupBy={showsWorkflows(workflows) ? groupBy : undefined} step={step} total={query.data.total} /> : filters ? <p>No rows match these filters.</p> : NO_GROUPS}
       {/* Review 1444: `items` holds every group, zero-round ones included, because
           `model_group_page` pages `ranked + incomplete`; so the panel reads `items` alone. */}
       {/* Keyed by audience, so a held round never carries over to the other one. */}

@@ -95,6 +95,16 @@ it("gives a changed dev identity a fresh empty cache", /** Prove a role switch c
   expect(current!.getQueryData(peopleKeys.all)).toBeUndefined();
 });
 
+it("clears the prior viewer's workflow filters above the remounted benchmark page", () => {
+  window.history.replaceState(null, "", "/benchmarks/custom/11111111-0000-4000-8000-0000000000aa?view=leaderboard&compare=keep&group_by=seat&kind=team");
+  try {
+    renderDevelopment();
+    expect(window.location.search).toContain("group_by=seat");
+    act(() => store.setIdentity(store.PRESETS.admin));
+    expect(window.location.search).toBe("?view=leaderboard&compare=keep");
+  } finally { window.history.replaceState(null, "", "/"); }
+});
+
 it("keeps the cache when the dev identity scope is unchanged", /** A same-user rename or token refresh must not wipe the cache. */ async () => {
   store.setIdentity(store.PRESETS.admin);
   renderDevelopment();

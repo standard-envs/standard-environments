@@ -21,7 +21,7 @@ export type FacetFilters = {
   seat_filters?: SeatPredicate[]; competitor_kind?: CompetitorRow["competitor_kind"];
   step?: string; min_score?: number; max_score?: number; include_unscored?: boolean;
 };
-type Group = { key: string; rows: CompetitorRow[]; lineups: number };
+type Group<T> = { key: string; rows: T[]; lineups: number };
 
 /** Rank order, with an unranked row last. */
 function byRank(a: CompetitorRow, b: CompetitorRow): number {
@@ -181,15 +181,15 @@ function bucket(score: number): string {
   return (tenths / 10).toFixed(1);
 }
 
-/** One bucket per distinct value, each lineup once, buckets in key order. */
-export function groupCompetitors(rows: CompetitorRow[], groupBy: string, step?: string): Group[] {
-  const buckets = new Map<string, CompetitorRow[]>();
+/** One bucket per distinct value, using stored lineup labels when requested. */
+export function groupCompetitors<T extends CompetitorRow>(rows: T[], groupBy: string, step?: string, useStoredLabels = false): Group<T>[] {
+  const buckets = new Map<string, T[]>();
   const ranked = [...rows].sort(byRank);
   const labels = groupBy === "lineup" ? lineupLabels(ranked.map((row) => row.team)) : [];
   for (const [index, row] of ranked.entries()) {
     const keys = groupBy === "score_bucket" ? [scoreKey(row, step)]
       : groupBy === "lineup"
-        ? [labels[index]].filter(Boolean)
+        ? [(useStoredLabels && row.team?.label) || labels[index]].filter(Boolean)
         : bucketValues(row, groupBy);
     for (const key of keys) append(buckets, key, row);
   }
@@ -202,7 +202,7 @@ function bucketValues(row: CompetitorRow, groupBy: string): string[] {
   const seen = new Set<string>();
   for (const seat of row.team?.seats ?? []) {
     const raw = groupBy.startsWith("label:") ? seat.labels?.[groupBy.slice(6)] : ({
-      role: seat.role, model: seat.model, reasoning: seat.effective_reasoning, harness: seat.cli,
+      seat: seat.name, role: seat.role, model: seat.model, reasoning: seat.effective_reasoning, harness: seat.cli,
     } as Record<string, string | undefined>)[groupBy];
     const value = text(raw);
     if (value) seen.add(value);

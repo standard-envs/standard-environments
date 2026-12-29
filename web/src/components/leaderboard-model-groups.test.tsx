@@ -34,6 +34,34 @@ afterEach(/** Reset mounted views, browser state and mocked requests. */ () => {
 /** Count requests other than the opening-view read. */
 function setupReads(fetch: ReturnType<typeof vi.fn>) { return fetch.mock.calls.filter(/** Skip the opening-view read. */ ([url]) => !String(url).endsWith("/default")); }
 
+it.each(["dataset", "custom"] as const)("filters %s Model groups across two seat predicates and counts loaded lineups", async (kind) => {
+  const workflows = { modes: ["team"], roles: ["builder", "lead"], label_keys: ["rung"], steps: [], counts: { team: 60 } };
+  const matching = row({ rank: 12, competitor_kind: "team", team: { label: "Saved lineup", seats: [
+    { name: "builder", role: "builder", model: "openai/astra", labels: { rung: "high" } },
+    { name: "lead", role: "lead", model: "anthropic/opus" },
+  ] } });
+  const { fetch } = mount((url) => url.includes("/settings") ? settings({ workflows })
+    : page({ workflows, items: [matching], total: 60 }), kind);
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).getByText("Saved lineup")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "label:rung" } });
+  expect(within(table).getByRole("rowheader", { name: "high · 1 lineup on this page" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add second seat filter" }));
+  const first = within(screen.getByRole("group", { name: "Seat filter" }));
+  const second = within(screen.getByRole("group", { name: "Second seat filter" }));
+  fireEvent.change(first.getByLabelText("Label: rung"), { target: { value: "high" } });
+  fireEvent.change(second.getByLabelText("Role"), { target: { value: "lead" } });
+  fireEvent.change(second.getByLabelText("Model"), { target: { value: "anthropic/opus" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => {
+    const request = setupReads(fetch).find(([url]) => String(url).includes("seat_filters="));
+    expect(request).toBeDefined();
+    const params = new URL(String(request![0]), "http://localhost").searchParams;
+    expect(JSON.parse(params.get("seat_filters")!)).toEqual([{ labels: { rung: ["high"] } }, { role: ["lead"], model: ["anthropic/opus"] }]);
+  });
+  expect(await screen.findByRole("cell", { name: "12" })).toBeInTheDocument();
+});
+
 it("hides and restores a model group column with its values", /** Keep headings and cells aligned when a column is hidden. */ async () => {
   mount();
   const table = await screen.findByRole("table", { name: "Ranked configurations" }) as HTMLTableElement;

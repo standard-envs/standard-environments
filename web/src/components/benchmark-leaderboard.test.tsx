@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -13,6 +13,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import * as datasetApi from "@/data/dataset-client";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
+import { GROUP_OWNERS } from "@/data/leaderboard-group-owners";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as trialStreamApi from "@/data/trial-stream";
@@ -2064,6 +2065,40 @@ describe("BenchmarkLeaderboard Zero reads", () => {
   const membersListener = (ordinals: number[]) => listenerOf({ membersByOrdinals: { datasetId: APEX_AGENTS.id, ordinals } });
   /** Current Zero listener for `people.names`. */
   const namesListener = (userIds: string[]) => listenerOf({ userIds });
+
+  it("activates declared team and multi-step workflows on an empty Zero board without inventing steps", async () => {
+    vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [], workflows: {
+      modes: ["team", "multi_step"], roles: [], label_keys: [], steps: [], counts: { single: 0, team: 0, unresolved: 0 },
+    } });
+    renderWithZero();
+    await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    act(() => boardListener()({ datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000,
+      taskCount: 12, completeRoundCount: 0, scoresUpdating: false, scoresStale: false, completedRows: [], incompleteRows: [] }, "complete"));
+    expect(await screen.findByText("No completed benchmark rounds yet.")).toBeInTheDocument();
+    const workflow = await screen.findByRole("region", { name: "Workflow leaderboard" }, { timeout: 300 });
+    expect(workflow).toHaveTextContent("Team leaderboard");
+    expect(workflow).toHaveTextContent("Multi-step");
+    expect(within(workflow).queryByLabelText("Step")).not.toBeInTheDocument();
+  });
+
+  it("clears a dataset workflow scope when the served Zero header is withdrawn", async () => {
+    window.history.replaceState(null, "", "/?view=leaderboard");
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(undefined);
+    vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [], workflows: {
+      modes: ["team"], roles: [], label_keys: [], steps: [], counts: { single: 0, team: 0, unresolved: 0 },
+    } });
+    renderWithZero();
+    await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    try {
+      act(() => boardListener()({ datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000,
+        taskCount: 12, completeRoundCount: 0, scoresUpdating: false, scoresStale: false, completedRows: [], incompleteRows: [] }, "complete"));
+      fireEvent.change(await screen.findByLabelText("Group by"), { target: { value: "role" } });
+      expect(window.location.search).toBe("?view=leaderboard&group_by=role");
+      act(() => boardListener()(undefined, "complete"));
+      expect(await screen.findByText("Leaderboard unavailable.")).toBeInTheDocument();
+      expect(window.location.search).toBe("?view=leaderboard");
+    } finally { window.history.replaceState(null, "", "/"); }
+  });
 
   it("renders Zero rows, top-N header count, live ScoresStatus transitions, and missing-task paging with 0 REST calls", async () => {
     const user = userEvent.setup();

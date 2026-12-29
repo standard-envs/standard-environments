@@ -1,0 +1,92 @@
+"use client";
+
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { z } from "zod";
+import { appendFacetFilters, hasFacetFilters } from "@/data/leaderboard-filters";
+import type { FacetFilters } from "@/lib/leaderboard-facets";
+import { replaceUrl } from "@/lib/url-view";
+
+const EVENT = "ge-leaderboard-workflow";
+const PARAMS = ["kind", "step", "group_by", "seat_filter", "min_score", "max_score", "include_unscored"];
+const BENCHMARK_DETAIL = /^\/benchmarks\/(?:custom\/)?[0-9a-f-]{36}\/?$/i;
+const values = z.array(z.string()).optional();
+const predicates = z.array(z.object({ seat: values, role: values, model: values, reasoning: values,
+  harness: values, labels: z.record(z.string(), z.array(z.string())).optional() }));
+const competitorKind = z.enum(["single", "team", "unresolved"]);
+
+/** Observe history traversal and changes from another Leaderboard tab. */
+function subscribe(listener: () => void) {
+  window.addEventListener(EVENT, listener);
+  window.addEventListener("popstate", listener);
+  return () => {
+    window.removeEventListener(EVENT, listener);
+    window.removeEventListener("popstate", listener);
+  };
+}
+
+/** Read the current browser query. */
+function read() { return window.location.search; }
+
+/** Render with the default workflow scope until hydration. */
+function serverSnapshot() { return ""; }
+
+/** Read a shared filter's predicates, dropping a malformed predicate list. */
+function seatPredicates(raw: string | null) {
+  if (!raw) return undefined;
+  try { return predicates.safeParse(JSON.parse(raw)).data; } catch { return undefined; }
+}
+
+/** Read a finite numeric bound, including zero. */
+function bound(raw: string | null) {
+  return raw?.trim() && Number.isFinite(Number(raw)) ? Number(raw) : undefined;
+}
+
+/** Decode the workflow part of a benchmark's address. */
+function parseScope(search: string) {
+  const query = new URLSearchParams(search);
+  const low = bound(query.get("min_score")), high = bound(query.get("max_score"));
+  const validRange = low === undefined || high === undefined || low <= high;
+  const filters = {
+    competitor_kind: competitorKind.safeParse(query.get("kind")).data,
+    step: query.get("step") || undefined,
+    seat_filters: seatPredicates(query.get("seat_filter")),
+    min_score: validRange ? low : undefined,
+    max_score: validRange ? high : undefined,
+    include_unscored: query.get("include_unscored") === "true" || undefined,
+  };
+  return { filters: hasFacetFilters(filters) ? filters as FacetFilters : undefined, groupBy: query.get("group_by") ?? "" };
+}
+
+/** Update just the workflow parameters, preserving the selected tab and comparison. */
+function writeScope(filters?: FacetFilters, groupBy = "", replace = false) {
+  const url = new URL(window.location.href);
+  const previous = url.href;
+  if (!filters && !groupBy && !PARAMS.some((name) => url.searchParams.has(name))) return;
+  const query = new URLSearchParams();
+  appendFacetFilters(query, filters);
+  for (const name of PARAMS) url.searchParams.delete(name);
+  for (const [name, value] of query) {
+    url.searchParams.set(name === "seat_filters" ? "seat_filter" : name === "competitor_kind" ? "kind" : name, value);
+  }
+  if (groupBy) url.searchParams.set("group_by", groupBy);
+  if (url.href === previous) return;
+  if (replace) replaceUrl(url.href);
+  else window.history.pushState(window.history.state, "", url);
+  window.dispatchEvent(new Event(EVENT));
+}
+
+/** The filters and grouping shared by the benchmark's Leaderboard views. */
+export function useWorkflowScope() {
+  const url = useSyncExternalStore(subscribe, read, serverSnapshot);
+  const scope = useMemo(() => parseScope(url), [url]);
+  return { ...scope, setScope: writeScope };
+}
+
+/** Clear a previous viewer's filters and any withdrawn scope before the next paint. */
+export function useClearWorkflowScope(viewerId: string, withdrawn = false) {
+  const previous = useRef(viewerId);
+  useLayoutEffect(() => {
+    if (withdrawn || (previous.current !== viewerId && BENCHMARK_DETAIL.test(window.location.pathname))) writeScope(undefined, "", true);
+    previous.current = viewerId;
+  }, [viewerId, withdrawn]);
+}

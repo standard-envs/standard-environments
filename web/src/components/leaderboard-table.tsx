@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderboard-columns";
+import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
+import { comparisonCompetitor, stepScore, WorkflowTableRows } from "@/components/team-analytics/workflow-table";
 import { RowLink } from "@/components/ui/row-link";
 import { effortLabel } from "@/lib/effort-label";
 import { taskPageHref } from "@/lib/task-links";
@@ -13,6 +15,7 @@ import { GROUP_OWNERS } from "@/data/leaderboard-group-owners";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { fetchModelGroupPage, type ModelGroupAudience, type ModelGroupLeaderboardRow } from "@/data/leaderboard-model-groups";
 import { LEADERBOARD_SORT_COLUMNS, nextLeaderboardSort } from "@/lib/leaderboard-sort";
+import type { FacetFilters } from "@/lib/leaderboard-facets";
 
 const GROUP_COLUMN = { id: null, label: "Group" } as const;
 const DETAILS_COLUMN = { id: null, label: "Details" } as const;
@@ -77,15 +80,16 @@ export function modelLabel(configuration: BenchmarkLeaderboardRow["configuration
 // Review: Standard and the shared table both render Evidence; it owns the live and
 // offline reads' shared identity, cancellation and reconnect cleanup.
 /** Inspect the exact settings and task grades behind one ranked configuration. */
-export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, offset = 0, sort = [] }: {
-  row: LeaderboardTableRow; benchmarkId: string; ownerKind?: "custom" | "dataset"; audience?: ModelGroupAudience; offset?: number; sort?: readonly string[];
+export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, offset = 0, sort = [], filters }: {
+  row: LeaderboardTableRow; benchmarkId: string; ownerKind?: "custom" | "dataset"; audience?: ModelGroupAudience; offset?: number; sort?: readonly string[]; filters?: FacetFilters;
 }) {
   const [open, setOpen] = useState(false);
   const zero = useZeroReadClient();
   const args = row.evidence_ref && row.evidence_part ? {...row.evidence_ref, part: row.evidence_part} : undefined;
   const argsKey = args ? JSON.stringify(args) : "";
   const sortKey = sort.join(",");
-  const key = argsKey ? JSON.stringify([argsKey, benchmarkId, ownerKind, audience, offset, sortKey,
+  const filterKey = filters && JSON.stringify(filters);
+  const key = argsKey ? JSON.stringify([argsKey, benchmarkId, ownerKind, audience, offset, sortKey, filterKey,
     row.configuration_id, row.model_group_id, row.evidence_count, row.evidence_digest]) : "";
   const [answer, setAnswer] = useState<{key: string; zero: typeof zero; evidence: BenchmarkLeaderboardRow["evidence"] | null}>();
   const [opened, setOpened] = useState<{key: string; zero: typeof zero; offline: boolean}>();
@@ -130,10 +134,11 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
     const read = async () => {
       const selection = (JSON.parse(argsKey) as NonNullable<typeof args>).page;
       const order = sortKey ? sortKey.split(",") : [];
+      const filter = filterKey ? JSON.parse(filterKey) as FacetFilters : undefined;
       const page = "settingsId" in selection
-        ? await fetchModelGroupPage(ownerKind, benchmarkId, audience ?? "custom", offset, order, controller.signal)
+        ? await fetchModelGroupPage(ownerKind, benchmarkId, audience ?? "custom", offset, order, controller.signal, undefined, filter)
         : await GROUP_OWNERS[ownerKind].page(benchmarkId, {revision: null, offset, signal: controller.signal,
-          groupId: selection.groupId, partitionId: selection.partitionId, sort: order});
+          groupId: selection.groupId, partitionId: selection.partitionId, sort: order, ...(filter && { filters: filter })});
       const match = [...page.items, ...page.incomplete].find(/** Match the requested configuration or model group. */ item => row.model_group_id
         ? "model_group_id" in item && item.model_group_id === row.model_group_id : item.configuration_id === row.configuration_id);
       return match && (row.evidence_digest == null || match.evidence_digest === row.evidence_digest) && match.evidence.length === row.evidence_count ? match.evidence : null;
@@ -141,7 +146,7 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
     void read().then(/** Retain an answer only while this disconnected read is current. */ evidence => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence});},
       /** Report a failed read without retrying it. */ () => {if (active && zero.connection.state.current.name !== "connected") setAnswer({key, zero, evidence: null});});
     return /** Discard this read when its identity or connection changes. */ () => {active = false; controller.abort();};
-  }, [fallback, zero, key, argsKey, ownerKind, benchmarkId, audience, offset, sortKey, row.model_group_id, row.configuration_id, row.evidence_count, row.evidence_digest]);
+  }, [fallback, zero, key, argsKey, ownerKind, benchmarkId, audience, offset, sortKey, filterKey, row.model_group_id, row.configuration_id, row.evidence_count, row.evidence_digest]);
   let evidence: BenchmarkLeaderboardRow["evidence"] | null | undefined = row.evidence;
   if (key && !zero) evidence = null;
   else if (key) evidence = answer?.key === key && answer.zero === zero && open ? answer.evidence : offlineState === "changed" ? null : undefined;
@@ -197,10 +202,11 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
 }
 
 /** Render shared score, usage and evidence columns for either grouping mode. */
-export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", modelGroups = false, audience, offset = 0, sort, setSort }: {
+export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", modelGroups = false, audience, offset = 0, sort, setSort, filters, groupBy, step, total }: {
   rows: LeaderboardTableRow[]; benchmarkId: string; ownerKind?: "custom" | "dataset"; modelGroups?: boolean;
   audience?: ModelGroupAudience; offset?: number;
   sort: readonly string[]; setSort: (next: readonly string[]) => void;
+  filters?: FacetFilters; groupBy?: string; step?: string; total?: number;
 }) {
   const { hidden, toggle } = useLeaderboardColumns<ColumnLabel>();
   const displayedRanks = new Map<string, Set<number | null>>();
@@ -216,6 +222,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
     .sort(/** Order pass-at-k columns by increasing k. */ (a, b) => Number(a) - Number(b));
   const columns = leaderboardColumns(ks);
   if (modelGroups) columns.splice(1, 0, GROUP_COLUMN);
+  const visible = columns.filter((column) => !hidden.has(column.label));
 
   return (
         <div className="space-y-2">
@@ -223,15 +230,15 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
           <SortBar sort={sort} columns={columns} setSort={setSort} />
           <div className="overflow-x-auto">
           <table aria-label="Ranked configurations" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left font-mono text-xs">
-            <thead className="bg-[color:color-mix(in_oklab,var(--panel),gray_20%)]"><tr>{columns.filter((column) => !hidden.has(column.label)).map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
-            <tbody>
-              {rows.map(/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => { const usage = leaderboardRoundUsageCells(row, row.usage); return (
+            <thead className="bg-[color:color-mix(in_oklab,var(--panel),gray_20%)]"><tr>{visible.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}{step && <th scope="col" className="p-2">Step score · {step}</th>}</tr></thead>
+            <WorkflowTableRows rows={rows} competitor={comparisonCompetitor} groupBy={groupBy} step={step} total={total} columnCount={visible.length + Number(!!step)}
+              render={/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => { const usage = leaderboardRoundUsageCells(row, row.usage); return (
                 <tr key={row.model_group_id ?? row.configuration_id} className={`border-t border-border-soft align-top${row.unfinished ? " text-muted" : ""}`}>
                   {!hidden.has("Rank") && <td className="p-2">{row.rank ?? "—"}</td>}
                   {modelGroups && !hidden.has("Group") && <td className="p-2">{row.model_group_name}</td>}
-                  {!hidden.has("Model") && <td className="p-2">{modelLabel(row.configuration)}</td>}
-                  {!hidden.has("Harness / version") && <td className="p-2">{row.configuration.harness} / {row.configuration.harnessVersion}</td>}
-                  {!hidden.has("Reasoning") && <td className="p-2">{effortLabel(row.configuration)}</td>}
+                  {!hidden.has("Model") && <td className="p-2">{row.team ? <TeamRosterDisclosure team={row.team} /> : row.competitor_kind === "unresolved" ? "Unresolved" : modelLabel(row.configuration)}</td>}
+                  {!hidden.has("Harness / version") && <td className="p-2">{row.team ? "—" : `${row.configuration.harness} / ${row.configuration.harnessVersion}`}</td>}
+                  {!hidden.has("Reasoning") && <td className="p-2">{row.team ? "—" : effortLabel(row.configuration)}</td>}
                   {!hidden.has("Mean score") && <td className="p-2" title={row.mean_score?.toFixed(12)}>
                     {row.mean_score?.toFixed((displayedRanks.get(row.mean_score.toFixed(4))?.size ?? 0) > 1 ? 12 : 4)}
                   </td>}
@@ -245,10 +252,10 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
                       {row.pass_at_k[k] === undefined ? "—" : `${(100 * row.pass_at_k[k]).toFixed(2)}%`}
                     </td>
                   ))}
-                  {!hidden.has("Details") && <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} offset={offset} sort={sort} /></td>}
+                  {!hidden.has("Details") && <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} offset={offset} sort={sort} filters={filters} /></td>}
+                  {step && <td className="p-2">{stepScore(row.step_scores, step)}</td>}
                 </tr>
-              ); })}
-            </tbody>
+              ); }} />
           </table>
           </div>
         </div>

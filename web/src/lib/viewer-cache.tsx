@@ -6,6 +6,7 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { viewerScope } from "./early-mint";
 import { useIdentity } from "./identity";
 import { createQueryClient } from "./query-client";
+import { useClearWorkflowScope } from "./workflow-scope-url";
 
 /** Viewer-scoped query clients retired when `ViewerQueryClient` replaced the signed-in scope. */
 const RETIRED_VIEWER_CLIENTS = new WeakSet<QueryClient>();
@@ -32,6 +33,7 @@ function ScopedQueryClient({ children }: { children: ReactNode }) {
 export function ViewerQueryClient({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const scope = viewerScope(identity);
+  useClearWorkflowScope(scope);
   return (
     <ScopedQueryClient key={scope}>
       {children}

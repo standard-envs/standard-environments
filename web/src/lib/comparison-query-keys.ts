@@ -1,5 +1,6 @@
 import type { AnalysisTarget } from "@/data/analyses-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import type { FacetFilters } from "@/lib/leaderboard-facets";
 
 type ReportDimensions = {
   picked: string | undefined;
@@ -15,6 +16,7 @@ type PageDimensions = {
   offset: number;
   sort: string;
   freshAfter: number;
+  filters?: FacetFilters;
 };
 
 /** Keep report evidence and authorization dimensions named for structural cache matching. */

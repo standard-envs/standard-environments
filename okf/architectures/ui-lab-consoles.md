@@ -14,6 +14,10 @@ timestamp: "2026-10-12T00:13:34.463797+00:00"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
+  - resource: "web/src/components/team-analytics/team-facet-bar.tsx"
+  - resource: "web/src/components/team-analytics/team-roster-disclosure.tsx"
+  - resource: "web/src/components/team-analytics/workflow-table.tsx"
+  - resource: "web/src/lib/workflow-scope-url.ts"
 verified:
   - by: "codex/benchmark-grading-evidence"
     at: "2026-10-12T13:44:03Z"
@@ -522,6 +526,20 @@ older-page refresh and continuation loading. Returning to Tasks resumes reads wh
 retaining selection, launch settings, expanded rows and any unsaved custom task order.
 When browser history remounts either benchmark page, its first tab follows the restored URL.
 The first commit starts the reads for that view.
+
+Standard and Model groups on custom benchmarks and datasets use the same workflow controls. A team
+row uses its stored lineup label and opens a roster beside the model cell. The roster lists the
+seats' roles, labels, models, reasoning and harness versions. A mixed board exposes counts for All,
+Single, Teams and any Unresolved evidence. Declared multi-step workflows are shown as a capability.
+A Step selector appears when the descriptor names steps. Selecting one adds its score column. Group by
+operates on the loaded rows and keeps their original ranks. If the rest of the board is on another page, group headers
+identify the count as the current page's. Saved Standard and Model groups remain selectable.
+
+The workflow query parameters travel across benchmark tabs. Changing a filter starts the scores at
+the first page. Changing viewers or withdrawing a leaderboard removes the workflow selection and
+the withdrawn rows. Dataset Standard combines declared modes from the groups read with observed modes
+from a Zero snapshot, so an empty declared team bench still shows workflow controls. See
+[Leaderboard filters](../datasets/custom-benchmarks.md#leaderboard-filters) for predicate semantics.
 
 Task run history on both benchmark pages fits four measured rows before scrolling.
 Matching task versions and recorded configurations aggregate into one row. Details show

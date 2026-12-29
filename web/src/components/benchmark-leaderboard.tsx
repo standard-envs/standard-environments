@@ -3,10 +3,17 @@
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderboard-columns";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
+import { TeamFacetBar, mergeWorkflows, showsWorkflows } from "@/components/team-analytics/team-facet-bar";
+import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
+import { roundCompetitor, stepScore, WorkflowTableRows } from "@/components/team-analytics/workflow-table";
 import { effortLabel } from "@/lib/effort-label";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
-import { accessFailure } from "@/lib/benchmark-query";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
+import { GROUP_OWNERS, groupScopes } from "@/data/leaderboard-group-owners";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useClearWorkflowScope, useWorkflowScope } from "@/lib/workflow-scope-url";
+import { useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
@@ -78,6 +85,8 @@ function JudgeLabel({ judges }: { judges: readonly RoundJudge[] }) {
 /** A Library benchmark's completed rounds and its incomplete-round card, which keeps a held round wherever a re-read puts it. */
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
+  const scope = useWorkflowScope();
+  const { filters, groupBy } = scope;
   const { hidden, toggle } = useLeaderboardColumns<(typeof COLUMNS)[number]>();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
@@ -85,6 +94,15 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
   // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
   const [heldCopy, hold] = useState<ShownRound | null>(null);
+  const filterKey = JSON.stringify([identity.userId, filters]);
+  const [priorFilter, setPriorFilter] = useState(filterKey);
+  if (priorFilter !== filterKey) {
+    setPriorFilter(filterKey);
+    setIncompleteOffset(0);
+    setMissingOffset(0);
+    setIncompleteRoundKey(null);
+    hold(null);
+  }
   const pagedWhileHeld = useRef(false);
   const missingPageSize = 20;
   const leaderboard = useDatasetLeaderboard(datasetId, identity.userId, true, {
@@ -93,9 +111,24 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     incompleteOffset,
     missingLimit: missingPageSize,
     missingOffset,
+    ...(filters && { filters }),
     ...(heldCopy?.progress.roundKey ? { heldRound: heldCopy.progress.roundKey } : {}),
   }, true);
   const page = leaderboard.data;
+  const owner = GROUP_OWNERS.dataset;
+  const summaryKey = groupScopes.summary(owner.key(identity.userId, datasetId));
+  const fromZero = "fromZero" in leaderboard;
+  const summary = useBenchmarkQuery({ queryKey: summaryKey, enabled: fromZero,
+    queryFn: ({ signal }) => owner.summary(datasetId, signal), refetchOnWindowFocus: false });
+  useLiveSubjects([fromZero && liveSubject.comparisonDefinition(datasetId),
+    fromZero && liveSubject.comparisonDefinition(datasetId, identity.userId)], summaryKey);
+  const summaryRefused = useQueryScopeAccessRefused(summaryKey);
+  const withdrawn = accessFailure(leaderboard.error) || ("withdrawnAt" in leaderboard && leaderboard.withdrawnAt !== undefined)
+    || (fromZero && (summaryRefused || accessFailure(summary.error)));
+  useClearWorkflowScope(identity.userId, withdrawn);
+  const workflows = mergeWorkflows(page?.workflows, fromZero && !summaryRefused ? summary.data?.workflows : undefined);
+  const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
+  const toolbar = !withdrawn && <TeamFacetBar scope={scope} workflows={workflows} rows={page?.items.map(roundCompetitor) ?? []} />;
   // The board is on screen once its read answered, not while it loads, builds or shows an access failure.
   useMarkContent(queryView(leaderboard, { keepsData: (error) => !accessFailure(error) }) === "content" && !!page && !page.building);
   const live: ShownRound[] = page?.nearestIncompleteRound
@@ -140,7 +173,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     if (returnedRoundKey !== incompleteRoundKey) setIncompleteRoundKey(returnedRoundKey);
   }
   if (leaderboard.isPending) {
-    return <p className="mb-4 py-3 text-faint">Loading leaderboard…</p>;
+    return <>{toolbar}<p className="mb-4 py-3 text-faint">Loading leaderboard…</p></>;
   }
   if (leaderboard.error && (!page || accessFailure(leaderboard.error))) {
     return (
@@ -157,8 +190,11 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     return <p role="status" className="mb-4 py-3 text-faint">{BUILDING_PAGE}</p>;
   }
   const shown = page.items.length;
+  const visibleColumns = COLUMNS.filter((heading) => !hidden.has(heading));
+  const showRank = workflows?.modes.includes("team");
   return (
     <>
+      {toolbar}
       <section aria-label="Completed benchmark rounds" className="mb-6">
       <h3 className="mb-2 text-faint">Completed benchmark rounds</h3>
       <BenchmarkFreshness query={leaderboard} />
@@ -177,13 +213,15 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           <table aria-label="Benchmark leaderboard" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left">
             <thead className="sticky top-0 z-10 bg-[color:color-mix(in_oklab,var(--panel),gray_20%)] text-muted">
               <tr>
-                {COLUMNS.filter((heading) => !hidden.has(heading)).map((heading) => (
+                {showRank && <th scope="col" className="px-2 py-1 font-normal">Rank</th>}
+                {visibleColumns.map((heading) => (
                   <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
                 ))}
+                {step && <th scope="col" className="px-2 py-1 font-normal">Step score · {step}</th>}
               </tr>
             </thead>
-            <tbody>
-              {page.items.map((row, index) => {
+            <WorkflowTableRows rows={page.items} competitor={roundCompetitor} groupBy={showsWorkflows(workflows) ? groupBy : undefined} step={step}
+              total={page.total} columnCount={visibleColumns.length + Number(!!step) + Number(!!showRank)} render={(row, index) => {
                 // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
                 // so this suffix (like the time column's) is the only sign some tasks reported none.
                 const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
@@ -193,15 +231,18 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                 // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
                 const noAnalysis = canAnalyze && row.roundId ? null : "—";
                 return (
-                  <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
+                  <tr key={`${identity.userId}:${row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`}`} className="border-t border-border-soft" title={row.team ? undefined : row.configuration.digest}>
+                    {showRank && <td className="px-2 py-2">{row.rank ?? (filters ? "—" : index + 1)}</td>}
                     {!hidden.has("Mean score") && <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>}
                     {!hidden.has("Model") && <td className="px-2 py-2">
-                      {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
-                      {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
-                      {frozenSuffix(row.configuration)}
+                      {row.team ? <TeamRosterDisclosure team={row.team} /> : row.competitorKind === "unresolved" ? "Unresolved" : <>
+                        {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
+                        {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
+                        {frozenSuffix(row.configuration)}
+                      </>}
                     </td>}
-                    {!hidden.has("Harness") && <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>}
-                    {!hidden.has("Reasoning") && <td className="px-2 py-2">{effortLabel(row.configuration)}</td>}
+                    {!hidden.has("Harness") && <td className="px-2 py-2">{row.team ? "—" : `${row.configuration.harness} ${row.configuration.harnessVersion}`}</td>}
+                    {!hidden.has("Reasoning") && <td className="px-2 py-2">{row.team ? "—" : effortLabel(row.configuration)}</td>}
                     {!hidden.has("Judge") && <td className="px-2 py-2">
                       <JudgeLabel judges={row.configuration.judges} />
                     </td>}
@@ -231,26 +272,28 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                         <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} />
                       ) : null}
                     </td>}
+                    {step && <td className="px-2 py-2">{stepScore(row.stepScores, step)}</td>}
                   </tr>
                 );
-              })}
-            </tbody>
+              }} />
           </table>
           </FourRowScroll>
         </div>
       ) : (
-        <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
+        <p className="py-2 text-faint">{filters ? "No completed rounds match these filters." : "No completed benchmark rounds yet."}</p>
       )}
       </section>
       {leaderboard.progressPending && <p role="status">Loading round progress…</p>}
       {leaderboard.progressError && <p role="status">Could not refresh round progress. <Button type="button" size="sm" onClick={() => void leaderboard.refreshProgress()}>Retry progress</Button></p>}
       {shownRound ? (
         <IncompleteRoundProgress
+          key={identity.userId}
           datasetId={datasetId}
           progress={shownRound.progress}
           incompleteRoundTotal={heldGone ? page.incompleteRoundTotal : shownRound.total}
           incompleteRoundOffset={heldGone && heldCopy ? heldCopy.offset : shownRound.offset}
           heldGone={heldGone}
+          step={step}
           onIncompleteOffsetChange={(nextOffset) => {
             pagedWhileHeld.current = true;
             hold(null);
