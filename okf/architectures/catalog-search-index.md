@@ -15,6 +15,8 @@ covers:
   - "services/api/src/ge_api/db/tables/catalog_search.py"
   - "services/api/src/ge_api/services/search_v2_revisions.py"
   - "services/api/migrations/versions/20261229_search_v2_revisions.py"
+  - "services/api/migrations/versions/20261229_public_score_storage.py"
+  - "services/api/tests/test_public_score_storage.py"
   - "services/api/tests/test_search_v2_revisions.py"
   - "services/api/migrations/versions/20261109_catalog_search.py"
   - "services/api/migrations/versions/20261229_catalog_search_changes.py"
@@ -73,6 +75,12 @@ or insert one when none is available. `read_search_v2_revisions(session)`
 sums both columns in one query, returning zero for each on an empty table.
 Two writers can commit in either order and each commit increases the sum
 of the counters it changed.
+
+Migration `d3a8b62f10ce` adds statement triggers to the four
+[score and metric tables](../adrs/adr-0120-public-task-score-adapters.md#snapshot-identity-and-search-metrics).
+They advance the v2 content counter for nonempty inserts and deletes,
+updates that change the set of rows, and truncations. They leave the
+access counter and the v1 `catalog_search_changed` channel alone.
 
 ## Search v2 index pair
 

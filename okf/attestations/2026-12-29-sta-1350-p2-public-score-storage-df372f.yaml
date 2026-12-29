@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/sta-1350-p2-public-score-storage"
+  at: "2026-12-29T09:33:45.636864Z"
+  kind: reread
+  status: pass
+  method: "Read both notes and checked snapshot identity, score and runtime rules, audience keys and v2 triggers against the adapter, ORM, migrations, revision reader and v1 builder."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1350-p2-public-score-storage"
+  at: "2026-12-29T09:33:45.636864Z"
+  kind: reread
+  status: pass
+  method: "Read both notes and checked snapshot identity, score and runtime rules, audience keys and v2 triggers against the adapter, ORM, migrations, revision reader and v1 builder."

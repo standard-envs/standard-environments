@@ -727,6 +727,10 @@ __all__ = [
     "CatalogSearchChange",
     "CatalogSearchIndexVersion",
     "SearchV2Revision",
+    "BenchmarkPublicScoreSnapshot",
+    "BenchmarkSearchMetric",
+    "TaskPublicScoreSnapshot",
+    "TaskSearchMetric",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
     "Skill2EnvSource",
@@ -825,6 +829,12 @@ from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspaceView,
 )
 from ge_api.db.tables.public_benchmarks import PublicBenchmark, PublicBenchmarkPart
+from ge_api.db.tables.public_scores import (
+    BenchmarkPublicScoreSnapshot,
+    BenchmarkSearchMetric,
+    TaskPublicScoreSnapshot,
+    TaskSearchMetric,
+)
 from ge_api.db.tables.refinement import (
     RefinementCredentialChoice,
     RefinementJob,
