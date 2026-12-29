@@ -14,6 +14,9 @@ covers:
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/docs_seed/settings-admin.json"
   - "services/api/tests/test_public_score_extraction.py"
+  - "services/api/migrations/versions/20261229_public_score_storage.py"
+  - "services/api/src/ge_api/db/tables/public_scores.py"
+  - "services/api/tests/test_public_score_storage.py"
 related:
   - "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
   - "okf/architectures/task-metadata-documents.md"
@@ -79,3 +82,20 @@ HumanEvalFix supplies one native Harbor trial with measured agent execution.
 AppSci scores use the published valid-trial status and leave task runtime
 unknown. Robo-SWE uses the complete-cycle resolved outcomes and measured
 `trial_seconds`. The same model ID groups that model's effort profiles.
+
+## Snapshot identity and search metrics
+
+`task_public_score_snapshots` pins the task ID and digest and keeps the
+upstream benchmark and task name. Its key combines task ID and benchmark
+with source adapter, URL and revision. `benchmark_public_score_snapshots`
+uses the canonical publication ID and split name with the same source key.
+An empty split name denotes a total.
+
+Both tables check the model count and named extrema against the JSON score
+map. The adapter computes the mean and median. A measured runtime requires
+positive finite seconds, a source field and its original unit.
+
+`task_search_metrics` and `benchmark_search_metrics` store separate `public`
+and `signed_in` rows per task version or publication. A runtime-only row
+has zero models, null scores and no empirical difficulty band. Benchmark
+metrics also record the scored and total task counts.
