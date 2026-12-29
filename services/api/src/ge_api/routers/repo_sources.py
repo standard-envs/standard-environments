@@ -312,7 +312,6 @@ async def read_committed_eval(
     or GitHub no longer lets the owner read it."""
     with _eval_read():
         tree = await read_eval_tree(session, principal, github, published, revision)
-    await session.commit()
     return EvalTreeRead(
         source_id=tree.source_id,
         full_name=tree.full_name,
@@ -343,7 +342,6 @@ async def read_committed_eval_file(
         found = await read_eval_file(
             session, principal, github, published, revision, file
         )
-    await session.commit()
     return EvalFileRead.model_validate(found)
 
 

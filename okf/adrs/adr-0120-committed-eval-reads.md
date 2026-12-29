@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0118: A committed eval is read at the default branch's newest commit"
+title: "ADR-0120: A committed eval is read at the default branch's newest commit"
 description: "The Eval library reads an eval's committed files through its owner's own repository connection, at the default branch's newest commit only."
 resource: "services/api/src/ge_api/services/eval_tree.py"
 tags:
@@ -20,7 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1875"
 ---
 
-# ADR-0118: A committed eval is read at the default branch's newest commit
+# ADR-0120: A committed eval is read at the default branch's newest commit
 
 ## Context
 
@@ -44,14 +44,18 @@ the original one. The app, not the service, holds the repository connections.
    repository too, so any commit id would open files nobody merged.
 4. **A file is chosen from the list.** It is read by the blob id Git gave for it, so a
    path in the request never reaches GitHub.
+5. **No database connection waits for GitHub.** The session commits once the repository is
+   found, and again after GitHub confirms the owner, so slow answers do not use up the pool.
 
 ## Alternatives considered
 
 - **Read any commit id.** An open page would survive a push, but point 3 is why not.
 - **Read the receipt from the service first.** The caller could then name no other
   eval, but they already own the repository, and each read would wait on two services.
+- **Limit how many files a user reads at once.** No incident calls for it (Code rule 12).
 
 ## Consequences
 
 - After any push to the default branch, an open page has to list the eval again.
 - An eval whose pull request is not merged yet reads as 404.
+- A repository's new name is stored even when the read then fails.

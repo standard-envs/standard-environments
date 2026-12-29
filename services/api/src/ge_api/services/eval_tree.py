@@ -4,6 +4,7 @@ newest commit, as the Eval library shows them beside the build's own files."""
 from __future__ import annotations
 
 import asyncio
+import codecs
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Annotated
@@ -20,6 +21,7 @@ from ge_api.services.repo_sources import (
     authorize_source,
     list_repo_sources,
 )
+from ge_cli_core.scrub_cuts import before_open_match
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.secret_scan import secret_name
 from ge_core.github_app import GithubApp, TreeEntry
@@ -110,14 +112,16 @@ async def _published_source(
 
 
 def _readable(entry: TreeEntry, path: str) -> bool:
-    """Whether *entry*, at *path* in its eval, is a regular file safe to show."""
+    """Whether *entry*, at *path* in its eval, is a regular file safe to show; no name
+    on its whole path may mean a credential, in any letter case."""
+    names = entry.path.lower()
     return (
         entry.kind == "blob"
         and entry.mode in REGULAR_MODES
         and not unsafe_path(path)
-        and not secret_name(path)
+        and not secret_name(names)
         # A folder named like a dotenv file hides what it holds too.
-        and not any(p.startswith(".env") and secret_name(p) for p in path.split("/"))
+        and not any(p.startswith(".env") and secret_name(p) for p in names.split("/"))
     )
 
 
@@ -130,7 +134,10 @@ async def _open(
 ) -> tuple[str, EvalTree]:
     """A token for the eval's repository, and the eval's tree at the newest commit."""
     source = await _published_source(session, principal, published)
+    # Release the database connection while GitHub answers, then save a rename.
+    await session.commit()
     token = await authorize_source(session, source, github)
+    await session.commit()
     # The stored name is GitHub's own by now; an old one may since name another.
     if (
         published.repository_id is None
@@ -177,13 +184,19 @@ def _shown(path: str, size: int, data: bytes) -> EvalFile:
     """*data*, a file's first bytes, as the library shows it."""
     if b"\0" in data[:BINARY_PROBE_BYTES]:
         return EvalFile(path, size, binary=True, truncated=False, text=None)
-    text = scrub(data.decode("utf-8", errors="replace")).encode()
+    cut = size > len(data)
+    raw = codecs.getincrementaldecoder("utf-8")("replace").decode(data, final=not cut)
+    if cut:
+        # No rule masks part of a credential, so one the read's end leaves open is left
+        # out. A span open for half the read is no credential, such as a lone quote's.
+        raw = raw[: before_open_match(raw, len(raw), len(raw) // 2)]
+    text = scrub(raw).encode()
     return EvalFile(
         path,
         size,
         binary=False,
-        truncated=len(text) > SHOWN_BYTES or size > len(data),
-        text=text[:SHOWN_BYTES].decode("utf-8", errors="replace"),
+        truncated=cut or len(text) > SHOWN_BYTES,
+        text=text[:SHOWN_BYTES].decode("utf-8", errors="ignore"),
     )
 
 
@@ -208,4 +221,6 @@ async def read_eval_file(
             if len(data) >= READ_BYTES:
                 break
     # Masking half a megabyte took up to 4 s (2026-12-29), so not on the event loop.
+    # Review (PR 5081) shown invalid: no slot per user or in total bounds these reads,
+    # as a limit needs a measured incident (Code rule 12).
     return await asyncio.to_thread(_shown, path, entry.size, bytes(data[:READ_BYTES]))

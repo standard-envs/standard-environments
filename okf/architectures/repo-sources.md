@@ -24,7 +24,7 @@ stale_after: "2027-01-01"
 related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/adrs/adr-0085-app-write-token.md"
-  - "okf/adrs/adr-0118-committed-eval-reads.md"
+  - "okf/adrs/adr-0120-committed-eval-reads.md"
 depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/github_app.py"
@@ -127,7 +127,7 @@ The callback page posts `code` and `state` to `POST /repo-sources/github/connect
 
 `GET /repo-sources/eval-tree` lists one eval's files at the default branch's newest commit, and
 `GET /repo-sources/eval-tree/file` reads one of them (STA-1875,
-[ADR-0118](../adrs/adr-0118-committed-eval-reads.md)). Both take the publication receipt's
+[ADR-0120](../adrs/adr-0120-committed-eval-reads.md)). Both take the publication receipt's
 `path` (`evals/<name>`) and its `repository_id`, or its `repository` name when it has no id. The
 list also takes an optional `revision`; the file read needs it, with `file`.
 
@@ -142,9 +142,18 @@ list also takes an optional `revision`; the file read needs it, with `file`.
 
 The list leaves out links, submodules, paths with a backslash or another unsafe form, files whose
 name means a credential (`secret_name`, so `.env.example` stays) and what a folder named like a
-dotenv file holds. A file's text has credentials masked, then is cut at 256 KiB with
-`truncated: true`, as the refinement service cuts the build's own files. A NUL in the first 8 KiB
-makes it `binary`, with no text.
+dotenv file holds. Both name checks read the whole repository path in lower case, so
+`CREDENTIALS.json` is left out and an eval folder named `evals/.env` answers 404.
+
+A file's text has credentials masked, then is cut at 256 KiB with `truncated: true`, as the
+refinement service cuts the build's own files. Only the first 512 KiB are read. When a file is
+longer, a credential or keyed value still open where the read stops is left out
+(`before_open_match`), unless it has been open for half the text read. A character across either
+cut is dropped whole. A NUL in the first 8 KiB makes the file `binary`, with no text.
+
+Neither read holds a database connection while GitHub answers or a file is masked: `_open` commits
+once the source is found, and again once the owner's access is confirmed. A repository's new name is
+therefore stored even when the read then fails.
 
 ## Tokens and the manifest
 

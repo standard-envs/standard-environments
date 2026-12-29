@@ -23,7 +23,7 @@ from selected_reads_support import selected_rows
 from ge_api import deps
 from ge_api.db.tables import RepoSource
 from ge_api.routers import repo_sources as routes
-from ge_api.services.eval_tree import SHOWN_BYTES
+from ge_api.services.eval_tree import READ_BYTES, SHOWN_BYTES
 from ge_core.ports.identity import Principal, Role
 
 HEAD = recorded("commit_head")["sha"]
@@ -53,11 +53,16 @@ LISTED = [
     _entry("evals/web/.env", "9"),
     _entry("evals/web/.env.local/notes.md", "9"),
     _entry("evals/web/task/server.pem", "9"),
+    _entry("evals/web/CREDENTIALS.json", "9"),
+    _entry("evals/web/task/Server.PEM", "9"),
+    _entry("evals/web/.ENV.local/notes.md", "9"),
     _entry("evals/web/link.md", "9", mode="120000"),
     _entry("evals/web/vendored", "9", mode="160000", kind="commit"),
     _entry("evals/web/a\\b.md", "9"),
     _entry("evals/web-two/task/task.toml", "9"),
     _entry("evals/empty/README.md", "9"),
+    _entry("evals/.env/task/task.toml", "9"),
+    _entry("evals/.ENV.local/task/task.toml", "9"),
     _entry("secret-plans.md", "9"),
 ]
 
@@ -70,6 +75,13 @@ def _tree(entries: list[dict], truncated: bool = False) -> dict[str, Any]:
 def _blob(content: bytes, sha: str = "1") -> dict[str, Any]:
     """GitHub's raw answer for one blob."""
     return {f"GET /repos/davidbzyk/Ollama/git/blobs/{sha * 40}": (200, content)}
+
+
+def _readme(content: bytes) -> dict[str, Any]:
+    """GitHub's answers for a README of *content*, listed at its real size."""
+    entry = _entry("evals/web/README.md", "7") | {"size": len(content)}
+    listed = [e for e in LISTED if e["path"] != entry["path"]]
+    return _tree([*listed, entry]) | _blob(content, "7")
 
 
 def _source(number: int = 1, repo: int = OLLAMA, **changed: Any) -> RepoSource:
@@ -88,29 +100,35 @@ def _source(number: int = 1, repo: int = OLLAMA, **changed: Any) -> RepoSource:
 
 
 class Store:
-    """A session over stored sources."""
+    """A session over stored sources, holding a connection from a query to a commit."""
 
     def __init__(self, *rows: RepoSource) -> None:
         """Keep the stored rows."""
         self.rows = rows
+        self.connected = False
 
     async def scalar(self, statement: Any) -> Any:
         """The first value the statement selects."""
+        self.connected = True
         return next((row[0] for row in selected_rows(statement, self.rows)), None)
 
     async def scalars(self, statement: Any) -> list[Any]:
         """The first value of each row the statement selects."""
+        self.connected = True
         return [row[0] for row in selected_rows(statement, self.rows)]
 
     async def get(self, _entity: Any, key: UUID, **_options: Any) -> Any:
         """The stored source with that id."""
+        self.connected = True
         return next((row for row in self.rows if row.source_id == key), None)
 
     async def flush(self) -> None:
         """Nothing to send."""
+        self.connected = True
 
     async def commit(self) -> None:
-        """Nothing to keep."""
+        """Give the connection back."""
+        self.connected = False
 
 
 Read = Callable[..., Any]
@@ -126,21 +144,29 @@ def read() -> Read:
         *,
         who: Principal = OWNER,
         sources: tuple[RepoSource, ...] | None = None,
+        waits: list[bool] | None = None,
     ) -> httpx.Response:
-        """The file's answer when *asked* names a file, else the list's."""
+        """The file's answer when *asked* names a file, else the list's; *waits* gets
+        whether each GitHub answer was waited for on a database connection."""
         app = FastAPI()
         app.include_router(routes.router)
         store = Store(*((_source(),) if sources is None else sources))
         app.dependency_overrides[deps.get_current_user] = lambda: who
         app.dependency_overrides[deps.get_session] = lambda: store
-        app.dependency_overrides[deps.get_github_app] = lambda: github_app(
-            _tree(LISTED) | (github or {})
-        )
+        client = github_app(_tree(LISTED) | (github or {}))
+        app.dependency_overrides[deps.get_github_app] = lambda: client
+
+        async def note(_request: httpx.Request) -> None:
+            """Note whether a connection is held as GitHub is asked."""
+            if waits is not None:
+                waits.append(store.connected)
+
+        client._client.event_hooks["request"].append(note)
         path = "/repo-sources/eval-tree" + ("/file" if "file" in asked else "")
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            return await client.get(path, params=asked)
+        ) as caller:
+            return await caller.get(path, params=asked)
 
     return send
 
@@ -170,6 +196,9 @@ async def test_the_list_holds_only_the_evals_own_safe_files(read, receipt):
         ".env",
         ".env.local/notes.md",
         "task/server.pem",
+        "CREDENTIALS.json",
+        "task/Server.PEM",
+        ".ENV.local/notes.md",
         "link.md",
         "vendored",
         "a\\b.md",
@@ -211,23 +240,42 @@ async def test_an_owner_who_lost_access_on_github_reads_nothing(read):
     assert "no longer has access" in answer.json()["detail"]
 
 
+RENAMED = {
+    f"GET /repositories/{OLLAMA}": (
+        200,
+        {**recorded("repository"), "full_name": "davidbzyk/new"},
+    ),
+    "GET /repos/davidbzyk/new/collaborators/davidbzyk/permission": (
+        200,
+        recorded("collaborator_permission_admin"),
+    ),
+    "GET /repos/davidbzyk/new/commits/main": (200, recorded("commit_head")),
+    TREE_ROUTE.replace("Ollama", "new"): (200, {"tree": LISTED}),
+}
+
+
 async def test_an_id_follows_a_rename_and_an_old_name_does_not(read):
     """The repository stored under the receipt's name is another one on GitHub now."""
-    moved = {
-        f"GET /repositories/{OLLAMA}": (
-            200,
-            {**recorded("repository"), "full_name": "davidbzyk/new"},
-        ),
-        "GET /repos/davidbzyk/new/collaborators/davidbzyk/permission": (
-            200,
-            recorded("collaborator_permission_admin"),
-        ),
-        "GET /repos/davidbzyk/new/commits/main": (200, recorded("commit_head")),
-        TREE_ROUTE.replace("Ollama", "new"): (200, {"tree": LISTED}),
-    }
-    by_id = await read(BY_ID, moved)
+    by_id = await read(BY_ID, RENAMED)
     assert (by_id.status_code, by_id.json()["full_name"]) == (200, "davidbzyk/new")
-    assert (await read(BY_NAME, moved)).status_code == 404
+    assert (await read(BY_NAME, RENAMED)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("asked", "github"),
+    [
+        (BY_ID, {}),
+        (BY_NAME, {}),
+        (BY_ID, RENAMED),
+        (BY_ID | {"revision": HEAD, "file": "README.md"}, _blob(b"text")),
+    ],
+)
+async def test_no_connection_is_held_while_github_answers(read, asked, github):
+    """GitHub can take long, and every other request needs the pool."""
+    waits: list[bool] = []
+    answer = await read(asked, github, waits=waits)
+    assert answer.status_code == 200, answer.text
+    assert waits and not any(waits)
 
 
 async def test_a_name_two_connections_share_is_not_guessed(read):
@@ -238,9 +286,11 @@ async def test_a_name_two_connections_share_is_not_guessed(read):
     assert by_id.json()["source_id"] == str(UUID(int=1))
 
 
-@pytest.mark.parametrize("path", ["evals/empty", "evals/gone"])
-async def test_a_folder_without_a_task_is_no_eval(read, path):
-    """`task/task.toml` makes the folder an eval, as in the local library."""
+@pytest.mark.parametrize(
+    "path", ["evals/empty", "evals/gone", "evals/.env", "evals/.ENV.local"]
+)
+async def test_a_folder_without_a_readable_task_is_no_eval(read, path):
+    """`task/task.toml` makes the folder an eval, unless a dotenv name hides it."""
     assert (await read(BY_ID | {"path": path})).status_code == 404
 
 
@@ -314,3 +364,56 @@ async def test_a_large_file_is_cut_after_a_credential_across_the_cut_is_masked(r
     assert shown["truncated"] is True
     assert len(shown["text"].encode()) == SHOWN_BYTES
     assert KEY[:12] not in shown["text"]
+
+
+def _across_the_read(block: str) -> bytes:
+    """Keys, whose masks bring the end into view, then *block* ending 10 bytes past
+    what is read."""
+    room = READ_BYTES + 10 - len(block.encode())
+    keys = (KEY + "\n") * (room // len(KEY + "\n"))
+    return (keys + "\n" * (room - len(keys)) + block).encode()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "-----BEGIN PRIVATE KEY-----\n"
+        + "private\n" * 99
+        + "-----END PRIVATE KEY-----",
+        '{"client_secret": "' + "private " * 99 + '"}',
+    ],
+)
+async def test_a_credential_the_read_cuts_is_left_out(read, block):
+    """Without its end no rule masks it, and the masked keys make room to show it."""
+    answer = await read(
+        BY_ID | {"revision": HEAD, "file": "README.md"},
+        _readme(_across_the_read(block)),
+    )
+    shown = answer.json()
+    assert "[redacted:" in shown["text"]
+    assert "private" not in shown["text"]
+    assert shown["truncated"] is True
+
+
+async def test_an_early_quote_does_not_cut_a_large_file_short(read):
+    """An open quote may start a secret, but not one half the read long."""
+    rows = b'"id","name"\n' + b"1,2,3,4\n" * (READ_BYTES // 8)
+    answer = await read(BY_ID | {"revision": HEAD, "file": "README.md"}, _readme(rows))
+    assert answer.json()["text"].encode() == rows[:SHOWN_BYTES]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"a" * (SHOWN_BYTES - 1) + "€".encode(),
+        _across_the_read("€" * 9 + "\n" * 9),
+    ],
+)
+async def test_a_character_across_a_cut_is_dropped_whole(read, content):
+    """At the display's cut and at the read's."""
+    answer = await read(
+        BY_ID | {"revision": HEAD, "file": "README.md"}, _readme(content)
+    )
+    shown = answer.json()["text"]
+    assert "\ufffd" not in shown
+    assert len(shown.encode()) < SHOWN_BYTES

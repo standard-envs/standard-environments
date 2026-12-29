@@ -3,21 +3,21 @@
   at: "2026-12-29T06:49:41.045060Z"
   kind: reread
   status: pass
-  method: "Read ADR-0118, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
+  method: "Read ADR-0120, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
   details: "Adds the two owner-only reads of a committed eval's files, what they leave out and refuse, and their inventory rows."
 - note: "okf/architectures/rest-inventory.md"
   by: "claude/sta-1875-eval-tree-reader"
   at: "2026-12-29T06:49:41.045060Z"
   kind: reread
   status: pass
-  method: "Read ADR-0118, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
+  method: "Read ADR-0120, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
   details: "Adds the two owner-only reads of a committed eval's files, what they leave out and refuse, and their inventory rows."
-- note: "okf/adrs/adr-0118-committed-eval-reads.md"
+- note: "okf/adrs/adr-0120-committed-eval-reads.md"
   by: "claude/sta-1875-eval-tree-reader"
   at: "2026-12-29T06:49:41.045060Z"
   kind: reread
   status: pass
-  method: "Read ADR-0118, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
+  method: "Read ADR-0120, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
   details: "Adds the two owner-only reads of a committed eval's files, what they leave out and refuse, and their inventory rows."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sta-1875-eval-tree-reader"
@@ -89,3 +89,24 @@
   status: pass
   method: "Reread the status list of 'A committed eval's files' against _eval_read in routers/repo_sources.py, services/eval_tree.py, authorize_source_access and the GitHub client's _mint, repository and head_commit, and ran the list route with GitHub's answers simulated for a lost repository, an uninstalled and a suspended App. Not reread: the rest of the note. No live GitHub read was made."
   details: "Says which lost access answers 409 and that other GitHub errors, a suspended App included, answer 502."
+- note: "okf/adrs/adr-0120-committed-eval-reads.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T08:40:19.578040Z"
+  kind: reread
+  status: pass
+  method: "Read decision 5, the new alternative and consequence of ADR-0120, and the three changed paragraphs of 'A committed eval's files', against _readable, _open, _shown and read_eval_file in services/eval_tree.py. Ran the real routes over a local Git repository and a throwaway PostgreSQL with one pooled connection, GitHub's answers simulated. Not reread: the rest of repo-sources.md. No live GitHub read was made."
+  details: "ADR renumbered from 0118. Names are checked on the whole path in lower case, a credential the read cuts is left out, characters stay whole, and no connection is held while GitHub answers."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T08:40:19.578040Z"
+  kind: reread
+  status: pass
+  method: "Read decision 5, the new alternative and consequence of ADR-0120, and the three changed paragraphs of 'A committed eval's files', against _readable, _open, _shown and read_eval_file in services/eval_tree.py. Ran the real routes over a local Git repository and a throwaway PostgreSQL with one pooled connection, GitHub's answers simulated. Not reread: the rest of repo-sources.md. No live GitHub read was made."
+  details: "ADR renumbered from 0118. Names are checked on the whole path in lower case, a credential the read cuts is left out, characters stay whole, and no connection is held while GitHub answers."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T08:40:24.688286Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added to the row 'Published task decoder waits release request database connections' against _open and read_eval_file in services/eval_tree.py and test_no_connection_is_held_while_github_answers. Not reread: the rest of the note."
+  details: "The row also names the two committed-eval reads, which commit before they ask GitHub."
