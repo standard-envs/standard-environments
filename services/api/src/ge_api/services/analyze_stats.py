@@ -1089,7 +1089,7 @@ async def _team_sections(
     session: AsyncSession,
     chosen: Mapping[str, Any],
     *,
-    cells: Sequence[Mapping[str, Any]],
+    values: Sequence[TrialValue],
     has_team_tag: bool,
     has_steps: bool,
 ) -> dict[str, Any] | None:
@@ -1142,7 +1142,7 @@ async def _team_sections(
         build_team_sections,
         configs_meta=chosen["meta"],
         team_options=team_options,
-        cells=cells,
+        values=values,
         map_rows=map_rows,
         match_rows=match_rows,
         seat_rows=seat_rows,
@@ -1276,7 +1276,7 @@ async def _document(
         team_sections = await _team_sections(
             session,
             chosen,
-            cells=document["cells"],
+            values=values,
             has_team_tag=has_team_tag,
             has_steps=has_steps,
         )

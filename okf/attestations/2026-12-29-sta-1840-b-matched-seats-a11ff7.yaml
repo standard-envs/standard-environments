@@ -18,3 +18,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched campaigns.md for team_seats, team_roles, matched_substitutions, TEAM_SEAT_MAPS, team_comparisons, skill_names and mcp_servers. No matches. Checked the Analyze references in context snippets. Did not reread the full note or campaign implementation."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T11:52:54.377250Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited Stored as parts paragraphs and ADR decision 5 with analyze_queries, analyze_stats, analyze_team and leaderboard_serialization. Did not recheck unrelated sections."
+  details: "Checked public judge settings, version means, two-stage name selection, exact recount and the meaning of omitted entries."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T11:52:54.377250Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited Stored as parts paragraphs and ADR decision 5 with analyze_queries, analyze_stats, analyze_team and leaderboard_serialization. Did not recheck unrelated sections."
+  details: "Checked public judge settings, version means, two-stage name selection, exact recount and the meaning of omitted entries."

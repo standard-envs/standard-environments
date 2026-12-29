@@ -10,6 +10,7 @@ from itertools import combinations
 from statistics import fmean
 from typing import Any
 
+from ge_api.leaderboard_serialization import public_judge
 from ge_api.schemas import WorkflowMode
 from ge_api.services.analyze_queries import (
     MAX_BOARD_SEAT_TASK_SEATS,
@@ -17,6 +18,7 @@ from ge_api.services.analyze_queries import (
     MAX_ROLE_LABEL_BYTES,
     MAX_TEAM_TEXT_BYTES,
 )
+from ge_api.services.analyze_statistics import TrialValue
 from ge_api.services.evaluation_config import team_lineup
 from ge_api.services.leaderboard_facets import lineup_labels
 from ge_api.services.leaderboard_workflows import safe_team_labels, safe_team_text
@@ -481,15 +483,20 @@ def format_team_seats(
 
 
 def _identity(
-    record: Mapping[str, Any] | None,
+    record: Mapping[str, Any] | None, *, public: bool = False
 ) -> tuple[bytes, dict[str, bytes]] | None:
-    """Compare every outer field separately from the normalized seat runtimes."""
+    """Compare the outer setup separately from the normalized seat runtimes."""
     if not record or not isinstance(options := record.get("agent_options"), Mapping):
         return None
     lineup = team_lineup(options.get("seats"))
     if lineup is None:
         return None
     outer = dict(record)
+    if public and "judges" in outer:
+        # The leaderboard orders public judges by sample count.
+        outer["judges"] = sorted(
+            map(public_judge, outer["judges"]), key=canonical_team_bytes
+        )
     outer.pop("model_name", None)
     outer["agent_options"] = {
         k: v for k, v in options.items() if k not in ("seats", "lineup_digest")
@@ -502,18 +509,19 @@ def _identity(
 def _matched_substitutions(
     team_options: Mapping[str, Mapping[str, Any]],
     match_rows: Sequence[Mapping[str, Any]],
-    cells: Sequence[Mapping[str, Any]],
+    values: Sequence[TrialValue],
 ) -> list[dict[str, Any]]:
     """Pair single-seat changes on shared tasks with equal scored versions."""
     records: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for row in match_rows:
-        records[row["config"]].append(row)
+    for record in match_rows:
+        records[record["config"]].append(record)
 
     groups: dict[tuple[bytes, bytes], list[str]] = defaultdict(list)
     seats: dict[str, dict[str, bytes]] = {}
     versions: dict[tuple[str, str], set[int]] = defaultdict(set)
+    trial_versions: dict[str, dict[str, int]] = defaultdict(dict)
     for key in sorted(records.keys() & team_options.keys()):
-        public = _identity(team_options[key].get("configuration"))
+        public = _identity(team_options[key].get("configuration"), public=True)
         if public is None:
             continue
         own = records[key]
@@ -525,19 +533,25 @@ def _matched_substitutions(
         groups[public[0], private[0]].append(key)
         seats[key] = public[1]
         for record in own:
+            trial_versions[key].update(record["trial_versions"])
             for task, version in record["task_versions"]:
                 if version is not None:
                     versions[key, task].add(version)
 
     measures = ("reward", "cost_usd", "wall_seconds")
+    samples: dict[tuple[str, str, str], dict[int, list[float]]] = defaultdict(dict)
+    for row in values:
+        if row.key not in measures or row.config not in seats:
+            continue
+        version = trial_versions[row.config].get(row.trial)
+        if version is not None and (value := _num(row.value)) is not None:
+            samples[row.config, row.key, row.task].setdefault(version, []).append(value)
+
+    # Weight versions equally even when the lineups ran different numbers of trials.
     means: dict[tuple[str, str], dict[str, float]] = defaultdict(dict)
-    for cell in cells:
-        if (
-            cell["config"] in seats
-            and cell["key"] in measures
-            and (value := _num(cell["mean"])) is not None
-        ):
-            means[cell["config"], cell["key"]][cell["task"]] = value
+    for (config, measure, task), by_version in samples.items():
+        if by_version.keys() == versions.get((config, task)):
+            means[config, measure][task] = fmean(fmean(v) for v in by_version.values())
 
     matches = []
     for group in groups.values():
@@ -669,7 +683,7 @@ def build_team_sections(
     seat_rows: Sequence[Mapping[str, Any]],
     role_rows: Sequence[Mapping[str, Any]],
     task_rows: Sequence[Mapping[str, Any]],
-    cells: Sequence[Mapping[str, Any]] = (),
+    values: Sequence[TrialValue] = (),
     map_rows: Sequence[Mapping[str, Any]] = (),
     match_rows: Sequence[Mapping[str, Any]] = (),
     has_steps: bool = False,
@@ -677,7 +691,7 @@ def build_team_sections(
     """Assemble the team roster and rollups off the event loop."""
     team_meta = build_config_team_meta(configs_meta, team_options, seat_rows)
     matches = (
-        _matched_substitutions(team_options, match_rows, cells) if match_rows else []
+        _matched_substitutions(team_options, match_rows, values) if match_rows else []
     )
     team_roles = build_team_roles(role_rows, matches) if role_rows or matches else None
     return {

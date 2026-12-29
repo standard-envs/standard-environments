@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal
+from statistics import fmean
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 import sqlglot
+from sqlglot import exp
 from sqlglot.executor import execute
 
 from ge_api.leaderboard_serialization import public_configuration
@@ -18,6 +20,7 @@ from ge_api.schemas import DatasetLeaderboardConfigurationRead
 from ge_api.services import analyze_queries as q
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import BOARD_PART, FIRST_VIEW, split
+from ge_api.services.analyze_statistics import TrialValue
 from ge_api.services.analyze_team import _matched_substitutions
 from ge_api.services.evaluation_config import team_lineup
 from ge_api.services.leaderboard_facets import build_team_label
@@ -584,12 +587,13 @@ async def _comparison_board(
     records: list[dict[str, Any]],
     *,
     session_type: type[_RecordingSession] = _RecordingSession,
+    skewed: bool = False,
 ) -> dict[str, Any]:
-    """Run the board builder with scored records and task means from a stub session."""
+    """Run the board builder with scored trials and task means from a stub session."""
 
     _patch_document_deps(monkeypatch)
     seats: list[SimpleNamespace] = []
-    items, inputs, cells = [], [], []
+    items, inputs, cells, values = [], [], [], []
     for index, record in enumerate(records):
         letter = "abcdef"[index]
         item = _leaderboard_row(
@@ -599,8 +603,15 @@ async def _comparison_board(
             provider=record["model_provider"],
             trial_id=uuid4(),
         )
+        versions = [1, 2]
+        if skewed:
+            versions.extend([index + 1] * 2)
+        trials = {str(uuid4()): version for version in versions}
+        other = str(uuid4())
         item.configuration = public_configuration(
-            record, [{"judge": record["judge"], "trial_count": 3}], levels=()
+            record,
+            [{"judge": record["judge"], "trial_count": len(trials) + 1}],
+            levels=(),
         )
         items.append(item)
         key = "c" + letter * 8
@@ -614,6 +625,7 @@ async def _comparison_board(
                     "config": key,
                     "evaluation_config": record,
                     "task_versions": [["org/a", 1], ["org/a", 2], ["org/b", index + 1]],
+                    "trial_versions": {**trials, other: index + 1},
                 }
             )
         )
@@ -623,16 +635,35 @@ async def _comparison_board(
             ("org/a", "wall_seconds", 20 + index),
             ("org/b", "reward", 1 - 0.25 * index),
         ]:
+            samples = []
+            for trial, version in (
+                trials if task == "org/a" else {other: index + 1}
+            ).items():
+                sample = value
+                if skewed and task == "org/a":
+                    if measure == "cost_usd" and index == 1 and version == 2:
+                        continue
+                    sample = (version - 1) * {
+                        "reward": 1,
+                        "cost_usd": 6,
+                        "wall_seconds": 10,
+                    }[measure]
+                samples.append(sample)
+                values.append(
+                    SimpleNamespace(
+                        config=key, task=task, key=measure, value=sample, trial=trial
+                    )
+                )
             cells.append(
                 _row_ns(
                     dict(
                         config=key,
                         task=task,
                         key=measure,
-                        mean=value,
-                        n=2 if task == "org/a" else 1,
-                        lo=value,
-                        hi=value,
+                        mean=fmean(samples),
+                        n=len(samples),
+                        lo=min(samples),
+                        hi=max(samples),
                         sd=None,
                     )
                 )
@@ -640,6 +671,7 @@ async def _comparison_board(
     session = session_type(
         {
             q.CELLS: cells,
+            q.TRIALS: values,
             "AS team_reward_when_assigned": seats,
             "AS seat_instances": [_row_ns({"role": "worker", "lineups": len(items)})],
             "AS task_versions": inputs,
@@ -693,6 +725,60 @@ async def test_substitution_deltas_use_shared_scored_versions(
 
 
 @pytest.mark.asyncio
+async def test_substitutions_weight_scored_versions_equally(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opposite repeat counts on the same versions cannot create a seat effect."""
+    doc = await _comparison_board(
+        monkeypatch, [_trial_team("one"), _trial_team("two")], skewed=True
+    )
+    (pair,) = doc["team_roles"]["matched_substitutions"]
+    assert pair["metrics"] == {
+        "reward": {"shared_tasks": 1, "mean_a": 0.5, "mean_b": 0.5, "delta": 0},
+        "wall_seconds": {"shared_tasks": 1, "mean_a": 5, "mean_b": 5, "delta": 0},
+    }
+
+
+def test_seat_maps_bound_each_trace_before_grouping_names() -> None:
+    """Only a trace's most frequent names can enter the cross-trial candidate pool."""
+    query = sqlglot.parse_one(q.TEAM_SEAT_MAPS, read="postgres")
+    picks = [
+        select
+        for lateral in query.find_all(exp.Lateral)
+        if (select := lateral.find(exp.Select)) is not None
+        and "JSONB_EACH_TEXT" in select.sql()
+        and select.args.get("limit")
+    ]
+    assert len(picks) == 1
+    # Substitute the trace entries for PostgreSQL's JSON iterator.
+    local = picks[0].from_("entries AS e", copy=True)
+    for collation in local.find_all(exp.Collate):
+        collation.replace(collation.this)
+    entries = [{"name": f"n{i:04}", "n": str(i // 2 + 1)} for i in range(1024, 0, -1)]
+    top = execute(local, tables={"entries": entries})
+    assert list(top.rows) == [
+        (f"n{i:04}", i // 2 + 1)
+        for i in (
+            1024,
+            1022,
+            1023,
+            1020,
+            1021,
+            1018,
+            1019,
+            1016,
+            1017,
+            1014,
+            1015,
+            1012,
+            1013,
+            1010,
+            1011,
+        )
+    ]
+
+
+@pytest.mark.asyncio
 async def test_seat_maps_fold_high_cardinality_per_seat_and_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -706,6 +792,9 @@ async def test_seat_maps_fold_high_cardinality_per_seat_and_kind(
             if str(statement) != q.TEAM_SEAT_MAPS:
                 return await super().execute(statement, _params)
             query = sqlglot.parse_one(str(statement), read="postgres")
+            shortlist = next(
+                cte.this for cte in query.find_all(exp.CTE) if cte.alias == "shortlist"
+            )
             query.set("with_", None)
             ranked = [
                 {
@@ -724,7 +813,14 @@ async def test_seat_maps_fold_high_cardinality_per_seat_and_kind(
                 for kind, multiplier in (("skill", 1), ("server", 4))
                 for i in range(1, 101)
             ]
-            result = execute(query, tables={"ranked": ranked})
+            picks = execute(shortlist, tables={"ranked": ranked})
+            chosen = {(cfg, seat, kind): names for cfg, seat, kind, names in picks.rows}
+            recounted = []
+            for item in ranked:
+                names = chosen[item["config"], item["seat_name"], item["kind"]]
+                name = item["name"] if item["name"] in names else None
+                recounted.append({**item, "name": name, "names": 1})
+            result = execute(query, tables={"recounted": recounted})
             assert len(result.rows) == 96
             return _Result(
                 [
@@ -749,6 +845,44 @@ async def test_seat_maps_fold_high_cardinality_per_seat_and_kind(
     assert "skill_names" not in empty and "mcp_servers" not in empty
 
 
+@pytest.mark.parametrize(("left", "right"), [((2,), (3,)), ((2, 1), (1, 2))])
+def test_substitutions_ignore_judge_sample_counts(
+    left: tuple[int, ...], right: tuple[int, ...]
+) -> None:
+    """The same public judges can have different counts and appear in reverse order."""
+    options = {}
+    rows = []
+    values: list[TrialValue] = []
+    for key, counts in (("a", left), ("b", right)):
+        record = _trial_team(key)
+        shares = [
+            {"judge": {**record["judge"], "model": model}, "trial_count": count}
+            for model, count in zip(("judge", "second"), counts, strict=False)
+        ]
+        options[key] = {
+            "configuration": public_configuration(record, shares, levels=()).model_dump(
+                mode="json", exclude={"digest"}
+            )
+        }
+        trials = {str(uuid4()): 1 for _ in range(counts[0])}
+        rows.append(
+            {
+                "config": key,
+                "trial_versions": trials,
+                "evaluation_config": record,
+                "task_versions": [["org/t", 1]],
+            }
+        )
+        values.extend(
+            TrialValue(key, "org/t", "reward", 0.5, trial) for trial in trials
+        )
+
+    matches = _matched_substitutions(options, rows, values)
+    assert [match["seat_name"] for match in matches] == ["worker"]
+    options["b"]["configuration"]["judges"][0]["effort"] = "low"
+    assert not _matched_substitutions(options, rows, values)
+
+
 def test_pairing_checks_public_and_private_configuration_and_every_seat() -> None:
     """A public summary can hide different settings across the scored trials."""
     left, right = _trial_team("one"), _trial_team("two")
@@ -760,15 +894,21 @@ def test_pairing_checks_public_and_private_configuration_and_every_seat() -> Non
         }
         for key, record in (("a", left), ("b", right))
     }
+    trials = {"a": str(uuid4()), "b": str(uuid4())}
     rows: list[dict[str, Any]] = [
-        {"config": key, "evaluation_config": record, "task_versions": [["org/t", 1]]}
+        {
+            "config": key,
+            "evaluation_config": record,
+            "task_versions": [["org/t", 1]],
+            "trial_versions": {trials[key]: 1},
+        }
         for key, record in (("a", left), ("b", right))
     ]
-    cells = [
-        {"config": key, "task": "org/t", "key": "reward", "mean": score}
+    values = [
+        TrialValue(key, "org/t", "reward", score, trials[key])
         for key, score in (("a", 0.25), ("b", 0.75))
     ]
-    assert len(_matched_substitutions(options, rows, cells)) == 1
+    assert len(_matched_substitutions(options, rows, values)) == 1
     updates: list[dict[str, Any]] = [
         {"environment": {"type": "docker", "source_build": True}},
         {"judge": {**right["judge"], "model": "other"}},
@@ -776,23 +916,23 @@ def test_pairing_checks_public_and_private_configuration_and_every_seat() -> Non
     ]
     for update in updates:
         changed = {**rows[1], "evaluation_config": {**right, **update}}
-        assert not _matched_substitutions(options, [rows[0], changed], cells)
-        assert not _matched_substitutions(options, [*rows, changed], cells)
+        assert not _matched_substitutions(options, [rows[0], changed], values)
+        assert not _matched_substitutions(options, [*rows, changed], values)
     assert not _matched_substitutions(
-        options, [rows[0], rows[1] | {"evaluation_config": None}], cells
+        options, [rows[0], rows[1] | {"evaluation_config": None}], values
     )
     missing = [r | {"task_versions": []} for r in rows]
-    assert not _matched_substitutions(options, missing, cells)
-    assert not _matched_substitutions(options, [rows[0], missing[1]], cells)
-    assert not _matched_substitutions(options, [missing[0], rows[1]], cells)
+    assert not _matched_substitutions(options, missing, values)
+    assert not _matched_substitutions(options, [rows[0], missing[1]], values)
+    assert not _matched_substitutions(options, [missing[0], rows[1]], values)
 
     public = options["b"]["configuration"]
     public["judges"][0]["model"] = "new-judge"
-    assert not _matched_substitutions(options, rows, cells)
+    assert not _matched_substitutions(options, rows, values)
     public["judges"][0]["model"] = "judge"
     for settings in (right["agent_options"], public["agent_options"]):
         settings["seats"]["lead"]["model_parameters"] = {"temperature": 0.25}
-    assert not _matched_substitutions(options, rows, cells)
+    assert not _matched_substitutions(options, rows, values)
     for settings in (right["agent_options"], public["agent_options"]):
         settings["seats"]["reviewer"] = settings["seats"].pop("lead")
-    assert not _matched_substitutions(options, rows, cells)
+    assert not _matched_substitutions(options, rows, values)

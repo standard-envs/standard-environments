@@ -788,43 +788,67 @@ SELECT o.config,
 """
 
 
-# 2026-12-29: 500 traces returned 512,000 skill names for one seat. Keep one
-# opening page of Analyze's ToolTable per kind, plus the totals for the rest.
+# 2026-12-29: grouping 512,000 skill names from 500 traces spilled to disk.
+# Limit candidates per trace and per seat to the opening page of Analyze's ToolTable.
 _SEAT_NAMES = 15
 TEAM_SEAT_MAPS = f"""
 WITH {_TEAM_OUTCOMES},
-totals AS (
-  SELECT o.config, tm.seat_name, d.kind, e.name COLLATE "C" AS name,
-         sum(e.n::bigint) AS calls
+maps AS NOT MATERIALIZED (
+  -- Defer extracting each map so the join can keep the stored document reference.
+  SELECT o.config, tm.seat_name, d.kind, am.document, d.field
     FROM o
     JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
     JOIN trial_actor_metric_projections am
       ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
    CROSS JOIN LATERAL (VALUES
-     ('skill', am.skill_calls, am.document->'skills'),
-     ('server', am.mcp_calls, am.document->'mcp_servers')
-   ) AS d(kind, calls, entries)
-   CROSS JOIN LATERAL jsonb_each_text(
-     CASE WHEN d.calls IS NOT NULL AND jsonb_typeof(d.entries) = 'object'
-          THEN d.entries END) AS e(name, n)
+     ('skill', am.skill_calls, 'skills'),
+     ('server', am.mcp_calls, 'mcp_servers')
+   ) AS d(kind, calls, field)
    WHERE o.outcome_class = 'scored' AND am.status = 'available'
+     AND d.calls IS NOT NULL AND jsonb_typeof(am.document->d.field) = 'object'
+),
+totals AS (
+  SELECT config, seat_name, kind, pick.name, sum(pick.calls) AS calls
+    FROM maps
+   CROSS JOIN LATERAL (
+     SELECT e.name COLLATE "C" AS name, e.n::bigint AS calls
+       FROM jsonb_each_text(maps.document->maps.field) AS e(name, n)
+      ORDER BY calls DESC, name
+      LIMIT {_SEAT_NAMES}
+   ) pick
    GROUP BY 1, 2, 3, 4
 ),
 ranked AS (
   SELECT *, row_number() OVER (
            PARTITION BY config, seat_name, kind ORDER BY calls DESC, name) AS rn
     FROM totals
+),
+shortlist AS (
+  SELECT config, seat_name, kind, array_agg(name) AS names
+    FROM ranked WHERE rn <= {_SEAT_NAMES}
+   GROUP BY 1, 2, 3
+),
+-- Recount selected names even in traces where they missed the local cutoff.
+recounted AS (
+  SELECT config, seat_name, kind, bucket.name, bucket.calls, bucket.names
+    FROM maps JOIN shortlist USING (config, seat_name, kind)
+   CROSS JOIN LATERAL (
+     SELECT CASE WHEN e.name COLLATE "C" = ANY(shortlist.names) THEN e.name END AS name,
+            sum(e.n::bigint) AS calls, count(*) AS names
+       FROM jsonb_each_text(maps.document->maps.field) AS e(name, n)
+      GROUP BY 1
+   ) bucket
 )
-SELECT config, seat_name, kind, CASE WHEN rn <= {_SEAT_NAMES} THEN name END AS name,
-       sum(calls) AS calls, count(*) AS names
-  FROM ranked
+SELECT config, seat_name, kind, name, sum(calls) AS calls, sum(names) AS names
+  FROM recounted
  GROUP BY 1, 2, 3, 4
 """
 
-#: Private comparison inputs from the scored trials behind the board's cells.
+#: Private comparison inputs and versions of the scored trials behind `TRIALS`.
 TEAM_MATCH_INPUTS = f"""
 WITH {MEMBERS_FROM_ARRAYS}
 SELECT m.config, t.evaluation_config,
+       jsonb_object_agg(o.trial_id, o.task_version) AS trial_versions,
        jsonb_agg(DISTINCT jsonb_build_array(o.task_org || '/' || o.task_name,
                                             o.task_version)) AS task_versions
   FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id

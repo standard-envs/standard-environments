@@ -99,9 +99,10 @@ they were.
    - A substitution compares team results when one seat changes and the remaining setup
      and scored task versions agree. The build checks the scored records privately because
      the public configuration omits the environment.
-   - PostgreSQL keeps the first 15 skill names and 15 MCP servers by call count per seat
-     and configuration, plus totals for the rest. The [board rules](../architectures/analyze-board.md#stored-as-parts)
-     describe how the build pairs lineups and breaks ties.
+   - PostgreSQL selects up to 15 skill names and 15 MCP servers per trace, then per
+     seat and configuration. It recounts the selected names across traces and totals
+     the rest. The [board rules](../architectures/analyze-board.md#stored-as-parts)
+     describe how the build pairs lineups and ranks names.
 6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
    shows the matching views with nothing to set up. A team's reward is never shown as a seat's score. Two
    lineups that differ in one seat are compared on the tasks they share, apart from the plain averages.
