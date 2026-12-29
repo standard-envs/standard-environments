@@ -434,16 +434,10 @@ class ActorPass:
     def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
         """Every row of the trial, reading its hub and session files once. Blocking."""
         steps = list(dict.fromkeys([*self.steps, *(s for s, _ in self.traces if s)]))
-        parts: dict[str, dict[str, _Part]] = {}
-        for step in steps or [""]:
-            hub = _read_hub(resolved, step or None, self.routes)
-            seats = {seat for phase, seat in self.traces if seat and phase == step}
-            seats |= {*hub.calls, *hub.seats, *hub.usage}
-            # The hub also logs calls it could not name a seat for.
-            seats &= {*self.members, *seats.intersection(s for _, s in self.traces)}
-            parts[step] = {
-                seat: self._seat(resolved, step, seat, hub) for seat in sorted(seats)
-            }
+        parts = {step: self._seats(resolved, step) for step in steps}
+        # As `parse_team_evidence`: the whole trial's folder when no step holds a seat.
+        if not any(parts.values()):
+            parts[""] = self._seats(resolved, "")
         rows = [
             self._row(step, seat, part)
             for step, found in parts.items()
@@ -459,6 +453,15 @@ class ActorPass:
             part = found[""] if "" in found else self._total(found)
             rows.append(self._row("", seat, part))
         return rows
+
+    def _seats(self, resolved: ResolvedTrialArtifacts, step: str) -> dict[str, _Part]:
+        """Each seat with a trace or a hub record in one step, or in the whole trial."""
+        hub = _read_hub(resolved, step or None, self.routes)
+        seats = {seat for phase, seat in self.traces if seat and phase == step}
+        seats |= {*hub.calls, *hub.seats, *hub.usage}
+        # The hub also logs calls it could not name a seat for.
+        seats &= {*self.members, *seats.intersection(s for _, s in self.traces)}
+        return {seat: self._seat(resolved, step, seat, hub) for seat in sorted(seats)}
 
     def _seat(
         self, resolved: ResolvedTrialArtifacts, step: str, seat: str, hub: _Hub
@@ -715,6 +718,9 @@ async def save_actor_rows(
             )
         )
     }
+    # Review finding (a reward written later leaves this stale) shown invalid: each
+    # writer of a step's reward changes `harbor_payload` in its commit, which is part of
+    # the source revision and queues this pass again (`trial_display_enqueue`).
     for row in rows:
         if row["kind"] == "phase":
             row["score"] = rewards.get(f"{row['phase']}/reward")
@@ -735,6 +741,8 @@ async def save_actor_rows(
         statement.on_conflict_do_update(
             index_elements=["trial_id", "phase", "actor"],
             set_={name: statement.excluded[name] for name in names},
+            # Review finding (a kept row names an older source) shown invalid: that is
+            # the source its figures were read from, kept as a saved transcript is.
             where=sa.and_(
                 sa.or_(
                     table.status != "available",

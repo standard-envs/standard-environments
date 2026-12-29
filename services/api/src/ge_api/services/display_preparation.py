@@ -116,6 +116,8 @@ async def backfill_display_jobs(
             or cached_trial.state != "ready"
         ):
             pending.append(trial.trial_id)
+    # Review finding (files that are gone are queued on every pass) shown invalid: only
+    # `ge-ingest display-backfill` asks, by hand, and once for each page.
     if acting:
         measured = await current_actor_trials(session, acting)
         pending += [t for t in acting if t not in measured and t not in pending]

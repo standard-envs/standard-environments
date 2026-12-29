@@ -665,6 +665,21 @@ async def test_a_current_playback_is_measured_and_not_written_again(
     assert read["agent/dev/trajectory.json"] == (turns is not None)
 
 
+async def test_seats_whose_files_no_step_received_are_read_from_the_agent_folder(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """As `parse_team_evidence` does for a run that ended before its files were moved
+    into the step; the step itself claims none of them."""
+    calls = [_hub_call("dev", LISTED, _tokens(5, 7))]
+    _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD, *calls))
+    run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=("dev",))
+    await prepare(run)
+    assert set(run.actor_rows) == {("", "dev"), ("build", "")}
+    assert _picked(run.actor_rows[("", "dev")], "turns", "status") == (2, "available")
+    step = run.actor_rows[("build", "")]
+    assert _picked(step, "turns", "status") == (None, "unavailable")
+
+
 async def test_a_run_with_no_seat_or_step_stores_no_row(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:

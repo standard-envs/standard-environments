@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
   details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T04:04:46.556549Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence on seats whose files no step holds against ActorPass.rows and _seats in actor_metrics.py and parse_team_evidence in team_evidence.py. The rest of the note was not re-read."
+  details: "STA-1839: seat rows fall back to the trial's agent folder when no step holds a seat's files."

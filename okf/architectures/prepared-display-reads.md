@@ -173,6 +173,9 @@ source and queue generation have not moved.
 | `phase` | step | empty | one step, its seats added up when it has any |
 | `step_seat` | step | seat | one seat in one step |
 
+When no step holds a seat's files, seats are read from the trial's own `agent/` folder, as
+`team_evidence.parse_team_evidence` does.
+
 - A total needs every part: a step or seat with an unknown count leaves the sum empty. Session first-token
   delays are pooled over a seat's steps before the percentiles are taken. A team's step has none, since its
   seats run several models.
