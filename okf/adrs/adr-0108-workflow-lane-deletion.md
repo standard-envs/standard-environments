@@ -96,7 +96,7 @@ can be reused after deletion.
    `pull-request`, `patch`, `eval-form`) return `404`, lane-targeting presses, workflow-wide `/master` and
    `/replan` presses, round-scoped writes (`revise`, `plan`,
    `approve`, `send`, `comments`, `build/retry`, `pull-request/retry`, `evals`), and lane
-   repository/database/credential/staged-setting writes return `409`, `admit_job` refuses lane-targeting and
+   repository/database/credential/staged-setting writes return `409`, `admit_job` and `job_eval_inputs` refuse lane-targeting and
    lane-less Master jobs with `409 lane_deleting`, and `RunEndEvents` /
    `wake_due_run_end_events` hold that lane's events until `removed_at` lands.
 

@@ -47,6 +47,8 @@ from ge_api.services.refinement_credentials import WorkflowAgent, workflow_agent
 from ge_api.services.refinement_jobs import (
     AdmittedJob,
     Changes,
+    EvalInputs,
+    EvalInputsAsk,
     JobAdmission,
     RefinementJobMissing,
     RepositoryExpectation,
@@ -55,6 +57,7 @@ from ge_api.services.refinement_jobs import (
     WorkflowRepositoryToken,
     admit_job,
     finish_job,
+    job_eval_inputs,
     job_run,
     job_token,
     tell_of_changes,
@@ -211,6 +214,24 @@ async def github_token(
         return await job_token(session, github, job_id, key, body.access, caller_left)
     except (RefinementRefused, RefinementJobMissing, httpx.HTTPError) as exc:
         raise _answer(exc) from exc
+
+
+@router.post("/jobs/{job_id}/eval-inputs", dependencies=[JobOnly])
+async def eval_inputs(
+    job_id: UUID,
+    body: EvalInputsAsk,
+    key: JobKey,
+    session: DbSession,
+    response: Response,
+) -> EvalInputs:
+    """Verified metadata for the ended workflow runs a running eval job selects."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await job_eval_inputs(session, job_id, key, body)
+    except (RefinementRefused, RefinementJobMissing) as exc:
+        error = _answer(exc)
+        error.headers = {**(error.headers or {}), "Cache-Control": "no-store"}
+        raise error from exc
 
 
 @router.post("/jobs/{job_id}/run", dependencies=[JobOnly])

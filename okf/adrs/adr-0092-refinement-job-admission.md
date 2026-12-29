@@ -132,6 +132,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/run`: the run it reads, and a token for that run's steps | no | its own |
    | `POST /jobs/{id}/database`: the team database saved for its lane or workflow | no | its own |
    | `POST /jobs/{id}/linear`: read a listed issue or request a phase comment | no | its own |
+   | `POST /jobs/{id}/eval-inputs`: verified identity and UTC run times for selected ended runs | no | its own |
    | `POST /jobs/{id}/session`: keep a session of its agents for the admins ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
@@ -551,6 +552,27 @@ another: every job's machine runs as the same Google account.
     A crash or failed cleanup can prevent delivery. Once dispatch starts,
     the app keeps the reservation even if Linear refuses the comment or the
     caller disconnects. A loss of access cannot recall a comment already sent.
+
+20. **An eval job asks the app to verify its selected ended runs** ([STA-1877](https://linear.app/standard-environments/issue/STA-1877)).
+    `POST /jobs/{id}/eval-inputs` is job-only, requires the job's key, and
+    returns `Cache-Control: no-store`. It derives `owner_id` and `workflow_id`
+    strictly from the admitted job via `working_job`, locks the owned workflow
+    `FOR SHARE`, requires a read-only eval role (`builder` in the admitted
+    roles and `plugin_of(roles, may_write) == EVAL_PLUGIN`), and checks open
+    lane removals (`409 lane_deleting`, lane-scoped for a lane job and
+    workflow-wide for a lane-less master job). The caller submits a nonempty
+    strict list of distinct `(run_id, lane, folder)` selectors; a lane job may
+    select only its admitted lane, and a lane-less master job may select runs
+    of one common lane (`403 no-access` otherwise). Each selector must match an
+    ended `TraceRun` belonging to the workflow itself (`source_workflow_id IS
+    NULL`) by exact UUID, lane and folder (`409 run_missing` or `409
+    run_not_ended`, with no partial results). The response returns `owner_id`,
+    `workflow_id`, each run's exact UUID, lane, folder, UTC `started_at` and
+    `ended_at`, and six nullable historical fields (`work_repository_id`,
+    `work_repo`, `initial_checkout`, `captured_at`, `board_snapshot_ref`,
+    `sanitized_state_pack_id`), returning `null` for any field not
+    independently recorded on the run rather than inferring it from URLs,
+    traces, job rows, linked repository HEAD, or live databases.
 
 ## Alternatives considered
 
