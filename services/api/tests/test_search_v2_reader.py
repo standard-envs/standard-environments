@@ -217,7 +217,22 @@ async def test_bad_manifest(pair: Pair, tmp_path: Path) -> None:
         holder.current()
 
 
-@pytest.mark.parametrize("resource", ["budget", "free", "default"])
+async def test_default_uses_available_space(pair: Pair, tmp_path: Path) -> None:
+    """Existing files above half the shared tmpfs must not impose a default quota."""
+    storage, _, digest, _ = pair
+    root = tmp_path / "reader"
+    root.mkdir()
+    with (root / "retained").open("wb") as retained:
+        retained.truncate(256 * 1024**2)
+    holder = SearchV2Holder(storage, root)
+    try:
+        await holder.load(digest)
+    except TooLarge:
+        pytest.fail("rejected a valid pair despite sufficient free space")
+    assert holder.current().task.searcher().num_docs == 1
+
+
+@pytest.mark.parametrize("resource", ["budget", "free", "free_with_budget"])
 async def test_staging_headroom(
     pair: Pair,
     tmp_path: Path,
@@ -228,15 +243,14 @@ async def test_staging_headroom(
     storage, manifest, digest, _ = pair
     required = manifest.unpacked_bytes + await storage.stat(manifest.artifact_digest)
     root = tmp_path / "reader"
-    holder = SearchV2Holder(storage, root)
     if resource == "budget":
         holder = SearchV2Holder(storage, root, budget_bytes=required - 1)
-    elif resource == "free":
+    else:
+        budget = required if resource == "free_with_budget" else None
+        holder = SearchV2Holder(storage, root, budget_bytes=budget)
         monkeypatch.setattr(
             shutil, "disk_usage", lambda _: SimpleNamespace(free=required - 1)
         )
-    else:
-        digest = await _manifest(storage, manifest, unpacked_bytes=256 * 1024**2)
     monkeypatch.setattr(storage, "extract_dir", _unexpected_extract)
     with pytest.raises(TooLarge):
         await holder.load(digest)

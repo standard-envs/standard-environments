@@ -113,10 +113,12 @@ the manifest size against `SMALL_OBJECT_BYTES`, verifies the CAS stream
 and rejects an incompatible schema, normalizer or taxonomy before extraction.
 
 The staged archive and incoming files must fit in the free space on the
-reader filesystem. The reader adds their sizes to the file bytes under
-its root and checks the sum against `budget_bytes`. This includes files
-left by failed cleanup. The 256 MiB default leaves half the
-[shared 512 MiB tmpfs](../runbooks/main-vm.md) for v1 and other scratch.
+reader filesystem. In the API container, v1 and other scratch files share
+the [512 MiB tmpfs](../runbooks/main-vm.md). By default the reader imposes
+no separate scratch budget. If the caller sets `budget_bytes`,
+the incoming bytes plus existing files under the reader root must also
+fit that budget. Existing files include leftovers from failed cleanup.
+
 The reader checks unpacked bytes, both schemas and both document counts
 before swapping the pair. A failed extraction or validation leaves the
 active pair in place.

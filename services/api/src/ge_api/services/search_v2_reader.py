@@ -31,9 +31,6 @@ from ge_core.thread_work import joined, shielded_thread
 
 logger = logging.getLogger(__name__)
 
-# ADR-0119 (2026-12-29) projects a 397.82 MiB joint swap on the shared 512 MiB tmpfs.
-DEFAULT_BUDGET_BYTES = 256 * 1024**2
-
 
 class SearchV2Unavailable(HTTPException):
     """No validated pair is available to serve this search."""
@@ -156,7 +153,7 @@ class SearchV2Holder:
         storage: ObjectStorage,
         root: Path,
         *,
-        budget_bytes: int = DEFAULT_BUDGET_BYTES,
+        budget_bytes: int | None = None,
     ) -> None:
         """Own only the generation directories created by this holder."""
         self._storage = storage
@@ -212,11 +209,11 @@ class SearchV2Holder:
                 manifest.artifact_digest
             )
             self._root.mkdir(parents=True, exist_ok=True)
-            retained = await shielded_thread(_file_bytes, self._root)
-            if (
-                incoming + retained > self._budget_bytes
-                or incoming > shutil.disk_usage(self._root).free
-            ):
+            if self._budget_bytes is not None:
+                retained = await shielded_thread(_file_bytes, self._root)
+                if incoming + retained > self._budget_bytes:
+                    raise TooLarge("Search index pair exceeds the scratch budget")
+            if incoming > shutil.disk_usage(self._root).free:
                 raise TooLarge("Insufficient scratch space for the search index pair")
 
             target = self._root / uuid4().hex
