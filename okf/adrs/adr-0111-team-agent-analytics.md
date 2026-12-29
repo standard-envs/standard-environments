@@ -47,7 +47,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | PR 03 built lineup identity. PR #5062 records package funding and displays inferred run-group rosters. Package scoring admission and historical backfill are tracked in `STA-1837-C`. |
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | seats built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b. Steps are tracked in STA-1839-C |
-| 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | built (PR 06: roster, `team_seats`, `team_seat_tasks`; matched substitutions & bounded skill/MCP name maps in `STA-1840-B`; `workflow_steps` & `team_seats[*].steps` in `STA-1840-C`; `team_roles` in `STA-1840-D`) |
+| 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | built (PR 06: roster, `team_seats`, `team_seat_tasks`; PR 06b adds substitutions and bounded skill/MCP name maps; `workflow_steps` & `team_seats[*].steps` in `STA-1840-C`; `team_roles` in `STA-1840-D`) |
 | 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero are built. Standard and Model groups display rosters and workflow filters. Analyze workflow views follow in PR 09. |
 
 ## Context
@@ -96,6 +96,12 @@ they were.
      Each retained seat contributes its metrics once per root trial.
    - No part holds `startup_error`, `trajectory_path` or `trace_digest`. A read of the trial already hides
      `startup_error` from a viewer who does not own the run.
+   - A substitution compares team results when one seat changes and the remaining setup
+     and scored task versions agree. The build checks the scored records privately because
+     the public configuration omits the environment.
+   - PostgreSQL keeps the first 15 skill names and 15 MCP servers by call count per seat
+     and configuration, plus totals for the rest. The [board rules](../architectures/analyze-board.md#stored-as-parts)
+     describe how the build pairs lineups and breaks ties.
 6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
    shows the matching views with nothing to set up. A team's reward is never shown as a seat's score. Two
    lineups that differ in one seat are compared on the tasks they share, apart from the plain averages.
@@ -169,8 +175,8 @@ read. The table sizes and row widths were chosen for the test and are not produc
   `MAX_BOARD_SEAT_SCAN = 64,000`): `LATERAL ... LIMIT` stopped at 4,000 rows in 9.87 ms, 100
   seats returned, 373.2 ms warm median, 0 disk spill. Adversarial 32-config × 500-task × 100-seat
   `TEAM_SEATS` board-wide final-join budget (`MAX_BOARD_SEAT_ROWS = 160,000`): 320 seats across
-  32 configs, 160,000 joined rows (<=160,000), 1,843.1 ms warm median, 0 disk spill. Matched Substitutions and bounded per-seat
-  skill/MCP name maps (`TEAM_SEAT_MAPS`) are tracked in `STA-1840-B`; `workflow_steps` and
+  32 configs, 160,000 joined rows (<=160,000), 1,843.1 ms warm median, 0 disk spill. These measurements predate
+  PR 06b. `workflow_steps` and
   `team_seats[*].steps` in `STA-1840-C`.
 - On PostgreSQL 18.7 with 4 MB `work_mem`, 500 tasks × 8 attempts each had one seat
   with 256 KiB repeated strings in the role, planned model and label value. The bounded

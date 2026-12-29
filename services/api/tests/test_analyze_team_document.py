@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
@@ -9,10 +10,16 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+import sqlglot
+from sqlglot.executor import execute
 
+from ge_api.leaderboard_serialization import public_configuration
+from ge_api.schemas import DatasetLeaderboardConfigurationRead
 from ge_api.services import analyze_queries as q
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import BOARD_PART, FIRST_VIEW, split
+from ge_api.services.analyze_team import _matched_substitutions
+from ge_api.services.evaluation_config import team_lineup
 from ge_api.services.leaderboard_facets import build_team_label
 
 
@@ -28,7 +35,9 @@ def _leaderboard_row(
     model_group_id: UUID | None = None,
 ) -> Any:
     """Build a minimal complete BenchmarkLeaderboardRow stub for `_document` tests."""
-    cfg = SimpleNamespace(
+    cfg = DatasetLeaderboardConfigurationRead(
+        digest=config_id,
+        judges=[],
         model_name=model_name,
         model_provider=provider,
         harness=harness,
@@ -152,6 +161,7 @@ async def test_non_team_board_issues_zero_team_queries_and_omits_team_later(
     )
     assert doc is not None
     assert doc["team_analytics"] is True
+    assert "team_comparisons" not in doc
     assert "team_analytics" in analyze_stats.BOARD_SECTIONS
     assert not any(
         "trial_team_members" in s or "trial_actor_metric_projections" in s
@@ -291,6 +301,7 @@ async def test_team_multistep_and_model_group_mixed_lineups_document_build(
     )
     assert doc is not None
     assert doc["workflow_modes"] == ["team", "multi_step"]
+    assert doc["team_comparisons"] is True
     team_meta = doc["configurations"][0]["team"]
     assert team_meta["mixed_lineups"] is True
     assert team_meta["n_seats"] == 1
@@ -543,3 +554,245 @@ async def test_team_options_preserve_roster_when_team_seats_query_is_empty(
     assert team_meta["seats"]["lead"]["model"] == "opus"
     assert "team_seats" not in doc
     assert "team_seat_tasks" not in doc
+
+
+def _trial_team(model: str, version: str = "1.0") -> dict[str, Any]:
+    """A scored team's private record with one fixed seat and one variable seat."""
+    lineup = team_lineup(
+        {
+            "lead": {"cli": "codex", "model": "fixed"},
+            "worker": {"cli": "codex", "model": model},
+        }
+    )
+    assert lineup is not None
+    seats, digest = lineup
+    return {
+        "model_provider": "team-harness",
+        "model_name": digest,
+        "harness": "team-harness",
+        "harness_version": version,
+        "reasoning_effort": "high",
+        "agent_options": {"seats": seats, "lineup_digest": digest},
+        "environment": {"type": "team", "source_build": False},
+        "credential_source": "platform",
+        "judge": {"backend": "task_default", "model": "judge", "effort": "high"},
+    }
+
+
+async def _comparison_board(
+    monkeypatch: pytest.MonkeyPatch,
+    records: list[dict[str, Any]],
+    *,
+    session_type: type[_RecordingSession] = _RecordingSession,
+) -> dict[str, Any]:
+    """Run the board builder with scored records and task means from a stub session."""
+
+    _patch_document_deps(monkeypatch)
+    seats: list[SimpleNamespace] = []
+    items, inputs, cells = [], [], []
+    for index, record in enumerate(records):
+        letter = "abcdef"[index]
+        item = _leaderboard_row(
+            config_id="sha256:" + letter * 64,
+            harness=record["harness"],
+            model_name=record["model_name"],
+            provider=record["model_provider"],
+            trial_id=uuid4(),
+        )
+        item.configuration = public_configuration(
+            record, [{"judge": record["judge"], "trial_count": 3}], levels=()
+        )
+        items.append(item)
+        key = "c" + letter * 8
+        seats.extend(
+            _row_ns({"config": key, "seat_name": name, "role": name})
+            for name in ("lead", "worker")
+        )
+        inputs.append(
+            _row_ns(
+                {
+                    "config": key,
+                    "evaluation_config": record,
+                    "task_versions": [["org/a", 1], ["org/a", 2], ["org/b", index + 1]],
+                }
+            )
+        )
+        for task, measure, value in [
+            ("org/a", "reward", 0.25 * (index + 1)),
+            ("org/a", "cost_usd", 5 - index),
+            ("org/a", "wall_seconds", 20 + index),
+            ("org/b", "reward", 1 - 0.25 * index),
+        ]:
+            cells.append(
+                _row_ns(
+                    dict(
+                        config=key,
+                        task=task,
+                        key=measure,
+                        mean=value,
+                        n=2 if task == "org/a" else 1,
+                        lo=value,
+                        hi=value,
+                        sd=None,
+                    )
+                )
+            )
+    session = session_type(
+        {
+            q.CELLS: cells,
+            "AS team_reward_when_assigned": seats,
+            "AS seat_instances": [_row_ns({"role": "worker", "lineups": len(items)})],
+            "AS task_versions": inputs,
+            "AS has_team_tag": [
+                ("org/a", "org", "a", None, False, True),
+                ("org/b", "org", "b", None, False, True),
+            ],
+        }
+    )
+    source = analyze_stats.BoardSource(
+        scope=cast(Any, None), runs=False, counted=sa.true()
+    )
+    _, _, doc, _ = await analyze_stats._document(cast(Any, session), source, items, {})
+    assert doc is not None
+    return doc
+
+
+@pytest.mark.asyncio
+async def test_substitutions_reject_other_harness_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The third lineup changes the outer harness too, leaving one legitimate pair."""
+    doc = await _comparison_board(
+        monkeypatch,
+        [_trial_team("one"), _trial_team("two"), _trial_team("three", "2.0")],
+    )
+    matches = doc["team_roles"]["matched_substitutions"]
+    assert [(m["config_a"], m["config_b"]) for m in matches] == [
+        ("caaaaaaaa", "cbbbbbbbb")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_substitution_deltas_use_shared_scored_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the two-version task and exclude the other task with mismatched versions."""
+    doc = await _comparison_board(monkeypatch, [_trial_team("one"), _trial_team("two")])
+    matches = doc["team_roles"]["matched_substitutions"]
+    assert len(matches) == 1
+    assert matches[0]["seat_name"] == "worker"
+    assert matches[0]["fixed_seats"] == 1
+    assert matches[0]["metrics"] == {
+        "reward": {"shared_tasks": 1, "mean_a": 0.25, "mean_b": 0.5, "delta": 0.25},
+        "cost_usd": {"shared_tasks": 1, "mean_a": 5, "mean_b": 4, "delta": -1},
+        "wall_seconds": {"shared_tasks": 1, "mean_a": 20, "mean_b": 21, "delta": 1},
+    }
+    payload = json.dumps([p.content for p in split(doc)])
+    for field in ("environment", "credential_source", "evaluation_config", "judge"):
+        assert f'"{field}":' not in payload
+
+
+@pytest.mark.asyncio
+async def test_seat_maps_fold_high_cardinality_per_seat_and_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Run the SQL overflow grouping on ranked rows for two seats and both kinds."""
+
+    class MapSession(_RecordingSession):
+        """Evaluate the final grouping against plain Python rows."""
+
+        async def execute(self, statement: Any, _params: Any = None) -> _Result:
+            """Supply ranked counts after JSON expansion and ranking."""
+            if str(statement) != q.TEAM_SEAT_MAPS:
+                return await super().execute(statement, _params)
+            query = sqlglot.parse_one(str(statement), read="postgres")
+            query.set("with_", None)
+            ranked = [
+                {
+                    "config": cfg,
+                    "seat_name": seat,
+                    "kind": kind,
+                    "name": f"n{i:03}",
+                    "calls": scale * (101 - i) * multiplier,
+                    "rn": i,
+                }
+                for cfg, seat, scale in [
+                    ("caaaaaaaa", "lead", 1),
+                    ("caaaaaaaa", "worker", 2),
+                    ("cbbbbbbbb", "lead", 3),
+                ]
+                for kind, multiplier in (("skill", 1), ("server", 4))
+                for i in range(1, 101)
+            ]
+            result = execute(query, tables={"ranked": ranked})
+            assert len(result.rows) == 96
+            return _Result(
+                [
+                    _row_ns(dict(zip(result.columns, row, strict=True)))
+                    for row in result.rows
+                ]
+            )
+
+    doc = await _comparison_board(
+        monkeypatch, [_trial_team("one"), _trial_team("two")], session_type=MapSession
+    )
+    lead, worker, other, empty = doc["team_seats"]
+    for row, scale in [(lead, 1), (worker, 2), (other, 3)]:
+        for field, multiplier in (("skill_names", 1), ("mcp_servers", 4)):
+            assert row.get(field) == {
+                f"n{i:03}": scale * multiplier * (101 - i) for i in range(1, 16)
+            }
+            assert row[field + "_other"] == {
+                "other_count": 85,
+                "other_calls": 3655 * scale * multiplier,
+            }
+    assert "skill_names" not in empty and "mcp_servers" not in empty
+
+
+def test_pairing_checks_public_and_private_configuration_and_every_seat() -> None:
+    """A public summary can hide different settings across the scored trials."""
+    left, right = _trial_team("one"), _trial_team("two")
+    options = {
+        key: {
+            "configuration": public_configuration(
+                record, [{"judge": record["judge"], "trial_count": 1}], levels=()
+            ).model_dump(mode="json", exclude={"digest"})
+        }
+        for key, record in (("a", left), ("b", right))
+    }
+    rows: list[dict[str, Any]] = [
+        {"config": key, "evaluation_config": record, "task_versions": [["org/t", 1]]}
+        for key, record in (("a", left), ("b", right))
+    ]
+    cells = [
+        {"config": key, "task": "org/t", "key": "reward", "mean": score}
+        for key, score in (("a", 0.25), ("b", 0.75))
+    ]
+    assert len(_matched_substitutions(options, rows, cells)) == 1
+    updates: list[dict[str, Any]] = [
+        {"environment": {"type": "docker", "source_build": True}},
+        {"judge": {**right["judge"], "model": "other"}},
+        {"agent_options": {**right["agent_options"], "skill_overlay": "different"}},
+    ]
+    for update in updates:
+        changed = {**rows[1], "evaluation_config": {**right, **update}}
+        assert not _matched_substitutions(options, [rows[0], changed], cells)
+        assert not _matched_substitutions(options, [*rows, changed], cells)
+    assert not _matched_substitutions(
+        options, [rows[0], rows[1] | {"evaluation_config": None}], cells
+    )
+    missing = [r | {"task_versions": []} for r in rows]
+    assert not _matched_substitutions(options, missing, cells)
+    assert not _matched_substitutions(options, [rows[0], missing[1]], cells)
+    assert not _matched_substitutions(options, [missing[0], rows[1]], cells)
+
+    public = options["b"]["configuration"]
+    public["judges"][0]["model"] = "new-judge"
+    assert not _matched_substitutions(options, rows, cells)
+    public["judges"][0]["model"] = "judge"
+    for settings in (right["agent_options"], public["agent_options"]):
+        settings["seats"]["lead"]["model_parameters"] = {"temperature": 0.25}
+    assert not _matched_substitutions(options, rows, cells)
+    for settings in (right["agent_options"], public["agent_options"]):
+        settings["seats"]["reviewer"] = settings["seats"].pop("lead")
+    assert not _matched_substitutions(options, rows, cells)

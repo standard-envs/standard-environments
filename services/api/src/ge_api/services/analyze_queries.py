@@ -788,6 +788,52 @@ SELECT o.config,
 """
 
 
+# 2026-12-29: 500 traces returned 512,000 skill names for one seat. Keep one
+# opening page of Analyze's ToolTable per kind, plus the totals for the rest.
+_SEAT_NAMES = 15
+TEAM_SEAT_MAPS = f"""
+WITH {_TEAM_OUTCOMES},
+totals AS (
+  SELECT o.config, tm.seat_name, d.kind, e.name COLLATE "C" AS name,
+         sum(e.n::bigint) AS calls
+    FROM o
+    JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
+    JOIN trial_actor_metric_projections am
+      ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+   CROSS JOIN LATERAL (VALUES
+     ('skill', am.skill_calls, am.document->'skills'),
+     ('server', am.mcp_calls, am.document->'mcp_servers')
+   ) AS d(kind, calls, entries)
+   CROSS JOIN LATERAL jsonb_each_text(
+     CASE WHEN d.calls IS NOT NULL AND jsonb_typeof(d.entries) = 'object'
+          THEN d.entries END) AS e(name, n)
+   WHERE o.outcome_class = 'scored' AND am.status = 'available'
+   GROUP BY 1, 2, 3, 4
+),
+ranked AS (
+  SELECT *, row_number() OVER (
+           PARTITION BY config, seat_name, kind ORDER BY calls DESC, name) AS rn
+    FROM totals
+)
+SELECT config, seat_name, kind, CASE WHEN rn <= {_SEAT_NAMES} THEN name END AS name,
+       sum(calls) AS calls, count(*) AS names
+  FROM ranked
+ GROUP BY 1, 2, 3, 4
+"""
+
+#: Private comparison inputs from the scored trials behind the board's cells.
+TEAM_MATCH_INPUTS = f"""
+WITH {MEMBERS_FROM_ARRAYS}
+SELECT m.config, t.evaluation_config,
+       jsonb_agg(DISTINCT jsonb_build_array(o.task_org || '/' || o.task_name,
+                                            o.task_version)) AS task_versions
+  FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id
+  JOIN trials t ON t.trial_id = o.trial_id
+ WHERE o.outcome_class = 'scored' AND o.eligible
+ GROUP BY m.config, t.evaluation_config
+"""
+
+
 def _role_runtime(field: str) -> str:
     """Prefer a bounded plan, then the observed value, for each runtime field."""
     planned = _bounded_text(f"tm.planned_{field}")

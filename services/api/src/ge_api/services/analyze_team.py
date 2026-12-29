@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
+from itertools import combinations
+from statistics import fmean
 from typing import Any
 
 from ge_api.schemas import WorkflowMode
@@ -14,10 +17,11 @@ from ge_api.services.analyze_queries import (
     MAX_ROLE_LABEL_BYTES,
     MAX_TEAM_TEXT_BYTES,
 )
+from ge_api.services.evaluation_config import team_lineup
 from ge_api.services.leaderboard_facets import lineup_labels
 from ge_api.services.leaderboard_workflows import safe_team_labels, safe_team_text
 from ge_api.services.trace_tool_metrics import TOOL_CLASS_NAMES
-from ge_cli_core.team import TEAM_HARNESS
+from ge_cli_core.team import TEAM_HARNESS, canonical_team_bytes
 
 #: Private seat fields that must never enter any Analyze board part (ADR-0111).
 FORBIDDEN_SEAT_FIELDS = frozenset({"startup_error", "trajectory_path", "trace_digest"})
@@ -426,8 +430,20 @@ def workflow_modes(
 
 def format_team_seats(
     seat_rows: Sequence[Mapping[str, Any]],
+    map_rows: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
-    """Format per-config seat rollups with cost share."""
+    """Format per-config seat rollups with cost share and named calls."""
+    maps: dict[tuple[str, str], dict[str, Any]] = defaultdict(dict)
+    for item in map_rows:
+        bucket = maps[item["config"], item["seat_name"]]
+        field = "skill_names" if item["kind"] == "skill" else "mcp_servers"
+        if item["name"] is None:
+            bucket[field + "_other"] = {
+                "other_count": int(item["names"]),
+                "other_calls": int(item["calls"]),
+            }
+        else:
+            bucket.setdefault(field, {})[item["name"]] = int(item["calls"])
     safe_rows = [
         (str(r["config"]), name, r)
         for r in seat_rows
@@ -449,6 +465,7 @@ def format_team_seats(
             "labels": _clean_labels(row.get("labels")),
             "drifted": _drifted_flag(row),
             **_shared_metrics(row),
+            **maps.get((cfg, row["seat_name"]), {}),
             "cost_share": round(float(eff) / total, 4)
             if eff is not None and total > 0
             else None,
@@ -463,7 +480,110 @@ def format_team_seats(
     return formatted
 
 
-def build_team_roles(role_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _identity(
+    record: Mapping[str, Any] | None,
+) -> tuple[bytes, dict[str, bytes]] | None:
+    """Compare every outer field separately from the normalized seat runtimes."""
+    if not record or not isinstance(options := record.get("agent_options"), Mapping):
+        return None
+    lineup = team_lineup(options.get("seats"))
+    if lineup is None:
+        return None
+    outer = dict(record)
+    outer.pop("model_name", None)
+    outer["agent_options"] = {
+        k: v for k, v in options.items() if k not in ("seats", "lineup_digest")
+    }
+    return canonical_team_bytes(outer), {
+        name: canonical_team_bytes(seat) for name, seat in lineup[0].items()
+    }
+
+
+def _matched_substitutions(
+    team_options: Mapping[str, Mapping[str, Any]],
+    match_rows: Sequence[Mapping[str, Any]],
+    cells: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Pair single-seat changes on shared tasks with equal scored versions."""
+    records: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in match_rows:
+        records[row["config"]].append(row)
+
+    groups: dict[tuple[bytes, bytes], list[str]] = defaultdict(list)
+    seats: dict[str, dict[str, bytes]] = {}
+    versions: dict[tuple[str, str], set[int]] = defaultdict(set)
+    for key in sorted(records.keys() & team_options.keys()):
+        public = _identity(team_options[key].get("configuration"))
+        if public is None:
+            continue
+        own = records[key]
+        private = _identity(own[0]["evaluation_config"])
+        if private is None or private[1] != public[1]:
+            continue
+        if any(_identity(r["evaluation_config"]) != private for r in own[1:]):
+            continue
+        groups[public[0], private[0]].append(key)
+        seats[key] = public[1]
+        for record in own:
+            for task, version in record["task_versions"]:
+                if version is not None:
+                    versions[key, task].add(version)
+
+    measures = ("reward", "cost_usd", "wall_seconds")
+    means: dict[tuple[str, str], dict[str, float]] = defaultdict(dict)
+    for cell in cells:
+        if (
+            cell["config"] in seats
+            and cell["key"] in measures
+            and (value := _num(cell["mean"])) is not None
+        ):
+            means[cell["config"], cell["key"]][cell["task"]] = value
+
+    matches = []
+    for group in groups.values():
+        for a, b in combinations(group, 2):
+            if seats[a].keys() != seats[b].keys():
+                continue
+            changed = [name for name in seats[a] if seats[a][name] != seats[b][name]]
+            if len(changed) != 1:
+                continue
+            metrics = {}
+            for measure in measures:
+                left, right = means[a, measure], means[b, measure]
+                shared = sorted(
+                    task
+                    for task in left.keys() & right.keys()
+                    if (va := versions.get((a, task))) is not None
+                    and (vb := versions.get((b, task))) is not None
+                    and va == vb
+                )
+                if not shared:
+                    continue
+                baseline = fmean(left[t] for t in shared)
+                other = fmean(right[t] for t in shared)
+                metrics[measure] = {
+                    "shared_tasks": len(shared),
+                    "mean_a": round(baseline, 6),
+                    "mean_b": round(other, 6),
+                    "delta": round(other - baseline, 6),
+                }
+            if metrics:
+                matches.append(
+                    {
+                        "config_a": a,
+                        "config_b": b,
+                        "seat_name": changed[0],
+                        "fixed_seats": len(seats[a]) - 1,
+                        "metrics": metrics,
+                    }
+                )
+    return matches
+
+
+def build_team_roles(
+    role_rows: Sequence[Mapping[str, Any]],
+    matches: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
     """Describe role appearances separately from paired substitutions."""
     appearances = [
         _strip_none(
@@ -482,7 +602,7 @@ def build_team_roles(role_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         )
         for row in role_rows
     ]
-    return {"appearances": appearances, "matched_substitutions": []}
+    return {"appearances": appearances, "matched_substitutions": list(matches)}
 
 
 def select_seat_task_budget(
@@ -549,14 +669,21 @@ def build_team_sections(
     seat_rows: Sequence[Mapping[str, Any]],
     role_rows: Sequence[Mapping[str, Any]],
     task_rows: Sequence[Mapping[str, Any]],
+    cells: Sequence[Mapping[str, Any]] = (),
+    map_rows: Sequence[Mapping[str, Any]] = (),
+    match_rows: Sequence[Mapping[str, Any]] = (),
     has_steps: bool = False,
 ) -> dict[str, Any]:
     """Assemble the team roster and rollups off the event loop."""
     team_meta = build_config_team_meta(configs_meta, team_options, seat_rows)
+    matches = (
+        _matched_substitutions(team_options, match_rows, cells) if match_rows else []
+    )
+    team_roles = build_team_roles(role_rows, matches) if role_rows or matches else None
     return {
         "team_meta": team_meta,
         "workflow_modes": workflow_modes(configs_meta, team_meta, has_steps),
-        "team_seats": format_team_seats(seat_rows),
-        "team_roles": build_team_roles(role_rows) if role_rows else None,
+        "team_seats": format_team_seats(seat_rows, map_rows),
+        "team_roles": team_roles,
         "team_seat_tasks": build_team_seat_tasks(task_rows),
     }

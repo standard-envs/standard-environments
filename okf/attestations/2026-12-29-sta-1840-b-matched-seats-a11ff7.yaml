@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T10:56:29.779449Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Stored as parts paragraphs and ADR decision 5 against analyze_queries, analyze_team, analyze_stats, public_configuration and analyze_parts. Did not recheck unrelated sections or repeat the prior ADR measurements."
+  details: "Documented matching on scored versions and setup, per-seat name ranking and overflow, and the team rebuild marker."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T10:56:29.779449Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Stored as parts paragraphs and ADR decision 5 against analyze_queries, analyze_team, analyze_stats, public_configuration and analyze_parts. Did not recheck unrelated sections or repeat the prior ADR measurements."
+  details: "Documented matching on scored versions and setup, per-seat name ranking and overflow, and the team rebuild marker."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T10:59:23.997419Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for team_seats, team_roles, matched_substitutions, TEAM_SEAT_MAPS, team_comparisons, skill_names and mcp_servers. No matches. Checked the Analyze references in context snippets. Did not reread the full note or campaign implementation."

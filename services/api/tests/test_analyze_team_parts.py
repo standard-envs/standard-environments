@@ -192,13 +192,14 @@ def test_role_changes_move_the_team_digest_but_keep_the_first_view_small() -> No
 def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     """Team SQL joins on root_trial_id, enforces strict am.cost_usd, reads precomputed
     scalar counts, uses canonical drift rules, and caps TEAM_SEAT_TASKS board-wide."""
-    for sql in (q.TEAM_SEATS, q.TEAM_SEAT_TASKS, q.TEAM_ROLES):
+    for sql in (q.TEAM_SEATS, q.TEAM_SEAT_TASKS, q.TEAM_ROLES, q.TEAM_SEAT_MAPS):
         assert "CAST(:configs AS text[])" in sql
         assert "CAST(:trials AS uuid[])" in sql
         assert "o.root_trial_id" in sql
         for forbidden in FORBIDDEN_SEAT_FIELDS:
             assert forbidden not in sql
     assert "DISTINCT ON (m.config, t.root_trial_id)" in q.TEAM_SEATS
+    assert "am.trial_id = o.root_trial_id" in q.TEAM_SEAT_MAPS
     assert "tm.cost_usd" not in q.TEAM_SEATS
     assert "tm.cost_usd" not in q.TEAM_SEAT_TASKS
     assert "tm.cost_usd" not in q.TEAM_ROLES

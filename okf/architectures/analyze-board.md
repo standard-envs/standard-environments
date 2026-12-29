@@ -2069,8 +2069,7 @@ reads it yet.
   `trial_rewards` slash scan) in `["board"]`, plus unkeyed lazy document parts popped by
   `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]`). No empty
   placeholders remain in `["board"]` to overwrite these parts when earlier readers
-  assemble them during a rolling deploy. Matched Substitutions and bounded per-seat
-  skill/MCP name maps follow in `STA-1840-B`. Workflow-step rollups
+  assemble them during a rolling deploy. Workflow-step rollups
   (`["workflow_steps", <config>]` and `team_seats[*].steps`) follow in `STA-1840-C`. Each seat inside
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
   unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
@@ -2120,6 +2119,30 @@ reads it yet.
   The `["team_roles"]` part holds these appearances and contributes to `first_view.team_later`.
   For Standard and Model groups on benchmarks and datasets, the startup pass requests
   a rebuild when a board has a `["team_seats"]` part but lacks `["team_roles"]`.
+
+On Standard and Model boards for benchmarks and datasets, `["team_roles"]` keeps
+`appearances` separate from `matched_substitutions` (STA-1840-B). For a match, both
+configurations must have the same seat names and differ in exactly one runtime after
+`team_lineup` normalizes the seats. Each public roster must agree with its eligible scored
+trials. A missing or mixed lineup or a change in any other configuration field rules out a
+pair. The build compares the public configurations and, separately, the scored trials'
+`evaluation_config` records, including environment and judge. It sets aside the derived
+public `digest`, the lineup's `model_name`, and `seats` and `lineup_digest` in `agent_options`.
+It keeps those private records out of the parts.
+
+For each of `reward`, `cost_usd` and `wall_seconds`, a task counts if both configurations
+have a finite cell mean and the same nonempty set of scored versions. The pair names
+the changed seat, counts the fixed seats and gives each measure's shared task count,
+mean for A, mean for B and delta (B minus A). A measure with no such task drops out,
+and a pair with no measures drops out.
+
+`TEAM_SEAT_MAPS` reads available whole-seat projections on the runs behind scored
+outcomes, once per configuration and root trial. For each seat it sums the entries
+in each object with a recorded call count. `skill_names` and `mcp_servers` each keep
+the 15 most called names, breaking ties by name in C collation. When more names occur,
+`skill_names_other` or `mcp_servers_other` gives their number (`other_count`) and total
+calls (`other_calls`). The start pass marks boards with `team_seats` but no
+`team_comparisons` for a rebuild.
 
 The document includes the team parts. `document_parts` leaves the values parts out of every
 document read, and `assemble` and `assemble_text` omit the values and `first_view`.
