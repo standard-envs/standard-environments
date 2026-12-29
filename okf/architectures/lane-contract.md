@@ -43,6 +43,10 @@ GCS and rows are in Cloud SQL ([main VM runbook](../runbooks/main-vm.md), "Host 
 A lane that runs Harbor inside the worker puts a trial's process, its handle and its
 output tree on the worker's disk, so such a lane is for a laptop or a build box only.
 
+The [nested KVM pilot](../adrs/adr-0118-nested-vm-pilot.md) is an operator
+experiment outside lane scheduling. It sends a synthetic guest record to a
+separate Batch grader through CAS.
+
 ## What decides it: the lane's row
 
 Each lane is one `LaneSpec` row in `ge_core/lanes.py`. `queue_scope` says where its job

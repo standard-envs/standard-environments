@@ -1,0 +1,30 @@
+- note: "okf/adrs/adr-0118-nested-vm-pilot.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T06:11:35.892248Z"
+  kind: reread
+  status: pass
+  method: "Checked the ADR and new lane paragraph against nested_vm_pilot.py, nested-vm-init.sh, GoogleBatchClient._build and GcsStorage. Live KVM and cloud permissions unverified."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T06:11:35.892248Z"
+  kind: reread
+  status: pass
+  method: "Checked the ADR and new lane paragraph against nested_vm_pilot.py, nested-vm-init.sh, GoogleBatchClient._build and GcsStorage. Live KVM and cloud permissions unverified."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T06:15:16.409937Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for lane-contract, LaneSpec, RunnerLaunchMetering and VMX. The lane note links an operator experiment. Did not reread the rest of the metering note or audit billing code."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T06:39:52.080623Z"
+  kind: reread
+  status: pass
+  method: "Reread the SN-U14 paragraph against test_control_plane_stores_nothing.py, the boot-scoped EH row and the grader prefix read. Other sections were outside this check."
+- note: "okf/adrs/adr-0118-nested-vm-pilot.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T07:54:40.871603Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0118 against the pilot, guest init, Batch Disk schema and client._build. Simulated both submissions with a named image and inspected the serialized disk. Trusted publishers remain an operator prerequisite. No live boot or IAM verification."
