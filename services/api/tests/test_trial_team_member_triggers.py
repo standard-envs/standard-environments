@@ -16,7 +16,7 @@ from ge_api.db.tables import TrialTeamMember
 
 _MIGRATION = VERSIONS_DIR / "20261229_trial_team_member_triggers.py"
 _KEY = {"trial_id", "seat_name"}
-#: Shown on the trial page to run-folder viewers; no board may hold them.
+#: A read of the trial returns them; no board may hold them.
 _PAGE_ONLY = {"startup_error", "trajectory_path", "trace_digest"}
 
 
@@ -42,7 +42,7 @@ def _one(statements: list[str], start: str) -> str:
 
 
 def test_trial_team_member_triggers_cover_all_analytics_columns() -> None:
-    """A seat column added later is watched by both triggers or named as page-only."""
+    """A new seat column is watched by both triggers or named as one no board holds."""
     triggers, _ = _replay_trigger_chain()
     assert triggers[("trial_team_members", "UPDATE")]["columns"] == (
         _columns() - _PAGE_ONLY

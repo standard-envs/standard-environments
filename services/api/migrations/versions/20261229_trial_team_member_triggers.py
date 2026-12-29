@@ -44,7 +44,7 @@ BOARD_COLUMNS = (
     "cost_usd",
     "unpriced_requests",
 )
-#: What only the trial page reads; no board holds them.
+#: What a read of the trial returns and no board holds.
 PAGE_COLUMNS = ("startup_error", "trajectory_path", "trace_digest")
 #: The key too, since the queue compares whole sets and two seats can swap values.
 SCORE_COLUMNS = ", ".join(("trial_id", "seat_name", *BOARD_COLUMNS))

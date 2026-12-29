@@ -407,8 +407,8 @@ worker's `users` function and update trigger described below.
 A team's stored seats are a source since 2026-12-29 (STA-1838, migration
 `20261229_trial_team_member_triggers`). A `trial_team_members` row inserted, deleted, or changed in any
 column but its key sends `trial:<id>`, `job:<id>` and `run_group:<id>`, the group found as above, a retried
-slot's included. A trial with no job sends only its own subject. The three columns only run-folder readers
-see (`startup_error`, `trajectory_path`, `trace_digest`) are watched too, since the trial page shows them;
+slot's included. A trial with no job sends only its own subject. The three columns that mark no board
+(`startup_error`, `trajectory_path`, `trace_digest`) are watched too, since a read of the trial returns them;
 the notice names the trial and never the value. When a trial is deleted its seats go after it, so they can
 name only `trial:<id>`, and the trigger on `trials` names the job and the group.
 

@@ -80,8 +80,8 @@ they were.
      release still matches it.
    - `["team_roles"]` goes in a tuple of its own, `LATER_APART`, not in `APART`, which decides the first
      view.
-   - No part holds `startup_error`, `trajectory_path` or `trace_digest`, which only readers of the run
-     folder may see.
+   - No part holds `startup_error`, `trajectory_path` or `trace_digest`. A read of the trial already hides
+     `startup_error` from a viewer who does not own the run.
 6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
    shows the matching views with nothing to set up. A team's reward is never shown as a seat's score. Two
    lineups that differ in one seat are compared on the tasks they share, apart from the plain averages.
@@ -133,7 +133,7 @@ are timed again when they are built.
 
 - A result ingested again deletes and re-inserts its seats, so it marks the run's boards even when nothing
   changed. Rewards already work this way.
-- A column added to `trial_team_members` must join the triggers, or be named as shown only on the trial page.
+- A column added to `trial_team_members` must join the triggers, or be named as one no board holds.
   `test_trial_team_member_triggers.py` fails until it is.
 - When a trial is deleted its seats go after it, so their trigger finds no trial and queues nothing. The
   trigger on `trials` queues the family.
