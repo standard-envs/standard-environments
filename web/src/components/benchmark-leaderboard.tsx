@@ -193,6 +193,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const shown = page.items.length;
   const visibleColumns = COLUMNS.filter((heading) => !hidden.has(heading));
   const showRank = workflows?.modes.includes("team");
+  const groupingField = showsWorkflows(workflows) ? groupBy : undefined;
+  const emptyMessage = filters ? "No completed rounds match these filters." : "No completed benchmark rounds yet.";
   return (
     <>
       {toolbar}
@@ -221,7 +223,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                 {step && <th scope="col" className="px-2 py-1 font-normal">Step score · {step}</th>}
               </tr>
             </thead>
-            <WorkflowTableRows rows={page.items} competitor={roundCompetitor} groupBy={showsWorkflows(workflows) ? groupBy : undefined} step={step}
+            <WorkflowTableRows rows={page.items} competitor={roundCompetitor} groupBy={groupingField} step={step}
               total={page.total} columnCount={visibleColumns.length + Number(!!step) + Number(!!showRank)} render={(row, index) => {
                 // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
                 // so this suffix (like the time column's) is the only sign some tasks reported none.
@@ -285,7 +287,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           </FourRowScroll>
         </div>
       ) : (
-        <p className="py-2 text-faint">{filters ? "No completed rounds match these filters." : "No completed benchmark rounds yet."}</p>
+        <p className="py-2 text-faint">{emptyMessage}</p>
       )}
       </section>
       {leaderboard.progressPending && <p role="status">Loading round progress…</p>}

@@ -256,10 +256,14 @@ it.each(["Standard custom", "Model custom", "Model dataset"] as const)(
     if (!model) localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`,
       JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
     window.history.replaceState(null, "", `/benchmarks/custom/${ID}?leaderboard_group=${group.group_id}&group_by=role`);
-    const { count } = serve(({ read }) => read === "page" ? json({ ...(model ? modelPage() : standardPage), workflows })
-      : read === "summary" ? json({ ...(model ? settings() : standardGroups), workflows }) : undefined);
+    const { count } = serve(({ read }) => {
+      if (read === "page") return json({ ...(model ? modelPage() : standardPage), workflows });
+      if (read === "summary") return json({ ...(model ? settings() : standardGroups), workflows });
+      return undefined;
+    });
+    const ownerKind = kind === "Model dataset" ? "dataset" : "custom";
     mount(<section aria-label={ID}>{model ? <ModelGroupsLeaderboard benchmarkId={ID} devUserId="owner"
-      ownerKind={kind === "Model dataset" ? "dataset" : "custom"} /> : <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" />}</section>);
+      ownerKind={ownerKind} /> : <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" />}</section>);
     await screen.findByRole("table", { name: "Ranked configurations" });
     const before = count("page");
     await act(async () => { replica.publish(() => undefined); });

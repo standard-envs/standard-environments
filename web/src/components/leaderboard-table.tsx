@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderboard-columns";
 import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
 import { comparisonCompetitor, stepScore, WorkflowTableRows } from "@/components/team-analytics/workflow-table";
@@ -232,11 +232,17 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
           <table aria-label="Ranked configurations" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left font-mono text-xs">
             <thead className="bg-[color:color-mix(in_oklab,var(--panel),gray_20%)]"><tr>{visible.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}{step && <th scope="col" className="p-2">Step score · {step}</th>}</tr></thead>
             <WorkflowTableRows rows={rows} competitor={comparisonCompetitor} groupBy={groupBy} step={step} total={total} columnCount={visible.length + Number(!!step)}
-              render={/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => { const usage = leaderboardRoundUsageCells(row, row.usage); return (
+              render={/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => {
+                const usage = leaderboardRoundUsageCells(row, row.usage);
+                let competitor: ReactNode;
+                if (row.team) competitor = <TeamRosterDisclosure team={row.team} />;
+                else if (row.competitor_kind === "unresolved") competitor = "Unresolved";
+                else competitor = modelLabel(row.configuration);
+                return (
                 <tr key={row.model_group_id ?? row.configuration_id} className={`border-t border-border-soft align-top${row.unfinished ? " text-muted" : ""}`}>
                   {!hidden.has("Rank") && <td className="p-2">{row.rank ?? "—"}</td>}
                   {modelGroups && !hidden.has("Group") && <td className="p-2">{row.model_group_name}</td>}
-                  {!hidden.has("Model") && <td className="p-2">{row.team ? <TeamRosterDisclosure team={row.team} /> : row.competitor_kind === "unresolved" ? "Unresolved" : modelLabel(row.configuration)}</td>}
+                  {!hidden.has("Model") && <td className="p-2">{competitor}</td>}
                   {!hidden.has("Harness / version") && <td className="p-2">{row.team ? "—" : `${row.configuration.harness} / ${row.configuration.harnessVersion}`}</td>}
                   {!hidden.has("Reasoning") && <td className="p-2">{row.team ? "—" : effortLabel(row.configuration)}</td>}
                   {!hidden.has("Mean score") && <td className="p-2" title={row.mean_score?.toFixed(12)}>

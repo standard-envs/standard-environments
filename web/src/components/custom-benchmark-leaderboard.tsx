@@ -42,6 +42,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   useClearWorkflowScope(devUserId, refused, live.freshAfter, !!query.data);
   const data = query.data;
   const workflows = mergeWorkflows(data?.workflows, groupsQuery.data?.workflows);
+  const groupingField = showsWorkflows(workflows) ? groupBy : undefined;
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
   const toolbar = !withdrawn && <TeamFacetBar scope={scope} workflows={workflows} rows={data ? [...data.items, ...data.incomplete].map(comparisonCompetitor) : []} />;
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
@@ -111,7 +112,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
         <p>No configuration has completed every task for this revision yet.</p>
       ) : (
         <LeaderboardTable key={devUserId} rows={data.items} benchmarkId={benchmarkId} offset={offset} sort={sort} setSort={setSort}
-          filters={filters} groupBy={showsWorkflows(workflows) ? groupBy : undefined} step={step} total={data.total} />
+          filters={filters} groupBy={groupingField} step={step} total={data.total} />
       )}
       {data.total > data.limit || offset > 0 ? (
         <nav aria-label="Leaderboard pages">

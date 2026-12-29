@@ -91,7 +91,7 @@ function FilterForm({ filters, rows, workflows, team, apply }: {
 
   return <form onSubmit={submit} className="space-y-2">
     {team && indices.map((index) => <fieldset key={index} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-end gap-2">
-      <legend className="mb-1 text-muted">{index === 0 ? "Seat filter" : index === 1 ? "Second seat filter" : `Seat filter ${index + 1}`}</legend>
+      <legend className="mb-1 text-muted">{["Seat filter", "Second seat filter"][index] ?? `Seat filter ${index + 1}`}</legend>
       {(Object.keys(SEAT_FIELDS) as (keyof typeof SEAT_FIELDS)[]).map((field) => <SuggestionInput key={field}
         label={SEAT_FIELDS[field]} name={`${index}:${field}`} choices={choices[field]} values={held[index]?.[field]} />)}
       {keys.map((key) => <SuggestionInput key={key} label={`Label: ${key}`} name={`${index}:label:${key}`}

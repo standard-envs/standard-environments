@@ -66,7 +66,10 @@ function writeScope(filters?: FacetFilters, groupBy = "", replace = false) {
   appendFacetFilters(query, filters);
   for (const name of PARAMS) url.searchParams.delete(name);
   for (const [name, value] of query) {
-    url.searchParams.set(name === "seat_filters" ? "seat_filter" : name === "competitor_kind" ? "kind" : name, value);
+    let parameter = name;
+    if (name === "seat_filters") parameter = "seat_filter";
+    else if (name === "competitor_kind") parameter = "kind";
+    url.searchParams.set(parameter, value);
   }
   if (groupBy) url.searchParams.set("group_by", groupBy);
   if (url.href === previous) return;

@@ -1076,6 +1076,8 @@ export function IncompleteRoundProgress({
   const missingCount = progress.missingTaskTotal;
   const configuration = progress.configuration;
   const routes = routesText(configuration);
+  const competitor = progress.competitorKind === "unresolved"
+    ? `Unresolved · round #${progress.roundNumber}` : setupLine(configuration, progress.roundNumber);
   return (
     <section aria-label="Incomplete benchmark round">
       <h3 className="mb-2 text-faint">
@@ -1105,7 +1107,7 @@ export function IncompleteRoundProgress({
       />
       <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
       {progress.team ? <TeamRosterDisclosure key={configuration.digest} team={progress.team} /> : <p className="mt-1 text-faint">
-        {progress.competitorKind === "unresolved" ? `Unresolved · round #${progress.roundNumber}` : setupLine(configuration, progress.roundNumber)}
+        {competitor}
       </p>}
       {routes ? <p className="mt-1 text-faint">{routes}</p> : null}
       <p className="mt-1 text-faint">
