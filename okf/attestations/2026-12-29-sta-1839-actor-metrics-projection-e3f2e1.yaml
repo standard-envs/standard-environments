@@ -77,8 +77,8 @@
   details: "STA-1839: seat prices read the stored OpenRouter list at any age; seat_tokens and seat_recorded_cost are public names now."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T09:43:17.577367Z"
+  at: "2026-12-29T10:34:59.879201Z"
   kind: reread
   status: pass
-  method: "Read the section 'Seat and step metrics' against actor_metrics.py (expect, observe, rows, _seated, _seat, _phase, _trace_calls, actor_pass, save_actor_rows), _bundled in seat_cost.py, _agent_directories and _team_seat_directories in retained_agent_metadata.py and save_trial_display, and earlier the backfill paragraph against backfill_display_jobs. The rest of the note was not re-read."
-  details: "STA-1839: one row for each seat and each step, none past 1,024 of either, saved 500 to a statement; seats that ran in steps keep empty rows until STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows; a trace's turn is priced at its own time."
+  method: "Read the bullets on cost and call counts in 'Seat and step metrics' against ActorPass._seat, seat_cost and seat_recorded_cost at this change, and earlier the whole section against actor_metrics.py, _bundled in seat_cost.py, _agent_directories and _team_seat_directories in retained_agent_metadata.py and save_trial_display, and the backfill paragraph against backfill_display_jobs. The rest of the note was not re-read."
+  details: "STA-1839: one row for each seat and each step, none past 1,024 of either, saved 500 to a statement; seats that ran in steps keep empty rows until STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows; a trace's turn is priced at its own time; calls that only the trace counted stay unpriced."

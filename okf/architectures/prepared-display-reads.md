@@ -187,7 +187,8 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls.
 - A seat's cost is the amount of `team_evidence.seat_recorded_cost`: its trace's own total, else its hub's when
   that priced every call. Else its hub's calls are priced, or else its trace's, and last comes the estimate that
-  its CLI sealed. With no call to price and no such estimate, the call counts and the partial sum come from the
+  its CLI sealed. If the trace's turns with output tokens made more calls than the hub's count, the rest are unpriced.
+  With no call to price and no such estimate, the call counts and the partial sum come from the
   hub's `usage.json`, less the calls its log shows were not billed. A CLI's estimate stays in
   `estimated_cost_usd`, also when Harbor copied it as a step's cost (`harness_estimate_total`). A trace's turn is
   priced at its own time. A call whose cached or written count is unknown has no price if those have a rate of their own.

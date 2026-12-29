@@ -714,6 +714,29 @@ def test_a_hub_that_kept_no_call_log_still_counts_its_calls(
 
 
 @pytest.mark.parametrize(
+    ("turn", "expected"),
+    [
+        ({"metrics": _usage(700, 7)}, (None, None, 1, 2)),
+        ({"metrics": _usage(700, 7), "llm_call_count": 4}, (None, None, 1, 5)),
+        # As Claude Code's converter writes a refused request, which used no tokens.
+        ({"model_name": "<synthetic>", "llm_call_count": 1}, (0.1, None, 1, 1)),
+    ],
+    ids=["one call", "four calls", "an API error"],
+)
+def test_a_call_that_only_the_trace_recorded_leaves_the_hubs_sum_partial(
+    tmp_path: Path, turn: dict[str, Any], expected: tuple[Any, ...]
+) -> None:
+    """The hub's log can miss a call that the seat's own trace counted tokens for."""
+    logged = _turn(0, metrics=_usage(700, 7))
+    trace = _trace("claude-code", LISTED, logged, _turn(9, **turn))
+    call = _hub_call("dev", LISTED, _tokens(700, 7), 0.1)
+    _write(tmp_path, _one_seat("dev", trace, call))
+    row = _extract(tmp_path)[("", "dev")]
+    assert _picked(row, *COST) == expected
+    assert row["document"]["metrics"]["known_cost_usd"]["value"] == 0.1
+
+
+@pytest.mark.parametrize(
     ("homes", "seats", "passes"),
     [
         (["agent"], [f"dev{n}" for n in range(20)], 2),

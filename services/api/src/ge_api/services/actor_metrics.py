@@ -453,22 +453,25 @@ class ActorPass:
             traced, mapping(entry.get("tokens")), tokens[0], tokens[1]
         )
         # The amount its `trial_team_members` row records, else a price for each call.
-        calls = hub.calls.get(seat) or (trace.calls if trace else [])
+        turns = trace.calls if trace else []
+        calls = hub.calls.get(seat) or turns
         sealed = {"usd": usage.get("total_cost_usd")}
         amount, _ = seat_recorded_cost(sealed, summary or TeamUsageSummary())
         asked = (summary.requests if summary else None) or 0
         if amount is not None:
-            traced_calls = sum(c.requests for c in trace.calls) if trace else 0
-            hubs = sealed["usd"] is None
-            cost = _own_cost(amount, max(asked if hubs else traced_calls, 1))
+            made = sum(c.requests for c in turns)
+            cost = _own_cost(amount, max(asked if sealed["usd"] is None else made, 1))
         else:
             counted = seat in hub.calls or not calls
             missing = max(asked - hub.logged[seat], 0) if counted else 0
+            # The log can miss a traced call. A turn with no tokens may be an API error.
+            used = sum(c.requests for c in turns if c.output is not None)
+            made = sum(c.requests for c in calls) + missing
             cost = seat_cost(
                 calls,
                 prices=self.prices,
                 route=self.routes.get(seat),
-                total_requests=sum(c.requests for c in calls) + missing,
+                total_requests=max(made, used),
             )
             if not calls and summary is not None and summary.cost_usd is not None:
                 # No call to price: the hub's own sum over those it priced.
@@ -710,6 +713,7 @@ async def save_actor_rows(
 ) -> None:
     """Replace a trial's rows; a read one outlives its files, an unchanged one stays."""
     table = TrialActorMetricProjection
+    phases = [row for row in rows if row["kind"] == "phase"]
     rewards = {
         row.dimension: row.value
         for row in await session.execute(
@@ -717,22 +721,15 @@ async def save_actor_rows(
                 TrialReward.trial_id == trial_id,
                 TrialReward.status == "scored",
                 TrialReward.dimension
-                == sa.any_(
-                    text_array(
-                        f"{row['phase']}/reward"
-                        for row in rows
-                        if row["kind"] == "phase"
-                    )
-                ),
+                == sa.any_(text_array(f"{row['phase']}/reward" for row in phases)),
             )
         )
     }
     # Review finding (a reward written later leaves this stale) shown invalid: each
     # writer of a step's reward changes `harbor_payload` in its commit, which is part of
     # the source revision and queues this pass again (`trial_display_enqueue`).
-    for row in rows:
-        if row["kind"] == "phase":
-            row["score"] = rewards.get(f"{row['phase']}/reward")
+    for row in phases:
+        row["score"] = rewards.get(f"{row['phase']}/reward")
     found = {(row["phase"], row["actor"]) for row in rows}
     stored = await lock_actor_rows(session, [trial_id])
     gone = [key for key in stored if key not in found]
