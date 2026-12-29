@@ -144,9 +144,12 @@ nightly window this ADR first set.
    grants, as it already does for the VM's runtime account; it reads the `ge` image
    repository to do so (#854). Since 2026-10-26 it reads the Zero VM's metadata and report, and
    Deploy writes `zero.json` beside `release.json`; the Zero VM is woken and reports the same way. Since 2026-10-30 it also sets the
-   `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), and since
-   2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`). It holds
-   nothing else. The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
+   `ge-billing` job's image, acting as the runtime account (`billing_job.tf`), since
+   2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`), and since
+   2026-12-29 (STA-1845) it acts as `ge-dev-sandbox-baker` and holds job-scoped
+   `geDevSandboxBakeDeployer` on `ge-sandbox-base-bake` (`sandbox_bake_job.tf`,
+   alongside existing sandbox gateway and temporary host-bake grants in
+   `infra/sandboxes`). The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
    `reuse-port.cjs` because it already drains and exits on `SIGTERM`) carries the workers'
    `stop_grace_period` of 150 s for open requests. Web keeps Docker's 10 s default:
    `images/web/reuse-port.cjs` attaches `SIGTERM`/`SIGINT` drain handlers once per HTTP server at

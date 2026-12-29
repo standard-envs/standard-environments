@@ -47,3 +47,24 @@
   status: unknown
   method: "Dependency-only: Searched both dependent notes for sandbox, bake, baker, ge-sandbox-base-bake, host image, and deployer (zero matches). Did not reread capacity or billing metering sections."
   details: "GCP control plane adds Cloud Run sandbox bake job, dedicated baker SA, additive IAM, and alerts; billing cost class attribution lands in hosted PR 2."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:41:06.676556Z"
+  kind: reread
+  status: pass
+  method: "Read decision 7 deployer grants against infra/control-plane/dev/sandbox_bake_job.tf, main_vm.tf, and infra/sandboxes/{accounts,buckets,events,kms}.tf. Other ADR-0011 decisions were outside this reread."
+  details: "Records the deployer's serviceAccountUser on ge-dev-sandbox-baker and job-scoped geDevSandboxBakeDeployer grant on ge-sandbox-base-bake."
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:41:09.988972Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0042 against google_logging_metric.org_spend_threshold and google_monitoring_alert_policy.org_spend_threshold in infra/control-plane/dev/alerting.tf:134-185; both resources are unchanged by the added sandbox_bake_* alert policies."
+  details: "Attestation only: alerting.tf adds sandbox_bake_failures and sandbox_bake_update_failures without modifying org_spend_threshold."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:41:13.477080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched ADR-0028 for sandbox, bake, baker, alerting, and main_vm (zero matches). Did not reread release-workflow decisions."
+  details: "ADR-0011 updates deployer Terraform grants for ge-sandbox-base-bake; Deploy workflow dispatch lands in PR 5."
