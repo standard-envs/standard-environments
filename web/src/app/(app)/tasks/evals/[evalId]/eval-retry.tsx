@@ -12,21 +12,26 @@ import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import {
-  type EvalRetryForm, type EvalRetryRequest, fetchEvalRetryForm, refinementKeys, retryEval,
+  type EvalRetryForm, fetchEvalRetryForm, refinementKeys, retryEval, retryLimit,
 } from "@/data/refinement-client";
 
 import { evalHref } from "../../evals-list";
 import { signInOf } from "../../workflows/[workflowId]/rounds/[roundId]/eval/eval-role-field";
-import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
+import { pressFailure, pressRefused } from "../../workflows/[workflowId]/workflow-run-actions";
 
 const draftSchema = z.object({
   id: z.uuid(),
   edits: z.record(z.string(), z.string()),
   picks: z.record(z.string(), z.string()),
+  submitted: z.object({
+    roles: z.record(z.string(), z.uuid().nullable()),
+    limits: z.partialRecord(retryLimit, z.number().nullable()),
+  }).optional(),
 });
 type Draft = z.infer<typeof draftSchema>;
+type Submission = NonNullable<Draft["submitted"]>;
 
-/** Keep the UUID alongside the edits so reopening a tab after a lost answer can repeat the request. */
+/** Keep the submitted inputs separate from any edits made after a lost response. */
 function save(slot: string, draft: Draft): Draft {
   try {
     window.sessionStorage.setItem(slot, JSON.stringify(draft));
@@ -36,31 +41,44 @@ function save(slot: string, draft: Draft): Draft {
   return draft;
 }
 
-/** Only edits override the saved build. An empty edit resets a limit to the engine default. */
-function restore(slot: string): Draft {
+/** Restore this viewer's draft for the parent eval in this tab. */
+function restore(slot: string, current?: Draft): Draft {
   try {
     const read = draftSchema.safeParse(JSON.parse(window.sessionStorage.getItem(slot) ?? "null"));
     if (read.success) return read.data;
   } catch {
-    // A discarded or inaccessible draft starts a new request.
+    // Keep the open form's draft if the browser blocks storage.
   }
-  return save(slot, { id: crypto.randomUUID(), edits: {}, picks: {} });
+  return current ?? save(slot, { id: crypto.randomUUID(), edits: {}, picks: {} });
 }
 
 /** Read under the detail key so eval notices refresh the offer along with the parent. */
 export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }) {
   const client = useQueryClient();
   const slot = `ge.eval-retry.v1:${userId}:${evalId}`;
+  const [draft, setDraft] = useState(() => restore(slot));
+  /** Save before dispatch so a reload during the request can recover it too. */
+  const update = (next: Draft) => setDraft(save(slot, next));
   const read = useQuery({
     queryKey: [...refinementKeys.eval(userId, evalId), "retry-form"],
     queryFn: ({ signal }) => fetchEvalRetryForm(evalId, signal),
     retry: false,
   });
   const start = useMutation({
-    mutationFn: (sent: EvalRetryRequest) => retryEval(evalId, sent),
-    onSuccess: (_, sent) => {
-      const current = restore(slot);
-      if (current.id === sent.id) save(slot, { ...current, id: crypto.randomUUID() });
+    mutationFn: ({ roles, limits }: Submission) => retryEval(evalId, { id: draft.id, roles, ...limits }),
+    onMutate: (submitted) => {
+      update({ ...draft, submitted });
+      return draft.submitted;
+    },
+    onError: (error, _, previous) => {
+      if (!pressRefused(error)) return;
+      // A rejected second press cannot rule out a lost answer to the first.
+      const current = restore(slot, draft);
+      if (current.id === draft.id) update({ ...current, submitted: previous });
+    },
+    onSuccess: () => {
+      const current = restore(slot, draft);
+      if (current.id === draft.id) save(slot, { ...current, id: crypto.randomUUID(), submitted: undefined });
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
     },
   });
@@ -77,29 +95,41 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
   }
   if (!read.data) return null;
   const form = read.data.retry_form;
-  if (form.refused) return <Failure text={form.refused.summary} />;
+  const { submitted } = draft;
   const action = form.actions.find((item) => item.id === "start");
-  if (!action) return null;
+  if (form.refused && !submitted) return <Failure text={form.refused.summary} />;
+  if (!form.refused && !action) return null;
   return (
     <section aria-label="Retry team build" className="surface-card space-y-3 px-4 py-3 text-[12px]">
       <h2 className="text-[14px] font-medium">Retry team build</h2>
-      <RetryFields userId={userId} slot={slot} data={read.data} action={action} send={start.mutate} busy={start.isPending} />
+      {form.refused && submitted ? (
+        <>
+          <Failure text={form.refused.summary} />
+          <p>Check for the retry you already submitted using its original settings.</p>
+          <button className="button-secondary" disabled={start.isPending} onClick={() => start.mutate(submitted)}>
+            {start.isPending ? "Checking…" : "Recover retry"}
+          </button>
+        </>
+      ) : null}
+      {!form.refused && action ? (
+        <RetryFields userId={userId} draft={draft} update={update} data={read.data} action={action} send={start.mutate} busy={start.isPending} />
+      ) : null}
       {start.isError ? <Failure text={pressFailure(start.error, "eval")} /> : null}
     </section>
   );
 }
 
 /** Present the original agents and gates with a credential selector for each required role. */
-function RetryFields({ userId, slot, data, action, send, busy }: {
+function RetryFields({ userId, draft, update, data, action, send, busy }: {
   userId: string;
-  slot: string;
+  draft: Draft;
+  update: (draft: Draft) => void;
   data: EvalRetryForm;
   action: EvalRetryForm["retry_form"]["actions"][number];
-  send: (request: EvalRetryRequest) => void;
+  send: (request: Submission) => void;
   busy: boolean;
 }) {
   const { workflow_id: workflowId, lane, retry_form: form } = data;
-  const [draft, setDraft] = useState(() => restore(slot));
   useFollowPlugins(true);
   const credentials = useRefinementCredentials(userId, workflowId, lane || undefined, true);
   if (!form.roles || !form.gates) return null;
@@ -124,12 +154,12 @@ function RetryFields({ userId, slot, data, action, send, busy }: {
     for (const { role, pick } of roles) {
       if (role in draft.picks) picks[role] = pick || null;
     }
-    const body: EvalRetryRequest = { id: draft.id, roles: picks };
+    const limits: Submission["limits"] = {};
     for (const field of form.fields) {
       const value = draft.edits[field.name];
-      if (value !== undefined) body[field.name] = value === "" ? null : Number(value);
+      if (value !== undefined) limits[field.name] = value === "" ? null : Number(value);
     }
-    send(body);
+    send({ roles: picks, limits });
   }
   return (
     <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
@@ -144,7 +174,7 @@ function RetryFields({ userId, slot, data, action, send, busy }: {
                 aria-label={`${label} sign-in or key`}
                 className="input h-8 min-w-0 w-full"
                 value={pick}
-                onChange={(event) => setDraft(save(slot, { ...draft, picks: { ...draft.picks, [role]: event.target.value } }))}
+                onChange={(event) => update({ ...draft, picks: { ...draft.picks, [role]: event.target.value } })}
               >
                 <option value="">{signIn.unpicked}</option>
                 {missing ? <option value={pick} disabled>Unavailable</option> : null}
@@ -170,7 +200,7 @@ function RetryFields({ userId, slot, data, action, send, busy }: {
               type="number" aria-label={field.label} min={field.minimum} max={field.maximum}
               className="input h-8 min-w-0 w-full"
               value={draft.edits[field.name] ?? field.default ?? ""}
-              onChange={(event) => setDraft(save(slot, { ...draft, edits: { ...draft.edits, [field.name]: event.target.value } }))}
+              onChange={(event) => update({ ...draft, edits: { ...draft.edits, [field.name]: event.target.value } })}
             />
             {field.help ? <span className="text-[11px] text-muted">{field.help}</span> : null}
           </label>

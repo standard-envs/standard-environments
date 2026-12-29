@@ -2503,7 +2503,7 @@ export async function resumeEval(evalId: string, body: EvalResumeRequest): Promi
 }
 
 const retryAgent = z.object({ cli: z.string(), model: z.string(), effort: z.string() });
-const retryLimit = z.enum([
+export const retryLimit = z.enum([
   "builder_timeout_minutes", "plan_timeout_minutes", "create_timeout_minutes", "repair_timeout_minutes",
   "review_timeout_minutes", "image_timeout_minutes", "verifier_timeout_minutes", "max_tasks", "repair_rounds",
 ]);

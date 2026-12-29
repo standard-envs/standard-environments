@@ -902,8 +902,10 @@ The signed-in owner's POST rechecks ownership. When the form offers the build,
 the app commits explicit picks under the request UUID for the fixed roles and CLIs.
 A refused form leaves picks intact so the service can still return an existing child.
 The service receives the UUID and supplied numeric limits. Omission retains a
-limit and null resets it. The tab keeps the UUID with the edits by viewer and
-parent so a repeated submission can recover a lost response.
+limit and null resets it. For each viewer and parent the tab keeps the request
+UUID and submitted credential IDs and limits separate from later edits. After
+a lost response, a refused form offers **Recover retry** to resend those inputs
+with the same UUID. A successful response clears the submission and renews the UUID.
 
 `GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (STA-1871)
 forward the service's owner-only Eval library reads with a claim naming the caller as

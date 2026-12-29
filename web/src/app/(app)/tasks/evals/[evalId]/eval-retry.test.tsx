@@ -30,6 +30,7 @@ const form = {
   actions: [{ id: "start", enabled: true, label: "Retry build", why_not: null, input: [] }],
   refused: null,
 };
+const expired = { ...form, roles: null, mapped: null, gates: null, fields: [], actions: [], refused: note("Map the workflow again.") };
 
 /** A team build with one optional credential and a child created on the first press. */
 function app(status = "failed") {
@@ -38,7 +39,7 @@ function app(status = "failed") {
     offer: form as object,
     readStatus: 200,
     sent: [] as Record<string, unknown>[],
-    lost: false,
+    postStatus: 200,
     available: true,
   };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -55,7 +56,8 @@ function app(status = "failed") {
     }
     if (url.endsWith(`/evals/${EVAL}/retry`) && init?.method === "POST") {
       state.sent.push(JSON.parse(String(init.body)));
-      if (state.lost) return Response.json({}, { status: 503 });
+      if (state.postStatus === 503) return Response.json({}, { status: 503 });
+      if (state.postStatus === 409) return Response.json({ detail: "Choose another key." }, { status: 409 });
       return Response.json(evalDocument({ id: "eval-child", retry_of: EVAL }));
     }
     throw new Error(`Unexpected URL ${url}`);
@@ -80,7 +82,7 @@ afterEach(() => {
 
 it("keeps fixed settings and a tab's request across a lost answer, linking the child", async () => {
   const state = app();
-  state.lost = true;
+  state.postStatus = 503;
   const page = open();
   expect(page.container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
   const send = await screen.findByRole("button", { name: "Retry build" });
@@ -97,7 +99,7 @@ it("keeps fixed settings and a tab's request across a lost answer, linking the c
     id: expect.stringMatching(/^[a-f0-9-]{36}$/), roles: { builder: KEY }, image_timeout_minutes: null, repair_rounds: 0,
   });
   page.unmount();
-  state.lost = false;
+  state.postStatus = 200;
   open();
   expect(await screen.findByLabelText("Builder sign-in or key")).toHaveValue(KEY);
   fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
@@ -105,14 +107,57 @@ it("keeps fixed settings and a tab's request across a lost answer, linking the c
   expect(state.sent[1]).toEqual(state.sent[0]);
 });
 
+it("recovers the submitted retry after a lost reply and an expired map, ignoring later edits", async () => {
+  const state = app();
+  state.postStatus = 503;
+  const page = open();
+  fireEvent.change(await screen.findByLabelText("Builder sign-in or key"), { target: { value: KEY } });
+  fireEvent.change(screen.getByLabelText("Build each image"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/already be under way/);
+  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "3" } });
+  page.unmount();
+
+  state.postStatus = 200;
+  state.offer = expired;
+  const reopened = open();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Map the workflow again.");
+  expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Recover retry" }));
+  expect(await screen.findByRole("link", { name: "Open retry" })).toHaveAttribute("href", "/tasks/evals/eval-child");
+  expect(state.sent[1]).toEqual({
+    id: state.sent[0].id, roles: { builder: KEY }, image_timeout_minutes: null, repair_rounds: 0,
+  });
+  reopened.unmount();
+  open();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Map the workflow again.");
+  expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
+});
+
+it("does not offer recovery for a rejected retry after the map expires", async () => {
+  const state = app();
+  state.postStatus = 409;
+  const page = open();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry build" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose another key.");
+  page.unmount();
+  state.offer = expired;
+  open();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Map the workflow again.");
+  expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
+});
+
 it("withdraws a cancelled build's offer on a live refusal", async () => {
   const state = app("cancelled");
   open();
   await screen.findByRole("button", { name: "Retry build" });
-  state.offer = { ...form, roles: null, mapped: null, gates: null, fields: [], actions: [], refused: note("Map the workflow again.") };
+  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "1" } });
+  state.offer = expired;
   act(() => emitChange([`refinement_evals:${USER}`]));
   expect(await screen.findByRole("alert")).toHaveTextContent("Map the workflow again.");
   expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
 });
 
 it("keeps the eval readable when retry is unavailable and rechecks the offer on demand", async () => {
