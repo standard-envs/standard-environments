@@ -109,6 +109,8 @@ metrics also record the scored and total task counts.
 `ge-ingest public-scores import <jsonl_path> [--apply | --dry-run] [--report <path>]`
 validates `schema_version: 1` JSONL rows, resolves canonical identities, and
 upserts into `task_public_score_snapshots` or `benchmark_public_score_snapshots`.
+The JSONL decoder rejects repeated keys in every object, including nested model
+score maps, and reports the line as invalid.
 Task rows carry `task_name` and no `split_name`; benchmark rows carry `split_name`
 (`""` for total) and no `task_name`. Validation rejects non-finite numbers, NUL
 or unpaired surrogate characters, booleans or strings in numeric fields, invalid

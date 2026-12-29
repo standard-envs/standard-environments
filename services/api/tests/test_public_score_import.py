@@ -280,6 +280,32 @@ def test_parse_rejects_malformed_and_inconsistent_records(raw: str, match: str) 
     assert match in result
 
 
+@pytest.mark.parametrize(
+    ("raw", "key"),
+    [
+        ('{"benchmark": "other", ' + json.dumps(_task_payload())[1:], "benchmark"),
+        (
+            '{"source_revision": "'
+            + "b" * 40
+            + '", '
+            + json.dumps(_benchmark_payload())[1:],
+            "source_revision",
+        ),
+        (
+            json.dumps(_task_payload()).replace(
+                '"alpha": 0.25', r'"\u0061lpha": 0.5, "alpha": 0.25'
+            ),
+            "alpha",
+        ),
+    ],
+    ids=["task-benchmark", "benchmark-source-revision", "escaped-model-name"],
+)
+def test_parse_rejects_duplicate_json_keys(raw: str, key: str) -> None:
+    """Repeated identity and score keys produce a line-level diagnostic."""
+    result = parse_public_score_line(7, raw)
+    assert result == f"line 7: not JSON JSONB can store (duplicate key {key!r})"
+
+
 def test_upsert_statements_pin_pks_and_guard_noops() -> None:
     """PostgreSQL upserts use P2 primary keys and IS DISTINCT FROM guards."""
     task_id = uuid4()

@@ -303,6 +303,33 @@ def _holds_invalid_text(value: Any) -> bool:
     return False
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject repeated keys before a JSON object becomes a dictionary."""
+    data: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in data:
+            raise ValueError(f"duplicate key {key!r}")
+        data[key] = value
+    return data
+
+
+def _decode_strict_json_object(raw: str) -> dict[str, Any]:
+    """Decode one JSON object and reject text PostgreSQL JSONB cannot store."""
+    try:
+        data = json.loads(
+            raw, parse_constant=_refuse_constant, object_pairs_hook=_unique_json_object
+        )
+    except ValueError as exc:
+        raise ValueError(f"not JSON JSONB can store ({str(exc)[:120]})") from exc
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    if _holds_invalid_text(data):
+        raise ValueError(
+            "holds a NUL or unpaired surrogate character, which JSONB cannot store"
+        )
+    return data
+
+
 def _json_number(value: Any, field_name: str) -> float:
     """Require a finite JSON number and reject booleans and numeric strings."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -355,17 +382,7 @@ def _check_summary_fields(
 def parse_public_score_line(line_no: int, raw: str) -> ParsedPublicScoreRecord | str:
     """Parse and strictly validate one JSONL record, or return its error."""
     try:
-        data = json.loads(raw, parse_constant=_refuse_constant)
-    except ValueError as exc:
-        return f"line {line_no}: not JSON JSONB can store ({str(exc)[:120]})"
-    if not isinstance(data, dict):
-        return f"line {line_no}: expected a JSON object"
-    if _holds_invalid_text(data):
-        return (
-            f"line {line_no}: holds a NUL or unpaired surrogate character, "
-            "which JSONB cannot store"
-        )
-    try:
+        data = _decode_strict_json_object(raw)
         version = data.get("schema_version")
         if type(version) is not int or version != _SCHEMA_VERSION:
             raise ValueError(f"schema_version must be {_SCHEMA_VERSION}")
