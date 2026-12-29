@@ -381,7 +381,10 @@ function PublicationStatus({ task }: { task: EvalLibraryTask }) {
 /** How many files a task keeps, or why they are not available yet or any more. */
 function fileAvailability(task: EvalLibraryTask): { readonly words: string; readonly color: string } {
   const { status, count } = task.files;
-  if (status === "available") return { words: `${count} ${count === 1 ? "file" : "files"}`, color: "text-muted" };
+  if (status === "available") {
+    if (count === 0) return { words: "No files", color: "text-muted" };
+    return { words: `${count} ${count === 1 ? "file" : "files"}`, color: "text-muted" };
+  }
   if (status === "still_running") return { words: "Files still running", color: "text-warn" };
   if (status === "files_lost") return { words: "Files lost", color: "text-err" };
   return { words: plain(status), color: "text-muted" };

@@ -316,6 +316,7 @@ def test_tasks_guide_documents_the_eval_library_navigation_filters_and_states():
         "Needs setup",
         "Pull request",
         "Publication unconfirmed",
+        "No files",
         "Files still running",
         "Files lost",
         "Show more",

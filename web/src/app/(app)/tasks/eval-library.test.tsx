@@ -213,6 +213,16 @@ it("groups tasks by viewer-local day in API order and links each task to its eva
   expect(within(undated).queryByText("team")).not.toBeInTheDocument();
 });
 
+it("reads an available file summary with no files as No files", async () => {
+  app(() => page([rawTask({
+    files: { status: "available", count: 0, binary_count: 0, truncated_count: 0, archive: "available" },
+  })]));
+  renderLibrary();
+  const list = await screen.findByRole("list", { name: /Eval library tasks/ });
+  expect(within(list).getByText("No files")).toBeVisible();
+  expect(within(list).queryByText("0 files")).not.toBeInTheDocument();
+});
+
 it("encodes eval and task ids in the detail anchor link", () => {
   expect(libraryTaskHref({ evalId: "eval/a b", id: "task/a b" })).toBe(
     "/tasks/evals/eval%2Fa%20b#task-task%2Fa%20b",
