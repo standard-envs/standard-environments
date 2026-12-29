@@ -12,6 +12,7 @@ covers:
   - "web/src/lib/docs-block-types.ts"
   - "web/src/lib/public-docs.ts"
   - "web/src/components/docs/docs-blocks.tsx"
+  - "web/src/components/docs/docs-table-extension.tsx"
   - "web/src/components/docs/public-docs-block-scroll.tsx"
   - "web/src/app/docs/layout.tsx"
   - "web/src/app/docs/page.tsx"
@@ -76,6 +77,15 @@ Adjacent code blocks form one tabbed group, and a passage link into a hidden tab
 A quote with a blue, green, yellow or red background is a Note, Tip, Warning or Danger callout,
 and a numbered run with any nested children is drawn as steps. None of these needs a new
 stored block type.
+
+`DocsBlocks` accepts an optional `renderAfterTable?: (blockId: string) => ReactNode` callback for
+top-level `table` blocks with non-array table content. Non-nullish, non-false output renders in a
+keyed fragment immediately after the table wrapper, preserving block IDs, order, and discussion
+controls, and is not forwarded into nested child blocks. Only the signed-in published `DocsReader`
+supplies this callback, rendering `DocsTableExtension` (`web/src/components/docs/docs-table-extension.tsx`)
+with `{ slug, blockId }`. The default `DocsTableExtension` returns `null` with no imports or requests
+([ADR-0122](../adrs/adr-0122-in-app-docs-table-extensions.md)); public SSR, preview, history, and
+suggestion renderers omit the callback.
 
 Mermaid diagrams render locally into sanitized SVG images, in a white theme set at
 initialization that a diagram's own directives cannot change. Configuration

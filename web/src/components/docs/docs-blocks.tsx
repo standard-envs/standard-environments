@@ -252,7 +252,7 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
 }
 
 /** Read-only rendering shared by published pages, previews, and revision history. */
-export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string }) {
+export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId, renderAfterTable }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string; renderAfterTable?: (blockId: string) => ReactNode }) {
   const context: BlockContext = { onBlockClick, selectedBlockId, idPrefix, revealBlockId };
   const rendered: ReactNode[] = [];
   let index = 0;
@@ -277,6 +277,12 @@ export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "
       rendered.push(<DocsCodeTabs key={`tabs-${block.id}`} items={group.map(/** Label each sample for its tab. */ (item) => ({ id: item.id, label: docsCodeLabel(codeSource(item), item.props?.language) }))} revealBlockId={revealBlockId} renderPanel={/** Draw one sample with the shared tab strip when it is showing. */ (id, tabs) => <Block block={group.find(/** Find this panel's block. */ (item) => item.id === id)!} context={context} placement={{ codeHeader: tabs }} />} />);
     } else {
       rendered.push(<Block key={block.id} block={block} context={context} />);
+      if (block.type === "table" && block.content && !Array.isArray(block.content) && renderAfterTable) {
+        const after = renderAfterTable(block.id);
+        if (after != null && after !== false) {
+          rendered.push(<Fragment key={`after-${block.id}`}>{after}</Fragment>);
+        }
+      }
       index++;
     }
   }

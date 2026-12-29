@@ -92,7 +92,8 @@ Billing (STA-1799) is the public customer FAQ registered last (30 non-admin core
 covers model calls versus platform compute and outbound sandbox data, Personal versus shared
 payer, in-flight charges and accrued usage, the prepaid refusal with no amount and its link to
 Settings → Usage (STA-1856), owner-only Stripe
-Checkout top-up with the $5 minimum, and sandbox and paid-download credit. It carries no
+Checkout top-up with the $5 minimum, and sandbox and paid-download credit (linking to
+`/docs/sandboxes?docsBlock=sandboxes-sizes-table` for the `Sizes` table anchor). It carries no
 unpublished rates or private hosted owner guides, and `run-setup.json` is the only other
 guide linking it.
 `test_docs_seed_content.py` checks those points and that the stale unbilled-compute lines are gone.
