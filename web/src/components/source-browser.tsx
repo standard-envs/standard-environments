@@ -33,13 +33,41 @@ function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEn
   return [...entries.values()];
 }
 
-/** Every folder above *paths*, each once. */
-function foldersOf(paths: readonly string[]): string[] {
-  const folders = new Set<string>();
-  for (const path of paths) {
-    for (let cut = path.indexOf("/"); cut !== -1; cut = path.indexOf("/", cut + 1)) folders.add(path.slice(0, cut));
+const collator = new Intl.Collator();
+
+/** Build directory entries and missing ancestors for one folder page within the tree budget. */
+function folderEntries(folders: readonly string[]): ManifestEntry[] | null {
+  const entries = new Map<string, ManifestEntry>();
+  for (const folder of folders) {
+    if (entries.has(folder)) continue;
+    const missing: string[] = [folder];
+    for (let cut = folder.lastIndexOf("/"); cut > 0; cut = folder.lastIndexOf("/", cut - 1)) {
+      const parent = folder.slice(0, cut);
+      if (entries.has(parent)) break;
+      missing.push(parent);
+    }
+    if (entries.size + missing.length > MAX_TREE_ENTRIES) return null;
+    for (const path of missing) {
+      entries.set(path, {
+        path, directory: true, sizeBytes: null, mode: null, digest: null,
+      });
+    }
   }
-  return [...folders];
+  return [...entries.values()];
+}
+
+/** Every folder above *paths*, each once, ordered shallowest-first then alphabetically. */
+function foldersOf(paths: readonly string[]): string[] {
+  const depths = new Map<string, number>();
+  for (const path of paths) {
+    let depth = 0;
+    for (let cut = path.indexOf("/"); cut !== -1; cut = path.indexOf("/", cut + 1)) {
+      const folder = path.slice(0, cut);
+      if (!depths.has(folder)) depths.set(folder, depth);
+      depth += 1;
+    }
+  }
+  return [...depths.keys()].sort((a, b) => (depths.get(a)! - depths.get(b)!) || collator.compare(a, b));
 }
 
 /** Say which of the *total* rows this page shows, and step to the pages beside it. */
@@ -63,23 +91,25 @@ function PageSteps({ page, total, unit, previous, next, onPage }: {
   );
 }
 
-/** The full paths of one page of files, or of the folders above them, which get pages of their own. */
-function FlatPaths({ paths, path, onSelect, onSelectFolder }: {
+/** The full paths of one page of files or folders, paging ancestor folders in mixed mode. */
+function FlatPaths({ paths, path, onSelect, onSelectFolder, prePagedFolders = false }: {
   paths: readonly string[];
   path?: string;
   onSelect?: (path: string) => void;
   onSelectFolder?: (path: string) => void;
+  prePagedFolders?: boolean;
 }) {
   const [page, setPage] = useState(0);
-  const folders = onSelectFolder !== undefined;
-  const rows = useMemo(/** List the folders when a folder is what gets picked. */ () => folders ? foldersOf(paths) : paths, [paths, folders]);
+  const listAncestors = onSelectFolder !== undefined && !prePagedFolders;
+  const rows = useMemo(/** Derive ancestor folders only when caller passed file paths. */ () => listAncestors ? foldersOf(paths) : paths, [paths, listAncestors]);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
   const start = currentPage * PAGE_SIZE;
+  const visible = prePagedFolders ? rows : rows.slice(start, start + PAGE_SIZE);
   return (
     <div className="space-y-1 p-3 text-xs">
       <p>Showing full paths because this page has deeply nested folders.</p>
-      {folders && <PageSteps page={currentPage} total={rows.length} unit="folders above these files" previous="Previous folders" next="Next folders" onPage={setPage} />}
-      {rows.slice(start, start + PAGE_SIZE).map(/** Render a selectable full path when nesting exceeds the tree budget. */ (entry) => <button key={entry} title={entry}
+      {listAncestors && <PageSteps page={currentPage} total={rows.length} unit="folders above these files" previous="Previous folders" next="Next folders" onPage={setPage} />}
+      {visible.map(/** Render a selectable full path when nesting exceeds the tree budget. */ (entry) => <button key={entry} title={entry}
         aria-current={path === entry ? "true" : undefined}
         className="block w-full break-all text-left font-mono"
         onClick={/** Pick this folder, or open this file, from the flat path list. */ () => (onSelectFolder ?? onSelect)?.(entry)}>{entry}</button>)}
@@ -87,38 +117,48 @@ function FlatPaths({ paths, path, onSelect, onSelectFolder }: {
   );
 }
 
-/** Search all paths while constructing and displaying only the current page; files open with
- *  *onSelect*, and folders are offered with *onSelectFolder*. */
+/** Search all paths or folders while rendering one page; *onSelect* opens files and
+ *  *onSelectFolder* picks folders. */
 export const SourcePaths = memo(function SourcePaths({ tree, path, onSelect, onSelectFolder }: {
   tree: SourceTree;
   path?: string;
   onSelect?: (path: string) => void;
   onSelectFolder?: (path: string) => void;
 }) {
+  const folderMode = onSelectFolder !== undefined && onSelect === undefined;
+  const allFolders = useMemo(/** Extract unique folders once when picking folders. */ () => folderMode ? foldersOf(tree.paths) : [], [folderMode, tree.paths]);
+  const sourceRows = folderMode ? allFolders : tree.paths;
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState(/** Open the page containing the initially selected path. */ () => Math.floor(Math.max(0, tree.paths.indexOf(path ?? "")) / PAGE_SIZE));
-  const matches = useMemo(/** Filter the complete path list before pagination. */ () => {
+  const [page, setPage] = useState(/** Open the page containing the initially selected path. */ () => Math.floor(Math.max(0, sourceRows.indexOf(path ?? "")) / PAGE_SIZE));
+  const matches = useMemo(/** Filter the complete row list before pagination. */ () => {
     const needle = query.toLowerCase();
-    return needle ? tree.paths.filter(/** Match a path against the case-insensitive search. */ (path) => path.toLowerCase().includes(needle)) : tree.paths;
-  }, [tree.paths, query]);
+    return needle ? sourceRows.filter(/** Match a row against the case-insensitive search. */ (entry) => entry.toLowerCase().includes(needle)) : sourceRows;
+  }, [sourceRows, query]);
   const pageCount = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const start = currentPage * PAGE_SIZE;
-  const paths = useMemo(/** Select the bounded page of matching paths. */ () => matches.slice(start, start + PAGE_SIZE), [matches, start]);
-  const entries = useMemo(/** Build bounded file-tree entries for the visible page. */ () => pageEntries(paths, tree.sizes), [paths, tree.sizes]);
+  const pageRows = useMemo(/** Select the bounded page of matching paths or folders. */ () => matches.slice(start, start + PAGE_SIZE), [matches, start]);
+  const entries = useMemo(/** Build bounded tree entries for the visible page. */ () => folderMode ? folderEntries(pageRows) : pageEntries(pageRows, tree.sizes), [folderMode, pageRows, tree.sizes]);
+  const itemLabel = folderMode ? "folders" : "files";
+  const unit = query ? `matches · ${sourceRows.length} ${itemLabel} total` : itemLabel;
   return (
     <aside className={`max-h-[75vh] overflow-auto ${onSelect ? "border-b border-border lg:border-b-0 lg:border-r" : ""}`}>
       <div className="space-y-2 border-b border-border p-3 text-xs">
         <input type="search" aria-label="Search source paths" placeholder="Search source paths…"
           value={query} onChange={/** Restart at the first page when the path filter changes. */ (event) => { setQuery(event.target.value); setPage(0); }}
           className="w-full rounded border border-border bg-bg px-2 py-1" />
-        <PageSteps page={currentPage} total={matches.length} previous="Previous files" next="Next files" onPage={setPage}
-          unit={query ? `matches · ${tree.paths.length} files total` : "files"} />
+        <PageSteps page={currentPage} total={matches.length} unit={unit}
+          previous={folderMode ? "Previous folders" : "Previous files"}
+          next={folderMode ? "Next folders" : "Next files"} onPage={setPage} />
       </div>
-      {entries ? <FileTree key={`${query}-${currentPage}`} compact revealSelected
+      {folderMode && matches.length === 0 ? (
+        <p className="p-3.5 font-mono text-[11.5px] text-faint">
+          {query ? "No folders match." : "This repository has no folders."}
+        </p>
+      ) : entries ? <FileTree key={`${query}-${currentPage}`} compact revealSelected
         selectedPath={path} entries={entries} onSelectDirectory={onSelectFolder}
         onSelectFile={onSelect && (/** Open the source file selected in the tree. */ (entry) => onSelect(entry.path))} /> : (
-        <FlatPaths key={`${query}-${currentPage}`} paths={paths} path={path} onSelect={onSelect} onSelectFolder={onSelectFolder} />
+        <FlatPaths key={`${query}-${currentPage}`} paths={pageRows} path={path} onSelect={onSelect} onSelectFolder={onSelectFolder} prePagedFolders={folderMode} />
       )}
     </aside>
   );

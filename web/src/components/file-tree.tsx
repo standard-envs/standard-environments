@@ -17,9 +17,11 @@ import { formatBytes } from "@/lib/utils";
  * every ancestor directory is open.
  */
 
+const collator = new Intl.Collator();
+
 /** Sorted so a directory precedes its contents and siblings read alphabetically. */
 function ordered(entries: readonly ManifestEntry[]): readonly ManifestEntry[] {
-  return [...entries].sort((a, b) => a.path.localeCompare(b.path));
+  return [...entries].sort((a, b) => collator.compare(a.path, b.path));
 }
 
 function depthOf(path: string): number {
@@ -81,6 +83,7 @@ export function FileTree({
   const rows = ordered(entries);
   const files = rows.filter((entry) => !entry.directory);
   const directories = rows.length - files.length;
+  const foldersOnly = onSelectDirectory !== undefined && files.length === 0 && directories > 0;
   const bytes = files.reduce((total, file) => total + (file.sizeBytes ?? 0), 0);
   const visible = rows.filter((entry) => ancestorsOpen(entry.path, open));
 
@@ -109,7 +112,7 @@ export function FileTree({
       <table className="w-full border-collapse text-[12.5px]">
         <thead>
           <tr className="border-b border-border-soft text-left">
-            {(compact ? ["File", "Size"] : ["Path", "Mode", "Size", "Digest"]).map((heading) => (
+            {(compact ? (foldersOnly ? ["Folder", "Action"] : ["File", "Size"]) : ["Path", "Mode", "Size", "Digest"]).map((heading) => (
               <th key={heading} className="section-label px-3.5 py-2 font-semibold">
                 {heading}
               </th>
@@ -190,7 +193,9 @@ export function FileTree({
         </tbody>
       </table>
       <p className="px-3.5 py-2 font-mono text-[11px] text-faint">
-        {files.length} files · {directories} directories · {formatBytes(bytes)}
+        {foldersOnly
+          ? `${directories} ${directories === 1 ? "directory" : "directories"}`
+          : `${files.length} files · ${directories} directories · ${formatBytes(bytes)}`}
       </p>
     </div>
   );

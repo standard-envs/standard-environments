@@ -1779,8 +1779,13 @@ with no lanes says so in the viewer pane.
 When a workflow's `refinement` is not null, its row on Evaluations > Workflows also
 shows its repository and folder (`web/src/components/workflow-repository.tsx`). Its
 owner can link one, change it or unlink it; other readers see the names and no buttons. The picker lists the caller's
-connected repositories, then the files at the newest commit of the default branch
-(`GET /repo-sources/{id}/tree`), with a "Use folder" button on each folder. When GitHub
+connected repositories, then the folders at the newest commit of the default branch
+(`GET /repo-sources/{id}/tree`), with a "Use folder" button on each folder. In folder-picker
+mode (`SourcePaths` with `onSelectFolder` and no `onSelect`), folders are deduplicated,
+sorted shallowest-first then alphabetically, filtered across the full list by search, and
+paged 500 folders at a time so many files or subfolders under one directory do not push
+sibling top-level folders off page 1 (STA-1853). Pages whose folders plus ancestors exceed
+2,000 entries fall back to a flat list of that page's folder paths. When GitHub
 cuts that list short, the picker says so and offers only the whole repository.
 
 The row also shows what the refinement service knows (STA-1393,

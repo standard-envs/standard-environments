@@ -81,6 +81,34 @@ describe("FileTree", () => {
     );
   });
 
+  it("summarises directory-only picker entries without file count or zero bytes", () => {
+    const pick = vi.fn();
+    const { rerender } = render(
+      <FileTree
+        entries={[{ path: "plugins", directory: true, sizeBytes: null, digest: null, mode: null }]}
+        onSelectDirectory={pick}
+        compact
+      />,
+    );
+    expect(screen.getByRole("columnheader", { name: "Folder" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Action" })).toBeInTheDocument();
+    expect(screen.getByText("1 directory")).toBeInTheDocument();
+    expect(screen.queryByText(/0 files/)).toBeNull();
+    expect(screen.queryByText(/0 B/)).toBeNull();
+
+    rerender(
+      <FileTree
+        entries={[
+          { path: "evals", directory: true, sizeBytes: null, digest: null, mode: null },
+          { path: "plugins", directory: true, sizeBytes: null, digest: null, mode: null },
+        ]}
+        onSelectDirectory={pick}
+        compact
+      />,
+    );
+    expect(screen.getByText("2 directories")).toBeInTheDocument();
+  });
+
   it("summarises the tree from the manifest alone", () => {
     render(<FileTree entries={ENTRIES} />);
 

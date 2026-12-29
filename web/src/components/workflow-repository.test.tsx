@@ -106,6 +106,42 @@ it("says a cut-short tree has no folders to pick and still links the whole repos
   await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "" }]]));
 });
 
+it("shows top-level folders like plugins/ on page 1 when evals/ has over 500 files", async () => {
+  const user = userEvent.setup();
+  const evalFiles = Array.from({ length: 550 }, (_, n) => `evals/suite/file-${String(n).padStart(3, "0")}.toml`);
+  const paths = [...evalFiles, "plugins/rex-agent-team/plugin.json", "README.md"];
+  const { writes, row } = renderWorkflow({
+    refinement: { repository: LINK },
+    tree: [200, { ...TREE, paths, sizes: {} }],
+  });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Change" }));
+  expect(await workflow.findByText("1–4 of 4 folders")).toBeInTheDocument();
+  expect(workflow.getByRole("button", { name: "Use folder plugins" })).toBeInTheDocument();
+  await user.click(workflow.getByRole("button", { name: /^▸\s*plugins\/$/ }));
+  await user.click(workflow.getByRole("button", { name: "Use folder plugins/rex-agent-team" }));
+  await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "plugins/rex-agent-team" }]]));
+});
+
+it("keeps top-level folders like plugins/ on page 1 even when evals/ has over 500 subfolders", async () => {
+  const user = userEvent.setup();
+  const evalDirs = Array.from({ length: 550 }, (_, n) => `evals/task-${String(n).padStart(3, "0")}/task.toml`);
+  const paths = [...evalDirs, "plugins/rex-agent-team/plugin.json"];
+  const { writes, row } = renderWorkflow({
+    refinement: { repository: LINK },
+    tree: [200, { ...TREE, paths, sizes: {} }],
+  });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Change" }));
+  expect(await workflow.findByText("1–500 of 553 folders")).toBeInTheDocument();
+  expect(workflow.getByRole("button", { name: "Use folder plugins" })).toBeInTheDocument();
+  await user.type(workflow.getByLabelText("Search source paths"), "rex-agent-team");
+  expect(await workflow.findByText("1–1 of 1 matches · 553 folders total")).toBeInTheDocument();
+  await user.click(workflow.getByRole("button", { name: /^▸\s*plugins\/$/ }));
+  await user.click(workflow.getByRole("button", { name: "Use folder plugins/rex-agent-team" }));
+  await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "plugins/rex-agent-team" }]]));
+});
+
 it("offers the folder, not the file, when folders are nested too deeply for a tree", async () => {
   const user = userEvent.setup();
   const folder = Array.from({ length: 2100 }, () => "d").join("/");
@@ -127,31 +163,45 @@ it("offers the folders above a deeply nested one too", async () => {
   const { writes, row } = renderWorkflow({ refinement: { repository: LINK }, tree: [200, { ...TREE, paths, sizes: {} }] });
   const workflow = within(await row());
   await user.click(await workflow.findByRole("button", { name: "Change" }));
-  await workflow.findByText(/Showing full paths/);
-  await user.click(workflow.getByTitle("evals"));
+  expect(await workflow.findByText("1–500 of 2001 folders")).toBeInTheDocument();
+  await user.click(workflow.getByRole("button", { name: "Use folder evals" }));
   await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "evals" }]]));
 });
 
-it("pages the folders above deeply nested files, and starts again when the search changes", async () => {
+it("pages folders shallowest-first across deep trees, filters folders only, and resets on search", async () => {
   const user = userEvent.setup();
   const paths = Array.from({ length: 500 }, (_, n) => `r${n}/a/b/c/task.toml`);
   const { writes, row } = renderWorkflow({ refinement: { repository: LINK }, tree: [200, { ...TREE, paths, sizes: {} }] });
   const workflow = within(await row());
   await user.click(await workflow.findByRole("button", { name: "Change" }));
-  expect(await workflow.findByText("1–500 of 2000 folders above these files")).toBeInTheDocument();
-  expect(workflow.getAllByTitle(/^r\d/)).toHaveLength(500);
-  expect(workflow.queryByTitle("r125")).toBeNull();
+  expect(await workflow.findByText("1–500 of 2000 folders")).toBeInTheDocument();
+  expect(workflow.getByRole("button", { name: "Use folder r125" })).toBeInTheDocument();
   const next = workflow.getByRole("button", { name: "Next folders" });
   await user.click(next);
   await user.click(next);
   await user.click(next);
-  expect(workflow.getByTitle("r499/a/b/c")).toBeInTheDocument();
+  expect(await workflow.findByText("1501–2000 of 2000 folders")).toBeInTheDocument();
   expect(next).toBeDisabled();
   await user.type(workflow.getByLabelText("Search source paths"), "k");
-  expect(workflow.getByText("1–500 of 2000 folders above these files")).toBeInTheDocument();
-  await user.click(workflow.getByRole("button", { name: "Next folders" }));
-  await user.click(workflow.getByTitle("r125"));
+  expect(await workflow.findByText("0–0 of 0 matches · 2000 folders total")).toBeInTheDocument();
+  expect(workflow.getByText("No folders match.")).toBeInTheDocument();
+  await user.clear(workflow.getByLabelText("Search source paths"));
+  await user.type(workflow.getByLabelText("Search source paths"), "r125");
+  expect(await workflow.findByText("1–4 of 4 matches · 2000 folders total")).toBeInTheDocument();
+  await user.click(workflow.getByRole("button", { name: "Use folder r125" }));
   await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "r125" }]]));
+});
+
+it("says so when a repository has no folders", async () => {
+  const user = userEvent.setup();
+  const { row } = renderWorkflow({
+    refinement: { repository: LINK },
+    tree: [200, { ...TREE, paths: ["README.md", "se.toml"], sizes: { "README.md": 10, "se.toml": 20 } }],
+  });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Change" }));
+  expect(await workflow.findByText("0–0 of 0 folders")).toBeInTheDocument();
+  expect(workflow.getByText("This repository has no folders.")).toBeInTheDocument();
 });
 
 it("keeps the folder list as it is while a link is being saved, and sends it once", async () => {
