@@ -346,6 +346,50 @@ it("preserves in-memory picks and limits on submit when sessionStorage is unavai
   expect(screen.getByLabelText("Map workflow")).toHaveValue(25);
 });
 
+it("keeps the started child across a reload when storage only starts working after the press", async () => {
+  const user = userEvent.setup();
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("blocked", "SecurityError");
+  });
+  setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => {
+      blocked.mockRestore();
+      return new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 });
+    },
+  });
+  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  await screen.findByRole("link", { name: "Open resumed eval" });
+
+  cleanup();
+  setup({ resumeBody: resumePayload({ mapOnly: true }) });
+  expect(await screen.findByRole("link", { name: "Open resumed eval" })).toHaveAttribute("href", `/tasks/evals/${CHILD}`);
+  expect(screen.getByRole("button", { name: "Resume mapping" })).toBeDisabled();
+});
+
+it("leaves a newer draft alone when the answer to an earlier press arrives after its panel closed", async () => {
+  const user = userEvent.setup();
+  let answer: (response: Response) => void = () => {};
+  const first = setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => new Promise<Response>((resolve) => { answer = resolve; }),
+  });
+  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  await waitFor(() => expect(first.sent).toHaveLength(1));
+
+  cleanup();
+  setup({ resumeBody: resumePayload({ mapOnly: true }) });
+  await user.click(await screen.findByRole("button", { name: "Start over" }));
+  await user.selectOptions(await screen.findByLabelText("Builder sign-in or key"), CRED_B);
+  const slot = `ge.eval-resume.v1:${USER}:${EVAL}`;
+  const draft = window.sessionStorage.getItem(slot);
+  expect(JSON.parse(draft ?? "{}")).toMatchObject({ picks: { builder: CRED_B }, startedId: null });
+
+  answer(new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(window.sessionStorage.getItem(slot)).toBe(draft);
+});
+
 it("blocks submit when credential loading fails before data arrives", async () => {
   const user = userEvent.setup();
   const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }), credentialsStatus: 503 });

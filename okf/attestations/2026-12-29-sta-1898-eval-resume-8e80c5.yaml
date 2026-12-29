@@ -33,3 +33,17 @@
   status: pass
   method: "Updated STA-1898 sections against refinement.py, refinement-client.ts, eval-resume.tsx, eval-page.tsx, and docs_seed/tasks.json; did not re-read unrelated sections of trace-data.md, rest-inventory.md, docs-authoring.md, or refinement-service.md"
   details: "Document owner-only resume-form and resume bridge, client, UI, and docs seed"
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1898-eval-resume"
+  at: "2026-12-29T20:52:24.571431Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-1898 resume paragraphs of both notes against get_refinement_eval_resume_form, resume_refinement_eval and _resolve_resume_scope in refinement.py; did not reread the other sections of either note"
+  details: "A refused resume POST no longer reads the round"
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1898-eval-resume"
+  at: "2026-12-29T20:52:24.571431Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-1898 resume paragraphs of both notes against get_refinement_eval_resume_form, resume_refinement_eval and _resolve_resume_scope in refinement.py; did not reread the other sections of either note"
+  details: "A refused resume POST no longer reads the round"

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { credentialLabel } from "@/components/loop-model-combobox";
@@ -51,19 +51,19 @@ interface Kept {
   readonly startedId: string | null;
 }
 
+// Review note: each tab has its own id, as the eval form does. A press in a second tab is a second resume.
 /** A fresh resume draft with a new idempotent UUID. */
 function untouched(): Kept {
   return { id: crypto.randomUUID(), values: {}, picks: {}, submitted: null, startedId: null };
 }
 
-/** Persist *kept* in sessionStorage; falls back to in-memory state if storage is disabled. */
-function store(slot: string, kept: Kept): Kept {
+/** Keep *kept* in the tab; with storage off the panel holds it only while it is open. */
+function store(slot: string, kept: Kept): void {
   try {
     window.sessionStorage.setItem(slot, JSON.stringify(kept));
   } catch {
-    return kept;
+    return;
   }
-  return kept;
 }
 
 /** Restore the saved resume draft for *slot*, or create a fresh one. */
@@ -77,7 +77,7 @@ function restore(slot: string): Kept {
   } catch {
     return untouched();
   }
-  return store(slot, untouched());
+  return untouched();
 }
 
 /** Whether *raw* is an allowed integer string for *field* (empty clears the limit). */
@@ -122,8 +122,12 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
   const slot = `ge.eval-resume.v1:${userId}:${evalId}`;
   const headingId = useId();
   const costId = useId();
-  const [kept, setKept] = useState(() => restore(slot));
-  const change = (patch: Partial<Kept>) => setKept((was) => store(slot, { ...was, ...patch }));
+  const [kept, update] = useState(() => restore(slot));
+  // Review note: saved here, not in the updater, which React may run for a closed panel whose late
+  // answer would then overwrite the draft of the panel opened since.
+  useEffect(() => store(slot, kept), [slot, kept]);
+  /** Change what is kept. */
+  const change = (patch: Partial<Kept>) => update((was) => ({ ...was, ...patch }));
   const client = useQueryClient();
   const { form, workflowId, workflowName, lane } = data;
   const action = form.actions.find((each) => each.id === "resume");
@@ -136,20 +140,17 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     mutationFn: (body: EvalResumeRequest) => resumeEval(evalId, body),
     onSuccess: (childId, sent) => {
       const nextId = crypto.randomUUID();
-      const renewed = (was: Kept) =>
+      update((was) =>
         was.id === sent.id || was.submitted?.id === sent.id
           ? { ...was, id: nextId, submitted: null, startedId: childId }
-          : was;
-      setKept(renewed);
-      store(slot, renewed(restore(slot)));
+          : was,
+      );
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       void client.invalidateQueries({ queryKey: refinementKeys.eval(userId, evalId) });
     },
     onError: (error, sent) => {
       if (!pressFailure(error, "eval").startsWith("No answer")) {
-        const cleared = (was: Kept) => (was.submitted?.id === sent.id ? { ...was, submitted: null } : was);
-        setKept(cleared);
-        store(slot, cleared(restore(slot)));
+        update((was) => (was.submitted?.id === sent.id ? { ...was, submitted: null } : was));
       }
       void client.invalidateQueries({ queryKey: refinementKeys.evalResumeForm(userId, evalId) });
     },
@@ -190,11 +191,8 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
   const credsBlocked = followEnabled && !credentials.data;
   const started = resume.isSuccess || Boolean(kept.startedId);
   const label = action?.label ?? "Resume";
-  const failed = resume.error
-    ? pressFailure(resume.error, "eval").startsWith("No answer")
-      ? unconfirmed(label)
-      : pressFailure(resume.error, "eval")
-    : null;
+  const failure = resume.error ? pressFailure(resume.error, "eval") : null;
+  const failed = failure?.startsWith("No answer") ? unconfirmed(label) : failure;
 
   /** Build the minimal resume payload containing id, optional role credential IDs, and edited limits. */
   function payload(): EvalResumeRequest {
@@ -276,9 +274,8 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
             event.preventDefault();
             if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started) return;
             const sent = payload();
-            // Persist the immutable snapshot before dispatch so reload recovery replays it verbatim.
-            const saved = store(slot, { ...kept, submitted: sent });
-            setKept(saved);
+            // Keep the exact request so reload recovery replays it verbatim.
+            change({ submitted: sent });
             resume.mutate(sent);
           }}
         >

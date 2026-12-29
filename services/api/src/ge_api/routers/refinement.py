@@ -1958,6 +1958,7 @@ async def get_refinement_eval_resume_form(
     scope = await _resolve_resume_scope(
         principal.user_id, part, form, session, refinement
     )
+    # Review note: a refused form is hidden too, as `get_eval_form` hides its lane.
     if scope is not None and scope.deleting:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
     if scope is None and form.get("refused") is None:
@@ -1993,11 +1994,11 @@ async def resume_refinement_eval(
     form = document.get("resume_form")
     if not isinstance(form, dict):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
-    scope = await _resolve_resume_scope(
-        principal.user_id, part, form, session, refinement
-    )
     claim = part
     if form.get("refused") is None:
+        scope = await _resolve_resume_scope(
+            principal.user_id, part, form, session, refinement
+        )
         if scope is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
         if scope.deleting:
@@ -2029,8 +2030,6 @@ async def resume_refinement_eval(
             except RefinementRefused as exc:
                 raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
             await session.commit()
-    elif scope is not None:
-        claim = OwnedWorkflows(principal.user_id, (scope.workflow_id,))
     forwarded: dict[str, Any] = {"id": str(sent.id)}
     for name in _RESUME_LIMITS:
         if name in sent.model_fields_set:

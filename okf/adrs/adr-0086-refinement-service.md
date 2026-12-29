@@ -97,8 +97,9 @@ locate the eval, resolve the round's workflow and lane from `GET /v1/rounds/{rou
 `workflow_name` and `lane`, save optional fixed-role credential IDs under the new request
 UUID only when `resume_form.refused` is null (deriving each CLI strictly from
 `resume_form.roles` so unknown roles fail with 422), and forward only `id` and explicitly
-supplied time limits (`builder_timeout_minutes`, `map_timeout_minutes`) so lost-answer
-receipt replays still succeed if inputs changed (decisions 2–3).
+supplied time limits (`builder_timeout_minutes`, `map_timeout_minutes`). The resume `POST`
+reads no round for a refused form, so lost-answer receipt replays still succeed if inputs
+changed or the round cannot be read (decisions 2–3).
 
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.

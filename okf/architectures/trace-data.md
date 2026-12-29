@@ -962,8 +962,9 @@ session, accepts `{id, roles?, builder_timeout_minutes?, map_timeout_minutes?}` 
 deriving each CLI from the server's `resume_form`), blocks deleting lanes as 409, and saves
 optional credential IDs under `id` before forwarding only `id` and fields present in
 `model_fields_set` (explicit `null` clears a limit; omitted keeps it). When
-`resume_form.refused` is set, `POST` skips deleting-lane checks and `save_eval_choices` so
-lost-answer receipt replays reach the service. `resume` is marked unhurried in
+`resume_form.refused` is set, `POST` skips the round read, the deleting-lane check and
+`save_eval_choices`, so a lost-answer receipt replay reaches the service even when the round
+cannot be read. `resume` is marked unhurried in
 `_starts_work` and emits the caller's `refinement_evals` notice.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
