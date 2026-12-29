@@ -1631,9 +1631,10 @@ it("composes a canonical member page from the count and the keyset window", asyn
   }
   const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   const origin = { version: 1, latest_version: 2, can_update: false };
-  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  await waitFor(() => expect(sync.listeners).toHaveLength(3));
   act(() => sync.listeners[0](2, "complete"));
-  act(() => sync.listeners[1]([
+  act(() => sync.listeners[1](0, "complete"));
+  act(() => sync.listeners[2]([
     {
       ordinal: 0, taskId: "a", signedInRunCount: 2, signedInGradedTrialCount: 4,
       runReadiness: { runnable: true, admission: "accepted", reason: null },
@@ -1654,6 +1655,31 @@ it("composes a canonical member page from the count and the keyset window", asyn
   origin.version = 99;
   view.rerender(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   expect(screen.getByTestId("members")).toHaveTextContent('"origin":{"version":1,');
+});
+
+it("holds a canonical member page until its open and keyed counts are both complete, then shows their sum", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
+  const datasetId = "11111111-1111-4111-8111-111111111111";
+  const query = { datasetId, limit: 2, q: "sort", domain: "Health", category: "Planning" };
+  /** The page's total, or "waiting" while it has none. */
+  function Probe() {
+    const page = useZeroCanonicalMemberPage(query, true);
+    return <span data-testid="total">{page && typeof page === "object" && "total" in page ? page.total : "waiting"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(3));
+  expect(sync.queries).toEqual([{ ...query, part: "open" }, { ...query, part: "keyed" }, query]);
+  const [open, keyed, rows] = sync.listeners;
+  act(() => rows([{ ordinal: 0, taskId: "a" }], "complete"));
+  act(() => open(5, "complete"));
+  expect(screen.getByTestId("total")).toHaveTextContent("waiting");
+  act(() => keyed(0, "unknown"));
+  expect(screen.getByTestId("total")).toHaveTextContent("waiting");
+  act(() => keyed(3, "complete"));
+  expect(screen.getByTestId("total")).toHaveTextContent("8");
+  act(() => open(4, "complete"));
+  expect(screen.getByTestId("total")).toHaveTextContent("7");
 });
 
 it("keeps every plugin read's rows through a disconnect, since no live event keeps its REST read current", async () => {

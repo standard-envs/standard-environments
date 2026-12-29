@@ -194,6 +194,8 @@ const canonicalTaskArgs = z.object({
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
 }).strict();
+/** The count's arguments: the benchmark-visible (`open`) or every other (`keyed`) member, or both when *part* is omitted, as older tabs ask. */
+const canonicalTaskCountArgs = canonicalTaskArgs.extend({part: z.enum(['open', 'keyed']).optional()});
 /** Domain or category, the two fields used by benchmark task facets, optionally narrowed by the other filter. */
 const taskFacetArgs = z.object({
   datasetId: lowerUuid,
@@ -204,8 +206,8 @@ const taskFacetArgs = z.object({
 /** A LIKE pattern holding *word* anywhere, with `\`, `%` and `_` taken literally. */
 const containing = (word: string) => `%${word.replace(/[\\%_]/g, '\\$&')}%`;
 type CanonicalTaskFilter = Partial<z.output<typeof canonicalTaskArgs>> & {datasetId: string};
-/** The member rows under one benchmark, after the `after` ordinal and matching the filters. */
-const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => {
+/** One benchmark's member rows after the `after` ordinal and matching the filters, with no key check. */
+const filteredMemberRows = (args: CanonicalTaskFilter) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
   // Review note, shown invalid: each 100-code-point piece matches alone, as in REST's
@@ -214,7 +216,22 @@ const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined
   for (const word of splitSearchWords(args.q ?? '')) rows = rows.where('searchText', 'LIKE', containing(word));
   if (args.domain) rows = rows.where('domain', args.domain);
   if (args.category) rows = rows.where('category', args.category);
-  return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
+  return rows;
+};
+type CanonicalTaskRows = ReturnType<typeof filteredMemberRows>;
+/** The members whose task holds one of the viewer's keys; a client has no keys and keeps what the server synced. */
+const heldMemberRows = (rows: CanonicalTaskRows, keys: string[] | undefined) =>
+  keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
+/** The filtered members of one benchmark that the viewer can open. */
+const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => heldMemberRows(filteredMemberRows(args), keys);
+/** The key every active account holds (`SIGNED_IN_KEY`, `task_keys.py`). */
+const SIGNED_IN_KEY = 'audience:signed_in';
+// The per-row key check keeps Zero from counting in SQL (12,000 members: about 1 s with it, 10 ms without, 2026-12-29). A holder of
+// the signed-in key skips it, as `task_keys.py` gives every benchmark-visible task that key (pinned in `test_task_keys.py`).
+/** The filtered benchmark-visible members that the viewer can open. */
+const openMemberRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => {
+  const rows = filteredMemberRows(args).where('visibility', 'benchmark');
+  return keys?.includes(SIGNED_IN_KEY) ? rows : heldMemberRows(rows, keys);
 };
 /** The members of one benchmark at these ordinals: the tasks a stored incomplete round lacks. */
 const memberOrdinalArgs = z.object({datasetId: lowerUuid, ordinals: z.array(z.number().int().nonnegative())}).strict();
@@ -590,7 +607,7 @@ export const coreQueryDefinitions = {
     }),
   },
   canonicalBenchmarks: {
-    // The count shares the page argument schema and does not apply its limit.
+    // The count adds `part` to the page argument schema and does not apply its limit.
     tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts, readiness and fork facts. */ ({args, ctx}) => {
       const countKeys = viewerCountKeys(ctx);
       return canonicalTaskRows(args, ctx.keys).related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts =>
@@ -599,15 +616,19 @@ export const coreQueryDefinitions = {
     }),
     membersByOrdinals: defineQuery(memberOrdinalArgs, /** The members at these ordinals that the viewer holds a key to, by ordinal. */ ({args, ctx}) =>
       canonicalTaskRows({datasetId: args.datasetId}, ctx.keys).where('ordinal', 'IN', args.ordinals).orderBy('ordinal', 'asc')),
-    taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
+    // `visibility` is NOT NULL, so every member is in exactly one part.
+    taskCount: defineQuery(canonicalTaskCountArgs, /** The filtered member total, or one part of it, without the cursor. */ ({args, ctx}) => {
+      const filter = {...args, after: undefined};
+      if (args.part === 'open') return openMemberRows(filter, ctx.keys).count();
+      const rows = canonicalTaskRows(filter, ctx.keys);
+      return (args.part === 'keyed' ? rows.where('visibility', '!=', 'benchmark') : rows).count();
+    }),
     // Review finding (an empty complete group list should fall back to REST) stands invalid:
-    // canonicalTaskRows already filters datasetId, and an empty list is the count when no
+    // openMemberRows already filters datasetId, and an empty list is the count when no
     // benchmark-visible member is open to the viewer. Treating empty as pending would send
     // that benchmark to GET /tasks/facets on every visit.
-    taskFacets: defineQuery(taskFacetArgs, /** Benchmark-visible domain or category counts for tasks the viewer can open. */ ({args, ctx}) => {
-      const rows = canonicalTaskRows({datasetId: args.datasetId, domain: args.domain, category: args.category}, ctx.keys).where('visibility', 'benchmark');
-      return rows.groupBy(args.field).count();
-    }),
+    taskFacets: defineQuery(taskFacetArgs, /** Benchmark-visible domain or category counts for tasks the viewer can open. */ ({args, ctx}) =>
+      openMemberRows({datasetId: args.datasetId, domain: args.domain, category: args.category}, ctx.keys).groupBy(args.field).count()),
   },
   tasks: {
     // A task is read through its stored keys (`task_keys.py`); a client has no keys and keeps what the server synced.

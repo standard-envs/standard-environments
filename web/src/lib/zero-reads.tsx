@@ -1201,10 +1201,31 @@ export type ZeroCanonicalMember = {
 export type ZeroCanonicalMemberPage = { items: ZeroCanonicalMember[]; total: number; next: number | null };
 /** A page request for one canonical benchmark's members. */
 export type ZeroCanonicalMemberQuery = { datasetId: string; after?: number; limit: number; q?: string; domain?: string; category?: string };
-/** Open the member count and one keyset window as one composed replica answer. */
+// Review finding (a task moving between the parts flashes a total one off) does not hold: Zero applies a transaction to every view in one
+// synchronous batch (`processChanges`), and React renders once after it. A render probe showed only the final total (2026-12-29).
+/** Sum count views into one, unknown until every count is complete. */
+function openSummedCount(views: readonly FileView[]): FileView {
+  const counts: (number | undefined)[] = views.map(() => undefined);
+  return {
+    /** Report the sum whenever a count changes. */
+    addListener(listener) {
+      const stops = views.map((view, index) => view.addListener(/** Take one count. */ (value, resultType) => {
+        counts[index] = resultType === "complete" && typeof value === "number" ? value : undefined;
+        const known = counts.filter((count) => count !== undefined);
+        if (known.length < counts.length) listener(undefined, "unknown");
+        else listener(known.reduce((sum, count) => sum + count, 0), "complete");
+      }));
+      return /** Unsubscribe every count. */ () => stops.forEach((stop) => stop());
+    },
+    /** Release every count. */
+    destroy() { views.forEach((view) => view.destroy()); },
+  };
+}
+/** Open the member count, in the two parts Zero counts apart, and one keyset window as one composed replica answer. */
 function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
   const query = JSON.parse(key) as ZeroCanonicalMemberQuery;
-  const countView = zero.materialize(queries.canonicalBenchmarks.taskCount(query), { ttl: ZERO_QUERY_TTL }) as FileView;
+  const countView = openSummedCount((["open", "keyed"] as const).map(/** Open one part's count. */ (part) =>
+    zero.materialize(queries.canonicalBenchmarks.taskCount({ ...query, part }), { ttl: ZERO_QUERY_TTL }) as FileView));
   const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: ZERO_QUERY_TTL }) as FileView;
   return openCountedKeysetPage<ZeroCanonicalMember>(countView, rowsView, query.limit);
 }
