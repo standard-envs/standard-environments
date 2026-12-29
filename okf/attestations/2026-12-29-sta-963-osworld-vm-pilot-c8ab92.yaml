@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0118-nested-vm-pilot.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T06:11:35.892248Z"
+  kind: reread
+  status: pass
+  method: "Checked the ADR and new lane paragraph against nested_vm_pilot.py, nested-vm-init.sh, GoogleBatchClient._build and GcsStorage. Live KVM and cloud permissions unverified."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T06:11:35.892248Z"
+  kind: reread
+  status: pass
+  method: "Checked the ADR and new lane paragraph against nested_vm_pilot.py, nested-vm-init.sh, GoogleBatchClient._build and GcsStorage. Live KVM and cloud permissions unverified."
