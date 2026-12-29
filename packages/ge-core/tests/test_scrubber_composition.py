@@ -463,6 +463,41 @@ def test_scrubbing_stays_byte_identical_when_parser_internals_are_absent(monkeyp
     monkeypatch.setattr(scrubber, "_constants", real_constants)
 
 
+def test_scrubbing_stays_byte_identical_when_parser_raises_attribute_error(monkeypatch):
+    """A parser raising AttributeError or opcode constants missing names falls through
+    to no prefilter and keeps every scrubbed output byte-identical."""
+
+    class BrokenParser:
+        """Parser raising AttributeError as a changed private parser would."""
+
+        def parse(self, pattern: str, flags: int) -> None:
+            """Raise AttributeError from parse."""
+            raise AttributeError(pattern)
+
+    class MissingOpcodes:
+        """Opcode constants object missing the analyzer's private names."""
+
+    real_parser, real_constants = scrubber._parser, scrubber._constants
+    monkeypatch.setattr(scrubber, "_parser", BrokenParser())
+    assert scrubber._shape_plan(re.compile(r"abc", re.ASCII)) == (0, None)
+    fallback = tuple(
+        (label, pattern, replacement, *scrubber._shape_plan(pattern))
+        for label, pattern, replacement, _min, _lits in scrubber._SHAPE_RULES
+    )
+    assert all(min_len == 0 and lits is None for _l, _p, _r, min_len, lits in fallback)
+    monkeypatch.setattr(scrubber, "_SHAPE_RULES", fallback)
+    monkeypatch.setattr(scrubber, "_SHAPE_MIN_LENGTH", 0)
+    for label, token in SHAPE_FIXTURES.items():
+        assert scrub(token) == f"[redacted:{label}]"
+    assert scrub('{"access_token": "opaque-secret-value"}') == (
+        '{"access_token": "[redacted:keyed-secret]"}'
+    )
+    monkeypatch.setattr(scrubber, "_parser", real_parser)
+    monkeypatch.setattr(scrubber, "_constants", MissingOpcodes())
+    assert scrubber._shape_plan(re.compile(r"abc", re.ASCII)) == (0, None)
+    monkeypatch.setattr(scrubber, "_constants", real_constants)
+
+
 def test_shape_fast_paths_skip_short_text_and_absent_literals(monkeypatch):
     """Short strings skip every shape, and a shape whose proved literal is absent
     never calls its regex; a shape without a proof always runs."""
