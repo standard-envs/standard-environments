@@ -640,7 +640,7 @@ it("shares one lane catalog across run picks and sends only the chosen row's ove
   const nightly = within(await screen.findByRole("listitem", { name: "nightly" }));
   const other = within(screen.getByRole("listitem", { name: "other" }));
   const cli = await nightly.findByRole("combobox", { name: "Round CLI" });
-  expect(within(cli).getAllByRole("option").map((option) => option.textContent)).toEqual(["", "Codex", "Another CLI"]);
+  expect(within(cli).getAllByRole("option").map((option) => option.textContent)).toEqual(["On the lane's CLI", "Codex", "Another CLI"]);
   expect(other.getByRole("combobox", { name: "Round CLI" })).toHaveValue("");
   const path = `/refinement/workflows/${WF}`;
   const read = `${path}/settings?lane=control-plane`;

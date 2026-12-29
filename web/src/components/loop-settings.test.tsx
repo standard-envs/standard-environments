@@ -592,6 +592,7 @@ it("enforces owner vs shared-reader boundaries and keeps Target + Retry usable w
   const user = userEvent.setup();
   const shared = stubService(serviceDoc({ owner: false }), { owner: false });
   const view = renderCard({ owner_id: "someone-else" });
+  toggle();
 
   expect(await screen.findByText("Claude Code")).toBeInTheDocument();
   expect(screen.queryAllByRole("textbox")).toEqual([]);
@@ -657,6 +658,7 @@ it("opens the workflow custom model form from the picker with only this CLI's ef
     model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
   } }));
   renderCard();
+  toggle();
   const button = await screen.findByRole("button", { name: /^Model:/ });
   const disclosure = screen.getByRole("group", { name: "Custom models" });
   expect(disclosure).not.toHaveAttribute("open");
@@ -708,6 +710,7 @@ it("skips Builder on Planner refusal and keeps the error until Planner saves", a
   } }), { credentials: { clis, choices: [] } });
   made.refusals.planner = { status: 409, detail: "Key removed." };
   renderCard();
+  toggle();
   fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
@@ -738,6 +741,7 @@ it.each(["planner", "builder"])("keeps a saved %s key when the other role uses a
     clis: [offerModels()], choices: [{ lane: "", role, cli: "codex", credential: key, problem: null }],
   } });
   renderCard();
+  toggle();
   fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
@@ -761,6 +765,7 @@ it.each(["removed", "unusable", "ambiguous"])("distinguishes a missing Planner c
     choices: ambiguous ? [builder] : [planner, builder],
   } });
   renderCard();
+  toggle();
   await screen.findByRole("button", { name: "Model: deepseek-v4-pro" });
   expect(screen.queryByText(/Planner.*doesn.t list/)).toBeNull();
   const warning = screen.getByText(/Planner needs a sign-in or key/);
@@ -778,6 +783,7 @@ it("replaces the previous Planner's effort options with CLI levels when the role
     model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
   } }), { credentials: { clis: [offered], choices: [planner, builder] } });
   renderCard();
+  toggle();
   fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
@@ -809,6 +815,7 @@ it.each([false, true])("saves a gateway model in the lane and respects split rol
     effort: { value: "high", set: true, inherited_from: "lane" },
   } }), { credentials });
   renderCard({}, lane);
+  toggle(`Loop settings for ${lane}`);
   await screen.findByRole("group", { name: "Model" });
   const button = screen.queryByRole("button", { name: /^Model:/ });
   expect(button).toBeVisible();
@@ -869,6 +876,18 @@ it("uses the service's effective default placeholder on Codex workflow planners 
   expect(planners).toHaveAttribute("placeholder", "0");
 });
 
+it.each([undefined, "control-plane"])("starts unlinked inline settings closed for scope %s", async (lane) => {
+  stubService(serviceDoc({ lane }));
+  renderCard({}, lane);
+  const name = lane ? `Loop settings for ${lane}` : "Loop settings";
+  const card = screen.getByRole("region", { name });
+  const details = card.querySelector("details")!;
+  expect(details).not.toHaveAttribute("open");
+  await waitFor(() => expect(details.querySelector("summary")).toHaveTextContent(/No target: runs wait.*stops at/));
+  toggle(name);
+  expect(await within(card).findByRole("group", { name: "Target" })).toBeVisible();
+});
+
 it("keeps an unlinked lane on its own Link a repository control without falling back to the workflow link", async () => {
   stubService(
     serviceDoc({
@@ -885,6 +904,7 @@ it("keeps an unlinked lane on its own Link a repository control without falling 
     },
     "control-plane",
   );
+  toggle("Loop settings for control-plane");
 
   const target = await screen.findByRole("group", { name: "Target" });
   expect(within(target).getByText("None linked for this lane.")).toBeInTheDocument();
@@ -909,6 +929,7 @@ it("keeps the expanded workflow card and header summary updated when a repositor
     <LoopSettingsCard folder={folder({ refinement: { repository: null } })} userId={USER} />,
     { wrapper: Wrapper },
   );
+  toggle();
   await screen.findByRole("combobox", { name: "Stop at" });
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
@@ -1016,6 +1037,7 @@ it("ignores stale historical service target records when no app repository is li
     }),
   );
   const wfView = renderCard({ refinement: { repository: null } });
+  toggle();
   await screen.findByRole("combobox", { name: "Stop at" });
   const wfTarget = screen.getByRole("group", { name: "Target" });
   expect(within(wfTarget).getByText("None linked.")).toBeInTheDocument();
@@ -1034,6 +1056,7 @@ it("ignores stale historical service target records when no app repository is li
     },
     "control-plane",
   );
+  toggle("Loop settings for control-plane");
   await screen.findByRole("combobox", { name: "Stop at" });
   const laneTarget = screen.getByRole("group", { name: "Target" });
   expect(within(laneTarget).getByText("None linked for this lane.")).toBeInTheDocument();
@@ -1893,6 +1916,7 @@ it("waits for a legacy agent save before changing its Planner credential", async
   const post = Promise.withResolvers<void>();
   made.held = post.promise;
   renderCard();
+  toggle();
   const planner = await screen.findByRole("combobox", { name: "Planner" });
   fireEvent.change(screen.getByRole("combobox", { name: "Effort" }), { target: { value: "medium" } });
   await waitFor(() => expect(made.saves).toHaveLength(1));
@@ -1977,6 +2001,7 @@ it("keeps open Target picker and typed Database form intact across 503 retry and
   );
 
   const viewA = renderCard();
+  toggle();
   expect(await screen.findByText(/Refinement is unavailable/)).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Link a repository" }));
@@ -2517,7 +2542,7 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
   expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]);
   expect(screen.queryByRole("alert")).toBeNull();
 
-  // Owner returns to linked workflow -> expanded section and interruption alert are visible immediately.
+  // Owner returns to a closed card with the interruption alert visible.
   view.rerender(tree(ownerId));
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
   expect(screen.getByRole("button", { name: /^Model:/ })).toHaveTextContent("claude-opus-5-5");
@@ -2526,6 +2551,8 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
     "Not saved: Account changed during a save; review the current settings and choose again.",
   );
 
+  expect(screen.getByRole("button", { name: /^Model:/ })).not.toBeVisible();
+  await user.click(screen.getByText("Loop settings"));
   expect(screen.getByRole("button", { name: /^Model:/ })).toBeVisible();
   await user.click(screen.getByText("Loop settings"));
   expect(screen.getByRole("button", { name: /^Model:/ })).not.toBeVisible();
@@ -2697,6 +2724,7 @@ it("keeps same-owner debounced Compact at and in-flight CLI refusals visible whi
   const made1 = stubService(serviceDoc());
   made1.refusals["compact_at"] = { status: 422, detail: "Compact at is a percent of the context window, 1 to 100." };
   const view1 = renderCard({ owner_id: OWNER_EXPANDED }, undefined, OWNER_EXPANDED);
+  toggle();
   const compact = await screen.findByRole("textbox", { name: "Compact at" });
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
@@ -2763,6 +2791,7 @@ it("keeps same-owner debounced Compact at and in-flight CLI refusals visible whi
   );
 
   renderCard({ owner_id: OWNER_EXPANDED }, undefined, OWNER_EXPANDED);
+  toggle();
   const cliSelect = await screen.findByRole("combobox", { name: "Agent CLI" });
   await user.selectOptions(cliSelect, "codex");
   await waitFor(() => expect(made2.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
@@ -3301,6 +3330,7 @@ it("keeps Sign-in or key credentials enabled for resolved lane CLI during pendin
 
   const { Wrapper } = liveWrapper();
   render(<LoopSettingsCard folder={folder()} userId={USER} lane="mac" />, { wrapper: Wrapper });
+  toggle("Loop settings for mac");
   expect(await screen.findByRole("group", { name: "Sign-in or key" })).toBeVisible();
   expect(credReads).toBeGreaterThan(0);
 
@@ -3315,6 +3345,7 @@ it("keeps Sign-in or key credentials enabled for resolved lane CLI during pendin
   // Case B: Shared viewer never queries credentials or renders Sign-in or key.
   const sharedMade = stubService(laneDoc, { owner: false, credentials: creds });
   renderCard({ owner_id: "someone-else" }, "mac", USER);
+  toggle("Loop settings for mac");
   expect(await screen.findByText("Antigravity (agy)")).toBeVisible();
   expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
   expect(sharedMade.credReads).toBe(0);
@@ -3342,6 +3373,7 @@ it("keeps Sign-in or key credentials enabled for resolved lane CLI during pendin
     },
   });
   renderCard({}, "mac", USER);
+  toggle("Loop settings for mac");
   expect(await screen.findByRole("group", { name: "Sign-in or key" })).toBeVisible();
   expect(defaultMade.credReads).toBeGreaterThan(0);
 });
@@ -3356,6 +3388,7 @@ it("resets own withheld typed settings, cancels pending typed saves, surfaces re
   wfMade.refusals.extras = { status: 422, detail: "Refinement service refused clear." };
   const user = userEvent.setup();
   renderCard({ owner_id: OWNER_W }, undefined, OWNER_W);
+  toggle();
   const wfGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
   expect(within(wfGroup).getByRole("button", { name: "Replace" })).toBeVisible();
   const wfReset = within(wfGroup).getByRole("button", { name: "Use the default" });
@@ -3379,6 +3412,7 @@ it("resets own withheld typed settings, cancels pending typed saves, surfaces re
   const laneMade = stubService(laneDoc);
   laneMade.refusals.extras = { status: 422, detail: "Could not clear lane override." };
   renderCard({ owner_id: OWNER_W }, "mac", OWNER_W);
+  toggle("Loop settings for mac");
   const laneGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
   await user.click(within(laneGroup).getByRole("button", { name: "Replace" }));
   const box = within(laneGroup).getByRole("textbox", { name: "Skills and plugins to bundle" });
@@ -3406,6 +3440,7 @@ it("resets own withheld typed settings, cancels pending typed saves, surfaces re
   });
   stubService(inheritedDoc);
   renderCard({ owner_id: OWNER_W }, "mac", OWNER_W);
+  toggle("Loop settings for mac");
   const inheritedGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
   expect(within(inheritedGroup).getByRole("button", { name: "Replace" })).toBeVisible();
   expect(within(inheritedGroup).queryByRole("button", { name: "Use the workflow's" })).toBeNull();
@@ -3414,6 +3449,7 @@ it("resets own withheld typed settings, cancels pending typed saves, surfaces re
   // Shared viewer sees Set with no Replace or reset controls.
   stubService(wfDoc, { owner: false });
   renderCard({ owner_id: "someone-else" }, undefined, OWNER_W);
+  toggle();
   const sharedGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
   expect(within(sharedGroup).getByText("Set")).toBeVisible();
   expect(within(sharedGroup).queryByRole("button")).toBeNull();
@@ -3937,8 +3973,9 @@ it("uses explicit lane_repositories for lane summary and owner Target controls w
   stubService(serviceDoc({ lane: "linux" }));
   renderCard({ refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) } }, "linux");
   const unlinkedSection = await screen.findByRole("region", { name: "Loop settings for linux" });
-  expect(unlinkedSection.querySelector("details")).toHaveAttribute("open");
+  expect(unlinkedSection.querySelector("details")).not.toHaveAttribute("open");
   expect(within(unlinkedSection).getByText(/No target: runs wait/)).toBeVisible();
+  toggle("Loop settings for linux");
   expect(within(unlinkedSection).getByText("None linked for this lane.")).toBeVisible();
   expect(within(unlinkedSection).queryByText(/acme\/workflow-repo|acme\/lane-repo/)).toBeNull();
 });
@@ -3950,6 +3987,7 @@ it.each(["initial", "empty refresh"])("retries a folded Target source failure on
   const owner = "source-owner";
   identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: owner });
   const { client } = renderCard({ owner_id: owner }, undefined, owner);
+  toggle();
   fireEvent.click(screen.getByRole("button", { name: "Link a repository" }));
   if (stage === "empty refresh") {
     await screen.findByText("Connect one in Settings");

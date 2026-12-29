@@ -207,6 +207,7 @@ it("keeps a disabled card and a shared reader out of the opening repair", async 
   disabled.unmount();
 
   mount(undefined, { ...folder, owner_id: "other-owner" });
+  fireEvent.click(screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!);
   const group = await screen.findByRole("group", { name: "Model" });
   expect(within(group).getByText("replacement-model")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
@@ -236,6 +237,7 @@ it("does not start a repair after an effort pick fails before the opening read",
 it("does not start a repair when split fields appear after an empty opening read", async () => {
   const service = stubSettings({ ...settings("listed"), settings: [] });
   mount();
+  fireEvent.click(screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!);
   expect(await screen.findByText("No settings returned for this scope.")).toBeVisible();
 
   service.data = settings("cross-cli");
