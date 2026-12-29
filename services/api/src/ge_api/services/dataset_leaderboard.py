@@ -128,6 +128,7 @@ class DatasetLeaderboard:
     scores_stale: bool = False
     building: bool = False
     stored_at: datetime | None = None
+    workflows: Any = None
 
 
 def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
@@ -1529,10 +1530,16 @@ def round_row(
     observed: Mapping[str, Iterable[str]],
 ) -> DatasetLeaderboardRow:
     """One ranked round from its relation row, as a read or a stored row gives it."""
+    from ge_api.services.leaderboard_workflows import initial_metadata
+
+    kind, team, _steps = initial_metadata(row["config"])
     return DatasetLeaderboardRow(
         configuration=public_configuration(
             row["config"], row["judges"], levels=_levels(row, observed)
         ),
+        competitor_kind=row.get("competitor_kind") or kind,
+        team=row.get("team") if isinstance(row.get("team"), dict) else team,
+        step_scores=row.get("step_scores"),
         contributors=_contributors(row["contributors"]),
         round_number=row["round_number"],
         score=float(row["score"]),
@@ -1654,6 +1661,8 @@ def progress_read(
 ) -> DatasetLeaderboardProgressRead:
     """The nearest incomplete round from its relation row, as a read or a stored row
     gives it; `missing_tasks` is already the window the caller asked for."""
+    from ge_api.services.leaderboard_workflows import initial_metadata
+
     configuration = progress_configuration(
         row["config"],
         row["config_digest"],
@@ -1661,7 +1670,11 @@ def progress_read(
         row["credential_sources"],
         levels=_levels(row, observed),
     )
+    kind, team, _steps = initial_metadata(row["config"])
     return DatasetLeaderboardProgressRead(
+        competitor_kind=row.get("competitor_kind") or kind,
+        team=row.get("team") if isinstance(row.get("team"), dict) else team,
+        step_scores=row.get("step_scores"),
         configuration=configuration,
         contributors=_contributors(row["contributors"]),
         round_number=row["round_number"],

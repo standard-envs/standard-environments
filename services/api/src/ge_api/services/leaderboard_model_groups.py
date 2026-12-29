@@ -71,6 +71,11 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page
+from ge_api.services.leaderboard_workflows import (
+    attach_workflows,
+    initial_metadata,
+    workflow_descriptor,
+)
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.ordinary_reader import reader_stored_page
 from ge_api.services.pass_timing import pass_lap
@@ -386,6 +391,7 @@ def read_model_summary(context: ModelGroupContext) -> LeaderboardModelSummary:
         editable=context.owner.editable(),
         unavailable=unavailable,
         task_count=len(families),
+        workflows=workflow_descriptor(getattr(context, "tasks", ()), ()),
     )
 
 
@@ -636,7 +642,9 @@ async def _stored_model_page(
         )
         if covered is not None:
             store_read(owner, "readers")
-            return covered
+            return await attach_workflows(
+                session, covered, tasks=getattr(context, "tasks", ())
+            )
     stored = (
         await session.execute(
             sa.select(*stored_columns(table)).where(
@@ -722,9 +730,12 @@ def _model_rows(
             # Review (a no-attempt group is not `unfinished`): rule 5 lightens the
             # figures so far, and this row has none, only dashes; the principal's rule
             # names rows with at least one finished attempt (plan 2026-11-02, Q2).
+            kind, team, _steps = initial_metadata(placeholder_config)
             row = LeaderboardModelRow(
                 configuration_id=identity,
                 configuration=public_configuration(placeholder_config, [], levels=()),
+                competitor_kind=kind,
+                team=team,
                 mean_score=None,
                 completed_rounds=0,
                 task_count=len(task_keys),
@@ -782,10 +793,17 @@ async def model_group_page(
     board_computed_at = None
     if body is None and use_prepared:
         stored = await _stored_model_page(
-            session, context, task_keys, limit=limit, offset=offset, sort=sort
+            session,
+            context,
+            task_keys,
+            limit=limit,
+            offset=offset,
+            sort=sort,
         )
         if stored is not None:
-            return stored
+            return await attach_workflows(
+                session, stored, tasks=getattr(context, "tasks", ())
+            )
         if context.row is not None and context.groups:
             kind = setup_kind(context.row)
             table = SETUP_KINDS[kind].table
@@ -897,6 +915,9 @@ async def model_group_page(
     )
     ranked = rank_rows(aggregated)
     incomplete = [row for row in aggregated if not row.completed_rounds]
+    workflows = workflow_descriptor(
+        getattr(context, "tasks", ()), [*ranked, *incomplete]
+    )
     # Review (unfinished rows interleave under a column sort): by design. Rule 6, which
     # the principal confirmed, keeps them after ranked rows in rank order while a column
     # sort places them by their value.
@@ -930,6 +951,7 @@ async def model_group_page(
         scores_updating=updating,
         scores_stale=stale,
         board_computed_at=board_computed_at,
+        workflows=workflows,
     ).with_scored(aggregated, task_keys)
 
 

@@ -1106,3 +1106,5 @@ build time without editing public table or query declarations for each new featu
   checked by tests (`services/zero/tests/composition.test.ts` for core sets, and hosted
   tests for composed sets). The test compares the core sets with each other and the composed
   query tree with the composed key map, so it holds with the `*-extensions.ts` seams filled. A second test there says public's own files declare nothing, and holds only for those.
+
+Leaderboard pages and group or model summaries expose `workflows` discovery from indexed task tags, explicit-step flags and stored page facets without bundle opens or live `trial_team_members` scans (2026-12-29, STA-1841-B). Stored rows carry sanitized `competitor_kind` and, only on team rows, a compact `team` roster; old pages rebuild through `PAGE_ROW_FIELDS`. Team, multi-step and mixed datasets without a saved public group resolve a synthetic read-only `automatic` group persisted by the rebuild path.

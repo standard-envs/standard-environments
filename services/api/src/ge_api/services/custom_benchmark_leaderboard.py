@@ -419,6 +419,8 @@ async def read_leaderboard(
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
     """A page for a viewer: the stored page answers first, else the live computation."""
+    from ge_api.services.leaderboard_workflows import attach_workflows
+
     if stored := await stored_leaderboard_page(
         session,
         benchmark,
@@ -430,6 +432,8 @@ async def read_leaderboard(
         offset=offset,
         limit=limit,
     ):
+        if stored.workflows is None:
+            await attach_workflows(session, stored, tasks=())
         return stored
     # Review finding (nothing bounds concurrent live reads) stands as decided: Code
     # rule 12 takes no cap without an incident, and production queued none of 38
@@ -519,8 +523,11 @@ async def benchmark_leaderboard(
         leaderboard_row(key, configuration, list(members))
         for key, configuration in scored.items()
     ]
+    from ge_api.services.leaderboard_workflows import attach_workflows
+
     ranked = rank_rows(rows)
     progress = incomplete_rows(rows)
+    all_rows = [*ranked, *progress]
     page = await order_page(
         session,
         ranked,
@@ -533,7 +540,7 @@ async def benchmark_leaderboard(
     )
     # Review (`pools` holds other revisions' runs) does not hold: `_matching_samples`
     # counts from every one of `pools` too, by its members, so both admit the same runs.
-    return BenchmarkLeaderboardPage(
+    result = BenchmarkLeaderboardPage(
         items=page,
         total=len(ranked),
         limit=limit,
@@ -554,3 +561,5 @@ async def benchmark_leaderboard(
         scores_updating=updating,
         scores_stale=stale,
     ).with_scored([*ranked, *progress], list(members), pools)
+    task_ids = [UUID(label) for label in members]
+    return await attach_workflows(session, result, task_ids=task_ids, rows=all_rows)

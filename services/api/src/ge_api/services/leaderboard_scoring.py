@@ -19,6 +19,7 @@ from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import BenchmarkLeaderboardEvidence, BenchmarkLeaderboardRow
 from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.leaderboard_usage import aggregate_usage
+from ge_api.services.leaderboard_workflows import initial_metadata
 from ge_api.services.run_groups import canonical_run_group_digest
 
 
@@ -266,6 +267,7 @@ def leaderboard_row(
         documents[key] = judge
     rounds = scored.rounds
     included = [row for row in scored.samples if row["included"]]
+    kind, team, _steps = initial_metadata(scored.samples[0]["config"])
     return BenchmarkLeaderboardRow(
         configuration_id=configuration_id,
         configuration=public_configuration(
@@ -276,6 +278,8 @@ def leaderboard_row(
             ],
             levels=scored.levels,
         ),
+        competitor_kind=kind,
+        team=team,
         mean_score=scored.mean_score,
         completed_rounds=rounds,
         covered_tasks=scored.covered_tasks,

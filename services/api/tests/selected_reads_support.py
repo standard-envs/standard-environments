@@ -342,7 +342,17 @@ class _Judge(_EvaluatorCompiler):
         return total
 
     def visit_binary(self, clause: Any) -> Any:
-        """`= ANY(array)` by the list it binds; other list comparisons fail."""
+        """`= ANY(array)` by its bound list; JSON object lookup; other lists fail."""
+        if clause.operator is operators.json_getitem_op:
+            left = self.process(clause.left)
+            key = clause.right.value
+
+            def get_key(rows: dict[Any, Any]) -> Any:
+                """The JSON object's field, or None when the column is None."""
+                found = left(rows)
+                return found.get(key) if isinstance(found, dict) else None
+
+            return get_key
         right = clause.right
         if not isinstance(right, CollectionAggregate):
             return super().visit_binary(clause)

@@ -4894,6 +4894,71 @@ class DatasetLeaderboardJudgeConfigurationRead(BaseModel):
     model_quantization: str | None = None
 
 
+def _omit_none(value: Any) -> bool:
+    return value is None
+
+
+def _omit_empty(value: Any) -> bool:
+    return not value
+
+
+class LeaderboardWorkflowsRead(BaseModel):
+    """The workflow capabilities one leaderboard page exposes to this viewer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    modes: list[Literal["single", "team", "multi_step", "mixed"]] = Field(
+        default_factory=list
+    )
+    roles: list[str] = Field(default_factory=list)
+    label_keys: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
+class LeaderboardTeamSeatRead(BaseModel):
+    """One public-safe seat of a team lineup."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    role: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    labels: dict[str, str] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    cli: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    model: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    reasoning: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    effective_reasoning: str | None = Field(default=None, exclude_if=_omit_none)
+    harness_version: str | None = Field(default=None, exclude_if=_omit_none)
+    drifted: bool = Field(default=False, exclude_if=_omit_empty)
+
+
+class LeaderboardTeamRead(BaseModel):
+    """A deterministic human label and sanitized roster for one team lineup."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = ""
+    launcher: Literal["team", "package"] | None = Field(
+        default=None, exclude_if=_omit_none
+    )
+    seats: list[LeaderboardTeamSeatRead] = Field(default_factory=list)
+
+
+CompetitorKind = Literal["single", "team", "unresolved"]
+
+
+class LeaderboardCompetitorMeta(BaseModel):
+    """Public competitor kind, team roster and step scores a leaderboard row carries."""
+
+    competitor_kind: CompetitorKind | None = Field(default=None, exclude_if=_omit_none)
+    team: LeaderboardTeamRead | None = Field(default=None, exclude_if=_omit_none)
+    step_scores: dict[str, float | None] | None = Field(
+        default=None, exclude_if=_omit_empty
+    )
+
+
 class DatasetLeaderboardConfigurationRead(BaseModel):
     """Public compatibility identity with a digest over only these public fields."""
 
@@ -4967,7 +5032,7 @@ class DatasetLeaderboardContributorRead(BaseModel):
     task_count: int = Field(ge=1)
 
 
-class DatasetLeaderboardRow(BaseModel):
+class DatasetLeaderboardRow(LeaderboardCompetitorMeta):
     """One complete community-assembled benchmark round."""
 
     configuration: DatasetLeaderboardConfigurationRead
@@ -5227,6 +5292,9 @@ class LeaderboardGroupsSummary(BaseModel):
         description="The first group with a ranked row this viewer may read, which "
         "Analyze opens when none is chosen; null when none has one or none was sought.",
     )
+    workflows: LeaderboardWorkflowsRead | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class LeaderboardGroupsRead(LeaderboardGroupsSummary):
@@ -5379,7 +5447,7 @@ class BenchmarkLeaderboardUsage(BaseModel):
     completion_duration_covered_attempts: int = 0
 
 
-class BenchmarkLeaderboardRow(BaseModel):
+class BenchmarkLeaderboardRow(LeaderboardCompetitorMeta):
     """One distinct configuration's balanced complete rounds and supporting grades."""
 
     configuration_id: str
@@ -5464,6 +5532,9 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
             "Zero or on the `leaderboard:` live subject."
         ),
     )
+    workflows: LeaderboardWorkflowsRead | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Never in a response, as it names members a reader may not see;
     # `_keep_page` stores it with the page.
     task_keys: list[str] = Field(
@@ -5540,7 +5611,7 @@ class DatasetLeaderboardMissingTaskRead(BaseModel):
     )
 
 
-class DatasetLeaderboardProgressRead(BaseModel):
+class DatasetLeaderboardProgressRead(LeaderboardCompetitorMeta):
     """The comparable incomplete round nearest to full dataset coverage."""
 
     configuration: DatasetLeaderboardProgressConfigurationRead
@@ -5637,6 +5708,9 @@ class DatasetLeaderboardPage(Page[DatasetLeaderboardRow]):
     )
     building: bool = Field(
         default=False, description="The dataset's stored board is still building."
+    )
+    workflows: LeaderboardWorkflowsRead | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
 
 

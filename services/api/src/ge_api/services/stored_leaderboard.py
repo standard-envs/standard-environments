@@ -774,6 +774,7 @@ async def stored_groups_summary(
                 AnalyzeGroupStats.group_id,
                 AnalyzeGroupStats.board_id,
                 AnalyzeGroupStats.group_summary,
+                AnalyzeGroupStats.page["workflows"].label("workflows"),
                 *COVERAGE_COLUMNS,
             ).where(
                 AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
@@ -818,10 +819,43 @@ async def stored_groups_summary(
             return rest
         return rest | await boards_viewer_reads(session, principal, benchmark, held)
 
+    from typing import Literal
+
+    from ge_api.schemas import LeaderboardWorkflowsRead
+
+    stored_workflows = [
+        LeaderboardWorkflowsRead.model_validate(workflows)
+        for row in selected
+        if isinstance((workflows := getattr(row, "workflows", None)), dict)
+    ]
+    modes: list[Literal["single", "team", "multi_step", "mixed"]] = []
+    if any("single" in item.modes for item in stored_workflows):
+        modes.append("single")
+    if any("team" in item.modes for item in stored_workflows):
+        modes.append("team")
+    if any("multi_step" in item.modes for item in stored_workflows):
+        modes.append("multi_step")
+    if any("mixed" in item.modes for item in stored_workflows):
+        modes.append("mixed")
+    workflows = LeaderboardWorkflowsRead(
+        modes=modes,
+        roles=sorted({role for item in stored_workflows for role in item.roles}),
+        label_keys=sorted(
+            {key for item in stored_workflows for key in item.label_keys}
+        ),
+        steps=sorted({step for item in stored_workflows for step in item.steps}),
+        counts={
+            kind: max(
+                (item.counts.get(kind, 0) for item in stored_workflows), default=0
+            )
+            for kind in ("single", "team", "unresolved")
+        },
+    )
     return LeaderboardGroupsSummary(
         archived=benchmark.archived_at is not None,
         groups=entries,
         opens_group_id=await first_ranked_group(entries, stored, readable),
+        workflows=workflows,
     )
 
 

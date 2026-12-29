@@ -759,9 +759,13 @@ async def read_groups(
         )
         for g in groups
     ]
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
+
     if summary_only:
         return LeaderboardGroupsSummary(
-            archived=benchmark.archived_at is not None, groups=visible_groups
+            archived=benchmark.archived_at is not None,
+            groups=visible_groups,
+            workflows=workflow_descriptor(visible_tasks, ()),
         )
     # Built only here: every open reader takes the summary after a group save.
     evidence = benchmark_evidence(benchmark, principal)
@@ -806,6 +810,7 @@ async def read_groups(
         task_versions=sorted({v for f in families.values() for v in f["versions"]}),
         harness_versions=harness_versions,
         harness_models=harness_models,
+        workflows=workflow_descriptor(visible_tasks + [r[0] for r in saved], ()),
     )
 
 
@@ -1105,6 +1110,8 @@ def _exclusion(
     families: sa.FromClause,
     group: LeaderboardComparisonGroup,
     selected_runs: set[str] | None,
+    *,
+    automatic: bool = False,
 ) -> sa.ColumnElement[str | None]:
     """The saved run, task, version, harness and model boundaries one execution fails
     first, in this order, or NULL when admitted; a missing value fails its boundary."""
@@ -1140,7 +1147,7 @@ def _exclusion(
         """A NULL run, version, harness or listed model fails; no list holds one."""
         return sa.func.coalesce(admits, False).is_(False)
 
-    return sa.case(
+    cases: list[tuple[sa.ColumnElement[bool], str]] = [
         (
             sa.literal(selected_runs is not None)
             & fails(evidence.c.round_pool.in_(sorted(selected_runs or [""]))),
@@ -1155,17 +1162,23 @@ def _exclusion(
             ),
             "Task version outside range",
         ),
-        (fails(allowed.has_key(harness)), "Harness not allowed"),
-        (
-            fails(
-                sa.type_coerce(
-                    allowed.op("->", return_type=JSONB)(harness), JSONB
-                ).has_key(version)
-            ),
-            "Harness version not allowed",
-        ),
-        (fails(listed.is_(None) | listed.contains(model)), "Model not allowed"),
-    )
+    ]
+    if not automatic:
+        cases.extend(
+            [
+                (fails(allowed.has_key(harness)), "Harness not allowed"),
+                (
+                    fails(
+                        sa.type_coerce(
+                            allowed.op("->", return_type=JSONB)(harness), JSONB
+                        ).has_key(version)
+                    ),
+                    "Harness version not allowed",
+                ),
+                (fails(listed.is_(None) | listed.contains(model)), "Model not allowed"),
+            ]
+        )
+    return sa.case(*cases)
 
 
 def selected_family_rows(families: dict[tuple[str, str], str]) -> sa.TableValuedAlias:
@@ -1196,6 +1209,7 @@ def classify_executions(
     selected_runs: set[str] | None,
     *,
     family_rows: sa.FromClause | None = None,
+    automatic: bool = False,
 ) -> sa.Select[Any]:
     """`evidence` (task_org, family_name, executed_version, round_pool, config) with
     each row's `task_key` and the boundary it fails first as `exclusion`."""
@@ -1205,7 +1219,9 @@ def classify_executions(
         sa.select(
             evidence,
             family_rows.c.alias.label("task_key"),
-            _exclusion(evidence, family_rows, group, selected_runs).label("exclusion"),
+            _exclusion(
+                evidence, family_rows, group, selected_runs, automatic=automatic
+            ).label("exclusion"),
         )
         .select_from(evidence)
         .outerjoin(
@@ -1424,6 +1440,8 @@ class GroupEvidence:
     members: frozenset[tuple[str, str]] | None = None
     #: Benchmark task access for saved aliases. Datasets use the principal.
     task_access: sa.ColumnElement[bool] | None = None
+    #: The automatic dataset group admits every harness, version and model.
+    automatic: bool = False
 
 
 async def group_page(
@@ -1478,7 +1496,9 @@ async def group_page(
         {pool: pid for pool, (pid, _label) in partitions.items()}, JSONB
     )
     filtered = (
-        classify_executions(evidence, families, group, selected_runs)
+        classify_executions(
+            evidence, families, group, selected_runs, automatic=source.automatic
+        )
         .add_columns(partition_ids[evidence.c.round_pool].astext.label("partition_id"))
         .cte("group_filtered_evidence")
     )
@@ -1562,8 +1582,11 @@ async def group_page(
         # the row keeps its own configuration; the status read first marks it updating.
         merge_original_configurations(row, merged[key], configuration.observed)
         aggregated.append(row)
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
+
     ranked = rank_rows(aggregated)
     progress = incomplete_rows(aggregated)
+    workflows = workflow_descriptor([row[0] for row in chosen], [*ranked, *progress])
     page = await order_page(
         session,
         ranked,
@@ -1603,6 +1626,7 @@ async def group_page(
         ignore_task_versions=group.task_versions == "combine",
         scores_updating=updating,
         scores_stale=stale,
+        workflows=workflows,
     ).with_scored(
         [*ranked, *progress],
         task_keys,

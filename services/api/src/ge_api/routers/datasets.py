@@ -357,6 +357,7 @@ async def _read_dataset_leaderboard(
         scores_updating=leaderboard.scores_updating,
         scores_stale=leaderboard.scores_stale,
         building=leaderboard.building,
+        workflows=leaderboard.workflows,
     )
 
 

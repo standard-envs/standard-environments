@@ -2769,3 +2769,5 @@ launch settings and grader lock. Only authoritative scored outcomes count.
 A regrade links back to its source. Controls and partial evidence stay
 available even when no score qualifies. SE keeps imported scores private
 even when the underlying task is public.
+
+Leaderboard pages and group or model summaries expose authorization-scoped `workflows` discovery from indexed task columns and stored pages without bundle opens on GET (2026-12-29, STA-1841-B). Rebuilt rows carry sanitized `competitor_kind` and, only on team rows, a compact `team` roster; team, multi-step and mixed datasets without a saved public group resolve the read-only `automatic` group.

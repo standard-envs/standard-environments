@@ -1491,6 +1491,29 @@ async def _keep_page(
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
         row.page_id = page_id_for(*key, covered, runs, named, tasks, audience)
+        from sqlalchemy.ext.asyncio import AsyncSession as _AsyncSession
+
+        from ge_api.services.leaderboard_workflows import (
+            attach_workflows,
+            enrich_benchmark_rows,
+            initial_metadata,
+        )
+
+        rows = [*page.items, *page.incomplete]
+        if isinstance(session, _AsyncSession):
+            await enrich_benchmark_rows(session, rows)
+            await attach_workflows(
+                session,
+                page,
+                task_ids=[UUID(str(task)) for task in tasks],
+            )
+        else:
+            for stored_page_row in rows:
+                if stored_page_row.competitor_kind is None:
+                    kind, team, steps = initial_metadata(stored_page_row.configuration)
+                    stored_page_row.competitor_kind = kind
+                    stored_page_row.team = team
+                    stored_page_row.step_scores = stored_page_row.step_scores or steps
         # Each read names its board's build; stored, that key would change every page.
         row.page = json.loads(page.model_dump_json(exclude={"board_computed_at"}))
         row.page["evidence_board_id"] = str(row.board_id)
@@ -2114,14 +2137,48 @@ async def _judge_pairing(
 async def _dataset_groups(
     session: AsyncSession, dataset_id: UUID
 ) -> list[LeaderboardGroup]:
-    """Every group saved on a public dataset, public and custom, in group id order."""
-    return list(
+    """Every group saved on a public dataset, public and custom, in group id order;
+    plus the automatic default group when no public group is saved on a team or
+    multi-step dataset."""
+    rows = list(
         await session.scalars(
             sa.select(LeaderboardGroup)
             .where(LeaderboardGroup.dataset_id == dataset_id)
             .order_by(LeaderboardGroup.group_id)
         )
     )
+    from ge_api.services.dataset_groups import (
+        AUTOMATIC_GROUP_KEY,
+        _members,
+        automatic_group_row,
+    )
+
+    saved_public = [
+        row
+        for row in rows
+        if row.kind == "public" and row.system_key != AUTOMATIC_GROUP_KEY
+    ]
+    existing = next(
+        (row for row in rows if row.system_key == AUTOMATIC_GROUP_KEY), None
+    )
+    automatic = (
+        None
+        if saved_public
+        else automatic_group_row(dataset_id, await _members(session, dataset_id, None))
+    )
+    if automatic is None:
+        if existing is not None:
+            await session.delete(existing)
+            rows.remove(existing)
+        return rows
+    if existing is None:
+        session.add(automatic)
+        await session.flush()
+        rows.insert(0, automatic)
+    elif existing.definition != automatic.definition:
+        existing.definition = automatic.definition
+        await session.flush()
+    return rows
 
 
 def _compared_families(group: LeaderboardGroup) -> set[Family]:
@@ -2799,7 +2856,7 @@ async def mark_roundless_pages(sessions: async_sessionmaker[AsyncSession]) -> in
 
 #: The fields the current build writes into every stored leaderboard row; a page stored
 #: without one predates it, and `mark_pages_missing_row_fields` has it rebuilt once.
-PAGE_ROW_FIELDS = ("unfinished", "usage.retried_attempts")
+PAGE_ROW_FIELDS = ("unfinished", "usage.retried_attempts", "competitor_kind")
 
 
 def _missing_row_fields(table: str, key: str, page: str) -> str:

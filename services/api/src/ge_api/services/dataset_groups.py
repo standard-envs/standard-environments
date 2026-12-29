@@ -4,7 +4,7 @@ signed-in user reads, and each user's custom groups, which only their creator re
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any, Literal, cast
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,6 +65,57 @@ COMMUNITY_KEY = "community"
 COMMUNITY_NAME = "Community"
 #: Reads a dataset's public pool for a publish; nobody signs in as it.
 _PUBLISHER = Principal(user_id="campaign-publisher", role=Role.ADMIN)
+AUTOMATIC_GROUP_KEY = "automatic"
+AUTOMATIC_GROUP_NAME = "All runs"
+
+
+def automatic_group_id(dataset_id: UUID) -> UUID:
+    """The deterministic id of a dataset's automatic default group."""
+    return uuid5(NAMESPACE_URL, f"ge:dataset-automatic:{dataset_id}")
+
+
+def automatic_group_row(
+    dataset_id: UUID, members: Sequence[Task]
+) -> LeaderboardGroup | None:
+    """A public group over every member task for team/multi-step datasets; the
+    rebuild path persists it by its deterministic id and system key."""
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
+
+    if not members:
+        return None
+    modes = workflow_descriptor(members, ()).modes
+    if not any(mode in modes for mode in ("team", "multi_step", "mixed")):
+        return None
+    group_id = automatic_group_id(dataset_id)
+    versions = [task.version for task in members]
+    group = LeaderboardComparisonGroup(
+        group_id=group_id,
+        name=AUTOMATIC_GROUP_NAME,
+        task_ids=[task.task_id for task in members],
+        task_version_from=min(versions),
+        task_version_to=max(versions),
+    )
+    row = LeaderboardGroup(
+        group_id=group_id,
+        dataset_id=dataset_id,
+        kind="public",
+        created_by=None,
+        position=-1,
+        definition=stored_definition(
+            group,
+            [
+                LeaderboardGroupTaskChoice(
+                    task_id=task.task_id,
+                    task_name=task.name,
+                    org=task.org,
+                    versions=[task.version],
+                )
+                for task in members
+            ],
+        ),
+    )
+    row.system_key = AUTOMATIC_GROUP_KEY
+    return row
 
 
 class DatasetGroupForbidden(PermissionError):
@@ -96,6 +147,8 @@ def _version(row: LeaderboardGroup) -> str:
 
 def _editable(row: LeaderboardGroup, principal: Principal) -> bool:
     """Whether *principal* may change or remove *row*."""
+    if row.system_key == AUTOMATIC_GROUP_KEY:
+        return False
     if row.kind == "public":
         return principal.is_admin
     return row.created_by == principal.user_id
@@ -203,10 +256,15 @@ async def read_dataset_groups(
     harness_versions, harness_models = await observed_harness_choices(
         session, group_evidence(creator_scope(dataset_id, principal.user_id))
     )
-    groups = [
-        _read(row, principal, members)
-        for row in await _rows(session, dataset_id, principal)
-    ]
+    rows = await _rows(session, dataset_id, principal)
+    automatic = None
+    if not any(row.kind == "public" for row in rows):
+        automatic = automatic_group_row(dataset_id, members)
+    if automatic is not None:
+        rows = [automatic, *rows]
+    groups = [_read(row, principal, members) for row in rows]
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
+
     return DatasetLeaderboardGroupsRead(
         version=canonical_run_group_digest([g.version for g in groups]),
         archived=False,
@@ -216,6 +274,7 @@ async def read_dataset_groups(
         task_versions=sorted({v for task in tasks for v in task.versions}),
         harness_versions=harness_versions,
         harness_models=harness_models,
+        workflows=workflow_descriptor(members, ()),
     )
 
 
@@ -227,6 +286,13 @@ async def read_dataset_groups_to_open(
     read.opens_group_id = await dataset_opening_group(
         session, dataset_id, principal, read.groups
     )
+    automatic = automatic_group_id(dataset_id)
+    if (
+        read.opens_group_id is None
+        and len(read.groups) == 1
+        and read.groups[0].group_id == automatic
+    ):
+        read.opens_group_id = automatic
     return read
 
 
@@ -504,6 +570,7 @@ async def _score(
     offset: int,
     sort: Sequence[SortKey],
     evidence: sa.CTE | None = None,
+    automatic: bool = False,
 ) -> BenchmarkLeaderboardPage:
     """Score *group* over *scope*'s single pool, or *evidence* folded from it, as a
     custom group's page is scored."""
@@ -524,6 +591,7 @@ async def _score(
             stored=[definition],
             partitions=partitions,
             run_pools=False,
+            automatic=automatic,
         ),
         partition_id,
         limit,
@@ -564,9 +632,18 @@ async def preview_dataset_group(
 async def readable_group(
     session: AsyncSession, dataset_id: UUID, principal: Principal, group_id: UUID
 ) -> LeaderboardGroup | None:
-    """One group this viewer reads: a public group, or the viewer's own custom group."""
+    """One group this viewer reads: a public group, the viewer's own custom group, or
+    the automatic default group when the dataset has no saved public group."""
     rows = await _rows(session, dataset_id, principal, group_id=group_id)
-    return rows[0] if rows else None
+    if rows:
+        return rows[0]
+    if group_id != automatic_group_id(dataset_id):
+        return None
+    if any(row.kind == "public" for row in await _rows(session, dataset_id, principal)):
+        return None
+    members = await _members(session, dataset_id, principal)
+    automatic = automatic_group_row(dataset_id, members)
+    return automatic if automatic and automatic.group_id == group_id else None
 
 
 async def score_saved_group(
@@ -595,6 +672,7 @@ async def score_saved_group(
         offset,
         sort,
         evidence,
+        automatic=row.system_key == AUTOMATIC_GROUP_KEY,
     )
 
 
@@ -624,6 +702,11 @@ async def dataset_group_page(
         offset=offset,
         limit=limit,
     ):
+        from ge_api.services.leaderboard_workflows import workflow_descriptor
+
+        stored.workflows = stored.workflows or workflow_descriptor(
+            (), [*stored.items, *stored.incomplete]
+        )
         return stored
     page = await score_saved_group(
         session,

@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -292,25 +292,56 @@ async def dataset_rounds_for_store(
         }
     )
     complete_round_count = sum(1 for row in rows if row["complete"])
+    stored_rounds = [
+        StoredRound(
+            config_digest=row["config_digest"],
+            round_pool=row["round_pool"],
+            round_number=row["round_number"],
+            complete=row["complete"],
+            score=float(row["score"]),
+            completed_at=row["completed_at"],
+            covered_tasks=row["covered_tasks"],
+            payload=round_payload(row),
+            missing_ordinals=row["missing_ordinals"],
+        )
+        for row in rows
+    ]
+    from sqlalchemy.ext.asyncio import AsyncSession as _AsyncSession
+
+    from ge_api.services.leaderboard_workflows import (
+        RowSpec,
+        enrich_row_metadata,
+        initial_metadata,
+    )
+
+    specs = [
+        RowSpec(
+            row["config"],
+            tuple(
+                value
+                for value in (row["dependencies"] or ())
+                if isinstance(value, UUID)
+            ),
+        )
+        for row in rows
+    ]
+    metadata = (
+        await enrich_row_metadata(session, specs)
+        if isinstance(session, _AsyncSession)
+        else [initial_metadata(spec.config) for spec in specs]
+    )
+    for stored_round, (kind, team, steps) in zip(stored_rounds, metadata, strict=True):
+        stored_round.payload["competitor_kind"] = kind
+        if team is not None:
+            stored_round.payload["team"] = team.model_dump(mode="json")
+        if steps:
+            stored_round.payload["step_scores"] = steps
     return StoredDatasetBuild(
         task_ids=task_ids,
         trial_ids=sorted(trial_ids),
         gap_task_ids=gap_task_ids,
         complete_round_count=complete_round_count,
-        rounds=[
-            StoredRound(
-                config_digest=row["config_digest"],
-                round_pool=row["round_pool"],
-                round_number=row["round_number"],
-                complete=row["complete"],
-                score=float(row["score"]),
-                completed_at=row["completed_at"],
-                covered_tasks=row["covered_tasks"],
-                payload=round_payload(row),
-                missing_ordinals=row["missing_ordinals"],
-            )
-            for row in rows
-        ],
+        rounds=stored_rounds,
     )
 
 
@@ -989,6 +1020,48 @@ def _stored_snapshot_query(
             ),
             complete_total.label("total"),
             incomplete_total_sq.label("progress_total"),
+            sa.select(
+                sa.func.jsonb_build_object(
+                    "team",
+                    sa.func.bool_or(sa.literal("team-harness") == sa.any_(Task.tags)),
+                    "single",
+                    sa.func.bool_or(
+                        sa.not_(sa.literal("team-harness") == sa.any_(Task.tags))
+                    ),
+                    "multi",
+                    sa.func.bool_or(
+                        sa.or_(
+                            sa.literal("multi-step") == sa.any_(Task.tags),
+                            Task.runtime_has_explicit_steps.is_(True),
+                        )
+                    ),
+                )
+            )
+            .where(
+                Task.task_id == sa.any_(StoredDatasetRounds.task_ids),
+                public_task_clause(),
+            )
+            .correlate(StoredDatasetRounds)
+            .scalar_subquery()
+            .label("workflow_flags"),
+            sa.select(
+                sa.func.coalesce(
+                    sa.func.jsonb_agg(
+                        sa.func.jsonb_build_object(
+                            "competitor_kind",
+                            table.public_row["competitor_kind"],
+                            "team",
+                            table.public_row["team"],
+                            "step_scores",
+                            table.public_row["step_scores"],
+                        )
+                    ),
+                    sa.literal([], JSONB),
+                )
+            )
+            .where(mine)
+            .scalar_subquery()
+            .label("workflow_rows"),
             ranked_page.c.config_digest,
             ranked_page.c.round_pool,
             ranked_page.c.round_number,
@@ -1180,6 +1253,16 @@ async def stored_dataset_leaderboard(
             stored_at=snapshot_stored_at,
         )
 
+    from ge_api.services.leaderboard_workflows import TaskWorkflowFlag
+
+    flags = first.get("workflow_flags") or {}
+    workflow_flags = []
+    if flags.get("team"):
+        workflow_flags.append(TaskWorkflowFlag(("team-harness",), False))
+    if flags.get("single"):
+        workflow_flags.append(TaskWorkflowFlag((), False))
+    if flags.get("multi"):
+        workflow_flags.append(TaskWorkflowFlag(("multi-step",), True))
     ranked_rows = [row for row in fetched if row["config_digest"] is not None]
     has_progress = first["progress_config_digest"] is not None
     resolved_offset = (
@@ -1222,6 +1305,9 @@ async def stored_dataset_leaderboard(
         if has_progress
         else None
     )
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
+
+    workflows = workflow_descriptor(workflow_flags, first.get("workflow_rows") or ())
     return DatasetLeaderboard(
         rows,
         total,
@@ -1233,4 +1319,5 @@ async def stored_dataset_leaderboard(
         stale,
         building=False,
         stored_at=snapshot_stored_at,
+        workflows=workflows,
     )

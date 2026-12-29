@@ -9,6 +9,7 @@ from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
     LeaderboardGroupTaskChoice,
+    LeaderboardWorkflowsRead,
 )
 
 
@@ -57,6 +58,9 @@ class LeaderboardModelSummary(LeaderboardModelSettingsWrite):
     editable: bool
     unavailable: bool = False
     task_count: int
+    workflows: LeaderboardWorkflowsRead | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class LeaderboardModelSettingsRead(LeaderboardModelSummary):

@@ -3504,6 +3504,16 @@
             },
             "title": "Unresolved Group Ids",
             "type": "array"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3547,6 +3557,22 @@
       "BenchmarkLeaderboardRow": {
         "description": "One distinct configuration's balanced complete rounds and supporting grades.",
         "properties": {
+          "competitor_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single",
+                  "team",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competitor Kind"
+          },
           "completed_rounds": {
             "title": "Completed Rounds",
             "type": "integer"
@@ -3616,9 +3642,40 @@
             ],
             "title": "Rank"
           },
+          "step_scores": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Scores"
+          },
           "task_count": {
             "title": "Task Count",
             "type": "integer"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardTeamRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unfinished": {
             "default": false,
@@ -8088,6 +8145,16 @@
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8212,6 +8279,16 @@
           "total": {
             "title": "Total",
             "type": "integer"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8415,6 +8492,22 @@
       "DatasetLeaderboardProgressRead": {
         "description": "The comparable incomplete round nearest to full dataset coverage.",
         "properties": {
+          "competitor_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single",
+                  "team",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competitor Kind"
+          },
           "configuration": {
             "$ref": "#/components/schemas/DatasetLeaderboardProgressConfigurationRead"
           },
@@ -8490,10 +8583,41 @@
             "description": "Mean reward over the tasks covered so far.",
             "title": "Score So Far"
           },
+          "step_scores": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Scores"
+          },
           "task_count": {
             "minimum": 1.0,
             "title": "Task Count",
             "type": "integer"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardTeamRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8561,6 +8685,22 @@
             "minimum": 1.0,
             "title": "Attempt Count",
             "type": "integer"
+          },
+          "competitor_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single",
+                  "team",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competitor Kind"
           },
           "completed_at": {
             "format": "date-time",
@@ -8665,10 +8805,41 @@
             "title": "Score",
             "type": "number"
           },
+          "step_scores": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Scores"
+          },
           "task_count": {
             "minimum": 1.0,
             "title": "Task Count",
             "type": "integer"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardTeamRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -16891,6 +17062,16 @@
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -16931,6 +17112,16 @@
             ],
             "description": "The first group with a ranked row this viewer may read, which Analyze opens when none is chosen; null when none has one or none was sought.",
             "title": "Opens Group Id"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -17217,6 +17408,16 @@
             },
             "title": "Unresolved Group Ids",
             "type": "array"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -17236,6 +17437,22 @@
       "LeaderboardModelRow": {
         "description": "One stable model-group row, including an unranked empty or partial group.",
         "properties": {
+          "competitor_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single",
+                  "team",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competitor Kind"
+          },
           "completed_rounds": {
             "title": "Completed Rounds",
             "type": "integer"
@@ -17314,9 +17531,40 @@
             ],
             "title": "Rank"
           },
+          "step_scores": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Scores"
+          },
           "task_count": {
             "title": "Task Count",
             "type": "integer"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardTeamRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unfinished": {
             "default": false,
@@ -17427,6 +17675,16 @@
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -17527,6 +17785,16 @@
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "workflows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LeaderboardWorkflowsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -17611,6 +17879,183 @@
           }
         },
         "title": "LeaderboardRoundUsage",
+        "type": "object"
+      },
+      "LeaderboardTeamRead": {
+        "additionalProperties": false,
+        "description": "A deterministic human label and sanitized roster for one team lineup.",
+        "properties": {
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
+          "launcher": {
+            "anyOf": [
+              {
+                "enum": [
+                  "team",
+                  "package"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launcher"
+          },
+          "seats": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardTeamSeatRead"
+            },
+            "title": "Seats",
+            "type": "array"
+          }
+        },
+        "title": "LeaderboardTeamRead",
+        "type": "object"
+      },
+      "LeaderboardTeamSeatRead": {
+        "additionalProperties": false,
+        "description": "One public-safe seat of a team lineup.",
+        "properties": {
+          "cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli"
+          },
+          "drifted": {
+            "default": false,
+            "title": "Drifted",
+            "type": "boolean"
+          },
+          "effective_reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Reasoning"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "LeaderboardTeamSeatRead",
+        "type": "object"
+      },
+      "LeaderboardWorkflowsRead": {
+        "additionalProperties": false,
+        "description": "The workflow capabilities one leaderboard page exposes to this viewer.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "label_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Keys",
+            "type": "array"
+          },
+          "modes": {
+            "items": {
+              "enum": [
+                "single",
+                "team",
+                "multi_step",
+                "mixed"
+              ],
+              "type": "string"
+            },
+            "title": "Modes",
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "title": "LeaderboardWorkflowsRead",
         "type": "object"
       },
       "LineupChoices": {
