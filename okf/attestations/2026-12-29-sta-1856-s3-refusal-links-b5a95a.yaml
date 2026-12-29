@@ -110,3 +110,10 @@
   status: unknown
   method: "Dependency-only: searched all 16 notes via rg for 402/Settings -> Usage/prepaid/TrialAnalysisRefusedError/refusalOf/ComparisonGateRunError; full notes not re-read."
   details: "Dependency-only: PR wraps displayed prepaid credit-refusal strings in CreditRefusalText (linking Settings -> Usage when the Usage tab is registered), preserves HTTP 402 in workflow-refinement.refusalOf and TrialAnalysisRefusedError.status, and suppresses fork gate credential advice only for exhausted prepaid credit; server admission and billing rules are unchanged."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1856-s3-refusal-links"
+  at: "2026-12-29T06:18:20.890495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/trace-data.md via rg for 402/Settings -> Usage/prepaid/refusalOf/pressFailure/trace-drop-zone/workflow-run-actions and read lines 885-900 and 1480-1495; full note not re-read."
+  details: "Dependency-only: PR aligns workflow-refinement.refusalOf with line 892 (preserving HTTP 402 sentences) and wraps trace-drop-zone and workflow-run-actions refusal alerts in CreditRefusalText; documented server admission rules are unchanged."
