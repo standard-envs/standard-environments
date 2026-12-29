@@ -376,3 +376,114 @@ def test_mapped_source_still_rejects_invalid_task_id_with_prefix(
         resolve_public_score_adapter("hf_github_per_task")(
             path, _SOURCE, mapping=replace(_MAPPING, task_id_prefix="test-")
         )
+
+
+def test_mapped_directory_aggregates_matching_files_in_order(tmp_path: Path) -> None:
+    """Read matching files in sorted relative order and skip non-matching entries."""
+    (tmp_path / "b.csv").write_text(
+        "task,model,score,elapsed_s\nt1,beta,0.8,30\nt2,beta,0.4,10\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "a.csv").write_text(
+        "task,model,score,elapsed_s\nt1,alpha,0.2,10\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "ignored.csv").write_text(
+        "task,model,score,elapsed_s\nt3,gamma,999,1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "subdir.part").mkdir()
+    mapping = replace(
+        _MAPPING,
+        file_glob="[ab].csv",
+        runtime_col="elapsed_s",
+        runtime_unit=RuntimeUnit.SECONDS,
+    )
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        tmp_path, _SOURCE, mapping=mapping
+    )
+
+    first, second = result.records
+    assert (first.task_name, first.per_model_scores, first.typical_runtime_sec) == (
+        "t1",
+        {"alpha": 0.2, "beta": 0.8},
+        20.0,
+    )
+    assert (second.task_name, second.per_model_scores, second.typical_runtime_sec) == (
+        "t2",
+        {"beta": 0.4},
+        10.0,
+    )
+    assert result.summary.task_count == 2
+    assert result.summary.model_count == 2
+    assert result.summary.single_model_task_count == 1
+    assert result.summary.multi_model_task_count == 1
+    assert result.summary.runtime_task_count == 2
+
+
+def test_mapped_directory_requires_file_glob_and_nonempty_match(
+    tmp_path: Path,
+) -> None:
+    """Reject directory inputs without file_glob or without matching regular files."""
+    (tmp_path / "a.csv").write_text(
+        "task,model,score\nt1,alpha,0.5\n", encoding="utf-8"
+    )
+    adapter = resolve_public_score_adapter("hf_github_per_task")
+    with pytest.raises(ValueError, match="file_glob"):
+        adapter(tmp_path, _SOURCE, mapping=_MAPPING)
+    (tmp_path / "empty.parquet").mkdir()
+    with pytest.raises(ValueError, match="no input files match"):
+        adapter(tmp_path, _SOURCE, mapping=replace(_MAPPING, file_glob="*.parquet"))
+
+
+def test_mapped_directory_rejects_symlink_escape(tmp_path: Path) -> None:
+    """Reject matched symlinks resolving outside the input directory, even broken."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    outside = tmp_path / "outside.csv"
+    outside.write_text("task,model,score\nt1,alpha,0.5\n", encoding="utf-8")
+    (input_dir / "link.csv").symlink_to(outside)
+    adapter = resolve_public_score_adapter("hf_github_per_task")
+    mapping = replace(_MAPPING, file_glob="*.csv")
+    with pytest.raises(ValueError, match="escapes directory"):
+        adapter(input_dir, _SOURCE, mapping=mapping)
+
+    (input_dir / "link.csv").unlink()
+    (input_dir / "broken.csv").symlink_to(tmp_path / "missing.csv")
+    with pytest.raises(ValueError, match="escapes directory"):
+        adapter(input_dir, _SOURCE, mapping=mapping)
+
+
+def test_mapped_directory_allows_internal_symlink(tmp_path: Path) -> None:
+    """Allow a symlink whose resolved target remains inside the input directory."""
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    target = nested / "real.csv"
+    target.write_text("task,model,score\nt1,alpha,0.5\n", encoding="utf-8")
+    (tmp_path / "alias.csv").symlink_to(target)
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        tmp_path, _SOURCE, mapping=replace(_MAPPING, file_glob="*.csv")
+    )
+    (record,) = result.records
+    assert (record.task_name, record.per_model_scores) == ("t1", {"alpha": 0.5})
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["", "   ", "a\0b", "/abs/*.csv", "../outside/*.csv", "sub/../a.csv", "a\\*.csv"],
+)
+def test_field_map_rejects_invalid_file_glob(pattern: str) -> None:
+    """Reject blank, NUL, absolute, backslash, or parent-traversing file globs."""
+    with pytest.raises(ValueError, match="file_glob"):
+        replace(_MAPPING, file_glob=pattern)
+
+
+def test_mapped_directory_single_file_remains_compatible(tmp_path: Path) -> None:
+    """Keep reading a single file directly even when the mapping defines file_glob."""
+    path = tmp_path / "scores.csv"
+    path.write_text("task,model,score\nt1,alpha,0.75\n", encoding="utf-8")
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=replace(_MAPPING, file_glob="*.parquet")
+    )
+    (record,) = result.records
+    assert (record.task_name, record.per_model_scores) == ("t1", {"alpha": 0.75})

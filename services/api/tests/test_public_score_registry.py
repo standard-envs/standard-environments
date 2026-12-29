@@ -204,3 +204,89 @@ def test_bigcodebench_hard_maps_every_registered_alias_once() -> None:
     assert len(set(options.task_by_trial.values())) == 145
     for alias, task in options.task_by_trial.items():
         assert alias.startswith(f"{task}__")
+
+
+def test_robocode_filters_black_box_methods_and_aggregates_parquets(
+    tmp_path: Path,
+) -> None:
+    """Keep only strict black-box AgenticGenPlan runs across parquet files."""
+    with duckdb.connect(":memory:") as con:
+        con.execute(
+            """
+            CREATE TABLE r1 (
+                method_id VARCHAR, model VARCHAR, environment VARCHAR,
+                solve_rate DOUBLE, gen_wall_time_s DOUBLE
+            );
+            INSERT INTO r1 VALUES
+                ('astra', 'GPT-6 Astra', 'balancebeam3d', 0.6, 100.0),
+                ('astra', 'GPT-6 Astra', 'balancebeam3d', 1.0, 200.0),
+                ('astra-source', 'GPT-6 Astra', 'balancebeam3d', 0.9, 50.0),
+                ('planner', '', 'balancebeam3d', 0.1, NULL);
+            CREATE TABLE r2 (
+                method_id VARCHAR, model VARCHAR, environment VARCHAR,
+                solve_rate DOUBLE, gen_wall_time_s DOUBLE
+            );
+            INSERT INTO r2 VALUES
+                ('opus5', 'Opus 5', 'balancebeam3d', 0.5, 400.0),
+                ('opus5-source', 'Opus 5', 'balancebeam3d', 0.9, 10.0),
+                ('llmgenplan', 'Opus 5', 'balancebeam3d', 0.2, NULL);
+            """
+        )
+        con.execute(f"COPY r1 TO '{tmp_path / 'astra.parquet'}' (FORMAT PARQUET)")
+        con.execute(f"COPY r2 TO '{tmp_path / 'opus5.parquet'}' (FORMAT PARQUET)")
+
+    export = extract_public_scores(get_public_score_source("robocode"), tmp_path)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    report = json.loads(export.report_json)
+    assert record["task_name"] == "balancebeam3d"
+    assert record["score_unit"] == "normalized_0_1"
+    assert record["per_model_scores"] == pytest.approx({"astra": 0.8, "opus5": 0.5})
+    assert record["typical_runtime_sec"] == 200.0
+    assert record["runtime_field_name"] == "gen_wall_time_s"
+    assert record["runtime_unit"] == "seconds"
+    assert report["excluded_rows"] == 4
+    assert report["model_count"] == 2
+
+
+def test_longtail_swe_uses_agent_config_id_and_handles_null_resolved(
+    tmp_path: Path,
+) -> None:
+    """Group multi-file parquet rows by agent_config_id and count null outcomes."""
+    with duckdb.connect(":memory:") as con:
+        con.execute(
+            """
+            CREATE TABLE m1 (
+                instance_id VARCHAR, agent_config_id VARCHAR,
+                model VARCHAR, resolved BIGINT
+            );
+            INSERT INTO m1 VALUES
+                ('org__repo-1', 'swelike__deepseek-v4-flash-max',
+                 'deepseek/deepseek-v4-flash-0731', 1),
+                ('org__repo-1', 'swelike__deepseek-v4-flash-max',
+                 'deepseek_v4_flash', 0);
+            CREATE TABLE m2 (
+                instance_id VARCHAR, agent_config_id VARCHAR,
+                model VARCHAR, resolved BIGINT
+            );
+            INSERT INTO m2 VALUES
+                ('org__repo-1', 'swelike__gpt-6.1-sol-high', 'gpt-6.1-sol', 1),
+                ('org__repo-1', 'swelike__gpt-6.1-sol-high', 'gpt-6.1-sol', NULL);
+            """
+        )
+        con.execute(f"COPY m1 TO '{tmp_path / 'm1.parquet'}' (FORMAT PARQUET)")
+        con.execute(f"COPY m2 TO '{tmp_path / 'm2.parquet'}' (FORMAT PARQUET)")
+
+    export = extract_public_scores(get_public_score_source("longtail-swe"), tmp_path)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    report = json.loads(export.report_json)
+    assert record["task_name"] == "org__repo-1"
+    assert record["score_unit"] == "pass_rate"
+    assert record["per_model_scores"] == {
+        "swelike__deepseek-v4-flash-max": 0.5,
+        "swelike__gpt-6.1-sol-high": 1.0,
+    }
+    assert record["typical_runtime_sec"] is None
+    assert record["runtime_field_name"] is None
+    assert record["runtime_unit"] is None
+    assert report["unscored_rows"] == 1
+    assert report["model_count"] == 2

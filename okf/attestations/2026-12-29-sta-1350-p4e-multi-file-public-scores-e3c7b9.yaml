@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agy/agent4"
+  at: "2026-12-29T12:23:40.068021Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120 lines 35-166 against public_score_adapters.py lines 235-425 (file_glob validation and _resolve_mapped_paths directory handling) and public_score_registry.py lines 90-105 and 350-473 (longtail-swe and robocode entries). Did not touch search_metrics_rollup.py, storage migrations, ORM tables, or CLI extraction."
+  details: "Added generic file_glob directory support, registered longtail-swe and robocode, and documented skipped multiverse, dolphinbench, and beyond-plain-mcp candidates."

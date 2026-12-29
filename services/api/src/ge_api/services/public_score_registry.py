@@ -88,7 +88,9 @@ _APPSCI_RESULTS = (
 _ROBO_SWE_RESULTS = "results/complete-cycles.csv"
 _CAD_REVISION = "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369"
 _DISTDEBUG_REVISION = "7f33ae27797ceb40e0017c71afd32ee7af702e85"
+_LONGTAIL_SWE_REVISION = "dfd6075c56b7841b9c254cc70a57e39c1df0076c"
 _OTEL_REVISION = "e2c2b1e7e8e8652db00577155494d7404852a625"
+_ROBOCODE_REVISION = "7dec3d08af944eed88f8529d030a5e531a21f5b2"
 _WEBARENA_PRO_REVISION = "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0"
 _BIGCODEBENCH_HARD_RESULTS = (
     "adapters/bigcodebench_hard/results_collection/"
@@ -96,7 +98,9 @@ _BIGCODEBENCH_HARD_RESULTS = (
 )
 _CAD_RESULTS = "data/primary_population.jsonl"
 _DISTDEBUG_RESULTS = "data/attempts.parquet"
+_LONGTAIL_SWE_RESULTS = "data"
 _OTEL_RESULTS = "benchmark-results/otel/results.json"
+_ROBOCODE_RESULTS = "data/runs"
 _WEBARENA_PRO_RESULTS = "metadata/selected.jsonl"
 _BIGCODEBENCH_HARD_TASKS = {
     "bigcodebench_1003__mhTpGxY": "bigcodebench_1003",
@@ -346,6 +350,27 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             ),
         ),
         PublicScoreSourceSpec(
+            benchmark="longtail-swe",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://huggingface.co/datasets/nebius/Longtail-SWE-trajectories/"
+                f"tree/{_LONGTAIL_SWE_REVISION}/{_LONGTAIL_SWE_RESULTS}"
+            ),
+            source_revision=_LONGTAIL_SWE_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_LONGTAIL_SWE_RESULTS,
+            notes=(
+                "11 parquet files via agent_config_id; saved v1 resolved outcomes "
+                "(v1.2 regrades on website; 192/6666 statement mismatches)."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="instance_id",
+                model_col="agent_config_id",
+                score_col="resolved",
+                file_glob="*.parquet",
+            ),
+        ),
+        PublicScoreSourceSpec(
             benchmark="otel-bench",
             adapter_id="hf_github_per_task",
             source_url=(
@@ -382,6 +407,31 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 score_col="resolved",
                 runtime_col="trial_seconds",
                 runtime_unit=RuntimeUnit.SECONDS,
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="robocode",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://huggingface.co/datasets/prpl-group/agentic-gentamp-runs/"
+                f"tree/{_ROBOCODE_REVISION}/{_ROBOCODE_RESULTS}"
+            ),
+            source_revision=_ROBOCODE_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_ROBOCODE_RESULTS,
+            notes=(
+                "Strict black-box AgenticGenPlan runs with gen_wall_time_s; "
+                "22 variable-count envs append _generalized in canonical IDs."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="environment",
+                model_col="method_id",
+                score_col="solve_rate",
+                runtime_col="gen_wall_time_s",
+                runtime_unit=RuntimeUnit.SECONDS,
+                eligibility_col="method_id",
+                eligible_values=frozenset({"astra", "opus5", "opus55", "sol"}),
+                file_glob="*.parquet",
             ),
         ),
         PublicScoreSourceSpec(
