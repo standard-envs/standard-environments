@@ -56,10 +56,12 @@ export function capabilityColumn<Row extends { task: CorpusTask }>(): TaskSetCol
  * Benchmark column: the benchmark a fork came from, for a custom benchmark's members and the Forks table.
  * It shows the part of `org/name` after the slash, since one org can publish many benchmarks.
  */
-export function benchmarkColumn<Row extends { task: CorpusTask }>(): TaskSetColumn<Row> {
+export function benchmarkColumn<Row extends { task: CorpusTask; forkFactsPending?: boolean }>(): TaskSetColumn<Row> {
   return {
     heading: "Benchmark",
-    cell: (row) => row.task.sourceBenchmark?.split("/").pop() ?? DASH,
+    cell: (row) => (row.forkFactsPending
+      ? <span className="text-faint" aria-label="Loading benchmark">…</span>
+      : row.task.sourceBenchmark?.split("/").pop() ?? DASH),
     cellClassName: CELL,
   };
 }

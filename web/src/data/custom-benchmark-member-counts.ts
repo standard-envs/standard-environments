@@ -9,6 +9,7 @@ export interface MemberTablePageRow {
   readonly runCount: number;
   readonly gradedTrialCount?: number;
   readonly canRun: boolean;
+  readonly forkFactsPending?: boolean;
   readonly index: number;
 }
 
@@ -34,6 +35,7 @@ export function useMemberTableCounts({
         runCount: member.runCount,
         gradedTrialCount: member.gradedTrialCount,
         canRun: member.canRun === true,
+        forkFactsPending: member.forkFactsPending,
         index: pageStart + offset,
       }] : [];
     },

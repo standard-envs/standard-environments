@@ -12,7 +12,7 @@ import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
 import {
   BenchmarkDeleteConfirm,
@@ -156,11 +156,19 @@ function CustomBenchmarkDetailView({
   const qaWorkspace = useRef<HTMLDivElement>(null);
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
+  const [visibleScope, setVisibleScope] = useState<{ readonly benchmarkId: string; readonly taskIds: readonly string[] }>();
+  const visibleTaskIds = visibleScope?.benchmarkId === benchmarkId ? visibleScope.taskIds : undefined;
+  const reportVisibleTaskIds = useCallback(
+    /** Track the visible table page's task ids so fork facts subscribe for the shown page only. */
+    (taskIds: readonly string[]) => setVisibleScope({ benchmarkId, taskIds }),
+    [benchmarkId],
+  );
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
   const members = useCustomBenchmarkMembers(
     identity.userId,
     benchmarkId,
     view === "tasks" || qaOpened,
+    { visibleTaskIds, forkFactsEnabled: view === "tasks" },
   );
   // Ordinary reads and transient failures retain drafts; a confirmed refusal clears them.
   const refused = accessFailure(benchmark.error);
@@ -669,6 +677,7 @@ function CustomBenchmarkDetailView({
                     onDeleted={refreshAfterDelete}
                     onPendingChange={setTablePending}
                     onDirtyChange={setOrderDirty}
+                    onVisibleTaskIdsChange={reportVisibleTaskIds}
                   />
                 </>
               )}
@@ -728,6 +737,7 @@ function MemberTable({
   onDeleted,
   onPendingChange,
   onDirtyChange,
+  onVisibleTaskIdsChange,
 }: {
   active: boolean;
   benchmark: CustomBenchmark;
@@ -751,6 +761,8 @@ function MemberTable({
   onPendingChange?: (pending: boolean) => void;
   /** Told while the local order differs from the saved one. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Told whenever the visible page's task ids change. */
+  onVisibleTaskIdsChange?: (taskIds: readonly string[]) => void;
 }) {
   const { capabilities } = useIdentity();
   // As Update all: `repoint_members` moves members only on the owner's benchmark, so a behind
@@ -816,6 +828,17 @@ function MemberTable({
   }
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
+  const visibleTaskKey = visibleTaskIds.join();
+  const stableVisibleTaskIds = useMemo(
+    /** Keep the visible task id slice stable when the rendered page has not changed. */
+    () => (visibleTaskKey ? visibleTaskKey.split(",") : []),
+    [visibleTaskKey],
+  );
+  useEffect(
+    /** Report visible task ids to the parent so fork facts subscribe for the shown page only. */
+    () => { onVisibleTaskIdsChange?.(stableVisibleTaskIds); },
+    [stableVisibleTaskIds, onVisibleTaskIdsChange],
+  );
   useImperativeHandle(exportPicks, () => ({ page: visibleTaskIds, selected: [...selected] }));
   const {
     countsReady,

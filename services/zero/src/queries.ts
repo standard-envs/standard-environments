@@ -241,6 +241,8 @@ const customMemberArgs = z.object({
   after: z.number().int().nonnegative().optional(),
   limit: z.number().int().min(1).max(MAX_MEMBER_PAGE_SIZE).default(50),
 }).strict();
+/** One custom benchmark's member page: keeps inline fork facts by default for older tabs. */
+const customMemberPageArgs = customMemberArgs.extend({forkFacts: z.boolean().default(true)});
 /** Visible-page member task documents: requested task ids on one benchmark, no extra cap. */
 const customMemberDocumentsArgs = z.object({
   benchmarkId: lowerUuid,
@@ -811,18 +813,25 @@ export const coreQueryDefinitions = {
       if (!keys || userId) row = row.related('behindForks', /** Only the benchmark owner's behind-forks row. */ behind => userId ? behind.where('ownerId', userId) : behind);
       return row.one();
     }),
-    // Keyset member pages, exact visible total, and visible-page documents, each gated by both benchmark and task keys.
-    members: defineQuery(customMemberArgs, /** One keyset member page with the viewer's run keys, count overrides and fork facts. */ ({args, ctx}) => {
+    // Keyset member pages, exact visible total, visible-page fork facts, and legacy documents, each gated by both benchmark and task keys.
+    members: defineQuery(customMemberPageArgs, /** One keyset member page with the viewer's run keys, count overrides and optional fork facts. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const countKeys = viewerCountKeys(ctx);
-      return customMemberRows(args, keys)
+      const rows = customMemberRows(args, keys)
         .related('runKeys', /** The run keys the viewer holds: any one is `runnable_to`'s yes. */ held => keys ? held.where('key', 'IN', keys) : held)
-        .related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts => countKeys ? counts.where('key', 'IN', countKeys) : counts)
-        .related('forkFacts', facts => readyForkFacts(facts, ctx))
+        .related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts => countKeys ? counts.where('key', 'IN', countKeys) : counts);
+      return (args.forkFacts ? rows.related('forkFacts', facts => readyForkFacts(facts, ctx)) : rows)
         .orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
       customMemberRows({...args, after: undefined}, ctx.keys).count()),
+    // Review finding (cap taskIds on memberForkFacts), shown invalid: Code rules 12 and 14 forbid unmeasured caps/refusals,
+    // matching `customMemberDocumentsArgs`, `personNamesArgs` and `runByIdsArgs`; dual key gates and zero-cache body bounds apply.
+    memberForkFacts: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready viewer-scoped fork facts. */ ({args, ctx}) =>
+      accessibleCustomMemberRows(args.benchmarkId, ctx.keys)
+        .where('taskId', 'IN', args.taskIds)
+        .related('forkFacts', facts => readyForkFacts(facts, ctx))
+        .orderBy('ordinal', 'asc')),
     memberDocuments: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready v1 task documents. */ ({args, ctx}) =>
       accessibleCustomMemberRows(args.benchmarkId, ctx.keys)
         .where('taskId', 'IN', args.taskIds)

@@ -130,6 +130,57 @@ test('custom benchmark memberDocuments returns only ready v1 documents for asked
   assert.equal(clientRows.length, 3);
 });
 
+/** Visible-page fork facts enforce both benchmark and task key gates plus per-viewer origin visibility. */
+test('custom benchmark memberForkFacts enforces both key gates and hides inaccessible origins', async () => {
+  const {db, delegate} = replica();
+  const originVisible = 'abcdef00-0000-4000-8000-000000000201';
+  const originHidden = 'abcdef00-0000-4000-8000-000000000202';
+  const latestHidden = 'abcdef00-0000-4000-8000-000000000203';
+  db.prepare('INSERT INTO "taskKeys" VALUES (?, ?)').run(originVisible, 'audience:signed_in');
+  db.prepare('INSERT INTO "taskKeys" VALUES (?, ?)').run(originHidden, 'user:owner');
+  db.prepare('INSERT INTO "taskKeys" VALUES (?, ?)').run(latestHidden, 'user:owner');
+  const addFact = db.prepare('INSERT INTO "benchmarkMemberForkFacts" VALUES (?, ?, ?)');
+  addFact.run(OPEN_TASK, 'acme/source', 1);
+  addFact.run(SHARED_TASK, 'acme/private', 1);
+  addFact.run(HIDDEN_TASK, 'acme/hidden', 1);
+  const addOrigin = db.prepare('INSERT INTO "benchmarkMemberForkOrigins" VALUES (?, ?, ?, ?, ?)');
+  addOrigin.run(OPEN_TASK, 'viewer', JSON.stringify({version: 1, latest_version: 2, can_update: false}), originVisible, null);
+  addOrigin.run(OPEN_TASK, 'other', JSON.stringify({version: 1, latest_version: 9, can_update: true}), originVisible, null);
+  addOrigin.run(SHARED_TASK, 'viewer', JSON.stringify({version: 1, latest_version: 3, can_update: false}), originVisible, latestHidden);
+  addOrigin.run(HIDDEN_TASK, 'viewer', JSON.stringify({version: 1, latest_version: null, can_update: false}), originVisible, null);
+
+  const rows = await runQuery(delegate, 'customBenchmarks.memberForkFacts', {benchmarkId: BENCH, taskIds: [OPEN_TASK, SHARED_TASK, HIDDEN_TASK]}, VIEWER);
+  assert.deepEqual(rows.map((row: any) => [
+    row.taskId,
+    row.forkFacts?.sourceBenchmark ?? null,
+    (row.forkFacts?.viewerOrigins ?? []).map((entry: any) => ({
+      viewerId: entry.viewerId, origin: entry.origin, originTaskId: entry.originTaskId, latestTaskId: entry.latestTaskId,
+    })),
+  ]), [
+    [OPEN_TASK, 'acme/source', [{viewerId: 'viewer', origin: {version: 1, latest_version: 2, can_update: false}, originTaskId: originVisible, latestTaskId: null}]],
+    [SHARED_TASK, 'acme/private', []],
+  ]);
+  // Without the benchmark key, even a public task returns no fork fact rows.
+  assert.deepEqual(await runQuery(delegate, 'customBenchmarks.memberForkFacts', {benchmarkId: CLOSED_BENCH, taskIds: [OPEN_TASK]}, VIEWER), []);
+  // Unready facts are omitted, while explicit null origin with null task ids is returned.
+  db.prepare('UPDATE "benchmarkMemberForkFacts" SET "ready" = 0 WHERE "taskId" = ?').run(OPEN_TASK);
+  db.prepare('UPDATE "benchmarkMemberForkOrigins" SET "origin" = NULL, "originTaskId" = NULL, "latestTaskId" = NULL WHERE "taskId" = ? AND "viewerId" = ?').run(SHARED_TASK, 'viewer');
+  const updated = await runQuery(delegate, 'customBenchmarks.memberForkFacts', {benchmarkId: BENCH, taskIds: [OPEN_TASK, SHARED_TASK]}, VIEWER);
+  assert.deepEqual(updated.map((row: any) => [
+    row.taskId,
+    row.forkFacts
+      ? {
+        ready: row.forkFacts.ready,
+        sourceBenchmark: row.forkFacts.sourceBenchmark,
+        viewerOrigins: row.forkFacts.viewerOrigins.map((entry: any) => ({viewerId: entry.viewerId, origin: entry.origin})),
+      }
+      : null,
+  ]), [
+    [OPEN_TASK, null],
+    [SHARED_TASK, {ready: true, sourceBenchmark: 'acme/private', viewerOrigins: [{viewerId: 'viewer', origin: null}]}],
+  ]);
+});
+
 type Predicate = {type: string; conditions?: Predicate[]; op?: string;
   related?: {correlation: {parentField: string[]; childField: string[]}; subquery: QueryAST};
   left?: {type: string; name: string}; right?: {type: string; value: unknown}};
@@ -209,12 +260,28 @@ test('custom benchmark member queries are keyset, dual-keyed, and refuse malform
   requireScalar(docSub, 'state', '=', 'ready');
   requireScalar(docSub, 'projector_version', '=', 1);
 
+  const forkFacts = await handleRequest(transformRequest('customBenchmarks.memberForkFacts', {benchmarkId: BENCH, taskIds: [OPEN_TASK]}));
+  assert.equal(forkFacts.status, 200);
+  const forkFactsAst: QueryAST = (await forkFacts.json()).queries[0].ast;
+  assert.equal(forkFactsAst.table, 'custom_benchmark_task_members');
+  requireScalar(forkFactsAst, 'benchmark_id', '=', BENCH);
+  requireScalar(forkFactsAst, 'task_id', 'IN', [OPEN_TASK]);
+  requireExists(forkFactsAst, 'custom_benchmark_keys', ['benchmark_id'], ['benchmark_id']);
+  requireExists(forkFactsAst, 'task_keys', ['task_id'], ['task_id']);
+  const forkSub = forkFactsAst.related?.find(rel => rel.subquery.table === 'benchmark_member_fork_facts')?.subquery;
+  assert.ok(forkSub);
+  requireScalar(forkSub, 'ready', '=', true);
+
   for (const [name, args] of [
     ['customBenchmarks.members', {benchmarkId: 'bad'}],
     ['customBenchmarks.members', {benchmarkId: BENCH, limit: 0}],
     ['customBenchmarks.members', {benchmarkId: BENCH, limit: 501}],
     ['customBenchmarks.members', {benchmarkId: BENCH, after: -1}],
+    ['customBenchmarks.members', {benchmarkId: BENCH, forkFacts: 'no'}],
     ['customBenchmarks.members', {benchmarkId: BENCH, extra: true}],
+    ['customBenchmarks.memberCount', {benchmarkId: BENCH, forkFacts: false}],
+    ['customBenchmarks.memberForkFacts', {benchmarkId: BENCH, taskIds: []}],
+    ['customBenchmarks.memberForkFacts', {benchmarkId: BENCH, taskIds: ['not-a-uuid']}],
     ['customBenchmarks.memberDocuments', {benchmarkId: BENCH, taskIds: []}],
     ['customBenchmarks.memberDocuments', {benchmarkId: BENCH, taskIds: ['not-a-uuid']}],
   ] as const) {

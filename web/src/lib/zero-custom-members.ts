@@ -1,6 +1,6 @@
 import type { Zero } from "@rocicorp/zero";
 
-import { MAX_MEMBER_PAGE_SIZE, queries } from "../../../services/zero/src/queries";
+import { queries } from "../../../services/zero/src/queries";
 import type { Schema } from "../../../services/zero/src/schema";
 import type { RunReadiness } from "@/data/dataset-client";
 import type { ZeroCanonicalForkFact, ZeroCanonicalViewerCount } from "./zero-reads";
@@ -31,8 +31,21 @@ export type ZeroCustomMemberList = { items: ZeroCustomMember[]; partial: boolean
 /** The member table's default page size, not a cap: the list's first window reads one page and later windows the rest. */
 export const DEFAULT_MEMBER_PAGE_SIZE = 100;
 
+/** Follow-on client window size for chained member reads (not a cap; server maximum stays MAX_MEMBER_PAGE_SIZE). */
+export const FOLLOW_ON_MEMBER_PAGE_SIZE = 200;
+
 /** A keyset page request for one custom benchmark's members. */
 export type ZeroCustomMemberQuery = { benchmarkId: string; after?: number; limit: number };
+
+/** One visible-page fork-fact row returned by `customBenchmarks.memberForkFacts`. */
+export type ZeroCustomMemberForkFactRow = {
+  taskId: string;
+  forkedFromDigest?: string | null;
+  forkFacts?: ZeroCanonicalForkFact | null;
+};
+
+/** A visible-page fork-facts request for the shown fork task ids on one custom benchmark. */
+export type ZeroCustomMemberForkFactsQuery = { benchmarkId: string; taskIds: readonly string[] };
 
 /** Compose a scalar count view and a limit+1 keyset window view into one atomic page view. */
 export function openCountedKeysetPage<MemberRow extends { ordinal: number }>(
@@ -95,7 +108,7 @@ export function openCountedKeysetPage<MemberRow extends { ordinal: number }>(
 export function openCustomMemberPage(zero: Zero<Schema>, key: string): FileView {
   const query = JSON.parse(key) as ZeroCustomMemberQuery;
   const countView = zero.materialize(queries.customBenchmarks.memberCount(query), { ttl: ZERO_QUERY_TTL }) as FileView;
-  const rowsView = zero.materialize(queries.customBenchmarks.members(query), { ttl: ZERO_QUERY_TTL }) as FileView;
+  const rowsView = zero.materialize(queries.customBenchmarks.members({ ...query, forkFacts: false }), { ttl: ZERO_QUERY_TTL }) as FileView;
   return openCountedKeysetPage<ZeroCustomMember>(
     countView,
     rowsView,
@@ -103,6 +116,29 @@ export function openCustomMemberPage(zero: Zero<Schema>, key: string): FileView 
     { firstPage: query.after === undefined },
   );
 }
+
+/** Open visible-page fork facts for the shown fork task ids on one custom benchmark. */
+export function openCustomMemberForkFacts(zero: Zero<Schema>, key: string): FileView {
+  const query = JSON.parse(key) as ZeroCustomMemberForkFactsQuery;
+  return zero.materialize(queries.customBenchmarks.memberForkFacts({
+    benchmarkId: query.benchmarkId,
+    taskIds: [...query.taskIds],
+  }), { ttl: ZERO_QUERY_TTL }) as FileView;
+}
+
+/** Detach one visible-page fork-fact row from its live replica view. */
+export const pickCustomMemberForkFactRow = (row: ZeroCustomMemberForkFactRow): ZeroCustomMemberForkFactRow => ({
+  taskId: row.taskId,
+  forkedFromDigest: row.forkedFromDigest ?? null,
+  ...(row.forkFacts ? { forkFacts: {
+    ...row.forkFacts,
+    ...(row.forkFacts.viewerOrigins ? { viewerOrigins: row.forkFacts.viewerOrigins.map(
+      /** Detach one viewer's origin. */ (viewer) => ({
+        ...viewer, ...(viewer.origin ? { origin: { ...viewer.origin } } : {}),
+      }),
+    ) } : {}),
+  } } : { forkFacts: row.forkFacts }),
+});
 
 /** Copy custom member page arrays into plain arrays before the view updates. */
 export const pickCustomMemberPage = (page: ZeroCustomMemberPage): ZeroCustomMemberPage => ({
@@ -114,8 +150,8 @@ export const pickCustomMemberPage = (page: ZeroCustomMemberPage): ZeroCustomMemb
 
 /** Chain keyset windows over the local replica so full-order editing makes zero REST walks. */
 export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): FileView {
-  /** The rows window *index* asks for: the table's first page, then the most one query returns. */
-  const windowSize = (index: number) => index === 0 ? DEFAULT_MEMBER_PAGE_SIZE : MAX_MEMBER_PAGE_SIZE;
+  /** The rows window *index* asks for: the table's first page, then 200-row follow-on windows. */
+  const windowSize = (index: number) => index === 0 ? DEFAULT_MEMBER_PAGE_SIZE : FOLLOW_ON_MEMBER_PAGE_SIZE;
   type PageSlot = { after: number | undefined; view: FileView; stop?: () => void; rows: ZeroCustomMember[] | undefined };
   const slots: PageSlot[] = [];
   let activeListener: ((value: unknown, resultType: string) => void) | null = null;
@@ -185,10 +221,12 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
       emit();
     });
   };
-  /** Materialize window *index* starting after *after*. */
+  /** Materialize window *index* starting after *after*, omitting fork facts loaded per visible page. */
   const openSlot = (index: number, after: number | undefined) => {
     const limit = windowSize(index);
-    const query = after === undefined ? { benchmarkId, limit } : { benchmarkId, after, limit };
+    const query = after === undefined
+      ? { benchmarkId, limit, forkFacts: false }
+      : { benchmarkId, after, limit, forkFacts: false };
     const slot: PageSlot = { after, view: zero.materialize(queries.customBenchmarks.members(query), { ttl: ZERO_QUERY_TTL }) as FileView, rows: undefined };
     slots[index] = slot;
     slot.stop = slot.view.addListener(/** Store this window's rows and re-check completeness. */ (value, resultType) => {

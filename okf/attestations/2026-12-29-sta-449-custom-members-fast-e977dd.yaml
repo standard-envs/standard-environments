@@ -1,0 +1,44 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-449-custom-members-fast"
+  at: "2026-12-29T08:00:56.994935Z"
+  kind: reread
+  status: pass
+  method: "Read edited custom benchmark members and Shared member fork facts paragraphs (lines 596-615) against services/zero/src/queries.ts, web/src/lib/zero-custom-members.ts, web/src/lib/zero-reads.tsx, web/src/data/canonical-task-page.ts, web/src/data/custom-benchmark-members-hooks.ts, web/src/components/task-set-table.tsx, and custom-benchmark-detail.tsx. The rest of the note was not re-read."
+  details: "STA-449: customBenchmarks.members adds forkFacts default true, customBenchmarks.memberForkFacts loads visible-page fork facts, follow-on windows use 200 rows, canonicalBenchmarks.tasks keeps inline fork facts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-449-custom-members-fast"
+  at: "2026-12-29T08:01:00.166825Z"
+  kind: reread
+  status: pass
+  method: "Read edited custom benchmark member sync and A2 fork-facts lines (lines 1582-1615) against services/zero/src/queries.ts, web/src/lib/zero-custom-members.ts, web/src/lib/zero-reads.tsx, web/src/data/custom-benchmark-members-hooks.ts, web/src/components/task-set-table.tsx, and custom-benchmark-detail.tsx. The rest of the note was not re-read."
+  details: "STA-449: customBenchmarks.members forkFacts flag, customBenchmarks.memberForkFacts visible-page loading, 200-row follow-on windows, pending ellipsis display and REST fallback."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-449-custom-members-fast"
+  at: "2026-12-29T08:01:03.387943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md and custom-benchmarks.md changed. Searched all five notes with rg for customBenchmarks.members, memberForkFacts, forkFacts, fork_facts, useZeroCustomMemberList, useCustomBenchmarkMembers, benchmarkColumn, and FOLLOW_ON_MEMBER_PAGE_SIZE (0 matches). None of the five notes was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "antigravity/sta-449-custom-members-fast"
+  at: "2026-12-29T08:01:03.387943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md and custom-benchmarks.md changed. Searched all five notes with rg for customBenchmarks.members, memberForkFacts, forkFacts, fork_facts, useZeroCustomMemberList, useCustomBenchmarkMembers, benchmarkColumn, and FOLLOW_ON_MEMBER_PAGE_SIZE (0 matches). None of the five notes was re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-449-custom-members-fast"
+  at: "2026-12-29T08:01:03.387943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md and custom-benchmarks.md changed. Searched all five notes with rg for customBenchmarks.members, memberForkFacts, forkFacts, fork_facts, useZeroCustomMemberList, useCustomBenchmarkMembers, benchmarkColumn, and FOLLOW_ON_MEMBER_PAGE_SIZE (0 matches). None of the five notes was re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "antigravity/sta-449-custom-members-fast"
+  at: "2026-12-29T08:01:03.387943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md and custom-benchmarks.md changed. Searched all five notes with rg for customBenchmarks.members, memberForkFacts, forkFacts, fork_facts, useZeroCustomMemberList, useCustomBenchmarkMembers, benchmarkColumn, and FOLLOW_ON_MEMBER_PAGE_SIZE (0 matches). None of the five notes was re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "antigravity/sta-449-custom-members-fast"
+  at: "2026-12-29T08:01:03.387943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md and custom-benchmarks.md changed. Searched all five notes with rg for customBenchmarks.members, memberForkFacts, forkFacts, fork_facts, useZeroCustomMemberList, useCustomBenchmarkMembers, benchmarkColumn, and FOLLOW_ON_MEMBER_PAGE_SIZE (0 matches). None of the five notes was re-read."

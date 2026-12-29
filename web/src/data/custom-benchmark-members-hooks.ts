@@ -5,11 +5,12 @@ import { useEffect, useMemo, useState } from "react";
 
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { isZeroRevoked, useZeroCustomMemberList, useZeroReadRevokedAt, type ZeroCustomMember } from "@/lib/zero-reads";
+import { DEFAULT_MEMBER_PAGE_SIZE } from "@/lib/zero-custom-members";
+import { isZeroRevoked, useZeroCustomMemberForkFacts, useZeroCustomMemberList, useZeroReadRevokedAt, type ZeroCustomMember } from "@/lib/zero-reads";
 import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
-import { zeroPageFacts } from "./canonical-task-page";
+import { resolveForkFact, zeroPageFacts } from "./canonical-task-page";
 import type { BenchmarkTaskCount } from "./dataset-client";
 import {
   fetchCustomBenchmarkMembers,
@@ -17,12 +18,17 @@ import {
 } from "./custom-benchmarks-client";
 
 /** Map one replicated custom member row into the `CustomBenchmarkMember` UI shape. */
-function customMemberFromZero(row: ZeroCustomMember, fact: BenchmarkTaskCount): CustomBenchmarkMember {
+function customMemberFromZero(
+  row: ZeroCustomMember,
+  fact: BenchmarkTaskCount,
+  forkFactsPending: boolean,
+): CustomBenchmarkMember {
   return {
     ordinal: row.ordinal,
     runCount: fact.runCount,
     gradedTrialCount: fact.gradedTrialCount,
     canRun: (row.runKeys?.length ?? 0) > 0,
+    ...(forkFactsPending ? { forkFactsPending: true } : {}),
     task: {
       id: row.taskId,
       org: row.org,
@@ -56,22 +62,87 @@ export function useCustomBenchmarkMembers(
   devUserId: string,
   benchmarkId: string,
   enabled = true,
+  options?: { readonly visibleTaskIds?: readonly string[]; readonly forkFactsEnabled?: boolean },
 ) {
   const zero = useZeroCustomMemberList(benchmarkId, enabled);
-  const zeroRevoked = isZeroRevoked(zero);
+  const zeroListRevoked = isZeroRevoked(zero);
   const providerRevokedAt = useZeroReadRevokedAt();
-  const revokedAt = zeroRevoked ? zero.zeroReadRevokedAt : undefined;
   const zeroList =
-    zero !== undefined && zero !== ZERO_PENDING && !zeroRevoked ? zero : undefined;
+    zero !== undefined && zero !== ZERO_PENDING && !zeroListRevoked ? zero : undefined;
   const zeroPending = zero === ZERO_PENDING;
-  const zeroMembers = useMemo(
-    /** Map only complete viewer-specific facts from the same replica answer. */
+  const baseFacts = useMemo(
+    /** Validate counts, readiness, and run keys without requiring inline fork facts. */
     () => {
       if (zeroList === undefined || zeroList.items.some(/** Absent relations do not establish viewer facts. */ (row) => !Array.isArray(row.runKeys) || !Array.isArray(row.viewerCounts))) return undefined;
-      const facts = zeroPageFacts(devUserId, zeroList.items);
-      return facts === undefined ? undefined : zeroList.items.map(/** Attach each row's fact. */ (row) => customMemberFromZero(row, facts.get(row.taskId)!));
+      return zeroPageFacts(devUserId, zeroList.items, { requireForkFacts: false });
     },
     [devUserId, zeroList],
+  );
+  const forkFactsEnabled = options?.forkFactsEnabled ?? true;
+  const visibleForkTaskIds = useMemo(
+    /** Fork task ids on the active table page, defaulting to the first page before the table mounts. */
+    () => {
+      if (!enabled || !forkFactsEnabled || zeroList === undefined || baseFacts === undefined) return [];
+      const forkIds = new Set(
+        zeroList.items
+          .filter(/** Select fork member rows. */ (row) => row.forkedFromDigest !== undefined && row.forkedFromDigest !== null)
+          .map(/** Extract task id. */ (row) => row.taskId),
+      );
+      if (forkIds.size === 0) return [];
+      const pageIds = options?.visibleTaskIds ?? zeroList.items.slice(0, DEFAULT_MEMBER_PAGE_SIZE).map(/** Extract task id. */ (row) => row.taskId);
+      return pageIds.filter(/** Keep only forks on the visible page. */ (id) => forkIds.has(id));
+    },
+    [enabled, forkFactsEnabled, zeroList, baseFacts, options?.visibleTaskIds],
+  );
+  const forkFactsQuery = useZeroCustomMemberForkFacts(
+    benchmarkId,
+    visibleForkTaskIds,
+    enabled && forkFactsEnabled && visibleForkTaskIds.length > 0,
+  );
+  const forkFactsRevoked = isZeroRevoked(forkFactsQuery);
+  const zeroRevoked = zeroListRevoked || forkFactsRevoked;
+  let revokedAt: number | undefined;
+  if (zeroListRevoked && forkFactsRevoked) {
+    revokedAt = Math.max(zero.zeroReadRevokedAt, forkFactsQuery.zeroReadRevokedAt);
+  } else if (zeroListRevoked) {
+    revokedAt = zero.zeroReadRevokedAt;
+  } else if (forkFactsRevoked) {
+    revokedAt = forkFactsQuery.zeroReadRevokedAt;
+  }
+  const resolvedVisibleForkFacts = useMemo(
+    /** Validate ready viewer-scoped fork facts for every visible fork; undefined triggers REST fallback. */
+    () => {
+      if (visibleForkTaskIds.length === 0) return new Map<string, { readonly sourceBenchmark: string | null; readonly forkOrigin: CustomBenchmarkMember["task"]["forkOrigin"] }>();
+      if (forkFactsQuery === ZERO_PENDING) return "pending" as const;
+      if (!Array.isArray(forkFactsQuery)) return undefined;
+      const byTaskId = new Map(forkFactsQuery.map(/** Index fork-fact rows by task id. */ (row) => [row.taskId, row]));
+      const resolved = new Map<string, { readonly sourceBenchmark: string | null; readonly forkOrigin: CustomBenchmarkMember["task"]["forkOrigin"] }>();
+      for (const taskId of visibleForkTaskIds) {
+        const fact = resolveForkFact(devUserId, byTaskId.get(taskId)?.forkFacts);
+        if (fact === undefined) return undefined;
+        resolved.set(taskId, fact);
+      }
+      return resolved;
+    },
+    [devUserId, visibleForkTaskIds, forkFactsQuery],
+  );
+  const zeroMembers = useMemo(
+    /** Merge complete member facts with visible-page fork facts, keeping pending forks distinct from known nulls. */
+    () => {
+      if (zeroList === undefined || baseFacts === undefined || resolvedVisibleForkFacts === undefined) return undefined;
+      const resolvedMap = resolvedVisibleForkFacts === "pending" ? undefined : resolvedVisibleForkFacts;
+      return zeroList.items.map(/** Attach each row's counts, readiness, and visible fork facts. */ (row) => {
+        const base = baseFacts.get(row.taskId)!;
+        const isFork = row.forkedFromDigest !== undefined && row.forkedFromDigest !== null;
+        if (!isFork) return customMemberFromZero(row, base, false);
+        const resolved = resolvedMap?.get(row.taskId);
+        if (resolved !== undefined) {
+          return customMemberFromZero(row, { ...base, sourceBenchmark: resolved.sourceBenchmark, forkOrigin: resolved.forkOrigin }, false);
+        }
+        return customMemberFromZero(row, { ...base, sourceBenchmark: undefined, forkOrigin: undefined }, true);
+      });
+    },
+    [zeroList, baseFacts, resolvedVisibleForkFacts],
   );
   const zeroIncomplete = zeroList !== undefined && zeroMembers === undefined;
   // A first page shows read-only and is never retained, so a reconnect's first window cannot replace a whole list.

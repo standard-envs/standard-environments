@@ -502,6 +502,7 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroTaskFacets({ datasetId: UUID, field: "domain" }, true);
     zeroReads.useZeroCustomMemberPage({ benchmarkId: UUID, limit: 20 }, true);
     zeroReads.useZeroCustomMemberList(UUID, true);
+    zeroReads.useZeroCustomMemberForkFacts(UUID, [UUID], true);
     zeroReads.useZeroCommunityBenchmarks(true);
     zeroReads.useZeroBoardParts("board-1", true);
     zeroReads.useZeroBoardView("board-1", true);

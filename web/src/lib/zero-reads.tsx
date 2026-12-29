@@ -24,11 +24,14 @@ import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { announceAccountChange, mintedScope, renewIn, SYNC_TOKEN_PATH, takeEarlyMint, TOKEN_DEADLINE_MS, tokenSubject, viewerScope, type EarlyHandoff } from "./early-mint";
 import {
   openCountedKeysetPage,
+  openCustomMemberForkFacts,
   openCustomMemberList,
   openCustomMemberPage,
+  pickCustomMemberForkFactRow,
   pickCustomMemberList,
   pickCustomMemberPage,
   type ZeroCustomMember,
+  type ZeroCustomMemberForkFactRow,
   type ZeroCustomMemberList,
   type ZeroCustomMemberPage,
   type ZeroCustomMemberQuery,
@@ -53,6 +56,7 @@ export type {
   ZeroBenchmarkFacetCount,
   ZeroBenchmarkFacetPair,
   ZeroCustomMember,
+  ZeroCustomMemberForkFactRow,
   ZeroCustomMemberList,
   ZeroCustomMemberPage,
   ZeroCustomMemberQuery,
@@ -1327,6 +1331,18 @@ export function useZeroCustomMemberList(
   if (!decided && firstWaitEnded) setFirst({ key: deadlineKey, restarted: pageInTime });
   else if (first && !decided) setFirst(undefined); // a switch to another key discards the last key's decision
   return shown;
+}
+/** Ready viewer-scoped fork facts for the shown fork task ids of one custom benchmark. */
+export function useZeroCustomMemberForkFacts(
+  benchmarkId: string | undefined,
+  taskIds: readonly string[],
+  enabled: boolean,
+): ZeroCustomMemberForkFactRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const ids = [...new Set(taskIds)].sort();
+  const key = benchmarkId !== undefined && ids.length > 0 ? JSON.stringify({ benchmarkId, taskIds: ids }) : undefined;
+  return useZeroRows(key, openCustomMemberForkFacts, pickCustomMemberForkFactRow, enabled && key !== undefined, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.memberForkFacts",
+  });
 }
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: ZERO_QUERY_TTL }) as FileView;

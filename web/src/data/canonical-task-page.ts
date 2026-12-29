@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { isZeroRevoked, useZeroCanonicalMemberPage, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCanonicalMemberPage, type ZeroCanonicalForkFact, type ZeroCanonicalMember, type ZeroCanonicalViewerCount } from "@/lib/zero-reads";
 import { trimSearchSeparators } from "../../../services/zero/src/search-words";
 
 import { corpusTasksKey, useCorpusTasks } from "./corpus-task-hooks";
@@ -40,11 +40,29 @@ function findViewerCount(
   return undefined;
 }
 
-/** Resolve stored counts, readiness and complete viewer fork facts from Zero rows, preferring `user:<id>` over `audience:evidence` over `signed_in`. */
+/** Resolve one viewer's ready fork fact; returns undefined when absent, unready, or malformed. */
+export function resolveForkFact(
+  userId: string,
+  fact: ZeroCanonicalForkFact | null | undefined,
+): { readonly sourceBenchmark: string | null; readonly forkOrigin: datasetApi.CorpusTask["forkOrigin"] } | undefined {
+  const viewer = fact?.viewerOrigins?.find(/** Select only this account's stored origin. */ (entry) => entry.viewerId === userId);
+  if (!fact?.ready || fact.sourceBenchmark === undefined || viewer?.origin === undefined) return undefined;
+  let forkOrigin: datasetApi.CorpusTask["forkOrigin"] = null;
+  if (viewer.origin !== null) {
+    const parsed = forkOriginWireSchema.safeParse(viewer.origin);
+    if (!parsed.success) return undefined;
+    forkOrigin = forkOriginFromWire(parsed.data);
+  }
+  return { sourceBenchmark: fact.sourceBenchmark, forkOrigin };
+}
+
+/** Resolve stored counts, readiness and optional viewer fork facts from Zero rows, preferring `user:<id>` over `audience:evidence` over `signed_in`. */
 export function zeroPageFacts(
   userId: string,
   rows: readonly Pick<ZeroCanonicalMember, "taskId" | "signedInRunCount" | "signedInGradedTrialCount" | "runReadiness" | "forkedFromDigest" | "forkFacts" | "viewerCounts">[],
+  options: { readonly requireForkFacts?: boolean } = {},
 ): ReadonlyMap<string, datasetApi.BenchmarkTaskCount> | undefined {
+  const requireForkFacts = options.requireForkFacts ?? true;
   const viewerKey = `user:${userId}`;
   const out = new Map<string, datasetApi.BenchmarkTaskCount>();
   for (const row of rows) {
@@ -56,17 +74,17 @@ export function zeroPageFacts(
     ) {
       return undefined;
     }
-    let sourceBenchmark: string | null = null;
-    let forkOrigin: datasetApi.CorpusTask["forkOrigin"] = null;
+    let sourceBenchmark: string | null | undefined = null;
+    let forkOrigin: datasetApi.CorpusTask["forkOrigin"] | undefined = null;
     if (row.forkedFromDigest !== undefined && row.forkedFromDigest !== null) {
-      const fact = row.forkFacts;
-      const viewer = fact?.viewerOrigins?.find(/** Select only this account's stored origin. */ (entry) => entry.viewerId === userId);
-      if (!fact?.ready || fact.sourceBenchmark === undefined || viewer?.origin === undefined) return undefined;
-      sourceBenchmark = fact.sourceBenchmark;
-      if (viewer.origin !== null) {
-        const parsed = forkOriginWireSchema.safeParse(viewer.origin);
-        if (!parsed.success) return undefined;
-        forkOrigin = forkOriginFromWire(parsed.data);
+      if (requireForkFacts) {
+        const resolved = resolveForkFact(userId, row.forkFacts);
+        if (resolved === undefined) return undefined;
+        sourceBenchmark = resolved.sourceBenchmark;
+        forkOrigin = resolved.forkOrigin;
+      } else {
+        sourceBenchmark = undefined;
+        forkOrigin = undefined;
       }
     }
     const override =
