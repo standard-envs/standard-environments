@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-449-canonical-facets-fast"
+  at: "2026-12-29T07:18:29.991492Z"
+  kind: reread
+  status: pass
+  method: "Read the edited canonical members paragraph (line 849) against services/zero/src/queries.ts:184-235 and 609-631, web/src/lib/zero-reads.tsx:1204-1230, services/api/src/ge_api/services/task_keys.py:23-100, tests/test_task_keys.py:60-71, migrations 20261203_canonical_task_members.py and 20261204_canonical_member_statement_triggers.py (visibility lines and task trigger), and list_task_facets in routers/tasks.py. The timings are from a local scratch replica, not production. The rest of the note was not re-read."
+  details: "STA-449: taskFacets and the new open part of taskCount skip the task_keys check for holders of audience:signed_in; the Tasks page sums the open and keyed counts."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-449-canonical-facets-fast"
+  at: "2026-12-29T07:18:33.028166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both notes with grep -i for task_keys, taskCount, taskFacets, canonicalBenchmarks, canonical_dataset_task_members, facet, audience:signed_in and whereExists. The one hit, campaigns.md line 165, is about campaign_keys, which this change does not touch. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-449-canonical-facets-fast"
+  at: "2026-12-29T07:18:33.028166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both notes with grep -i for task_keys, taskCount, taskFacets, canonicalBenchmarks, canonical_dataset_task_members, facet, audience:signed_in and whereExists. The one hit, campaigns.md line 165, is about campaign_keys, which this change does not touch. Neither note was re-read."
