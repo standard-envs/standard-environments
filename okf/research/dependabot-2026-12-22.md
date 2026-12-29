@@ -24,7 +24,7 @@ sources:
   - id: ramp-up-lock
     resource: "ramp-up/pnpm-lock.yaml"
   - id: parser-lock
-    resource: "scripts/polling_guard/parser/pnpm-lock.yaml"
+    resource: "https://github.com/standard-envs/standard-environments/blob/21ddd3dce58bdcac4c8a9cff6aa734ce62253094/scripts/polling_guard/parser/pnpm-lock.yaml"
   - id: zero-lock
     resource: "services/zero/package-lock.json"
   - id: verifier-image

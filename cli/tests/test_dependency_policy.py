@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKER = REPO_ROOT / "scripts" / "check_dependency_policy.py"
@@ -96,6 +99,127 @@ def test_exact_package_manager_can_include_a_sha512_pin(tmp_path: Path) -> None:
         )
         result = _run_policy(tmp_path)
         assert result.returncode == expected, result.stderr
+
+
+def _bun_root(root: Path, pin: str | None, lock: bool = True) -> None:
+    """Add a package beside bun.lock (when *lock*) with no packageManager, and the
+    repository's `.bun-version` holding *pin* (absent when None)."""
+    tool = root / "scripts" / "tool"
+    tool.mkdir(parents=True)
+    (tool / "package.json").write_text('{"dependencies":{"eslint":"9.39.5"}}\n')
+    (tool / "bunfig.toml").write_text(
+        '[install]\nlinker = "isolated"\nminimumReleaseAge = 604800\n'
+    )
+    if lock:
+        (tool / "bun.lock").write_text("{}\n")
+    if pin is not None:
+        (root / ".bun-version").write_text(pin)
+
+
+def _fetch_bun_accepts(folder: Path, pin: str) -> bool:
+    """Whether images/web/fetch_bun.py, which installs the pin, accepts *pin*."""
+    spec = importlib.util.spec_from_file_location(
+        "fetch_bun", REPO_ROOT / "images" / "web" / "fetch_bun.py"
+    )
+    assert spec is not None and spec.loader is not None
+    fetch_bun = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fetch_bun)
+    pin_file = folder / ".bun-version"
+    pin_file.write_bytes(pin.encode())
+    try:
+        fetch_bun.parse_version(pin_file)
+    except SystemExit:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(
+    "pin",
+    ["1.4.5\n", "1.4.5", "1.4.5\r\n", " 1.4.5\n", "1.4.5\n\n", "latest\n", "1.4\n"],
+)
+def test_a_bun_root_takes_the_pin_the_bun_installer_accepts(
+    tmp_path: Path, pin: str
+) -> None:
+    """A package beside bun.lock needs no packageManager exactly when `.bun-version`
+    holds a pin the images' Bun installer would install."""
+    _write_valid_repository(tmp_path)
+    _bun_root(tmp_path, pin)
+    installer = tmp_path / "installer"
+    installer.mkdir()
+
+    result = _run_policy(tmp_path)
+
+    assert (result.returncode == 0) is _fetch_bun_accepts(installer, pin), result.stderr
+    if result.returncode:
+        assert "scripts/tool/package.json: .bun-version" in result.stderr
+
+
+@pytest.mark.parametrize(("pin", "lock"), [(None, True), ("1.4.5\n", False)])
+def test_a_package_without_a_bun_pin_or_lock_still_needs_a_package_manager(
+    tmp_path: Path, pin: str | None, lock: bool
+) -> None:
+    """No `.bun-version`, or no bun.lock beside it, keeps the package refused."""
+    _write_valid_repository(tmp_path)
+    _bun_root(tmp_path, pin, lock)
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "scripts/tool/package.json" in result.stderr
+
+
+def test_only_a_tracked_bun_lock_makes_a_bun_root(tmp_path: Path) -> None:
+    """In a git tree a bun.lock counts only once git tracks it, as every other file
+    the policy reads."""
+    _write_valid_repository(tmp_path)
+    _bun_root(tmp_path, "1.4.5\n")
+    _git_init(tmp_path)
+    subprocess.run(
+        [
+            "git",
+            "add",
+            ".bun-version",
+            "scripts/tool/package.json",
+            "scripts/tool/bunfig.toml",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+
+    untracked = _run_policy(tmp_path)
+    subprocess.run(["git", "add", "scripts/tool/bun.lock"], cwd=tmp_path, check=True)
+    tracked = _run_policy(tmp_path)
+
+    assert untracked.returncode == 1
+    assert "scripts/tool/package.json: packageManager" in untracked.stderr
+    assert tracked.returncode == 0, tracked.stderr
+
+
+@pytest.mark.parametrize(
+    ("config", "problem"),
+    [
+        (None, "bunfig.toml"),
+        ('linker = "hoisted"\nminimumReleaseAge = 604800', "linker"),
+        ('linker = "isolated"\nminimumReleaseAge = 1209600', "604800"),
+    ],
+)
+def test_each_bun_lock_requires_isolated_seven_day_installs(
+    tmp_path: Path, config: str | None, problem: str
+) -> None:
+    """A compliant tool cannot mask a second lock with a missing or wrong config."""
+    _write_valid_repository(tmp_path)
+    _bun_root(tmp_path, "1.4.5\n")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "bun.lock").write_text("{}\n")
+    if config is not None:
+        (other / "bunfig.toml").write_text(f"[install]\n{config}\n")
+
+    result = _run_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "other/bunfig.toml" in result.stderr
+    assert problem in result.stderr
 
 
 def test_python_cooldown_cannot_have_a_broad_bypass(tmp_path: Path) -> None:

@@ -303,9 +303,9 @@ the push by name. A push with no merge base with the remote's main is refused by
 test step that follows.
 
 A push that changes JavaScript, TypeScript or Astro needs the parser package installed in
-the hook checkout. The refusal names that `setup.sh` by absolute path. The launcher runs
-mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
-Setup checks the pnpm version in the parser package, the same directory its install uses.
+the hook checkout. The refusal names that `setup.sh` by absolute path. The launcher prefers
+mise's install of `.nvmrc`'s Node when present. Setup checks Node on PATH,
+tries the mise install on a mismatch and requires Bun at `.bun-version`.
 `--inventory` prints every candidate in the checkout. The scanners catch ordinary literal
 forms; a clean result is not proof that a file has no polling.
 
@@ -658,16 +658,13 @@ With `make install-hooks`, the absolute `core.hooksPath` runs the root checkout'
 worktree. Fast-forward that root `main` to pick up the mixed-package hooks. With relative
 `.githooks`, update the pushing worktree. Run that hook checkout's
 `scripts/polling_guard/parser/setup.sh` with `.nvmrc`'s Node and the manager it pins on PATH.
-Before #3912, the parser uses pinned pnpm. Keep pnpm on PATH for older refs that still need it.
-
-Land the mixed-package hooks and #3912 before migrating a client root. #3912 supplies the Bun
-parser setup, dependency policy and selection for the new lock, config and pin files. Keep
-the pnpm-shaped command registry through migration. Remove its conversion once all client
-roots have moved and support for older pnpm refs is retired.
+Use Bun for the parser and keep pnpm on PATH for older refs and packages
+that still need it. The [Bun migration](../adrs/adr-0118-bun-package-manager.md)
+keeps the command registry until the remaining client roots move.
 
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
-Every pnpm root (`web/`, `landing/`, `motion/`, `ramp-up/` and `scripts/polling_guard/parser/`) sets
+Every pnpm root (`web/`, `landing/`, `motion/` and `ramp-up/`) sets
 `confirmModulesPurge: false` in its `pnpm-workspace.yaml`. These installs run with no TTY, so pnpm
 recreates a `node_modules` whose recorded settings no longer match instead of aborting with
 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, as the Makefile's `web/node_modules` rule did in three gate runs
@@ -791,7 +788,7 @@ when the suite lock is exercised inside pytest.
 An optional positive `GE_TEST_MAX_LANES` lowers a run's lanes and cannot raise them above what its test files ask for or the pool above ten.
 `GE_TEST_MAX_LANES=1` holds a gate to one lane, 1.5 GB and one core, and its web tests to one vitest worker.
 
-Before its lanes start, the hook installs the parser once when a selected test file reaches `scripts/polling_guard/javascript.py` through the import graph (`install_polling_parser` in `scripts/run_touched_tests.py`). It calls `ensure_parser_installed` in `scripts/polling_parser_install.py`, which runs the pushed tree's `scripts/polling_guard/parser/setup.sh` only when a declared dependency is missing, has a manifest that cannot be read or names no version, or is not at its pinned version, or `pnpm-lock.yaml` differs from the lockfile pnpm last installed (`node_modules/.pnpm/lock.yaml`), and holds a lock on `setup.sh` while it checks and installs. A pushed tree that is not the clean checked-out HEAD is a temporary worktree with no parser `node_modules`, and on 2026-11-16 a lane that parsed JavaScript while another lane's test was installing the package failed with "Missing @typescript-eslint/parser". The test files that read the parser take one session fixture, `parser_setup` in `cli/tests/parser_install.py`, which calls the same function, so a run outside the gate still sets the package up, and a standalone run and a gate in the same checkout do not install over each other. Reader files mark the whole module, except `test_polling_policy.py`, which marks only the tests that start Node, so its Python-only tests install nothing. That file also takes `parser_launch_guard` from `cli/tests/parser_install.py`, an autouse fixture that fails a test which starts the Node worker without `parser_setup`, so an unmarked parsing test fails on any tree, and the reader check accepts per-test marks only in a module that imports it. Measured 2026-11-16: 15 reinstalls of a complete package beside a parse loop broke no parse, and the first install into a bare tree failed 19 of 20 parses.
+Before its lanes start, the hook installs the parser once when a selected test file reaches `scripts/polling_guard/javascript.py` through the import graph (`install_polling_parser` in `scripts/run_touched_tests.py`). It calls `ensure_parser_installed` in `scripts/polling_parser_install.py`, which checks the [parser receipt and direct manifests](../architectures/live-events.md) under a lock on `setup.sh`. It holds the lock through setup when the check fails. A pushed tree that is not the clean checked-out HEAD is a temporary worktree with no parser `node_modules`, and on 2026-11-16 a lane that parsed JavaScript while another lane's test was installing the package failed with "Missing @typescript-eslint/parser". The test files that read the parser take one session fixture, `parser_setup` in `cli/tests/parser_install.py`, which calls the same function, so a run outside the gate still sets the package up, and a standalone run and a gate in the same checkout do not install over each other. Reader files mark the whole module, except `test_polling_policy.py`, which marks only the tests that start Node, so its Python-only tests install nothing. That file also takes `parser_launch_guard` from `cli/tests/parser_install.py`, an autouse fixture that fails a test which starts the Node worker without `parser_setup`, so an unmarked parsing test fails on any tree, and the reader check accepts per-test marks only in a module that imports it. Measured 2026-11-16: 15 reinstalls of a complete package beside a parse loop broke no parse, and the first install into a bare tree failed 19 of 20 parses.
 Invalid caps fail before execution.
 The bounded runner takes its slots after resource setup and target expansion, including `make test-py`, `test-api`, `test-worker`, `test-orchestrator`, `test-cli`, `test-trace-studio-local` and the current Makefile's `contracts-temp` guard. The Trace Studio target runs mocked Python and Node tests without starting its macOS fixture. A run holds its slot until the run ends, rather than handing it over between chunks.
 `clone_gate` leaves its queue and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which checks that they still name the files at PATH. A push queued behind the clone lock, during contracts or static checks, holds `ge-prepush.lock.turn` while it waits. The pytest child releases that clone lock before it waits for a slot and leaves it released when it exits. The classifier calls `retake_clone` in `scripts/suite_lock.py` before its next command, and only after the runner exits zero. Retaking a lock the gate still holds would block on the `.turn` file, which a queued push holds while it waits for this gate. The classifier stops with "push again" if the lock file was replaced or a legacy gate now owns it when the lock is taken back. The gate removes its own temporary tree without the clone lock: the removal touches only that push's own worktree registration, and git takes its own locks for it.

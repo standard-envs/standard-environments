@@ -164,8 +164,8 @@ covers:
   - "scripts/polling_guard/parser/src/worker.mjs"
   - "scripts/polling_guard/parser/setup.sh"
   - "scripts/polling_guard/parser/package.json"
-  - "scripts/polling_guard/parser/pnpm-lock.yaml"
-  - "scripts/polling_guard/parser/pnpm-workspace.yaml"
+  - "scripts/polling_guard/parser/bun.lock"
+  - "scripts/polling_guard/parser/bunfig.toml"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_harbor_dataset_import.py"
@@ -1413,14 +1413,18 @@ imports a dependency only from the package's own `node_modules`, never a parent 
 package's pinned setup is separate from runtime and does not enable scanning,
 classify polling sites or prove that a source has no polling. The pre-push gate and
 the tests that read the parser both go through `ensure_parser_installed`
-(`scripts/polling_parser_install.py`), which runs setup only when a declared dependency
-is missing, has an unreadable manifest or is not at its pinned version, or
-`pnpm-lock.yaml` differs from the lockfile pnpm last installed, under a lock on
-`setup.sh`; the gate calls it
-once before its test lanes, the tests through the `parser_setup` fixture
-(`cli/tests/parser_install.py`). The launcher runs
-mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
-Setup checks and runs pnpm from the parser package so package-manager shims select its pin.
+(`scripts/polling_parser_install.py`). The gate calls it before its test lanes.
+Tests use the `parser_setup` fixture in `cli/tests/parser_install.py`.
+The installer holds a lock on `setup.sh` while checking the receipt and running
+setup if needed. A missing, unreadable or mismatched receipt triggers setup.
+The schema 1 receipt records SHA-256 hashes of `package.json`, `bun.lock` and
+`bunfig.toml` and the names and versions of required direct packages.
+Missing, unreadable or incorrectly pinned direct manifests invalidate the check.
+
+Setup verifies Node against `.nvmrc` and Bun against `.bun-version`.
+The [parser setup instructions](../../scripts/polling_guard/parser/README.md)
+describe the frozen install and repair path. The launcher prefers mise's
+pinned Node when present and otherwise uses Node from PATH.
 
 `scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical
 analysis and recognizes candidate intervals, direct recursive timeouts, loop waits

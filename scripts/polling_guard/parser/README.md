@@ -7,15 +7,27 @@ Its immutable results retain the original source, offset-preserving code and
 comments-only views, owner spans, lexical bindings, executable fragments and
 manual-review ranges. Offsets are half-open Python Unicode character positions.
 
-Put pnpm on `PATH`, with version 10.32.1 available for this package and the
-repository's `.nvmrc` Node on `PATH` or installed through mise, then run:
+Put the repository's `.bun-version` release of Bun and `python3` on `PATH`.
+Use the Node version in `.nvmrc` on `PATH` or install it through mise.
+From the repository root, run
 
 ```sh
 sh scripts/polling_guard/parser/setup.sh
 ```
 
-Setup checks pnpm in this package's directory and uses its frozen lock with
-lifecycle scripts disabled. The runtime does not install packages or fall back
+Setup checks both versions and runs a frozen install with lifecycle scripts
+disabled. The [Bun policy](../../../okf/adrs/adr-0118-bun-package-manager.md)
+uses an isolated layout and a seven-day release age.
+
+The hook and pytest reuse an installation when its schema 1 receipt in
+`node_modules/.bun-install-receipt.json` matches the SHA-256 hashes of
+`package.json`, `bun.lock` and `bunfig.toml` and the required direct packages'
+names and versions. Setup adds `--force` if an existing tree has a missing,
+unreadable or mismatched direct manifest. It clears the old receipt before
+installation and records a new one after checking the installed pins.
+This check cannot detect damage to other files under an intact manifest.
+
+The runtime does not install packages or fall back
 to another checkout. Missing dependencies, parser failures and the Astro loader's
 incompatible strict native version check fail visibly. Dynamic or unknown Astro
 script types are reported for manual review; callers must inspect those ranges
