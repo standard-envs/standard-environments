@@ -208,7 +208,9 @@ async def sync_automatic_group(
     session: AsyncSession, dataset_id: UUID, rows: list[LeaderboardGroup]
 ) -> bool:
     """Under both dataset locks, update the default and report any definition change."""
-    old = next((r for r in rows if r.system_key == AUTOMATIC_GROUP_KEY), None)
+    old: LeaderboardGroup | None = next(
+        (r for r in rows if r.system_key == AUTOMATIC_GROUP_KEY), None
+    )
     new = await automatic_group(session, dataset_id, rows)
     if old is None:
         if new is None:
