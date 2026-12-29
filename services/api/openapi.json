@@ -11849,6 +11849,139 @@
         "title": "EvalResume",
         "type": "object"
       },
+      "EvalRetry": {
+        "additionalProperties": false,
+        "description": "A request UUID, local credential IDs and changed limits. Null resets a limit.",
+        "properties": {
+          "builder_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builder Timeout Minutes"
+          },
+          "create_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Create Timeout Minutes"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "image_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Timeout Minutes"
+          },
+          "max_tasks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tasks"
+          },
+          "plan_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Timeout Minutes"
+          },
+          "repair_rounds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Rounds"
+          },
+          "repair_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Timeout Minutes"
+          },
+          "review_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Timeout Minutes"
+          },
+          "roles": {
+            "default": {},
+            "patternProperties": {
+              "^[a-z0-9_-]+$": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "title": "Roles",
+            "type": "object"
+          },
+          "verifier_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier Timeout Minutes"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "EvalRetry",
+        "type": "object"
+      },
       "EvalRole": {
         "additionalProperties": false,
         "description": "What one role of an eval runs on. `credential_id` is the sign-in or key picked\nfor this eval alone: it is kept here and never sent to the service.",
@@ -57119,6 +57252,114 @@
           }
         },
         "summary": "Whether one of the caller's team evals can resume from its saved draft",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/retry": {
+      "post": {
+        "description": "Save picks for the new UUID before the child can request access.",
+        "operationId": "retryRefinementEval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalRetry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Retryrefinementeval",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Retry an unfinished team build with the owner's chosen credentials",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/retry-form": {
+      "get": {
+        "description": "The service's retry form with the workflow and lane for credential choices.",
+        "operationId": "getEvalRetryForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getevalretryform",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The owner's fixed team build settings and editable retry limits",
         "tags": [
           "refinement"
         ]

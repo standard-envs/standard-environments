@@ -2502,6 +2502,51 @@ export async function resumeEval(evalId: string, body: EvalResumeRequest): Promi
   return startedSchema.parse(await datasetJson(path, undefined, false, "POST", body)).evals[0].id;
 }
 
+const retryAgent = z.object({ cli: z.string(), model: z.string(), effort: z.string() });
+const retryLimit = z.enum([
+  "builder_timeout_minutes", "plan_timeout_minutes", "create_timeout_minutes", "repair_timeout_minutes",
+  "review_timeout_minutes", "image_timeout_minutes", "verifier_timeout_minutes", "max_tasks", "repair_rounds",
+]);
+const retryFormSchema = z.object({
+  workflow_id: z.string(),
+  lane: z.string().nullable(),
+  retry_form: z.object({
+    parent: z.string(),
+    round: z.string(),
+    mapped: z.object({
+      repository: z.string(), folder: z.string(), commit: z.string(), must_do: z.string(), scenarios: z.string(),
+      success_criteria: z.string(), network: z.enum(["open", "allowlist"]).nullable(), mcps: z.array(z.string()),
+      use_refinement_rubric: z.boolean(), members: z.array(z.string()), runs: z.array(z.string()), team_timeout_seconds: countSchema,
+    }).nullable(),
+    roles: z.object({ builder: retryAgent, solver: retryAgent, judge: retryAgent, review: retryAgent.optional() }).nullable(),
+    gates: z.object({ lint: z.boolean(), check: z.boolean(), analyze: z.boolean() }).nullable(),
+    fields: z.array(evalFormSchema.shape.form.shape.fields.element.extend({
+      name: retryLimit, type: z.literal("number"), default: z.number().nullable(),
+    })),
+    time_limits_help: z.string(),
+    actions: z.array(actionSchema),
+    refused: noteSchema,
+  }),
+});
+
+export type EvalRetryForm = z.infer<typeof retryFormSchema>;
+export type EvalRetryRequest = {
+  readonly id: string;
+  readonly roles?: Readonly<Record<string, string | null>>;
+} & Partial<Record<z.infer<typeof retryLimit>, number | null>>;
+
+/** The fixed build and the workflow and lane whose credentials can run it. */
+export async function fetchEvalRetryForm(evalId: string, signal?: AbortSignal): Promise<EvalRetryForm> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/retry-form`;
+  return retryFormSchema.parse(await datasetJson(path, signal));
+}
+
+/** Start a child or recover the child of a previous submission with the same UUID. */
+export async function retryEval(evalId: string, body: EvalRetryRequest): Promise<string> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/retry`;
+  return startedSchema.parse(await datasetJson(path, undefined, false, "POST", body)).evals[0].id;
+}
+
 /** Open the pull request of a finished build again. */
 export async function retryPullRequest(workflowId: string, roundId: string): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/pull-request/retry`;

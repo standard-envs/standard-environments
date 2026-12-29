@@ -63,6 +63,9 @@ can be distinguished ([STA-1659](https://linear.app/standard-environments/issue/
 Drop needs neither. The service names a repository only to
 a claim that names the eval's workflow, and no record says which that is, so the app names the
 caller's own, one claim's worth at a time, until the service knows the eval's.
+Retry team build (STA-1895) uses the same search for the owner's workflow.
+The app reads the parent round to scope credential choices and signs the start
+for that workflow. The service owns the retry decision, saved roles and gates.
 Since STA-1401 the app also asks GitHub how a
 round's pull request stands, each time a page asks, with a token that reads pull requests and
 nothing else; no record or table holds the answer.

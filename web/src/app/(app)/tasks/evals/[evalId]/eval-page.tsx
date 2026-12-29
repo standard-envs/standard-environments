@@ -33,6 +33,7 @@ import { DANGER, TaskDecision } from "./eval-decision";
 import { TaskFiles } from "./eval-files";
 import { WorkflowMap } from "./eval-map";
 import { EvalResume } from "./eval-resume";
+import { EvalRetry } from "./eval-retry";
 import { RoundLine } from "./eval-round";
 
 const STAGE_WORDS: Readonly<Record<string, string>> = {
@@ -265,6 +266,9 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
       {record.status === "done" && record.mapOnly ? <p className="text-[12.5px] text-muted">Workflow mapped. No tasks.</p> : null}
       {record.stages.length > 0 ? <Stages stages={record.stages} /> : null}
       {(record.mapOnly && !isGoing(record)) || record.status === "failed" ? <WorkflowMap userId={userId} evalId={record.id} /> : null}
+      {record.type === "mac" && !record.mapOnly && (record.status === "failed" || record.status === "cancelled") ? (
+        <EvalRetry userId={userId} evalId={record.id} />
+      ) : null}
       {why.isError ? <Failure text="Could not read the reasons." onRetry={() => void why.refetch()} /> : null}
       {blocks.map((block) => (
         <Task
