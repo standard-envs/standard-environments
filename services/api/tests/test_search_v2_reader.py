@@ -407,3 +407,43 @@ async def test_concurrent_publications(
     await asyncio.gather(loading, newer)
     assert holder.current().manifest_digest == second
     assert list(root.iterdir()) == [holder.current().path]
+
+
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize("rejected", [False, True], ids=["retired", "rejected"])
+async def test_cleanup_failure_counts_against_budget(
+    pair: Pair, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rejected: bool
+) -> None:
+    """A failed removal still costs space until the leftover files disappear."""
+    storage, manifest, first, _ = pair
+    second = await _manifest(
+        storage, manifest, content_generation=8, task_count=0 if rejected else 1
+    )
+    third = await _manifest(storage, manifest, content_generation=9)
+    budget = 2 * manifest.unpacked_bytes + await storage.stat(manifest.artifact_digest)
+    root = tmp_path / "reader"
+    holder = SearchV2Holder(storage, root, budget_bytes=budget)
+    await holder.load(first)
+
+    def denied(path: Path, ignore_errors: bool = False) -> None:
+        """Simulate a read-only tree even when the test runs as root."""
+        if not ignore_errors:
+            raise PermissionError(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", denied)
+        if rejected:
+            with pytest.raises(ValueError, match="task_count"):
+                await holder.load(second)
+        else:
+            await holder.load(second)
+
+    active = holder.current()
+    assert active.manifest_digest == (first if rejected else second)
+    [leftover] = set(root.iterdir()) - {active.path}
+    with pytest.raises(TooLarge):
+        await holder.load(third)
+    assert holder.current() is active
+    shutil.rmtree(leftover)
+    await holder.load(third)
+    assert holder.current().manifest_digest == third

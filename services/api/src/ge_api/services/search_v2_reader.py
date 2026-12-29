@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 import shutil
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -26,6 +28,8 @@ from ge_api.services.search_v2_revisions import read_search_v2_revisions
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
 from ge_core.thread_work import joined, shielded_thread
+
+logger = logging.getLogger(__name__)
 
 # ADR-0119 (2026-12-29) projects a 397.82 MiB joint swap on the shared 512 MiB tmpfs.
 DEFAULT_BUDGET_BYTES = 256 * 1024**2
@@ -94,12 +98,25 @@ def _read_manifest(storage: ObjectStorage, digest: str, size: int) -> SearchV2Ma
     return manifest
 
 
+def _file_bytes(root: Path) -> int:
+    """Count files left on disk, including leftovers from unsuccessful cleanup."""
+    total = 0
+    with os.scandir(root) as entries:
+        for entry in entries:
+            # A concurrent last lease may remove its files during the scan.
+            with suppress(FileNotFoundError):
+                if entry.is_dir(follow_symlinks=False):
+                    total += _file_bytes(Path(entry.path))
+                else:
+                    total += entry.stat(follow_symlinks=False).st_size
+    return total
+
+
 def _open_pair(
     path: Path, digest: str, manifest: SearchV2Manifest
 ) -> SearchV2Generation:
     """Check the unpacked footprint and both indexes before publishing either."""
-    size = sum(file.stat().st_size for file in path.rglob("*") if file.is_file())
-    if size != manifest.unpacked_bytes:
+    if _file_bytes(path) != manifest.unpacked_bytes:
         raise ValueError("Search manifest unpacked_bytes does not match the archive")
 
     def open_index(surface: SearchSurface, count: int) -> tantivy.Index:
@@ -121,6 +138,14 @@ def _open_pair(
         open_index(SearchSurface.BENCHMARK, manifest.benchmark_count),
         open_index(SearchSurface.TASK, manifest.task_count),
     )
+
+
+def _remove_pair(path: Path) -> None:
+    """Report cleanup failures without changing the result of a load or search."""
+    try:
+        shutil.rmtree(path)
+    except OSError:
+        logger.warning("Could not remove search index pair at %s", path, exc_info=True)
 
 
 class SearchV2Holder:
@@ -159,13 +184,11 @@ class SearchV2Holder:
             await self._release(pair)
 
     async def _release(self, pair: SearchV2Generation) -> None:
-        """Drop one reader or holder reference and reclaim the last one's files."""
+        """Start cleanup when the holder and every reader release the pair."""
         self._references[pair] -= 1
         if not self._references[pair]:
-            try:
-                await shielded_thread(shutil.rmtree, pair.path)
-            finally:
-                del self._references[pair]
+            del self._references[pair]
+            await shielded_thread(_remove_pair, pair.path)
 
     async def load(self, manifest_digest: str) -> None:
         """Install a compatible pair unless it is already active or behind it."""
@@ -188,8 +211,8 @@ class SearchV2Holder:
             incoming = manifest.unpacked_bytes + await self._storage.stat(
                 manifest.artifact_digest
             )
-            retained = sum(pair.manifest.unpacked_bytes for pair in self._references)
             self._root.mkdir(parents=True, exist_ok=True)
+            retained = await shielded_thread(_file_bytes, self._root)
             if (
                 incoming + retained > self._budget_bytes
                 or incoming > shutil.disk_usage(self._root).free
@@ -208,7 +231,7 @@ class SearchV2Holder:
                     _open_pair, target, manifest_digest, manifest
                 )
             except BaseException:
-                await shielded_thread(shutil.rmtree, target, True)
+                await shielded_thread(_remove_pair, target)
                 raise
             self._references[fresh] = 1
             self._active = fresh

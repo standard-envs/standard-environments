@@ -714,7 +714,7 @@ module = "services/api/src/ge_api/services/search_v2_reader.py"
 function = "SearchV2Holder.load"
 names = ["extract_dir"]
 host = "DERIVED"
-reason = "opens a Search v2 index pair in API scratch and removes a failed load or a retired pair after its last reader exits"
+reason = "opens a Search v2 index pair in API scratch and counts files left after cleanup toward its budget"
 
 [[allow]]
 module = "services/api/src/ge_api/services/catalog_search.py"

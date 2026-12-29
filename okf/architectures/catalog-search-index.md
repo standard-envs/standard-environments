@@ -113,8 +113,9 @@ the manifest size against `SMALL_OBJECT_BYTES`, verifies the CAS stream
 and rejects an incompatible schema, normalizer or taxonomy before extraction.
 
 The staged archive and incoming files must fit in the free space on the
-reader filesystem. Together with the active and leased retired copies they
-must also fit within `budget_bytes`. The 256 MiB default leaves half the
+reader filesystem. The reader adds their sizes to the file bytes under
+its root and checks the sum against `budget_bytes`. This includes files
+left by failed cleanup. The 256 MiB default leaves half the
 [shared 512 MiB tmpfs](../runbooks/main-vm.md) for v1 and other scratch.
 The reader checks unpacked bytes, both schemas and both document counts
 before swapping the pair. A failed extraction or validation leaves the
@@ -122,7 +123,8 @@ active pair in place.
 
 Use `async with holder.acquire()` to keep both directories until the
 search finishes. A swap or shutdown releases the holder's reference.
-The last release removes the files. Without an active pair, acquisition
+The last release starts cleanup. The reader logs a removal error without
+changing the search or load result. Without an active pair, acquisition
 raises `SearchV2Unavailable` (503).
 
 Call `read_revision(session)` on the leased pair for each page. Its
