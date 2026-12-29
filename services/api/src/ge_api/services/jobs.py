@@ -93,7 +93,7 @@ from ge_api.services.continuation import (
     CONTINUATION_CONFIG_KEY,
     ContinuationPlan,
     plan_continuation,
-    read_task_continuation,
+    read_task_requires_judge,
 )
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
@@ -3032,12 +3032,9 @@ async def retry_grading_job(
         raise JobSubmissionRefused(choice.refusal)
     effective_regrade_env = {row.name: row.value for row in env_rows}
     if names_no_judge_selector(effective_regrade_env) and grading_key is None:
-        facts = await read_task_continuation(storage, task.archive_digest)
         require_launch_judge(
             task,
-            requires_judge=(
-                isinstance(facts, TaskContinuation) and facts.requires_judge
-            ),
+            requires_judge=await read_task_requires_judge(storage, task.archive_digest),
             env=effective_regrade_env,
             judge_credential_id=None,
         )

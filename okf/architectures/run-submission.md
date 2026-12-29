@@ -814,9 +814,10 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   in place (`sandbox_graded_in_place` / `GRADED_IN_PLACE`), and Harbor checks
   (`POST /tasks/{id}/harbor-checks`, per the 2026-11-12 ruling) are not refused. Run groups,
   comparisons, reruns, campaigns, and team launches validate every selected task up front before
-  creating child jobs or starting image publishes, and `retry_grading_job` checks the target task
-  when neither the request nor the inherited source job provides `REWARDKIT_JUDGE` or a judge
-  credential.
+  creating child jobs or starting image publishes (`start_sh` groups evaluate placement first so
+  in-place packages stay exempt, still before creating any child job or starting any publish),
+  and `retry_grading_job` checks the target task via `read_task_requires_judge` when neither the
+  request nor the inherited source job provides `REWARDKIT_JUDGE` or a judge credential.
 - A task's own Compose services get the run's judge through a third channel. Its
   names are `SERVICE_CHANNEL_NAMES` (the fill names, the selector and the gateway base
   URLs), taken from the verifier channel. The owner-only file stays in place while

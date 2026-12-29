@@ -11,6 +11,7 @@ import pytest
 
 from ge_api.db.tables import JobEnv, JobSubmission, Task, Trial
 from ge_api.routers import run_groups as run_groups_router
+from ge_api.services import continuation as continuation_svc
 from ge_api.services import gate as gate_svc
 from ge_api.services import jobs as jobs_svc
 from ge_api.services import team_submission as team_svc
@@ -354,8 +355,8 @@ async def test_retry_grading_job_refuses_unjudged_regrade_of_judge_required_task
     monkeypatch.setattr(jobs_svc, "grading_evidence_refusal", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         jobs_svc,
-        "read_task_continuation",
-        AsyncMock(return_value=TaskContinuation(default=False, requires_judge=True)),
+        "read_task_requires_judge",
+        AsyncMock(return_value=True),
     )
 
     with pytest.raises(JobSubmissionRefused) as exc_info:
@@ -403,10 +404,8 @@ async def test_gate_requires_judge_skips_storage_read_when_judge_supplied(
 ) -> None:
     """`gate_requires_judge` reads `task.toml` only when both judge and key
     are absent."""
-    read_spy = AsyncMock(
-        return_value=TaskContinuation(default=False, requires_judge=True)
-    )
-    monkeypatch.setattr(gate_svc, "read_task_continuation", read_spy)
+    read_spy = AsyncMock(return_value=True)
+    monkeypatch.setattr(gate_svc, "read_task_requires_judge", read_spy)
     storage = cast(ObjectStorage, object())
 
     assert (
@@ -568,9 +567,7 @@ async def test_retry_grading_job_skips_toml_read_when_judge_supplied(
     session.scalars.return_value = [source_job]
     session.scalar.side_effect = [trial, None]
 
-    read_spy = AsyncMock(
-        return_value=TaskContinuation(default=False, requires_judge=True)
-    )
+    read_spy = AsyncMock(return_value=True)
     monkeypatch.setattr(jobs_svc, "may_grade", AsyncMock(return_value=True))
     monkeypatch.setattr(
         jobs_svc, "campaign_regrade_refusal", AsyncMock(return_value=None)
@@ -601,7 +598,7 @@ async def test_retry_grading_job_skips_toml_read_when_judge_supplied(
         AsyncMock(return_value=RegradeTaskChoice(task=task, refusal=None)),
     )
     monkeypatch.setattr(jobs_svc, "grading_evidence_refusal", lambda *_a, **_kw: None)
-    monkeypatch.setattr(jobs_svc, "read_task_continuation", read_spy)
+    monkeypatch.setattr(jobs_svc, "read_task_requires_judge", read_spy)
     monkeypatch.setattr(
         jobs_svc,
         "replacement_images",
@@ -620,3 +617,34 @@ async def test_retry_grading_job_skips_toml_read_when_judge_supplied(
         )
 
     read_spy.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_gate_and_regrade_judge_read_ignores_invalid_continuation_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-boolean `metadata.ge.continue_until_budget` does not raise ValueError
+    on gate or regrade judge checks."""
+    raw_toml = (
+        b'[metadata.ge]\ncontinue_until_budget = "yes"\n'
+        b'[verifier.env]\nREWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"\n'
+    )
+    monkeypatch.setattr(
+        continuation_svc,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": raw_toml}),
+    )
+    storage = cast(ObjectStorage, object())
+
+    assert (
+        await gate_svc.gate_requires_judge(
+            storage,
+            ARCHIVE_DIGEST,
+            env=None,
+            judge_credential_id=None,
+        )
+        is True
+    )
+    assert (
+        await continuation_svc.read_task_requires_judge(storage, ARCHIVE_DIGEST) is True
+    )

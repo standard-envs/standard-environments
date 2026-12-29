@@ -89,7 +89,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.bundles import harbor_content_digest, parse_bundle
-from ge_api.services.continuation import read_task_continuation
+from ge_api.services.continuation import read_task_requires_judge
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -121,7 +121,6 @@ from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
     task_reference,
     task_reference_digest,
 )
-from ge_core.harbor.continuation import TaskContinuation
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
 from ge_core.models.review import ReviewState
@@ -400,8 +399,7 @@ async def gate_requires_judge(
     """Read `task.toml` only when no judge is given to see if the gate needs one."""
     if judge_credential_id is not None or not names_no_judge_selector(env):
         return False
-    facts = await read_task_continuation(storage, archive_digest)
-    return isinstance(facts, TaskContinuation) and facts.requires_judge
+    return await read_task_requires_judge(storage, archive_digest)
 
 
 async def enqueue_gate_run_idempotent(
