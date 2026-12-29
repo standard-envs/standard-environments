@@ -167,8 +167,12 @@ def _download(
             if status != 200:
                 raise _NotWritten(f"storage answered HTTP {status}")
             found = target.lstat()
-        except _sandbox.Refused:
-            raise
+        except _sandbox.Refused as exc:
+            # Only the download's own 402 or 403 stops the command. A refusal
+            # from the link refresh stays a failure of that one file.
+            if exc.status in (402, 403):
+                raise
+            why = str(exc)
         except (_NotWritten, _push.PushRefused) as exc:
             why = str(exc)
         except (httpx.HTTPError, httpx.InvalidURL) as exc:

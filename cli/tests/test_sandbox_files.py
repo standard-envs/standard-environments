@@ -53,6 +53,7 @@ class _Server:
         self.listed = 0
         self.relative = False
         self.refusal_on_download: tuple[int, str] | None = None
+        self.on_store: Any = None
         transport = httpx.MockTransport(self.answer)
         monkeypatch.setattr(
             _push,
@@ -63,6 +64,8 @@ class _Server:
     def answer(self, request: httpx.Request) -> httpx.Response:
         """An API route, or one signed address."""
         path = request.url.path
+        if self.on_store and request.url.host == STORE:
+            self.on_store()
         if request.url.host == STORE:
             assert "Authorization" not in request.headers
             assert request.headers["Accept-Encoding"] == "identity"
@@ -427,6 +430,22 @@ def test_a_relative_download_path_sends_the_login_and_a_refusal_is_not_refreshed
     assert res.exit_code == 2, res.output
     assert "This account is suspended." in res.stderr
     assert server.listed == listed + 1
+
+
+def test_a_refused_refresh_fails_that_file_and_the_rest_continue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A 503 while refreshing an expired link fails one file, not the download."""
+    saved = {"files/a": b"a", "files/b": b"b"}
+    server = _Server(monkeypatch, saved)
+    server.store = {("files/a", 1): httpx.Response(400)}
+    server.on_store = lambda: setattr(
+        server, "refusal", (503, "Saved files are temporarily unavailable.")
+    )
+    res = _files("my-team", "--download", str(tmp_path / "out"))
+    assert res.exit_code == 1, res.output
+    assert "files/a: Saved files are temporarily unavailable." in res.stderr
+    assert (tmp_path / "out" / "files/b").read_bytes() == b"b"
 
 
 @pytest.mark.parametrize(
