@@ -14,6 +14,7 @@ import {
   requestErrorDetail,
   type fetchApiTrial,
 } from "@/data/client";
+import { responseErrorDetail } from "@/data/request-detail";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
@@ -287,8 +288,12 @@ export async function fetchTrialAnalysisReport(
   const response = await fetch(trialAnalysisReportUrl(trialId, analysisId), {
     cache: "no-store",
   });
-  if (!response.ok)
-    throw new ApiRequestError(`Analysis report failed (${response.status}).`, response.status);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      await responseErrorDetail(response, `Analysis report failed (${response.status}).`),
+      response.status,
+    );
+  }
   return response.text();
 }
 
@@ -834,7 +839,10 @@ export async function fetchTrialTraceDownload(
     method: "GET", signal,
   });
   if (!response.ok) {
-    throw new ApiRequestError(`Artifact download failed with HTTP ${response.status}`, response.status);
+    throw new ApiRequestError(
+      await responseErrorDetail(response, `Artifact download failed with HTTP ${response.status}`),
+      response.status,
+    );
   }
   return { filename: traceDownloadName(trialId, name), blob: await response.blob() };
 }
@@ -880,7 +888,10 @@ export async function fetchTrialOutputDownload(
     { method: "GET" },
   );
   if (!response.ok) {
-    throw new Error(`Output download failed with HTTP ${response.status}`);
+    throw new ApiRequestError(
+      await responseErrorDetail(response, `Output download failed with HTTP ${response.status}`),
+      response.status,
+    );
   }
   return {
     filename: traceDownloadName(trialId, member),
@@ -1032,7 +1043,7 @@ async function attachment(path: string, filename: string) {
   const response = await fetch(`${API_BASE_URL}${path}`, { method: "GET" });
   if (!response.ok) {
     throw new ApiRequestError(
-      `Download failed with HTTP ${response.status}`,
+      await responseErrorDetail(response, `Download failed with HTTP ${response.status}`),
       response.status,
     );
   }

@@ -79,6 +79,25 @@ it("shows a refused file while keeping its archive downloadable", /** Check prev
   expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
 });
 
+it("shows the HTTP 402 remedy inline for installed harness archives and raw downloads", /** Check paid archive and raw file 402 refusals stay visible on the page. */ async () => {
+  const remedy =
+    "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+  vi.stubGlobal("fetch", vi.fn(/** Return tree and file preview OK, and 402 for archive/raw downloads. */ async (url: string) => {
+    if (url.includes("/tree")) return Response.json({ kind: "harbor", repository: "Installed", revision: "sha256:abc", paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: "original" });
+    if (url.includes("/archive") || url.includes("raw=true")) {
+      return new Response(JSON.stringify({ detail: remedy }), { status: 402, headers: { "content-type": "application/json" } });
+    }
+    return new Response("print(42)\n");
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  const archive = await screen.findByRole("link", { name: "Download installed source" });
+  await userEvent.click(archive);
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+
+  await userEvent.click(screen.getByRole("link", { name: "Raw / download" }));
+  expect(await screen.findAllByRole("alert")).toHaveLength(2);
+});
+
 
 it("does not offer Harbor as an unavailable original project", /** Check unavailable originals never masquerade as Harbor. */ async () => {
   catalog.upstreamUrl = "https://github.com/example/harbor";

@@ -372,3 +372,35 @@ it("counts an unserved archive as an output, and an archive with no member as no
   expect(listsOutputs([{ ...ROWS[0]!, members: [], downloadable: false }])).toBe(true);
   expect(listsOutputs([{ ...ROWS[0]!, members: [] }])).toBe(false);
 });
+
+it("shows the HTTP 402 remedy when an output download is refused and keeps failed for other errors", async () => {
+  const remedy =
+    "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: remedy }), {
+          status: 402,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response("boom", { status: 500 })),
+  );
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={ROWS} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: /show 2 outputs/i }));
+  const buttons = screen.getAllByRole("button", { name: "download" });
+  await user.click(buttons[0]!);
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+  expect(buttons[0]).toBeEnabled();
+
+  await user.click(buttons[1]!);
+  expect(await screen.findByRole("button", { name: "failed" })).toBeVisible();
+});

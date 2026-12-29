@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { isPlainLeftClick, saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
 import { Markdown } from "@/components/ui/markdown";
 import {
@@ -231,13 +232,24 @@ export function TrialAnalysisControl({
           ) : null}
           {report.data ? (
             <>
-              <a href={trialAnalysisReportUrl(trialId, value.jobId)} download>
+              <a
+                href={trialAnalysisReportUrl(trialId, value.jobId)}
+                download
+                onClick={(event) => {
+                  if (!isPlainLeftClick(event) || !report.data) return;
+                  event.preventDefault();
+                  saveBlob(
+                    `trial-${trialId}-analysis-${value.jobId}.md`,
+                    new Blob([report.data], { type: "text/markdown;charset=utf-8" }),
+                  );
+                }}
+              >
                 Download Markdown
               </a>
               <Markdown images={false}>{report.data}</Markdown>
             </>
           ) : null}
-          {report.error ? <p role="alert">{report.error.message}</p> : null}
+          {report.error ? <p role="alert" className="text-err">{report.error.message}</p> : null}
         </div>
       ) : null}
       {latest.error || selected.error ? (

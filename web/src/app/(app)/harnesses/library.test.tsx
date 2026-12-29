@@ -109,6 +109,25 @@ it("makes uploaded private versions browsable and downloadable", /** Check priva
   expect(screen.getByRole("button", { name: "Import version" })).toBeDisabled();
 });
 
+it("shows the HTTP 402 remedy when downloading a private harness version is refused", /** Check private version archive 402 stays on the page. */ async () => {
+  const remedy =
+    "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+  renderLibrary();
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  const link = await screen.findByRole("link", { name: "Download version" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(JSON.stringify({ detail: remedy }), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      }),
+    ),
+  );
+  await userEvent.click(link);
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+});
+
 /** Hold a mutation response so loading and cache refresh are observable. */
 function mutationResponse() {
   let complete!: (response: Response) => void;

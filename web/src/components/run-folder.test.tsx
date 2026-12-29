@@ -295,3 +295,28 @@ it(
   "reports a missing agent phase tree as unavailable instead of empty",
   assertMissingAgentPhaseTreeAlert,
 );
+
+it("shows the HTTP 402 remedy when downloading the run folder is refused", async () => {
+  const remedy =
+    "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+  const user = userEvent.setup();
+  renderFolder(
+    async () =>
+      new Response(JSON.stringify({ detail: remedy }), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      }),
+    false,
+  );
+
+  await user.click(screen.getByRole("button", { name: "download folder" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+});
+
+it("keeps Download failed on non-402 run folder download failures", async () => {
+  const user = userEvent.setup();
+  renderFolder(async () => new Response("boom", { status: 503 }), false);
+
+  await user.click(screen.getByRole("button", { name: "download folder" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Download failed");
+});

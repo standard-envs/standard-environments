@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { PaidDownloadLink } from "@/components/paid-download-link";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import {
   fetchMcpFile,
@@ -54,6 +55,7 @@ export function McpSource({
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const copyTokenRef = useRef(0);
   if (slug !== prevNav.slug || initialPath !== prevNav.initialPath) {
     if (slug !== prevNav.slug) setCopiedSnippet(false);
@@ -61,6 +63,7 @@ export function McpSource({
     setSelected(initialPath);
     setCopiedPath(null);
     setCopyError(null);
+    setDownloadError(null);
   }
 
   const server = useQuery({
@@ -158,12 +161,14 @@ export function McpSource({
 
           <div className="flex flex-wrap items-center gap-3 text-sm">
             {tree.data && (
-              <a
+              <PaidDownloadLink
                 href={mcpArchiveUrl(slug)}
+                fallbackFilename={`${slug}.tar.gz`}
                 className="rounded-md border border-border bg-panel px-3 py-1.5 font-medium text-accent"
+                onError={setDownloadError}
               >
                 Download source
-              </a>
+              </PaidDownloadLink>
             )}
             {upstream && (
               <a
@@ -178,6 +183,7 @@ export function McpSource({
           </div>
         </div>
 
+        {downloadError && <p role="alert" className="text-sm text-err">{downloadError}</p>}
         {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
         {server.error && (
           <p role="alert" className="rounded-lg border border-border p-4 text-sm text-warn">

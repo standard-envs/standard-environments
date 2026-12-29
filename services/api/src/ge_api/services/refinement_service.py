@@ -124,8 +124,8 @@ class RefinementService:
         unhurried: bool = False,
         missing: str | None = None,
     ) -> dict[str, Any]:
-        """The service's records after a press, its sentence as a 409 or 422, *missing*
-        as a 404, or 503. *changed* gets the rounds to tell, if anything was done."""
+        """The service's records after a press, a 402/409/422 sentence, *missing*
+        as a 404, or 503. *changed* gets the rounds to tell, if done."""
         try:
             headers = await self._headers(viewer_id, workflows)
         except _NoAnswer as exc:
@@ -149,6 +149,7 @@ class RefinementService:
         # Review note: a 404 is not passed on. The service gives it for an address it
         # does not have too, so "not found" could be said of a run that is there.
         if reply.status_code in (
+            httpx.codes.PAYMENT_REQUIRED,
             httpx.codes.CONFLICT,
             httpx.codes.UNPROCESSABLE_ENTITY,
         ):

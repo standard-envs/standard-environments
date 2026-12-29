@@ -20,6 +20,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { Fragment, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalyzeControl } from "@/components/analyze-control";
+import { PaidDownloadLink } from "@/components/paid-download-link";
 import { SourceBrowser } from "@/components/source-browser";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { Button } from "@/components/ui/button";
@@ -88,6 +89,7 @@ export function TaskPageSection({ id, label, root, lazy = false, focused = false
 /** The task's runtime profile, MCP servers and bundle download, read from its workspace. */
 export function TaskEnvironment({ task }: { task: Task }) {
   const { environment, mcpServers } = readTaskToml(task.taskToml ?? "");
+  const [bundleError, setBundleError] = useState<string | null>(null);
   return (
     <div className={styles.root}>
       <SectionHeader label="Environment" />
@@ -114,7 +116,8 @@ export function TaskEnvironment({ task }: { task: Task }) {
             </Accordion.Item>
           </Accordion>
 
-          <Surface className={styles.bundleStrip} variant="tertiary"><Archive size={17} /><div><small>Task bundle</small><strong>{task.archiveDigest ? "Stored" : "Not stored"}</strong></div>{task.archiveDigest ? <a href={taskArchiveUrl(task.id)} aria-label="Download task bundle"><Download size={16} /></a> : null}</Surface>
+          <Surface className={styles.bundleStrip} variant="tertiary"><Archive size={17} /><div><small>Task bundle</small><strong>{task.archiveDigest ? "Stored" : "Not stored"}</strong></div>{task.archiveDigest ? <PaidDownloadLink href={taskArchiveUrl(task.id)} fallbackFilename={`task-${task.id}.tar.gz`} ariaLabel="Download task bundle" onError={setBundleError}><Download size={16} /></PaidDownloadLink> : null}</Surface>
+          {bundleError ? <p role="alert" className="text-xs text-err">{bundleError}</p> : null}
         </aside>
       </div>
     </div>

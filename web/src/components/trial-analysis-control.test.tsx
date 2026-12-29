@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import * as trialStream from "@/data/trial-stream";
+import * as download from "@/lib/download";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 /** A running analysis as `GET /trials/{id}/analysis` maps it; its status is its job's. */
@@ -104,4 +105,46 @@ it("reads the latest attempt behind a linked report, though the list calls the t
   render(row(false), { wrapper: liveWrapper().Wrapper });
 
   expect(await screen.findByRole("button", { name: "Analyzing…" })).toBeVisible();
+});
+
+it("saves the loaded Markdown report without fetching it again and surfaces HTTP 402 report refusals", async () => {
+  const remedy =
+    "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+  window.history.replaceState(null, "", "/?analysisTrial=trial-1&analysis=older-job");
+  installFakeEventSource();
+  const save = vi.spyOn(download, "saveBlob").mockImplementation(() => {});
+  const fetchSpy = vi.fn(async (url: string) => {
+    if (String(url).endsWith("/report")) {
+      return new Response("# Saved report\n", { status: 200 });
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+  vi.spyOn(trialStream, "fetchTrialAnalysisAttempt").mockResolvedValue({
+    ...running, jobId: "older-job", status: "succeeded", reportAvailable: true,
+  });
+  vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue({
+    ...running, jobId: "older-job", status: "succeeded", reportAvailable: true,
+  });
+  const first = render(row(false), { wrapper: liveWrapper().Wrapper });
+  await userEvent.click(await screen.findByRole("link", { name: "Download Markdown" }));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0]?.[0]).toBe("trial-trial-1-analysis-older-job.md");
+  expect(fetchSpy.mock.calls.filter(([url]) => String(url).endsWith("/report"))).toHaveLength(1);
+  first.unmount();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (String(url).endsWith("/report")) {
+        return new Response(JSON.stringify({ detail: remedy }), {
+          status: 402,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    }),
+  );
+  render(row(false), { wrapper: liveWrapper().Wrapper });
+  expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
 });

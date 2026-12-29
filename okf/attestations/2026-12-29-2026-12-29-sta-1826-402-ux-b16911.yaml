@@ -1,0 +1,56 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:18.253335Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/trace-data.md lines 878-892 and 1048-1060 and searched for 402/409/422/refinement_service; rest of trace-data.md not re-read."
+  details: "Updated press status forwarding sentence on line 882 from '409 or 422' to '402, 409 or 422' to match RefinementService.write."
+- note: "okf/runbooks/refinement-service.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:19.812392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes via rg for 402/409/422/download/refinement_service and read refinement-service.md lines 135-165, harness-library.md lines 50-70, and task-qa.md lines 908-930; full notes not re-read."
+  details: "Dependency-only: PR forwards HTTP 402 on refinement presses and preserves existing HTTP 402 detail strings on web paid downloads without altering documented billing, auth, or display rules."
+- note: "okf/architectures/harness-library.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:19.812392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes via rg for 402/409/422/download/refinement_service and read refinement-service.md lines 135-165, harness-library.md lines 50-70, and task-qa.md lines 908-930; full notes not re-read."
+  details: "Dependency-only: PR forwards HTTP 402 on refinement presses and preserves existing HTTP 402 detail strings on web paid downloads without altering documented billing, auth, or display rules."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:19.812392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes via rg for 402/409/422/download/refinement_service and read refinement-service.md lines 135-165, harness-library.md lines 50-70, and task-qa.md lines 908-930; full notes not re-read."
+  details: "Dependency-only: PR forwards HTTP 402 on refinement presses and preserves existing HTTP 402 detail strings on web paid downloads without altering documented billing, auth, or display rules."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:19.812392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes via rg for 402/409/422/download/refinement_service and read refinement-service.md lines 135-165, harness-library.md lines 50-70, and task-qa.md lines 908-930; full notes not re-read."
+  details: "Dependency-only: PR forwards HTTP 402 on refinement presses and preserves existing HTTP 402 detail strings on web paid downloads without altering documented billing, auth, or display rules."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:19.812392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes via rg for 402/409/422/download/refinement_service and read refinement-service.md lines 135-165, harness-library.md lines 50-70, and task-qa.md lines 908-930; full notes not re-read."
+  details: "Dependency-only: PR forwards HTTP 402 on refinement presses and preserves existing HTTP 402 detail strings on web paid downloads without altering documented billing, auth, or display rules."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:19.812392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes via rg for 402/409/422/download/refinement_service and read refinement-service.md lines 135-165, harness-library.md lines 50-70, and task-qa.md lines 908-930; full notes not re-read."
+  details: "Dependency-only: PR forwards HTTP 402 on refinement presses and preserves existing HTTP 402 detail strings on web paid downloads without altering documented billing, auth, or display rules."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "antigravity/sta-1826-402-ux"
+  at: "2026-12-29T00:03:19.812392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes via rg for 402/409/422/download/refinement_service and read refinement-service.md lines 135-165, harness-library.md lines 50-70, and task-qa.md lines 908-930; full notes not re-read."
+  details: "Dependency-only: PR forwards HTTP 402 on refinement presses and preserves existing HTTP 402 detail strings on web paid downloads without altering documented billing, auth, or display rules."

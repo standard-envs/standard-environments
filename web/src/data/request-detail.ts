@@ -15,3 +15,12 @@ export function detailMessage(payload: unknown): string | undefined {
   });
   return messages.length > 0 ? messages.join("; ") : undefined;
 }
+
+/** An API error response's detail message, or *fallback* when the body has none. */
+export async function responseErrorDetail(
+  response: Response,
+  fallback: string,
+): Promise<string> {
+  const payload: unknown = await response.json().catch(() => null);
+  return detailMessage(payload) ?? fallback;
+}

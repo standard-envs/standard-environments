@@ -261,6 +261,26 @@ describe("TaskEnvironment", () => {
     expect(screen.getByText("Not stored")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Download task bundle" })).toBeNull();
   });
+
+  it("shows the HTTP 402 remedy below the bundle strip instead of navigating away", async () => {
+    const remedy =
+      "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: remedy }), {
+            status: 402,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    show(<TaskEnvironment task={task()} />);
+
+    await userEvent.click(screen.getByRole("link", { name: "Download task bundle" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("TaskFiles", () => {

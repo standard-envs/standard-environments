@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   retryTrialGrading,
   fetchTrialAnalysis,
+  fetchTrialAnalysisReport,
   fetchTrialFileDownload,
   fetchRunFolderDownload,
   TrialStreamError,
@@ -1300,6 +1301,36 @@ describe("trial traces", () => {
     await expect(
       fetchTrialTraceDownload(TRIAL, "agent/trajectory.json"),
     ).rejects.toThrow("HTTP 404");
+  });
+
+  it("preserves HTTP 402 status and actionable detail on paid trial downloads", async () => {
+    const remedy =
+      "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: remedy }), {
+            status: 402,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+
+    const calls = [
+      () => fetchTrialTraceDownload(TRIAL, "agent/trajectory.json"),
+      () => fetchTrialOutputDownload(TRIAL, "artifacts/final.tar.gz", "app/answer.md"),
+      () => fetchTrialFileDownload(TRIAL, "harbor.log"),
+      () => fetchRunFolderDownload(TRIAL),
+      () => fetchTrialAnalysisReport(TRIAL, "26af7554-ad7d-4141-b9bb-d31b12933aa0"),
+    ];
+    for (const run of calls) {
+      await expect(run()).rejects.toMatchObject({
+        name: "ApiRequestError",
+        status: 402,
+        message: remedy,
+      });
+    }
   });
 
   it("builds the verifier envelope from rewards plus the details trace", async () => {

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { PaidDownloadLink } from "@/components/paid-download-link";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
@@ -23,6 +24,7 @@ export function HarnessLibrary() {
   const [mine, setMine] = useState(false);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [downloadFailure, setDownloadFailure] = useState<{ id: string; message: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const cache = useQueryClient();
   const [sourceId, setSourceId] = useState("");
@@ -207,12 +209,21 @@ export function HarnessLibrary() {
                           {new Date(item.created_at).toLocaleString()}
                         </p>
                       </div>
-                      <a
+                      <PaidDownloadLink
                         className="text-sm text-accent"
                         href={privateHarnessUrl(item.version_id, "archive")}
+                        fallbackFilename={`harness-${item.version_id}.tar.gz`}
+                        onError={(message) =>
+                          setDownloadFailure(message ? { id: item.version_id, message } : null)
+                        }
                       >
                         Download version
-                      </a>
+                      </PaidDownloadLink>
+                      {downloadFailure?.id === item.version_id ? (
+                        <p role="alert" className="w-full text-xs text-err">
+                          {downloadFailure.message}
+                        </p>
+                      ) : null}
                     </article>
                   ))}
                 {versions.data?.length === 0 && (

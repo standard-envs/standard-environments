@@ -6,6 +6,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { NotServed, readable } from "@/components/run-folder";
 import { Markdown } from "@/components/ui/markdown";
+import { ApiRequestError } from "@/data/client";
 import {
   fetchTrialOutput,
   fetchTrialOutputDownload,
@@ -190,29 +191,39 @@ function OutputDownload({
   member: string;
 }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const [error, setError] = useState<string | null>(null);
   return (
-    <button
-      type="button"
-      disabled={state === "busy"}
-      onClick={async () => {
-        setState("busy");
-        try {
-          const file = archive
-            ? await fetchTrialOutputDownload(trialId, archive, member)
-            : await fetchTrialTraceDownload(trialId, member);
-          saveBlob(file.filename, file.blob);
-          setState("idle");
-        } catch {
-          setState("failed");
-        }
-      }}
-      className={cn(
-        "font-mono text-[10.5px] uppercase tracking-wide",
-        state === "failed" ? "text-err" : "text-faint hover:text-muted",
-      )}
-    >
-      {state === "busy" ? "downloading…" : state === "failed" ? "failed" : "download"}
-    </button>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        disabled={state === "busy"}
+        onClick={async () => {
+          setState("busy");
+          setError(null);
+          try {
+            const file = archive
+              ? await fetchTrialOutputDownload(trialId, archive, member)
+              : await fetchTrialTraceDownload(trialId, member);
+            saveBlob(file.filename, file.blob);
+            setState("idle");
+          } catch (cause) {
+            setError(cause instanceof ApiRequestError && cause.status === 402 ? cause.message : null);
+            setState("failed");
+          }
+        }}
+        className={cn(
+          "font-mono text-[10.5px] uppercase tracking-wide",
+          state === "failed" ? "text-err" : "text-faint hover:text-muted",
+        )}
+      >
+        {state === "busy" ? "downloading…" : state === "failed" && !error ? "failed" : "download"}
+      </button>
+      {error ? (
+        <span role="alert" className="text-xs text-err">
+          {error}
+        </span>
+      ) : null}
+    </span>
   );
 }
 
