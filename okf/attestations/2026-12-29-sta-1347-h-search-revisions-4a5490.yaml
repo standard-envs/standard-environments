@@ -12,3 +12,31 @@
   status: unknown
   method: "Dependency-only: Searched for catalog-search-index and search_tasks. Checked the Catalog search section against public_catalog_task, _index_query and search_catalog. Did not reread the rest of the builder note."
   details: "The builder still uses the existing catalog search channels."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T07:44:06.917015Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
+  details: "The shared table module imports and exports SearchV2Revision."
