@@ -54,12 +54,14 @@ function isTailscaleHost(hostname: string): boolean {
   return hostname.toLowerCase().replace(/\.$/, "").endsWith(".ts.net");
 }
 
-/** Read the connection fields, allowing a missing password for Tailscale. */
+/** Require a public password on save, but let users fill it in after importing fields. */
 export function parsePostgresConnectionString(
   value: string,
+  options?: { allowMissingPassword: boolean },
 ): ParsedConnection | ConnectionStringError {
   const url = postgresUrl(value);
   if ("error" in url) return url;
+  // Import the fields DatabaseWrite accepts. URI options cannot override the API's TLS policy.
   const database = decoded(url.pathname.replace(/^\//, ""));
   if (database === null) return { error: ENCODING };
   if (!database) return { error: DATABASE };
@@ -69,7 +71,8 @@ export function parsePostgresConnectionString(
   const password = url.password ? decoded(url.password) : "";
   if (password === null) return { error: ENCODING };
   const tailscale = isTailscaleHost(url.hostname);
-  if (!password && !tailscale) return { error: PASSWORD };
+  if (!password && !tailscale && !options?.allowMissingPassword)
+    return { error: PASSWORD };
   const port = url.port ? Number(url.port) : 5432;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     return { error: PORT };

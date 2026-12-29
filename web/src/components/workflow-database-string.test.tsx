@@ -62,6 +62,54 @@ afterEach(() => {
 });
 
 describe("DatabaseForm connection string", () => {
+  it.each(["new connection", "saved connection", "Server name"])(
+    "imports public fields before asking for a password via %s",
+    async (path) => {
+      const user = userEvent.setup();
+      const saves = mount(path === "new connection" ? undefined : SAVED);
+      const uri = "postgresql://reader@db.example.com:5433/reports?sslmode=require";
+      if (path !== "new connection") {
+        fireEvent.change(screen.getByLabelText("Password (optional)"), {
+          target: { value: "previous" },
+        });
+      }
+      if (path === "Server name") {
+        fireEvent.change(screen.getByLabelText("Server name"), {
+          target: { value: uri },
+        });
+      } else {
+        if (path === "saved connection") {
+          await user.click(screen.getByRole("button", { name: "Use a connection string" }));
+        }
+        fireEvent.change(screen.getByLabelText("Connection string"), {
+          target: { value: uri },
+        });
+        await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
+      }
+      expect(screen.getByLabelText("Server name")).toHaveValue("db.example.com");
+      expect(screen.getByLabelText("Port")).toHaveValue(5433);
+      expect(screen.getByLabelText("Database name")).toHaveValue("reports");
+      expect(screen.getByLabelText("Login")).toHaveValue("reader");
+      expect(screen.getByLabelText("Reached by")).toHaveValue("public");
+      const password = screen.getByLabelText("Password");
+      expect(password).toHaveValue("");
+      expect(password).toBeRequired();
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(saves).toHaveLength(0);
+      fireEvent.change(password, { target: { value: "replacement" } });
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(saves[0].body).toEqual({
+        host: "db.example.com",
+        port: 5433,
+        database: "reports",
+        login: "reader",
+        password: "replacement",
+        tailnet_id: null,
+        ca_certificate: null,
+      });
+    },
+  );
+
   it("masks the URI unless revealed and resets visibility on refusal and mode change", async () => {
     const user = userEvent.setup();
     const saves = mount();

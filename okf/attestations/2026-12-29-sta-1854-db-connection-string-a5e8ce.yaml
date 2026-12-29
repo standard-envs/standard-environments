@@ -12,3 +12,10 @@
   status: pass
   method: "Compared the Databases passage at line 105 with credentials.json line 12, tasks.json line 147, DatabaseForm and the Postgres parser. Other passages were outside this check."
   details: "Settings and Loop settings now explain how to reveal or mask a connection string and switch to separate fields."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1854-db-connection-string"
+  at: "2026-12-29T08:20:39.282702Z"
+  kind: reread
+  status: pass
+  method: "Checked the Databases text at line 105 against credentials.json line 12 and tasks.json line 147, both field import paths, the submit parser and workflow_databases._try. Other sections were outside this check."
+  details: "Both guides describe entering the password after import and explain that URI query options are ignored."

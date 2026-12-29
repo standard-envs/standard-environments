@@ -268,7 +268,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   /** Apply a URI pasted into Server name; anything else stays the server name. */
   function hostChanged(value: string) {
     if (/^\s*postgres(ql)?:\/\//i.test(value)) {
-      const parsed = parsePostgresConnectionString(value);
+      const parsed = parsePostgresConnectionString(value, { allowMissingPassword: true });
       if (!("error" in parsed)) {
         setHost(parsed.host);
         setPort(String(parsed.port));
@@ -342,7 +342,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   function toggleMode() {
     setShowConnectionString(false);
     if (asString) {
-      const parsed = parsePostgresConnectionString(connectionString);
+      const parsed = parsePostgresConnectionString(connectionString, { allowMissingPassword: true });
       if (!("error" in parsed)) {
         setHost(parsed.host);
         setPort(String(parsed.port));
