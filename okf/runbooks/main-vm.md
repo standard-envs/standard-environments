@@ -1740,9 +1740,12 @@ catalog search build (54.3 MB a version on 2026-11-09), the CA certificate of a 
 database while the API tries one login there, and the GCS adapter's staged
 download of the archive the API extracts the catalog search index from, or of a guide
 seed's duplicate upload it verifies. Each is removed by its writer
-before the call returns. The one `DERIVED` copy is not: the API extracts the catalog
-search index from the CAS under `catalog-search/` and keeps it until a newer version
-replaces it, so a swap briefly holds two versions (109 MB at the 2026-11-09 size). The
+before the call returns. The worker stages the Search v2 pair under
+`search-v2-build/` and attempts cleanup after the archive upload or a failure.
+The API keeps separate `DERIVED` copies under `catalog-search/` and `search-v2/`.
+A legacy swap briefly holds two versions (109 MB at the 2026-11-09 size).
+[Search v2](../architectures/catalog-search-index.md#loading-a-search-v2-pair)
+keeps a retired pair until its last reader releases it. The
 cap is a ceiling, not a reservation: the VM had 6.1 GiB of memory available on 2026-10-05.
 
 The worker serves the shared, control and import queues (`GE_WORKER_SERVES`, set in the

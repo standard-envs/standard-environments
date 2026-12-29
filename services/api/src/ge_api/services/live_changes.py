@@ -46,6 +46,7 @@ HEARTBEAT_SECONDS = 15
 BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
+SEARCH_V2_SUBJECT = "search_v2"
 LANE_READINESS_SUBJECT = "lane_readiness"
 RETIRE_PREFIX = "__live_retire__:"
 REFINEMENT_MODELS_SUBJECT = "refinement_models"
@@ -111,6 +112,7 @@ LIVE_KINDS: dict[
     "sandboxes": "self",
     "scores": "open",
     LANE_READINESS_SUBJECT: "open",
+    SEARCH_V2_SUBJECT: "open",
     # Review (PR 1597), declined: any viewer may hear a Building page's wake. It names
     # an id the page holds and says only that a page of that owner was rebuilt or that
     # a held score mark was written on its rounds header, like `scores`; gating it means

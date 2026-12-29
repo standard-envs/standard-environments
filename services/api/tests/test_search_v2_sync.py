@@ -1,0 +1,315 @@
+"""Publication schema, selection and event delivery for Search v2."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+from io import StringIO
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import pytest
+import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.util import load_python_file
+from selected_reads_support import selected_rows
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.client import Client
+from temporalio.common import WorkflowIDConflictPolicy
+
+from ge_api.db.tables import Base, SearchV2IndexVersion
+from ge_api.services import catalog_search
+from ge_api.services import search_v2_build as build
+from ge_api.services import search_v2_sync as sync
+from ge_api.services.live_changes import readable_subjects
+from ge_api.services.search_v2_projection import SearchV2Snapshot
+from ge_api.services.search_v2_reader import SearchV2Holder, SearchV2Unavailable
+from ge_api.services.search_v2_revisions import SearchV2Revisions
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.testing import API_ROOT
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.config import TemporalSettings
+from ge_core.ports.identity import Principal, Role
+
+
+def test_publication_schema_and_downgrade() -> None:
+    """The migration and mapping must store the complete pair apart from v1."""
+    name = "search_v2_index_versions"
+    assert name in Base.metadata.tables
+    table = Base.metadata.tables[name]
+    dialect = postgresql.dialect()
+    assert table.primary_key.columns.keys() == ["manifest_digest"]
+    assert not table.foreign_keys
+    assert not any(column.nullable for column in table.columns)
+    assert {c.name: c.type.compile(dialect=dialect) for c in table.columns} == {
+        "manifest_digest": "TEXT",
+        "artifact_digest": "TEXT",
+        "schema_version": "INTEGER",
+        "normalizer_version": "INTEGER",
+        "taxonomy_version": "TEXT",
+        "content_generation": "BIGINT",
+        "access_generation": "BIGINT",
+        "benchmark_count": "INTEGER",
+        "task_count": "INTEGER",
+        "membership_count": "INTEGER",
+        "unpacked_bytes": "BIGINT",
+        "built_at": "TIMESTAMP WITH TIME ZONE",
+    }
+    (index,) = table.indexes
+    assert index.columns.keys() == [
+        "schema_version",
+        "normalizer_version",
+        "taxonomy_version",
+        "content_generation",
+        "built_at",
+        "manifest_digest",
+    ]
+    migration = load_python_file(
+        str(API_ROOT / "migrations/versions"), "20261229_search_v2_index_versions.py"
+    )
+    output = StringIO()
+    context = MigrationContext.configure(
+        dialect_name="postgresql",
+        opts={
+            "as_sql": True,
+            "output_buffer": output,
+            "target_metadata": Base.metadata,
+        },
+    )
+    with Operations.context(context):
+        migration.upgrade()
+        migration.downgrade()
+    ddl = " ".join(output.getvalue().split())
+    for statement in (
+        sa.schema.CreateTable(table),
+        sa.schema.CreateIndex(index),
+        sa.schema.DropTable(table),
+    ):
+        assert " ".join(str(statement.compile(dialect=dialect)).split()) + ";" in ddl
+    assert "catalog_search_indexes" not in ddl
+
+
+async def test_search_subscribers_hear_no_resource_identifiers() -> None:
+    """A subscriber can ask for a refresh hint without naming a task or viewer."""
+    heard = await readable_subjects(
+        Mock(spec=AsyncSession),
+        Principal(user_id="alice", role=Role.CONTRIBUTOR),
+        ["search_v2", "search_v2:bob"],
+    )
+    assert heard == {"search_v2"}
+
+
+def _session(rows: list[SearchV2IndexVersion], content: int = 5) -> MagicMock:
+    """Evaluate the real selection against stored rows and return live revision sums."""
+    session = MagicMock(spec=AsyncSession)
+    session.__aenter__.return_value = session
+    session.execute.return_value = Mock()
+    session.execute.return_value.one.return_value = (content, 12)
+
+    def latest(statement: sa.Select) -> SearchV2IndexVersion | None:
+        """Apply the query's predicates, ordering and limit together."""
+        found = selected_rows(statement, rows)
+        assert len(found) <= 1
+        return found[0][0] if found else None
+
+    session.scalar.side_effect = latest
+    return session
+
+
+async def test_latest_compatible_and_owed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Late finishes and newer incompatible builds cannot displace the current pair."""
+    taxonomy = build._taxonomy_version()
+
+    def row(
+        key: str, generation: int, day: int, **changes: object
+    ) -> SearchV2IndexVersion:
+        """One publication with an earlier access revision than the live catalog."""
+        return SearchV2IndexVersion(
+            manifest_digest="sha256:" + key * 64,
+            artifact_digest="sha256:" + "0" * 64,
+            schema_version=changes.get(
+                "schema_version", build.SEARCH_V2_SCHEMA_VERSION
+            ),
+            normalizer_version=changes.get(
+                "normalizer_version", build.SEARCH_V2_NORMALIZER_VERSION
+            ),
+            taxonomy_version=changes.get("taxonomy_version", taxonomy),
+            content_generation=generation,
+            access_generation=8,
+            benchmark_count=0,
+            task_count=0,
+            membership_count=0,
+            unpacked_bytes=1024,
+            built_at=datetime(2026, 12, day, tzinfo=UTC),
+        )
+
+    winner = row("b", 5, 2)
+    rows = [
+        row("a", 5, 2),
+        row("c", 5, 1),
+        row("d", 4, 3),
+        row("e", 6, 4, schema_version=0),
+        row("f", 7, 4, normalizer_version=0),
+        row("1", 8, 4, taxonomy_version="sha256:" + "2" * 64),
+        winner,
+    ]
+    session = _session(rows)
+    assert await sync.latest_compatible_search_v2_manifest(session) is winner
+    assert not await sync.search_v2_build_owed(session)
+    assert await sync.search_v2_build_owed(_session(rows, content=6))
+    registry = build.TAXONOMY_REGISTRY
+    first, *rest = registry.terms
+    edited = replace(registry, terms=(replace(first, label="Renamed"), *rest))
+    monkeypatch.setattr(build, "TAXONOMY_REGISTRY", edited)
+    assert await sync.latest_compatible_search_v2_manifest(session) is None
+    assert await sync.search_v2_build_owed(session)
+
+
+async def test_announce_only_a_stored_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Publish the manifest address and metadata together after the CAS succeeds."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    manifest, digest = await build.store_search_v2_snapshot(
+        SearchV2Snapshot((), (), ()), SearchV2Revisions(5, 8), storage, tmp_path
+    )
+    upload = AsyncMock(side_effect=[OSError("upload failed"), (manifest, digest)])
+    monkeypatch.setattr(build, "publish_search_v2_index", upload)
+    sessions = MagicMock()
+    transaction = sessions.begin.return_value
+    session = transaction.__aenter__.return_value
+    with pytest.raises(OSError, match="upload failed"):
+        await sync.publish_and_announce(sessions, storage, tmp_path)
+    assert not transaction.__aenter__.called
+    await sync.publish_and_announce(sessions, storage, tmp_path)
+    statements = [call.args[0] for call in session.execute.await_args_list]
+    assert len(statements) == 2
+    insert, notice = statements
+    assert insert.table.name == "search_v2_index_versions"
+    compiled = insert.compile(dialect=postgresql.dialect())
+    assert compiled.params == dict(manifest.model_dump(), manifest_digest=digest)
+    assert "ON CONFLICT DO NOTHING" in str(compiled)
+    function = notice.selected_columns[0]
+    assert function.name == "pg_notify"
+    assert [arg.value for arg in function.clauses] == ["search_v2_index_ready", digest]
+
+
+async def _settle(coordinator: sync.SearchV2Coordinator) -> None:
+    """Join the passes already started, including a request the check queued."""
+    for work in (coordinator._loader, coordinator._checker, coordinator._asker):
+        if work._task is not None:
+            await work._task
+
+
+@pytest.mark.timeout(2)
+async def test_empty_start_ready_access_and_reconnect(tmp_path: Path) -> None:
+    """Recover missed publications and changes without rebuilding on access."""
+    rows: list[SearchV2IndexVersion] = []
+    session = _session(rows)
+    storage = LocalFileStorage(tmp_path / "cas")
+    holder = SearchV2Holder(storage, tmp_path / "reader")
+    asks = AsyncMock()
+    seen: list[str] = []
+
+    def invalidate() -> None:
+        """Record the generation available to a subscriber at the wake."""
+        seen.append(holder.current().manifest_digest)
+
+    coordinator = sync.SearchV2Coordinator(
+        MagicMock(return_value=session), holder, asks, invalidate
+    )
+
+    async def publish(content: int) -> str:
+        """Make a pair selectable without delivering any notification."""
+        manifest, digest = await build.store_search_v2_snapshot(
+            SearchV2Snapshot((), (), ()),
+            SearchV2Revisions(content, 12),
+            storage,
+            tmp_path,
+        )
+        rows.append(
+            SearchV2IndexVersion(**manifest.model_dump(), manifest_digest=digest)
+        )
+        return digest
+
+    try:
+        coordinator.resync()
+        await _settle(coordinator)
+        assert asks.await_count == 1
+        with pytest.raises(SearchV2Unavailable):
+            holder.current()
+        first = await publish(5)
+        coordinator.receive_ready(None, 1, sync.READY_CHANNEL, "stale")
+        await _settle(coordinator)
+        assert seen == [first]
+        binding = (await holder.current().read_revision(session)).binding
+        session.execute.return_value.one.return_value = (5, 13)
+        coordinator.receive_access(None, 1, "search_v2_access_changed", "")
+        await _settle(coordinator)
+        assert seen == [first, first]
+        assert not (await holder.current().read_revision(session)).accepts(binding)
+        coordinator.resync()
+        await _settle(coordinator)
+        assert asks.await_count == 1
+        assert seen == [first, first]
+        second = await publish(6)
+        session.execute.return_value.one.return_value = (7, 13)
+        coordinator.resync()
+        await _settle(coordinator)
+        assert seen == [first, first, second]
+        assert asks.await_count == 2
+    finally:
+        await coordinator.close()
+    with pytest.raises(SearchV2Unavailable):
+        holder.current()
+
+
+@pytest.mark.timeout(2)
+async def test_busy_build_wake_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An in-flight ask gets one follow-up for a burst, even after a failed send."""
+    monkeypatch.setattr(catalog_search, "_RETRY_DELAYS", (0.0,))
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def ask() -> None:
+        """Fail once and hold the retry open until the burst has arrived."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("Temporal unavailable")
+        started.set()
+        await finish.wait()
+
+    coordinator = sync.SearchV2Coordinator(
+        MagicMock(), Mock(spec=SearchV2Holder), ask, Mock()
+    )
+    try:
+        coordinator.receive_changed(None, 1, "search_v2_content_changed", "")
+        await started.wait()
+        for _ in range(5):
+            coordinator.receive_changed(None, 1, "search_v2_content_changed", "")
+        finish.set()
+        await _settle(coordinator)
+        assert calls == 3
+    finally:
+        await coordinator.close()
+
+
+async def test_build_signal_is_isolated_from_v1_and_other_deployments() -> None:
+    """A second deployment in this namespace must never signal the first or v1."""
+    for deployment in ("prod", "dev"):
+        settings = TemporalSettings().for_deployment(deployment)
+        client = Mock(spec=Client)
+        await TemporalDatasetWorkflowClient(
+            settings, client=client
+        ).start_search_v2_build()
+        client.start_workflow.assert_awaited_once_with(
+            "SearchV2IndexWorkflow",
+            id=f"search-v2/catalog-search-index.{deployment}",
+            task_queue=settings.control_task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            start_signal="ask",
+        )

@@ -44,15 +44,20 @@ covers:
   - "services/api/tests/test_search_v2_reader.py"
   - "services/api/src/ge_api/services/search_v2_query.py"
   - "services/api/tests/test_search_v2_query.py"
+  - "services/api/migrations/versions/20261229_search_v2_index_versions.py"
+  - "services/api/src/ge_api/services/search_v2_sync.py"
+  - "services/api/tests/test_search_v2_sync.py"
+  - "services/worker/src/ge_worker/search_v2.py"
+  - "services/worker/src/ge_worker/workflows/search_v2.py"
+  - "services/worker/tests/test_search_v2_workflow.py"
 ---
 
 # Catalog search index
 
-**Planned v2.** [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md)
-calls for separate positional Benchmark and Task indexes published as one
-generation. The ranked API will return results and exact facets together for
-keywords, advanced filters and Task Search. Live Library browsing stays on
-Zero.
+Search v2 publishes separate positional Benchmark and Task indexes as one
+generation under [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md).
+The ranked API will return results and exact facets together for keywords,
+advanced filters and Task Search. Live Library browsing stays on Zero.
 
 ## Search v2 input revisions
 
@@ -125,6 +130,29 @@ version or taxonomy registry digest, then checks for a higher content
 generation. A label edit changes the digest even under the same taxonomy
 version. An access revision alone leaves the pair usable under live
 permission checks.
+
+## Publishing and refreshing Search v2
+
+After both CAS writes, the worker inserts the manifest fields and digest into
+`search_v2_index_versions` and sends the digest on `search_v2_index_ready`
+in the same transaction. Repeating the digest leaves its row unchanged.
+Migration `e7c153e1bd42` creates the table and its lookup index. The v1
+worker prunes rows in its own table, `catalog_search_indexes`.
+
+Each API process subscribes before checking for a stored pair. On the
+first connection and each reconnect, it starts a load and an independent
+build check in the background. Startup can proceed without a pair.
+Both reads match schema, normalizer and taxonomy versions. They choose the
+highest content generation, breaking ties by latest build time and then
+greatest manifest digest. A late build of an older snapshot cannot win
+by finishing last.
+
+The API requests a build when the check finds no compatible row or newer
+content, and on each `search_v2_content_changed` notice. Concurrent requests
+share a [control workflow](temporal-orchestration.md). The worker checks
+again before building. A ready notice prompts a fresh lookup, so its payload
+cannot choose the pair. Failed checks, requests and loads retry with backoff.
+See [live events](live-events.md) for access changes and subscriber wakes.
 
 ## Loading a Search v2 pair
 

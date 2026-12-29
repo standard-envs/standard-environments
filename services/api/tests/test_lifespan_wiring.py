@@ -339,7 +339,7 @@ async def test_lifespan_cancels_studio_loads_before_disposing_the_engine(
 
 @pytest.mark.parametrize("connected", [True, False])
 async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
-    lifespan_stubs: LifespanStubs, connected: bool
+    lifespan_stubs: LifespanStubs, connected: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Register live and worker channels with their connection lifecycle."""
     from ge_api.services.catalog_search import (
@@ -353,6 +353,11 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
     from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
     from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
 
+    def resync_search(_coordinator: main_module.SearchV2Coordinator) -> None:
+        """Record when startup or a reconnect would read the stored revisions."""
+        lifespan_stubs.events.append("search resync")
+
+    monkeypatch.setattr(main_module.SearchV2Coordinator, "resync", resync_search)
     lifespan_stubs.listener_connected = connected
     worker_wakes.disconnect()
     if connected:
@@ -360,10 +365,21 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
     else:
         live_wakes.resync()
 
-    async with lifespan(create_app(ApiSettings())):
+    app = create_app(ApiSettings())
+    async with lifespan(app):
         seen = lifespan_stubs.listener_kwargs
         channels = seen["channels"]
         assert worker_wakes.available is connected
+        assert isinstance(app.state.search_v2_holder, main_module.SearchV2Holder)
+        events = lifespan_stubs.events
+        assert events.count("search resync") == int(connected)
+        if connected:
+            assert events.index("listen") < events.index("search resync")
+        with live_wakes.subscribe(frozenset({"search_v2"})) as search:
+            channels["search_v2_access_changed"](
+                None, 0, "search_v2_access_changed", ""
+            )
+            assert search.take()[0] == ["search_v2"]
         with live_wakes.subscribe(frozenset({"docs"})) as stream:
             assert stream.safe_to_end is connected
         with worker_wakes.subscription(["queue:test"]) as changed:
@@ -373,6 +389,7 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
         for callback in seen["on_reconnect"]:
             callback()
         assert worker_wakes.available
+        assert events.count("search resync") == int(connected) + 1
 
     assert set(channels) == {
         main_module.dataset_upload_alerts.CHANNEL,
@@ -383,6 +400,9 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
         QUEUE_CHANNEL,
         CHANGED_CHANNEL,
         READY_CHANNEL,
+        "search_v2_content_changed",
+        "search_v2_access_changed",
+        "search_v2_index_ready",
     }
     assert (
         channels["ge_dataset_upload_alerts"]
@@ -400,6 +420,9 @@ async def test_lifespan_wires_the_listen_channels_and_their_callbacks(
     assert seen["on_reconnect"][3].__func__ is CatalogSearchHolder.resync
     assert channels[CHANGED_CHANNEL].__func__ is CatalogSearchHolder.receive_changed
     assert channels[READY_CHANNEL].__func__ is CatalogSearchHolder.receive_ready
+    coordinator = main_module.SearchV2Coordinator
+    assert channels["search_v2_content_changed"].__func__ is coordinator.receive_changed
+    assert channels["search_v2_index_ready"].__func__ is coordinator.receive_ready
     assert seen["on_disconnect"] == (
         live_wakes.disconnect,
         command_wakes.resync,

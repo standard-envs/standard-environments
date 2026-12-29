@@ -223,6 +223,14 @@ It serves `CatalogSearchIndexWorkflow` (id `catalog-search-index.<deployment>`),
 index, which API processes start or signal when the catalog changes (`okf/architectures/catalog-search-index.md`).
 Each build gets one attempt (`ONE_ATTEMPT`), and the workflow runs a failed one again after `wait_after_failure` and
 a 2 min gap, as that note describes.
+
+The same queue runs `SearchV2IndexWorkflow` under a separate ID, by default
+`search-v2/catalog-search-index.<deployment>`. An `ask` during the activity
+requests one more pass. The workflow continues as new when Temporal suggests
+it before a pass. The `search_v2_build` activity uses `RESTART_SAFE` and checks
+[what is owed](catalog-search-index.md#publishing-and-refreshing-search-v2)
+on each attempt, including after a worker restart.
+
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis its own deployment launched

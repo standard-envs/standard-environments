@@ -170,6 +170,7 @@ from ge_api.services.harness_releases import (
 from ge_api.services.launch_admission import LaunchAdmission, admission_scope
 from ge_api.services.live_changes import (
     LIVE_CHANNEL,
+    SEARCH_V2_SUBJECT,
     live_wakes,
     receive_live_change,
 )
@@ -184,6 +185,13 @@ from ge_api.services.round_registry_ask import (
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import ask_waiting_beside, set_score_drain_starter
+from ge_api.services.search_v2_reader import SearchV2Holder
+from ge_api.services.search_v2_revisions import (
+    ACCESS_CHANGED_CHANNEL,
+    CONTENT_CHANGED_CHANNEL,
+)
+from ge_api.services.search_v2_sync import READY_CHANNEL as SEARCH_V2_READY_CHANNEL
+from ge_api.services.search_v2_sync import SearchV2Coordinator
 from ge_api.services.site_counts import (
     SITE_COUNTS_CHANNEL,
     SiteCountsPublisher,
@@ -290,6 +298,7 @@ async def _ports_lifespan(
     live_tasks = []
     site_counts: SiteCountsPublisher | None = None
     catalog_search: CatalogSearchHolder | None = None
+    search_v2: SearchV2Coordinator | None = None
     listener = None
     cpu_line = start_cpu_line()
     try:
@@ -334,6 +343,17 @@ async def _ports_lifespan(
             lambda: build_owed(app.state.sessionmaker),
         )
         set_catalog_search(catalog_search)
+        app.state.search_v2_holder = SearchV2Holder(
+            app.state.services.storage, core_settings.data_dir / "search-v2"
+        )
+        search_v2 = SearchV2Coordinator(
+            app.state.sessionmaker,
+            app.state.search_v2_holder,
+            TemporalDatasetWorkflowClient(
+                core_settings.job_temporal
+            ).start_search_v2_build,
+            lambda: live_wakes.notify(SEARCH_V2_SUBJECT),
+        )
 
         def resync_upload_alerts() -> None:
             """Restore in-flight stalls after a listener outage."""
@@ -353,6 +373,9 @@ async def _ports_lifespan(
                 dataset_upload_alerts.CHANNEL: dataset_upload_alerts.receive,
                 CATALOG_SEARCH_CHANGED_CHANNEL: catalog_search.receive_changed,
                 CATALOG_SEARCH_READY_CHANNEL: catalog_search.receive_ready,
+                CONTENT_CHANGED_CHANNEL: search_v2.receive_changed,
+                ACCESS_CHANGED_CHANNEL: search_v2.receive_access,
+                SEARCH_V2_READY_CHANNEL: search_v2.receive_ready,
                 LIVE_CHANNEL: _receive_live_change,
                 QUEUE_CHANNEL: worker_wakes.receive,
             },
@@ -361,6 +384,7 @@ async def _ports_lifespan(
                 command_wakes.resync,
                 worker_wakes.resync,
                 catalog_search.resync,
+                search_v2.resync,
                 site_counts.resync,
                 resync_upload_alerts,
             ),
@@ -373,6 +397,7 @@ async def _ports_lifespan(
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
         if listener.connected:
+            search_v2.resync()
             resync_upload_alerts()
             live_wakes.resync()
             worker_wakes.resync()
@@ -438,6 +463,8 @@ async def _ports_lifespan(
         finally:
             if site_counts is not None:
                 await site_counts.close()
+            if search_v2 is not None:
+                await search_v2.close()
             set_catalog_search(None)
             if catalog_search is not None:
                 await catalog_search.close()

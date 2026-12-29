@@ -726,6 +726,7 @@ __all__ = [
     "BenchmarkSearchDocument",
     "CatalogSearchChange",
     "CatalogSearchIndexVersion",
+    "SearchV2IndexVersion",
     "SearchV2Revision",
     "BenchmarkPublicScoreSnapshot",
     "BenchmarkSearchMetric",
@@ -815,6 +816,7 @@ from ge_api.db.tables.catalog_search import (
     BenchmarkSearchDocument,
     CatalogSearchChange,
     CatalogSearchIndexVersion,
+    SearchV2IndexVersion,
     SearchV2Revision,
 )
 from ge_api.db.tables.leaderboard_model_groups import (

@@ -115,6 +115,7 @@ from ge_worker.schema_gate import (
     assert_database_schema_current,
 )
 from ge_worker.score_drain import ScoreDrainActivities
+from ge_worker.search_v2 import SearchV2Activities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities, wake_expiring_sessions_beside
@@ -135,6 +136,7 @@ from ge_worker.workflows.repo_snapshot import RepoSnapshotWorkflow
 from ge_worker.workflows.retry import STEP_RETRY
 from ge_worker.workflows.round_registry import RoundRegistryWorkflow
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
+from ge_worker.workflows.search_v2 import SearchV2IndexWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
 from ge_worker.workflows.trace_conversion import TraceConversionWorkflow
 
@@ -649,6 +651,11 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             services.storage,
             services.settings.data_dir / "catalog-search-build",
         )
+        search_v2 = SearchV2Activities(
+            sessionmaker,
+            services.storage,
+            services.settings.data_dir / "search-v2-build",
+        )
         analyze_rebuild = AnalyzeRebuildActivities(sessionmaker)
         task_qa = TaskQaActivities(
             plugin_deps,
@@ -691,6 +698,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     *trace_conversions.all(),
                     *analyze_rebuild.all(),
                     *catalog_search.all(),
+                    search_v2.build,
                     *gateway_cleanup.all(),
                 ],
                 registration.queues.get(scope, _EMPTY_QUEUE),
@@ -1404,6 +1412,7 @@ def _worker(
                 JobDispatcherWorkflow,
                 AnalyzeBoardRebuildWorkflow,
                 CatalogSearchIndexWorkflow,
+                SearchV2IndexWorkflow,
                 GatewayCleanupWorkflow,
                 RoundRegistryWorkflow,
                 HousekeepingWorkflow,
