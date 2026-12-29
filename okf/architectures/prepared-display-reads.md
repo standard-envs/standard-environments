@@ -164,7 +164,7 @@ with rows in `trial_team_members` or records in its result's `step_results`. Any
 `extract_playback` shows each document it decodes to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
 written. After the last trajectory, `ActorPass.rows` reads each `hub/` folder and the seats' session files in
-one more projection slot, with no database connection held. The rows are saved in one statement if the trial's
+one more projection slot, with no database connection held. The rows are saved in one transaction if the trial's
 source and queue generation have not moved.
 
 | `kind` | `phase` | `actor` | Holds |
@@ -178,8 +178,8 @@ source and queue generation have not moved.
   seats run several models.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
-  `document.metrics.known_cost_usd`. A seat's cost is its trace's own complete cost, else its hub calls, else
-  its trace's calls, the order `team_evidence._seat_cost` uses.
+  `document.metrics.known_cost_usd`. A seat's cost is its trace's own complete cost, else its hub calls, as in
+  `team_evidence._seat_cost`, else the calls in its trace.
 - `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
   ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
 - `status` is `unavailable` for a row with no readable trajectory, or with some of its parts' missing. Such a
@@ -194,7 +194,8 @@ all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses,
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.
 Only admin per-run purge (`purged_at IS NOT NULL`) and owned-run deletion delete derived playback, seat and step
-metrics and pending preparation work (`delete_job_displays`); non-purge source updates mark existing `ready` rows `pending`
+metrics and pending preparation work (`delete_job_displays`); non-purge source updates mark existing `ready` rows
+`pending`
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
 and REST stay in sync), and `save_trial_display` preserves an existing saved transcript whose projector and scrub
 versions are current when the read returns no replacement content, and with no such copy writes

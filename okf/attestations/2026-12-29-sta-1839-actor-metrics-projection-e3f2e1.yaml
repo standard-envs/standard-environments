@@ -1,0 +1,84 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:33.410208Z"
+  kind: reread
+  status: pass
+  method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
+  details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:33.410208Z"
+  kind: reread
+  status: pass
+  method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
+  details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:33.410208Z"
+  kind: reread
+  status: pass
+  method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
+  details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:33.410208Z"
+  kind: reread
+  status: pass
+  method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
+  details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:33.410208Z"
+  kind: reread
+  status: pass
+  method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
+  details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:33.410208Z"
+  kind: reread
+  status: pass
+  method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
+  details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:35.838947Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a seat's tokens and cost against seat_tokens and _seat_cost in team_evidence.py. The rest of the note was not re-read."
+  details: "STA-1839: _seat_tokens is now public as seat_tokens; its rule did not change."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:38.183479Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
+  details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:38.183479Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
+  details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:38.183479Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
+  details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:38.183479Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
+  details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T03:52:38.183479Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
+  details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."

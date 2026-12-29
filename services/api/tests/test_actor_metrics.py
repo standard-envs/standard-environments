@@ -118,7 +118,7 @@ def _hub_call(
     seat: str, model: str, tokens: Any, usd: Any = None, **row: Any
 ) -> dict[str, Any]:
     """One `model_calls.json` row: `provider` is the wire protocol the CLI spoke and
-    `tokens` is JSON text, as trial 52a0b7f1's 451 rows are."""
+    `tokens` is JSON text, as on a live team run."""
     return {
         "agent": seat,
         "provider": "openai",
@@ -354,7 +354,8 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., An
     """Prepare one saved run's displays from the files in `tmp_path/trial`."""
 
     async def run(saved: SavedRun, *trees: ResolvedTrialArtifacts) -> None:
-        """Save *saved*'s displays; no slot may be waited for in a session."""
+        """Save *saved*'s displays from its own tree, then its agent phase's when named;
+        no slot may be waited for in a session."""
         located = trees or (
             ResolvedTrialArtifacts(
                 saved.trial.trial_id,
@@ -362,6 +363,7 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., An
                 tmp_path,
                 saved.trial.agent_name,
             ),
+            None,
         )
         slot = trial_display.run_in_projection_slot
 
@@ -545,7 +547,7 @@ async def test_a_call_is_priced_by_its_vendor_not_the_protocol_it_spoke(
 async def test_a_seats_own_recorded_cost_wins_over_unpriced_hub_calls(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
-    """As its `trial_team_members` row does: Codex seats of 52a0b7f1 recorded a cost
+    """As its `trial_team_members` row does: Codex seats of a live run recorded a cost
     on every turn while the hub logged each call without one."""
     calls = [_hub_call("dev", "gpt-6-luna", _tokens(100, 10))] * 2
     _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD, *calls))
@@ -616,12 +618,30 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     assert run.added, "the playback was saved before the run moved"
 
 
+@pytest.mark.parametrize(
+    ("files", "turns", "calls"),
+    [
+        (_one_seat("dev", DEV_BUILD), 2, 2),
+        # Its last page needs no read, so no slot has released the connection.
+        (
+            {"agent/hub/model_calls.json": [_hub_call("dev", LISTED, _tokens(5, 7))]},
+            None,
+            1,
+        ),
+    ],
+    ids=["traced", "only the hub's log"],
+)
 async def test_a_current_playback_is_measured_and_not_written_again(
-    prepare: Callable[..., Any], tmp_path: Path, read: Counter[str]
+    prepare: Callable[..., Any],
+    tmp_path: Path,
+    read: Counter[str],
+    files: dict[str, Any],
+    turns: int | None,
+    calls: int,
 ) -> None:
-    """A backfilled team reads each trace once and leaves its saved pages alone; a run
-    with no seat or step stores no row."""
-    _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD))
+    """A backfilled team reads each trace once and leaves its saved pages alone, with
+    no connection held while its rows are built."""
+    _write(tmp_path / "trial", files)
     run = SavedRun({}, seats=("dev",))
     source = trial_display.source_revision(run.trial, run.job, is_team=True)  # type: ignore[arg-type]
     for path in (
@@ -638,9 +658,17 @@ async def test_a_current_playback_is_measured_and_not_written_again(
         )
     await prepare(run)
     assert run.added == []
-    assert run.actor_rows[("", "dev")]["turns"] == 2
-    assert read["agent/dev/trajectory.json"] == 1
+    assert _picked(run.actor_rows[("", "dev")], "turns", "total_calls") == (
+        turns,
+        calls,
+    )
+    assert read["agent/dev/trajectory.json"] == (turns is not None)
 
+
+async def test_a_run_with_no_seat_or_step_stores_no_row(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """A plain run's displays are saved as before."""
     _write(tmp_path / "trial", {"agent/trajectory.json": DEV_BUILD})
     plain = SavedRun({})
     await prepare(plain)
