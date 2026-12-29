@@ -1,0 +1,21 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/refinement-roles-cloud-sql"
+  at: "2026-12-29T01:19:20.377291Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section against infra/refinement/check_roles.sql, grant_refinement.sql and README.md, and ran both scripts on ge-dev-pg and on a plain Postgres 18 in transactions that were rolled back. The other sections were not re-read."
+  details: "The section now says what the role check compares, and who Cloud SQL records as the giver."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/refinement-roles-cloud-sql"
+  at: "2026-12-29T01:19:48.178360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the two script names, cloudsqladmin and cloudsqlsuperuser. Neither note was read in full."
+  details: "Impact follows the gcp-control-plane.md dependency. The change is to what the role check expects on Cloud SQL; no grant changes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/refinement-roles-cloud-sql"
+  at: "2026-12-29T01:19:48.178360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the two script names, cloudsqladmin and cloudsqlsuperuser. Neither note was read in full."
+  details: "Impact follows the gcp-control-plane.md dependency. The change is to what the role check expects on Cloud SQL; no grant changes."
