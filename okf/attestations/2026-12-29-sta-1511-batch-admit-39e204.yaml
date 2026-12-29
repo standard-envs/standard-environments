@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1511-batch-admit"
+  at: "2026-12-29T06:37:40.699012Z"
+  kind: reread
+  status: pass
+  method: "Read the task and draft deletion sections against task_deletion._blockers, _others, _admit and delete_task, and draft_deletion._cleared, _admit and delete_draft. Other sections were not re-read."
+  details: "Describe the separate reference and ownership queries and the fresh checks after locking."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1511-batch-admit"
+  at: "2026-12-29T06:39:39.788175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for _blockers, _others, task_deletion, draft_deletion, deletion and purge references. The rest was not re-read."
+  details: "The run submission note now describes batched task and draft checks before removal."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1511-batch-admit"
+  at: "2026-12-29T06:39:39.788175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for _blockers, _others, task_deletion, draft_deletion, deletion and purge references. The rest was not re-read."
+  details: "The run submission note now describes batched task and draft checks before removal."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1511-batch-admit"
+  at: "2026-12-29T06:39:39.788175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for _blockers, _others, task_deletion, draft_deletion, deletion and purge references. The rest was not re-read."
+  details: "The run submission note now describes batched task and draft checks before removal."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1511-batch-admit"
+  at: "2026-12-29T06:39:39.788175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for _blockers, _others, task_deletion, draft_deletion, deletion and purge references. The rest was not re-read."
+  details: "The run submission note now describes batched task and draft checks before removal."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1511-batch-admit"
+  at: "2026-12-29T06:39:39.788175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for _blockers, _others, task_deletion, draft_deletion, deletion and purge references. The rest was not re-read."
+  details: "The run submission note now describes batched task and draft checks before removal."

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -17,17 +17,55 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupTaskRevision,
+    Task,
     TaskDraft,
     Trial,
 )
 from ge_api.services import draft_deletion as deletion
-from ge_api.services import run_groups, run_visibility, runs, visibility
+from ge_api.services import run_groups, run_visibility, runs, task_deletion, visibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 OWNER = Principal(user_id="submitter", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="operator", role=Role.ADMIN)
 MEMBER = Principal(user_id="peer", role=Role.LAB)
+
+
+async def test_draft_blocker_batch_excludes_its_own_rows(monkeypatch):
+    """A second draft using the published version still blocks this deletion."""
+    draft_id = uuid4()
+    task = Task(
+        task_id=uuid4(), digest="sha256:" + "a" * 64, source_draft_revision_id=uuid4()
+    )
+    refs = [
+        ref
+        for ref in task_deletion._blocking_columns()
+        if ref[0].name
+        in {"task_drafts", "submissions", "gate_history", "draft_quality_check_runs"}
+    ]
+    monkeypatch.setattr(task_deletion, "_blocking_columns", lambda: refs)
+    session = AsyncMock()
+    session.scalar.return_value = 0
+    mapping, counts = Mock(), Mock()
+    mapping.mappings.return_value.one_or_none.return_value = {
+        "task_id": task.task_id,
+        "digest": task.digest,
+        "source_draft_revision_id": task.source_draft_revision_id,
+    }
+    counts.one.return_value = (1, 0, 0, 0, False)
+    session.execute.side_effect = [mapping, counts]
+
+    assert await deletion._blockers(session, task, deletion._cleared(draft_id)) == [
+        "task_drafts (1)"
+    ]
+    session.scalar.assert_not_awaited()
+    _, batch = session.execute.await_args_list
+    first, second, _, _, _ = batch.args[0].selected_columns
+    for check in (first, second):
+        assert any(
+            part.compare(TaskDraft.draft_id != draft_id)
+            for part in check.element.whereclause.clauses
+        )
 
 
 def _check_sibling_access(monkeypatch, group):
