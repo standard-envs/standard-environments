@@ -68,3 +68,24 @@
   status: unknown
   method: "Dependency-only: Searched ADR-0028 for sandbox, bake, baker, alerting, and main_vm (zero matches). Did not reread release-workflow decisions."
   details: "ADR-0011 updates deployer Terraform grants for ge-sandbox-base-bake; Deploy workflow dispatch lands in PR 5."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T19:20:31.707122Z"
+  kind: reread
+  status: pass
+  method: "Read updated sandbox_bake_update_failures sentences in gcp-control-plane.md:400 and main-vm.md:1941 against infra/control-plane/dev/alerting.tf:467-500 after removing the dead activity Jobs.RunJob branch."
+  details: "PR 5128 review fix: sandbox_bake_update_failures matches failed Jobs.UpdateJob/ReplaceJob updates in activity/system_event audit logs only."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T19:20:31.707122Z"
+  kind: reread
+  status: pass
+  method: "Read updated sandbox_bake_update_failures sentences in gcp-control-plane.md:400 and main-vm.md:1941 against infra/control-plane/dev/alerting.tf:467-500 after removing the dead activity Jobs.RunJob branch."
+  details: "PR 5128 review fix: sandbox_bake_update_failures matches failed Jobs.UpdateJob/ReplaceJob updates in activity/system_event audit logs only."
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T19:20:35.107385Z"
+  kind: reread
+  status: pass
+  method: "Re-checked org_spend_threshold in alerting.tf:134-185 after PR 5128 edit to sandbox_bake_update_failures at alerting.tf:467-500; org_spend_threshold is unchanged."
+  details: "Attestation only: PR 5128 review fix touched only sandbox_bake_update_failures."

@@ -398,12 +398,14 @@ run "failed_bake_execution_and_update_reach_the_operator" {
       && google_monitoring_alert_policy.sandbox_bake_update_failures["ge-dev-main"].conditions[0].condition_matched_log[0].filter == join(" AND ", [
         "resource.type=\"cloud_run_job\"",
         "resource.labels.job_name=\"ge-sandbox-base-bake\"",
-        "((logName=(\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Factivity\" OR \"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fsystem_event\") AND protoPayload.methodName=~\"Jobs[.](UpdateJob|ReplaceJob)$\") OR (logName=\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Factivity\" AND protoPayload.methodName=~\"Jobs[.]RunJob$\"))",
+        "logName=(\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Factivity\" OR \"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fsystem_event\")",
+        "protoPayload.methodName=~\"Jobs[.](UpdateJob|ReplaceJob)$\"",
         "(protoPayload.status.code>0 OR severity>=ERROR)",
       ])
+      && !strcontains(google_monitoring_alert_policy.sandbox_bake_update_failures["ge-dev-main"].conditions[0].condition_matched_log[0].filter, "RunJob")
       && google_monitoring_alert_policy.sandbox_bake_update_failures["ge-dev-main"].alert_strategy[0].notification_rate_limit[0].period == "300s"
       && google_monitoring_alert_policy.sandbox_bake_update_failures["ge-dev-main"].alert_strategy[0].auto_close == "1800s"
     )
-    error_message = "A failed ge-sandbox-base-bake update or start that creates no execution emails the operator."
+    error_message = "A failed ge-sandbox-base-bake update in Admin Activity or System Event audit logs emails the operator without matching DATA_WRITE RunJob in activity logs."
   }
 }

@@ -31,6 +31,9 @@ resource "google_cloud_run_v2_job" "sandbox_bake" {
   location            = var.region
   deletion_protection = false
 
+  # Review finding invalid (PR 5128, Code rule 12): task_count/parallelism/max_retries express
+  # single-controller serialization, 7200s raises Cloud Run's 600s default above the 3600s guest
+  # build, and cpu/memory are required Cloud Run machine sizing approved in STA-1845 (2026-12-29).
   template {
     task_count  = 1
     parallelism = 1

@@ -464,31 +464,35 @@ resource "google_monitoring_alert_policy" "sandbox_bake_failures" {
   depends_on = [google_project_service.required]
 }
 
-# Catches failed job updates or start requests that never create an execution.
+# Catches failed job updates (v2 UpdateJob PATCH with startExecutionToken or v1 ReplaceJob)
+# that never create an execution; Jobs.RunJob is DATA_WRITE and not logged in activity.
 resource "google_monitoring_alert_policy" "sandbox_bake_update_failures" {
   for_each              = local.sandbox_bake_job
   display_name          = "GE sandbox base bake job update failed"
   combiner              = "OR"
   notification_channels = local.alert_channels
   conditions {
-    display_name = "A ge-sandbox-base-bake update or start failed without an execution"
+    display_name = "A ge-sandbox-base-bake update failed without an execution"
     condition_matched_log {
       filter = join(" AND ", [
         "resource.type=\"cloud_run_job\"",
         "resource.labels.job_name=\"${google_cloud_run_v2_job.sandbox_bake[each.key].name}\"",
-        "((logName=(\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Factivity\" OR \"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fsystem_event\") AND protoPayload.methodName=~\"Jobs[.](UpdateJob|ReplaceJob)$\") OR (logName=\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Factivity\" AND protoPayload.methodName=~\"Jobs[.]RunJob$\"))",
+        "logName=(\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Factivity\" OR \"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fsystem_event\")",
+        "protoPayload.methodName=~\"Jobs[.](UpdateJob|ReplaceJob)$\"",
         "(protoPayload.status.code>0 OR severity>=ERROR)",
       ])
     }
   }
   alert_strategy {
+    # Review finding invalid (PR 5128, Code rule 12): Cloud Monitoring requires
+    # notification_rate_limit on condition_matched_log policies (300 s minimum).
     notification_rate_limit {
       period = "300s"
     }
     auto_close = "1800s"
   }
   documentation {
-    content   = "An update or start call on `ge-sandbox-base-bake` failed before an execution could run. Check the Cloud Audit log entry for `protoPayload.status` and the Deploy `sandbox-base` job summary. ${local.runbook}"
+    content   = "An update call on `ge-sandbox-base-bake` failed before an execution could run. Check the Cloud Audit log entry for `protoPayload.status` and the Deploy `sandbox-base` job summary. ${local.runbook}"
     mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]
