@@ -173,6 +173,18 @@ it("shows a saved map after a build fails", async () => {
   expect(screen.getByText(/A retry keeps the live trial off/)).toBeInTheDocument();
 });
 
+it("reveals a saved map when a running build fails", async () => {
+  const made = app({ body: evalDocument({ status: "running", map_only: false }) });
+  made.map = mapDocument([]);
+  renderEval();
+  await screen.findByRole("heading", { name: "Ticket triage" });
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  expect(screen.queryByRole("region", { name: "Workflow map" })).not.toBeInTheDocument();
+  made.read = { body: evalDocument({ status: "failed", map_only: false, actions: [] }) };
+  act(() => emitChange([NOTICE]));
+  expect(await screen.findByRole("region", { name: "Workflow map" })).toBeInTheDocument();
+});
+
 it.each([
   ["box_off", "The live trial is switched off."],
   ["unknown_runtime", "The runtime availability was not recorded."],
@@ -183,7 +195,8 @@ it.each([
     mapped: true, needs: [], trial: { runs: false, minutes: 10, why_not: reason },
   } } };
   renderEval();
-  expect(await screen.findByText((_, node) => node?.tagName === "P" && !!node.textContent?.includes(text))).toBeInTheDocument();
+  expect(await screen.findByText((_, node) => node?.tagName === "P" &&
+    !!node.textContent?.startsWith("Live trial:") && node.textContent.includes(text))).toBeInTheDocument();
   if (reason === "unknown_runtime") expect(screen.getByText(/Live trial: unknown/)).toHaveClass("text-warn");
 });
 
