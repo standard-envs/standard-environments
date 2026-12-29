@@ -113,7 +113,9 @@ too. Name the ones it listed and run it again, as in
 
 The service's login and each job's can then connect to the databases left open. There they can do what
 every login can: read the catalogs, which name tables and logins, and take up disk. They can't read a
-table that isn't open to everyone. This ran on a scratch Postgres only, not on Cloud SQL.
+table that isn't open to everyone. This ran on a scratch Postgres, and on `ge-dev-pg` on 2026-12-29
+UTC in transactions that were rolled back. Cloud SQL and plain Postgres record who gave a role
+differently, and `check_roles.sql` knows both.
 
 It accepts three starting states only: a new database, exactly what an earlier run made, or exactly
 what its version from before jobs had logins made, with people already in it.
