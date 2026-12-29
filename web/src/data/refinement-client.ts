@@ -2180,11 +2180,16 @@ const evalMapSchema = z.object({
       ),
       open_questions: z.array(z.string()),
       needs_git_history: z.boolean(),
+      outlook: z.object({
+        mapped: z.boolean(),
+        needs: z.array(z.object({ name: z.string(), support: z.string() })),
+        trial: z.object({ runs: z.boolean(), minutes: countSchema, why_not: z.string().nullable() }),
+      }).optional(),
     })
     .nullable(),
 });
 
-/** What a map-only eval found of how the team's workflow runs. */
+/** What an eval's saved map found of how the team's workflow runs. */
 export type EvalMap = NonNullable<z.infer<typeof evalMapSchema>["map"]>;
 
 /** The owner's read of an eval's map, or null when it saved none. */

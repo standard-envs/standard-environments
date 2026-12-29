@@ -254,7 +254,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
       ) : null}
       {record.status === "done" && record.mapOnly ? <p className="text-[12.5px] text-muted">Workflow mapped. No tasks.</p> : null}
       {record.stages.length > 0 ? <Stages stages={record.stages} /> : null}
-      {record.mapOnly && !isGoing(record) ? <WorkflowMap userId={userId} evalId={record.id} /> : null}
+      {(record.mapOnly && !isGoing(record)) || record.status === "failed" ? <WorkflowMap userId={userId} evalId={record.id} /> : null}
       {why.isError ? <Failure text="Could not read the reasons." onRetry={() => void why.refetch()} /> : null}
       {blocks.map((block) => (
         <Task

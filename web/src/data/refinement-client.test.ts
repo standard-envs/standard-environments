@@ -7,6 +7,7 @@ import {
   fetchEval,
   fetchEvalLibrary,
   fetchEvalLibraryTask,
+  fetchEvalMap,
   fetchEvals,
   fetchRefinementList,
   fetchRoundPlan,
@@ -157,6 +158,24 @@ function mockFetch(status: number, body: unknown) {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("retains the service outlook while accepting old and missing maps", async () => {
+  const map = {
+    events: 2, files: { total: 1, cited: 1, left_out: [], uncovered: [] }, members: [],
+    start: { repository: null, start_commit: null, final_commit: null, compared_commit: null, opening: null },
+    gym: null, facts: [], open_questions: [], needs_git_history: false,
+  };
+  const outlook = {
+    mapped: true, needs: [{ name: "Worker", support: "adapter_required" }],
+    trial: { runs: false, minutes: 10, why_not: "unknown_runtime" },
+  };
+  mockFetch(200, { map: { ...map, outlook } });
+  expect((await fetchEvalMap("eval-1"))?.outlook).toEqual(outlook);
+  mockFetch(200, { map });
+  expect((await fetchEvalMap("eval-1"))?.outlook).toBeUndefined();
+  mockFetch(200, { map: null });
+  expect(await fetchEvalMap("eval-1")).toBeNull();
 });
 
 /** One saved plan and the round document the app receives. */

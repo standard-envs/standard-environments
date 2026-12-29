@@ -26,7 +26,7 @@ const BASIS_WORDS = new Map([["observed", "Observed"], ["configured", "Configure
 /** A fact needs work when the workflow or the harness does not already give it. */
 const needsWork = (fact: EvalMap["facts"][number]) => fact.support !== "workflow" && fact.support !== "harness";
 
-/** The map of a map-only eval, read under the eval's key so its notice reads it again. */
+/** An eval's map, read under the eval's key so its notice reads it again. */
 export function WorkflowMap({ userId, evalId }: { userId: string; evalId: string }) {
   const read = useQuery({
     queryKey: [...refinementKeys.eval(userId, evalId), "map"],
@@ -55,6 +55,7 @@ function MapView({ map }: { map: EvalMap }) {
       </p>
       <Start start={map.start} />
       {map.gym ? <Gym gym={map.gym} /> : null}
+      {map.outlook ? <Outlook outlook={map.outlook} /> : null}
       {needs.length > 0 ? (
         <Fold title={`Needs work (${needs.length})`} open>
           <Facts facts={needs} />
@@ -89,6 +90,40 @@ function MapView({ map }: { map: EvalMap }) {
         </Fold>
       ) : null}
     </section>
+  );
+}
+
+const TRIAL_REASONS = new Map([
+  ["box_off", "The live trial is switched off."],
+  ["git_history", "The build stops at the missing Git history."],
+  ["retry", "A retry keeps the live trial off."],
+  ["unknown_runtime", "The runtime availability was not recorded."],
+]);
+
+/** The service's saved setup needs and live trial outlook. */
+function Outlook({ outlook }: { outlook: NonNullable<EvalMap["outlook"]> }) {
+  const { needs, trial } = outlook;
+  const reason = trial.why_not === null ? null : (TRIAL_REASONS.get(trial.why_not) ?? trial.why_not);
+  const status = trial.runs ? "will run if the build passes its checks" :
+    trial.why_not === "unknown_runtime" ? "unknown" : "will not run";
+  return (
+    <div className="space-y-1">
+      <h3 className="font-medium">Setup outlook</h3>
+      {!outlook.mapped ? <p>Workflow not mapped yet.</p> : null}
+      {needs.length > 0 ? (
+        <ul aria-label="Missing setup" className="space-y-0.5">
+          {needs.map((need, at) => (
+            <li key={`${at} ${need.name}`} className="break-all">
+              <span>{need.name}</span> · <span>{SUPPORT_WORDS.get(need.support) ?? need.support}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="break-words">
+        {`Live trial: ${status} · ${counted(trial.minutes, "minute")}.`}
+        {reason ? ` ${reason}` : null}
+      </p>
+    </div>
   );
 }
 

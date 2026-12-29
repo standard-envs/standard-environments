@@ -90,8 +90,9 @@ filtering and binary/truncated/withheld/missing states (decisions 2–3, 5, 8).
 
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.
-STA-1442 adds the owner's read of the map an eval made of its workflow, which the page of a
-map-only eval that has ended draws. The app keeps no copy of the record format's definition
+STA-1442 adds the owner's read of the map an eval made of its workflow. The page draws a saved
+map for an ended map-only eval or a failed eval, with setup and trial outlook when supplied
+(STA-1866). The app keeps no copy of the record format's definition
 as a file (decision 5); the pages' schemas in `web/src/data/refinement-client.ts` are what it
 keeps of it.
 

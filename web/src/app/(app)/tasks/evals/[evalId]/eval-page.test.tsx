@@ -141,6 +141,72 @@ it("shows a mapped eval's map, what needs work open, and an agent's words as pla
   expect(screen.queryByRole("link", { name: /docs/ })).not.toBeInTheDocument();
 });
 
+it("shows the saved setup needs and trial outlook of a mapped eval", async () => {
+  const made = app({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
+  made.map = {
+    ...mapDocument([]),
+    map: {
+      ...mapDocument([]).map,
+      outlook: {
+        mapped: true,
+        needs: [{ name: "Export worker", support: "adapter_required" }, { name: "Git history", support: "git_history" }],
+        trial: { runs: false, minutes: 12, why_not: "git_history" },
+      },
+    },
+  };
+  renderEval();
+  expect(await screen.findByText("Export worker")).toBeInTheDocument();
+  expect(screen.getByText("Git history")).toBeInTheDocument();
+  expect(screen.getByText(/12 minutes/)).toBeInTheDocument();
+  expect(screen.getByText(/missing Git history/)).toBeInTheDocument();
+});
+
+it("shows a saved map after a build fails", async () => {
+  const made = app({ body: evalDocument({ status: "failed", map_only: false, actions: [] }) });
+  made.map = { ...mapDocument([]), map: { ...mapDocument([]).map, outlook: {
+    mapped: true, needs: [], trial: { runs: false, minutes: 10, why_not: "retry" },
+  } } };
+  renderEval();
+  expect(await screen.findByRole("region", { name: "Workflow map" })).toBeInTheDocument();
+  expect(screen.getByText(/A retry keeps the live trial off/)).toBeInTheDocument();
+});
+
+it.each([
+  ["box_off", "The live trial is switched off."],
+  ["unknown_runtime", "The runtime availability was not recorded."],
+  ["future_reason", "future_reason"],
+])("shows the trial reason %s", async (reason, text) => {
+  const made = app({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
+  made.map = { ...mapDocument([]), map: { ...mapDocument([]).map, outlook: {
+    mapped: true, needs: [], trial: { runs: false, minutes: 10, why_not: reason },
+  } } };
+  renderEval();
+  expect(await screen.findByText((_, node) => node?.tagName === "P" && !!node.textContent?.includes(text))).toBeInTheDocument();
+  if (reason === "unknown_runtime") expect(screen.getByText(/Live trial: unknown/)).toBeInTheDocument();
+});
+
+it("shows when a mapped trial will run", async () => {
+  const made = app({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
+  made.map = { ...mapDocument([]), map: { ...mapDocument([]).map, outlook: {
+    mapped: true, needs: [], trial: { runs: true, minutes: 1, why_not: null },
+  } } };
+  renderEval();
+  expect(await screen.findByText("Live trial: will run if the build passes its checks · 1 minute.")).toBeInTheDocument();
+});
+
+it("keeps an old map without outlook and a missing map readable", async () => {
+  const made = app({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
+  made.map = mapDocument([]);
+  const page = renderEval();
+  expect(await screen.findByRole("region", { name: "Workflow map" })).toBeInTheDocument();
+  expect(screen.queryByText("Setup outlook")).not.toBeInTheDocument();
+  page.unmount();
+  made.map = { format: 1, map: null };
+  renderEval();
+  await screen.findByText("Workflow mapped. No tasks.");
+  expect(screen.queryByRole("region", { name: "Workflow map" })).not.toBeInTheDocument();
+});
+
 it.each(["queued", "running"])("says Starting for a %s eval until its first stage starts", async (status) => {
   await open({ body: evalDocument({ status, stages: stages() }) });
   expect(screen.getByText("Starting")).toBeInTheDocument();
