@@ -714,10 +714,14 @@ def _workflow_steps(
     phases = []
     for row in rows:
         config, seat = row["config"], row["seat_name"]
+        if (step := _text(row["step"])) is None:
+            continue
+        if seat is not None and (seat := _text(seat)) is None:
+            continue
         trials = _int(row["trials"])
         entry = _strip_none(
             {
-                "step": row["step"],
+                "step": step,
                 "trials": trials,
                 **_actor_fields(row, trials, step=True),
             }

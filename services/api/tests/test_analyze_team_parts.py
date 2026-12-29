@@ -980,3 +980,27 @@ def test_substitutions_bound_candidates_and_matches_across_groups(sparse: bool) 
         "c00000014",
         "c0000001e",
     )
+
+
+def test_step_names_and_seats_use_public_team_text() -> None:
+    """Match a trimmed seat to its roster and omit unsafe names from both step lists."""
+    row = {"config": "c1", "step": " plan ", "trials": 1}
+    sections = build_team_sections(
+        configs_meta=[{"key": "c1"}],
+        team_options={},
+        seat_rows=[{"config": "c1", "seat_name": " lead ", "seat_trials": 1}],
+        task_rows=[],
+        role_rows=[],
+        step_rows=[
+            row | {"seat_name": None},
+            row | {"seat_name": " lead "},
+            row | {"seat_name": None, "step": "token=private"},
+            row | {"seat_name": "lead", "step": "/workspace/private"},
+            row | {"seat_name": "password=private", "step": "run"},
+        ],
+        has_steps=True,
+    )
+    assert [r["step"] for r in sections["workflow_steps"]] == ["plan"]
+    (lead,) = sections["team_seats"]
+    assert lead["seat_name"] == "lead"
+    assert [r["step"] for r in lead["steps"]] == ["plan"]

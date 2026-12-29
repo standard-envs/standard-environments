@@ -2121,6 +2121,8 @@ reads it yet.
   Usage, rewards and `team_seats[*].steps` use the same names. A seat must be among the
   configuration's retained seats and on the root's roster. Totals and means use the
   contributing records. Each distinct grade counts once toward the bucket's trial count.
+  After aggregation, both step lists use `safe_team_text` to trim names and omit rows
+  whose step or seat name fails the public text check.
 - Step dimensions come from scored `trial_rewards` on the counted grade, including a
   Replace regrade. The prefix before the first slash must name a projected phase and
   occur once in the grade's `step_results`. Its verifier must name the full suffix.

@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched campaigns.md for workflow_steps, workflow_modes, step_rollups, team_seats, team_later, TEAM_SPLIT and oversized_reward_records. No matches. Did not read the full note."
   details: "Dependency on analyze-board.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:08:43.489635Z"
+  kind: reread
+  status: pass
+  method: "Read the revised step paragraph against analyze_team._workflow_steps and leaderboard_workflows.safe_team_text. Did not reread unrelated sections."
+  details: "Both lists trim step and seat names and omit unsafe rows."
