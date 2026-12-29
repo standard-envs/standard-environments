@@ -1201,6 +1201,8 @@ export type ZeroCanonicalMember = {
 export type ZeroCanonicalMemberPage = { items: ZeroCanonicalMember[]; total: number; next: number | null };
 /** A page request for one canonical benchmark's members. */
 export type ZeroCanonicalMemberQuery = { datasetId: string; after?: number; limit: number; q?: string; domain?: string; category?: string };
+// Review finding (a task moving between the parts flashes a total one off) does not hold: Zero applies a transaction to every view in one
+// synchronous batch (`processChanges`), and React renders once after it. A render probe showed only the final total (2026-12-29).
 /** Sum count views into one, unknown until every count is complete. */
 function openSummedCount(views: readonly FileView[]): FileView {
   const counts: (number | undefined)[] = views.map(() => undefined);

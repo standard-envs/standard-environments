@@ -607,7 +607,7 @@ export const coreQueryDefinitions = {
     }),
   },
   canonicalBenchmarks: {
-    // The count shares the page argument schema and does not apply its limit.
+    // The count adds `part` to the page argument schema and does not apply its limit.
     tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts, readiness and fork facts. */ ({args, ctx}) => {
       const countKeys = viewerCountKeys(ctx);
       return canonicalTaskRows(args, ctx.keys).related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts =>
@@ -616,6 +616,7 @@ export const coreQueryDefinitions = {
     }),
     membersByOrdinals: defineQuery(memberOrdinalArgs, /** The members at these ordinals that the viewer holds a key to, by ordinal. */ ({args, ctx}) =>
       canonicalTaskRows({datasetId: args.datasetId}, ctx.keys).where('ordinal', 'IN', args.ordinals).orderBy('ordinal', 'asc')),
+    // `visibility` is NOT NULL, so every member is in exactly one part.
     taskCount: defineQuery(canonicalTaskCountArgs, /** The filtered member total, or one part of it, without the cursor. */ ({args, ctx}) => {
       const filter = {...args, after: undefined};
       if (args.part === 'open') return openMemberRows(filter, ctx.keys).count();
