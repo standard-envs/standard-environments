@@ -232,8 +232,8 @@ it("switches between Original, Current (Git), and Compare views with Tests filte
   expect(state.gitFileRequests).toHaveLength(gitFetchesBeforeSingleSide);
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
-  expect(await within(files).findByText("Unchanged")).toBeInTheDocument();
-  expect(within(files).getByText("Identical text (no differences).")).toBeInTheDocument();
+  expect(await within(files).findByText("Matches")).toBeInTheDocument();
+  expect(within(files).getByText("Displayed text matches (no visible differences).")).toBeInTheDocument();
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/large\.txt/ }));
   expect(await within(files).findByText("Truncated at 256 KB — text comparison unavailable.")).toBeInTheDocument();
@@ -244,7 +244,7 @@ it("switches between Original, Current (Git), and Compare views with Tests filte
   await userEvent.click(within(files).getByRole("button", { name: /task\/withheld\.txt/ }));
   const withheldPane = within(files).getByRole("region", { name: "Compare task/withheld.txt" });
   expect(await within(withheldPane).findByText("Withheld file text — text comparison unavailable.")).toBeInTheDocument();
-  expect(within(withheldPane).queryByText("Unchanged")).toBeNull();
+  expect(within(withheldPane).queryByText("Matches")).toBeNull();
   expect(within(withheldPane).queryByText("Modified")).toBeNull();
 });
 
@@ -415,7 +415,7 @@ it("retries failed committed-file reads on Reload current files when the revisio
   };
   const comparePane = within(files).getByRole("region", { name: "Compare task/tests/test_outputs.py" });
   await user.click(within(comparePane).getByRole("button", { name: "Retry" }));
-  expect(await within(comparePane).findByText("Identical text (no differences).")).toBeInTheDocument();
+  expect(await within(comparePane).findByText("Displayed text matches (no visible differences).")).toBeInTheDocument();
 });
 
 it("compares large multi-thousand-line files in O(N) without mounting diff rows", async () => {
@@ -544,8 +544,8 @@ it("handles 409 revision drift in Compare mode without a file Retry button and c
   await user.click(within(files).getByRole("button", { name: "Reload current files" }));
   expect(await within(files).findByText(/example-org\/notes · evals\/close_duplicates @ 22222222/)).toBeInTheDocument();
   const reloadedPane = within(files).getByRole("region", { name: "Compare task/instruction.md" });
-  expect(await within(reloadedPane).findByText("Unchanged")).toBeInTheDocument();
-  expect(within(reloadedPane).getByText("Identical text (no differences).")).toBeInTheDocument();
+  expect(await within(reloadedPane).findByText("Matches")).toBeInTheDocument();
+  expect(within(reloadedPane).getByText("Displayed text matches (no visible differences).")).toBeInTheDocument();
 });
 
 it("keeps unprefixed default entrypoints for original files while preferring task/ prefixes for committed Git files", async () => {
@@ -650,6 +650,6 @@ it("retries a failed original-file read in Compare mode and renders the comparis
     body: { binary: false, truncated: false, text: "# Close duplicates\nNew line" },
   };
   await user.click(within(instrPane).getByRole("button", { name: "Retry" }));
-  expect(await within(instrPane).findByText("Unchanged")).toBeInTheDocument();
-  expect(within(instrPane).getByText("Identical text (no differences).")).toBeInTheDocument();
+  expect(await within(instrPane).findByText("Matches")).toBeInTheDocument();
+  expect(within(instrPane).getByText("Displayed text matches (no visible differences).")).toBeInTheDocument();
 });

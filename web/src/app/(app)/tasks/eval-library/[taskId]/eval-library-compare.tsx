@@ -552,8 +552,8 @@ function CompareFilePane({
   } else if (origText === gitText) {
     // Both eval_tree.py and trace-to-skill task_files.py intentionally return server-scrubbed display
     // text without redaction flags, so Compare compares those safe display texts.
-    statusChip = <Chip tone="ok">Unchanged</Chip>;
-    body = <p className="p-4 text-muted">Identical text (no differences).</p>;
+    statusChip = <Chip tone="ok">Matches</Chip>;
+    body = <p className="p-4 text-muted">Displayed text matches (no visible differences).</p>;
   } else {
     statusChip = <Chip tone="accent">Modified</Chip>;
     body = <p className="p-4 text-muted">Files differ. Switch to Original or Current (Git) to view the files.</p>;

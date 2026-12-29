@@ -160,9 +160,10 @@ therefore stored even when the read then fails.
 
 On the web side (STA-1899), `fetchCommittedEvalTree` and `fetchCommittedEvalFile` in
 `web/src/data/repo-sources-client.ts` call both routes for `/tasks/eval-library/[taskId]`'s
-**Current (Git)** and **Compare** views (`eval-library-compare.tsx`), keyed by signed-in user
-and immutable `revision`, with **Reload current files** re-fetching `/repo-sources/eval-tree`
-without `revision` on 409 drift.
+**Current (Git)** and **Compare** views (`eval-library-compare.tsx`): `repoSourcesKeys.evalTree`
+keys the tree by signed-in user and publication target, while `repoSourcesKeys.evalFile` pins
+each file read by signed-in user, target, immutable `revision`, and file path, with
+**Reload current files** re-fetching `/repo-sources/eval-tree` without `revision` on 409 drift.
 
 ## Tokens and the manifest
 

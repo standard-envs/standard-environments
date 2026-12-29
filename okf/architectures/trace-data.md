@@ -925,7 +925,7 @@ adds lazy **Original**, **Current (Git)** and **Compare** views over `fetchCommi
 and `fetchCommittedEvalFile` (`repo-sources-client.ts`): Current (Git) reuses
 `TaskFilesBrowser` pinned to `tree.revision`, Compare aligns original `p` against committed
 `task/<p>` with presence chips before text loads, compares non-binary, non-truncated,
-non-withheld text by exact equality (`Unchanged` or `Modified`) directing readers to Original
+non-withheld displayed text by exact equality (`Matches` or `Modified`) directing readers to Original
 or Current (Git) to view the files, offers file-level Retry on read errors, and
 **Reload current files** refreshes the default branch (409) and retries any errored
 committed-file reads without mixing revisions.

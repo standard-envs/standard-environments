@@ -182,7 +182,7 @@ function Files({
   const entry = files.find((file) => file.path === path);
   const knownBinary = entry?.binary === true;
   const knownWithheld = entry?.withheld === true;
-  // Review note: the app's one retry stays for eval task files because this view has no Retry button
+  // The app's one retry stays for eval task files because this view has no Retry button
   // of its own and a gone file only repeats its 404; committed-eval callers pass their own retry guard.
   const file = useQuery({
     queryKey: fileSource ? fileSource.fileQueryKey(path) : refinementKeys.taskFile(userId, evalId, taskId, path),
