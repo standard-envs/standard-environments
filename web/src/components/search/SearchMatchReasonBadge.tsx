@@ -57,7 +57,7 @@ function formatFieldLabels(fields: readonly string[] | undefined): string {
 
 /** Resolve the compact display label for a Search v2 match reason. */
 function reasonLabel(reason: SearchMatchReason, matchingTaskCount?: number | null): string {
-  if (reason.kind === "member" && matchingTaskCount != null) {
+  if (reason.kind === "member" && matchingTaskCount !== null && matchingTaskCount !== undefined) {
     return `${matchingTaskCount} matching ${matchingTaskCount === 1 ? "task" : "tasks"}`;
   }
   return REASON_META[reason.kind].label;

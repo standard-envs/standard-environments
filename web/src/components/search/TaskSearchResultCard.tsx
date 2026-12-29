@@ -27,7 +27,12 @@ function formatPercent(score: number): string {
 /** Build the empirical model-count and mean-score label when available. */
 function empiricalSummaryText(hit: TaskSearchHitView): string | null {
   const metrics = hit.empirical_metrics;
-  if (!metrics || metrics.mean_score == null || !Number.isFinite(metrics.mean_score)) {
+  if (
+    !metrics ||
+    metrics.mean_score === null ||
+    metrics.mean_score === undefined ||
+    !Number.isFinite(metrics.mean_score)
+  ) {
     return null;
   }
   const models = `${metrics.model_count} ${metrics.model_count === 1 ? "model" : "models"}`;
@@ -110,7 +115,7 @@ export function TaskSearchResultCard({
         </div>
       ) : null}
 
-      {declaredDifficulty || empiricalBand || empiricalSummary || runtimeSeconds != null ? (
+      {declaredDifficulty || empiricalBand || empiricalSummary || runtimeSeconds !== null ? (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border-soft pt-2 font-mono text-[11px]">
           {declaredDifficulty ? (
             <Chip tone="neutral">{`Declared: ${declaredDifficulty}`}</Chip>
@@ -121,7 +126,7 @@ export function TaskSearchResultCard({
           {empiricalSummary ? (
             <span className="text-muted">{empiricalSummary}</span>
           ) : null}
-          {runtimeSeconds != null ? (
+          {runtimeSeconds !== null ? (
             <span className="ml-auto text-faint">{`Runtime ${formatSeconds(runtimeSeconds)}`}</span>
           ) : null}
         </div>

@@ -225,4 +225,90 @@ describe("SearchFacetFilterBar", () => {
     const alpha = screen.getByRole("option", { name: "alpha (30)" });
     expect(appPicker).toHaveAttribute("aria-activedescendant", alpha.id);
   });
+
+  it("closes open menus and disables all mutation controls when disabled becomes true", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const activeState: SearchFilterState = {
+      ...EMPTY_SEARCH_FILTER_STATE,
+      appSlug: ["slack"],
+      minRuntimeSec: 10,
+    };
+    const { rerender } = render(
+      <SearchFacetFilterBar
+        value={activeState}
+        facets={sampleFacets}
+        onChange={onChange}
+      />,
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "App" }));
+    expect(screen.getByRole("listbox", { name: "App" })).toBeInTheDocument();
+
+    rerender(
+      <SearchFacetFilterBar
+        value={activeState}
+        facets={sampleFacets}
+        disabled
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.queryByRole("listbox", { name: "App" })).not.toBeInTheDocument();
+    const removeApp = screen.getByRole("button", { name: "Remove App slack filter" });
+    const removeRuntime = screen.getByRole("button", { name: "Remove runtime filter" });
+    const clearButton = screen.getByRole("button", { name: "Clear filters" });
+    expect(removeApp).toBeDisabled();
+    expect(removeRuntime).toBeDisabled();
+    expect(clearButton).toBeDisabled();
+
+    fireEvent.click(removeApp);
+    fireEvent.click(removeRuntime);
+    fireEvent.click(clearButton);
+    expect(onChange).not.toHaveBeenCalled();
+
+    rerender(
+      <SearchFacetFilterBar
+        value={activeState}
+        facets={sampleFacets}
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.queryByRole("listbox", { name: "App" })).not.toBeInTheDocument();
+  });
+
+  it("discards stale invalid runtime drafts when controlled bounds change and return", () => {
+    const { rerender } = render(
+      <SearchFacetFilterBar
+        value={EMPTY_SEARCH_FILTER_STATE}
+        facets={sampleFacets}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const minInput = screen.getByLabelText("Min runtime (s)");
+    fireEvent.change(minInput, { target: { value: "-5" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("0 seconds or greater");
+
+    rerender(
+      <SearchFacetFilterBar
+        value={{ ...EMPTY_SEARCH_FILTER_STATE, minRuntimeSec: 10 }}
+        facets={sampleFacets}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(minInput).toHaveValue(10);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    rerender(
+      <SearchFacetFilterBar
+        value={EMPTY_SEARCH_FILTER_STATE}
+        facets={sampleFacets}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(minInput).toHaveValue(null);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });

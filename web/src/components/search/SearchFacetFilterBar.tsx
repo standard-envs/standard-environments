@@ -68,7 +68,7 @@ function buildOptions(
 
 /** Format a numeric runtime bound for controlled input text. */
 function formatBound(value: number | null): string {
-  return value == null ? "" : String(value);
+  return value === null ? "" : String(value);
 }
 
 /** Parse one runtime input string into a non-negative finite bound or an error message. */
@@ -83,8 +83,8 @@ function parseBound(raw: string): { value: number | null; error: string | null }
 
 /** Format the active runtime range pill label. */
 function formatRuntimeRange(min: number | null, max: number | null): string {
-  if (min != null && max != null) return `${min}s–${max}s`;
-  if (min != null) return `≥ ${min}s`;
+  if (min !== null && max !== null) return `${min}s–${max}s`;
+  if (min !== null) return `≥ ${min}s`;
   return `≤ ${max}s`;
 }
 
@@ -106,8 +106,17 @@ function FacetAxisPicker({
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
   const [search, setSearch] = useState("");
   const [active, setActive] = useState(0);
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (disabled) {
+      setOpen(false);
+      setSearch("");
+    }
+  }
+  const isOpen = open && !disabled;
   const options = buildOptions(counts, labels, selected);
   const query = search.trim().toLowerCase();
   const choices = options.filter(
@@ -119,13 +128,14 @@ function FacetAxisPicker({
   const clampedActive = choices.length ? Math.min(active, choices.length - 1) : 0;
 
   useEffect(() => {
-    if (open && choices.length) {
+    if (isOpen && choices.length) {
       document.getElementById(`${id}-option-${clampedActive}`)?.scrollIntoView?.({ block: "nearest" });
     }
-  }, [choices.length, clampedActive, id, open]);
+  }, [choices.length, clampedActive, id, isOpen]);
 
   /** Toggle one facet value while preserving other active selections. */
   function toggle(key: string) {
+    if (disabled) return;
     onChange(
       selected.includes(key)
         ? selected.filter((item) => item !== key)
@@ -153,27 +163,32 @@ function FacetAxisPicker({
       <input
         id={id}
         role="combobox"
-        aria-expanded={open}
+        aria-expanded={isOpen}
         aria-controls={`${id}-options`}
         aria-autocomplete="list"
-        aria-activedescendant={open && choices.length ? `${id}-option-${clampedActive}` : undefined}
+        aria-activedescendant={isOpen && choices.length ? `${id}-option-${clampedActive}` : undefined}
         autoComplete="off"
         disabled={disabled}
         className={CONTROL_CLASS}
-        value={open ? search : displayValue}
+        value={isOpen ? search : displayValue}
         placeholder={`All ${spec.plural}`}
         onFocus={() => {
+          if (disabled) return;
           setOpen(true);
           setSearch("");
           setActive(0);
         }}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          if (!disabled) setOpen(true);
+        }}
         onChange={(event) => {
+          if (disabled) return;
           setSearch(event.target.value);
           setActive(0);
           setOpen(true);
         }}
         onKeyDown={(event) => {
+          if (disabled) return;
           if (event.key === "Escape") {
             setOpen(false);
             setSearch("");
@@ -185,13 +200,13 @@ function FacetAxisPicker({
                 ? Math.max(0, Math.min(choices.length - 1, clampedActive + (event.key === "ArrowDown" ? 1 : -1)))
                 : 0,
             );
-          } else if (event.key === "Enter" && open && choices[clampedActive]) {
+          } else if (event.key === "Enter" && isOpen && choices[clampedActive]) {
             event.preventDefault();
             toggle(choices[clampedActive].key);
           }
         }}
       />
-      {open ? (
+      {isOpen ? (
         <ul
           id={`${id}-options`}
           role="listbox"
@@ -269,6 +284,16 @@ export function SearchFacetFilterBar({
     error: null,
   }));
 
+  if (draft.baseMin !== value.minRuntimeSec || draft.baseMax !== value.maxRuntimeSec) {
+    setDraft({
+      baseMin: value.minRuntimeSec,
+      baseMax: value.maxRuntimeSec,
+      minText: formatBound(value.minRuntimeSec),
+      maxText: formatBound(value.maxRuntimeSec),
+      error: null,
+    });
+  }
+
   const synced = draft.baseMin === value.minRuntimeSec && draft.baseMax === value.maxRuntimeSec;
   const minText = synced ? draft.minText : formatBound(value.minRuntimeSec);
   const maxText = synced ? draft.maxText : formatBound(value.maxRuntimeSec);
@@ -276,10 +301,16 @@ export function SearchFacetFilterBar({
 
   /** Validate both runtime inputs and emit only valid non-negative ordered bounds. */
   function updateRuntime(nextMinText: string, nextMaxText: string) {
+    if (disabled) return;
     const parsedMin = parseBound(nextMinText);
     const parsedMax = parseBound(nextMaxText);
     let error = parsedMin.error ?? parsedMax.error;
-    if (!error && parsedMin.value != null && parsedMax.value != null && parsedMin.value > parsedMax.value) {
+    if (
+      !error &&
+      parsedMin.value !== null &&
+      parsedMax.value !== null &&
+      parsedMin.value > parsedMax.value
+    ) {
       error = "Min runtime cannot exceed max runtime.";
     }
     if (error) {
@@ -308,14 +339,15 @@ export function SearchFacetFilterBar({
 
   /** Reset every filter axis, runtime draft, and validation error. */
   function clearAll() {
+    if (disabled) return;
     setDraft({ baseMin: null, baseMax: null, minText: "", maxText: "", error: null });
     onChange(EMPTY_SEARCH_FILTER_STATE);
   }
 
   const hasActive =
     FACET_AXES.some((axis) => value[axis.stateKey].length > 0) ||
-    value.minRuntimeSec != null ||
-    value.maxRuntimeSec != null;
+    value.minRuntimeSec !== null ||
+    value.maxRuntimeSec !== null;
 
   return (
     <section aria-label="Search filters" className={cn("space-y-3", className)}>
@@ -388,26 +420,30 @@ export function SearchFacetFilterBar({
                 <button
                   key={`${axis.facetKey}-${item}`}
                   type="button"
-                  className="rounded-full border border-border bg-elev px-3 py-1 text-muted hover:border-accent hover:text-text"
+                  disabled={disabled}
+                  className="rounded-full border border-border bg-elev px-3 py-1 text-muted hover:border-accent hover:text-text disabled:pointer-events-none disabled:opacity-50"
                   aria-label={`Remove ${axis.label} ${itemLabel} filter`}
-                  onClick={() =>
+                  onClick={() => {
+                    if (disabled) return;
                     onChange({
                       ...value,
                       [axis.stateKey]: value[axis.stateKey].filter((entry) => entry !== item),
-                    })
-                  }
+                    });
+                  }}
                 >
                   {axis.label}: {itemLabel} ×
                 </button>
               );
             }),
           )}
-          {value.minRuntimeSec != null || value.maxRuntimeSec != null ? (
+          {value.minRuntimeSec !== null || value.maxRuntimeSec !== null ? (
             <button
               type="button"
-              className="rounded-full border border-border bg-elev px-3 py-1 text-muted hover:border-accent hover:text-text"
+              disabled={disabled}
+              className="rounded-full border border-border bg-elev px-3 py-1 text-muted hover:border-accent hover:text-text disabled:pointer-events-none disabled:opacity-50"
               aria-label="Remove runtime filter"
               onClick={() => {
+                if (disabled) return;
                 setDraft({ baseMin: null, baseMax: null, minText: "", maxText: "", error: null });
                 onChange({ ...value, minRuntimeSec: null, maxRuntimeSec: null });
               }}
@@ -415,7 +451,7 @@ export function SearchFacetFilterBar({
               Runtime: {formatRuntimeRange(value.minRuntimeSec, value.maxRuntimeSec)} ×
             </button>
           ) : null}
-          <Button type="button" variant="ghost" size="sm" onClick={clearAll}>
+          <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={clearAll}>
             Clear filters
           </Button>
         </div>
