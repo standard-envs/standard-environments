@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
   details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:57:52.090148Z"
+  kind: reread
+  status: pass
+  method: "Reread the status list of 'A committed eval's files' against _eval_read in routers/repo_sources.py, services/eval_tree.py, authorize_source_access and the GitHub client's _mint, repository and head_commit, and ran the list route with GitHub's answers simulated for a lost repository, an uninstalled and a suspended App. Not reread: the rest of the note. No live GitHub read was made."
+  details: "Says which lost access answers 409 and that other GitHub errors, a suspended App included, answer 502."

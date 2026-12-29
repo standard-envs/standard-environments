@@ -135,9 +135,10 @@ list also takes an optional `revision`; the file read needs it, with `file`.
   connections share the receipt's name, that name is no longer the repository's on GitHub, the
   folder has no `task/task.toml` on the branch, or the file is not in the list.
 - **409:** the branch is not at `revision`, it has no commit, GitHub cuts the repository's file
-  list short, or the App or the owner can no longer read the repository. Listing again without a
-  `revision` gives the new one, or the reason.
+  list short, the App is uninstalled or no longer holds the repository, or the owner can no longer
+  read it. Listing again without a `revision` gives the new one, or the reason.
 - **422:** another form of `path`, a `revision` that is not a full commit id, or no repository.
+- **502:** GitHub does not answer, or answers another error, as it does for a suspended App.
 
 The list leaves out links, submodules, paths with a backslash or another unsafe form, files whose
 name means a credential (`secret_name`, so `.env.example` stays) and what a folder named like a
