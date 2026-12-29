@@ -663,6 +663,22 @@ def test_a_hub_counts_the_calls_of_a_seat_that_left_no_trace(
     assert (*_picked(row, *COST), known) == counted
 
 
+@pytest.mark.parametrize(
+    ("others", "counted"), [(1023, (100, 3)), (100_000, (None, 0))]
+)
+def test_a_hub_file_of_too_many_seats_is_not_decoded(
+    tmp_path: Path, others: int, counted: tuple[int | None, int]
+) -> None:
+    """3,000,000 names in one 35 MB file took 673 MB. Its seats are read as with no
+    file, and the file of a full team is read."""
+    hub = _hub_usage()
+    agents = hub["agent/hub/usage.json"]["agents"]
+    agents |= {f"dev{n}": agents["dev"] if others < 1024 else {} for n in range(others)}
+    _write(tmp_path, hub)
+    row = _extract(tmp_path)[("", "dev")]
+    assert _picked(row, "n_input_tokens", "total_calls") == counted
+
+
 def test_a_traced_seat_is_counted_by_its_trace_beside_the_hub(tmp_path: Path) -> None:
     """The hub also counts refused calls, which would hide the price of every turn."""
     trace = _trace("claude-code", LISTED, _turn(0, metrics=_usage(700, 7, 200)))

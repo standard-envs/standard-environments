@@ -190,8 +190,12 @@ or fills `score`, until STA-1839-C.
   `total_calls` is then the trace's count, because the hub's also has refused calls. With no call to price and no
   such estimate, the call counts and the partial sum come from the hub's `usage.json`. The hub's log of each call,
   `model_calls.json`, is not read until STA-1839-C, which is to stream it. A CLI's estimate stays in
-  `estimated_cost_usd`. A trace's turn is priced at its own time. A call whose
-  cached or written count is unknown has no price if those have a rate of their own.
+  `estimated_cost_usd`. A trace's turn is priced at its own time.
+- LiteLLM's bundled list prices a call before OpenRouter's flat one does. No list prices a call of a model that
+  the first one knows when the call lacks what its rates need: a cached or written count that has its own rate,
+  the prompt of each request when their sum passes a long-context limit, or the time of an off-peak price where
+  the vendor's registry row has no price either. A seat's own frozen route is used before both lists.
+- A hub file past `MAX_TRAJECTORY_STRUCTURE` (100,000 containers and members) is not decoded and counts as absent.
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
   `MAX_TRIAL_BYTES` (128 MiB). Each trajectory is priced as it is read, so none of its calls stay in memory.
 - `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of

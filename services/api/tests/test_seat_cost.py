@@ -38,6 +38,11 @@ def _catalog_session(age: timedelta = timedelta()) -> Any:
     )
 
 
+def _listed(name: str) -> dict[str, ModelPrice]:
+    """A stored OpenRouter row for *name* that states only flat token prices."""
+    return {name: ModelPrice(Decimal("0.000001"), Decimal("0.000001"), _NOW)}
+
+
 async def test_an_old_price_list_still_prices_a_finished_seat() -> None:
     """Only a launch needs a fresh list: a stored row with no price is not redone."""
     from ge_api.services.seat_cost import SeatCall, seat_cost, seat_prices
@@ -114,8 +119,10 @@ async def test_frozen_rate_applies_only_to_its_model_and_request_fee() -> None:
 @pytest.mark.parametrize("bucket", ["cache_read", "cache_write"])
 def test_a_catalog_price_needs_each_count_that_has_its_own_rate(bucket: str) -> None:
     """A count of 0 was recorded and None was not; a model without a rate of its own for
-    those tokens is priced either way."""
+    those tokens is priced either way. No other list guesses what the turn left out."""
     from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    listed = _listed("anthropic/claude-sonnet-5-5")
 
     def priced(count: int | None) -> int:
         """How many of one call are priced with *count* in the bucket."""
@@ -125,7 +132,7 @@ def test_a_catalog_price_needs_each_count_that_has_its_own_rate(bucket: str) -> 
             if bucket == "cache_read"
             else replace(call, cache_write=count)
         )
-        return seat_cost([call], prices={}).priced_calls
+        return seat_cost([call], prices=listed).priced_calls
 
     assert (priced(0), priced(None)) == (1, 0)
     entry = litellm.model_cost["claude-sonnet-5-5"]
@@ -144,7 +151,8 @@ def test_a_long_context_rate_needs_the_size_of_each_request(
     monkeypatch: pytest.MonkeyPatch, prompt: int, requests: int, rate: int | None
 ) -> None:
     """Junie and Pi record several requests as one turn, whose sum can pass a size that
-    none of them did, and the higher rate is for the whole of a long request."""
+    none of them did, and the higher rate is for the whole of a long request. A flat
+    list cannot tell either, but still prices a model that the tiered one lacks."""
     from ge_api.services.seat_cost import SeatCall, seat_cost
 
     entry = {
@@ -158,7 +166,29 @@ def test_a_long_context_rate_needs_the_size_of_each_request(
     monkeypatch.setitem(litellm.model_cost, "gpt-5.5", entry)
     call = SeatCall("openai", "gpt-5.5", prompt, 1000, requests=requests)
     wanted = None if rate is None else pytest.approx((prompt + 1000) * rate / 1e6)
-    assert seat_cost([call]).estimated_usd == wanted
+    listed = _listed("openai/gpt-5.5")
+    assert seat_cost([call], prices=listed).estimated_usd == wanted
+    guessed = replace(call, estimated_usd=0.5)
+    if rate is None:
+        assert seat_cost([guessed], prices=listed).cost_source == "harness"
+    monkeypatch.delitem(litellm.model_cost, "gpt-5.5")
+    monkeypatch.delitem(litellm.model_cost, "openai/gpt-5.5", raising=False)
+    flat = seat_cost([call], prices=listed)
+    assert (flat.priced_calls, flat.cost_source) == (requests, "openrouter")
+
+
+def test_an_off_peak_model_needs_the_time_of_a_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no time and no regular price to use, a flat list does not decide it."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    timed = litellm.model_cost["deepseek/deepseek-v4-pro"]
+    monkeypatch.setitem(litellm.model_cost, "deepseek/deepseek-new", timed)
+    call = SeatCall("deepseek", "deepseek-new", 1000, 100)
+    listed = _listed("deepseek/deepseek-new")
+    assert seat_cost([call], prices=listed).cost_source == "unpriced"
+    assert seat_cost([replace(call, timestamp=_NOW)], prices=listed).priced_calls == 1
 
 
 def test_recorded_calls_supersede_estimates_only_for_the_same_request() -> None:

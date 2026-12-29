@@ -42,7 +42,12 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.trace_outline import mapping, objects
 from ge_api.services.trace_tool_metrics import TraceProjectionLimitExceeded
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, agent_files
+from ge_api.services.trial_artifacts import (
+    MAX_TRAJECTORY_STRUCTURE,
+    ResolvedTrialArtifacts,
+    agent_files,
+    trajectory_structure_budget,
+)
 from ge_cli_core.models.model_providers import PROXY_PROVIDERS
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_cli_core.team import is_seat_trace
@@ -225,13 +230,15 @@ def _split(
 
 
 def _read_json(resolved: ResolvedTrialArtifacts, name: str) -> Any:
-    """One JSON file of the trial's `agent/hub/`; None when absent or malformed."""
+    """One JSON file of the trial's `agent/hub/`; None when absent, malformed or past
+    the structure a trajectory may have (3,000,000 seats took 673 MB, 2026-12-29)."""
     pattern = re.compile(rf"hub/{re.escape(name)}")
     try:
         for (body,) in agent_files(
             resolved, [""], pattern, ("",), MAX_METRIC_FOLD_BYTES
         ):
-            return json.loads(body)
+            if trajectory_structure_budget(body, MAX_TRAJECTORY_STRUCTURE) >= 0:
+                return json.loads(body)
     except (TooLarge, ValueError, RecursionError):
         return None
     return None

@@ -82,3 +82,10 @@
   status: pass
   method: "Read the section on seat metrics and the backfill paragraph against actor_metrics.py, display_preparation.py, seat_cost.py and trial_display.py. The rest of the note was not re-read."
   details: "STA-1839: one row for each seat, saved 500 to a statement; steps, the hub's log of each call and the seats that ran in steps follow in STA-1839-C; a run past 1,024 seats has its older rows deleted and is queued only while it has rows; a count too large for its column, or of a recorded amount with no call read, is unknown; a trajectory is priced as it is read, and one too large to keep still gives its tokens and cost; rows keep the scrub fingerprint and are read again under another one; a saved page whose file is gone counts as no seat; the score drain reads only seats that show or have gateway times, and does not overwrite columns changed since its read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T16:48:38.101059Z"
+  kind: reread
+  status: pass
+  method: "Read the section on seat metrics against _read_json and _hub_seats in actor_metrics.py and _bundled and _price in seat_cost.py. The rest of the note was not re-read."
+  details: "STA-1839 round 10: no list prices a call of a model that LiteLLM knows when the call lacks what its rates need; a hub file past the trajectory structure limit counts as absent."

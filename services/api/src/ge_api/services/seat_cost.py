@@ -126,25 +126,27 @@ def _flat_cost(
     return float(amount + Decimal(str(fee or 0)) * call.requests)
 
 
-def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
-    """Price context and hour tiers at the call's time, scoped to its provider."""
+def _bundled(call: SeatCall, key: str, prompt: int) -> tuple[float | None, bool]:
+    """Price context and hour tiers at the call's time, scoped to its provider; True
+    where the model is known and the call lacks a fact that its rates depend on."""
     provider, _, slug = key.partition("/")
     if provider not in CredentialProvider or provider == CredentialProvider.SELF_HOSTED:
-        return None
+        return None, False
     if provider == "google":
         key = f"gemini/{slug}"
     module = litellm_module()
     if module is None:
-        return None
+        return None, False
     entry = module.model_cost.get(key) or module.model_cost.get(slug, {})
     if entry.get("off_peak_pricing") and call.timestamp is None:
         row = MODEL_PROVIDERS.get(provider)
         rates = row.price_for_model(slug) if row else None
         if not rates or not row:
-            return None
-        return _flat_cost(
+            return None, True
+        amount = _flat_cost(
             call, prompt, (*rates, row.cache_read_price_for_model(slug), None)
         )
+        return amount, amount is None
 
     # As `_token_cost`: a count nobody recorded matters where it has its own rate. A
     # write rate of 0 is none: it marks a vendor that bills no writes, as DeepSeek.
@@ -154,17 +156,17 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
     ):
         fresh = entry.get("input_cost_per_token")
         if count is None and (fresh is None or rate not in (None, fresh)):
-            return None
+            return None, fresh is not None
 
     # The sum of several prompts does not say which of them passed a tier.
     tiers = [int(found[1]) * 1000 for name in entry if (found := _TIER.match(name))]
     if call.requests > 1 and tiers and prompt > min(tiers):
-        return None
+        return None, True
 
     from litellm._internal_context import pinned_billing_time
 
     with pinned_billing_time(call.timestamp) if call.timestamp else nullcontext():
-        return estimate_live_cost(
+        amount = estimate_live_cost(
             key,
             {
                 "input_tokens": prompt,
@@ -175,6 +177,7 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
                 "cache_write_1h_input_tokens": call.cache_write_1h,
             },
         )
+    return amount, False
 
 
 def _price(
@@ -216,11 +219,13 @@ def _price(
                 )
                 if amount is not None:
                     return amount, "frozen"
-            if (
-                call.provider != OPENROUTER_PROVIDER_ID
-                and (amount := _bundled(call, key, prompt)) is not None
-            ):
-                return amount, "catalog"
+            if call.provider != OPENROUTER_PROVIDER_ID:
+                amount, undecided = _bundled(call, key, prompt)
+                if amount is not None:
+                    return amount, "catalog"
+                # A flat list would charge its base rate for what the call left out.
+                if undecided:
+                    break
             if (price := prices.get(key)) is not None:
                 amount = _flat_cost(
                     call,
