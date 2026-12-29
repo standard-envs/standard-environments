@@ -4358,10 +4358,11 @@ The stored detail keeps those rosters for REST readers who can open the contribu
 trials. Each seat's role and label map are included when the trials agree on that field.
 The summary sent to Zero carries frozen launch lineups.
 
-For a package launch, the worker derives its funding tier from the stored agent
-bindings and routes. An unknown package tier falls through to the job's ordinary
-funding calculation. At gateway-seat activation, an unknown package tier uses the
-activated seats' API-key funding.
+For a package launch, the worker derives its funding tier from saved model-provider
+bindings and routes. Saved task-only credentials carry no model funding evidence.
+An unknown package tier falls through to the job's ordinary funding calculation.
+At gateway-seat activation, an unknown package tier uses the activated seats'
+API-key funding.
 
 Launch and comparison write the first row in their own request. Cancel, pause and resume store
 what they answer (`store_answer`), so the actor's next read shows their own change; that write

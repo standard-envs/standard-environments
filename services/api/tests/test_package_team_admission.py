@@ -19,7 +19,11 @@ from ge_api.schemas import RunGroupSeatRead, RunGroupTargetRead
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.evaluation_config_lineage import package_credential_sources
 from ge_api.services.run_groups import _package_target_rosters
-from ge_core.models.credential import CredentialKind, CredentialMaterial
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialMaterial,
+    CredentialProvider,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.identity import Principal, Role
@@ -122,10 +126,20 @@ async def test_package_funding_precedence_uses_only_agent_bindings() -> None:
     session = AsyncMock()
     session.execute.return_value = Rows(
         [
-            (oauth, oauth_key, CredentialKind.OAUTH_SUBSCRIPTION),
-            (oauth, api_key, CredentialKind.API_KEY),
-            (api, api_key, CredentialKind.API_PROXY),
-            (judge_only, judge_key, CredentialKind.OAUTH_SUBSCRIPTION),
+            (
+                oauth,
+                oauth_key,
+                CredentialKind.OAUTH_SUBSCRIPTION,
+                CredentialProvider.ANTHROPIC,
+            ),
+            (oauth, api_key, CredentialKind.API_KEY, CredentialProvider.OPENAI),
+            (api, api_key, CredentialKind.API_PROXY, CredentialProvider.OPENAI),
+            (
+                judge_only,
+                judge_key,
+                CredentialKind.OAUTH_SUBSCRIPTION,
+                CredentialProvider.ANTHROPIC,
+            ),
         ]
     )
     sources = await package_credential_sources(
@@ -157,6 +171,39 @@ async def test_package_funding_precedence_uses_only_agent_bindings() -> None:
         judge_only: CredentialSource.UNKNOWN,
         missing: CredentialSource.UNKNOWN,
     }
+
+
+@pytest.mark.parametrize(
+    ("gateway", "expected"),
+    [
+        (None, CredentialSource.UNKNOWN),
+        (CredentialSource.OWNER_KEYS, CredentialSource.OWNER_KEYS),
+    ],
+)
+async def test_a_package_task_secret_does_not_establish_model_funding(
+    gateway: CredentialSource | None, expected: CredentialSource
+) -> None:
+    """A saved data token neither proves user funding nor masks platform funding."""
+    job_id, token = uuid4(), uuid4()
+    session = AsyncMock()
+    row = {
+        "job_id": job_id,
+        "credential_id": token,
+        "kind": CredentialKind.API_KEY,
+        "provider": CredentialProvider.HUGGINGFACE,
+    }
+
+    async def read(statement: Any) -> Rows:
+        """Read one credential with the columns the resolver selects."""
+        return Rows([tuple(row[column.key] for column in statement.selected_columns)])
+
+    session.execute.side_effect = read
+    sources = await package_credential_sources(
+        session,
+        {job_id: {"env": {"HF_TOKEN": {"credential": str(token)}}}},
+        {job_id: gateway} if gateway is not None else {},
+    )
+    assert sources[job_id] is expected
 
 
 @pytest.mark.parametrize(

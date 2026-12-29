@@ -131,3 +131,10 @@
   status: pass
   method: "Read the final stored-run-group text against _package_target_rosters and the role and label agreement checks, _parts, the REST viewer mask and run-group detail endpoint."
   details: "The roster keeps its lineup identity when a seat metadata field differs. The display omits that field."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T09:01:34.419809Z"
+  kind: reread
+  status: pass
+  method: "Read the package funding paragraph against the saved credential provider query, model provider registry, and JobSpec and launcher gateway-seat fallbacks."
+  details: "Saved task credentials still reach the launcher. The package funding projection counts saved model-provider credentials and gateway evidence."

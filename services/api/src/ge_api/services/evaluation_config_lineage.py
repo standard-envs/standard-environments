@@ -26,6 +26,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     TeamClasses,
 )
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_cli_core.models.model_shapes import self_hosted_canonical_model
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.gcp_batch.manifest import InstalledTeamOperator
@@ -119,9 +120,13 @@ async def package_credential_sources(
     bindings = set().union(*picks.values())
     kinds = {}
     if bindings:
+        model_providers = {row.credential_provider for row in MODEL_PROVIDERS.values()}
         rows = await session.execute(
             sa.select(
-                JobSubmission.job_id, UserCredential.credential_id, UserCredential.kind
+                JobSubmission.job_id,
+                UserCredential.credential_id,
+                UserCredential.kind,
+                UserCredential.provider,
             )
             .join(UserCredential, UserCredential.user_id == JobSubmission.submitted_by)
             .where(
@@ -130,13 +135,20 @@ async def package_credential_sources(
                 )
             )
         )
-        kinds = {(job_id, key): kind for job_id, key, kind in rows.all()}
+        kinds = {
+            (job_id, key): kind if provider in model_providers else None
+            for job_id, key, kind, provider in rows.all()
+        }
     sources = {}
     for job_id, keys in picks.items():
         if keys - kinds.keys():
             sources[job_id] = CredentialSource.UNKNOWN
             continue
-        tiers = {credential_source_for(kinds[key]) for key in keys}
+        tiers = {
+            credential_source_for(kind)
+            for key in keys
+            if (kind := kinds[key]) is not None
+        }
         if job_id in routes:
             tiers.add(routes[job_id])
         sources[job_id] = next(
