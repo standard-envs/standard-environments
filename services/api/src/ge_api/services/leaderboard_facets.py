@@ -179,7 +179,8 @@ def build_team_label(
         )
         for seat, index in ((seat, index) for index, seat in enumerate(seats))
         if any(
-            index >= len(lineup) or _pair(seat) != _pair(lineup[index])
+            index >= len(lineup)
+            or _pair(seat) != _pair(lineup[index])
             or seat.get("cli") != lineup[index].get("cli")
             for lineup in others
         )
