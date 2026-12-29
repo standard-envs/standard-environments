@@ -87,6 +87,7 @@ from ge_cli_core.team import (
     SeatTarget,
     TeamJudge,
     command_inputs,
+    normalize_member_labels,
     planned_reasoning,
     team_model_is_self_hosted,
     workflow,
@@ -194,6 +195,7 @@ class TeamSeat(BaseModel):
     named_reasoning: str | None = None
     start: str | None = None
     role: str | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
     def from_member(
@@ -205,6 +207,7 @@ class TeamSeat(BaseModel):
         return cls.model_validate(
             {
                 **member,
+                "labels": normalize_member_labels(member.get("labels")),
                 "reasoning": planned_reasoning(member, choice),
                 "named_reasoning": member.get("reasoning"),
                 "harnesses": seat_harnesses(str(member["cli"]), named)[:1],

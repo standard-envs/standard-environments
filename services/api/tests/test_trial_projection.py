@@ -798,6 +798,36 @@ async def test_a_teams_detail_shows_the_logged_levels_its_lists_show(
     assert detail.reasoning_effort == "provider_default"
 
 
+async def test_trial_projection_exposes_seat_labels() -> None:
+    """Expose persisted seat labels on TrialDetail and default unset rows to empty."""
+    payload = _effort_payload(None) | {"agent_info": {"name": TEAM_HARNESS}}
+    trial = _trial(agent_name=TEAM_HARNESS, harbor_payload=payload)
+    labeled = TrialTeamMember(
+        trial_id=trial.trial_id,
+        seat_name="agent1",
+        role="builder",
+        labels={"rung": "HIGH", "team_role": "builder"},
+        planned_cli="codex",
+        lifecycle_status="completed",
+    )
+    unlabeled = TrialTeamMember(
+        trial_id=trial.trial_id,
+        seat_name="agent2",
+        planned_cli="claude",
+        lifecycle_status="completed",
+    )
+    session = _detail_session(
+        trial,
+        job=JobSubmission(job_id=trial.job_id),
+        team_members=(labeled, unlabeled),
+    )
+    detail = await _detail(session, trial, OWNER)
+    assert [(m.seat_name, m.labels) for m in detail.team_members] == [
+        ("agent1", {"rung": "HIGH", "team_role": "builder"}),
+        ("agent2", {}),
+    ]
+
+
 def _imported_job(trial: Trial, **history: Any) -> JobSubmission:
     """An imported job of *trial*, stored owner-only as the importer writes it."""
     source = history.pop("source", None)

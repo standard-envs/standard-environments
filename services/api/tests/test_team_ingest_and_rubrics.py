@@ -3001,3 +3001,74 @@ async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_
         )
     )
     assert results._read_lock_metadata(bad_lock) == (None, None, None)
+
+
+async def test_team_ingest_persists_scrubbed_labels_without_changing_eval_config_digest(
+    tmp_path: Path,
+) -> None:
+    """Persist planned/observed seat labels, scrub secrets, and keep digest stable."""
+    job_id = uuid4()
+    tid = uuid4()
+    labeled_seats = [
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name="orchestrator",
+            role="lead",
+            labels={"rung": "XHIGH", "tier": "coord"},
+            options={},
+            is_scripted=False,
+            is_override=False,
+            **TEAM_SEATS["orchestrator"],
+        ),
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name="agent1",
+            role="worker",
+            labels={"rung": "HIGH"},
+            options={},
+            is_scripted=False,
+            is_override=False,
+            **TEAM_SEATS["agent1"],
+        ),
+    ]
+    plain_seats = _job_seats(job_id)
+
+    labeled_config, labeled_digest = _team_setup(*labeled_seats)
+    plain_config, plain_digest = _team_setup(*plain_seats)
+    assert labeled_digest == plain_digest
+    assert labeled_config == plain_config
+
+    trial_dir = tmp_path / "t_labels"
+    (trial_dir / "agent" / "hub").mkdir(parents=True)
+    payload = _hosted_payload(
+        trial_id=tid,
+        seats={
+            "orchestrator": {
+                "status": "completed",
+                "labels": {"rung": "LOW", "note": "token=SENSITIVE_VAL"},
+            },
+            "agent1": {"status": "completed"},
+        },
+    )
+    (trial_dir / "result.json").write_text(json.dumps(payload))
+    session = _MockIngestSession(job_seats=labeled_seats)
+    [cand] = results._read_trial_results(tmp_path).candidates
+
+    def fake_scrub(text: str) -> str:
+        """Mask a synthetic token to verify label scrubbing."""
+        return text.replace("SENSITIVE_VAL", "[REDACTED]")
+
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], cand.result),
+        job_id=job_id,
+        _evidence=cand.evidence,
+        **_direct_ingest_kwargs(scrub=fake_scrub),
+    )
+    stored = {r["seat_name"]: r for r in session.team_members[tid]}
+    assert stored["orchestrator"]["labels"] == {
+        "rung": "XHIGH",
+        "tier": "coord",
+        "note": "token=[REDACTED]",
+    }
+    assert stored["agent1"]["labels"] == {"rung": "HIGH"}

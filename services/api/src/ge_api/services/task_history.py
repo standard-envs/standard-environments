@@ -410,6 +410,10 @@ async def _fill_team_seats(
         # seat only after a call of its own, so a 0 there comes with a cost.
         counted = any(row[column] is not None for column in _SEAT_FIGURES)
         for column, value in row.items():
+            if column == "labels":
+                if value:
+                    seat.labels = {**(seat.labels or {}), **value}
+                continue
             # "unknown" is stored only where nothing is, never over a stored value.
             if (counted and column in _SEAT_FIGURES) or (
                 value is not None

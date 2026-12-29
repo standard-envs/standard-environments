@@ -118,6 +118,7 @@ from ge_cli_core.team import (
     admitted_model,
     command_inputs,
     launched_reasoning,
+    normalize_member_labels,
     planned_reasoning,
     runs_own_command,
     used_reasoning,
@@ -175,6 +176,7 @@ class TeamTargetSeat:
     command_bound_reasoning: bool
     is_scripted: bool
     is_override: bool
+    labels: dict[str, str] = field(default_factory=dict)
     harness_version: str | None = None
     credential_id: UUID | None = None
     gateway: str | None = None
@@ -304,6 +306,7 @@ def plan_lineups(
             command_bound_reasoning=reasoning_bound,
             is_scripted=label is None,
             is_override=catalog is not None or label != plan.base.get(name),
+            labels=normalize_member_labels(member.get("labels")),
             harness_version=harness_versions.get(catalog.harness) if catalog else None,
             credential_id=choice.credential_id if choice else keys.get(label or ""),
             gateway=catalog.gateway if catalog else None,

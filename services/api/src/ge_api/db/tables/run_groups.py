@@ -466,12 +466,16 @@ class RunGroupTeamTargetSeat(Base):
         sa.CheckConstraint(
             "jsonb_typeof(options) = 'object'", name="options_is_object"
         ),
+        sa.CheckConstraint("jsonb_typeof(labels) = 'object'", name="labels_is_object"),
     )
 
     group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     target_ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
     seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     role: Mapped[str | None] = mapped_column(sa.Text)
+    labels: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=sa.text("'{}'::jsonb")
+    )
     cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str | None] = mapped_column(sa.Text)
     reasoning: Mapped[str | None] = mapped_column(sa.Text)

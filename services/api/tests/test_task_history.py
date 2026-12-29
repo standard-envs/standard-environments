@@ -792,6 +792,7 @@ def _reimport(purged_at):
 
     stored = TrialTeamMember(
         seat_name="agent1",
+        labels={"rung": "HIGH"},
         lifecycle_status="completed",
         n_steps=4,
         cost_usd=0.1,
@@ -850,11 +851,13 @@ async def test_a_repeated_import_fills_seats_and_keeps_stored_values():
         4,
         0.1,
     )
+    assert stored.labels == {"rung": "HIGH"}
     [added] = [c.args[0] for c in session.add.call_args_list]
-    assert (added.seat_name, added.lifecycle_status, added.n_steps) == (
+    assert (added.seat_name, added.lifecycle_status, added.n_steps, added.labels) == (
         "agent2",
         "unknown",
         7,
+        {},
     )
     session.execute.assert_not_awaited()
 

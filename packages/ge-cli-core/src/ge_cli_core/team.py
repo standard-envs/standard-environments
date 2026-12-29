@@ -9,7 +9,7 @@ import math
 import re
 import tomllib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import PurePosixPath
 from typing import Any, Literal
 from uuid import UUID
@@ -194,10 +194,37 @@ class Experiment(LineupChoices):
 
 
 _RUNTIME = ("cli", "model", "reasoning", "command", "image", "dockerfile")
-_PUBLIC = ("name", "role", "start", "cli", "model", "reasoning")
+_PUBLIC = ("name", "role", "labels", "start", "cli", "model", "reasoning")
 # The CLIs that team-harness always starts headless, never on the task's own command
 # (its `group/spec.py` NATIVE).
 _HEADLESS = frozenset({"claude", "codex", "agy", "gemini", "script"})
+
+
+def normalize_member_labels(raw: object, *, strict: bool = False) -> dict[str, str]:
+    """Validate and trim a flat string-to-string member label map."""
+    if not isinstance(raw, Mapping):
+        if strict:
+            raise ValueError("member labels must be a mapping of strings")
+        return {}
+    labels: dict[str, str] = {}
+    for raw_key, raw_value in raw.items():
+        if not isinstance(raw_key, str) or not isinstance(raw_value, str):
+            if strict:
+                raise ValueError("member labels keys and values must be strings")
+            continue
+        if "\x00" in raw_key or "\x00" in raw_value:
+            if strict:
+                raise ValueError("member labels may not contain NUL bytes")
+            continue
+        key, value = raw_key.strip(), raw_value.strip()
+        if not key or not value:
+            if strict:
+                raise ValueError("member labels keys and values must be non-empty")
+            continue
+        if strict and key in labels:
+            raise ValueError("duplicate member label key after trimming")
+        labels[key] = value
+    return labels
 
 
 def _runtime(member: dict[str, Any]) -> dict[str, Any]:

@@ -184,6 +184,49 @@ def test_a_member_says_which_harness_picks_keep_its_command(
     assert (seat.harnesses, seat.own_command) == (harnesses, own_command)
 
 
+def test_team_seat_preview_and_run_group_seat_read_expose_labels() -> None:
+    """Expose normalized member labels on preview seats and run-group seat summaries."""
+    from ge_api.db.tables import RunGroupTeamTargetSeat
+    from ge_api.schemas import RunGroupSeatRead
+
+    labeled_task = (
+        TEAM
+        + b'\n[[metadata.team.members]]\nname = "tagged"\ncli = "codex"\n'
+        + b'labels = { rung = "HIGH", tier = "builder" }\n'
+    )
+    planned = team_plans.plan_version(labeled_task, team_plans.SeatChoices(), 1, 1)
+    assert planned is not None
+    by_name = {m.name: m for m in planned.members}
+    assert by_name["tagged"].labels == {"rung": "HIGH", "tier": "builder"}
+    assert by_name["lead"].labels == {}
+
+    launch = team_plans.JobSubmitRequest.model_validate(
+        {"task_id": uuid4(), "team_lineup": {}}
+    )
+    [target], _ = team_plans.plan_lineups(labeled_task, launch, {})
+    target_by_name = {seat.seat_name: seat for seat in target.seats}
+    assert target_by_name["tagged"].labels == {"rung": "HIGH", "tier": "builder"}
+    assert target_by_name["lead"].labels == {}
+
+    row = RunGroupTeamTargetSeat(
+        group_id=uuid4(),
+        target_ordinal=0,
+        seat_name="tagged",
+        cli="codex",
+        labels={"rung": "HIGH"},
+        is_scripted=False,
+    )
+    unset = RunGroupTeamTargetSeat(
+        group_id=uuid4(),
+        target_ordinal=0,
+        seat_name="lead",
+        cli="codex",
+        is_scripted=False,
+    )
+    assert RunGroupSeatRead.model_validate(row).labels == {"rung": "HIGH"}
+    assert RunGroupSeatRead.model_validate(unset).labels == {}
+
+
 async def test_invisible_task_stops_before_storage(monkeypatch):
     """Never open storage before the caller's complete selection is authorized."""
     read = AsyncMock(side_effect=TaskTreeNotFound("absent"))

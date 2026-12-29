@@ -292,3 +292,51 @@ def test_contract_can_be_imported_before_the_runner() -> None:
         [sys.executable, "-I", "-c", "import ge_core.harbor.team_contract"],
         check=True,
     )
+
+
+def test_team_contract_accepts_member_labels_and_rejects_non_string_values() -> None:
+    """Accept flat trimmed string labels on members and reject malformed entries."""
+    team = _team()
+    team["members"][0]["labels"] = {" rung ": " HIGH ", "team_role": "builder"}
+    validated = authored_workflow(team)
+    assert validated["members"][0]["labels"] == {
+        "rung": "HIGH",
+        "team_role": "builder",
+    }
+    assert "labels" not in validated["members"][1]
+
+    (contract,) = _contracts(team)
+    assert contract.seats["lead"].labels == {"rung": "HIGH", "team_role": "builder"}
+    assert contract.seats["watch"].labels == {}
+    dumped_seats = json.loads(contract.canonical_bytes())["seats"]
+    assert dumped_seats["lead"]["labels"] == {"rung": "HIGH", "team_role": "builder"}
+    assert "labels" not in dumped_seats["watch"]
+    with pytest.raises(TypeError):
+        contract.seats["lead"].labels["rung"] = "LOW"  # type: ignore[index]
+
+    # Labels must not alter lineup_digest compared to the unlabeled team.
+    (plain,) = _contracts(_team())
+    assert contract.lineup_digest == plain.lineup_digest
+
+    invalid_labels: tuple[object, ...] = (
+        {"rung": 1},
+        {"rung": True},
+        {"rung": None},
+        {"rung": ["HIGH"]},
+        {"rung": {"nested": "x"}},
+        {"": "HIGH"},
+        {"   ": "HIGH"},
+        {"rung": ""},
+        {"rung": "   "},
+        {"bad\x00key": "HIGH"},
+        {"rung": "HIGH\x00"},
+        {"rung": "HIGH", " rung ": "LOW"},
+        ["rung=HIGH"],
+        "HIGH",
+        None,
+    )
+    for bad in invalid_labels:
+        broken = _team()
+        broken["members"][0]["labels"] = bad
+        with pytest.raises(ValidationError):
+            authored_workflow(broken)

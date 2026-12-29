@@ -170,6 +170,11 @@ apart from `planned_reasoning`, so a run that differs from its plan keeps both. 
 alone and left it empty; results stored since the next release fill it.
 Since STA-1838 (2026-12-29) a write to a seat row also marks the Analyze boards that count its run and wakes
 the pages open on it ([ADR-0111](adr-0111-team-agent-analytics.md)).
+Each `[[metadata.team.members]]` entry may also declare `labels`, a flat map of non-empty string keys and
+values (for example `labels = { rung = "HIGH" }`) validated by `FrozenSeat` and stored as JSONB on
+`run_group_team_target_seats`, `job_team_seats`, and `trial_team_members` (2026-12-29, STA-1836).
+Like `role`, `labels` is excluded from lineup and evaluation-config digests so grouping metadata never splits
+an existing lineup's identity.
 
 A team's reasoning is its agents' own (2026-12-25, STA-1591). The harness is asked for no level, so its
 `provider_default` never stands for the team. The runs list, a run's trials and the trial read take the

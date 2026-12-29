@@ -505,6 +505,7 @@ class TrialTeamMember(Base):
             "unpriced_requests IS NULL OR unpriced_requests >= 0",
             name="unpriced_requests_nonnegative",
         ),
+        sa.CheckConstraint("jsonb_typeof(labels) = 'object'", name="labels_is_object"),
     )
 
     trial_id: Mapped[UUID] = mapped_column(
@@ -514,6 +515,9 @@ class TrialTeamMember(Base):
     )
     seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     role: Mapped[str | None] = mapped_column(sa.Text)
+    labels: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=sa.text("'{}'::jsonb")
+    )
     planned_cli: Mapped[str | None] = mapped_column(sa.Text)
     planned_model: Mapped[str | None] = mapped_column(sa.Text)
     planned_reasoning: Mapped[str | None] = mapped_column(sa.Text)
