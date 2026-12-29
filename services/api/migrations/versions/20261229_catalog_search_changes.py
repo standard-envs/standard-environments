@@ -5,7 +5,7 @@ from alembic import op
 from sqlalchemy.types import UserDefinedType
 
 revision = "c4e81f6a27d9"
-down_revision = "5d2c8e7f1a94"
+down_revision = "a9e4c2d17b03"
 branch_labels = None
 depends_on = None
 
