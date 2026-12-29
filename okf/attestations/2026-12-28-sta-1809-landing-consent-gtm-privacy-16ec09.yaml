@@ -110,3 +110,17 @@
   status: pass
   method: "Read the changed Analytics choices sentences in docs-authoring.md line 478 against the guide block at getting-started.json line 25, ADR-0112 decisions 5-7, Base.astro lines 35-36 and 66-70, SiteFooter.astro line 33, settings-surface.tsx line 157, and the shared consent cookie in analytics-consent.ts lines 18-21, 43-49 and 57-61. Other guide sections were outside this read."
   details: "Getting started names landing and public guide coverage and both controls for changing the shared choice."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T07:19:08.387514Z"
+  kind: reread
+  status: pass
+  method: "Read the dispatch sentences in main-vm.md lines 423-426 and ADR-0112 lines 73-80 against deploy-landing.yml lines 1-13, 22-26 and 86-90. Other note sections and live GitHub settings were outside this read."
+  details: "The workflow reads PUBLIC_GTM_ID during the build and can be dispatched manually on main by the owner. An environment variable change alone does not start it."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T07:19:08.387514Z"
+  kind: reread
+  status: pass
+  method: "Read the dispatch sentences in main-vm.md lines 423-426 and ADR-0112 lines 73-80 against deploy-landing.yml lines 1-13, 22-26 and 86-90. Other note sections and live GitHub settings were outside this read."
+  details: "The workflow reads PUBLIC_GTM_ID during the build and can be dispatched manually on main by the owner. An environment variable change alone does not start it."

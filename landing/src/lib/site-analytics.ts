@@ -34,6 +34,8 @@ export function mountAnalyticsConsent(): void {
   const sync = () => {
     const choice = readConsent();
     const revoked = choice !== "allow" && tagManagerLoaded();
+    // The reload below ends this document. The stored choice prevents Tag Manager
+    // from loading in the next document until the visitor chooses Allow again.
     if (revoked) stopTagManager();
     if (choice === "deny") clearTrackerCookies();
     if (revoked) {

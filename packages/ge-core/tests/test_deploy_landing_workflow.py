@@ -37,6 +37,21 @@ def test_only_the_public_site_and_shared_inputs_trigger_deploy() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "landing/README.md",
+        "okf/runbooks/main-vm.md",
+        "okf/adrs/adr-0112-analytics-consent-choice.md",
+    ],
+)
+def test_landing_analytics_settings_document_the_manual_dispatch(path: str) -> None:
+    """Give operators the trigger that publishes a changed build-time setting."""
+    assert "workflow_dispatch" in _workflow()["on"]
+    instructions = " ".join((ROOT / path).read_text().split())
+    assert "manually dispatch **Deploy landing** on `main`" in instructions
+
+
 def test_only_the_owner_on_main_deploys_with_the_landing_token() -> None:
     job = _workflow()["jobs"]["deploy"]
 

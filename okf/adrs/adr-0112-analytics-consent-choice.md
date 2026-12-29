@@ -75,6 +75,9 @@ the referrer, the address of the private benchmark the visitor came from.
    A configured build renders both on pages with a canonical URL, excluding drafts and the 404 page.
    HeadlessChrome and browsers with `navigator.webdriver` set to true skip the prompt and the tag.
    Deploy landing rebuilds the site when either shared browser helper changes.
+   Changing or rotating `PUBLIC_GTM_ID` in the GitHub `landing` environment does not trigger
+   `deploy-landing.yml`, so the repository owner must manually dispatch **Deploy landing** on `main`
+   to publish the change.
 
 ## Consequences
 

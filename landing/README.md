@@ -11,9 +11,12 @@ the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, g
 
 `PUBLIC_GTM_ID` is a build-time setting. Deploy landing passes it from the GitHub
 `landing` environment to Astro. Set it after STA-1816 configures manual page views and
-restricts Tag Manager publishing to the owner. An empty setting, draft pages, and the
-404 page render neither the consent card nor its footer control. HeadlessChrome and
-browsers with `navigator.webdriver` set to true see neither control and load no tag.
+restricts Tag Manager publishing to the owner. Changing or rotating `PUBLIC_GTM_ID` in
+that environment does not trigger `deploy-landing.yml`, so the repository owner must
+manually dispatch **Deploy landing** on `main` to publish the change.
+An empty setting, draft pages, and the 404 page render neither the consent card nor
+its footer control. HeadlessChrome and browsers with `navigator.webdriver` set to
+true see neither control and load no tag.
 
 Choose **Allow analytics** to send one page view per public document. The URL has
 no query string or fragment, and the five standard campaign fields are sent separately.

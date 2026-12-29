@@ -422,6 +422,8 @@ re-mints every client.
   The landing header and footer link to the app's public `/docs` index, and the CLI reference
   links to `/docs/quickstart`. Set `PUBLIC_GTM_ID` in the GitHub `landing` environment after
   STA-1816 configures manual page views and restricts Tag Manager publishing to the owner.
+  Changing or rotating `PUBLIC_GTM_ID` in that environment does not trigger `deploy-landing.yml`,
+  so the repository owner must manually dispatch **Deploy landing** on `main` to publish the change.
   An empty value builds without the card, its footer control, or Tag Manager. Canonical pages
   offer the shared 180-day analytics choice, excluding HeadlessChrome and browsers with
   `navigator.webdriver` set to true. On Allow,
