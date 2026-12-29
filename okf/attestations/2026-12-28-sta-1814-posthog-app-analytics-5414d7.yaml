@@ -1,0 +1,105 @@
+- note: "okf/adrs/adr-0114-signed-in-analytics.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:11.958211Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0114 against app-analytics.tsx, app-analytics.ts, the authenticated layout, the consent and organization hooks, the local transport regression and the hosted internal filter settings."
+  details: "Records the permitted routes, identity, masking and shutdown behavior for STA-1814."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:13.354219Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited runtime key passages against analytics-settings.ts and analytics-consent.tsx, TM-34 against the recorder configuration and the Getting started passage against the guide seed. Did not reverify unrelated sections."
+  details: "Documents the optional PostHog key and the signed-in recording boundary."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:13.354219Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited runtime key passages against analytics-settings.ts and analytics-consent.tsx, TM-34 against the recorder configuration and the Getting started passage against the guide seed. Did not reverify unrelated sections."
+  details: "Documents the optional PostHog key and the signed-in recording boundary."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:13.354219Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited runtime key passages against analytics-settings.ts and analytics-consent.tsx, TM-34 against the recorder configuration and the Getting started passage against the guide seed. Did not reverify unrelated sections."
+  details: "Documents the optional PostHog key and the signed-in recording boundary."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:13.354219Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited runtime key passages against analytics-settings.ts and analytics-consent.tsx, TM-34 against the recorder configuration and the Getting started passage against the guide seed. Did not reverify unrelated sections."
+  details: "Documents the optional PostHog key and the signed-in recording boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."
+- note: "okf/research/package-updates-2026-12-28.md"
+  by: "codex/sta-1814-posthog-app-analytics"
+  at: "2026-12-28T23:28:14.752247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for PostHog, GE_WEB_POSTHOG_KEY, Google Tag Manager and references to env.example, web/package.json and web/pnpm-lock.yaml. Checked the changes to those files. Did not reread these notes in full."
+  details: "The web example adds a blank key and the web package files add posthog-js and its dependencies."

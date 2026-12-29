@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
+import { AppAnalytics } from "@/components/app-analytics";
 import { ProfileGate } from "@/components/profile-gate";
 import { AccessReset } from "@/data/access-reset";
 import { LiveEventsProvider } from "@/lib/live-events";
@@ -19,5 +20,10 @@ function ScopedContent({ children, profileGate }: { children: ReactNode; profile
   const status = useBenchmarkSessionStatus();
   if (status === "identity-changed") return <AppShell>{null}</AppShell>;
   const shell = <LiveEventsProvider><AppShell>{children}</AppShell></LiveEventsProvider>;
-  return <ZeroReadProvider><AccessReset />{profileGate ? <ProfileGate>{shell}</ProfileGate> : shell}</ZeroReadProvider>;
+  return (
+    <ZeroReadProvider>
+      <AccessReset />
+      {profileGate ? <ProfileGate><AppAnalytics />{shell}</ProfileGate> : shell}
+    </ZeroReadProvider>
+  );
 }

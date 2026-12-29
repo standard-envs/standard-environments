@@ -196,6 +196,7 @@ repository's web reads:
 | `GE_WEB_ORIGIN` | Required outside `local`; exact public web origin; HTTPS except loopback development |
 | `GE_API_INTERNAL_URL` | Required outside `local`; fixed reachable API origin; HTTPS except loopback development |
 | `GE_WEB_OPEN_SIGN_UP` | Optional; only `true` turns it on. Settings passes it to the section on screen, and no section here uses it ([ADR-0051](../adrs/adr-0051-open-self-signup.md)) |
+| `GE_WEB_POSTHOG_KEY` | Optional PostHog project key for signed-in pages after Allow ([ADR-0114](../adrs/adr-0114-signed-in-analytics.md)) |
 | `GE_WEB_GTM_ID` | Optional; the Google Tag Manager container the public guides load after a visitor's Allow. With no analytics key set, no consent bar shows and nothing loads ([ADR-0112](../adrs/adr-0112-analytics-consent-choice.md)) |
 
 A build that signs people in reads its own `WORKOS_*` settings as well.

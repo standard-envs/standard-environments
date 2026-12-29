@@ -47,7 +47,8 @@ the referrer, the address of the private benchmark the visitor came from.
    (`ga-disable-<property>`) and reloads a page that already loaded the container. A page that
    opens with No thanks stored removes any such cookie again. A tag's click listener on the page does not
    get the No thanks click, unless it listens in the capture phase, which runs before the choice is made.
-4. **Keys are runtime settings.** `GE_WEB_GTM_ID` names the container. With no analytics key set,
+4. **Keys are runtime settings.** `GE_WEB_GTM_ID` names the container. `GE_WEB_POSTHOG_KEY` enables
+   [signed-in analytics](adr-0114-signed-in-analytics.md). With neither key set,
    no bar and no "Analytics choices" link show, and nothing loads
    (`web/src/lib/analytics-settings.ts`).
 5. **Tag Manager stays on the public guides.** It loads on `/docs` and `/docs/<slug>`, and only in a
