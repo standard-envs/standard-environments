@@ -994,7 +994,9 @@ def test_restart_from_zero_via_reset_position_and_deleted_state(
     assert session.row["offset"] == 0
     assert session.row["carried"] is None
     assert "privacy" not in session.row["saved"]
-    piece = registry.ANTIGRAVITY.project_stateful(
+    project_stateful = registry.ANTIGRAVITY.project_stateful
+    assert project_stateful is not None
+    piece = project_stateful(
         session,
         session.read(),
         {"periods": target.periods, "next_step_id": 1},

@@ -494,7 +494,7 @@ def test_refusal_preserves_cursor_and_end(transcript, monkeypatch, code):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
 
     def accept(request):
         """Fail one request then accept a retried batch and an idempotent end."""
@@ -528,7 +528,7 @@ def test_session_end_retryable_503_recovers_last_turn_and_end(transcript, monkey
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     attempts = 0
 
     def accept(request):
@@ -564,7 +564,7 @@ def test_session_end_503_recovers_on_third_attempt(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     attempts = 0
 
     def accept(request):
@@ -600,7 +600,7 @@ def test_session_end_503_exhaustion_preserves_cursor_and_end(transcript, monkeyp
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     offline = True
 
     def accept(request):
@@ -648,7 +648,7 @@ def test_session_end_retryable_failure_recovers(transcript, monkeypatch, failure
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     failed = False
 
     def accept(request):
@@ -686,7 +686,7 @@ def test_session_end_503_on_end_only_recovers(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     ends = 0
 
     def accept(request):
@@ -725,7 +725,7 @@ def test_session_end_retries_end_pending_from_failed_done(transcript, monkeypatc
     from ge_cli.main import app
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     ends = 0
 
     def accept(request):
@@ -770,7 +770,7 @@ def test_non_retryable_refusal_has_no_retry(transcript, monkeypatch, code):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
 
     def accept(request):
         """Refuse the batch with the given status and accept a later end as absent."""
@@ -795,7 +795,7 @@ def test_invalid_url_has_no_retry(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     posts = []
-    sleeps = []
+    sleeps: list[float] = []
 
     def post(self, url, **kwargs):
         """Refuse the address the way httpx does for a malformed URL."""
@@ -815,7 +815,7 @@ def test_settings_change_has_no_retry(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
 
     def accept(request):
         """Record a request that the period check should prevent."""
@@ -841,7 +841,7 @@ def test_mid_session_503_has_no_retry(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
 
     def accept(request):
         """Refuse the batch with 503."""
@@ -862,7 +862,7 @@ def test_healthy_session_end_has_no_retry_sleep(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
 
     def accept(request):
         """Accept the batch and end."""
@@ -893,7 +893,7 @@ def test_retry_releases_send_lock_and_resume_cancels_it(transcript, monkeypatch)
     meta_path = state.lead_path(WORKFLOW, "default", "claude-code", transcript.stem)
     folder = state.lead_folder(meta_path)
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     attempts = 0
     last_step = 0
     lock_free = []
@@ -950,7 +950,7 @@ def test_retry_stops_when_tracing_turned_off_during_sleep(transcript, monkeypatc
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     turned_off = False
 
     def accept(request):
@@ -987,7 +987,7 @@ def test_retry_lock_deduplicates_concurrent_retry_workers(transcript, monkeypatc
     folder = state.lead_folder(meta_path)
     folder.mkdir(parents=True, exist_ok=True)
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
 
     def accept(request):
         """Refuse the batch with 503."""
@@ -1016,7 +1016,7 @@ def test_wait_retry_stays_within_grok_budget(
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     clock = 0.0
 
     def monotonic():
@@ -1055,7 +1055,7 @@ def test_wait_retry_bounds_request_timeout(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     observed = []
-    sleeps = []
+    sleeps: list[float] = []
     clock = 0.0
     attempts = 0
 
@@ -1113,7 +1113,7 @@ def test_read_group_upload_failure_is_retried(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps = []
+    sleeps: list[float] = []
     calls = []
     original = registry.WORKFLOW_CLIS["claude-code"]
 
@@ -1157,7 +1157,7 @@ def test_read_group_upload_failure_is_recorded(transcript, monkeypatch):
     from ge_cli._workflow_upload import upload
 
     original = registry.WORKFLOW_CLIS["claude-code"]
-    sleeps = []
+    sleeps: list[float] = []
 
     def read_group(lead, target, load_session):
         """Raise a settings-style permanent failure before any batch."""
@@ -2631,7 +2631,7 @@ FORKED_AT = 1767225600 + 10
 
 def _copied(transcript, shape):
     """The parent's finished turn as Claude Code 2.1.354 copies it into a fork's log."""
-    extra = {"promptId": "the-forks-own-prompt"}
+    extra: dict[str, object] = {"promptId": "the-forks-own-prompt"}
     if shape == "/branch":
         extra = {"forkedFrom": {"sessionId": "parent", "messageUuid": "copied"}}
     lines = [_line("user", "parent asks"), _answer("parent replies", "msg-parent")]
