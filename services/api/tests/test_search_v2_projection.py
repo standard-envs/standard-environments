@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import search_v2_projection as projection
+from ge_api.services.run_visibility import account_run_keys, audience_keys
 from ge_api.services.search_v2_projection import (
     SEARCH_V2_FIELD_REGISTRY,
     AppFacetEntry,
@@ -39,7 +40,7 @@ from ge_api.services.search_v2_projection import (
     task_snapshot_query,
     tokenize_search_text,
 )
-from ge_api.services.task_run_times import RunTimes
+from ge_api.services.task_run_times import RunTimes, task_run_times
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -463,7 +464,6 @@ async def test_load_search_v2_snapshot_assembles_rows_and_run_times(
     session = AsyncMock()
     session.execute = AsyncMock(
         side_effect=[
-            _Result([]),
             _Result([bench_row]),
             _Result([task_row]),
             _Result([edge_row]),
@@ -482,7 +482,7 @@ async def test_load_search_v2_snapshot_assembles_rows_and_run_times(
     )
     monkeypatch.setattr(projection, "task_run_times", mock_run_times)
 
-    snapshot = await load_search_v2_snapshot(session)
+    snapshot = await projection.read_search_v2_snapshot(session)
 
     assert len(snapshot.benchmarks) == 1
     assert snapshot.benchmarks[0].basename == "office-suite"
@@ -501,6 +501,7 @@ async def test_load_search_v2_snapshot_assembles_rows_and_run_times(
     assert mock_run_times.await_args is not None
     called_ids: set[UUID] = set(mock_run_times.await_args.args[1])
     assert called_ids == {task_id}
+    assert mock_run_times.await_args.kwargs["run_keys"] == audience_keys(None)
 
 
 def test_benchmark_projection_rejects_unknown_date_kind_and_parses_taxonomy() -> None:
@@ -614,7 +615,7 @@ def test_project_task_doc_ignores_malformed_jsonb_scalars_and_mappings() -> None
 async def test_load_search_v2_snapshot_uses_repeatable_read_and_pins_dataset_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Snapshot loader sets REPEATABLE READ READ ONLY and pins benchmark dataset IDs."""
+    """`load_search_v2_snapshot` opens a fresh REPEATABLE READ READ ONLY transaction."""
     dataset_id = uuid4()
     bench_row = SimpleNamespace(
         dataset_id=dataset_id,
@@ -640,23 +641,119 @@ async def test_load_search_v2_snapshot_uses_repeatable_read_and_pins_dataset_ids
             return self._rows
 
     executed: list[object] = []
+    began = 0
 
-    async def _fake_execute(stmt: object) -> _Result:
-        """Record each SQL statement and return canned rows."""
-        executed.append(stmt)
-        if len(executed) == 1:
+    class _Tx:
+        """Fake async transaction context manager."""
+
+        async def __aenter__(self) -> _Tx:
+            """Record transaction entry."""
+            nonlocal began
+            began += 1
+            return self
+
+        async def __aexit__(self, *error: object) -> None:
+            """Exit transaction."""
+
+    class _Session:
+        """Fake async session recording executed statements."""
+
+        def begin(self) -> _Tx:
+            """Return a fresh transaction context."""
+            return _Tx()
+
+        async def execute(self, stmt: object) -> _Result:
+            """Record each SQL statement and return canned rows."""
+            executed.append(stmt)
+            if len(executed) == 2:
+                return _Result([bench_row])
             return _Result([])
-        if len(executed) == 2:
-            return _Result([bench_row])
-        return _Result([])
 
-    session = AsyncMock()
-    session.execute = AsyncMock(side_effect=_fake_execute)
+        async def __aenter__(self) -> _Session:
+            """Enter session context."""
+            return self
+
+        async def __aexit__(self, *error: object) -> None:
+            """Exit session context."""
+
     monkeypatch.setattr(projection, "task_run_times", AsyncMock(return_value={}))
 
-    snapshot = await load_search_v2_snapshot(session)
+    snapshot = await load_search_v2_snapshot(_Session)  # type: ignore[arg-type]
+    assert began == 1
     assert len(snapshot.benchmarks) == 1
     assert "REPEATABLE READ READ ONLY" in str(executed[0])
     membership_sql = _compile_pg(executed[3])
     assert "DISTINCT ON (canonical_dataset_publications.name)" not in membership_sql
     assert str(dataset_id) in membership_sql
+
+
+async def test_read_search_v2_snapshot_respects_caller_tx_and_run_audience(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`read_search_v2_snapshot` skips SET TRANSACTION and scopes runtime audience."""
+    task_row = _task_row(
+        document=None,
+        assigned=None,
+        is_community_member=False,
+        is_returned_fork=False,
+    )
+    executed: list[object] = []
+
+    class _Result:
+        """Fake SQLAlchemy execution result returning preset rows."""
+
+        def __init__(self, rows: list[Any]) -> None:
+            """Store *rows* for `.all()`."""
+            self._rows = rows
+
+        def all(self) -> list[Any]:
+            """Return stored rows."""
+            return self._rows
+
+    async def _fake_execute(stmt: object) -> _Result:
+        """Record each SQL statement and return one task row."""
+        executed.append(stmt)
+        if len(executed) == 2:
+            return _Result([task_row])
+        return _Result([])
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=_fake_execute)
+    mock_run_times = AsyncMock(return_value={})
+    monkeypatch.setattr(projection, "task_run_times", mock_run_times)
+
+    viewer = Principal(user_id="viewer-1", role=Role.CONTRIBUTOR)
+    await projection.read_search_v2_snapshot(session, principal=viewer)
+    assert all("SET TRANSACTION" not in str(stmt) for stmt in executed)
+    assert mock_run_times.await_args is not None
+    assert mock_run_times.await_args.kwargs["run_keys"] == account_run_keys()
+
+
+async def test_task_run_times_honors_explicit_run_keys() -> None:
+    """`task_run_times` scopes SQL run keys to *run_keys* when supplied."""
+    compiled: list[str] = []
+
+    class _Tuples:
+        """Fake SQLAlchemy result returning no rows."""
+
+        def tuples(self) -> list[tuple[Any, ...]]:
+            """Return empty tuple rows."""
+            return []
+
+    async def _fake_execute(stmt: object) -> _Tuples:
+        """Capture compiled PostgreSQL SQL for inspection."""
+        compiled.append(_compile_pg(stmt))
+        return _Tuples()
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=_fake_execute)
+    task_id = uuid4()
+
+    await task_run_times(session, [task_id], run_keys=audience_keys(None))
+    await task_run_times(session, [task_id])
+    assert await task_run_times(session, [task_id], run_keys=()) == {}
+
+    assert "'audience:public'" in compiled[0]
+    assert "'audience:signed_in'" not in compiled[0]
+    assert "'bench:open'" not in compiled[0]
+    assert "'audience:signed_in'" in compiled[1]

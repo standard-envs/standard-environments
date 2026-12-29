@@ -148,7 +148,10 @@ production were visible, 6,118 of them RandomBench's.
 
 A run counts when the builder's audience could read it with no principal: its stored keys
 (`run_list_keys`) hold one of `run_visibility.account_run_keys()`, the keys every non-operator
-account holds (`audience:public`, `audience:signed_in`, `bench:open`). An owner-only, unshared
+account holds (`audience:public`, `audience:signed_in`, `bench:open`). Callers may also pass an
+explicit `run_keys` sequence to `task_run_times` to restrict aggregation to a narrower audience
+(such as `audience_keys(None)` for anonymous Search v2 snapshots); the builder leaves `run_keys`
+unset so its default stays `account_run_keys()`. An owner-only, unshared
 or draft run, a purged job, an attempt a retry replaced (`agent_receipts.replaced_by_retry`, as
 graded-run counts apply it), a regrade's extra trial (only `authoritative` trials count), a
 `void` trial, a platform (`system`) failure and a trial marked `owner_only` are left out; run

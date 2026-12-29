@@ -1,7 +1,0 @@
-- note: "okf/architectures/benchmark-builder.md"
-  by: "agy/sta-1347-g-search-projection"
-  at: "2026-12-29T07:25:28.685680Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: searched okf/architectures/benchmark-builder.md for search_v2, catalog_search, ADR-0119, projection, TaskSearchDoc, and BenchmarkSearchDoc, and read lines 1-35 and 70-95; only v1 task_catalog_search and catalog_search are referenced, neither changed. Rest of the note was not read."
-  details: "STA-1347-G adds services/api/src/ge_api/services/search_v2_projection.py and updates okf/architectures/catalog-search-index.md; v1 catalog_search, catalog_search_build, and task_catalog_search are untouched."

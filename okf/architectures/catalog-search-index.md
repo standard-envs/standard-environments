@@ -344,9 +344,12 @@ the v1 index and word-set builder untouched.
   `task_run_times` keeps unknown runtimes as `None` separate from
   `declared_agent_timeout_sec`.
 - **Read-only snapshot loaders:** `current_benchmark_snapshot_query`,
-  `current_membership_snapshot_query`, `task_snapshot_query`, and
-  `load_search_v2_snapshot` (running under `REPEATABLE READ READ ONLY` by default and
-  pinning membership reads to the loaded benchmark IDs) reuse
-  `dataset_filters.current_publication_ids`, `dataset_filters.member_task_join`
-  (retaining pinned superseded versions), `task_access.visible_to`,
-  `task_access.public_member`, `task_access.returned_fork`, and `task_run_times`.
+  `current_membership_snapshot_query`, `task_snapshot_query`,
+  `read_search_v2_snapshot` (pure caller-session read that pins membership reads to the
+  loaded benchmark IDs and scopes `task_run_times` via `run_visibility.audience_keys(None)`
+  for anonymous snapshots or `account_run_keys()` for signed-in snapshots), and
+  `load_search_v2_snapshot` (opening a fresh `REPEATABLE READ READ ONLY` transaction from
+  an `async_sessionmaker`) reuse `dataset_filters.current_publication_ids`,
+  `dataset_filters.member_task_join` (retaining pinned superseded versions),
+  `task_access.visible_to`, `task_access.public_member`, `task_access.returned_fork`,
+  and `task_run_times`.

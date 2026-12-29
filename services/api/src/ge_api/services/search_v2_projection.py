@@ -11,7 +11,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication as Publication,
@@ -34,6 +34,7 @@ from ge_api.services.dataset_source_metadata import (
     SOURCE_PUBLISHED_AT_KINDS,
     SourcePublishedAtKind,
 )
+from ge_api.services.run_visibility import account_run_keys, audience_keys
 from ge_api.services.task_access import public_member, returned_fork, visible_to
 from ge_api.services.task_run_times import RunTimes, task_run_times
 from ge_core.models.review import ReviewState
@@ -1047,19 +1048,14 @@ def classify_task_visibility_scope(row: Any) -> VisibilityScope:
     return VisibilityScope.SCOPED_PRIVATE
 
 
-async def load_search_v2_snapshot(
+async def read_search_v2_snapshot(
     session: AsyncSession,
     *,
     principal: Principal | None = None,
     include_community: bool = False,
     include_run_times: bool = True,
-    repeatable_read: bool = True,
 ) -> SearchV2Snapshot:
-    """Load benchmarks, tasks, memberships, and run times from one snapshot."""
-    if repeatable_read:
-        await session.execute(
-            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        )
+    """Read benchmarks, tasks, memberships, and run times on a caller session."""
     benchmark_rows = (await session.execute(current_benchmark_snapshot_query())).all()
     task_rows = (
         await session.execute(
@@ -1080,8 +1076,11 @@ async def load_search_v2_snapshot(
         if dataset_ids
         else []
     )
+    runtime_keys = audience_keys(None) if principal is None else account_run_keys()
     runtimes: Mapping[UUID, RunTimes] = (
-        await task_run_times(session, [row.task_id for row in task_rows])
+        await task_run_times(
+            session, [row.task_id for row in task_rows], run_keys=runtime_keys
+        )
         if include_run_times and task_rows
         else {}
     )
@@ -1103,3 +1102,23 @@ async def load_search_v2_snapshot(
         for row in membership_rows
     )
     return SearchV2Snapshot(benchmarks=benchmarks, tasks=tasks, memberships=memberships)
+
+
+async def load_search_v2_snapshot(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    *,
+    principal: Principal | None = None,
+    include_community: bool = False,
+    include_run_times: bool = True,
+) -> SearchV2Snapshot:
+    """Open one fresh `REPEATABLE READ READ ONLY` transaction and read a snapshot."""
+    async with sessionmaker() as session, session.begin():
+        await session.execute(
+            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        )
+        return await read_search_v2_snapshot(
+            session,
+            principal=principal,
+            include_community=include_community,
+            include_run_times=include_run_times,
+        )
