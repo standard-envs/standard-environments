@@ -72,6 +72,7 @@ from ge_api.services.evaluation_config import (
     round_model_parameters,
 )
 from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.leaderboard_facets import FacetFilter, filtered_rows
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
     incomplete_rows,
@@ -1382,6 +1383,7 @@ async def comparison_leaderboard(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
     evidence: sa.CTE | None = None,
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """Filter *evidence* (stored eligible attempts when None) in SQL and score the
     chosen partition there, keeping each attempt's configuration as provenance."""
@@ -1423,6 +1425,7 @@ async def comparison_leaderboard(
         offset,
         include_usage=include_usage,
         sort=sort,
+        filters=filters,
     )
 
 
@@ -1459,6 +1462,7 @@ async def group_page(
     *,
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """Score the chosen partition, keeping each attempt's configuration. With no
     principal a benchmark uses its ordinary audience and a dataset uses public tasks."""
@@ -1597,6 +1601,8 @@ async def group_page(
         [*ranked, *progress],
         roots,
     )
+    ranked = filtered_rows(ranked, filters)
+    progress = filtered_rows(progress, filters)
     page = await order_page(
         session,
         ranked,

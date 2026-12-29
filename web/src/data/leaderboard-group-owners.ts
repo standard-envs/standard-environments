@@ -1,3 +1,5 @@
+import type { FacetFilters } from "@/lib/leaderboard-facets";
+import { appendFacetFilters } from "./leaderboard-filters";
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import {
@@ -10,7 +12,8 @@ import {
     whose public and custom groups save one at a time. */
 export type GroupOwnerKind = "custom" | "dataset";
 
-type PageOptions = { revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[] };
+// Callers that pass workflow filters must include them in the page cache key (#5106).
+type PageOptions = { revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[]; filters?: FacetFilters };
 
 /** How the group bar and editor read and save one kind of owner's groups. */
 export type GroupOwnerClient = {
@@ -25,7 +28,7 @@ export type GroupOwnerClient = {
   groupRequired: boolean;
   /** Whether a group may keep task versions apart, which needs each pool to be one run. */
   separateVersions: boolean;
-  summary: (ownerId: string, signal?: AbortSignal) => Promise<Pick<LeaderboardGroups, "archived" | "groups" | "opens_group_id">>;
+  summary: (ownerId: string, signal?: AbortSignal) => Promise<Pick<LeaderboardGroups, "archived" | "groups" | "opens_group_id" | "workflows">>;
   groups: (ownerId: string, signal?: AbortSignal) => Promise<LeaderboardGroups>;
   page: (ownerId: string, options: PageOptions) => Promise<BenchmarkLeaderboardPage>;
   save: (ownerId: string, settings: LeaderboardGroups, group: ComparisonGroup, kind: GroupKind) => Promise<unknown>;
@@ -70,8 +73,9 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
     separateVersions: false,
     summary: (id, signal) => GROUP_OWNERS.dataset.groups(id, signal),
     groups: async (id, signal) => groupsSchema.parse(await fetchCustomBenchmarkJson(datasetGroups(id), { signal })),
-    page: async (id, { offset, signal, groupId, partitionId, sort }) => {
+    page: /** Send the selected filters with the dataset group page request. */ async (id, { offset, signal, groupId, partitionId, sort, filters }) => {
       const params = new URLSearchParams({ limit: "50", offset: String(offset) });
+      appendFacetFilters(params, filters);
       if (partitionId) params.set("partition_id", partitionId);
       if (sort?.length) params.set("sort", sort.join(","));
       return pageSchema.parse(await fetchCustomBenchmarkJson(`${datasetGroups(id)}/${encodeURIComponent(groupId ?? "")}/leaderboard?${params}`, { signal }));

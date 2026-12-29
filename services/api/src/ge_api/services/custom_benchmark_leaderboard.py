@@ -33,6 +33,7 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
 from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.leaderboard_facets import FacetFilter, filtered_rows
 from ge_api.services.leaderboard_groups import (
     comparison_leaderboard,
     counted_private_group,
@@ -421,6 +422,7 @@ async def read_leaderboard(
     partition_id: str | None = None,
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """A page for a viewer: the stored page answers first, else the live computation."""
     if stored := await stored_leaderboard_page(
@@ -433,6 +435,7 @@ async def read_leaderboard(
         sort=sort,
         offset=offset,
         limit=limit,
+        filters=filters,
     ):
         return stored
     # Review finding (nothing bounds concurrent live reads) stands as decided: Code
@@ -450,6 +453,7 @@ async def read_leaderboard(
         include_usage=include_usage,
         sort=sort,
         evidence=await benchmark_read_evidence(session, benchmark, principal),
+        filters=filters,
     )
 
 
@@ -466,6 +470,7 @@ async def benchmark_leaderboard(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
     evidence: sa.CTE | None = None,
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """Rank complete rounds within a saved group or legacy benchmark revision over
     *evidence*, else live; `read_leaderboard` answers from a stored page first."""
@@ -486,6 +491,7 @@ async def benchmark_leaderboard(
                 include_usage=include_usage,
                 sort=sort,
                 evidence=evidence,
+                filters=filters,
             )
     (
         current,
@@ -529,6 +535,8 @@ async def benchmark_leaderboard(
     flags = await load_task_workflow_flags(session, benchmark, principal, task_ids)
     roots = sample_roots(scored)
     workflows = await scored_workflows(session, flags, [*ranked, *progress], roots)
+    ranked = filtered_rows(ranked, filters)
+    progress = filtered_rows(progress, filters)
     page = await order_page(
         session,
         ranked,

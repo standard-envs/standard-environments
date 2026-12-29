@@ -1,0 +1,54 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T08:55:53.789522Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for seat_filters, leaderboard filters, pageForRead, selectZeroRounds, round_matches_facets, _stored_snapshot_query and useDatasetLeaderboard. Checked the campaign conversion refresh and historical comparison GET observations. Did not reread the full notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T08:55:53.789522Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for seat_filters, leaderboard filters, pageForRead, selectZeroRounds, round_matches_facets, _stored_snapshot_query and useDatasetLeaderboard. Checked the campaign conversion refresh and historical comparison GET observations. Did not reread the full notes."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T09:01:19.005806Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0049 on cold and unsupported reads against pageForRead, usePage, useOwnedZeroLeaderboardPage, useLeaderboardRestEnabled and the Standard and Model group eligibility checks at ac29b2b2b. Did not repeat historical browser timings."
+  details: "A stored group page missing required facets uses the existing uncut fallback for filtered reads. The cold wait still requires coldNoRow."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T19:19:28.200663Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T19:19:28.200663Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T19:19:28.200663Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T19:19:28.200663Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T19:19:28.200663Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."

@@ -1015,6 +1015,31 @@ describe("fetchDatasetLeaderboard", () => {
     expect(fetch.mock.calls[0]?.[0]).toBe("/api/ge/datasets/6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11/leaderboard/snapshot");
   });
 
+  it("forwards workflow filters including a zero score bound on a completed page", async () => {
+    const datasetId = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
+    const fetch = vi.fn().mockResolvedValue(json({
+      items: [], total: 0, limit: 5, offset: 10, dataset_id: datasetId, task_count: 240,
+      nearest_incomplete_round: null, incomplete_round_total: 0, incomplete_round_offset: 0,
+    }));
+    vi.stubGlobal("fetch", fetch);
+
+    await fetchDatasetLeaderboard(datasetId, undefined, {
+      section: "completed", limit: 5, offset: 10,
+      filters: {
+        seat_filters: [{ role: ["builder"], labels: { stack: ["C++ & Rust"] } }],
+        competitor_kind: "team", step: "build/test", min_score: 0, max_score: 0.75, include_unscored: true,
+      },
+    });
+
+    const { pathname, searchParams } = new URL(fetch.mock.calls[0][0], "http://localhost");
+    expect(pathname).toBe(`/api/ge/datasets/${datasetId}/leaderboard`);
+    expect(Object.fromEntries(searchParams)).toMatchObject({
+      section: "completed", limit: "5", offset: "10", competitor_kind: "team",
+      step: "build/test", min_score: "0", max_score: "0.75", include_unscored: "true",
+    });
+    expect(JSON.parse(searchParams.get("seat_filters")!)).toEqual([{ role: ["builder"], labels: { stack: ["C++ & Rust"] } }]);
+  });
+
   it("requests progress independently from the completed snapshot", async () => {
     const fetch = vi.fn().mockResolvedValue(json({ items: [], total: 0, limit: 20, offset: 0,
       task_count: 240, dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", nearest_incomplete_round: null }));

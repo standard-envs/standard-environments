@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -62,6 +62,11 @@ from ge_api.services.dataset_leaderboard import (
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
+from ge_api.services.leaderboard_facets import (
+    SEAT_FIELDS,
+    FacetFilter,
+    requires_workflow_enrichment,
+)
 from ge_api.services.leaderboard_workflows import (
     WORKFLOW_ENRICHED,
     TaskWorkflowFlag,
@@ -656,8 +661,8 @@ def public_round(
     task_count: int,
     observed: Mapping[str, Iterable[str]],
 ) -> dict[str, Any]:
-    """The round as REST serializes it, less `_READ_TIME`, with each share's user id
-    only where REST credits one; Zero publishes this and never the payload."""
+    """Publish the round without read-time fields, with the enrichment marker
+    and credited contributor IDs for Zero."""
     shares = stored.payload["contributors"]
     row = {
         **stored_round(stored),
@@ -674,8 +679,15 @@ def public_round(
             missing_offset=0,
         )
     )
+    exclude = set(_READ_TIME)
+    # An effort refresh can infer a kind from a legacy config before the rebuild
+    # supplies the seat labels and step scores Zero needs for filtered reads.
+    enriched = stored.payload.get(WORKFLOW_ENRICHED) is True
+    if not enriched:
+        exclude.update(("competitor_kind", "team", "step_scores"))
     return {
-        **read.model_dump(mode="json", exclude=set(_READ_TIME)),
+        **read.model_dump(mode="json", exclude=exclude),
+        **({WORKFLOW_ENRICHED: True} if enriched else {}),
         "contributor_shares": [
             {
                 "user_id": share["user_id"] if share["attributed"] else None,
@@ -850,6 +862,57 @@ async def _held_stored_digests(
     ]
 
 
+def round_matches_facets(
+    payload: Any,
+    score: Any,
+    filters: FacetFilter | None,
+) -> sa.ColumnElement[bool]:
+    """Apply filter_competitors to stored rounds inside the page and count snapshot."""
+    if filters is None:
+        return sa.true()
+    terms: list[sa.ColumnElement[bool]] = []
+    if filters.min_score is not None or filters.max_score is not None:
+        if filters.step:
+            # A missing verifier step is unscored even when the round has a score.
+            score = sa.cast(payload["step_scores"][filters.step].astext, sa.Float)
+        bounds = []
+        if filters.min_score is not None:
+            bounds.append(score >= filters.min_score)
+        if filters.max_score is not None:
+            bounds.append(score <= filters.max_score)
+        inside = sa.and_(*bounds)
+        terms.append(
+            sa.or_(score.is_(None), inside) if filters.include_unscored else inside
+        )
+    if filters.competitor_kind != "all":
+        terms.append(payload["competitor_kind"].astext == filters.competitor_kind)
+    for predicate in filters.seat_filters:
+        seats = sa.func.jsonb_array_elements(payload["team"]["seats"]).table_valued(
+            sa.column("value", JSONB)
+        )
+        seat = seats.c.value
+        fields = [
+            seat[key].astext == sa.any_(text_array(values))
+            for field, key in SEAT_FIELDS.items()
+            if (values := getattr(predicate, field))
+        ]
+        if predicate.labels:
+            allowed = sa.func.jsonb_each(
+                sa.cast(sa.literal(json.dumps(predicate.labels)), JSONB)
+            ).table_valued(sa.column("key", sa.Text), sa.column("value", JSONB))
+            label = seat["labels"][allowed.c.key]
+            valid = sa.and_(
+                sa.func.jsonb_typeof(label) == "string",
+                sa.func.jsonb_exists(allowed.c.value, label.astext),
+            )
+            # A missing label gives SQL NULL, which must fail the predicate too.
+            fields.append(
+                ~sa.exists(sa.select(1).where(valid.is_not(True)).correlate(seats))
+            )
+        terms.append(sa.exists(sa.select(1).select_from(seats).where(*fields)))
+    return sa.and_(sa.true(), *terms)
+
+
 def _nearest_stored_cte(
     dataset_id: UUID,
     incomplete_offset: int,
@@ -857,10 +920,12 @@ def _nearest_stored_cte(
     section: Literal["all", "completed", "progress"],
     held_round: DatasetRoundKey | None,
     digests: list[str],
+    matches: sa.ColumnElement[bool],
 ) -> sa.CTE:
     """One-row CTE picking the held or offset stored incomplete round and its offset."""
     table = StoredDatasetRoundRow
     selectable_incomplete = (
+        matches,
         table.dataset_id == dataset_id,
         ~table.complete,
         _has_public_missing_task(dataset_id),
@@ -965,15 +1030,17 @@ def _stored_snapshot_query(
     held_round: DatasetRoundKey | None,
     held_digests: list[str],
     require_settled_public: bool = False,
+    filters: FacetFilter | None = None,
 ) -> sa.Select[Any]:
     """One SQL statement reading header, dependency validity, counts, completed page,
     nearest incomplete round and SQL-paged public missing tasks in one snapshot."""
     table = StoredDatasetRoundRow
     mine = table.dataset_id == dataset_id
+    matches = round_matches_facets(table.payload, table.score, filters)
     complete_total = (
         sa.select(sa.func.count())
         .select_from(table)
-        .where(mine, table.complete)
+        .where(mine, table.complete, matches)
         .scalar_subquery()
         if section != "progress"
         else sa.literal(0)
@@ -981,37 +1048,41 @@ def _stored_snapshot_query(
     incomplete_total_sq = (
         sa.select(sa.func.count())
         .select_from(table)
-        .where(mine, ~table.complete, _has_public_missing_task(dataset_id))
+        .where(mine, ~table.complete, matches, _has_public_missing_task(dataset_id))
         .scalar_subquery()
         if section != "completed"
         else sa.literal(0)
     )
-    ranked_page = (
-        sa.select(
-            table.config_digest,
-            table.round_pool,
-            table.round_number,
-            table.score,
-            table.completed_at,
-            table.covered_tasks,
-            table.payload,
+    ranked = sa.select(
+        table.config_digest,
+        table.round_pool,
+        table.round_number,
+        table.score,
+        table.completed_at,
+        table.covered_tasks,
+        table.payload,
+    ).where(mine, table.complete, sa.true() if section != "progress" else sa.false())
+    if filters is not None:
+        # Window over the entire order before dropping any nonmatching round.
+        ordered = ranked.add_columns(
+            sa.func.row_number()
+            .over(order_by=complete_round_order(table))
+            .label("rank"),
+            matches.label("matches"),
+        ).subquery()
+        ranked = sa.select(ordered).where(ordered.c.matches).order_by(ordered.c.rank)
+    else:
+        ranked = ranked.add_columns(sa.null().label("rank")).order_by(
+            *complete_round_order(table)
         )
-        .where(
-            mine,
-            table.complete,
-            sa.true() if section != "progress" else sa.false(),
-        )
-        .order_by(*complete_round_order(table))
-        .limit(limit)
-        .offset(offset)
-        .cte("stored_round_page")
-    )
+    ranked_page = ranked.limit(limit).offset(offset).cte("stored_round_page")
     nearest = _nearest_stored_cte(
         dataset_id,
         incomplete_offset,
         section=section,
         held_round=held_round,
         digests=held_digests,
+        matches=matches,
     )
     latest_analysis = (
         sa.select(Analysis.analysis_id)
@@ -1095,6 +1166,7 @@ def _stored_snapshot_query(
             ),
             complete_total.label("total"),
             incomplete_total_sq.label("progress_total"),
+            ranked_page.c.rank,
             ranked_page.c.config_digest,
             ranked_page.c.round_pool,
             ranked_page.c.round_number,
@@ -1173,6 +1245,7 @@ async def stored_dataset_leaderboard(
     section: Literal["all", "completed", "progress"] = "all",
     held_round: DatasetRoundKey | None = None,
     require_settled_public: bool = False,
+    filters: FacetFilter | None = None,
 ) -> DatasetLeaderboard:
     """Read a public dataset's Standard leaderboard from stored rows only, or answer
     Building when unbuilt, definition-marked or revoked; every reader gets one board."""
@@ -1193,6 +1266,22 @@ async def stored_dataset_leaderboard(
             "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
+    if requires_workflow_enrichment(filters):
+        # Earlier builds stored the summary before rounds carried counted step
+        # scores. A missing score is ambiguous until the row has been rebuilt.
+        rebuilt = sa.exists().where(
+            AnalyzeBoardPart.board_id == header.board_id,
+            AnalyzeBoardPart.part == WORKFLOWS,
+        ) & ~sa.exists().where(
+            StoredDatasetRoundRow.dataset_id == dataset_id,
+            StoredDatasetRoundRow.payload[WORKFLOW_ENRICHED].is_(None),
+        )
+        if not await session.scalar(sa.select(rebuilt)):
+            logger.info(
+                "leaderboard_building kind=dataset owner=%s reason=workflows",
+                dataset_id,
+            )
+            return DatasetLeaderboard([], 0, 0, None, building=True)
     has_mark = bool(marks)
     if header.task_count == 0 and not require_settled_public:
         return DatasetLeaderboard(
@@ -1249,6 +1338,7 @@ async def stored_dataset_leaderboard(
             held_round=held_round,
             held_digests=held_digests,
             require_settled_public=require_settled_public,
+            filters=filters,
         ),
         offered.subquery(),
     )
@@ -1330,6 +1420,9 @@ async def stored_dataset_leaderboard(
         )
         for index, row in enumerate(ranked_rows)
     ]
+    if filters is not None:
+        for item, source in zip(rows, ranked_rows, strict=True):
+            item.rank = source["rank"]
     progress = (
         _project_stored_progress(
             first,

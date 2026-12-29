@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
@@ -974,6 +975,59 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
     }
 
 
+@pytest.mark.parametrize("complete", [True, False])
+async def test_workflow_part_can_predate_round_enrichment(
+    monkeypatch: pytest.MonkeyPatch, complete: bool
+) -> None:
+    """A data mark can leave a workflow summary beside a round without step data."""
+    from selected_reads_support import selected_rows
+
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.leaderboard_facets import FacetFilter
+
+    header = _header(uuid4())
+    _wire_stored_read(monkeypatch, marks={header.board_id: ("digest", "data")})
+    row = _stored_row(
+        header.dataset_id,
+        complete=complete,
+        missing_ordinals=None if complete else [0],
+        covered_tasks=4 if complete else 3,
+    )
+    row.payload["competitor_kind"] = "single"
+    part = AnalyzeBoardPart(
+        board_id=header.board_id,
+        part='["workflows"]',
+        digest="old",
+        content={"counts": {"single": 1}},
+    )
+    stored = [header, part, row, _stored_row(uuid4())]
+
+    async def ready(statement: Any) -> bool:
+        """Apply the scalar predicate to the stored rows for this header."""
+
+        def exists(element: Any, **kw: Any) -> Any:
+            """Evaluate each independent EXISTS against its own table."""
+            if isinstance(element, sa.sql.selectable.Exists):
+                query = element.element.element.with_only_columns(sa.literal(1))
+                return sa.literal(bool(selected_rows(query, stored)))
+            return None
+
+        condition = sa.sql.visitors.replacement_traverse(
+            statement.selected_columns[0], {}, exists
+        )
+        check = sa.select(StoredDatasetRounds.dataset_id).where(condition)
+        return bool(selected_rows(check, stored))
+
+    session = _ScriptedSession(
+        header=header, scalars=[header.task_ids], executed=[_snapshot_rows()]
+    )
+    monkeypatch.setattr(session, "scalar", ready)
+    filters = FacetFilter(step="verify", max_score=0, include_unscored=True)
+    assert (await _read(session, header.dataset_id, filters=filters)).building
+    row.payload["workflow_enriched"] = True
+    assert not (await _read(session, header.dataset_id, filters=filters)).building
+
+
 async def test_regrade_preserves_both_access_dependencies() -> None:
     """A replacement grade keeps both trials as access dependencies."""
     dataset, task, root, grade = uuid4(), uuid4(), uuid4(), uuid4()
@@ -1303,7 +1357,7 @@ async def test_round_step_scores_follow_the_counted_grade() -> None:
     assert stored.payload.get("workflow_enriched") is True
     public = stored_dataset_rounds.public_round(stored, task_count=1, observed={})
     assert public["step_scores"] == {"review": 0.5}
-    assert "counted" not in public and "workflow_enriched" not in public
+    assert "counted" not in public and public.get("workflow_enriched") is True
 
 
 async def test_live_round_steps_stay_with_their_round(

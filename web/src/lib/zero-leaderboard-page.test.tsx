@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -10,6 +11,7 @@ import { markContent, startNavigation } from "./page-reads";
 import { fallbacks, loads, visitFresh } from "@/test/beacons";
 import { resetVisibility, showDocument } from "@/test/visibility";
 import type { LeaderboardReason } from "./zero-fallback.test-support";
+import type { SeatPredicate } from "./leaderboard-facets";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
@@ -828,5 +830,117 @@ describe("fallback reasons", () => {
     synced.zero = undefined;
     render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
     expect(fallbacks()).toEqual([]);
+  });
+});
+
+describe("team facet pages", () => {
+  const golden = JSON.parse(readFileSync("../services/api/tests/fixtures/team_leaderboard_facets.json", "utf8")).page;
+  const items = golden.items.map((row: { rank: number }) => ({
+    ...groupPage.items[0], ...row, configuration_id: String(row.rank),
+  }));
+  const base = pageRow({ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }, { items, total: items.length });
+  const legacy = { ...base, page: { ...base.page, incomplete: [], workflows: golden.workflows } };
+  const row = { ...legacy, page: { ...legacy.page, workflow_enriched: true } };
+  const query = { filters: golden.filters, offset: golden.cut.offset, limit: golden.cut.limit };
+
+  /** Try the same complete replica with each filter list. */
+  const read = (seat_filters: SeatPredicate[]) => pageForRead(row, { filters: { seat_filters } });
+
+  it("requires enriched pages for workflow filters even when an old page carries a summary", () => {
+    for (const filters of [{ competitor_kind: "single" as const }, { seat_filters: [{ role: ["builder"] }] },
+      { step: "build", min_score: 0 }, { step: "build", max_score: 0, include_unscored: true }]) {
+      expect(pageForRead(legacy, { filters })).toBeUndefined();
+      expect(pageForRead(row, { filters })).toBeDefined();
+    }
+    expect(pageForRead(legacy, { filters: { step: "build" } })).toBeDefined();
+    expect(pageForRead(legacy, { filters: { min_score: 0 } })).toBeDefined();
+    expect(pageForRead(row, query)).not.toHaveProperty("workflow_enriched");
+  });
+
+  it("leaves invalid bounds and text to REST even when unscored rows could match", () => {
+    for (const filters of [{ min_score: 1, max_score: 0 }, { min_score: Number.NaN }, { max_score: Infinity }, { step: "x\0" }]) {
+      expect(pageForRead(row, { filters: { ...filters, include_unscored: true } })).toBeUndefined();
+    }
+    for (const bad of ["\0", "\ud800", "\udfff"]) {
+      expect(read([{ role: [bad] }])).toBeUndefined();
+      expect(read([{ labels: { [bad]: ["ok"] } }])).toBeUndefined();
+      expect(read([{ labels: { key: [bad] } }])).toBeUndefined();
+    }
+    expect(read([{ role: ["🛠"] }])?.total).toBe(0);
+  });
+
+  it("filters seats on browsers without String.isWellFormed", () => {
+    const method = Object.getOwnPropertyDescriptor(String.prototype, "isWellFormed");
+    Reflect.deleteProperty(String.prototype, "isWellFormed");
+    try {
+      const roles = [{ role: ["builder", "🛠"] }];
+      expect(() => read(roles)).not.toThrow();
+      expect(read(roles)?.total).toBe(3);
+      expect(read([{ role: ["x\ud800y"] }])).toBeUndefined();
+    } finally {
+      if (method) Object.defineProperty(String.prototype, "isWellFormed", method);
+    }
+  });
+
+  it("defers oversized UTF-8 filters to REST at the byte boundary", () => {
+    const value = "é".repeat(2035) + "x";
+    const atLimit = [{ role: ["builder", value] }];
+    expect(new TextEncoder().encode(JSON.stringify(atLimit))).toHaveLength(4096);
+    expect(read(atLimit)?.total).toBe(3);
+    expect(read([{ role: ["builder", value + "x"] }])).toBeUndefined();
+  });
+
+  it("counts label keys across distinct predicates even when their names repeat", () => {
+    const labels = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [String(i), ["x"]]));
+    const left = { labels, role: ["builder"] }, right = { labels, role: ["lead"] };
+    expect(read([left, right, left])?.total).toBe(0);
+    expect(read([left, { ...right, labels: { ...labels, extra: ["x"] } }])).toBeUndefined();
+  });
+
+  it("counts distinct field and label choices across the entire filter", () => {
+    const values = Array.from({ length: 64 }, (_, i) => String(i));
+    const left = { model: values };
+    expect(read([left, { labels: { rung: [...values, "0"] } }, left])?.total).toBe(0);
+    expect(read([left, { labels: { rung: [...values, "64"] } }])).toBeUndefined();
+  });
+
+  it("defers invalid predicates to REST and counts equivalent predicates once", () => {
+    const predicates = Array.from({ length: 16 }, (_, i) => ({ role: ["builder", String(i)] }));
+    expect(read([{}])).toBeUndefined();
+    expect(read([{ role: [], labels: { rung: [] } }])).toBeUndefined();
+    expect(read([...predicates, { role: ["builder"] }])).toBeUndefined();
+    expect(read([...predicates, { role: ["0", "builder", "0"], labels: { empty: [] } }])?.total).toBe(3);
+  });
+
+  it("cuts the same filtered ranks and total as REST before paging", () => {
+    const page = pageForRead(row, query);
+    expect({ ranks: page?.items.map((item) => item.rank), total: page?.total,
+      offset: page?.offset, limit: page?.limit }).toEqual(golden.cut);
+  });
+
+  it("recuts a single subscription as filters and replica metadata change", () => {
+    const replica = pageReplica(() => row);
+    synced.zero = replica;
+    const view = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK, ...query }} />);
+    expect(out().ids).toEqual([4]);
+    view.rerender(<Probe input={{ benchmarkId: PAGE_BENCHMARK, filters: { competitor_kind: "single" } }} />);
+    expect(out().ids).toEqual([1]);
+    expect(replica.requests).toHaveLength(1);
+    act(() => replica.publish(() => base));
+    expect(out().ids).toBeUndefined();
+    expect(out().fallback).toBe(true);
+  });
+
+  it("retains the requested column order across matching ranks", () => {
+    const page = pageForRead(row, { ...query, sort: ["rank:desc"] });
+    expect(page?.items.map((item) => item.rank)).toEqual([2]);
+  });
+
+  it("falls back when a filtered replica lacks workflows or a team roster off page", () => {
+    expect(pageForRead(base, query)).toBeUndefined();
+    const old = { ...row, page: { ...row.page, items: items.map((item: { rank: number }) =>
+      item.rank === 4 ? { ...item, team: undefined } : item) } };
+    expect(pageForRead(old, query)).toBeUndefined();
+    expect(pageForRead(old, {})).toBeDefined();
   });
 });

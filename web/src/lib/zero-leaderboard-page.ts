@@ -7,6 +7,8 @@ import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@ta
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { hasFacetFilters, matchingIndices, replicaCompetitors, requiresWorkflowEnrichment } from "@/data/leaderboard-filters";
+import type { FacetFilters } from "./leaderboard-facets";
 import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
 import { afterCurrentQueryReads, liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
@@ -23,7 +25,7 @@ const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), parti
 const datasetRowSchema = z.object({ datasetId: z.string(), groupId: z.string(), partitionId: z.string(), page: storedPageSchema, ...storedColumns });
 const modelRowSchema = z.object({ settingsId: z.string(), page: storedModelGroupPageSchema, ...storedColumns });
 type PageRow = z.infer<typeof rowSchema> | z.infer<typeof datasetRowSchema> | z.infer<typeof modelRowSchema>;
-type Cut = { revision?: string | null; offset?: number; limit?: number; sort?: readonly string[] };
+type Cut = { filters?: FacetFilters; revision?: string | null; offset?: number; limit?: number; sort?: readonly string[] };
 /** A Standard group's page; a null group or partition is the first group and its default partition. */
 type StandardInput = { benchmarkId: string; groupId?: string | null; partitionId?: string | null } & Cut;
 /** A dataset group's page; a dataset page always names its group, and a null partition its only one. */
@@ -85,18 +87,32 @@ function nextRevocationBoundary(previous: number) {
   return lastLeaderboardRevocation;
 }
 
-/** The stored page cut for one read: the viewer's single-column order, offset and limit applied to the stored rows;
- *  undefined when only REST can answer (a named revision, two or more sort keys, a column with no stored order). */
-export function pageForRead<P extends { items: unknown[] }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
-  { revision = null, offset = 0, limit = PAGE_SIZE, sort = [] }: Cut): P | undefined {
+/** Filter the stored order before paging. Let REST handle revisions, unsupported sorts and missing facets. */
+export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]; workflows?: unknown; workflow_enriched?: boolean }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
+  { revision = null, offset = 0, limit = PAGE_SIZE, sort = [], filters }: Cut): P | undefined {
   if (revision !== null || sort.length > 1) return undefined;
   const order = sort.length ? row.pageOrders[sort[0]] : undefined;
   if (sort.length && !order) return undefined;
-  const items = order ? order.map((index) => row.page.items[index]) : row.page.items;
+  const page = row.page;
+  if (requiresWorkflowEnrichment(filters) && page.workflow_enriched !== true) return undefined;
+  let items = order ? order.map((index) => page.items[index]) : page.items;
+  let filtered;
+  if (hasFacetFilters(filters)) {
+    if (!page.workflows || !page.incomplete) return undefined;
+    const candidates = replicaCompetitors([...items, ...page.incomplete]);
+    if (!candidates) return undefined;
+    const matches = matchingIndices(candidates, filters);
+    if (!matches) return undefined;
+    const incomplete = page.incomplete.filter((_, index) => matches.has(items.length + index));
+    items = items.filter((_, index) => matches.has(index));
+    filtered = { total: items.length, incomplete };
+  }
   // The replica publishes only the board's own row, so its page and its board share one time.
   const computed_at = new Date(row.computedAt).toISOString();
-  return { ...row.page, items: items.slice(offset, offset + limit), limit, offset,
+  const result = { ...page, ...filtered, items: items.slice(offset, offset + limit), limit, offset,
     scores_updating: row.scoresUpdating, scores_stale: row.scoresStale, computed_at, board_computed_at: computed_at };
+  delete result.workflow_enriched;
+  return result;
 }
 
 /** Share an existing read only with descendants using the same viewer, replica and stored page. */
@@ -124,16 +140,16 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   const owned = useOwnedZeroLeaderboardPage(input, enabled && !shared);
   const read = shared ? inherited.read : owned;
   // The inherited read was cut for its owner's sort, offset and limit; cut it again for this caller's.
-  const { revision, offset, limit } = input;
+  const { revision, offset, limit, filters } = input;
   const sortKey = input.sort?.join(",") ?? "";
   const selection = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const page = useMemo(/** Attach evidence references to this viewer's page cut. */ () => {
     if (!read.row) return undefined;
-    const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, limit, sort: sortKey ? sortKey.split(",") : [] });
+    const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, limit, filters, sort: sortKey ? sortKey.split(",") : [] });
     if (!cut || !selection || !cut.evidence_board_id) return cut;
     const evidence_ref = {page: selection, pageId: read.row.pageId, boardId: cut.evidence_board_id};
     return {...cut, items: cut.items.map(/** Bind a ranked row to its page version. */ row => ({...row, evidence_ref})), incomplete: cut.incomplete.map(/** Bind an incomplete row to its page version. */ row => ({...row, evidence_ref}))};
-  }, [read.row, revision, offset, limit, sortKey, selection]);
+  }, [read.row, revision, offset, limit, filters, sortKey, selection]);
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
   const uncut = enabled && !!read.row && !page;
   useReportFallback(selection && uncut ? pageRead(selection).name : undefined, uncut ? "uncut" : undefined);

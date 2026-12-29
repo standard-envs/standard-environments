@@ -1,3 +1,5 @@
+import type { FacetFilters } from "@/lib/leaderboard-facets";
+import { appendFacetFilters, competitorSchema, workflowsSchema, type Workflows } from "./leaderboard-filters";
 import { humanPreferenceFromWire, type HumanPreference } from "@/lib/human-preference";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { trimSearchSeparators } from "../../../services/zero/src/search-words";
@@ -200,7 +202,16 @@ export interface DatasetLeaderboardContributor {
   readonly taskCount: number;
 }
 
-export interface DatasetLeaderboardRow {
+/** Map the public seat and step fields shared by completed rounds and progress. */
+function roundFacets(row: z.infer<typeof competitorSchema>) {
+  return {
+    ...(row.competitor_kind && { competitorKind: row.competitor_kind }),
+    ...(row.team && { team: row.team }), ...(row.step_scores && { stepScores: row.step_scores }),
+  };
+}
+
+export interface DatasetLeaderboardRow extends ReturnType<typeof roundFacets> {
+  readonly rank?: number;
   readonly configuration: LeaderboardConfiguration;
   readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
@@ -232,7 +243,7 @@ export interface DatasetLeaderboardMissingTask {
 /** The public key a Library panel passes back when planning or converting its round. */
 type DatasetRoundKey = z.infer<typeof datasetRoundKeyWireSchema>;
 
-export interface DatasetLeaderboardProgress {
+export interface DatasetLeaderboardProgress extends ReturnType<typeof roundFacets> {
   readonly configuration: DatasetLeaderboardProgressConfiguration;
   readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
@@ -272,6 +283,7 @@ export interface DatasetLeaderboardProgressConfiguration
 }
 
 export interface DatasetLeaderboardPage {
+  readonly workflows?: Workflows;
   readonly items: readonly DatasetLeaderboardRow[];
   readonly total: number;
   readonly limit: number;
@@ -286,6 +298,7 @@ export interface DatasetLeaderboardPage {
 }
 
 export interface DatasetLeaderboardQuery {
+  readonly filters?: FacetFilters;
   readonly section?: "all" | "completed" | "progress";
   readonly limit?: number;
   readonly offset?: number;
@@ -371,7 +384,7 @@ const datasetRoundKeyWireSchema = z.object({
 });
 
 /** One incomplete round as every leaderboard view's progress answers it. */
-const datasetLeaderboardProgressWireSchema = z.object({
+const datasetLeaderboardProgressWireSchema = competitorSchema.extend({
   configuration: datasetLeaderboardProgressConfigurationWireSchema,
   contributors: datasetLeaderboardContributorsWireSchema,
   round_number: z.number().int().positive(),
@@ -392,7 +405,9 @@ const datasetLeaderboardProgressWireSchema = z.object({
 });
 
 const datasetLeaderboardWireSchema = z.object({
-  items: z.array(z.object({
+  workflows: workflowsSchema,
+  items: z.array(competitorSchema.extend({
+    rank: z.number().int().positive().optional(),
     configuration: leaderboardConfigurationWireSchema,
     contributors: datasetLeaderboardContributorsWireSchema,
     round_number: z.number().int().positive(),
@@ -452,6 +467,7 @@ function progressFromWire(
   wire: z.infer<typeof datasetLeaderboardProgressWireSchema>,
 ): DatasetLeaderboardProgress {
   return {
+    ...roundFacets(wire),
     configuration: leaderboardProgressConfigurationFromWire(wire.configuration),
     contributors: contributorsFromWire(wire.contributors),
     roundNumber: wire.round_number,
@@ -761,6 +777,7 @@ export async function fetchDatasetLeaderboard(
     missing_limit: String(query.missingLimit ?? 20),
     missing_offset: String(query.missingOffset ?? 0),
   });
+  appendFacetFilters(params, query.filters);
   if (query.section) params.set("section", query.section);
   if (query.heldRound) {
     params.set("config_digest", query.heldRound.config_digest);
@@ -781,6 +798,7 @@ async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promi
 export function datasetLeaderboardFromWire(payload: unknown): DatasetLeaderboardPage {
   const page = datasetLeaderboardWireSchema.parse(payload);
   return {
+    workflows: page.workflows,
     total: page.total,
     limit: page.limit,
     offset: page.offset,
@@ -795,6 +813,7 @@ export function datasetLeaderboardFromWire(payload: unknown): DatasetLeaderboard
       ? progressFromWire(page.nearest_incomplete_round)
       : null,
     items: page.items.map((row) => ({
+      ...roundFacets(row), rank: row.rank,
       configuration: leaderboardConfigurationFromWire(row.configuration),
       contributors: contributorsFromWire(row.contributors),
       roundNumber: row.round_number,
@@ -1057,9 +1076,13 @@ export const MAX_INLINE_COMPLETED_ROUNDS = 1_000;
 export async function fetchAllDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,
+  filters?: FacetFilters,
 ): Promise<DatasetLeaderboardPage | undefined> {
   if (datasetId === DERIVED_CORPUS_ID) return undefined;
-  return readDatasetLeaderboard(`/datasets/${encodeURIComponent(datasetId)}/leaderboard/snapshot`, signal);
+  const params = new URLSearchParams();
+  appendFacetFilters(params, filters);
+  const suffix = params.toString() ? `?${params}` : "";
+  return readDatasetLeaderboard(`/datasets/${encodeURIComponent(datasetId)}/leaderboard/snapshot${suffix}`, signal);
 }
 
 /* ── the corpus task list ─────────────────────────────────────────────── */

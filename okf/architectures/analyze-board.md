@@ -748,8 +748,26 @@ The rounds builder labels complete rounds and incomplete rounds with public gaps
 It stores their facets in the header's `["workflows"]` part in the same commit as the rows,
 skipping the part write when its digest matches. Startup marks an unmarked header if the
 part is missing or a row payload lacks `workflow_enriched`. Live windows with seat maps
-include offered team peers in the label calculation. Published rounds predating the part
-use stored configurations for those labels. Stored answers skip both enrichment reads.
+include offered team peers in the label calculation. Reads that can serve published
+rounds predating the part use stored configurations for those labels.
+Stored answers skip both enrichment reads.
+
+For filtered dataset rounds, `_stored_snapshot_query` numbers completed rounds in
+`complete_round_order` before filtering. The same SQL predicate selects the page,
+counts matches and limits held or nearest progress to matching rounds with public gaps.
+Both dataset leaderboard GETs check for the header's `["workflows"]` part before
+reading round configurations when a request specifies a competitor kind other than
+`all`, a nonempty seat filter or a named step with a minimum or maximum score.
+The first workflow builds stored that part without counted step scores. Both GETs
+return Building with empty rows if the part is absent or any stored round for that
+dataset lacks `workflow_enriched`, even with `include_unscored=true`. The check stops
+at the first missing marker and can inspect every round on a rebuilt dataset.
+An overall score bound or a step without bounds does not by itself require this check.
+The [seat filter rules](../datasets/custom-benchmarks.md#leaderboard-filters) limit
+each match to 16 distinct seat lookups. The API checks the decoded byte length
+before parsing and counts label keys and choices across those lookups before
+building SQL. PostgreSQL receives field choices as text arrays and each predicate's
+label choices as one JSON object.
 
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
 the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no

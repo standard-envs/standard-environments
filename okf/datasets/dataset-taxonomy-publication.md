@@ -698,7 +698,8 @@ incomplete, else the `incomplete_offset` entry. The key carries the published di
 statement finds the stored digests that publish as it (`_held_round_digests`), and no later score
 changes them. The page statement then picks that round and its place among the incomplete rounds
 in its own snapshot (`_nearest_incomplete`), so a score committed between the two statements
-cannot answer another round. A read with no key makes the same single statement as before.
+cannot answer another round. A read with no key skips the digest lookup for a held
+round. Kind and seat filters have a separate [lookup for older rounds](../architectures/analyze-board.md#a-public-datasets-group-boards).
 Completion planning still takes `config_digest` alone as the configuration at the panel's
 position. Neither route limits the digest's length. A digest naming no round reads as no key
 here, and completion refuses it as a round that moved. A non-public missing task, or one this viewer
@@ -1222,6 +1223,9 @@ which returns at most 1,000 rows and a generation timestamp. Progress is a separ
 For a usable non-Building progress answer, the browser combines each score status
 flag with the completed snapshot, so either section can show the matching notice.
 The original endpoint defaults to the combined response for existing API callers.
+Both reads accept the [leaderboard filters](custom-benchmarks.md#leaderboard-filters).
+Filtered completed rounds carry their one-based position in the full order, including
+tie breakers. Progress offsets count matching incomplete rounds with public gaps.
 Both public and private browser reads use the [shared query client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
 
 Community leaderboards materialize retry ancestry, root ordering and attempt
@@ -1258,7 +1262,11 @@ maintained in-commit by `settle_stored_dataset_rounds()`, while `gap_task_ids` a
 ADR-0053; affects both REST routes and the Benchmarks Library Standard view on every lane); a
 `data` or held
 `score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
-lands. Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
+lands. On both routes, a specific competitor kind, a nonempty seat filter or a score bound
+on a named step also requires the header's [workflows part](../architectures/analyze-board.md).
+If it is missing or any stored round for this dataset lacks `workflow_enriched`,
+those requests return `building: true` with no rows, even with a data or score mark.
+Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
 (`round_completion._round_gap`) also read the settled stored board in one snapshot via
 `stored_dataset_leaderboard(..., missing_limit=ALL_ROWS, section="progress",
 require_settled_public=True)` while `_has_hidden_pinned_member`, `_dataset_queued` (direct and

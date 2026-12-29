@@ -5,10 +5,114 @@ Both suites assert one fixture, so a change here changes that file with it.
 import json
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, FiniteFloat, field_validator
+
+from ge_api.schemas import BenchmarkLeaderboardRow, CompetitorKind
 
 Row = Mapping[str, Any]
-SEAT_FIELDS = ("seat", "role", "model", "reasoning", "harness")
+
+# On 2026-12-29 a query of about 9 KB produced 1,000 correlated EXISTS clauses.
+# Each distinct predicate adds a seat scan before paging.
+MAX_SEAT_FILTERS = 16
+# On 2026-12-29 a single predicate could still supply unbounded label keys
+# and choices for every seat in the count and page.
+MAX_SEAT_FILTERS_BYTES = 4096
+MAX_SEAT_LABEL_KEYS = 64
+MAX_SEAT_CHOICES = 128
+
+
+def _filter_text(value: str) -> str:
+    """PostgreSQL text and JSONB need valid UTF-8 without NUL."""
+    value.encode("utf-8")
+    if "\0" in value:
+        raise ValueError("NUL in leaderboard filter")
+    return value
+
+
+FilterText = Annotated[str, AfterValidator(_filter_text)]
+
+
+class SeatPredicate(BaseModel):
+    """Lists of allowed values, all matched on one seat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seat: list[FilterText] = []
+    role: list[FilterText] = []
+    model: list[FilterText] = []
+    reasoning: list[FilterText] = []
+    harness: list[FilterText] = []
+    labels: dict[FilterText, list[FilterText]] = {}
+
+
+class FacetFilter(BaseModel):
+    """The same parsed filter feeds stored rounds and typed leaderboard pages."""
+
+    seat_filters: list[SeatPredicate] = []
+    competitor_kind: CompetitorKind | Literal["all"] = "all"
+    step: FilterText = ""
+    min_score: FiniteFloat | None = None
+    max_score: FiniteFloat | None = None
+    include_unscored: bool = False
+
+    @field_validator("seat_filters")
+    @classmethod
+    def distinct_predicates(
+        cls, predicates: list[SeatPredicate]
+    ) -> list[SeatPredicate]:
+        """Count equivalent choices once before building any per-seat lookups."""
+        unique: dict[str, SeatPredicate] = {}
+        label_count = choice_count = 0
+        for predicate in predicates:
+            fields = {
+                key: sorted(set(values))
+                for key in SEAT_FIELDS
+                if (values := getattr(predicate, key))
+            }
+            labels = {
+                key: sorted(set(values))
+                for key, values in sorted(predicate.labels.items())
+                if values
+            }
+            if not fields and not labels:
+                raise ValueError("Empty seat predicate")
+            normalized = SeatPredicate(labels=labels, **fields)
+            identity = normalized.model_dump_json()
+            if identity in unique:
+                continue
+            unique[identity] = normalized
+            label_count += len(labels)
+            choice_count += sum(map(len, fields.values())) + sum(
+                map(len, labels.values())
+            )
+            if len(unique) > MAX_SEAT_FILTERS:
+                raise ValueError("Too many distinct seat predicates")
+            if label_count > MAX_SEAT_LABEL_KEYS or choice_count > MAX_SEAT_CHOICES:
+                raise ValueError("Too many seat filter labels or choices")
+        return list(unique.values())
+
+
+def requires_workflow_enrichment(filters: FacetFilter | None) -> bool:
+    """Only kind, seat and bounded step matches need data from the workflow build."""
+    return filters is not None and (
+        filters.competitor_kind != "all"
+        or bool(filters.seat_filters)
+        or (
+            bool(filters.step)
+            and (filters.min_score is not None or filters.max_score is not None)
+        )
+    )
+
+
+SEAT_FIELDS = {
+    name: {"seat": "name", "reasoning": "effective_reasoning", "harness": "cli"}.get(
+        name, name
+    )
+    for name in SeatPredicate.model_fields
+    if name != "labels"
+}
 
 
 def _seats(row: Row) -> list[Mapping[str, Any]]:
@@ -20,13 +124,7 @@ def _seats(row: Row) -> list[Mapping[str, Any]]:
 
 def _seat_value(seat: Mapping[str, Any], field: str) -> Any:
     """The seat field a predicate names; harness is the cli."""
-    if field == "seat":
-        return seat.get("name")
-    if field == "reasoning":
-        return seat.get("effective_reasoning")
-    if field == "harness":
-        return seat.get("cli")
-    return seat.get(field)
+    return seat.get(SEAT_FIELDS[field])
 
 
 def _matches(seat: Mapping[str, Any], predicate: Mapping[str, Any]) -> bool:
@@ -52,9 +150,12 @@ def _predicates_hold(
 
 
 def _score(row: Row, step: str | None) -> float | None:
-    """The step's own score when one is selected, else the row's mean."""
+    """Use the selected step score, otherwise the mean, round score or score so far."""
     if not step:
-        return row.get("mean_score")
+        for field in ("mean_score", "score", "score_so_far"):
+            if row.get(field) is not None:
+                return row[field]
+        return None
     scores = row.get("step_scores") or {}
     return scores.get(step)
 
@@ -81,6 +182,19 @@ def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[
             continue
         kept.append(row)
     return sorted(kept, key=lambda row: (row.get("rank") is None, row.get("rank")))
+
+
+def filtered_rows[T: BenchmarkLeaderboardRow](
+    rows: list[T], filters: FacetFilter | None
+) -> list[T]:
+    """Match public facets without serializing evidence or replacing row objects."""
+    if filters is None:
+        return rows
+    fields = {"rank", "mean_score", "competitor_kind", "team", "step_scores"}
+    candidates = [{"row": row, **row.model_dump(include=fields)} for row in rows]
+    return [
+        item["row"] for item in filter_competitors(candidates, filters.model_dump())
+    ]
 
 
 def _bucket_values(row: Row, group_by: str) -> list[str]:

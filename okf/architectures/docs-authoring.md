@@ -515,6 +515,8 @@ while a public run is still in progress), and shows the Building notice until it
 publish build finishes (2026-12-01, STA-135).
 The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns control and
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
+Both guides describe the leaderboard GET filters, their validation limits, preserved
+ranks, group totals and when filtered reads can return Building.
 The Custom benchmarks and repository guides describe imported grades in
 the usual trial count and say an owner's imports, ungraded ones too, sit in a
 task's graded runs and the Runs list.

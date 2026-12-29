@@ -36,6 +36,11 @@ from ge_api.services.analyze_rebuild import Owner
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
+from ge_api.services.leaderboard_facets import (
+    FacetFilter,
+    filtered_rows,
+    requires_workflow_enrichment,
+)
 from ge_api.services.leaderboard_groups import (
     UNKNOWN_PARTITION,
     saved_groups,
@@ -43,7 +48,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
-from ge_api.services.leaderboard_workflows import workflow_descriptor
+from ge_api.services.leaderboard_workflows import WORKFLOW_ENRICHED, workflow_descriptor
 from ge_api.services.observability import (
     authorize_trial_set,
     readable_trial_sets,
@@ -433,11 +438,15 @@ def stored_page_window[PageT: BenchmarkLeaderboardPage](
     stale: bool,
     computed_at: datetime,
     board_computed_at: datetime,
+    filters: FacetFilter | None = None,
 ) -> PageT:
     """Sort and slice an authorized page while preserving its saved descriptor."""
+    rows = filtered_rows(page.items, filters)
     return page.model_copy(
         update={
-            "items": sort_rows(page.items, sort)[offset : offset + limit],
+            "items": sort_rows(rows, sort)[offset : offset + limit],
+            "total": len(rows) if filters is not None else page.total,
+            "incomplete": filtered_rows(page.incomplete, filters),
             "limit": limit,
             "offset": offset,
             "scores_updating": updating,
@@ -460,6 +469,7 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     offset: int,
     limit: int,
     table: Any,
+    filters: FacetFilter | None = None,
 ) -> PageT | None:
     """A stored row's page cut for this read, asking nothing; Building while a build
     replaces it; None, logged, for a viewer, damaged evidence or an old schema."""
@@ -521,6 +531,13 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     if current is None:
         # A build replaced the page between the reads; its `leaderboard:` wake follows.
         return building("coverage")
+    if (
+        requires_workflow_enrichment(filters)
+        and isinstance(current[0], dict)
+        and not current[0].get(WORKFLOW_ENRICHED)
+    ):
+        store_read(owner, "workflows")
+        return None
     page_data = deepcopy(current[0])
     if not isinstance(page_data, dict) or not await restore_evidence(
         session, stored.board_id, page_data, stored.page_id, parts=current[2] or {}
@@ -540,6 +557,7 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     updating, stale = flags
     return stored_page_window(
         page,
+        filters=filters,
         sort=sort,
         offset=offset,
         limit=limit,
@@ -561,6 +579,7 @@ async def stored_leaderboard_page(
     sort: Sequence[SortKey],
     offset: int,
     limit: int,
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage | None:
     """The stored page cut for this read; Building while its build runs; None for an
     older revision, no group, an unsaved group or a narrower viewer."""
@@ -691,6 +710,7 @@ async def stored_leaderboard_page(
         offset=offset,
         limit=limit,
         table=AnalyzeGroupStats,
+        filters=filters,
     )
 
 
@@ -704,6 +724,7 @@ async def stored_dataset_page(
     sort: Sequence[SortKey],
     offset: int,
     limit: int,
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage | None:
     """A dataset group's stored page cut for this read; Building while its build runs;
     None when the caller's fold answers. A group has one partition."""
@@ -750,6 +771,7 @@ async def stored_dataset_page(
         offset=offset,
         limit=limit,
         table=AnalyzeDatasetStats,
+        filters=filters,
     )
 
 

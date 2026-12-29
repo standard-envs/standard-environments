@@ -5,7 +5,8 @@ import json
 from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import UUID
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -21,6 +22,7 @@ from ge_api.schemas import (
     LeaderboardGroupTaskChoice,
 )
 from ge_api.services import leaderboard_groups as subject
+from ge_api.services.leaderboard_facets import FacetFilter
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
     ScoredConfiguration,
@@ -666,6 +668,68 @@ async def test_group_page_scores_the_chosen_partition(monkeypatch: object) -> No
     assert page.scores_stale is False
     assert page.ignore_task_versions is False
     assert asked == [(0, 5, True)]
+
+
+async def test_live_group_filters_ranked_and_unfinished_before_paging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Removing the leader shifts the slice, keeps ranks and filters progress too."""
+    source = _source(
+        {str(RUN): (COMBINED, "All")},
+        members=frozenset({("acme", "one"), ("acme", "two")}),
+    )
+    source.visible_tasks.append(Task(task_id=OTHER, org="acme", name="two", version=3))
+    answers = _answers(COMBINED)
+    answers["chosen"].append((source.visible_tasks[1], True))
+    answers["partitions"] = [(COMBINED, [str(RUN)], 2, 8)]
+    answers["configs"] = []
+    scored = {}
+    for i, score in enumerate((1.0, 0.75, 0.5, 0.9, 0.25)):
+        name = f"model-{i}"
+        key = json.dumps(["openai", name, "medium"])
+        config = _document("harbor", model_name=name)
+        covered = source.visible_tasks[: 2 if i < 3 else 1]
+        samples = [
+            dict(
+                _sample(),
+                config=config,
+                trial_id=uuid4(),
+                root_trial_id=uuid4(),
+                task_key=str(task.task_id),
+                executed_task_id=task.task_id,
+                task_name=task.name,
+                reward=score,
+                original_config_digest=name,
+            )
+            for task in covered
+        ]
+        answers["configs"].append((key, name, config))
+        scored[key] = ScoredConfiguration(
+            rounds=int(i < 3),
+            covered_tasks=len(covered),
+            next_round_covered_tasks=int(i >= 3),
+            mean_score=score,
+            attempts={str(task.task_id): 1 for task in covered},
+            successes={str(task.task_id): int(score == 1) for task in covered},
+            judges=[],
+            samples=samples,
+        )
+    monkeypatch.setattr(subject, "scores_state", AsyncMock(return_value=(False, False)))
+    monkeypatch.setattr(subject, "score_samples", AsyncMock(return_value=scored))
+    page = await subject.group_page(
+        _session(answers),
+        PRINCIPAL,
+        _group(task_ids=[TASK, OTHER]),
+        source,
+        COMBINED,
+        1,
+        1,
+        include_usage=False,
+        filters=FacetFilter(max_score=0.75),
+    )
+    assert [(row.rank, row.mean_score) for row in page.items] == [(3, 0.5)]
+    assert page.total == 2
+    assert [row.mean_score for row in page.incomplete] == [0.25]
 
 
 async def test_group_page_refuses_a_group_whose_member_left(

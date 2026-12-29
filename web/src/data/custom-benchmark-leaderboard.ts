@@ -1,3 +1,5 @@
+import type { FacetFilters } from "@/lib/leaderboard-facets";
+import { appendFacetFilters, competitorSchema, workflowsSchema } from "./leaderboard-filters";
 import { z } from "zod";
 import { leaderboardUsageSchema } from "@/lib/leaderboard-usage";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
@@ -10,7 +12,7 @@ export const evidenceSchema = z.array(z.object({
   task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(), completion_seconds: z.number().nullable().default(null),
 }));
 
-export const rowSchema = z.object({
+export const rowSchema = competitorSchema.extend({
   configuration_id: z.string(),
   configuration: leaderboardConfigurationWireSchema.transform(leaderboardConfigurationFromWire),
   rank: z.number().nullable(),
@@ -33,6 +35,7 @@ export const rowSchema = z.object({
 
 export const partitionSchema = z.object({ partition_id: z.string(), label: z.string(), run_group_ids: z.array(z.string()), covered_tasks: z.number(), task_count: z.number(), eligible_trials: z.number() });
 export const pageSchema = z.object({
+  workflows: workflowsSchema,
   evidence_board_id: z.string().uuid().optional(),
   group_id: z.string().nullable().optional(), partition_id: z.string().nullable().optional(),
   partitions: z.array(partitionSchema).default([]), exclusions: z.record(z.string(), z.number()).default({}),
@@ -59,7 +62,9 @@ export const storedEvidenceSchema = rowSchema.pick({evidence_count: true, eviden
   .extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
   .transform(/** Hold no samples until a referenced evidence part arrives. */ row => ({...row, evidence: row.evidence ?? []}));
 const storedRowSchema = rowSchema.omit({evidence: true}).and(storedEvidenceSchema);
-export const storedPageSchema = pageSchema.extend({items: z.array(storedRowSchema), incomplete: z.array(storedRowSchema)});
+export const storedPageSchema = pageSchema.extend({
+  workflow_enriched: z.boolean().optional(), items: z.array(storedRowSchema), incomplete: z.array(storedRowSchema),
+});
 
 /** What a page shows while its build runs; the stored page replaces it when the build lands, with no reload. */
 export const BUILDING_PAGE = "Building this leaderboard; it appears here when the build finishes.";
@@ -71,10 +76,11 @@ export type BenchmarkLeaderboardPage = z.infer<typeof pageSchema>;
 export const pageGroupId = (page: { group_id?: string | null }, asked: string | null) => page.group_id ?? asked;
 
 /** Read one page for the named revision and comparison, in the chosen column order. */
-export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId, sort }: {
-  revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[];
+export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId, sort, filters }: {
+  revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[]; filters?: FacetFilters;
 }) {
   const params = new URLSearchParams({ limit: "50", offset: String(offset) });
+  appendFacetFilters(params, filters);
   if (revision) params.set("revision", revision);
   if (groupId) params.set("group_id", groupId);
   if (partitionId) params.set("partition_id", partitionId);
@@ -135,6 +141,7 @@ export const comparisonGroupSchema = z.object({
 /** A dataset group's audience: every signed-in user (public) or only its creator (custom). */
 export type GroupKind = "public" | "custom";
 export const groupsSchema = z.object({
+  workflows: workflowsSchema,
   version: z.string(), archived: z.boolean(), groups: z.array(comparisonGroupSchema),
   tasks: z.array(z.object({ task_id: z.string(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
   run_groups: z.array(z.object({ group_id: z.string(), created_at: z.string(), eligible_trials: z.number() })),
@@ -153,7 +160,7 @@ export async function fetchLeaderboardGroups(benchmarkId: string, signal?: Abort
 
 /** Read visible saved groups without loading editor choices. */
 export async function fetchLeaderboardGroupsSummary(benchmarkId: string, signal?: AbortSignal) {
-  return groupsSchema.pick({ archived: true, groups: true, opens_group_id: true }).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups/summary`, { signal }));
+  return groupsSchema.pick({ archived: true, groups: true, opens_group_id: true, workflows: true }).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups/summary`, { signal }));
 }
 
 /** Replace saved groups against the editor's optimistic token. */

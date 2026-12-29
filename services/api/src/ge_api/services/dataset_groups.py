@@ -36,6 +36,7 @@ from ge_api.services.dataset_leaderboard import (
     creator_scope,
 )
 from ge_api.services.group_owners import dataset_owner
+from ge_api.services.leaderboard_facets import FacetFilter
 from ge_api.services.leaderboard_groups import (
     GroupEvidence,
     group_evidence,
@@ -596,6 +597,7 @@ async def _score(
     sort: Sequence[SortKey],
     evidence: sa.CTE | None = None,
     automatic: bool = False,
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """Score *group* over *scope*'s single pool, or *evidence* folded from it, as a
     custom group's page is scored."""
@@ -624,6 +626,7 @@ async def _score(
         limit,
         offset,
         sort=sort,
+        filters=filters,
     )
 
 
@@ -680,6 +683,7 @@ async def score_saved_group(
     offset: int,
     sort: Sequence[SortKey] = (),
     evidence: sa.CTE | None = None,
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """A saved group's page over its kind's pool (or *evidence*) as *viewer* sees the
     members; a board scores a public group as no one, a custom one as its creator."""
@@ -696,6 +700,7 @@ async def score_saved_group(
         sort,
         evidence,
         automatic=row.system_key == AUTOMATIC_GROUP_KEY,
+        filters=filters,
     )
 
 
@@ -709,6 +714,7 @@ async def dataset_group_page(
     limit: int,
     offset: int,
     sort: Sequence[SortKey] = (),
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """One saved group's ranked page, from the store when its rebuild left one this
     viewer may read; another user's custom group is not found."""
@@ -724,6 +730,7 @@ async def dataset_group_page(
         sort=sort,
         offset=offset,
         limit=limit,
+        filters=filters,
     ):
         return stored
     page = await score_saved_group(
@@ -741,6 +748,7 @@ async def dataset_group_page(
             _pool_creator(row, row.kind, principal.user_id),
             principal,
         ),
+        filters=filters,
     )
     board = AnalyzeDatasetStats
     built = await session.scalar(

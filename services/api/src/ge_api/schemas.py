@@ -5062,6 +5062,8 @@ class DatasetLeaderboardContributorRead(BaseModel):
 class DatasetLeaderboardRow(LeaderboardCompetitorMeta):
     """One complete community-assembled benchmark round."""
 
+    rank: int | None = Field(default=None, exclude_if=_omit_empty)
+
     configuration: DatasetLeaderboardConfigurationRead
     contributors: list[DatasetLeaderboardContributorRead]
     round_number: int = Field(ge=1)
