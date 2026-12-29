@@ -22,6 +22,7 @@ import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate"
 import {
   connectionStringFrom,
   parsePostgresConnectionString,
+  tailscaleHostOf,
   withFieldPassword,
   withoutPassword,
 } from "@/components/postgres-connection-string";
@@ -383,9 +384,11 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
               connectionStringNow.current = event.target.value;
               setConnectionString(event.target.value);
               setStringError("");
-              // Reachability follows the string, so a stale Tailscale choice cannot block the next save.
-              const parsed = parsePostgresConnectionString(event.target.value);
-              if (!("error" in parsed)) setTailscale(parsed.tailscale);
+              // Editing the string drops the password typed for the host before it.
+              setPassword("");
+              // Reachability follows the host, even while the password is still missing.
+              const tailscaleHost = tailscaleHostOf(event.target.value);
+              if (tailscaleHost !== null) setTailscale(tailscaleHost);
             }}
           />
         </Field>

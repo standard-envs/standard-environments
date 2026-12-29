@@ -74,6 +74,23 @@ export function parsePostgresConnectionString(
   };
 }
 
+/**
+ * Whether the host is a Tailscale name, read before the rest of the URI is
+ * complete, or null when no host can be read yet.
+ */
+export function tailscaleHostOf(value: string): boolean | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "postgresql:" && url.protocol !== "postgres:")
+    return null;
+  if (!url.hostname) return null;
+  return url.hostname.toLowerCase().endsWith(".ts.net");
+}
+
 /** The connection as one URI with no password, for showing a saved one. */
 export function connectionStringFrom(parts: {
   host: string;

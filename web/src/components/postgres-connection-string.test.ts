@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   parsePostgresConnectionString,
+  tailscaleHostOf,
   withFieldPassword,
   withoutPassword,
 } from "@/components/postgres-connection-string";
@@ -62,6 +63,16 @@ describe("parsePostgresConnectionString", () => {
       tailscale: true,
       password: "",
     });
+  });
+
+  it("reads the host before the password is typed", () => {
+    expect(tailscaleHostOf("postgresql://reader@db.example.com/lanes")).toBe(
+      false,
+    );
+    expect(
+      tailscaleHostOf("postgresql://reader@box.tail123.ts.net/lanes"),
+    ).toBe(true);
+    expect(tailscaleHostOf("postgresql://reader@")).toBeNull();
   });
 
   it("adds a password at the authority separator", async () => {
