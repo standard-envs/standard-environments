@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import re
 import sqlite3
 import struct
 import time
@@ -530,6 +531,17 @@ def test_a_stored_trials_own_files_are_read_beside_a_steps(tmp_path):
         found = session_ttft(artifacts, ["", "one"], "gpt-6-luna", 1 << 20)
         assert found is not None
         assert found[1:] == (2, 2)
+
+
+def test_a_stored_file_at_the_top_of_its_folder_is_read_once(tmp_path):
+    """A path with fewer folders than a step's splits the same way at both depths."""
+    trial = tmp_path / "trial"
+    for home in ("agent", "steps/one/agent"):
+        (trial / home).mkdir(parents=True)
+        (trial / home / "usage.json").write_text(home)
+    stored = asyncio.run(_stored(trial, "codex"))
+    files = agent_files(stored, ["", "one"], re.compile("usage.json"), ("",), 99)
+    assert sorted(files) == [[b"agent"], [b"steps/one/agent"]]
 
 
 def test_the_stored_files_are_listed_once_for_all_steps():

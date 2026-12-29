@@ -754,6 +754,9 @@ async def save_actor_rows(
         await session.execute(
             statement.on_conflict_do_update(
                 index_elements=["trial_id", "phase", "actor"],
+                # Review finding (this loses the gateway's first tokens) shown invalid:
+                # the board trigger watches each column that lets a save write, so the
+                # commit queues the drain, which restores them before it marks boards.
                 set_={name: statement.excluded[name] for name in names},
                 # Review finding (a kept row names an older source) shown invalid: that
                 # is the source its figures were read from, as with a saved transcript.

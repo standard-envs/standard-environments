@@ -1344,8 +1344,9 @@ def agent_files(
         for path in resolved.tree.entries:
             for depth in depths if path.startswith(base) else ():
                 *folders, file = path[len(base) :].split("/", depth)
-                if tuple(folders) in found and pattern.fullmatch(file):
-                    found[tuple(folders)].append(file)
+                home = tuple(folders)
+                if len(home) == depth and home in found and pattern.fullmatch(file):
+                    found[home].append(file)
     for home, files in found.items():
         for file in files:
             *folders, filename = file.split("/")
