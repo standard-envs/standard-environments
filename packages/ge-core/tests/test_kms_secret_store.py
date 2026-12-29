@@ -213,7 +213,7 @@ def test_the_kms_backend_requires_its_key_and_bucket() -> None:
     from ge_core.config import SecretsSettings
 
     with pytest.raises(ValidationError, match="vault_bucket"):
-        SecretsSettings(backend="kms", kms_key=KEY)
+        SecretsSettings.model_validate({"backend": "kms", "kms_key": KEY})
 
 
 def test_a_malformed_kms_key_is_refused_at_settings_time() -> None:
@@ -223,7 +223,9 @@ def test_a_malformed_kms_key_is_refused_at_settings_time() -> None:
     from ge_core.config import SecretsSettings
 
     with pytest.raises(ValidationError, match="cryptoKeys"):
-        SecretsSettings(backend="kms", kms_key="ge-dev-vault", vault_bucket="b")
+        SecretsSettings.model_validate(
+            {"backend": "kms", "kms_key": "ge-dev-vault", "vault_bucket": "b"}
+        )
 
 
 class _NotJson(_Response):

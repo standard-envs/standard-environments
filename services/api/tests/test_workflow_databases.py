@@ -174,6 +174,8 @@ class Found(list[Any]):
 class Rows(Store):
     """The refinement store, with the saved connections' upsert and delete."""
 
+    rows: list[Any]
+
     async def execute(self, statement: Any, _values: Any = None) -> Any:
         """A read's rows, which some callers walk through; the rest as in the store."""
         if isinstance(statement, sa.Select) and "pg_notify" not in str(statement):
@@ -196,6 +198,7 @@ class Rows(Store):
             ] or [None]
             self.rows = [row for row in self.rows if row is not gone]
             (column,) = statement._returning
+            assert isinstance(column, sa.Column) and isinstance(column.key, str)
             return getattr(gone, column.key, None)
         if isinstance(statement, sa.Select) and not statement.get_final_froms():
             # `SELECT EXISTS`, asked only of the proxies that use a Tailscale key.
@@ -785,7 +788,9 @@ async def test_a_login_the_server_refused_is_told_its_cause(world, words, cause)
 async def test_no_traceback_carries_the_drivers_words(world):
     """They name the address and the login, and an unexpected error is logged whole."""
     world.fails = WRONG_LOGIN
-    body = workflow_databases.WorkflowDatabaseWrite(**PUBLIC, password=PASSWORD)
+    body = workflow_databases.WorkflowDatabaseWrite.model_validate(
+        PUBLIC | {"password": PASSWORD}
+    )
 
     with pytest.raises(workflow_databases.DatabaseRefused) as refused:
         await workflow_databases._try(body, None)
@@ -1057,7 +1062,9 @@ def test_a_password_shows_in_no_repr() -> None:
         ca_certificate=None,
         tailscale_key=NETWORK_KEY,
     )
-    body = workflow_databases.WorkflowDatabaseWrite(**PUBLIC, password=PASSWORD)
+    body = workflow_databases.WorkflowDatabaseWrite.model_validate(
+        PUBLIC | {"password": PASSWORD}
+    )
 
     assert isinstance(body.password, SecretStr)
     for shown in (repr(job), str(job), repr(body)):
