@@ -1,0 +1,103 @@
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:11.868387Z"
+  kind: reread
+  status: pass
+  method: "Read all 546 lines. The team discovery paragraph now says the backfill tags a roster whose launcher is not agent, and that multi-step and start-sh are stamped at import only. Checked against task_workflow_tags in repo_manifest.py and the repair filter in task_runtime_backfill.py. The rest of the note was read and not changed."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/adrs/adr-0106-default-task-names-on-upload.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/task-orgs.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/schemas/task-toml.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T02:37:39.057641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T03:30:38.519990Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because services/api/tests/test_canonical_task_counts.py changed by one removed stub field. Not read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "agent5/sta-1841-leaderboard-facets"
+  at: "2026-12-29T04:01:42.363916Z"
+  kind: reread
+  status: pass
+  method: "Checked Team discovery lines 331-337 against repo_manifest.py:195-231, bundles.py:470-485,573-577,1215-1220,1336,1366-1367,1415-1428, task_runtime.py:81 and task_runtime_backfill.py:56-67,86-107,123-131. Did not reread unrelated runbook sections."
+  details: "Distinguish newly indexed tags from the team-harness repair and unchanged digest refresh."

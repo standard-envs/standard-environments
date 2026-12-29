@@ -1,0 +1,185 @@
+{
+  "rows": [
+    {"id": "solo", "rank": 1, "competitor_kind": "single", "mean_score": 0.9},
+    {"id": "team-a", "rank": 2, "competitor_kind": "team", "mean_score": 0.5,
+      "step_scores": {"plan": 0.2, "build": 0.8},
+      "team": {"label": "Opus orchestrator", "launcher": "team", "seats": [
+        {"name": "lead", "role": "orchestrator", "labels": {"rung": "HIGH"}, "cli": "claude",
+          "model": "Opus", "reasoning": "high", "effective_reasoning": "high",
+          "harness_version": "1.0", "drifted": false},
+        {"name": "dev", "role": "builder", "labels": {"rung": "HIGH"}, "cli": "cursor",
+          "model": "Astra", "reasoning": "low", "effective_reasoning": "medium",
+          "harness_version": "2.0", "drifted": true}]}},
+    {"id": "team-b", "rank": 4, "competitor_kind": "team", "mean_score": null,
+      "step_scores": {"plan": 0.6},
+      "team": {"label": "Opus orchestrator", "launcher": "package", "seats": [
+        {"name": "lead", "role": "orchestrator", "labels": {"rung": "LOW"}, "cli": "claude",
+          "model": "Opus", "reasoning": "low", "effective_reasoning": "low",
+          "harness_version": "1.0", "drifted": false},
+        {"name": "dev", "role": "builder", "labels": {"rung": "HIGH"}, "cli": "codex",
+          "model": "M1", "reasoning": "high", "effective_reasoning": "high",
+          "harness_version": "3.0", "drifted": false}]}},
+    {"id": "open", "rank": 3, "competitor_kind": "unresolved", "mean_score": 0.25},
+    {"id": "team-a2", "rank": 5, "competitor_kind": "team", "mean_score": 0.4,
+      "team": {"label": "Opus orchestrator", "launcher": "team", "seats": [
+        {"name": "lead", "role": "", "labels": {"rung": "HIGH", "batch": 2}, "cli": "claude",
+          "model": "Opus", "effective_reasoning": "high", "harness_version": "1.0", "drifted": false},
+        {"name": "dev", "role": "builder", "labels": {"rung": ""}, "cli": "cursor",
+          "model": "Astra", "effective_reasoning": "medium", "harness_version": "2.0", "drifted": false}]}}
+  ],
+  "boundaries": [
+    {"id": "below", "rank": 3, "competitor_kind": "single", "mean_score": 0.29999999999999, "step_scores": {}},
+    {"id": "exact", "rank": 1, "competitor_kind": "single", "mean_score": 0.3, "step_scores": {"toString": 0}},
+    {"id": "missing", "rank": 2, "competitor_kind": "single", "mean_score": 0.29999999999999993, "step_scores": {"toString": null}}
+  ],
+  "unicode": [
+    {"id": "emoji", "rank": 1, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+      {"name": "a", "cli": "codex", "labels": {"rank": "😀", "😀": "a"}}]}},
+    {"id": "wide", "rank": 2, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+      {"name": "b", "cli": "codex", "labels": {"rank": "Ａ", "Ａ": "b"}}]}}
+  ],
+  "cases": [
+    {"name": "an_owned_zero_step_scores_but_missing_and_null_do_not", "source": "boundaries",
+      "filters": {"step": "toString", "min_score": 0}, "ids": ["exact"]},
+    {"name": "include_missing_and_explicit_null_steps", "source": "boundaries",
+      "filters": {"step": "toString", "min_score": 0, "include_unscored": true}, "ids": ["exact", "missing", "below"]},
+    {"name": "step_without_bounds_preserves_rank", "filters": {"step": "build"},
+      "ids": ["solo", "team-a", "open", "team-b", "team-a2"]},
+    {"name": "same_seat_conjunction_rejects_cross_seat_partial_match",
+      "filters": {"seat_filters": [{"model": ["M1"], "reasoning": ["high"]}]},
+      "ids": ["team-b"]},
+    {"name": "split_across_seats_matches_nothing",
+      "filters": {"seat_filters": [{"model": ["Opus"], "reasoning": ["medium"]}]},
+      "ids": []},
+    {"name": "field_values_are_or",
+      "filters": {"seat_filters": [{"model": ["Opus", "M1"], "role": ["builder"]}]},
+      "ids": ["team-b"]},
+    {"name": "seat_name_filter",
+      "filters": {"seat_filters": [{"seat": ["dev"], "harness": ["cursor"]}]},
+      "ids": ["team-a", "team-a2"]},
+    {"name": "harness_matches_cli_not_version",
+      "filters": {"seat_filters": [{"harness": ["1.0"]}]},
+      "ids": []},
+    {"name": "two_predicates_are_distinct_seats",
+      "filters": {"seat_filters": [
+        {"role": ["orchestrator"], "model": ["Opus"]},
+        {"labels": {"rung": ["HIGH"]}, "model": ["Astra"]}]},
+      "ids": ["team-a"]},
+    {"name": "predicates_may_share_a_seat",
+      "filters": {"seat_filters": [{"role": ["orchestrator"]}, {"model": ["Opus"]}]},
+      "ids": ["team-a", "team-b"]},
+    {"name": "label_and_kind",
+      "filters": {"seat_filters": [{"labels": {"rung": ["LOW", "HIGH"]}}],
+        "competitor_kind": "team"},
+      "ids": ["team-a", "team-b", "team-a2"]},
+    {"name": "score_bounds_drop_unscored",
+      "filters": {"min_score": 0.4, "max_score": 0.6},
+      "ids": ["team-a", "team-a2"]},
+    {"name": "include_unscored",
+      "filters": {"min_score": 0.4, "include_unscored": true},
+      "ids": ["solo", "team-a", "team-b", "team-a2"]},
+    {"name": "step_selects_its_own_score",
+      "filters": {"step": "plan", "min_score": 0.5},
+      "ids": ["team-b"]},
+    {"name": "step_absent_is_unscored",
+      "filters": {"step": "ship", "include_unscored": false, "min_score": 0},
+      "ids": []},
+    {"name": "kind_single",
+      "filters": {"competitor_kind": "single"},
+      "ids": ["solo"]}
+  ],
+  "groups": [
+    {"name": "floor_without_promoting_nearby_scores", "source": "boundaries", "group_by": "score_bucket",
+      "buckets": [["0.2", ["missing", "below"]], ["0.3", ["exact"]]]},
+    {"name": "multiplication_rounds_up_at_nine_tenths", "group_by": "score_bucket", "rows": [
+      {"id": "before", "rank": 1, "competitor_kind": "single", "mean_score": 0.8999999999999999},
+      {"id": "exact", "rank": 2, "competitor_kind": "single", "mean_score": 0.9}],
+      "buckets": [["0.8", ["before"]], ["0.9", ["exact"]]]},
+    {"name": "empty_step_uses_the_mean", "source": "boundaries", "group_by": "score_bucket", "step": "",
+      "buckets": [["0.2", ["missing", "below"]], ["0.3", ["exact"]]]},
+    {"name": "prototype_names_are_steps_only_when_present", "source": "boundaries", "group_by": "score_bucket", "step": "toString",
+      "buckets": [["0.0", ["exact"]], ["unscored", ["missing", "below"]]]},
+    {"name": "label_values_in_code_point_order", "source": "unicode", "group_by": "label:rank",
+      "buckets": [["Ａ", ["wide"]], ["😀", ["emoji"]]]},
+    {"name": "scripted_seat_keeps_its_name_beside_solo_rows", "group_by": "lineup", "rows": [
+      {"id": "solo", "rank": 1, "competitor_kind": "single", "mean_score": 1},
+      {"id": "script", "rank": 2, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "checker", "cli": "script"}]}}],
+      "buckets": [["checker", ["script"]]]},
+    {"name": "literal_model_cannot_capture_a_generated_suffix", "group_by": "lineup", "rows": [
+      {"id": "literal", "rank": 1, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "z", "cli": "codex", "model": "M [a codex M]"}]}},
+      {"id": "reserved", "rank": 2, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "z", "cli": "codex", "model": "M [a codex M] #1"}]}},
+      {"id": "first", "rank": 3, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "a", "cli": "codex", "model": "M"}]}},
+      {"id": "second", "rank": 4, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "b", "cli": "codex", "model": "M"}]}}],
+      "buckets": [["M [a codex M] #1", ["reserved"]], ["M [a codex M] #2", ["first"]],
+        ["M [a codex M] #3", ["literal"]], ["M [b codex M]", ["second"]]]},
+    {"name": "different_seat_names_and_same_roster_repeats", "group_by": "lineup", "rows": [
+      {"id": "w2", "rank": 3, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "writer", "model": "M", "role": "builder", "cli": "codex", "drifted": true, "labels": {"rung": "HIGH"}}]}},
+      {"id": "r", "rank": 1, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "reviewer", "model": "M", "role": "builder", "cli": "codex"}]}},
+      {"id": "w", "rank": 2, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "writer", "model": "M", "role": "builder", "cli": "codex"}]}}],
+      "buckets": [["M/builder [reviewer codex M/builder]", ["r"]], ["M/builder [writer codex M/builder]", ["w", "w2"]]]},
+    {"name": "model_role_boundaries_survive_slashes", "group_by": "lineup", "rows": [
+      {"id": "left", "rank": 1, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "dev", "cli": "codex", "model": "a/b", "role": "c"}]}},
+      {"id": "right", "rank": 2, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "dev", "cli": "codex", "model": "a", "role": "b/c"}]}}],
+      "buckets": [["a/b/c [dev codex model=a role=b/c]", ["right"]], ["a/b/c [dev codex model=a/b role=c]", ["left"]]]},
+    {"name": "omit_incomplete_diffs", "group_by": "lineup", "rows": [
+      {"id": "empty", "rank": 1, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "dev", "model": "M", "role": "builder"}]}},
+      {"id": "full", "rank": 2, "competitor_kind": "team", "mean_score": null, "team": {"seats": [
+        {"name": "dev", "cli": "cursor", "model": "M", "role": "builder"}]}}],
+      "buckets": [["M/builder", ["empty"]], ["M/builder [dev cursor M/builder]", ["full"]]]},
+    {"name": "planned_runtime_and_launcher_distinguish_teams", "group_by": "lineup", "rows": [
+      {"id": "pkg", "rank": 1, "competitor_kind": "team", "mean_score": null, "team": {"launcher": "package", "seats": [
+        {"name": "a", "cli": "codex", "model": "M", "reasoning": "high", "harness_version": "1"}]}},
+      {"id": "team", "rank": 2, "competitor_kind": "team", "mean_score": null, "team": {"launcher": "team", "seats": [
+        {"name": "a", "cli": "codex", "model": "M", "reasoning": "high", "harness_version": "1"}]}},
+      {"id": "low", "rank": 3, "competitor_kind": "team", "mean_score": null, "team": {"launcher": "team", "seats": [
+        {"name": "a", "cli": "codex", "model": "M", "reasoning": "low", "harness_version": "1"}]}},
+      {"id": "upgrade", "rank": 4, "competitor_kind": "team", "mean_score": null, "team": {"launcher": "team", "seats": [
+        {"name": "a", "cli": "codex", "model": "M", "reasoning": "high", "harness_version": "2"}]}}],
+      "buckets": [["M [package, a codex M high 1]", ["pkg"]], ["M [team, a codex M high 1]", ["team"]],
+        ["M [team, a codex M high 2]", ["upgrade"]], ["M [team, a codex M low 1]", ["low"]]]},
+    {"name": "by_role", "group_by": "role", "buckets": [
+      ["builder", ["team-a", "team-b", "team-a2"]],
+      ["orchestrator", ["team-a", "team-b"]]]},
+    {"name": "by_label_rung", "group_by": "label:rung", "buckets": [
+      ["HIGH", ["team-a", "team-b", "team-a2"]], ["LOW", ["team-b"]]]},
+    {"name": "by_lineup", "group_by": "lineup", "buckets": [
+      ["Opus + Astra/builder", ["team-a2"]],
+      ["Opus/orchestrator + Astra/builder", ["team-a"]],
+      ["Opus/orchestrator + M1/builder", ["team-b"]]]},
+    {"name": "by_model", "group_by": "model", "buckets": [
+      ["Astra", ["team-a", "team-a2"]], ["M1", ["team-b"]],
+      ["Opus", ["team-a", "team-b", "team-a2"]]]},
+    {"name": "by_reasoning", "group_by": "reasoning", "buckets": [
+      ["high", ["team-a", "team-b", "team-a2"]], ["low", ["team-b"]],
+      ["medium", ["team-a", "team-a2"]]]},
+    {"name": "by_harness", "group_by": "harness", "buckets": [
+      ["claude", ["team-a", "team-b", "team-a2"]], ["codex", ["team-b"]],
+      ["cursor", ["team-a", "team-a2"]]]},
+    {"name": "by_score", "group_by": "score_bucket", "buckets": [
+      ["0.2", ["open"]], ["0.4", ["team-a2"]], ["0.5", ["team-a"]], ["0.9", ["solo"]],
+      ["unscored", ["team-b"]]]},
+    {"name": "by_step_score", "group_by": "score_bucket", "step": "plan", "buckets": [
+      ["0.2", ["team-a"]], ["0.6", ["team-b"]],
+      ["unscored", ["solo", "open", "team-a2"]]]}
+  ],
+  "facets": {
+    "roles": ["builder", "orchestrator"],
+    "labels": {"rung": ["HIGH", "LOW"]},
+    "models": ["Astra", "M1", "Opus"],
+    "reasoning": ["high", "low", "medium"],
+    "harnesses": ["claude", "codex", "cursor"],
+    "steps": ["build", "plan"],
+    "kinds": {"single": 1, "team": 3, "unresolved": 1}
+  }
+}

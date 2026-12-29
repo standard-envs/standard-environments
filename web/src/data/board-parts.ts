@@ -1,3 +1,5 @@
+import { byCodePoint } from "../lib/by-code-point";
+
 /** One stored part of a board, as Zero replicates `analyze_board_parts`. */
 export type BoardPart = { part: string; digest: string; content: unknown };
 /** The part every built board has, holding all its document but the sections stored apart (`analyze_parts.BOARD_PART`). */
@@ -16,11 +18,6 @@ const isDocPart = (part: string) => part !== '["stale"]' && !part.startsWith('["
 export const laterParts = (parts: readonly BoardPart[]) => parts.filter(({ part }) => LATER.includes((JSON.parse(part) as string[])[0]));
 /** *text* as Python's `json.dumps` writes it: every character outside space to `~` escaped. */
 const pythonJson = (text: string) => JSON.stringify(text).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-/** Order two names by code point, as Python sorts them; JavaScript's own order puts an emoji before U+E000 to U+FFFF. */
-function byCodePoint(a: string, b: string): number {
-  const x = [...a], y = [...b], at = x.findIndex((c, i) => c !== y[i]);
-  return at < 0 ? x.length - y.length : x[at].codePointAt(0)! - (y[at]?.codePointAt(0) ?? -1);
-}
 /** Sorted `(scopedPart, digest)` pairs matching `analyze_parts.format_parts_digest`. */
 function scopedEntries(board: readonly Pick<BoardPart, "part" | "digest">[], judge: readonly Pick<BoardPart, "part" | "digest">[] | null, viewOnly: boolean): [string, string][] {
   const kept: [string, string][] = [];

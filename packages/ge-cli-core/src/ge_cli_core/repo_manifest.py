@@ -186,6 +186,8 @@ Launcher = Literal["agent", "team", "package"]
 LAUNCHER_KEY = "launcher"
 #: The tag of a version with no team whose `start.sh` starts its agent.
 PACKAGE_TAG = "start-sh"
+#: The tag of a task that declares `[[steps]]`.
+MULTI_STEP_TAG = "multi-step"
 #: The heading of the start sheet's line on a `start.sh`.
 LAUNCHER_HEADING = "Launcher"
 
@@ -195,6 +197,25 @@ def has_team(raw: Mapping[str, Any]) -> bool:
     metadata = raw.get("metadata")
     team = metadata.get("team") if isinstance(metadata, dict) else None
     return isinstance(team, dict) and bool(team.get("members"))
+
+
+def task_workflow_tags(raw: Mapping[str, Any], *, has_start_sh: bool) -> list[str]:
+    """The workflow tags a task.toml earns: a team whose launcher is not `agent`,
+    a `package` launcher that holds its `start.sh`, and a task with `[[steps]]`."""
+    tags: list[str] = []
+    launcher = task_launcher(raw, holds_start_sh=has_start_sh)
+    # Imported here: ge_cli_core.team must not import this module at load time.
+    from ge_cli_core.team import TEAM_HARNESS
+
+    # A team that holds start.sh is the team, so start-sh never joins team-harness.
+    if has_team(raw) and launcher != "agent":
+        tags.append(TEAM_HARNESS)
+    elif has_start_sh and launcher == "package":
+        tags.append(PACKAGE_TAG)
+    steps = raw.get("steps")
+    if isinstance(steps, list) and steps:
+        tags.append(MULTI_STEP_TAG)
+    return tags
 
 
 def task_launcher(raw: Mapping[str, Any], *, holds_start_sh: bool) -> Launcher:

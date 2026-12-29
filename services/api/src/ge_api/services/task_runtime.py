@@ -12,7 +12,6 @@ from harbor.models.task.config import TaskConfig
 from pydantic import ValidationError
 
 from ge_cli_core.harbor.task_instruction import resolve_instruction_path
-from ge_cli_core.repo_manifest import has_team
 from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
 from ge_core.gcp_batch.shape import declared_task
 from ge_core.harbor.image_sources import (
@@ -64,7 +63,7 @@ class TaskRuntimeRequirements:
     image_references: tuple[str, ...]
     image_policy: str | None = None
     declared_limits: DeclaredLimits = field(default_factory=DeclaredLimits)
-    has_team: bool = False
+    workflow_tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,7 +340,6 @@ def inspect_task_runtime(
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
-        has_team=has_team(raw),
         image_references=(
             inspect_image_references(root, raw) if references is None else references
         ),
@@ -396,7 +394,6 @@ def inspect_task_runtime_files(
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
-        has_team=has_team(raw),
         image_references=image_references(raw, dockerfiles, compose_files),
         image_policy=image_policy(raw),
     )
