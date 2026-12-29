@@ -213,7 +213,7 @@ function StepScores({ agents, trials }: { agents: readonly string[]; trials: rea
     })));
   return (
     <div className="overflow-x-auto">
-      <table aria-label="Step scores" className="w-full max-w-full border-collapse text-left">
+      <table aria-label="Step scores" className="w-full max-w-md border-collapse text-left">
         <thead>
           <tr>
             <th className="py-0.5 pr-2 font-normal text-muted">Step score</th>
