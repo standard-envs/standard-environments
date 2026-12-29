@@ -18,7 +18,7 @@ sources:
   - id: web-lock
     resource: "web/pnpm-lock.yaml"
   - id: landing-lock
-    resource: "landing/pnpm-lock.yaml"
+    resource: "https://github.com/standard-envs/standard-environments/blob/21ddd3dce58bdcac4c8a9cff6aa734ce62253094/landing/pnpm-lock.yaml"
   - id: motion-lock
     resource: "motion/pnpm-lock.yaml"
   - id: ramp-up-lock

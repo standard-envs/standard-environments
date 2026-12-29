@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -62,10 +63,14 @@ def test_the_deploy_runs_the_wrangler_the_lockfile_pins() -> None:
     runs = [step.get("run", "") for step in _workflow()["jobs"]["deploy"]["steps"]]
     pinned = json.loads((LANDING / "package.json").read_text())["devDependencies"]
 
-    assert "pnpm install --frozen-lockfile" in runs
-    assert "pnpm exec wrangler deploy" in runs
-    assert f"version: {pinned['wrangler']}" in (LANDING / "pnpm-lock.yaml").read_text()
-    assert "minimumReleaseAge: 10080" in (LANDING / "pnpm-workspace.yaml").read_text()
+    assert "bun install --frozen-lockfile --ignore-scripts" in runs
+    assert "bun run check" in runs
+    assert "bun run build" in runs
+    assert "bun run wrangler deploy" in runs
+    assert f'"wrangler@{pinned["wrangler"]}"' in (LANDING / "bun.lock").read_text()
+    config = tomllib.loads((LANDING / "bunfig.toml").read_text())
+    assert config["install"]["linker"] == "isolated"
+    assert config["install"]["minimumReleaseAge"] == 604800
 
 
 def test_the_worker_serves_the_apex_as_its_custom_domain() -> None:
@@ -75,15 +80,18 @@ def test_the_worker_serves_the_apex_as_its_custom_domain() -> None:
     assert '{ "pattern": "standardenvs.com", "custom_domain": true }' in config
 
 
-def test_node_and_pnpm_come_from_the_repo_pins_not_the_runner_image() -> None:
-    """Codex: corepack is not bundled with every Node the hosted image may carry."""
+def test_node_and_bun_come_from_the_repo_pins_not_the_runner_image() -> None:
+    """Install Node and Bun from the repository's pins."""
     steps = _workflow()["jobs"]["deploy"]["steps"]
     uses = {step.get("uses", "").split("@")[0]: step for step in steps}
-    package = json.loads((LANDING / "package.json").read_text())
-
     assert uses["actions/setup-node"]["with"]["node-version-file"] == ".nvmrc"
-    pnpm = uses["pnpm/action-setup"]["with"]["version"]
-    assert f"pnpm@{pnpm}" == package["packageManager"]
+    fetch = next(step for step in steps if step.get("name") == "Install the pinned Bun")
+    assert fetch["working-directory"] == "."
+    assert (
+        "python3 images/web/fetch_bun.py .bun-version "
+        'images/web/bun-releases.json "$RUNNER_TEMP/bun"' in fetch["run"]
+    )
+    assert 'echo "$RUNNER_TEMP/bun/bin" >> "$GITHUB_PATH"' in fetch["run"]
     assert not any("corepack" in step.get("run", "") for step in steps)
 
 

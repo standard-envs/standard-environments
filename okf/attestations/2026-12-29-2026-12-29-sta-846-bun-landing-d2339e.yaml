@@ -1,0 +1,21 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/sta-846-bun-landing"
+  at: "2026-12-29T09:00:18.086087Z"
+  kind: reread
+  status: pass
+  method: "Read changed landing lock, override, workspace and deployment passages against package manifests, workspace files, Bun config and deploy workflow; other passages were not re-read."
+  details: "Landing now uses Bun; remaining pnpm roots and manual deploy commands updated."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-846-bun-landing"
+  at: "2026-12-29T09:00:18.086087Z"
+  kind: reread
+  status: pass
+  method: "Read changed landing lock, override, workspace and deployment passages against package manifests, workspace files, Bun config and deploy workflow; other passages were not re-read."
+  details: "Landing now uses Bun; remaining pnpm roots and manual deploy commands updated."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-846-bun-landing"
+  at: "2026-12-29T09:00:18.086087Z"
+  kind: reread
+  status: pass
+  method: "Read changed landing lock, override, workspace and deployment passages against package manifests, workspace files, Bun config and deploy workflow; other passages were not re-read."
+  details: "Landing now uses Bun; remaining pnpm roots and manual deploy commands updated."
