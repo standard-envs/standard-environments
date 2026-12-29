@@ -300,6 +300,7 @@ resource "google_project_iam_member" "deployer_gateway_iap" {
 # ------------------------------------------------------------ host bake --
 
 locals {
+  baker_member = "serviceAccount:${var.baker_account}"
   bake_names = join(" || ", [
     for type, scope in {
       Disk     = { path = "disks", prefix = "se-sbx-bake-" }
@@ -356,10 +357,26 @@ resource "google_project_iam_member" "deployer_bake_reads" {
   member  = local.deployer_member
 }
 
+resource "google_project_iam_member" "baker_reads" {
+  project = var.sandbox_project_id
+  role    = google_project_iam_custom_role.bake_deployer["read"].id
+  member  = local.baker_member
+}
+
 resource "google_project_iam_member" "deployer_bake_named" {
   project = var.sandbox_project_id
   role    = google_project_iam_custom_role.bake_deployer["named"].id
   member  = local.deployer_member
+  condition {
+    title      = "sandbox-host-bake-names-only"
+    expression = local.bake_names
+  }
+}
+
+resource "google_project_iam_member" "baker_named" {
+  project = var.sandbox_project_id
+  role    = google_project_iam_custom_role.bake_deployer["named"].id
+  member  = local.baker_member
   condition {
     title      = "sandbox-host-bake-names-only"
     expression = local.bake_names
@@ -371,6 +388,13 @@ resource "google_compute_subnetwork_iam_member" "deployer_bake_network" {
   subnetwork = google_compute_subnetwork.vms.name
   role       = google_project_iam_custom_role.launcher["network"].id
   member     = local.deployer_member
+}
+
+resource "google_compute_subnetwork_iam_member" "baker_network" {
+  region     = var.region
+  subnetwork = google_compute_subnetwork.vms.name
+  role       = google_project_iam_custom_role.launcher["network"].id
+  member     = local.baker_member
 }
 
 resource "google_project_iam_custom_role" "bake_sign_urls" {
@@ -385,4 +409,10 @@ resource "google_service_account_iam_member" "deployer_bake_signs_urls" {
   service_account_id = "projects/${var.project_id}/serviceAccounts/${var.deployer_account}"
   role               = google_project_iam_custom_role.bake_sign_urls.id
   member             = local.deployer_member
+}
+
+resource "google_service_account_iam_member" "baker_signs_urls" {
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${var.baker_account}"
+  role               = google_project_iam_custom_role.bake_sign_urls.id
+  member             = local.baker_member
 }

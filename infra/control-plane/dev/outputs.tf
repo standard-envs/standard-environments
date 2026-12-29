@@ -62,6 +62,18 @@ output "deployer_service_account" {
   value = one([for account in google_service_account.deployer : account.email])
 }
 
+output "sandbox_baker_service_account" {
+  value = one([for account in google_service_account.sandbox_baker : account.email])
+}
+
+output "sandbox_bake_job" {
+  value = one([for job in google_cloud_run_v2_job.sandbox_bake : job.name])
+}
+
+output "sandbox_bake_region" {
+  value = one([for job in google_cloud_run_v2_job.sandbox_bake : job.location])
+}
+
 output "deploy_workload_identity_provider" {
   value = one([for provider in google_iam_workload_identity_pool_provider.github_deploy : provider.name])
 }

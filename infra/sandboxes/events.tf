@@ -78,3 +78,9 @@ resource "google_pubsub_subscription_iam_member" "deployer_reads_bake_events" {
   role         = "roles/pubsub.subscriber"
   member       = local.deployer_member
 }
+
+resource "google_pubsub_subscription_iam_member" "baker_reads_bake_events" {
+  subscription = google_pubsub_subscription.bake_events.name
+  role         = "roles/pubsub.subscriber"
+  member       = local.baker_member
+}

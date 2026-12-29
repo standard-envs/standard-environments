@@ -523,6 +523,8 @@ run "no_production_alerting_without_the_main_vm" {
       && length(google_monitoring_dashboard.control_plane) == 0
       && length(google_monitoring_alert_policy.cloud_sql_cpu) == 0
       && length(google_monitoring_alert_policy.billing_failures) == 0
+      && length(google_monitoring_alert_policy.sandbox_bake_failures) == 0
+      && length(google_monitoring_alert_policy.sandbox_bake_update_failures) == 0
       && length(google_monitoring_alert_policy.cloud_run_errors) == 0
     )
     error_message = "Alerting exists only with the main VM."
@@ -674,8 +676,10 @@ run "sandbox_settings_on_wires_nonempty_outputs_and_subscriptions" {
       ge-sandbox-events-subscription      = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod"
       ge-sandbox-build-logs-subscription  = "projects/sandboxes-test/subscriptions/se-sandbox-build-logs-prod"
       ge-sandbox-bake-events-subscription = "projects/sandboxes-test/subscriptions/se-sandbox-host-bake-events"
+      ge-sandbox-bake-job                 = "ge-sandbox-base-bake"
+      ge-sandbox-bake-region              = "us-east1"
     }
-    error_message = "Only non-empty sandbox outputs are set, with the prod subscriptions; empty and absent ones stay out."
+    error_message = "Only non-empty sandbox outputs are set, with the prod subscriptions and bake job metadata; empty and absent ones stay out."
   }
 }
 

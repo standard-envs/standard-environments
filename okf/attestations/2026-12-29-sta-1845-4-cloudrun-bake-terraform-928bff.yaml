@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:21:33.966307Z"
+  kind: reread
+  status: pass
+  method: "Read Release placement against STA-1845 ruling, infra/control-plane/dev/sandbox_bake_job.tf, main_vm.tf, alerting.tf, and infra/sandboxes/{accounts,buckets,events,kms}.tf and README.md. Other ADR passages were outside this reread."
+  details: "Records the ge-sandbox-base-bake Cloud Run job, dedicated ge-dev-sandbox-baker SA, exact-object release-bucket IAM, job-scoped deployer dispatch grants, and additive sandboxes IAM during rollout."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:21:37.393310Z"
+  kind: reread
+  status: pass
+  method: "Read TB14 sandbox event sentence against infra/sandboxes/events.tf and infra/control-plane/dev/sandbox_bake_job.tf. Other trust boundaries were outside this reread."
+  details: "TB14 records both ge-dev-sandbox-baker and (during rollout) the release deployer as subscribers on se-sandbox-host-bake-events."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:21:41.124343Z"
+  kind: reread
+  status: pass
+  method: "Read Main VM, sandbox_bake_job.tf, and Job events on Pub/Sub passages against infra/control-plane/dev/{sandbox_bake_job,main_vm,outputs,alerting}.tf and infra/sandboxes/events.tf. Other sections were outside this reread."
+  details: "Documents ge-sandbox-base-bake, ge-dev-sandbox-baker, two-level gating, object-scoped release-bucket IAM, job-scoped deployer role, main VM metadata, alerts, and additive Pub/Sub subscriber grant."
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:21:44.604809Z"
+  kind: reread
+  status: pass
+  method: "Read Alerts and Sandbox settings from Terraform passages against infra/control-plane/dev/{alerting,main_vm,sandbox_bake_job}.tf. Other runbook sections were outside this reread."
+  details: "Documents the two sandbox bake alerts and ge-sandbox-bake-job/ge-sandbox-bake-region main VM metadata gating."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:21:48.699088Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for sandbox, bake, baker, ge-sandbox-base-bake, host image, and deployer; hits cover customer OCI registry push/pull only. Did not reread customer registry implementation."
+  details: "ADR-0090 updates shared host image bake placement to Cloud Run, outside customer OCI registry push/pull."
+- note: "okf/architectures/capacity-model.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:21:53.200490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both dependent notes for sandbox, bake, baker, ge-sandbox-base-bake, host image, and deployer (zero matches). Did not reread capacity or billing metering sections."
+  details: "GCP control plane adds Cloud Run sandbox bake job, dedicated baker SA, additive IAM, and alerts; billing cost class attribution lands in hosted PR 2."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agy/sta-1845-4-cloudrun-bake-terraform"
+  at: "2026-12-29T18:21:53.200490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both dependent notes for sandbox, bake, baker, ge-sandbox-base-bake, host image, and deployer (zero matches). Did not reread capacity or billing metering sections."
+  details: "GCP control plane adds Cloud Run sandbox bake job, dedicated baker SA, additive IAM, and alerts; billing cost class attribution lands in hosted PR 2."

@@ -38,6 +38,8 @@ locals {
       ge-sandbox-events-subscription      = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_events_subscriptions[local.sandbox_deployment], "")
       ge-sandbox-build-logs-subscription  = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_build_log_subscriptions[local.sandbox_deployment], "")
       ge-sandbox-bake-events-subscription = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_bake_events_subscription, "")
+      ge-sandbox-bake-job                 = try(google_cloud_run_v2_job.sandbox_bake["ge-dev-main"].name, "")
+      ge-sandbox-bake-region              = try(google_cloud_run_v2_job.sandbox_bake["ge-dev-main"].location, "")
     } : key => value if value != null && value != ""
   }
 }

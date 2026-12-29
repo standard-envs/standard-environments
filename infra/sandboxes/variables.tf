@@ -44,6 +44,11 @@ variable "deployer_account" {
   type        = string
 }
 
+variable "baker_account" {
+  description = "Email of the sandbox host image baker service account."
+  type        = string
+}
+
 variable "gateway_enabled" {
   description = "Create the sandbox gateway template, load balancer, certificate, DNS and deployer grants."
   type        = bool

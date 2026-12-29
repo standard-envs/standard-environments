@@ -38,6 +38,16 @@ resource "google_storage_bucket_iam_member" "deployer_bake_recipes" {
   }
 }
 
+resource "google_storage_bucket_iam_member" "baker_recipes" {
+  bucket = google_storage_bucket.outputs.name
+  role   = google_project_iam_custom_role.bake_recipes.id
+  member = local.baker_member
+  condition {
+    title      = "sandbox-host-bake-recipes-only"
+    expression = "resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.outputs.name}/objects/bake/\")"
+  }
+}
+
 # App keys a sandbox may use, apart from the vault the worker cleanup sweeps.
 # A revoked or replaced secret must leave no old generation or soft-deleted copy.
 
