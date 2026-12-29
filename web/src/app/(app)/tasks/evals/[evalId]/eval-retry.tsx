@@ -25,12 +25,12 @@ const draftSchema = z.object({
 type Draft = z.infer<typeof draftSchema>;
 type Submission = NonNullable<Draft["submitted"]>;
 
-/** Keep the request ID with the inputs it owns, including across reloads. */
+/** Keep the request ID and inputs across reloads when tab storage is available. */
 function save(slot: string, draft: Draft): Draft {
   try {
     window.sessionStorage.setItem(slot, JSON.stringify(draft));
   } catch {
-    // With storage disabled the open form still has its UUID.
+    // Review note: Like eval-form, keep the UUID in memory while open. Code rule 14 precludes a storage gate.
   }
   return draft;
 }

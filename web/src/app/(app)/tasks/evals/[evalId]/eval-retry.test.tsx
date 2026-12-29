@@ -30,11 +30,12 @@ const form = {
 };
 const expired = { ...form, roles: null, mapped: null, gates: null, fields: [], actions: [], refused: note("Map the workflow again.") };
 
-/** An unfinished team build with a reusable map and a child on success. */
+/** The eval page with a retry offer and a child on success. */
 function app(status = "failed") {
   const state = {
     parent: evalDocument({ status, actions: [] }),
     offer: form as object,
+    requestedRetryForm: false,
     readStatus: 200,
     sent: [] as Record<string, unknown>[],
     postStatus: 200,
@@ -44,6 +45,7 @@ function app(status = "failed") {
     if (url.endsWith(`/evals/${EVAL}`)) return Response.json(state.parent);
     if (url.endsWith(`/evals/${EVAL}/map`)) return Response.json(mapDocument([]));
     if (url.endsWith(`/evals/${EVAL}/retry-form`)) {
+      state.requestedRetryForm = true;
       return Response.json({ format: 1, retry_form: state.offer }, { status: state.readStatus });
     }
     if (url.endsWith(`/evals/${EVAL}/retry`) && init?.method === "POST") {
@@ -70,6 +72,20 @@ afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
   vi.unstubAllGlobals();
+});
+
+it.each([
+  ["a failed map", { status: "failed", map_only: true }],
+  ["a failed single-agent eval", { status: "failed", type: "single" }],
+  ["a running team build", { status: "running" }],
+  ["a completed team build", { status: "done" }],
+] as const)("does not request or show a retry for %s", async (_, record) => {
+  const state = app();
+  state.parent = evalDocument({ ...record, actions: [] });
+  open();
+  await screen.findByRole("heading", { name: "Ticket triage" });
+  expect(state.requestedRetryForm).toBe(false);
+  expect(screen.queryByRole("region", { name: "Retry team build" })).toBeNull();
 });
 
 it("keeps fixed settings and a tab's request across a lost answer, linking the child", async () => {

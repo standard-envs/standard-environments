@@ -1006,7 +1006,7 @@ RETRY = f"{ONE}/retry"
 RETRY_FORM = f"{RETRY}-form"
 
 
-def _retry_document(request: httpx.Request) -> httpx.Response:
+def _retry_document(request: httpx.Request, *, master: bool = False) -> httpx.Response:
     """A failed team build under one of the workflows in the owner's claim."""
     claim = _claim(request)
     if claim["owner"] != OWNER.user_id or str(WORKFLOW) not in claim["workflows"]:
@@ -1031,7 +1031,15 @@ def _retry_document(request: httpx.Request) -> httpx.Response:
             },
         )
     if request.url.path == f"/v1/rounds/{ROUND}":
-        record = {"id": ROUND, "workflow": str(WORKFLOW), "lane": "mac", "sources": []}
+        record = {
+            "id": ROUND,
+            "workflow": str(WORKFLOW),
+            "kind": "master" if master else "lane",
+            "lane": None if master else "mac",
+            "sources": [{"lane": "mac", "run": "f-nightly", "round": "run-1"}]
+            if master
+            else [],
+        }
         return httpx.Response(200, json={"format": 1, "rounds": [record]})
     if request.url.path == f"/v1/evals/{EVAL}/retry" and request.method == "POST":
         child = {"id": "eval-00000000000000e4", "retry_of": EVAL}
@@ -1160,9 +1168,12 @@ async def test_retry_recovers_a_lost_answer_after_the_map_expires(
     assert _kept(form) == []
 
 
-async def test_retry_stops_when_the_parent_lane_is_being_removed(form: Presses) -> None:
-    """Hide the offer and reject a submission from an earlier open page."""
-    form.answer = _retry_document
+@pytest.mark.parametrize("master", [False, True], ids=["lane", "master-source"])
+async def test_retry_stops_when_the_parent_lane_is_being_removed(
+    form: Presses, master: bool
+) -> None:
+    """Removing a lane blocks retries of its own builds and masters drawing from it."""
+    form.answer = lambda request: _retry_document(request, master=master)
     assert (await form.get(OWNER, RETRY_FORM)).status_code == 200
     form.store.rows.append(
         DataRemoval(
@@ -1181,3 +1192,25 @@ async def test_retry_stops_when_the_parent_lane_is_being_removed(form: Presses) 
     refused = await form.press(OWNER, RETRY, {"id": str(FORM_ID)})
     assert refused.status_code == 409
     assert not any(call.method == "POST" for call in form.calls)
+
+
+async def test_retry_rechecks_ownership_after_reading_the_form(form: Presses) -> None:
+    """A workflow deleted during preflight must disappear before the service write."""
+    form.answer = _retry_document
+    assert (await form.get(OWNER, RETRY_FORM)).status_code == 200
+
+    def delete_after_read(request: httpx.Request) -> httpx.Response:
+        """Remove the workflow after the service receives the owner's claim."""
+        response = _retry_document(request)
+        if request.url.path.endswith("/retry-form"):
+            form.store.rows[:] = [
+                row for row in form.store.rows if row.folder_id != WORKFLOW
+            ]
+        return response
+
+    form.answer = delete_after_read
+    refused = await form.press(OWNER, RETRY, {"id": str(FORM_ID)})
+    assert (refused.status_code, refused.content) == NOT_FOUND
+    assert not any(call.method == "POST" for call in form.calls)
+    hidden = await form.get(OWNER, RETRY_FORM)
+    assert (hidden.status_code, hidden.content) == NOT_FOUND
