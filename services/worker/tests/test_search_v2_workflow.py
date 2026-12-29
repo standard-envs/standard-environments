@@ -1,10 +1,12 @@
 """Control queue delivery for Search v2 publications."""
 
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from temporalio import workflow
 
+from ge_worker import search_v2 as search_v2_module
 from ge_worker.workflows.search_v2 import SearchV2IndexWorkflow
 
 
@@ -30,3 +32,23 @@ async def test_asks_during_build_share_one_follow_up(
     worker.ask()
     await worker.run()
     assert started == ["search_v2_build", "search_v2_build"]
+
+
+@pytest.mark.timeout(2, func_only=True)
+async def test_build_activity_drains_without_rebuilding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In-flight Search v2 activities exit cleanly without checking or publishing."""
+    owed = AsyncMock(return_value=True)
+    publish = AsyncMock()
+    monkeypatch.setattr(search_v2_module, "search_v2_build_owed", owed, raising=False)
+    monkeypatch.setattr(
+        search_v2_module, "publish_and_announce", publish, raising=False
+    )
+    sessions = MagicMock()
+    storage = Mock()
+    activities = search_v2_module.SearchV2Activities(sessions, storage, tmp_path)
+    await activities.build()
+    assert not sessions.called
+    owed.assert_not_awaited()
+    publish.assert_not_awaited()

@@ -984,7 +984,8 @@ database (issue 2304).
 
 The API uses the same LISTEN connection for
 [Search v2](catalog-search-index.md#publishing-and-refreshing-search-v2).
-A `search_v2_content_changed` notice requests a build and
+A `search_v2_content_changed` notice is currently a no-op (build requests
+are paused pending chunked, batched builds), and
 `search_v2_index_ready` requests a reload. After a swap, the API wakes
 streams subscribed to `search_v2`. A `search_v2_access_changed` notice
 wakes those streams immediately without requesting a build. The open

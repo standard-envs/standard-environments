@@ -85,9 +85,9 @@ class SearchV2Coordinator:
         self._asker = _OnePass(ask_for_build, "requesting a Search v2 build")
 
     def resync(self) -> None:
-        """Recover either kind of missed change after LISTEN subscribes."""
+        """Reload any published pair after LISTEN subscribes; builds stay paused."""
         self._loader.wake()
-        self._checker.wake()
+        # Paused after 2026-12-29 outage (search_v2_build.py:288), pending chunking.
 
     async def _check(self) -> None:
         """Release the session before asking Temporal to start work."""
@@ -113,8 +113,9 @@ class SearchV2Coordinator:
     def receive_changed(
         self, _connection: object, _pid: int, _channel: str, _payload: str
     ) -> None:
-        """Ask for a build after a committed change to indexed inputs."""
-        self._asker.wake()
+        """Ignore content notices while Search v2 builds stay paused."""
+        # Paused after 2026-12-29 outage (search_v2_build.py:288), pending chunking.
+        return
 
     def receive_ready(
         self, _connection: object, _pid: int, _channel: str, _payload: str
