@@ -63,18 +63,21 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const openedGroupId = navigation.groupId === null ? openedLater : null;
   const groupId = navigation.groupId ?? openedGroupId;
   const selectionKey = JSON.stringify([groupId, partitionId]);
-  const sortKey = sort.join(","), orderKey = JSON.stringify([sortKey, requestedFilters]);
-  const [position, setPosition] = useState<{ key: string; order: string; revision: string | null; offset: number }>({ key: selectionKey, order: orderKey, revision: null, offset: 0 });
-  if (position.key !== selectionKey) setPosition({ key: selectionKey, order: orderKey, revision: null, offset: 0 });
-  else if (position.order !== orderKey) setPosition({ ...position, order: orderKey, offset: 0 });
+  const sortKey = sort.join(",");
+  const [position, setPosition] = useState<{ key: string; order: string; revision: string | null; offset: number }>({
+    key: selectionKey, order: JSON.stringify([sortKey, requestedFilters]), revision: null, offset: 0,
+  });
   const revision = position.key === selectionKey ? position.revision : null;
   const [filters, rememberSteps] = useLeaderboardStepFilters(requestedFilters, JSON.stringify([ownerScope, selectionKey, revision]));
+  const orderKey = JSON.stringify([sortKey, filters]);
+  if (position.key !== selectionKey) setPosition({ key: selectionKey, order: orderKey, revision: null, offset: 0 });
+  else if (position.order !== orderKey) setPosition({ ...position, order: orderKey, offset: 0 });
   const offset = position.key === selectionKey && position.order === orderKey ? position.offset : 0;
   /** Keep historical revision and pagination inside their active comparison. */
   function setRevision(value: string | null) {
     setPosition((current) => ({ key: selectionKey, order: orderKey, revision: value, offset: current.key === selectionKey && current.order === orderKey ? current.offset : 0 }));
   }
-  /** A newly shared group or a new sort always starts at its first page. */
+  /** A changed group, sort, or applied filter starts at its first page. */
   function setOffset(value: number) {
     setPosition((current) => ({ key: selectionKey, order: orderKey, revision: current.key === selectionKey ? current.revision : null, offset: value }));
   }

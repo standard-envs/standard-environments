@@ -1375,6 +1375,31 @@ it.each(["retired", "review"])("uses the completed comparison descriptor for a s
   if (requested === "review") expect(table).toHaveTextContent("0.6250");
 });
 
+it("restarts Custom Standard pagination when the selected step is retired", async () => {
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&step=review&min_score=0.1`);
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 2 } };
+  const updated = { ...workflows, steps: ["verify"] };
+  const fetch = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
+    const params = new URL(url, "http://localhost").searchParams;
+    const offset = Number(params.get("offset"));
+    if (params.get("step") === "review") {
+      if (offset) return page({ workflows: updated, offset, items: [], total: 0, limit: 1 });
+      return page({ workflows, total: 2, limit: 1, items: [row({ step_scores: { review: 0.625 } })] });
+    }
+    return page({ workflows: updated, total: 2, limit: 1, offset, items: [row({ mean_score: offset ? 0.28 : 0.42 })] });
+  });
+
+  expect(await screen.findByText("0.6250")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText(/0\.(2800|4200)/)).toHaveTextContent("0.4200");
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  const params = new URL(lastPageRead(fetch)!, "http://localhost").searchParams;
+  expect(params.get("offset")).toBe("0");
+  expect(params.has("step")).toBe(false);
+  expect(params.get("min_score")).toBe("0.1");
+});
+
 it("explains when workflow filters exclude every custom comparison row", async () => {
   const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
   mount((url) => {

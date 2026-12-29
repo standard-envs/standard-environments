@@ -2271,3 +2271,52 @@ it.each(["retired", "review"])("normalizes the shared Library %s step after its 
     expect(progressFilters?.min_score).toBe(0.25);
   });
 });
+
+it.each([
+  { button: "Next incomplete round", pagedTask: "Review task 2:0" },
+  { button: "Next missing tasks", pagedTask: "Review task 1:20" },
+])("restarts Library Standard pagination after $button when the selected step is retired", async ({ button, pagedTask }) => {
+  window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=review&min_score=0.25`);
+  onTestFinished(() => window.history.replaceState(null, "", "/"));
+  const workflows: datasetApi.DatasetLeaderboardPage["workflows"] = {
+    modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 2 },
+  };
+  const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
+  const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async (_id, _signal, query) => {
+    const incompleteRoundOffset = query?.incompleteOffset ?? 0;
+    const missingTaskOffset = query?.missingOffset ?? 0;
+    const roundNumber = incompleteRoundOffset + 1;
+    const name = `${query?.filters?.step ? "Review" : "Overall"} task ${roundNumber}:${missingTaskOffset}`;
+    return settledBoard({
+      incompleteRoundTotal: 2, incompleteRoundOffset,
+      nearestIncompleteRound: {
+        configuration: {
+          digest: `sha256:${"a".repeat(64)}`, modelProvider: "openai", modelName: "gpt-6.1-sol",
+          modelQuantization: null, harness: "codex", harnessVersion: "0.159.2",
+          reasoningEffort: "high", agentOptions: {}, credentialSource: "byo_oauth", judges: [],
+        },
+        contributors: [], roundNumber, coveredTaskCount: 459, olderVersionTaskCount: 0,
+        taskCount: 480, latestCompletedAt: "2026-10-02T10:00:00Z", missingTaskTotal: 21,
+        missingTaskLimit: 20, missingTaskOffset,
+        missingTasks: [{ taskId: `missing-${roundNumber}-${missingTaskOffset}`, name, taskVersion: 1 }],
+      },
+    });
+  });
+  const { client } = renderLeaderboard();
+
+  const missing = await screen.findByText("21 missing tasks", { selector: "summary" });
+  missing.closest("details")!.open = true;
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  const paged = await screen.findByRole("link", { name: pagedTask });
+  paged.closest("details")!.open = true;
+  expect(paged).toBeVisible();
+  snapshot.mockResolvedValue(settledBoard({ workflows: { ...workflows, steps: ["verify"] } }));
+  await act(async () => { await client.invalidateQueries({ predicate: ({ queryKey }) => queryKey.includes("snapshot") }); });
+
+  const overall = await screen.findByRole("link", { name: /^Overall task/ });
+  overall.closest("details")!.open = true;
+  expect(overall).toBeVisible();
+  expect(overall).toHaveTextContent("Overall task 1:0");
+  expect(progress.mock.lastCall?.[2]).toMatchObject({ incompleteOffset: 0, missingOffset: 0, filters: { min_score: 0.25 } });
+  expect(progress.mock.lastCall?.[2]?.filters?.step).toBeUndefined();
+});

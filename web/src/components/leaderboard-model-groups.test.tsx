@@ -1069,3 +1069,29 @@ it.each(["dataset", "custom"] as const)("uses the settled %s model page to omit 
   expect(filters.get("min_score")).toBe("0.25");
   expect(filters.has("step")).toBe(false);
 });
+
+it.each(["dataset", "custom"] as const)("restarts %s Model groups pagination when the selected step is retired", async (kind) => {
+  window.history.replaceState(null, "", "/?view=leaderboard&step=review&min_score=0.25");
+  const workflows = { modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 2 } };
+  const updated = { ...workflows, steps: ["verify"] };
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings")) return settings();
+    const params = new URL(url, "http://localhost").searchParams;
+    const offset = Number(params.get("offset"));
+    if (params.get("step") === "review") {
+      if (offset) return page({ workflows: updated, offset, items: [], total: 0, limit: 1 });
+      return page({ workflows, total: 2, limit: 1, items: [row({ step_scores: { review: 0.7 } })] });
+    }
+    return page({ workflows: updated, total: 2, limit: 1, offset, items: [row({ mean_score: offset ? 0.28 : 0.42 })] });
+  }, kind);
+
+  expect(await screen.findByRole("cell", { name: "0.7000" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByRole("cell", { name: /0\.(2800|4200)/ })).toHaveTextContent("0.4200");
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  const reads = setupReads(fetch).filter(([url]) => String(url).includes("/model-groups?"));
+  const params = new URL(reads.at(-1)![0], "http://localhost").searchParams;
+  expect(params.get("offset")).toBe("0");
+  expect(params.has("step")).toBe(false);
+  expect(params.get("min_score")).toBe("0.25");
+});
