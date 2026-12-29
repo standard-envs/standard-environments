@@ -29,9 +29,11 @@ const GRADES = [
 ] as const;
 
 /** One run row on level 3: time, status, link to level 4, figures, End run or Send end report, and service records when present. */
-export function WorkflowPageRun({ run, records, owned, userId, linked, disabled = false }: {
+export function WorkflowPageRun({ run, records, readAt = 0, owned, userId, linked, disabled = false }: {
   run: WorkflowRun;
   records: WorkflowRecords | null;
+  /** When the records were last read. */
+  readAt?: number;
   owned: boolean;
   userId: string;
   /** Whether the workflow has a linked repository. */
@@ -109,7 +111,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           {owned ? null : "End report missing"}
           {owned ? (
             <EndRun
-              key={record ? "recorded" : "missing"}
+              key={readAt}
               workflowId={run.workflow_id}
               lane={run.lane}
               name={run.name}

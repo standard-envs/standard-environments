@@ -149,6 +149,8 @@ function service(answer: Answer = doc()) {
     deleted: [] as string[],
     deleteReply: null as Answer | null,
     press: null as Answer | Promise<Answer> | null,
+    /** A read of the records waits for this before it answers. */
+    pause: undefined as Promise<void> | undefined,
     settings: { body: { format: 1, settings: [], setting_texts: [], setting_defaults: [] } } as Answer,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -185,6 +187,7 @@ function service(answer: Answer = doc()) {
     if (path.includes("/credentials")) {
       return new Response(JSON.stringify(made.credentials), { status: made.credentialStatus });
     }
+    await made.pause;
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
   return made;
@@ -508,7 +511,7 @@ it.each([
   { access: "shared reader", owner: "someone-else", offered: false },
 ])("offers Send end report to the $access on an ended run the service has no record of", async ({ owner, offered }) => {
   const end = vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({ run_id: "r-2", ended_at: ago(120) });
-  service(doc({ runs: [record("nightly")] }));
+  const made = service(doc({ runs: [record("nightly")] }));
   const { client } = setup({ setUp: true, owner, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
   const invalidate = vi.spyOn(client, "invalidateQueries");
 
@@ -522,9 +525,13 @@ it.each([
   }
   await userEvent.click(ask as HTMLElement);
   expect(within(unsent).getByText(/sends the missing end report/)).toBeInTheDocument();
+  let release!: () => void;
+  made.pause = new Promise<void>((done) => { release = done; });
   await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
   await waitFor(() => expect(end).toHaveBeenCalledWith(WF, "control-plane", "unsent"));
   expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
+  made.pause = undefined;
+  release();
   expect(within(unsent).queryByText("End report missing")).not.toBeInTheDocument();
   expect(within(unsent).queryByRole("button", { name: "Send end report" })).not.toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.workflow(USER, WF) });
@@ -537,18 +544,10 @@ it("brings Send end report back when the records still have no report", async ()
   const unsent = await screen.findByRole("listitem", { name: "unsent" });
   await userEvent.click(await within(unsent).findByRole("button", { name: "Send end report" }));
   await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
-  expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
+  // The records are read again after the send and still have no report, so the button is back.
+  expect(await within(unsent).findByRole("button", { name: "Send end report" })).toBeInTheDocument();
+  expect(within(unsent).queryByText("End report sent")).not.toBeInTheDocument();
 
-  made.answer = doc({ runs: [record("nightly")] });
-  await act(async () => {
-    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
-  });
-  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
-  made.answer = doc({ runs: [record("nightly"), record("other")] });
-  await act(async () => {
-    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
-  });
-  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
   made.answer = doc({ runs: [record("nightly"), record("unsent")] });
   await act(async () => {
     await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });

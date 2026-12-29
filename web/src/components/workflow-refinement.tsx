@@ -217,7 +217,7 @@ function useWorkflowDetail(
   if (refusal instanceof DatasetRequestError) {
     failureText = refusal.status === 404 ? "Refinement results were not found." : "You don't have access to these refinement results.";
   }
-  return { data: refusal === undefined ? one.data : undefined, isError: failed, failureText, refetch: one.refetch };
+  return { data: refusal === undefined ? one.data : undefined, isError: failed, failureText, refetch: one.refetch, readAt: one.dataUpdatedAt };
 }
 
 /** The records of one workflow, seeded from the list and re-read on its own notices; null until there are some. */
