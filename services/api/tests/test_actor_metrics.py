@@ -746,6 +746,7 @@ def test_a_trials_files_are_listed_once_for_all_its_parts(
     members: dict[str, str | None] = dict.fromkeys(seats, "codex")
     steps: dict[str, Any] = {h.split("/")[1]: {} for h in homes if "/" in h}
     actors = ActorPass(uuid4(), "rev", steps, members, {}, {}, str, 1)
+    actors.traces[""] = dict.fromkeys(seats)
     assert len(actors.rows(artifacts)) == 20
     assert entries.passes == passes
 
