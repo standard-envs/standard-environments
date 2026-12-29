@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import {
   isOver,
@@ -186,11 +187,11 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
           {trailing}
         </span>
       </div>
-      {said !== null && said === doing(records, name, runs, linked) ? <p className="text-[11px] text-muted">{said}</p> : null}
+      {said !== null && said === doing(records, name, runs, linked) ? <p className="text-[11px] text-muted"><CreditRefusalText text={said} /></p> : null}
       {owned && record?.switchAction?.whyNot ? <p className="text-[11px] text-faint">{record.switchAction.whyNot}</p> : null}
       {owned && grouping?.whyNot ? <p className="text-[11px] text-faint">{grouping.whyNot}</p> : null}
-      {flip.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(flip.error)}</p> : null}
-      {group.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(group.error)}</p> : null}
+      {flip.isError ? <p role="alert" className="text-[11.5px] text-err"><CreditRefusalText text={refusalOf(flip.error)} /></p> : null}
+      {group.isError ? <p role="alert" className="text-[11.5px] text-err"><CreditRefusalText text={refusalOf(group.error)} /></p> : null}
     </div>
   );
 }

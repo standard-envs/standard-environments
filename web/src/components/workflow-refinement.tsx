@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, type ReactNode } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { fetchAnalysisLaunchOptions, pluginLaunchOptionsKey } from "@/data/analyses-client";
 import {
@@ -29,14 +30,17 @@ const STALE = "Could not refresh refinement results.";
 /** What a failed press says: the service's own sentence for a refusal, else that it is unavailable. */
 export function refusalOf(error: unknown): string {
   // A 422 here is the service's: what these pages send always passes the route's own checks.
-  return error instanceof DatasetRequestError && (error.status === 409 || error.status === 422) ? error.message : UNAVAILABLE;
+  return error instanceof DatasetRequestError &&
+    (error.status === 402 || error.status === 409 || error.status === 422)
+    ? error.message
+    : UNAVAILABLE;
 }
 
 /** A failure in the error color, with Retry where reading again can help. */
 export function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
     <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-      {text}
+      <span><CreditRefusalText text={text} /></span>
       {onRetry ? (
         <button type="button" className="button-secondary" onClick={onRetry}>
           Retry
@@ -341,7 +345,7 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
           {counted(workflow.review.length, "plan")} waiting for review: {workflow.review.map(({ kind, lane }) => lane ?? kind).join(", ")}
         </p>
       ) : null}
-      {workflow?.problem ? <p className="text-[11.5px] text-err">{workflow.problem}</p> : null}
+      {workflow?.problem ? <p className="text-[11.5px] text-err"><CreditRefusalText text={workflow.problem} /></p> : null}
       {refinement.stale ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
           {STALE}

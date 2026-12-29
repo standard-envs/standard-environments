@@ -7,6 +7,13 @@ import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import * as trialStream from "@/data/trial-stream";
 import * as download from "@/lib/download";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { CREDIT_REFUSAL, expectUsageAlert } from "@/components/credit-refusal.test-support";
+import { workflowCredential } from "@/components/workflow-proxy-line.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 /** A running analysis as `GET /trials/{id}/analysis` maps it; its status is its job's. */
 const running: trialStream.TrialAnalysis = {
@@ -147,4 +154,29 @@ it("saves the loaded Markdown report without fetching it again and surfaces HTTP
   );
   render(row(false), { wrapper: liveWrapper().Wrapper });
   expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+});
+
+it.each([
+  ["spent credit", 402, CREDIT_REFUSAL, false],
+  ["a spend ceiling", 402, "this launch is over your spend ceiling", true],
+  ["a missing credential", 409, "no usable credential", true],
+])("after a launch refused for %s (%i), offers credentials only where one could help", async (_why, status, detail, offered) => {
+  installFakeEventSource();
+  const readiness = vi.spyOn(trialStream, "fetchTrialAnalysisReadiness").mockResolvedValue({
+    artifactAvailable: true, agent: "codex", model: "gpt", credentialRequired: true, runnable: true,
+    blockedCode: null, blockedReason: null,
+    credentialOptions: ["key-1", "key-2"].map((id) => workflowCredential({ id, label: id, provider: "openai", kind: "api_key" })),
+    preselectedCredentialId: null, platformGatewayAvailable: false, platformGatewayReason: null,
+  });
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) =>
+    init?.method === "POST" ? Response.json({ detail }, { status }) : new Response(null, { status: 404 })));
+  render(row(false), { wrapper: liveWrapper().Wrapper });
+  await userEvent.click(screen.getByRole("button", { name: "Analyze" }));
+
+  expect(await screen.findByText("Retry analysis")).toBeVisible();
+  if (!offered) await expectUsageAlert();
+  await waitFor(() => expect(readiness).toHaveBeenCalled());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(screen.queryAllByRole("combobox", { name: "Credential" })).toHaveLength(offered ? 1 : 0);
+  expect(screen.queryAllByRole("link", { name: "Manage credentials" })).toHaveLength(offered ? 1 : 0);
 });

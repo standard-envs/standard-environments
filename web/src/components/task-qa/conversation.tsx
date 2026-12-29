@@ -26,6 +26,7 @@ import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
 import { BUILDER } from "./builder";
@@ -137,7 +138,7 @@ function ConversationExports({ sessionId, artifacts, evidence }: {
           ))}
         </div>
       </details>
-      {downloadError ? <p role="alert" className="text-xs text-err">{downloadError}</p> : null}
+      {downloadError ? <p role="alert" className="text-xs text-err"><CreditRefusalText text={downloadError} /></p> : null}
     </>
   );
 }
@@ -646,7 +647,7 @@ export function Conversation({
           <div className={`${styles.column} space-y-2`}>
           {error || row?.error ? (
             <p role="alert" className="text-sm text-err">
-              {error ?? row?.error}
+              <CreditRefusalText text={error ?? row?.error ?? ""} />
             </p>
           ) : null}
           <ComposerPrimitive.Root className={styles.composer}>

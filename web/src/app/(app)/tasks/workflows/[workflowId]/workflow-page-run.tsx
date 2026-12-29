@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
@@ -100,7 +101,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
         </p>
       </details>
       {unsent ? <p className="text-[11px] text-muted">End report missing</p> : null}
-      {record?.waiting ? <p className="text-[11px] text-muted">{reasonText(record.waiting, linked)}</p> : null}
+      {record?.waiting ? <p className="text-[11px] text-muted"><CreditRefusalText text={reasonText(record.waiting, linked)} /></p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
       {newest ? <WorkflowRound round={newest} linked={linked}><PlanLink workflowId={run.workflow_id} round={newest} />{retry(newest)}</WorkflowRound> : null}

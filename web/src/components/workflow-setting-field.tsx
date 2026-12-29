@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { workflowSettingsHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { LoopModelCombobox } from "@/components/loop-model-combobox";
 
 import { agentText, AgentSettingField, type AgentDraft } from "@/components/workflow-agent-field";
@@ -194,7 +195,7 @@ export function StagedLeftNotice({ item, label, clearing, error, onClear }: {
         role={refused ? "alert" : "status"}
         className={`flex flex-wrap items-center gap-2 text-[11.5px] ${refused ? "text-err" : "text-warn"}`}
       >
-        <span className="min-w-0 break-words">{message}</span>
+        <span className="min-w-0 break-words"><CreditRefusalText text={message} /></span>
         <button type="button" className="button-secondary" disabled={clearing} onClick={onClear}>
           {clearing ? "Clearing…" : "Clear"}
         </button>

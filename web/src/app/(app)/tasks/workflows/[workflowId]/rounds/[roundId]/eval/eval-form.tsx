@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { useRefinementCredentials } from "@/components/workflow-credential-field";
@@ -579,7 +580,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         {startable ? (
           <div className="space-y-2">
             <MachineCost id="eval-cost" what="This eval" />
-            {failed ? <p role="alert" className="text-[12px] text-err">{failed}</p> : null}
+            {failed ? <p role="alert" className="text-[12px] text-err"><CreditRefusalText text={failed} /></p> : null}
             <div className="flex flex-wrap items-center gap-3">
               <button type="submit" className="button-primary" disabled={missing.length > 0 || starting} aria-describedby="eval-cost">
                 {starting ? "Starting…" : maps ? MAP : "Start eval"}

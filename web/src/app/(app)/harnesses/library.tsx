@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
@@ -223,7 +224,7 @@ export function HarnessLibrary() {
                       </PaidDownloadLink>
                       {downloadFailure?.id === item.version_id ? (
                         <p role="alert" className="w-full text-xs text-err">
-                          {downloadFailure.message}
+                          <CreditRefusalText text={downloadFailure.message} />
                         </p>
                       ) : null}
                     </article>

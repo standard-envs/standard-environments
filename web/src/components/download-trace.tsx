@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { ApiRequestError } from "@/data/client";
 import { fetchTrialTraceDownload } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
@@ -52,7 +53,7 @@ export function DownloadTrace({
       </button>
       {error ? (
         <span role="alert" className="text-xs text-err">
-          {error}
+          <CreditRefusalText text={error} />
         </span>
       ) : null}
     </span>

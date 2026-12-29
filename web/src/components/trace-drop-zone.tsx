@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useId, useRef, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import {
   traceKeys,
   uploadTraceGroup,
@@ -342,7 +343,7 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
       ) : null}
       {error ? (
         <p role="alert" className="mt-1.5 font-mono text-[11.5px] text-err">
-          {error}
+          <CreditRefusalText text={error} />
         </p>
       ) : null}
     </div>

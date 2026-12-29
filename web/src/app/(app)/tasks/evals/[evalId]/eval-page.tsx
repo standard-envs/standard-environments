@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -189,7 +190,7 @@ function CancelEval({ userId, record }: { userId: string; record: RefinementEval
     <>
       <span className="ml-auto">{buttons}</span>
       {offer?.whyNot ? <p className="basis-full text-[11px] text-faint">{offer.whyNot}</p> : null}
-      {cancel.isError ? <p role="alert" className="basis-full text-[11.5px] text-err">{pressFailure(cancel.error, "eval")}</p> : null}
+      {cancel.isError ? <p role="alert" className="basis-full text-[11.5px] text-err"><CreditRefusalText text={pressFailure(cancel.error, "eval")} /></p> : null}
     </>
   );
 }
@@ -221,7 +222,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
         </p>
       ) : null}
       {record.cancelAsked && isGoing(record) ? <p className="text-[12.5px] text-muted">Stopping the job and its containers.</p> : null}
-      {record.failure !== null ? <p className="break-words text-[12.5px] text-err">{record.failure}</p> : null}
+      {record.failure !== null ? <p className="break-words text-[12.5px] text-err"><CreditRefusalText text={record.failure} /></p> : null}
       {/* Review note: this sentence and the mapped eval's are states from the approved state table (the ticket asks the
           page to say why a team eval was held), not notes about figures (UI rule 2). */}
       {record.status === "held" && record.type === "mac" ? (

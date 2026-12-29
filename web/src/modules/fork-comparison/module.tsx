@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button } from "@/components/ui/button";
 import {
   ComparisonGateRunError,
@@ -110,7 +111,7 @@ export default function ForkComparisonModule({
           ) : null}
           {error ? (
             <div role="alert" className="basis-full text-right text-xs text-err">
-              <div>{error.message}</div>
+              <div><CreditRefusalText text={error.message} /></div>
               {error.remedy ? <div className="text-muted">{error.remedy}</div> : null}
             </div>
           ) : null}

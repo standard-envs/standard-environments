@@ -17,6 +17,13 @@ import type { AgentRosterEntry } from "@/contracts";
 import { CONVERT_OWN_ROUTE } from "@/lib/campaign-copy";
 
 import { IncompleteRoundProgress, RowRoundProgress, incompleteRowRounds, type RoundRow, type RowRound } from "./round-completion";
+import * as trialStream from "@/data/trial-stream";
+import { CREDIT_REFUSAL, expectUsageLink } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const { push } = vi.hoisted(/** The router push a started campaign navigates with. */ () => ({ push: vi.fn() }));
 vi.mock("next/navigation", /** Record where a started campaign navigates. */ () => ({ useRouter: () => ({ push }) }));
@@ -1323,4 +1330,25 @@ it("returns to the defaults when the other action opens after a failure", /** On
   expect(await screen.findByRole("alert")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
   await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null));
+});
+
+it.each(["launch", "regrade", "campaign"])("links a %s refused for spent credit to the balance", async (refused) => {
+  const user = userEvent.setup();
+  const broke = new clientApi.ApiRequestError(CREDIT_REFUSAL, 402);
+  vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+    kind: "ready",
+    missingTaskCount: 1,
+    requests: refused === "regrade" ? [] : [{ idempotency_key: "complete-round:broke", run: { credential_id: "cred-1" } }],
+    regrades: refused === "regrade" ? [{ trialId: "trial-1", taskId: TASK }] : [],
+    missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+  });
+  vi.spyOn(runGroupsApi, "submitRunGroupBody").mockRejectedValue(broke);
+  vi.spyOn(trialStream, "retryTrialGrading").mockRejectedValue(broke);
+  vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(broke);
+  const converting = refused === "campaign";
+  mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), converting);
+
+  await user.click(screen.getByRole("button", { name: converting ? "Convert to Campaign" : "Complete this round (1 task)" }));
+  await user.click(await screen.findByRole("button", { name: converting ? "Start campaign" : "Launch 1 task" }));
+  expectUsageLink(await screen.findByRole("alert"));
 });

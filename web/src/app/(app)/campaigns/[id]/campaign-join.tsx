@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
@@ -155,7 +156,7 @@ export function CampaignJoin({
           </Button>
         </p>
       ) : null}
-      {latestError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{latestError}</p> : null}
+      {latestError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err"><CreditRefusalText text={latestError} /></p> : null}
       {setup === null ? null : launching ? (
         <div className="mt-4">
           <BenchmarkRunLauncher

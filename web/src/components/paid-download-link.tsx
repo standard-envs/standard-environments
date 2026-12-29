@@ -2,6 +2,7 @@
 
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { isApiDownloadUrl, isPlainLeftClick, savePaidDownload } from "@/lib/download";
 
 /** A download failure that ends when *scopeKey* changes; a setter from an earlier scope does nothing. */
@@ -68,7 +69,7 @@ export function PaidDownloadLink({
       </a>
       {!onError && error ? (
         <span role="alert" className="text-xs text-err">
-          {error}
+          <CreditRefusalText text={error} />
         </span>
       ) : null}
     </>

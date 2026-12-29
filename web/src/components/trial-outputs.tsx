@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { NotServed, readable } from "@/components/run-folder";
 import { Markdown } from "@/components/ui/markdown";
 import { ApiRequestError } from "@/data/client";
@@ -220,7 +221,7 @@ function OutputDownload({
       </button>
       {error ? (
         <span role="alert" className="text-xs text-err">
-          {error}
+          <CreditRefusalText text={error} />
         </span>
       ) : null}
     </span>

@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { effortLabel } from "@/lib/effort-label";
 import { Button } from "@/components/ui/button";
@@ -647,7 +648,7 @@ function CompleteRoundAction({
           </Button>
         </div>
         {state.regradeFailures.map((failure) => (
-          <p key={failure} role="alert" className="text-err">{`Regrade refused for ${failure}`}</p>
+          <p key={failure} role="alert" className="text-err"><CreditRefusalText text={`Regrade refused for ${failure}`} /></p>
         ))}
       </div>
     );
@@ -681,7 +682,7 @@ function CompleteRoundAction({
       ) : null}
       {state.step === "refused" || state.step === "failed" ? (
         <p role="alert" className="text-err">
-          {state.message}
+          <CreditRefusalText text={state.message} />
           {state.step === "refused" && state.campaignId ? (
             <>
               {" "}
@@ -834,7 +835,7 @@ function ConvertRound({
       {plan && !refusal && capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
       {stopped ? (
         <p role="alert" className="text-err">
-          {stopped.message}
+          <CreditRefusalText text={stopped.message} />
           {stopped.campaignId ? (
             <>
               {" "}

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PickYourOwnLink } from "@/components/pick-your-own-link";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,7 +51,7 @@ function LaunchError({ error }: { error: Error | null }) {
   const code = (error as { code?: string | null }).code ?? null;
   return (
     <span role="alert" className="font-mono text-[11px] text-err">
-      {error.message}
+      <CreditRefusalText text={error.message} />
       {code && REPAIR[code] && REPAIR[code] !== error.message ? ` ${REPAIR[code]}` : null}
     </span>
   );

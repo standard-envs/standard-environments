@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button } from "@/components/ui/button";
 import { JudgePicker } from "@/components/trial-grading-retry-control";
 import { addJudgeToRunGroup, type AddJudgeResult } from "@/data/run-groups-client";
@@ -105,9 +106,9 @@ export function AddJudgePanel({
             </span>
           ) : null}
           {shown ? reasons(shown, (r) => r.skippedReasons).map(([reason, n]) => <span key={`s:${reason}`} className="text-muted">{n} × {reason}</span>) : null}
-          {shown ? reasons(shown, (r) => r.refusedReasons).map(([reason, n]) => <span key={`r:${reason}`} className="text-warn">{n} × {reason}</span>) : null}
+          {shown ? reasons(shown, (r) => r.refusedReasons).map(([reason, n]) => <span key={`r:${reason}`} className="text-warn">{n} × <CreditRefusalText text={reason} /></span>) : null}
           {shown?.filter((o) => o.error).map((o) => (
-            <span key={o.groupId} role="alert" className="text-err">group {o.groupId.slice(0, 8)}: {o.error}</span>
+            <span key={o.groupId} role="alert" className="text-err">group {o.groupId.slice(0, 8)}: <CreditRefusalText text={o.error!} /></span>
           ))}
           <div className="flex flex-wrap gap-2">
             {queued === null ? (

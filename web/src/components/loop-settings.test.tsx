@@ -18,6 +18,13 @@ import { ViewerQueryClient } from "@/lib/viewer-cache";
 import { keyRefusal } from "@/lib/zero-revocation-gate";
 
 import { LoopSettingsCard } from "./loop-settings";
+import { StagedLeftNotice } from "./workflow-setting-field";
+import { CREDIT_REFUSAL, expectUsageLink } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
@@ -4043,7 +4050,7 @@ it("keeps a linked tree failure visible while the repository list fails and then
   renderCard({ owner_id: owner, refinement: { repository } }, undefined, owner);
   toggle();
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
-  const list = await screen.findByText("Could not load your repositories.");
+  const list = (await screen.findByText("Could not load your repositories.")).closest<HTMLElement>("[role=alert]")!;
   expect(tree).toHaveBeenCalledTimes(1);
   expect(await screen.findByText("Tree failed")).toBeVisible();
   expect(screen.getAllByRole("alert")).toHaveLength(2);
@@ -4861,4 +4868,17 @@ it("keeps 403 access refusals latched across a later 503 refetch until a 200 rea
   expect(await screen.findByDisplayValue("Latched private note")).toBeInTheDocument();
   expect(await screen.findByText(/Work Claude/)).toBeInTheDocument();
   expect(await screen.findByText(/secret\.db\.internal/)).toBeInTheDocument();
+});
+
+it("links a setting refused for spent credit, saved or handed over, to the balance", async () => {
+  const made = stubService(serviceDoc({ wfOverrides: { master_start: { value: "button" } } }));
+  made.refusals.master_start = { status: 402, detail: CREDIT_REFUSAL };
+  renderCard();
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Master starts" }), "auto");
+  const saved = await screen.findByRole("alert");
+  expect(saved).toHaveTextContent(/^Not saved: /);
+  expectUsageLink(saved);
+  cleanup();
+  render(<StagedLeftNotice item={{ lane: "", name: "master_start", value: "auto", reason: CREDIT_REFUSAL }} clearing={false} onClear={() => {}} />);
+  expectUsageLink(screen.getByRole("alert"));
 });

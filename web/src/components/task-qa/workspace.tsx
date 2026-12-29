@@ -3,6 +3,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { qaRequest, qaContextRequest, qaEvidenceGroups, qaEvidenceSelection, type QaContext, type QaEvidenceSelection, type QaIssueStart, type QaSession } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { forgetQaAnalyzeSelection, useQaAnalyzeSelection } from "@/data/task-qa-analyze";
@@ -354,7 +355,7 @@ export function TaskQaWorkspace({
           </header>
           {error || history.error ? (
             <p role="alert" className="p-3 text-sm text-err">
-              {error ?? history.error?.message}
+              <CreditRefusalText text={error ?? history.error?.message ?? ""} />
             </p>
           ) : null}
           {contextNotice ? <p role="status" className="shrink-0 p-3 text-sm text-muted">{contextNotice}</p> : null}

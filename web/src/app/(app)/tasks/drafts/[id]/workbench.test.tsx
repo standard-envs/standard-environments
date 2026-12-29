@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as runSetup from "@/components/run-setup";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as forkApi from "@/data/custom-benchmarks-client";
@@ -15,6 +16,12 @@ import { apiUrl, forkedCopy } from "@/data/test-support";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { DraftWorkbench } from "./workbench";
+import { CREDIT_REFUSAL, expectUsageAlert } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const replaceRoute = vi.hoisted(() => vi.fn());
 const pushRoute = vi.hoisted(() => vi.fn());
@@ -368,6 +375,24 @@ describe("DraftWorkbench saving a private fork", () => {
     await user.click(save);
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit?][];
     expect(calls.some(([url]) => String(url).endsWith("/versions"))).toBe(false);
+  });
+
+  it("links a save refused for spent credit to the balance", async () => {
+    privateForkServer({}, () => Response.json({ detail: CREDIT_REFUSAL }, { status: 402 }));
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    fireEvent.click(await screen.findByRole("button", { name: "Save version" }));
+    await expectUsageAlert();
+  });
+
+  it("shows a refused run, linked to the balance when credit is spent", async () => {
+    const real = runSetup.useRunSetupController;
+    vi.spyOn(runSetup, "useRunSetupController").mockImplementation((...args) => {
+      const setup = real(...args);
+      return { ...setup, run: { ...setup.run, error: new Error(CREDIT_REFUSAL) } };
+    });
+    privateForkServer();
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    await expectUsageAlert();
   });
 
   it("shows why a save was refused", async () => {

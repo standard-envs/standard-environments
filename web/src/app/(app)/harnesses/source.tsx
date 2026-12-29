@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
   defaultHarnessView,
@@ -322,7 +323,7 @@ export function HarnessSource({
             )}
           </p>
         )}
-        {downloadError && <p role="alert" className="text-sm text-err">{downloadError}</p>}
+        {downloadError && <p role="alert" className="text-sm text-err"><CreditRefusalText text={downloadError} /></p>}
         {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
         {version.error && <p role="alert">{version.error.message}</p>}
         {displayedView && tree.error && (

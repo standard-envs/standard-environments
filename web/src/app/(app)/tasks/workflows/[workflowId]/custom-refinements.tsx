@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { Chip } from "@/components/ui/chip";
 import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
@@ -144,7 +145,7 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
       <p className="font-mono text-[10.5px] text-faint">
         {row.runName} · {row.lane} · {formatRelative(row.requestedAt)}
       </p>
-      {row.waiting ? <p className="text-[11.5px] text-warn">{reasonText(row.waiting, linked)}</p> : null}
+      {row.waiting ? <p className="text-[11.5px] text-warn"><CreditRefusalText text={reasonText(row.waiting, linked)} /></p> : null}
       <details>
         <summary className="cursor-pointer text-[12px] text-muted">{owned ? "What you asked" : "What was asked"}</summary>
         <dl className="space-y-1 py-1 text-[12px]">
@@ -209,7 +210,7 @@ function TryAgain({ row, workflowId, userId, onStartAgain }: {
           </button>
         ) : null}
       </div>
-      {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "run")}</p> : null}
+      {press.isError ? <p role="alert" className="text-[11.5px] text-err"><CreditRefusalText text={pressFailure(press.error, "run")} /></p> : null}
     </div>
   );
 }

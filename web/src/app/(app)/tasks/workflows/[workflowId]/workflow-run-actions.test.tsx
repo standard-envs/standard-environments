@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useWorkflowRecords } from "@/components/workflow-refinement";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { pressFailure } from "./workflow-run-actions";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { PRESETS, setIdentity } from "@/lib/identity-store";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
@@ -168,4 +170,12 @@ it("offers a shared reader no run actions", async () => {
   expect(await screen.findByRole("listitem", { name: RUN })).toBeInTheDocument();
   expect(screen.queryByRole("button")).toBeNull();
   expect(sent).toEqual([]);
+});
+
+it("preserves HTTP 402 credit refusal messages in pressFailure", () => {
+  const message =
+    "the organization this launch is billed to has no prepaid credit left; an owner must add credit in Settings → Usage before new work starts";
+  expect(pressFailure(new DatasetRequestError(message, 402), "run")).toBe(
+    "The organization this launch is billed to has no prepaid credit left; an owner must add credit in Settings → Usage before new work starts",
+  );
 });

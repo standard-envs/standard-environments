@@ -14,6 +14,7 @@ import {
 } from "@/data/task-qa-client";
 import { usePluginCards } from "@/data/plugin-cards-hooks";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { MAX_EVAL_TASKS } from "./eval-task-limits";
@@ -731,7 +732,7 @@ function RevisionCard({
       </p> : null}
       {revision.error || error ? (
         <p role="alert" className="text-err">
-          {error || revision.error}
+          <CreditRefusalText text={error || revision.error || ""} />
         </p>
       ) : null}
       {revision.artifact_unavailable ? (

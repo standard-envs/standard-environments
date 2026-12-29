@@ -56,6 +56,39 @@ it("surfaces HTTP 402 detail inline on plain left-click without saving a blob", 
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+it("links Settings → Usage inside PaidDownloadLink alert when Usage is installed", async () => {
+  vi.resetModules();
+  vi.doMock("@/app/(app)/settings/settings-extensions", () => ({
+    EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+  }));
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ detail: REMEDY }), {
+        status: 402,
+        headers: { "content-type": "application/json" },
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const { PaidDownloadLink: HostedPaidDownloadLink } = await import("./paid-download-link");
+    render(
+      <HostedPaidDownloadLink href="/api/ge/tasks/t1/archive" fallbackFilename="task-t1.tar.gz">
+        Download hosted bundle
+      </HostedPaidDownloadLink>,
+    );
+    await userEvent.click(screen.getByRole("link", { name: "Download hosted bundle" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(REMEDY);
+    expect(screen.getByRole("link", { name: "Settings → Usage" })).toHaveAttribute(
+      "href",
+      "/settings?section=usage#balance",
+    );
+  } finally {
+    vi.doUnmock("@/app/(app)/settings/settings-extensions");
+    vi.resetModules();
+  }
+});
+
 it("fetches a successful API download once and saves with Content-Disposition filename", async () => {
   const fetchMock = vi.fn(
     async () =>

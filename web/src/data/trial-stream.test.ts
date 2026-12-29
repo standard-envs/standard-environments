@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   retryTrialGrading,
+  startTrialAnalysis,
   fetchTrialAnalysis,
   fetchTrialAnalysisReport,
   fetchTrialFileDownload,
@@ -1331,6 +1332,26 @@ describe("trial traces", () => {
         message: remedy,
       });
     }
+  });
+
+  it("preserves HTTP 402 status and message on trial analysis launch refusal", async () => {
+    const detail =
+      "the organization this launch is billed to has no prepaid credit left; an owner must add credit in Settings → Usage before new work starts";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail }), {
+            status: 402,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    await expect(startTrialAnalysis(TRIAL)).rejects.toMatchObject({
+      name: "TrialAnalysisRefusedError",
+      status: 402,
+      message: detail,
+    });
   });
 
   it("builds the verifier envelope from rewards plus the details trace", async () => {

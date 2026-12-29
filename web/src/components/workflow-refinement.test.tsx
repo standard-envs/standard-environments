@@ -14,11 +14,18 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { keyRefusal } from "@/lib/zero-revocation-gate";
 
+import { ReasonLine } from "@/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/plan-actions";
 import { WorkflowPageView } from "@/app/(app)/tasks/workflows/[workflowId]/workflow-page";
 
 import { AgentTraces } from "./agent-traces";
-import { useWorkflowRecords } from "./workflow-refinement";
+import { Failure, useWorkflowRecords } from "./workflow-refinement";
 import { hideable } from "./workflow-lane-controls";
+import { CREDIT_REFUSAL, expectUsageLink } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const USER = identityStore.PRESETS.contributor.userId;
 const FIRST = "f0000000-0000-4000-8000-000000000001";
@@ -1236,4 +1243,22 @@ it("leaves an owner whom Settings, Plugins leaves out only the way to turn a lan
     expect(off.getByText("Off")).toBeVisible();
     expect(off.queryByRole("checkbox")).toBeNull();
   }
+});
+
+it.each(["On", "Grouping"])("links a lane's %s press refused for spent credit to the balance", async (control) => {
+  folders([FIRST], { runs: [run("mac", "nightly")] });
+  answering({ lanes: [lane("mac")] }, { post: () => ({ status: 402, body: { detail: CREDIT_REFUSAL } }) });
+  renderWorkflow();
+  const mac = await laneSection("mac");
+  if (control === "On") await userEvent.click(await within(mac).findByRole("checkbox", { name: "On" }));
+  else await userEvent.selectOptions(await within(mac).findByRole("combobox", { name: "Grouping" }), "Group");
+  expectUsageLink(await within(mac).findByRole("alert"));
+});
+
+it("links a shared refinement failure and a round's stored failure to the balance", () => {
+  render(<Failure text={CREDIT_REFUSAL} />);
+  expectUsageLink(screen.getByRole("alert"));
+  cleanup();
+  const { container } = render(<ReasonLine reason={{ code: "no_credit", summary: CREDIT_REFUSAL }} owned />);
+  expectUsageLink(container);
 });

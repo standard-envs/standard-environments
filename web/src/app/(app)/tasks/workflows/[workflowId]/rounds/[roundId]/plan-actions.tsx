@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { counted } from "@/components/workflow-refinement";
 import {
@@ -33,7 +34,7 @@ export function ReasonLine({ reason, owned }: { reason: Reason; owned: boolean }
   const repository = owned && reason.code !== undefined && REPOSITORY_FAILURES.has(reason.code);
   return (
     <p className="text-[12.5px] text-err">
-      {reason.summary}
+      <CreditRefusalText text={reason.summary} />
       {reason.code === "sign_in" ? (
         <>
           {" "}
@@ -343,7 +344,7 @@ export function PlanActions({
         </div>
       ) : null}
       {afterBar}
-      {failed !== null && !inEditor ? <p role="alert" className="text-[12.5px] text-err">{failed}</p> : null}
+      {failed !== null && !inEditor ? <p role="alert" className="text-[12.5px] text-err"><CreditRefusalText text={failed} /></p> : null}
       {editing ? (
         <PlanEditor
           text={edit?.text ?? newest.text ?? ""}

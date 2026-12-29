@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
 import { REFINEMENT_ROLES, WorkflowAgentRows } from "@/components/workflow-credential-field";
 import { WorkflowDatabase } from "@/components/workflow-database";
@@ -982,7 +983,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
         ) : null}
         {status && !accessLost ? (
           <p role={statusRole} className={`text-[11.5px] ${statusClass}`}>
-            {status}
+            <CreditRefusalText text={status} />
           </p>
         ) : null}
         {interrupted && !accessLost ? (
