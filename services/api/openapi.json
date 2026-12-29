@@ -11585,6 +11585,47 @@
         "title": "EvalDecision",
         "type": "object"
       },
+      "EvalFileRead": {
+        "description": "One file of a committed eval; `text` is null for a binary file.",
+        "properties": {
+          "binary": {
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "binary",
+          "truncated",
+          "text"
+        ],
+        "title": "EvalFileRead",
+        "type": "object"
+      },
       "EvalRole": {
         "additionalProperties": false,
         "description": "What one role of an eval runs on. `credential_id` is the sign-in or key picked\nfor this eval alone: it is kept here and never sent to the service.",
@@ -11691,6 +11732,63 @@
           "use_refinement_rubric"
         ],
         "title": "EvalStart",
+        "type": "object"
+      },
+      "EvalTreeFileRead": {
+        "description": "One file of a committed eval, by its path inside the eval's folder.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size"
+        ],
+        "title": "EvalTreeFileRead",
+        "type": "object"
+      },
+      "EvalTreeRead": {
+        "description": "A committed eval's files at its default branch's newest commit.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/EvalTreeFileRead"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "full_name",
+          "path",
+          "revision",
+          "files"
+        ],
+        "title": "EvalTreeRead",
         "type": "object"
       },
       "EvaluationConfigurationRead": {
@@ -58287,6 +58385,197 @@
           }
         },
         "summary": "Connect a repository the caller reaches through the App",
+        "tags": [
+          "repo-sources"
+        ]
+      }
+    },
+    "/repo-sources/eval-tree": {
+      "get": {
+        "description": "The repository's owner only; 409 when the default branch is not at *revision*\nor GitHub no longer lets the owner read it.",
+        "operationId": "readCommittedEval",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{40}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalTreeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A committed eval's files, by its publication receipt",
+        "tags": [
+          "repo-sources"
+        ]
+      }
+    },
+    "/repo-sources/eval-tree/file": {
+      "get": {
+        "description": "A listed file's text, credentials masked and cut at 256 KiB; 409 as the list.",
+        "operationId": "readCommittedEvalFile",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{40}$",
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "File",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalFileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One file of a committed eval, at the revision its list gave",
         "tags": [
           "repo-sources"
         ]

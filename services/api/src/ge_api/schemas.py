@@ -1319,6 +1319,35 @@ class RepoSourceTreeRead(BaseModel):
     sizes: dict[str, int]
 
 
+class EvalTreeFileRead(BaseModel):
+    """One file of a committed eval, by its path inside the eval's folder."""
+
+    path: str
+    size: int
+
+
+class EvalTreeRead(BaseModel):
+    """A committed eval's files at its default branch's newest commit."""
+
+    source_id: UUID
+    full_name: str
+    path: str
+    revision: str
+    files: list[EvalTreeFileRead]
+
+
+class EvalFileRead(BaseModel):
+    """One file of a committed eval; `text` is null for a binary file."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    path: str
+    size: int
+    binary: bool
+    truncated: bool
+    text: str | None
+
+
 class RepoImportCreate(BaseModel):
     """Which eval set to import; it may be left out when the repository has one."""
 

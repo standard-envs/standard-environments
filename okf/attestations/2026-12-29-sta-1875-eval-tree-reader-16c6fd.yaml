@@ -1,0 +1,84 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:41.045060Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0118, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
+  details: "Adds the two owner-only reads of a committed eval's files, what they leave out and refuse, and their inventory rows."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:41.045060Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0118, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
+  details: "Adds the two owner-only reads of a committed eval's files, what they leave out and refuse, and their inventory rows."
+- note: "okf/adrs/adr-0118-committed-eval-reads.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:41.045060Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0118, the new section 'A committed eval's files' and the new rest-inventory paragraph against services/eval_tree.py, the two routes in routers/repo_sources.py and web/rest-inventory.json. Not reread: the rest of repo-sources.md and rest-inventory.md. No live GitHub read was made."
+  details: "Adds the two owner-only reads of a committed eval's files, what they leave out and refuse, and their inventory rows."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1875-eval-tree-reader"
+  at: "2026-12-29T06:49:50.947300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes for repo-sources, RepoSource, eval-tree, eval_tree, EvalTree and EvalFile. The matches are old attestation lines and custom-benchmarks.md's PUT /repo-sources/{id}/benchmark, which this change leaves alone. Not reread."
+  details: "schemas.py gains three read models and openapi.json two routes under /repo-sources."

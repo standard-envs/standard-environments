@@ -290,6 +290,8 @@
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/switch","tag":"refinement","summary":"Turn a lane's refinement on or off","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/repo-sources","tag":"repo-sources","summary":"The caller's repositories","kind":"page-read","files":["src/data/repo-sources-client.ts"]},
     {"method":"POST","path":"/repo-sources","tag":"repo-sources","summary":"Connect a repository the caller reaches through the App","kind":"write","files":["src/data/repo-sources-client.ts"]},
+    {"method":"GET","path":"/repo-sources/eval-tree","tag":"repo-sources","summary":"A committed eval's files, by its publication receipt","kind":"page-read","files":["src/data/repo-sources-client.ts"]},
+    {"method":"GET","path":"/repo-sources/eval-tree/file","tag":"repo-sources","summary":"One file of a committed eval, at the revision its list gave","kind":"page-read","files":["src/data/repo-sources-client.ts"]},
     {"method":"POST","path":"/repo-sources/github/connect","tag":"repo-sources","summary":"Prove which App installations the caller may use","kind":"write","files":["src/data/repo-sources-client.ts"]},
     {"method":"GET","path":"/repo-sources/github/start","tag":"repo-sources","summary":"Where to send the caller to connect GitHub","kind":"page-read","files":["src/data/repo-sources-client.ts"]},
     {"method":"GET","path":"/repo-sources/{source_id}","tag":"repo-sources","summary":"One connected repository","kind":"page-read","files":["src/data/repo-sources-client.ts"]},
