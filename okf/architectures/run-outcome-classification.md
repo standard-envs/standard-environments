@@ -1021,8 +1021,8 @@ name, or shares a raw key with the effective judge. Changes to a trial's
 configuration queue a score refresh. Hosted team rows come from platform launches.
 
 For a package run-group target without a frozen lineup, REST supplies a roster when
-the lineups from finished, retained package trials agree and the reader can open their
-trials. The replica's shared summary carries frozen launch lineups.
+every finished, retained package trial produced the same usable lineup and the reader
+can open the contributing trials. The replica's shared summary carries frozen launch lineups.
 
 A run's model identity comes from its route. A gateway-routed run must name the
 harness's gateway channel prefix; a run without a gateway route on a harness that also

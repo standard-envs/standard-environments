@@ -2423,7 +2423,7 @@ async def _package_target_rosters(
             RunGroupAttemptExecution, RunGroupAttemptExecution.slot_id == slot.slot_id
         )
         .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
-        .join(TrialTeamMember, TrialTeamMember.trial_id == Trial.trial_id)
+        .outerjoin(TrialTeamMember, TrialTeamMember.trial_id == Trial.trial_id)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .where(
             sa.tuple_(slot.group_id, slot.target_ordinal).in_(targets),
@@ -2435,16 +2435,21 @@ async def _package_target_rosters(
     )
     by_trial: dict[tuple[UUID, int, UUID], list[Mapping[str, Any]]] = {}
     for row in rows:
-        by_trial.setdefault(
+        members = by_trial.setdefault(
             (row.group_id, row.target_ordinal, row.trial_id), []
-        ).append(dict(row._mapping))
+        )
+        if row._mapping["seat_name"] is not None:
+            members.append(dict(row._mapping))
     by_target: dict[tuple[UUID, int], dict[str, list[RunGroupSeatRead]]] = {}
+    missing_lineup: set[tuple[UUID, int]] = set()
     for (group_id, ordinal, _), members in by_trial.items():
+        key = (group_id, ordinal)
         lineup = team_lineup(member_seat_config_map(members))
         if lineup is None:
+            missing_lineup.add(key)
             continue
         seats, digest = lineup
-        target = by_target.setdefault((group_id, ordinal), {})
+        target = by_target.setdefault(key, {})
         if digest in target:
             continue
         roles = {member["seat_name"]: member["role"] for member in members}
@@ -2457,7 +2462,7 @@ async def _package_target_rosters(
     return {
         key: next(iter(lineups.items()))
         for key, lineups in by_target.items()
-        if len(lineups) == 1
+        if key not in missing_lineup and len(lineups) == 1
     }
 
 

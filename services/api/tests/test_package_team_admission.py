@@ -560,25 +560,36 @@ def _member(name: str, planned: str, observed: str | None = None) -> dict[str, A
     }
 
 
-async def test_package_group_target_uses_only_an_agreed_lineup() -> None:
-    """Disagreeing executions leave the target without one lineup."""
+@pytest.mark.parametrize("second_roster", ["same", "different", "missing", "unusable"])
+async def test_package_group_target_uses_only_an_agreed_lineup(
+    second_roster: str,
+) -> None:
+    """Every finished execution needs the same usable lineup."""
     group_id, first, second, other = (uuid4() for _ in range(4))
     member = _member("agent1", "claude-haiku-5-5")
-    changed = _member("agent1", "claude-sonnet-5-6")
-    rows = [
-        SimpleNamespace(
-            group_id=group_id, target_ordinal=ordinal, trial_id=trial, _mapping=row
+    roster = {
+        "same": member,
+        "different": _member("agent1", "claude-sonnet-5-6"),
+        "missing": None,
+        "unusable": {**member, "planned_cli": None},
+    }[second_roster]
+
+    async def read(statement: Any) -> Rows:
+        """Return selected member rows, including empty trials with an outer join."""
+        records = [(0, first, member), (1, other, member)]
+        if roster is not None or "LEFT OUTER JOIN trial_team_members" in str(statement):
+            records.append((0, second, roster or dict.fromkeys(member)))
+        return Rows(
+            SimpleNamespace(
+                group_id=group_id, target_ordinal=ordinal, trial_id=trial, _mapping=row
+            )
+            for ordinal, trial, row in records
         )
-        for ordinal, trial, row in (
-            (0, first, member),
-            (0, second, changed),
-            (1, other, member),
-        )
-    ]
+
     session = AsyncMock()
-    session.execute.return_value = rows
+    session.execute.side_effect = read
     rosters = await _package_target_rosters(session, {(group_id, 0), (group_id, 1)})
-    assert set(rosters) == {(group_id, 1)}
+    assert ((group_id, 0) in rosters) == (second_roster == "same")
     digest, seats = rosters[(group_id, 1)]
     assert digest.startswith("sha256:")
     assert [(seat.seat_name, seat.model, seat.role) for seat in seats] == [

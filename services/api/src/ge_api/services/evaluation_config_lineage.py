@@ -90,7 +90,7 @@ async def package_credential_sources(
     jobs: Mapping[UUID, Mapping[str, Any]],
     gateway: Mapping[UUID, CredentialSource] | None = None,
 ) -> dict[UUID, CredentialSource]:
-    """Prove package agent funding from the bound kinds and frozen routes as a batch."""
+    """Classify package funding from saved launch bindings and frozen routes."""
     picks: dict[UUID, set[tuple[UUID, UUID]]] = {}
     routes = dict(gateway or {})
     if jobs and gateway is None:
@@ -108,6 +108,8 @@ async def package_credential_sources(
             for job_id, byok in rows.all()
         }
     for job_id, launch in jobs.items():
+        # Native logins reach the launcher through .env. The tier records launch
+        # funding provenance. Usage records account for actual model calls.
         picks[job_id] = {
             (job_id, UUID(entry["credential"]))
             for name, entry in (launch.get("env") or {}).items()

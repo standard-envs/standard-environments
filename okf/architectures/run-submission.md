@@ -4352,8 +4352,8 @@ stores what it returns. `GET /run-groups` reads rows and the total in one statem
 `reason=missing` or `reason=schema`, for a group with no usable row. Other services (skill
 refinement, task QA, observability) still call the calculator.
 
-For a package target with no launch lineup or seats, the calculator reads the seats
-of its finished package trials and uses their lineup digest when the lineups agree.
+For a package target with no launch lineup or seats, the calculator uses a lineup
+digest when every finished, retained package trial produced the same usable lineup.
 The stored detail keeps those rosters and marks their targets for the REST reader's
 trial-access check. The summary sent to Zero carries frozen launch lineups.
 
