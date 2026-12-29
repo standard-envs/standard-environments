@@ -126,7 +126,8 @@ only, rather than publicly, to restrict access.
 Deleting a stopped sandbox with its files saved applies the same enrollment and
 prepaid credit checks as starting it; refusal returns HTTP 402. An internal payer is
 exempt from enrollment. Deleting without saving skips those checks
-and does not start the stopped sandbox. At its 59-day expiry, an unenrolled,
+and does not start the stopped sandbox. An accepted delete of a stopped sandbox
+whose account is suspended discards its files. At its 59-day expiry, an unenrolled,
 unfunded or suspended sandbox is deleted without starting or saving its files.
 
 Whatever `network` says, a sandbox cannot send on TCP port 25: the sandbox network denies
