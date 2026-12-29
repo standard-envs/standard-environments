@@ -78,9 +78,9 @@
     {"name": "by_label_rung", "group_by": "label:rung", "buckets": [
       ["HIGH", ["team-a", "team-b", "team-a2"]], ["LOW", ["team-b"]]]},
     {"name": "by_lineup", "group_by": "lineup", "buckets": [
-      ["Opus + Astra builder", ["team-a2"]],
-      ["Opus orchestrator + Astra builder", ["team-a"]],
-      ["Opus orchestrator + M1 builder", ["team-b"]]]},
+      ["Opus + Astra/builder", ["team-a2"]],
+      ["Opus/orchestrator + Astra/builder", ["team-a"]],
+      ["Opus/orchestrator + M1/builder", ["team-b"]]]},
     {"name": "by_model", "group_by": "model", "buckets": [
       ["Astra", ["team-a", "team-a2"]], ["M1", ["team-b"]],
       ["Opus", ["team-a", "team-b", "team-a2"]]]},

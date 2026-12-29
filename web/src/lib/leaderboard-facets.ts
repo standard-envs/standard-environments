@@ -59,9 +59,7 @@ export function filterCompetitors(rows: CompetitorRow[], filters: FacetFilters):
   const bounded = filters.min_score !== undefined || filters.max_score !== undefined;
   return rows.filter((row) => {
     if (kind !== "all" && row.competitor_kind !== kind) return false;
-    const present = !filters.step || filters.step in (row.step_scores ?? {});
-    if (!present && (bounded || !filters.include_unscored)) return false;
-    const score = present ? scoreOf(row, filters.step) : null;
+    const score = scoreOf(row, filters.step);
     if (score == null) {
       if (bounded && !filters.include_unscored) return false;
     } else if ((filters.min_score !== undefined && score < filters.min_score)
@@ -83,10 +81,14 @@ function same(left: Seat[], right: Seat[]): boolean {
     keys.every((key) => seat[key] === right[index][key]));
 }
 
+/** One seat's model and role, joined so a space inside either stays visible. */
+function pair(seat: Seat): string {
+  return [text(seat.model), text(seat.role)].filter(Boolean).join("/");
+}
+
 /** Model and role pairs in seat order. */
 function shortLabel(seats: Seat[]): string {
-  return seats.map((seat) => [text(seat.model), text(seat.role)].filter(Boolean).join(" "))
-    .filter(Boolean).join(" + ");
+  return seats.map(pair).filter(Boolean).join(" + ");
 }
 
 /** The short label, plus the seat diff when another lineup shares it. */
@@ -94,9 +96,9 @@ export function buildTeamLabel(seats: Seat[], allLineups?: Seat[][]): string {
   const label = shortLabel(seats);
   const others = (allLineups ?? []).filter((lineup) => !same(lineup, seats) && shortLabel(lineup) === label);
   if (!others.length) return label;
-  const diffs = seats.filter((seat) => !others.some((lineup) =>
-    lineup.some((other) => other.name === seat.name && other.cli === seat.cli)))
-    .map((seat) => [text(seat.name), text(seat.cli)].filter(Boolean).join(" "));
+  const diffs = seats.filter((seat, index) => others.some((lineup) =>
+    index >= lineup.length || pair(seat) !== pair(lineup[index]) || seat.cli !== lineup[index].cli))
+    .map((seat) => [text(seat.name), text(seat.cli), pair(seat)].filter(Boolean).join(" "));
   return diffs.length ? `${label} [${diffs.join(", ")}]` : label;
 }
 

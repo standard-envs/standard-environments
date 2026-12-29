@@ -32,8 +32,8 @@ describe("groupCompetitors", () => {
     const shared = [{ name: "lead", role: "orchestrator", model: "Opus", cli: "claude" }];
     const first = [...shared, { name: "dev", role: "builder", model: "M1", cli: "codex" }];
     const second = [...shared, { name: "dev", role: "builder", model: "M1", cli: "cursor" }];
-    expect(buildTeamLabel(first, [first, second])).toMatch(/\[dev codex\]$/);
-    expect(buildTeamLabel(second, [first, second])).toMatch(/\[dev cursor\]$/);
+    expect(buildTeamLabel(first, [first, second])).toMatch(/\[dev codex M1\/builder\]$/);
+    expect(buildTeamLabel(second, [first, second])).toMatch(/\[dev cursor M1\/builder\]$/);
   });
 
   it("counts a two-seat lineup once in its rung bucket", () => {

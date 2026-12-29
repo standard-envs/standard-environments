@@ -69,10 +69,7 @@ def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[
     for row in rows:
         if kind != "all" and row.get("competitor_kind") != kind:
             continue
-        scored = step is None or step in (row.get("step_scores") or {})
-        if not scored and (bounds or not filters.get("include_unscored")):
-            continue
-        score = _score(row, step) if scored else None
+        score = _score(row, step)
         if score is None:
             if bounds and not filters.get("include_unscored"):
                 continue
@@ -144,15 +141,15 @@ def _same(
     )
 
 
+def _pair(seat: Mapping[str, Any]) -> str:
+    """One seat's model and role, joined so a space inside either stays visible."""
+    model, role = _text(seat.get("model")), _text(seat.get("role"))
+    return "/".join(part for part in (model, role) if part)
+
+
 def _short(seats: Sequence[Mapping[str, Any]]) -> str:
     """Model and role pairs in seat order."""
-    parts = [
-        " ".join(
-            part for part in (_text(seat.get("model")), _text(seat.get("role"))) if part
-        )
-        for seat in seats
-    ]
-    return " + ".join(part for part in parts if part)
+    return " + ".join(pair for seat in seats if (pair := _pair(seat)))
 
 
 def _bucket(score: float) -> str:
@@ -176,14 +173,15 @@ def build_team_label(
         return label
     diffs = [
         " ".join(
-            part for part in (_text(seat.get("name")), _text(seat.get("cli"))) if part
+            part
+            for part in (_text(seat.get("name")), _text(seat.get("cli")), _pair(seat))
+            if part
         )
-        for seat in seats
-        if not any(
-            seat.get("name") == other.get("name")
-            and seat.get("cli") == other.get("cli")
+        for seat, index in ((seat, index) for index, seat in enumerate(seats))
+        if any(
+            index >= len(lineup) or _pair(seat) != _pair(lineup[index])
+            or seat.get("cli") != lineup[index].get("cli")
             for lineup in others
-            for other in lineup
         )
     ]
     return f"{label} [{', '.join(diffs)}]" if diffs else label

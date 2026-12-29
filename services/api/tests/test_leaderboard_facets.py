@@ -62,8 +62,8 @@ def test_colliding_lineup_labels_gain_a_seat_diff() -> None:
     codex = {"name": "dev", "role": "builder", "model": "M1", "cli": "codex"}
     cursor = {"name": "dev", "role": "builder", "model": "M1", "cli": "cursor"}
     first, second = [lead, codex], [lead, cursor]
-    assert build_team_label(first, [first, second]).endswith("[dev codex]")
-    assert build_team_label(second, [first, second]).endswith("[dev cursor]")
+    assert build_team_label(first, [first, second]).endswith("[dev codex M1/builder]")
+    assert build_team_label(second, [first, second]).endswith("[dev cursor M1/builder]")
 
 
 def test_group_by_label_rung_and_role_deduplicates_lineups() -> None:
