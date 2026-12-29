@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { counted, Failure } from "@/components/workflow-refinement";
@@ -560,12 +560,7 @@ function CompareFilePane({
     body = <p className="p-4 text-muted">Displayed text matches (no visible differences).</p>;
   } else {
     statusChip = <Chip tone="accent">Modified</Chip>;
-    const rows = boundedLineDiff(origText, gitText);
-    body = rows === null ? (
-      <p className="p-4 text-warn">
-        Files differ, but the changed section is too large for an inline line diff. Switch to Original or Current (Git) to view the files.
-      </p>
-    ) : <UnifiedDiffLines rows={rows} />;
+    body = <ModifiedDiff original={origText} current={gitText} />;
   }
 
   return (
@@ -582,6 +577,16 @@ function CompareFilePane({
 type DiffRow =
   | { readonly kind: "equal" | "delete" | "insert"; readonly text: string }
   | { readonly kind: "skip"; readonly count: number };
+
+/** Reuse the line diff until either displayed version changes. */
+function ModifiedDiff({ original, current }: { readonly original: string; readonly current: string }) {
+  const rows = useMemo(() => boundedLineDiff(original, current), [original, current]);
+  return rows === null ? (
+    <p className="p-4 text-warn">
+      Files differ, but the changed section is too large for an inline line diff. Switch to Original or Current (Git) to view the files.
+    </p>
+  ) : <UnifiedDiffLines rows={rows} />;
+}
 
 /** Trim shared lines, bound the changed span, and collapse equal runs around changes. */
 function boundedLineDiff(original: string, current: string): DiffRow[] | null {
