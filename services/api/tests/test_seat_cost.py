@@ -1,0 +1,150 @@
+"""One seat can run models from several providers during one trial."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services.platform_catalogs import _dump
+from ge_core.live.cost import litellm
+from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+
+_NOW = datetime(2026, 12, 29, tzinfo=UTC)
+
+
+def _catalog_session() -> Any:
+    """The stored public OpenRouter snapshot at its observation time."""
+    helium = CatalogModel(
+        "google/gemini-helium",
+        "openrouter/google/gemini-helium",
+        "Helium",
+        price=ModelPrice(
+            Decimal("0.0000015"),
+            Decimal("0.0000075"),
+            _NOW,
+            input_cache_read_usd_per_token=Decimal("0.000000075"),
+        ),
+    )
+    row = ("https://openrouter.ai/api/v1/models", _dump([helium], _NOW), _NOW, _NOW)
+    return SimpleNamespace(
+        execute=AsyncMock(return_value=Mock(one_or_none=Mock(return_value=row)))
+    )
+
+
+async def test_mixed_seat_pricing_rejects_a_wrong_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Helium uses the public listing, while a long Haiku call pays its hour tier."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost, seat_prices
+
+    prices = await seat_prices(_catalog_session())
+    calls = [
+        SeatCall("google", "gemini-helium-medium", 1000, 100, cache_read=1000),
+        SeatCall("google", "gemini-3.1-flash-lite", 1000, 100),
+        SeatCall("anthropic", "claude-haiku-5-5", 0, 0, cache_write_1h=150000),
+        SeatCall("anthropic", "claude-sonnet-5-5", 1000, 100),
+        SeatCall("xai", "grok-4.7-high", 1000, 100, cache_read=1000),
+    ]
+    result = seat_cost(calls, prices=prices)
+    assert result.measured_usd is None
+    assert result.estimated_usd == pytest.approx(
+        0.002325 + 0.0004 + 0.15 + 0.003 + 0.0031
+    )
+    assert (result.priced_calls, result.total_calls) == (5, 5)
+    assert "openrouter" in result.cost_source
+    mismatched = SeatCall("xai", "azure_ai/grok-4.7", 1000, 100)
+    partial = seat_cost([*calls, mismatched], prices=prices)
+    assert partial.measured_usd is partial.estimated_usd is None
+    assert (partial.priced_calls, partial.total_calls) == (5, 6)
+    assert partial.known_subtotal_usd == result.estimated_usd
+    monkeypatch.delitem(litellm.model_cost, "xai/grok-4.7")
+    assert "azure_ai/grok-4.7" in litellm.model_cost
+    assert seat_cost([calls[-1]], prices=prices).priced_calls == 0
+
+
+async def test_frozen_rate_applies_only_to_its_model_and_request_fee() -> None:
+    """A matching frozen route overrides the advertised price for that call alone."""
+    from ge_api.db.tables import PluginRunGatewayRoute
+    from ge_api.services.seat_cost import SeatCall, seat_cost, seat_prices
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.run_plugins import role_route_id, seat_role
+
+    job, role = uuid4(), seat_role("lead")
+    route = PluginRunGatewayRoute(
+        run_id=job,
+        role=role,
+        route_id=role_route_id(job, role),
+        provider=CredentialProvider.OPENROUTER,
+        model="openrouter/google/gemini-helium",
+        upstream_model="google/gemini-helium",
+        deployment_alias="entry",
+        cli_model="google/gemini-helium",
+        input_cost_per_token=1e-6,
+        output_cost_per_token=2e-6,
+        cache_read_input_token_cost=0.1e-6,
+        request_cost=0.01,
+        request_cost_known=True,
+    )
+    prices = await seat_prices(_catalog_session())
+    helium = SeatCall("google", "gemini-helium", 1000, 100, cache_read=1000)
+    result = seat_cost(
+        [helium, SeatCall("xai", "grok-4.7", 1000, 100)], route=route, prices=prices
+    )
+    assert result.estimated_usd == pytest.approx(0.0113 + 0.0026)
+    assert "frozen" in result.cost_source
+    assert result.measured_usd is None
+
+
+def test_recorded_calls_supersede_estimates_only_for_the_same_request() -> None:
+    """Missing IDs within one inventory do not collapse equal calls."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    estimate = SeatCall("deepseek", "deepseek-flash", 100, 20, request_id="abc")
+    recorded = SeatCall(
+        "deepseek", "deepseek-flash", 100, 20, request_id="abc", usd=0.1
+    )
+    other = SeatCall("deepseek", "deepseek-flash", 100, 20, usd=0.2)
+    for pair in ([estimate, recorded], [recorded, estimate]):
+        result = seat_cost([*pair, other, other])
+        assert result.measured_usd == pytest.approx(0.5)
+        assert result.estimated_usd is None
+        assert (result.priced_calls, result.total_calls) == (3, 3)
+    harness = SeatCall("self_hosted", "local", None, None, estimated_usd=0.02)
+    mixed = seat_cost([recorded, harness])
+    assert mixed.measured_usd is None
+    assert mixed.estimated_usd == pytest.approx(0.12)
+    assert mixed.cost_source == "harness+measured"
+    unknown = seat_cost(
+        [SeatCall("deepseek", "deepseek-flash", 100, 20, tier="unknown")]
+    )
+    assert unknown.priced_calls == 0
+    assert unknown.measured_usd is unknown.estimated_usd is None
+    empty = seat_cost([])
+    assert (empty.total_calls, empty.known_subtotal_usd) == (0, None)
+
+
+def test_request_time_and_missing_hub_row_affect_only_their_own_estimates() -> None:
+    """The recorded UTC instant selects DeepSeek's tier even on a later replay."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    peak, off_peak = [
+        SeatCall(
+            "deepseek",
+            "deepseek-flash",
+            788,
+            228,
+            cache_read=14208,
+            timestamp=_NOW.replace(hour=hour),
+        )
+        for hour in (2, 4)
+    ]
+    assert seat_cost([peak]).estimated_usd == pytest.approx(0.000595248)
+    assert seat_cost([off_peak]).estimated_usd == pytest.approx(0.000297624)
+    missing = seat_cost([peak, off_peak], total_requests=3)
+    assert missing.measured_usd is missing.estimated_usd is None
+    assert missing.known_subtotal_usd == pytest.approx(0.000892872)
+    assert (missing.priced_calls, missing.total_calls) == (2, 3)

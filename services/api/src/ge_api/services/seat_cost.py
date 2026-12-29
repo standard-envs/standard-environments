@@ -1,0 +1,254 @@
+"""Recorded amounts and catalog estimates for the individual calls of one seat."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import PluginRunGatewayRoute
+from ge_api.services.platform_catalogs import admission_snapshot
+from ge_api.services.retained_metrics import _token_cost
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_cli_core.models.model_shapes import AGY_EFFORT_VALUES, GROK_EFFORT_VALUES
+from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID
+from ge_core.harbor.trajectory_metrics import (
+    WRITE_TOTAL_KEYS,
+    metric_number,
+    metric_sum,
+)
+from ge_core.live.cost import estimate_live_cost, litellm_module
+from ge_core.models.credential import CredentialProvider
+from ge_core.ports.model_gateway import ModelPrice
+
+
+@dataclass(frozen=True, slots=True)
+class SeatCall:
+    """One request with disjoint input buckets and its own billing identity."""
+
+    provider: str
+    model: str
+    fresh_input: int | None
+    output: int | None
+    cache_read: int = 0
+    cache_write: int = 0
+    cache_write_1h: int = 0
+    usd: float | None = None
+    estimated_usd: float | None = None
+    request_id: str | None = None
+    timestamp: datetime | None = None
+    tier: str = "standard"
+
+
+@dataclass(frozen=True, slots=True)
+class SeatCostSummary:
+    """Complete amounts, the priced portion and the sources used for it."""
+
+    measured_usd: float | None
+    estimated_usd: float | None
+    known_subtotal_usd: float | None
+    priced_calls: int
+    total_calls: int
+    cost_source: str
+
+
+async def seat_prices(session: AsyncSession) -> dict[str, ModelPrice]:
+    """Read the advertised OpenRouter prices once for a batch of seats."""
+    public = await admission_snapshot(session, OPENROUTER_PROVIDER_ID)
+    if public is None:
+        return {}
+    return {
+        model.provider_model_id: model.price
+        for model in public.models
+        if model.available and model.price is not None
+    }
+
+
+def _identities(call: SeatCall) -> Iterable[str]:
+    """Try the exact provider ID before removing a recognized CLI effort."""
+    provider = call.provider
+    model = call.model
+    if not provider or not model:
+        return
+    if provider == OPENROUTER_PROVIDER_ID:
+        model = model.removeprefix("openrouter/")
+        if "/" in model:
+            yield model
+        return
+    if "/" in model:
+        prefix, _, model = model.partition("/")
+        if prefix != provider or "/" in model:
+            return
+    if provider == "gemini":
+        provider = "google"
+    yield f"{provider}/{model}"
+    base, _, effort = model.rpartition("-")
+    if (
+        provider == "google"
+        and base.startswith("gemini-")
+        and effort in AGY_EFFORT_VALUES
+    ) or (
+        provider == "xai" and base.startswith("grok-") and effort in GROK_EFFORT_VALUES
+    ):
+        yield f"{provider}/{base}"
+
+
+def _flat_cost(
+    call: SeatCall,
+    prompt: int,
+    rates: tuple[object, object, object, object],
+    fee: Decimal | float | None = None,
+) -> float | None:
+    """Apply flat per-token and request prices where the write duration is covered."""
+    if call.cache_write_1h:
+        return None
+    amount = _token_cost(
+        {
+            "total_prompt_tokens": prompt,
+            "total_cached_tokens": call.cache_read,
+            "total_completion_tokens": call.output,
+            "extra": {WRITE_TOTAL_KEYS[0]: call.cache_write},
+        },
+        rates,
+    )
+    if amount is None:
+        return None
+    return float(amount + Decimal(str(fee or 0)))
+
+
+def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
+    """Price context and hour tiers at the call's time, scoped to its provider."""
+    provider, _, slug = key.partition("/")
+    if provider not in CredentialProvider or provider == CredentialProvider.SELF_HOSTED:
+        return None
+    if provider == "google":
+        key = f"gemini/{slug}"
+    module = litellm_module()
+    if module is None:
+        return None
+    entry = module.model_cost.get(key) or module.model_cost.get(slug, {})
+    if entry.get("off_peak_pricing") and call.timestamp is None:
+        row = MODEL_PROVIDERS.get(provider)
+        rates = row.price_for_model(slug) if row else None
+        if not rates or not row:
+            return None
+        return _flat_cost(
+            call, prompt, (*rates, row.cache_read_price_for_model(slug), None)
+        )
+
+    from litellm._internal_context import pinned_billing_time
+
+    with pinned_billing_time(call.timestamp) if call.timestamp else nullcontext():
+        return estimate_live_cost(
+            key,
+            {
+                "input_tokens": prompt,
+                "output_tokens": call.output,
+                "cached_input_tokens": call.cache_read,
+                "cache_write_input_tokens": call.cache_write + call.cache_write_1h,
+                "cache_write_1h_input_tokens": call.cache_write_1h,
+            },
+        )
+
+
+def _price(
+    call: SeatCall,
+    route: PluginRunGatewayRoute | None,
+    prices: Mapping[str, ModelPrice],
+) -> tuple[float, str] | None:
+    """Use a measured amount first, then a matching route or catalog estimate."""
+    if (measured := metric_number(call.usd)) is not None:
+        return float(measured), "measured"
+    buckets = (call.fresh_input, call.cache_read, call.cache_write, call.cache_write_1h)
+    if (
+        call.tier == "standard"
+        and call.fresh_input is not None
+        and all(
+            metric_number(n, count=True) is not None for n in (*buckets, call.output)
+        )
+    ):
+        prompt = (
+            call.fresh_input + call.cache_read + call.cache_write + call.cache_write_1h
+        )
+        for key in _identities(call):
+            if (
+                route is not None
+                and route.model.removeprefix("openrouter/") == key
+                and route.provider in (key.partition("/")[0], OPENROUTER_PROVIDER_ID)
+                and route.input_cost_per_token is not None
+                and route.output_cost_per_token is not None
+            ):
+                amount = _flat_cost(
+                    call,
+                    prompt,
+                    (
+                        route.input_cost_per_token,
+                        route.output_cost_per_token,
+                        route.cache_read_input_token_cost,
+                        route.cache_creation_input_token_cost,
+                    ),
+                    route.request_cost,
+                )
+                if amount is not None:
+                    return amount, "frozen"
+            if (
+                call.provider != OPENROUTER_PROVIDER_ID
+                and (amount := _bundled(call, key, prompt)) is not None
+            ):
+                return amount, "catalog"
+            if (price := prices.get(key)) is not None:
+                amount = _flat_cost(
+                    call,
+                    prompt,
+                    (
+                        price.input_usd_per_token,
+                        price.output_usd_per_token,
+                        price.input_cache_read_usd_per_token,
+                        price.input_cache_write_usd_per_token,
+                    ),
+                    price.request_usd,
+                )
+                if amount is not None:
+                    return amount, "openrouter"
+    if (estimate := metric_number(call.estimated_usd)) is not None:
+        return float(estimate), "harness"
+    return None
+
+
+def seat_cost(
+    calls: Iterable[SeatCall],
+    *,
+    prices: Mapping[str, ModelPrice] | None = None,
+    route: PluginRunGatewayRoute | None = None,
+    total_requests: int | None = None,
+) -> SeatCostSummary:
+    """Reconcile one call inventory by request ID and keep missing requests unpriced."""
+    priced: dict[str | int, tuple[float, str] | None] = {}
+    for index, call in enumerate(calls):
+        identity = call.request_id or index
+        previous = priced.get(identity)
+        if previous is not None and previous[1] == "measured":
+            continue
+        reading = _price(call, route, prices or {})
+        if previous is None or (
+            reading and (reading[1] == "measured" or previous[1] == "harness")
+        ):
+            priced[identity] = reading
+    total = max(len(priced), total_requests or 0)
+    known = [reading for reading in priced.values() if reading is not None]
+    sources = {source for _, source in known}
+    subtotal = metric_sum([amount for amount, _ in known])
+    whole = float(subtotal) if subtotal is not None and len(known) == total else None
+    measured = sources == {"measured"}
+    return SeatCostSummary(
+        whole if measured else None,
+        None if measured else whole,
+        float(subtotal) if subtotal is not None else None,
+        len(known),
+        total,
+        "+".join(sorted(sources)) or "unpriced",
+    )

@@ -24,6 +24,7 @@ from ge_api.services.trace_outline import mapping
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, agent_files
 from ge_cli_core.claude_code_projection import SYNTHETIC_MODEL
 from ge_cli_core.codex_session import own_events
+from ge_cli_core.team import is_seat_trace
 
 # Review note: private, as only Antigravity's own readers walk its wire format.
 from ge_core.agy_checkpoint import _varint
@@ -358,6 +359,41 @@ def session_ttft(
     files = agent_files(
         resolved, step_names, reader.pattern, reader.suffixes, max_bytes
     )
+    return _timings(reader, files, model)
+
+
+def member_session_ttft(
+    artifacts: ResolvedTrialArtifacts,
+    seat_name: str,
+    harness: str,
+    *,
+    step: str | None = None,
+    model: str | None = None,
+) -> tuple[tuple[float, ...], int, int] | None:
+    """Read just this member's sessions using its CLI and optional step and model."""
+    from ge_api.services.trace_metrics import MAX_METRIC_FOLD_BYTES
+
+    reader = SESSION_READERS.get(harness)
+    path = f"agent/{seat_name}/trajectory.json"
+    if reader is None or not is_seat_trace(
+        path if step is None else f"steps/{step}/{path}"
+    ):
+        return None
+    pattern = re.compile(f"{re.escape(seat_name)}/(?:{reader.pattern.pattern})")
+    files = agent_files(
+        artifacts,
+        [step] if step is not None else None,
+        pattern,
+        reader.suffixes,
+        MAX_METRIC_FOLD_BYTES,
+    )
+    return _timings(reader, files, model)
+
+
+def _timings(
+    reader: SessionReader, files: Iterable[list[bytes]], model: Any
+) -> tuple[tuple[float, ...], int, int] | None:
+    """Pool calls from the selected sessions before computing both percentiles."""
     try:
         # Review finding (cap a trial's files, bytes or calls) does not hold: a timed
         # call keeps 8 bytes, 40 while sorted, and a file is let go before the next is

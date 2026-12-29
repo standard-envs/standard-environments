@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import chain, repeat
@@ -29,7 +30,9 @@ from ge_api.services.retained_job_metrics import (
     PARTIAL_TRIAL_COST_KEY,
     project_retained_job_metrics,
 )
+from ge_api.services.retained_metrics import retained_metrics_read
 from ge_core.harbor.trajectory_metrics import (
+    HUB_COVERAGE_FIELDS,
     METRIC_FIELDS,
     MISSING_INVENTORY,
     RETAINED_METRICS_KEY,
@@ -46,7 +49,7 @@ _CLAUDE, _PI = 0.33294919999999995, 0.00070272
 _PRICED = {"orchestrator": _CLAUDE, "agent10": _PI, "agent8": None}
 _CLIS = {"orchestrator": "claude", "agent10": "pi", "agent8": "cursor-agent"}
 _ONE_PRICED = {"orchestrator": _CLAUDE}
-_ALL_PRICED = _PRICED | {"agent8": 0.1}
+_ALL_PRICED = {"orchestrator": _CLAUDE, "agent10": _PI, "agent8": 0.1}
 
 
 @pytest.fixture(autouse=True)
@@ -67,12 +70,14 @@ class _ReplaySession(_MockIngestSession):
         """Add the amounts which the real query reads from the payload."""
         result = await super().execute(stmt, params)
         previous = getattr(result, "one_or_none", lambda: None)()
-        if hasattr(previous, "harbor_root_cost"):
+        if previous is not None and hasattr(previous, "harbor_root_cost"):
             [stored] = self.trials.values()
             previous.harbor_step_costs = []
             payload = stored["harbor_payload"]
             previous.harbor_root_cost = payload.get("agent_result", {}).get("cost_usd")
             retained = payload.get(RETAINED_METRICS_KEY) or {}
+            for key in HUB_COVERAGE_FIELDS:
+                setattr(previous, key, retained.get(key))
             for _, field in METRIC_FIELDS:
                 setattr(previous, f"known_{field}", retained.get(f"known_{field}"))
         return result
@@ -81,7 +86,7 @@ class _ReplaySession(_MockIngestSession):
 def _candidate(
     root: Path,
     *,
-    traces: dict[str, float | None],
+    traces: Mapping[str, float | None],
     harbor: float | None = _CLAUDE,
     hub: dict[str, Any] | None = None,
     untraced: str | None = None,
@@ -1173,7 +1178,8 @@ async def test_a_login_seat_that_left_no_trace_keeps_the_cost_partial(
     tmp_path: Path, with_hub: bool
 ) -> None:
     """Its calls pass no hub, so a hub total with every price is still not the whole."""
-    hub = _hub(0.5, unpriced=0)
+    hub = _hub(0.5, unpriced=0, requests=14)
+    hub["agents"]["orchestrator"]["usd"] = 0.5
     del hub["agents"]["agent8"]
     traces = {"orchestrator": _CLAUDE, "agent10": _PI}
     row, summary = await _ingest(
@@ -1185,7 +1191,13 @@ async def test_a_login_seat_that_left_no_trace_keeps_the_cost_partial(
     assert summary["known_cost_usd"] == pytest.approx(
         0.5 if with_hub else _CLAUDE + _PI
     )
-    assert _coverage(summary) == (2, 3)
+    if with_hub:
+        assert _coverage(summary) == (0, 3)
+        assert summary["known_cost_source"] == "hub"
+        assert (summary["priced_requests"], summary["total_requests"]) == (14, 14)
+    else:
+        assert _coverage(summary) == (2, 3)
+        assert "known_cost_source" not in summary
 
 
 @pytest.mark.parametrize(
@@ -1234,3 +1246,44 @@ async def test_the_cost_backfill_never_totals_a_team_missing_a_seat(
     else:
         assert trial.cost_usd is None
         assert (report.updated, report.skipped_no_cost) == (0, 1)
+
+
+async def test_larger_hub_subtotal_keeps_request_coverage_through_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the hub saw more spend than the traces, its request count follows it."""
+    session = _ReplaySession()
+    hub = _hub(0.75, unpriced=7)
+    hub["agents"]["orchestrator"]["usd"] = 0.75
+    candidate = _candidate(tmp_path / "first", traces=_PRICED, hub=hub)
+    row, summary = await _ingest(candidate, session)
+    assert row["cost_usd"] is None
+    assert summary["known_cost_usd"] == 0.75
+    assert _coverage(summary) == (0, 3)
+    fewer = _candidate(tmp_path / "next", traces=_PRICED, harbor=None)
+    _, replayed = await _ingest(candidate, session, fewer.evidence)
+    discovered, _ = await _replay(
+        monkeypatch,
+        candidate,
+        {RETAINED_METRICS_KEY: {**MISSING_INVENTORY, "known_cost_usd": _CLAUDE}},
+    )
+    receipt, _ = await _replay(
+        monkeypatch,
+        fewer,
+        {
+            RETAINED_METRICS_KEY: {
+                **MISSING_INVENTORY,
+                "known_cost_usd": 0.75,
+                "known_cost_source": "hub",
+                "priced_requests": 14,
+                "total_requests": 21,
+            }
+        },
+    )
+    for retained in (summary, replayed, discovered, receipt):
+        read = retained_metrics_read(retained)
+        assert read is not None
+        assert read.known_cost_usd == 0.75
+        assert read.known_cost_source == "hub"
+        assert (read.priced_requests, read.total_requests) == (14, 21)
+        assert _coverage(retained) == (0, 3)

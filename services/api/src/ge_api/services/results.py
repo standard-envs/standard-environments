@@ -332,6 +332,7 @@ from ge_core.harbor.team_evidence import (
     planned_roster,
 )
 from ge_core.harbor.trajectory_metrics import (
+    HUB_COVERAGE_FIELDS,
     METRIC_FIELDS,
     MISSING_INVENTORY,
     RETAINED_METRICS_KEY,
@@ -1181,6 +1182,13 @@ def _sidecars_allowed(evidence: _TrialEvidence) -> bool:
     )
 
 
+def _team_sidecars_allowed(evidence: _TrialEvidence) -> bool:
+    """A team sidecar needs evidence from its own run or the agent's record."""
+    return evidence.authority != "absent" and (
+        _sidecars_allowed(evidence) or evidence.agent_record is not None
+    )
+
+
 def _read_lock_metadata(
     lock_path: TaskPath, *, root: TaskPath | None = None
 ) -> tuple[str | None, str | None, str | None]:
@@ -1446,9 +1454,21 @@ async def _backfill_replayed_usage(
         if unread:
             # Its row holds no total, so the most either read knew stays a known part.
             tokens = _known_tokens(stored, summary)
-            known = [atif_number(s or {}, "known_cost_usd") for s in (stored, summary)]
-            if any(known):
-                summary = with_known_trial_cost(summary, max(k or 0 for k in known))
+            earlier = atif_number(stored, "known_cost_usd") or 0
+            current = atif_number(summary or {}, "known_cost_usd") or 0
+            hub = (
+                candidate.evidence.team_usage
+                if _team_sidecars_allowed(candidate.evidence)
+                else None
+            )
+            known = max(earlier, current, hub.cost_usd if hub and hub.cost_usd else 0)
+            if known:
+                coverage = {}
+                if hub and hub.cost_usd == known and known > current:
+                    coverage = _hub_coverage(hub)
+                elif earlier > current:
+                    coverage = {k: stored.get(k) for k in HUB_COVERAGE_FIELDS}
+                summary = with_known_trial_cost(summary, known, **coverage)
             summary = with_known_trial_tokens(summary or {}, tokens)
         owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
@@ -2453,9 +2473,7 @@ async def ingest_trial_result(
     evidence = _evidence or _TrialEvidence()
     evidence_projection = _evidence_projection(evidence)
     sidecars_allowed = _sidecars_allowed(evidence)
-    team_sidecars_allowed = evidence.authority != "absent" and (
-        sidecars_allowed or evidence.agent_record is not None
-    )
+    team_sidecars_allowed = _team_sidecars_allowed(evidence)
     trial_result = cast(dict[str, Any], strip_reserved_fields(trial_result))
     try:
         reward_details = cast(
@@ -2813,6 +2831,7 @@ async def ingest_trial_result(
             seats = parse_team_evidence(None, usage_record).usage
         hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
     team_known: float | None = None
+    coverage: dict[str, Any] = {}
     if is_team:
         # Harbor adds up only the seats that report it a cost, and the hub skips calls
         # it has no price for, so a total needs every trace or every call priced.
@@ -2826,6 +2845,8 @@ async def ingest_trial_result(
             (cost, None, False),
             (traced, None, False),
         )
+        if not whole and cost_source == CostMeasurementSource.HARBOR_CONTEXT:
+            coverage = _hub_coverage(hub)
         cost, cost_source = (team_known, cost_source) if whole else (None, None)
     self_hosted = _gateway_meters_agent_cost(
         _canonical_model_provider, evidence.agent_record, grading_only=grading_only
@@ -3207,7 +3228,7 @@ async def ingest_trial_result(
                 ).label("harbor_root_cost"),
                 *(
                     Trial.harbor_payload[RETAINED_METRICS_KEY][known].label(known)
-                    for known in _KNOWN_AMOUNTS
+                    for known in (*_KNOWN_AMOUNTS, *HUB_COVERAGE_FIELDS)
                 ),
                 CostAttribution.trial_id.label("ledger_trial_id"),
             )
@@ -3416,10 +3437,13 @@ async def ingest_trial_result(
         and not (self_hosted or copied_previous_estimate)
     ):
         # A replay with fewer files still knows what an earlier one read.
+        previous_known = atif_number({"k": previous_trial.known_cost_usd}, "k")
+        if previous_known and previous_known > (team_known or 0):
+            coverage = {k: getattr(previous_trial, k) for k in HUB_COVERAGE_FIELDS}
         team_known, cost_source, whole = settled_cost(
             (cost, cost_source, True),
             (team_known, None, False),
-            (atif_number({"k": previous_trial.known_cost_usd}, "k"), None, False),
+            (previous_known, None, False),
         )
         cost, cost_source = (team_known, cost_source) if whole else (None, None)
     known_tokens: tuple[int | None, ...] = (None, None, None)
@@ -3460,6 +3484,7 @@ async def ingest_trial_result(
         cost,
         team_known,
         hub,
+        coverage=coverage,
         job_id=source_agent_job_id or job_id,
         harness=agent_info.get("name", ""),
         model=model_info.get("name"),
@@ -4055,6 +4080,16 @@ def _team_tokens(
     return (None, None, None), known
 
 
+def _hub_coverage(hub: TeamUsageSummary) -> dict[str, Any]:
+    """Request coverage belonging to a partial hub cost."""
+    total, missing = hub.requests, hub.unpriced_requests
+    return {
+        "known_cost_source": "hub",
+        "total_requests": total,
+        "priced_requests": total - missing if total and missing is not None else None,
+    }
+
+
 async def _usage_summary(
     session: AsyncSession,
     retained: dict[str, Any] | None,
@@ -4064,6 +4099,7 @@ async def _usage_summary(
     team_known: float | None,
     hub: TeamUsageSummary,
     *,
+    coverage: dict[str, Any],
     job_id: UUID | None,
     harness: str,
     model: str | None,
@@ -4105,7 +4141,7 @@ async def _usage_summary(
     # $0 for a call it refused, so beside unpriced calls it is no cost.
     if cost is None and team_known:
         # After the estimate, which adds up the traces alone and can fall below it.
-        retained = with_known_trial_cost(retained, team_known)
+        retained = with_known_trial_cost(retained, team_known, **coverage)
     return retained
 
 
@@ -4126,6 +4162,7 @@ async def reread_team_tokens(
         trial.cost_usd,
         atif_number(stored, "known_cost_usd"),
         hub,
+        coverage={k: stored.get(k) for k in HUB_COVERAGE_FIELDS},
         job_id=trial.job_id,
         harness=trial.agent_name,
         model=trial.model_name,

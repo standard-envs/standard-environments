@@ -65,7 +65,11 @@ def _terminus_document(*writes: int | None) -> dict:
     """An ATIF trajectory whose agent steps carry Harbor's per-call write count."""
     steps = [{"step_id": 1, "source": "user", "message": "task"}]
     for index, written in enumerate(writes, start=2):
-        metrics = {"prompt_tokens": 1000, "completion_tokens": 10, "cached_tokens": 0}
+        metrics: dict[str, object] = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 10,
+            "cached_tokens": 0,
+        }
         if written is not None:
             metrics["extra"] = {"cache_write_input_tokens": written}
         steps.append(
@@ -253,3 +257,28 @@ def test_an_estimate_stays_only_when_it_reaches_the_known_cost(
     assert result["estimated_trajectories"] == (2 if kept else 0)
     assert (result["pricing_basis"] is not None) is kept
     assert ("pricing_sources" in result) is kept
+
+
+def test_hub_subtotal_does_not_keep_unrelated_trace_coverage_count() -> None:
+    """A partial hub reading has request coverage, even when some traces were priced."""
+    from ge_core.harbor.trajectory_metrics import with_measured_trial_cost
+
+    traces = {
+        "total_trajectories": 11,
+        "cost_usd_covered_trajectories": 4,
+        "known_cost_usd": 1.0849,
+    }
+    partial = with_known_trial_cost(
+        traces, 4.6009, known_cost_source="hub", priced_requests=208, total_requests=451
+    )
+    assert partial["cost_usd_covered_trajectories"] == 0
+    assert partial["known_cost_source"] == "hub"
+    assert (partial["priced_requests"], partial["total_requests"]) == (208, 451)
+    for replaced in (
+        with_measured_trial_cost(partial, 5),
+        with_known_trial_cost(partial, 6),
+    ):
+        assert (
+            not {"known_cost_source", "priced_requests", "total_requests"}
+            & replaced.keys()
+        )

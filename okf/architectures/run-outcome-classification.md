@@ -40,6 +40,8 @@ sources:
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
   - resource: "packages/ge-core/src/ge_core/harbor/team_evidence.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/trajectory_metrics.py"
+  - resource: "services/api/src/ge_api/services/seat_cost.py"
   - resource: "services/api/src/ge_api/services/trial_projection.py"
 verified:
   - by: "codex/benchmark-step-manifest-review"
@@ -3294,6 +3296,23 @@ trace counted as unpriced because pages read full coverage as a whole cost. The 
 `$X recorded · partial`, or shows the token-price estimate where `estimate_retained_cost` made one.
 A $0 from the hub or Harbor is not kept as a known amount, because the hub logs $0 for a call it
 refused.
+
+When the hub supplies the partial trial amount, `known_cost_source` is `hub` and
+`cost_usd_covered_trajectories` is zero. The trial keeps `total_requests` and
+`priced_requests` (total less unpriced) when the total is positive and the priced
+count falls between zero and the total, inclusive. Even a hub that priced every
+request can miss a seat that used its own login.
+
+For [STA-1839](https://linear.app/standard-environments/issue/STA-1839),
+`seat_cost` prices each request in a seat's call inventory separately.
+A recorded cost takes precedence over an estimate for the same request ID.
+For standard calls with token counts, the estimator tries a matching frozen route,
+then provider-qualified prices. GE's stored OpenRouter catalog can price
+`google/gemini-helium` when the bundled list lacks it.
+A missing price or a request count larger than the inventory leaves the complete
+amounts empty and keeps the priced subtotal. A complete amount that includes an
+estimate goes in `estimated_usd`. A wholly recorded amount goes in `measured_usd`.
+
 Pages show an estimate before a known amount, and an estimate adds up the traces alone. So
 `with_known_trial_cost` drops one that is below the known amount, for a team trial and its run.
 `backfill_cost_metrics` skips a trial whose cost is not whole.

@@ -1,0 +1,48 @@
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:47.072194Z"
+  kind: reread
+  status: pass
+  method: "Read the team seat timing and partial cost sections against gateway activation, gateway and session TTFT, ingestion and replay, retained metrics and per-call pricing. Other sections were outside this review."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:47.072194Z"
+  kind: reread
+  status: pass
+  method: "Read the team seat timing and partial cost sections against gateway activation, gateway and session TTFT, ingestion and replay, retained metrics and per-call pricing. Other sections were outside this review."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:48.655062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for RetainedMetricsRead, retained_metrics, known_cost_source, priced_requests, total_requests, cost_usd_covered_trajectories and known_cost_usd. Read the retained_metrics visibility passage in run-submission. Did not reread the rest of these schema dependencies."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:48.655062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for RetainedMetricsRead, retained_metrics, known_cost_source, priced_requests, total_requests, cost_usd_covered_trajectories and known_cost_usd. Read the retained_metrics visibility passage in run-submission. Did not reread the rest of these schema dependencies."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:48.655062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for RetainedMetricsRead, retained_metrics, known_cost_source, priced_requests, total_requests, cost_usd_covered_trajectories and known_cost_usd. Read the retained_metrics visibility passage in run-submission. Did not reread the rest of these schema dependencies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:48.655062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for RetainedMetricsRead, retained_metrics, known_cost_source, priced_requests, total_requests, cost_usd_covered_trajectories and known_cost_usd. Read the retained_metrics visibility passage in run-submission. Did not reread the rest of these schema dependencies."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:48.655062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for RetainedMetricsRead, retained_metrics, known_cost_source, priced_requests, total_requests, cost_usd_covered_trajectories and known_cost_usd. Read the retained_metrics visibility passage in run-submission. Did not reread the rest of these schema dependencies."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1839-seat-ttft-and-cost"
+  at: "2026-12-29T02:38:48.655062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for RetainedMetricsRead, retained_metrics, known_cost_source, priced_requests, total_requests, cost_usd_covered_trajectories and known_cost_usd. Read the retained_metrics visibility passage in run-submission. Did not reread the rest of these schema dependencies."

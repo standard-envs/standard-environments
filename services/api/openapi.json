@@ -25265,6 +25265,18 @@
             ],
             "title": "Known Completion Tokens"
           },
+          "known_cost_source": {
+            "anyOf": [
+              {
+                "const": "hub",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Cost Source"
+          },
           "known_cost_usd": {
             "anyOf": [
               {
@@ -25297,6 +25309,17 @@
             "title": "Observed Trajectories",
             "type": "integer"
           },
+          "priced_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced Requests"
+          },
           "pricing_basis": {
             "anyOf": [
               {
@@ -25324,6 +25347,17 @@
               }
             ],
             "title": "Recorded Cost Scope"
+          },
+          "total_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Requests"
           },
           "total_trajectories": {
             "minimum": 0.0,
