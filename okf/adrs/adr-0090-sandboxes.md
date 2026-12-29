@@ -8,6 +8,7 @@ status: stable
 timestamp: "2026-12-22"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/harness_package.py"
+  - "cli/src/ge_cli/_sandbox_files.py"
   - "cli/src/ge_cli/_sandbox_mcp.py"
   - "web/src/app/(app)/tasks/tasks-sections.ts"
 related:

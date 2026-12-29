@@ -92,7 +92,8 @@ close, not as of the launch.
 - **Holding an amount at admission.** Accepted work goes on, so the check is a point read and a
   launch or download admitted before the balance is spent finishes.
 - **Gating in the worker at dequeue.** The person who asked would hear minutes later.
-- **For sandboxes.** Sandboxes lock the row and hold their time, see [ADR-0090](adr-0090-sandboxes.md).
+- **For sandbox compute.** Sandboxes lock the row and hold their time; saved-file downloads
+  use the general download admission above. See [ADR-0090](adr-0090-sandboxes.md).
 
 ## Consequences
 
