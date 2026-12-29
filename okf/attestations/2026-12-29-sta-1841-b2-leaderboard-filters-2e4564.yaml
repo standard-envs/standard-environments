@@ -17,3 +17,31 @@
   status: pass
   method: "Checked ADR-0049 on cold and unsupported reads against pageForRead, usePage, useOwnedZeroLeaderboardPage, useLeaderboardRestEnabled and the Standard and Model group eligibility checks at ac29b2b2b. Did not repeat historical browser timings."
   details: "A stored group page missing required facets uses the existing uncut fallback for filtered reads. The cold wait still requires coldNoRow."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T16:58:37.762695Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
+  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T16:58:37.762695Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
+  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T16:58:37.762695Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
+  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T16:58:37.762695Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
+  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."

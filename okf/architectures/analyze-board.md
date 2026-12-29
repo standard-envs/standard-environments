@@ -744,16 +744,17 @@ The rounds builder labels complete rounds and incomplete rounds with public gaps
 It stores their facets in the header's `["workflows"]` part in the same commit as the rows,
 skipping the part write when its digest matches. Startup marks an unmarked header if the
 part is missing or a row payload lacks `workflow_enriched`. Live windows with seat maps
-include offered team peers in the label calculation. Published rounds predating the part
-use stored configurations for those labels. Stored answers skip both enrichment reads.
+include offered team peers in the label calculation. For published rounds predating the part,
+reads without a kind or seat constraint use stored configurations for those labels.
+Stored answers skip both enrichment reads.
 
 For filtered dataset rounds, `_stored_snapshot_query` numbers completed rounds in
 `complete_round_order` before filtering. The same SQL predicate selects the page,
 counts matches and limits held or nearest progress to matching rounds with public gaps.
-For kind or seat filters, REST first checks for the workflows part. When it is absent,
-that query returns the distinct offered configurations. REST matches their public
-metadata and passes the matching digests to the page query for rows without a kind.
-Rebuilt rows use their stored facets even if the rebuild lands between reads.
+For a specific competitor kind or a nonempty seat filter, both dataset leaderboard
+GETs check for the header's `["workflows"]` part before reading round configurations.
+If the part is absent, they return Building with empty rows until the rebuild stores it.
+Unfiltered and score-only reads do not require the part.
 The [seat filter rules](../datasets/custom-benchmarks.md#leaderboard-filters) limit
 each match to 16 distinct seat lookups. The API checks the decoded byte length
 before parsing and counts label keys and choices across those lookups before

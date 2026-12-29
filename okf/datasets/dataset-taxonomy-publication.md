@@ -1262,7 +1262,10 @@ maintained in-commit by `settle_stored_dataset_rounds()`, while `gap_task_ids` a
 ADR-0053; affects both REST routes and the Benchmarks Library Standard view on every lane); a
 `data` or held
 `score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
-lands. Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
+lands. On both routes, a specific competitor kind or a nonempty seat filter also requires
+the header's [workflows part](../architectures/analyze-board.md). Until the rebuild stores
+it, those requests return `building: true` with no rows, even with a data or score mark.
+Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
 (`round_completion._round_gap`) also read the settled stored board in one snapshot via
 `stored_dataset_leaderboard(..., missing_limit=ALL_ROWS, section="progress",
 require_settled_public=True)` while `_has_hidden_pinned_member`, `_dataset_queued` (direct and

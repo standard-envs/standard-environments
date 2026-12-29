@@ -786,7 +786,9 @@ of the published round.
 
 The browser derives observed workflows from both round lists before filtering. REST also
 reads the public task flags. A filtered read falls back to REST when the completed count
-disagrees with the rows, a row lacks its kind or a team lacks seats. The browser selects
+disagrees with the rows, a row lacks its kind or a team lacks seats. For a specific kind
+or a nonempty seat filter, REST returns Building while the header lacks its workflows part.
+The browser selects
 matching rounds before looking up contributors and missing tasks. Snapshot and progress
 cache keys include the requested filters under the same viewer and dataset.
 

@@ -404,66 +404,92 @@ def test_completed_round_keeps_its_original_position(
     assert body["items"][0]["step_scores"] == {"build": 0}
 
 
+@pytest.mark.parametrize("path", [DATASET, f"{DATASET}/snapshot"])
 @pytest.mark.parametrize(
-    ("predicates", "expected"),
+    "query",
     [
-        ({"competitor_kind": "single"}, "single"),
-        ({"competitor_kind": "unresolved"}, "unresolved"),
-        ({"competitor_kind": "team"}, "team"),
-        ({"seat_filters": [{"seat": ["dev"], "model": ["Astra"]}]}, "team"),
+        "competitor_kind=single",
+        "competitor_kind=unresolved",
+        "competitor_kind=team",
+        'seat_filters=[{"seat":["dev"]}]&min_score=0.5',
     ],
 )
-async def test_legacy_round_filters_bind_the_inferred_matches(
-    monkeypatch: pytest.MonkeyPatch, predicates: dict[str, object], expected: str
+def test_legacy_round_facets_wait_for_workflows(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str, query: str
 ) -> None:
-    """Old rows lack facet fields. Pass the matching configuration to the page SQL."""
+    """A missing workflows part means Building before any round configs are read."""
     from test_stored_dataset_leaderboard_read import (
         DIGEST_A,
-        DIGEST_B,
-        DIGEST_C,
         _config,
         _header,
-        _read,
+        _result,
         _ScriptedSession,
         _snapshot_rows,
         _wire_stored_read,
     )
 
-    from ge_api.services.leaderboard_facets import FacetFilter
+    header = _header(OWNER)
+    _wire_stored_read(monkeypatch, marks={header.board_id: ("digest", "data")})
+    results = [_snapshot_rows()]
+    if path == DATASET:
+        query += f"&config_digest={DIGEST_A}&round_pool=community&round_number=1"
+        results.insert(0, _result([(DIGEST_A, _config())]))
+    session = _ScriptedSession(
+        header=header,
+        scalars=[header.task_ids],
+        executed=results,
+    )
+    assert isinstance(client.app, FastAPI)
+    client.app.dependency_overrides[deps.get_session] = lambda: session
+    response = client.get(f"{path}?{query}")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["building"] is True
+    assert body["items"] == [] and body["total"] == 0
+    assert body["nearest_incomplete_round"] is None and body["generated_at"] is None
+    assert not session.executed_statements
+
+
+@pytest.mark.parametrize(
+    ("query", "rebuilt"),
+    [
+        ("", False),
+        ("competitor_kind=all&seat_filters=[]&min_score=0.5", False),
+        ("competitor_kind=single", True),
+    ],
+)
+def test_legacy_round_scores_and_rebuilt_kind_return_the_page(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, query: str, rebuilt: bool
+) -> None:
+    """Score filters need no workflows part. Kind filters work once it exists."""
+    from test_stored_dataset_leaderboard_read import (
+        _header,
+        _ScriptedSession,
+        _snapshot_rows,
+        _stored_row,
+        _wire_stored_read,
+    )
 
     _wire_stored_read(monkeypatch)
     header = _header(OWNER)
-    lineup = team_lineup({"dev": {"cli": "codex", "model": "Astra"}})
-    assert lineup is not None
-    seats, digest = lineup
-    team = {
-        **_config(),
-        "model_provider": TEAM_HARNESS,
-        "harness": TEAM_HARNESS,
-        "model_name": digest,
-        "agent_options": {"seats": seats, "lineup_digest": digest},
-    }
-    digests = {"team": DIGEST_A, "single": DIGEST_B, "unresolved": DIGEST_C}
-    configs = [
-        (DIGEST_A, team),
-        (DIGEST_B, _config()),
-        (DIGEST_C, {**_config(), "harness": TEAM_HARNESS}),
-    ]
-    result = _snapshot_rows()
-    result.tuples.return_value.all.return_value = configs
-    session = _ScriptedSession(
-        header=header, scalars=[header.task_ids], executed=[result, _snapshot_rows()]
+    row = _stored_row(OWNER)
+    if rebuilt:
+        row.payload.update(competitor_kind="single", workflow_enriched=True)
+    result = _snapshot_rows(ranked=[(row, None, None)])
+    result.mappings().all()[0].update(
+        rank=1, workflows={"counts": {"single": 1}} if rebuilt else None
     )
-    filters = FacetFilter.model_validate({**predicates, "min_score": 0.5})
-    await _read(session, OWNER, filters=filters)
-    # The legacy lookup unpacks pairs, while peer labels need a full round key.
-    legacy, page = session.executed_statements
-    assert list(legacy.selected_columns.keys()) == ["config_digest", "config"]
-    assert {
-        "peer_config_digest",
-        "peer_round_pool",
-        "peer_round_number",
-        "peer_config",
-    } <= set(page.selected_columns.keys())
-    params = page.compile().params
-    assert [digests[expected]] in params.values()
+    session = _ScriptedSession(
+        header=header, scalars=[header.task_ids], executed=[result]
+    )
+    monkeypatch.setattr(session, "scalar", AsyncMock(return_value=rebuilt))
+    assert isinstance(client.app, FastAPI)
+    client.app.dependency_overrides[deps.get_session] = lambda: session
+    response = client.get(f"{DATASET}?{query}")
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["building"] is False
+    assert [item["score"] for item in page["items"]] == [0.75]
+    if rebuilt:
+        assert page["items"][0]["competitor_kind"] == "single"
+        assert page["workflows"]["counts"] == {"single": 1}
