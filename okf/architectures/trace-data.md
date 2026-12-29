@@ -92,6 +92,7 @@ sources:
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
   - resource: "web/src/app/(app)/tasks/eval-variation.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-compare.tsx"
   - resource: "web/src/components/workflow-lane-controls.tsx"
   - resource: "web/src/components/refinements.tsx"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
@@ -135,6 +136,7 @@ covers:
   - "web/src/components/refinements.test.tsx"
   - "web/src/components/refinement-availability.test.tsx"
   - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.test.tsx"
+  - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-compare.test.tsx"
   - "services/api/tests/test_refinement_status.py"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
@@ -917,6 +919,14 @@ when `has_map`/`map_eval` is present), confirmed/unconfirmed publication history
 `safeHttpsUrl`-filtered PR links, gate rounds via `RoundLine` and `fetchEvalReasons`, and
 original task files via `TaskFilesBrowser` (`eval-files.tsx`) with `All files`/`Tests`
 filtering plus binary, >256 KB truncated, withheld, `still_running` and `files_lost` states.
+When a confirmed publication receipt names an `evals/<name>` folder and repository ID (or
+legacy repository name), `EvalLibraryFilesSection` (`eval-library-compare.tsx`, STA-1899)
+adds lazy **Original**, **Current (Git)** and **Compare** views over `fetchCommittedEvalTree`
+and `fetchCommittedEvalFile` (`repo-sources-client.ts`): Current (Git) reuses
+`TaskFilesBrowser` pinned to `tree.revision`, Compare aligns original `p` against committed
+`task/<p>` with presence chips before text loads and Myers line diffs (`text-diff.ts`) for
+non-binary, non-truncated, non-withheld text, and 409 revision drift offers **Reload current
+files** without mixing revisions.
 Evaluations → Eval library (STA-1872) reads the list route through `refinement-client.ts` under
 the shared refinement status check. It keeps one filtered query keyed by `userId` and its
 filters, follows `liveSubject.refinementEvals(userId)`, and reads older pages with the `next`

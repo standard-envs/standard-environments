@@ -24,11 +24,11 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { formatRelative } from "@/lib/utils";
 
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
-import { TaskFilesBrowser } from "../../evals/[evalId]/eval-files";
 import { TASK_WORDS } from "../../evals/[evalId]/eval-page";
 import { RoundLine } from "../../evals/[evalId]/eval-round";
 import { tasksSectionHref } from "../../tasks-sections";
 import { canonicalUuid, isUuid, workflowHref, workflowLaneHref, workflowRoundHref } from "../../workflows/workflow-addresses";
+import { EvalLibraryFilesSection } from "./eval-library-compare";
 
 const ACTION_WORDS: Readonly<Record<string, string>> = {
   accept: "Accepted (PR)",
@@ -184,15 +184,6 @@ function TaskDetail({ userId, data }: { readonly userId: string; readonly data: 
   const ofLabel = totalRounds === null ? "" : ` of ${totalRounds}`;
   const team = (task.type ?? record.type) === "mac";
 
-  const fileSummary =
-    task.files.status === "available"
-      ? [
-          counted(files.length, "file"),
-          task.files.binaryCount > 0 ? `${task.files.binaryCount} binary` : "",
-          task.files.truncatedCount > 0 ? `${task.files.truncatedCount} truncated` : "",
-        ].filter(Boolean).join(" · ")
-      : "";
-
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
@@ -237,19 +228,13 @@ function TaskDetail({ userId, data }: { readonly userId: string; readonly data: 
         ) : null}
       </section>
 
-      <section aria-label="Task files" className="surface-card space-y-2 px-4 py-3 text-[12px]">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-medium">Task files</h2>
-          {fileSummary ? <span className="font-mono text-[11px] text-faint">{fileSummary}</span> : null}
-        </div>
-        <TaskFilesBrowser
-          userId={userId}
-          evalId={record.id}
-          taskId={task.id}
-          files={files}
-          missing={task.files.status === "available" ? null : task.files.status}
-        />
-      </section>
+      <EvalLibraryFilesSection
+        userId={userId}
+        evalId={record.id}
+        taskId={task.id}
+        task={task}
+        originalFiles={files}
+      />
     </>
   );
 }

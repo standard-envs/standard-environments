@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0121-committed-eval-reads.md"
+  by: "agent3/sta-1899-eval-library-compare-git"
+  at: "2026-12-29T13:19:54.343518Z"
+  kind: reread
+  status: pass
+  method: "Compared STA-1899 link and consequence note against repo-sources-client.ts and eval-library-compare.tsx. Other ADR sections were not re-read in this pass."
+  details: "STA-1899 wires fetchCommittedEvalTree, fetchCommittedEvalFile, and Reload current files on /tasks/eval-library/[taskId]."
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1899-eval-library-compare-git"
+  at: "2026-12-29T13:19:58.832845Z"
+  kind: reread
+  status: pass
+  method: "Compared the new STA-1899 EvalLibraryFilesSection sentences and sources/covers entries against eval-library-compare.tsx, eval-files.tsx, repo-sources-client.ts, and eval-library-compare.test.tsx. Other trace-data sections were not re-read in this pass."
+  details: "STA-1899 adds Original, Current (Git), and Compare views with task/ alignment, Myers diffs, non-diff guards, and 409 Reload current files."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent3/sta-1899-eval-library-compare-git"
+  at: "2026-12-29T13:20:03.762316Z"
+  kind: reread
+  status: pass
+  method: "Compared the new STA-1899 web client paragraph and covers entries against web/src/data/repo-sources-client.ts, repo-sources-client.test.ts, and eval-library-compare.tsx. Other repo-sources sections were not re-read in this pass."
+  details: "STA-1899 documents fetchCommittedEvalTree and fetchCommittedEvalFile callers and 409 Reload current files."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1899-eval-library-compare-git"
+  at: "2026-12-29T13:20:09.755165Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-1899 summary against tasks-evals-library-detail-p in services/api/src/ge_api/docs_seed/tasks.json and test_docs_seed_content.py. Other docs-authoring sections were not re-read in this pass."
+  details: "STA-1899 extends tasks-evals-library-detail-p with Original, Current (Git), and Compare views."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent3/sta-1899-eval-library-compare-git"
+  at: "2026-12-29T13:20:16.449056Z"
+  kind: reread
+  status: pass
+  method: "Compared line 75 against web/src/data/repo-sources-client.ts and web/rest-inventory.json lines 293-294. Other rest-inventory rows were not re-read in this pass."
+  details: "STA-1899 calls GET /repo-sources/eval-tree and /repo-sources/eval-tree/file from repo-sources-client.ts."

@@ -1,0 +1,315 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as identityStore from "@/lib/identity-store";
+import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+
+import { AT, evalRecord, taskRecord } from "../../evals/eval-records.test-support";
+import { EvalLibraryTaskPageView } from "./eval-library-task-page";
+
+const TASK_UUID = "cd14d2fa-f954-5a59-9c54-2d8aba279e27";
+const EVAL_ID = "eval-library-1";
+const REV_1 = "1111111111111111111111111111111111111111";
+const REV_2 = "2222222222222222222222222222222222222222";
+
+type Answer = { status?: number; body: unknown };
+
+/** Build one format-1 library task detail payload with configurable publications and files. */
+function libraryDetail(
+  publications: Record<string, unknown>[] = [
+    {
+      repository: "example-org/notes",
+      repository_id: 47,
+      branch: "eval/close-duplicates",
+      commit: "abc1234567890",
+      path: "evals/close_duplicates",
+      pull_request: "https://github.com/example-org/notes/pull/42",
+      action: "accept",
+      at: "2026-12-24T10:00:00Z",
+      unconfirmed: false,
+    },
+  ],
+  files: Record<string, unknown>[] = [
+    { path: "instruction.md", size: 30, binary: false, truncated: false },
+    { path: "tests/test_outputs.py", size: 40, binary: false, truncated: false },
+    { path: "removed.txt", size: 14, binary: false, truncated: false },
+    { path: "large.txt", size: 300_000, binary: false, truncated: true },
+    { path: "data.bin", size: 128, binary: true, truncated: false },
+  ],
+) {
+  return {
+    format: 1,
+    library_tasks: [
+      {
+        id: TASK_UUID,
+        eval: EVAL_ID,
+        name: "close_duplicates",
+        org: "acme",
+        type: "single",
+        status: "gated",
+        reason: null,
+        setup: null,
+        created_at: AT,
+        updated_at: "2026-12-24T10:00:00Z",
+        project: {
+          key: "repo:example-org/notes",
+          label: "example-org/notes",
+          repository: "example-org/notes",
+          workflow: null,
+          workflow_name: null,
+          lane: null,
+          skill: "notes",
+          folder: "skills/notes",
+        },
+        round: null,
+        refinements: [],
+        retry_of: null,
+        from_map: null,
+        previous: null,
+        variation_of: null,
+        has_map: false,
+        map_eval: null,
+        published: publications.some((pub) => !pub.unconfirmed),
+        publications,
+        files: {
+          status: "available",
+          count: files.length,
+          binary_count: files.filter((file) => file.binary).length,
+          truncated_count: files.filter((file) => file.truncated).length,
+          archive: "available",
+        },
+      },
+    ],
+    evals: [evalRecord({ id: EVAL_ID, status: "passed", type: "single", actions: [] })],
+    tasks: [taskRecord({ id: TASK_UUID, eval: EVAL_ID, name: "close_duplicates", status: "gated" })],
+    gates: [],
+    library_files: files,
+  };
+}
+
+/** Build one EvalTreeRead payload at *revision*. */
+function committedTree(
+  revision = REV_1,
+  files: { path: string; size: number }[] = [
+    { path: "README.md", size: 18 },
+    { path: "task/task.toml", size: 22 },
+    { path: "task/instruction.md", size: 35 },
+    { path: "task/tests/test_outputs.py", size: 40 },
+    { path: "task/large.txt", size: 300_000 },
+    { path: "task/data.bin", size: 128 },
+  ],
+) {
+  return {
+    source_id: "00000000-0000-4000-8000-000000000099",
+    full_name: "example-org/notes",
+    path: "evals/close_duplicates",
+    revision,
+    files,
+  };
+}
+
+/** Stub refinement and committed repo-source eval-tree routes. */
+function app(options: {
+  detail?: Answer;
+  tree?: Answer;
+  origFiles?: Record<string, Answer>;
+  gitFiles?: Record<string, Answer>;
+} = {}) {
+  const state = {
+    detail: options.detail ?? { body: libraryDetail() },
+    tree: options.tree ?? { body: committedTree() },
+    origFiles: {
+      "instruction.md": { body: { binary: false, truncated: false, text: "# Close duplicates\nOld line" } },
+      "tests/test_outputs.py": { body: { binary: false, truncated: false, text: "assert True\n" } },
+      "removed.txt": { body: { binary: false, truncated: false, text: "only original" } },
+      "large.txt": { body: { binary: false, truncated: true, text: "cut orig" } },
+      ...(options.origFiles ?? {}),
+    } as Record<string, Answer>,
+    gitFiles: {
+      [`${REV_1}:README.md`]: { body: { path: "README.md", size: 18, binary: false, truncated: false, text: "# Committed README" } },
+      [`${REV_1}:task/task.toml`]: { body: { path: "task/task.toml", size: 22, binary: false, truncated: false, text: "[task]\nname = 'x'" } },
+      [`${REV_1}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: 35, binary: false, truncated: false, text: "# Close duplicates\nNew line" },
+      },
+      [`${REV_1}:task/tests/test_outputs.py`]: {
+        body: { path: "task/tests/test_outputs.py", size: 40, binary: false, truncated: false, text: "assert True\n" },
+      },
+      [`${REV_1}:task/large.txt`]: {
+        body: { path: "task/large.txt", size: 300_000, binary: false, truncated: true, text: "cut git" },
+      },
+      [`${REV_1}:task/data.bin`]: {
+        body: { path: "task/data.bin", size: 128, binary: true, truncated: false, text: null },
+      },
+      ...(options.gitFiles ?? {}),
+    } as Record<string, Answer>,
+    treeRequests: [] as string[],
+    gitFileRequests: [] as string[],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    const path = url.pathname.replace(/^\/api\/ge/, "");
+    let answer: Answer;
+    if (path === "/refinement/status") {
+      answer = { body: { configured: true } };
+    } else if (path === `/refinement/eval-library/${TASK_UUID}`) {
+      answer = state.detail;
+    } else if (path === `/refinement/evals/${EVAL_ID}/tasks/${TASK_UUID}/files`) {
+      const requested = url.searchParams.get("path") ?? "";
+      answer = state.origFiles[requested] ?? { status: 404, body: { detail: "Not found" } };
+    } else if (path === "/repo-sources/eval-tree") {
+      state.treeRequests.push(url.search);
+      answer = state.tree;
+    } else if (path === "/repo-sources/eval-tree/file") {
+      const rev = url.searchParams.get("revision") ?? "";
+      const file = url.searchParams.get("file") ?? "";
+      state.gitFileRequests.push(`${rev}:${file}`);
+      answer = state.gitFiles[`${rev}:${file}`] ?? { status: 404, body: { detail: "Not found" } };
+    } else {
+      throw new Error(`unexpected fetch ${path}${url.search}`);
+    }
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
+  }));
+  return state;
+}
+
+/** Mount the library task detail page inside the live-events test wrapper. */
+function renderTask() {
+  const { Wrapper } = liveWrapper();
+  return render(<EvalLibraryTaskPageView taskId={TASK_UUID} />, { wrapper: Wrapper });
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("switches between Original, Current (Git), and Compare views with Tests filter, Myers diff, and non-diff guards", async () => {
+  const state = app();
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nOld line"));
+  expect(state.treeRequests).toEqual([]);
+
+  await userEvent.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line"));
+  expect(state.treeRequests).toEqual(["?path=evals%2Fclose_duplicates&repository_id=47"]);
+  expect(within(files).getByText(/example-org\/notes · evals\/close_duplicates @ 11111111/)).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: "Tests (1)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("assert True\n"));
+
+  await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
+  expect(await within(files).findByText("Modified")).toBeInTheDocument();
+  expect(within(files).getByText(/Old line/)).toBeInTheDocument();
+  expect(within(files).getByText(/New line/)).toBeInTheDocument();
+  expect(within(files).getAllByText("Added in Git")).toHaveLength(2);
+  expect(within(files).getByText("Only in original")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
+  expect(await within(files).findByText("Unchanged")).toBeInTheDocument();
+  expect(within(files).getByText("Identical text (no differences).")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: /task\/large\.txt/ }));
+  expect(await within(files).findByText("Truncated at 256 KB — text diff unavailable.")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: /task\/data\.bin/ }));
+  expect(await within(files).findByText("Binary file — text diff unavailable.")).toBeInTheDocument();
+});
+
+it("handles 409 revision drift with Reload current files without mixing revisions", async () => {
+  const state = app({
+    gitFiles: {
+      [`${REV_1}:task/instruction.md`]: { status: 409, body: { detail: `main has moved to ${REV_2}` } },
+      [`${REV_2}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: 20, binary: false, truncated: false, text: "# Updated on REV_2" },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await userEvent.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  expect(await within(files).findByText(`main has moved to ${REV_2}`)).toBeInTheDocument();
+
+  state.tree = { body: committedTree(REV_2) };
+  await userEvent.click(within(files).getByRole("button", { name: "Reload current files" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Updated on REV_2"));
+  expect(within(files).getByText(/example-org\/notes · evals\/close_duplicates @ 22222222/)).toBeInTheDocument();
+});
+
+it("handles 404 unmerged and 502 GitHub failures cleanly without breaking Original files", async () => {
+  const state = app({
+    tree: { status: 404, body: { detail: "no eval at evals/close_duplicates on main" } },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nOld line"));
+
+  await userEvent.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  expect(await within(files).findByText("no eval at evals/close_duplicates on main")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: "Original" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nOld line"));
+
+  state.tree = { status: 502, body: { detail: "GitHub unavailable" } };
+  await userEvent.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await userEvent.click(await within(files).findByRole("button", { name: "Retry" }));
+  expect(await within(files).findByText("GitHub unavailable")).toBeInTheDocument();
+});
+
+it("hides Current (Git) and Compare for unpublished tasks and resets state on viewer switch", async () => {
+  const state = app({ detail: { body: libraryDetail([]) } });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  expect(within(files).queryByRole("button", { name: "Current (Git)" })).toBeNull();
+  expect(within(files).queryByRole("button", { name: "Compare" })).toBeNull();
+  expect(state.treeRequests).toEqual([]);
+
+  cleanup();
+  const published = app();
+  renderTask();
+  const section = await screen.findByRole("region", { name: "Task files" });
+  await userEvent.click(within(section).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(section.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line"));
+
+  published.detail = { status: 404, body: { detail: "Eval not found" } };
+  act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+  expect(await screen.findByText("Task not found.")).toBeInTheDocument();
+  expect(screen.queryByText(/example-org\/notes · evals\/close_duplicates/)).toBeNull();
+});
+
+it("falls back to legacy repository name when publication receipt lacks repository_id", async () => {
+  const state = app({
+    detail: {
+      body: libraryDetail([
+        {
+          repository: "example-org/notes",
+          repository_id: null,
+          branch: "eval/close-duplicates",
+          commit: "abc1234567890",
+          path: "evals/close_duplicates",
+          pull_request: "https://github.com/example-org/notes/pull/42",
+          action: "accept",
+          at: "2026-12-24T10:00:00Z",
+          unconfirmed: false,
+        },
+      ]),
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await userEvent.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line"));
+  expect(state.treeRequests).toEqual(["?path=evals%2Fclose_duplicates&repository=example-org%2Fnotes"]);
+});

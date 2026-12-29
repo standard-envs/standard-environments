@@ -6,7 +6,8 @@ import { useState } from "react";
 
 import { selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { Failure } from "@/components/workflow-refinement";
-import { fetchTaskFile, fetchTaskFiles, refinementKeys } from "@/data/refinement-client";
+import { ApiRequestError } from "@/data/client";
+import { fetchTaskFile, fetchTaskFiles, refinementKeys, type TaskFile } from "@/data/refinement-client";
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +19,8 @@ export const NO_FILES: Readonly<Record<string, string>> = {
 };
 
 const TEST_FILE_PATTERN = /(^|\/)(tests?\/|test_[^/]+$|[^/]+_test\.[^/]+$|[^/]+\.test\.[^/]+$)/i;
-const TEST_ENTRYPOINTS = ["tests/test.sh", "tests/test_outputs.py"] as const;
+const TEST_ENTRYPOINTS = ["task/tests/test.sh", "task/tests/test_outputs.py", "tests/test.sh", "tests/test_outputs.py"] as const;
+const DEFAULT_ENTRYPOINTS = ["task/instruction.md", "instruction.md", "README.md"] as const;
 
 /** Return whether *path* is a task test file. */
 export function isTestFile(path: string): boolean {
@@ -84,9 +86,15 @@ export function TaskFilesBrowser({
   taskId,
   files,
   missing = null,
+  fileQueryKey,
+  readFile,
+  revisionKey,
 }: Of & {
   readonly files: readonly TaskFileEntry[];
   readonly missing?: string | null;
+  readonly fileQueryKey?: (path: string) => readonly unknown[];
+  readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
+  readonly revisionKey?: string;
 }) {
   const [view, setView] = useState<"all" | "tests">("all");
   if (files.length === 0) return <p className="text-muted">{missingFilesMessage(missing)}</p>;
@@ -115,7 +123,16 @@ export function TaskFilesBrowser({
       {visible.length === 0 ? (
         <p className="rounded-lg border border-border px-4 py-3 text-muted">No test files in this task.</p>
       ) : (
-        <Files key={view} userId={userId} evalId={evalId} taskId={taskId} files={visible} testsOnly={view === "tests"} />
+        <Files
+          key={`${view}:${revisionKey ?? ""}`}
+          userId={userId}
+          evalId={evalId}
+          taskId={taskId}
+          files={visible}
+          testsOnly={view === "tests"}
+          fileQueryKey={fileQueryKey}
+          readFile={readFile}
+        />
       )}
     </div>
   );
@@ -123,8 +140,8 @@ export function TaskFilesBrowser({
 
 /** Choose default preview entrypoints for the active file filter. */
 function entrypointsFor(paths: readonly string[], testsOnly: boolean): string[] {
-  if (testsOnly) return TEST_ENTRYPOINTS.filter((candidate) => paths.includes(candidate));
-  return paths.includes("instruction.md") ? ["instruction.md"] : [];
+  const candidates = testsOnly ? TEST_ENTRYPOINTS : DEFAULT_ENTRYPOINTS;
+  return candidates.filter((candidate) => paths.includes(candidate));
 }
 
 /** The files beside the text of the one that is open, which is saved only when it was read whole. */
@@ -134,7 +151,14 @@ function Files({
   taskId,
   files,
   testsOnly,
-}: Of & { readonly files: readonly TaskFileEntry[]; readonly testsOnly: boolean }) {
+  fileQueryKey,
+  readFile,
+}: Of & {
+  readonly files: readonly TaskFileEntry[];
+  readonly testsOnly: boolean;
+  readonly fileQueryKey?: (path: string) => readonly unknown[];
+  readonly readFile?: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
+}) {
   const [selected, setSelected] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const paths = files.map((file) => file.path);
@@ -150,10 +174,11 @@ function Files({
   // Review note: the app's one retry stays. This view has no Retry button of its own,
   // and a file that is gone only repeats its 404.
   const file = useQuery({
-    queryKey: refinementKeys.taskFile(userId, evalId, taskId, path),
-    queryFn: ({ signal }) => fetchTaskFile(evalId, taskId, path, signal),
+    queryKey: fileQueryKey ? fileQueryKey(path) : refinementKeys.taskFile(userId, evalId, taskId, path),
+    queryFn: ({ signal }) => (readFile ? readFile(path, signal) : fetchTaskFile(evalId, taskId, path, signal)),
     staleTime: Infinity,
     enabled: !knownBinary && !knownWithheld,
+    retry: (count, err) => !(err instanceof ApiRequestError && [401, 403, 404, 409, 422].includes(err.status)) && count < 1,
   });
   const isBinary = knownBinary || file.data?.binary === true;
   const isWithheld =

@@ -279,7 +279,9 @@ PR`, `Open setup pull request`, `Setup PR (unscored)` in warning color, `branch_
 with `All files`/`Tests` filtering and withheld text handling, and adds
 `tasks-evals-library-detail-p` covering `/tasks/eval-library/<taskId>` availability,
 not-found/retry states, owner isolation, provenance, safe PR history, map links, gate
-rounds, original files, and live refresh.
+rounds, original files, and live refresh. STA-1899 extends `tasks-evals-library-detail-p`
+with **Original**, **Current (Git)** and **Compare** committed-file views, `task/`
+alignment, non-diff guards, and 409 **Reload current files** recovery.
 Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
 by local date, search and project/status/publication/file filters, task links to eval anchors,
 Show more, empty/error/retry states and live refresh.

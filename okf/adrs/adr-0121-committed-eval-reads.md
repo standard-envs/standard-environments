@@ -18,6 +18,7 @@ related:
   - "okf/architectures/repo-sources.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1875"
+  - "https://linear.app/standard-environments/issue/STA-1899"
 ---
 
 # ADR-0121: A committed eval is read at the default branch's newest commit
@@ -56,6 +57,8 @@ the original one. The app, not the service, holds the repository connections.
 
 ## Consequences
 
-- After any push to the default branch, an open page has to list the eval again.
+- After any push to the default branch, an open page has to list the eval again
+  (wired on `/tasks/eval-library/[taskId]` via `fetchCommittedEvalTree` /
+  `fetchCommittedEvalFile` and **Reload current files** in STA-1899).
 - An eval whose pull request is not merged yet reads as 404.
 - A repository's new name is stored even when the read then fails.

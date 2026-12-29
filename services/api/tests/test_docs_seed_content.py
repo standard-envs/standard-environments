@@ -2603,4 +2603,8 @@ def test_evals_guide_documents_eval_library_uuid_detail_and_tests_filter():
     assert "View workflow map" in detail_text
     assert "Gate rounds" in detail_text
     assert "Task files" in detail_text
+    assert "Original" in detail_text
+    assert "Current (Git)" in detail_text
+    assert "Compare" in detail_text
+    assert "Reload current files" in detail_text
     assert "Open eval" in detail_text

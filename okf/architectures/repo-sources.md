@@ -61,6 +61,9 @@ covers:
   - "services/api/migrations/versions/20261204_repo_source_snapshot.py"
   - "services/api/src/ge_api/routers/repo_sources.py"
   - "web/src/data/repo-sources-client.ts"
+  - "web/src/data/repo-sources-client.test.ts"
+  - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-compare.tsx"
+  - "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-compare.test.tsx"
   - "web/src/app/(app)/settings/repositories.tsx"
   - "web/src/app/(app)/settings/repositories.test.tsx"
   - "web/src/app/(app)/settings/repositories-refresh.test.tsx"
@@ -154,6 +157,12 @@ cut is dropped whole. A NUL in the first 8 KiB makes the file `binary`, with no 
 Neither read holds a database connection while GitHub answers or a file is masked: `_open` commits
 once the source is found, and again once the owner's access is confirmed. A repository's new name is
 therefore stored even when the read then fails.
+
+On the web side (STA-1899), `fetchCommittedEvalTree` and `fetchCommittedEvalFile` in
+`web/src/data/repo-sources-client.ts` call both routes for `/tasks/eval-library/[taskId]`'s
+**Current (Git)** and **Compare** views (`eval-library-compare.tsx`), keyed by signed-in user
+and immutable `revision`, with **Reload current files** re-fetching `/repo-sources/eval-tree`
+without `revision` on 409 drift.
 
 ## Tokens and the manifest
 
