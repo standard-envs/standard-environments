@@ -44,11 +44,12 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, suppress
 from dataclasses import asdict, replace
 from decimal import Decimal
 from functools import partial
 from pathlib import Path, PurePosixPath
+from stat import S_IMODE, S_ISDIR, S_ISREG
 from typing import Literal, TypedDict, cast
 from uuid import UUID, uuid4
 
@@ -808,6 +809,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=8,
         help="Concurrent metadata reads (default: 8).",
     )
+
+    public_scores = sub.add_parser(
+        "public-scores", help="List or extract public task scores from local artifacts."
+    ).add_subparsers(dest="public_scores_command", required=True)
+    public_scores.add_parser("sources", help="List the registered general sources.")
+    public_extract = public_scores.add_parser(
+        "extract", help="Extract versioned JSONL for one registered benchmark."
+    )
+    public_extract.add_argument("benchmark", help="Canonical benchmark from sources.")
+    public_extract.add_argument("--input", type=Path, required=True)
+    public_extract.add_argument("--output", type=Path, required=True)
+    public_extract.add_argument("--report-json", type=Path)
 
     metadata_import = sub.add_parser(
         "task-metadata-import",
@@ -4455,6 +4468,72 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
+def _stage_public_score_output(path: Path, text: str, cleanup: ExitStack) -> Path:
+    """Stage a local operator output with the mode of any existing regular file."""
+    existing_mode = None
+    with suppress(FileNotFoundError):
+        existing_mode = path.lstat().st_mode
+    if existing_mode is not None and S_ISDIR(existing_mode):
+        raise IsADirectoryError(f"public score destination is a directory: {path}")
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
+    ) as file:
+        temporary = Path(file.name)
+        cleanup.callback(temporary.unlink, missing_ok=True)
+        file.write(text)
+    if existing_mode is not None and S_ISREG(existing_mode):
+        temporary.chmod(S_IMODE(existing_mode) & 0o777)
+    return temporary
+
+
+def _run_public_scores(args: argparse.Namespace) -> int:
+    """List verified source provenance or extract local task score snapshots."""
+    from duckdb import Error as DuckDBError
+
+    from ge_api.services.public_score_extract import extract_public_scores
+    from ge_api.services.public_score_registry import (
+        get_public_score_source,
+        list_public_score_sources,
+    )
+
+    if args.public_scores_command == "sources":
+        records = [
+            {
+                **asdict(spec.source()),
+                "adapter_id": spec.adapter_id,
+                "artifact_path_hint": spec.artifact_path_hint,
+                "notes": spec.notes,
+            }
+            for spec in list_public_score_sources()
+        ]
+        print(json.dumps(records, indent=2, sort_keys=True))
+        return 0
+    try:
+        spec = get_public_score_source(args.benchmark)
+        paths = [args.input.resolve(), args.output.resolve()]
+        if args.report_json is not None:
+            paths.append(args.report_json.resolve())
+        if len(paths) != len(set(paths)):
+            raise ValueError("input, output, and report paths must be distinct")
+        export = extract_public_scores(spec, args.input)
+        destinations = [(args.output, export.jsonl)]
+        if args.report_json is not None:
+            destinations.append((args.report_json, export.report_json))
+        with ExitStack() as cleanup:
+            staged = [
+                (_stage_public_score_output(path, text, cleanup), path)
+                for path, text in destinations
+            ]
+            for temporary, path in staged:
+                temporary.replace(path)
+    except (OSError, ValueError, DuckDBError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(export.report_json, end="")
+    return 0
+
+
 async def _run_task_metadata_import(args: argparse.Namespace) -> int:
     """Import the JSONL at --input and print the report."""
     if args.concurrency <= 0:
@@ -5958,6 +6037,8 @@ async def _run_asked_passes() -> None:
 
 async def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "public-scores":
+        return _run_public_scores(args)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)-7s %(message)s",

@@ -347,7 +347,12 @@ def _file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
         yield from _structured_rows(path, records_key)
     elif suffix in (".csv", ".tsv"):
         with path.open(encoding="utf-8-sig", newline="") as file:
-            yield from csv.DictReader(file, delimiter="\t" if suffix == ".tsv" else ",")
+            try:
+                yield from csv.DictReader(
+                    file, delimiter="\t" if suffix == ".tsv" else ","
+                )
+            except csv.Error as exc:
+                raise ValueError(f"invalid delimited leaderboard file: {exc}") from exc
     elif suffix == ".parquet":
         yield from _parquet_rows(path)
     else:
@@ -355,13 +360,9 @@ def _file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
 
 
 def _mapped_rows(
-    path: Path, mapping: PublicScoreFieldMap | None, harbor: HarborScoreOptions | None
+    path: Path, mapping: PublicScoreFieldMap
 ) -> Iterator[_ScoreRow | None]:
     """Extract fields from a mapped source and mark ineligible observations."""
-    if mapping is None:
-        raise ValueError("a field mapping is required for tabular scores")
-    if harbor is not None:
-        raise ValueError("Harbor options require structured Harbor results")
     for row in _file_rows(path, mapping.records_key):
         if mapping.eligibility_col is not None:
             eligibility = _value(row, mapping.eligibility_col)
@@ -467,18 +468,15 @@ def _harbor_summary(summary: _Row, options: HarborScoreOptions) -> Iterator[_Sco
 
 
 def _harbor_rows(
-    path: Path, mapping: PublicScoreFieldMap | None, harbor: HarborScoreOptions | None
+    path: Path, harbor: HarborScoreOptions | None
 ) -> Iterator[_ScoreRow | None]:
-    """Read Harbor trials, jobs or mapped exports."""
-    if mapping is not None:
-        yield from _mapped_rows(path, mapping, harbor)
-        return
+    """Read native Harbor trials and jobs."""
     options = harbor or HarborScoreOptions()
     reward_name = _label(options.reward_name, "reward_name")
     if path.is_dir():
         trials = sorted(path.glob("*/result.json"))
         for file in trials or [path / "result.json"]:
-            yield from _harbor_rows(file, None, options)
+            yield from _harbor_rows(file, options)
         return
     for row in _file_rows(path, None):
         trials_data = row.get("trial_results")
@@ -583,12 +581,20 @@ class PublicScoreAdapter:
     """Pair an upstream structural decoder with its native timing fields."""
 
     name: str
-    _read_rows: Callable[
-        [Path, PublicScoreFieldMap | None, HarborScoreOptions | None],
-        Iterator[_ScoreRow | None],
-    ]
+    _read_native: (
+        Callable[[Path, HarborScoreOptions | None], Iterator[_ScoreRow | None]] | None
+    ) = None
     _runtime_field_name: str | None = None
     _runtime_unit: RuntimeUnit | None = None
+
+    def validate_options(
+        self, mapping: PublicScoreFieldMap | None, harbor: HarborScoreOptions | None
+    ) -> None:
+        """Check that the source supplies options accepted by this decoder."""
+        if self._read_native is None and mapping is None:
+            raise ValueError("a field mapping is required for tabular scores")
+        if harbor is not None and (self._read_native is None or mapping is not None):
+            raise ValueError("Harbor options require structured Harbor results")
 
     def __call__(
         self,
@@ -599,8 +605,14 @@ class PublicScoreAdapter:
         harbor: HarborScoreOptions | None = None,
     ) -> PublicScoreResult:
         """Read a local artifact and return a deterministic normalized snapshot."""
+        self.validate_options(mapping, harbor)
+        if mapping is not None:
+            rows = _mapped_rows(path, mapping)
+        else:
+            assert self._read_native is not None
+            rows = self._read_native(path, harbor)
         return _aggregate(
-            self._read_rows(path, mapping, harbor),
+            rows,
             source,
             self.name,
             mapping.score_scale if mapping is not None else ScoreScale(),
@@ -616,7 +628,7 @@ PUBLIC_SCORE_ADAPTERS: Mapping[str, PublicScoreAdapter] = MappingProxyType(
             PublicScoreAdapter(
                 "harbor_parity", _harbor_rows, _HARBOR_TIMING_FIELD, RuntimeUnit.SECONDS
             ),
-            PublicScoreAdapter("hf_github_per_task", _mapped_rows),
+            PublicScoreAdapter("hf_github_per_task"),
         )
     }
 )
