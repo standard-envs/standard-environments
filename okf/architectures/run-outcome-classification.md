@@ -3247,7 +3247,9 @@ its verifier result, keeping a verifier's mark, so that ingest can withhold them
 `grade_status = "complete"`. For team trials, `TeamEvidence.has_artifact_evidence`
 distinguishes hub and trajectory evidence from metadata alone. Ingest checks for seat names that collide
 after scrubbing before it writes the members. A metadata replay keeps the run's stored observations
-(`recorded_agent`) for both scoring and display. An authoritative empty roster clears stale rows.
+(`recorded_agent`) for both scoring and display. When the run has just a plan and the replay
+still identifies a team, ingest fills in the saved plan if it has neither frozen seats nor a
+task roster. An authoritative empty roster clears stale rows.
 A `team-harness` trial's input, cached and output tokens are stored together, from the first source
 that counted every seat (`_team_tokens`, STA-1077), because Harbor's sum leaves out seats whose CLI it
 does not count. The order is: the seats' own tokens added up when `TeamUsageSummary.counts_tokens` holds

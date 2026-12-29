@@ -3279,16 +3279,35 @@ async def ingest_trial_result(
     ):
         previous = await session.execute(
             sa.select(*MEMBER_FACTS)
-            .add_columns(recorded_agent().label("recorded"))
+            .add_columns(
+                TrialTeamMember.role,
+                TrialTeamMember.labels,
+                recorded_agent().label("recorded"),
+            )
             .where(TrialTeamMember.trial_id == trial_id)
         )
-        prior_members = previous.all()
-        if prior_members and (
-            not is_team or any(row.recorded for row in prior_members)
-        ):
-            is_team = True
-            run_members = [dict(row._mapping) for row in prior_members]
+        prior_members: list[Mapping[str, Any]] = [
+            dict(row._mapping) for row in previous.all()
+        ]
+        if prior_members:
             logged = (*logged, *(previous_trial.logged or ()))
+            if not is_team or any(seat["recorded"] for seat in prior_members):
+                is_team = True
+                run_members = prior_members
+            elif not _job_roster:
+                # A replay can report progress without the task bundle.
+                _job_roster = {
+                    seat["seat_name"]: PlannedSeatSpec(
+                        role=seat["role"],
+                        cli=seat["planned_cli"],
+                        model=seat["planned_model"],
+                        reasoning=seat["planned_reasoning"],
+                        labels=MappingProxyType(
+                            normalize_member_labels(seat["labels"])
+                        ),
+                    )
+                    for seat in prior_members
+                }
     hub_usage = evidence.team_usage if is_team and team_sidecars_allowed else None
     hub = hub_usage or TeamUsageSummary()
     if is_team and hub_usage is None:

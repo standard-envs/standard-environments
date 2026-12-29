@@ -506,3 +506,36 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
     expected = ["high", "medium"] if has_members or not marked else ["medium"]
     assert graded["harbor_payload"].get("_ge_reasoning_efforts") == expected
     assert UUID(grade["id"]) not in stored.team_members
+
+
+async def test_a_replay_can_fill_in_a_stored_plan_without_the_task_bundle(
+    stored: _MockIngestSession,
+) -> None:
+    """A partial result can report progress without replacing the last known plan."""
+    plan = {
+        "lead": PlannedSeatSpec(
+            "builder", "codex", "gpt-6-luna", "high", {"rung": "HIGH"}
+        ),
+        "helper": PlannedSeatSpec("reviewer", "pi", "deepseek-flash"),
+    }
+    first = await _ingest(stored, {"lead": {}}, plan=plan, logged=("medium",))
+    trial_id = first["trial_id"]
+    key = first["evaluation_config_digest"]
+    assert key and all(
+        seat["lifecycle_status"] == "unknown" for seat in stored.team_members[trial_id]
+    )
+    replay = _team_payload(trial_id=trial_id, seats={"lead": {"exit": 0}})
+    await results.ingest_trial_result(
+        cast(AsyncSession, stored),
+        {**replay, **_codex()},
+        job_id=first["job_id"],
+        **_direct_ingest_kwargs(credential_source=CredentialSource.BYO_API_KEY),
+    )
+    trial = stored.trials[trial_id]
+    assert trial["evaluation_config_digest"] == key
+    assert trial["harbor_payload"]["_ge_reasoning_efforts"] == ["medium"]
+    members = {m["seat_name"]: m for m in stored.team_members[trial_id]}
+    assert members["helper"]["planned_model"] == "deepseek-flash"
+    assert members["lead"]["role"] == "builder"
+    assert members["lead"]["labels"] == {"rung": "HIGH"}
+    assert members["lead"]["lifecycle_status"] == "completed"
