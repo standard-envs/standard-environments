@@ -416,18 +416,31 @@ def _normalized_key(key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", ascii_lowered).strip("_")
 
 
-#: Cache bound (Code rule 12), 2026-12-29: benchmark ATIF batches held 21 distinct
-#: keys; maxsize 256 leaves headroom while bounding request-derived memory.
+#: Cache bound (Code rule 12), 2026-12-29: untrusted keys can be huge, so only keys
+#: of at most 64 chars are cached; 256 such keys keep a small bounded footprint.
 _SENSITIVE_KEY_CACHE_SIZE = 256
+_CACHED_KEY_LENGTH = 64
 
 
-@lru_cache(maxsize=_SENSITIVE_KEY_CACHE_SIZE)
-def is_sensitive_key(key: str) -> bool:
+def _sensitive_key_value(key: str) -> bool:
     """Whether a structured value is credential material by field name."""
     normalized = _normalized_key(key)
     return normalized not in _SAFE_KEYS and (
         normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)
     )
+
+
+@lru_cache(maxsize=_SENSITIVE_KEY_CACHE_SIZE)
+def _cached_sensitive_key(key: str) -> bool:
+    """Memoize *key*'s classification for keys within the cache length bound."""
+    return _sensitive_key_value(key)
+
+
+def is_sensitive_key(key: str) -> bool:
+    """Whether a structured value is credential material by field name."""
+    if len(key) > _CACHED_KEY_LENGTH:
+        return _sensitive_key_value(key)
+    return _cached_sensitive_key(key)
 
 
 def credential_key_name(rank: int) -> str:

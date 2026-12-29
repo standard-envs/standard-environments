@@ -400,9 +400,7 @@ EXPECTED_SHAPE_LITERALS = {
 def test_every_policy_shape_has_a_proved_literal_and_shared_minimum():
     """The shape plan proves each policy shape's required literal and a 20-char floor,
     leaving shapes with only case classes unfiltered."""
-    plan = getattr(scrubber, "_shape_plan", None)
-    assert plan is not None
-    plans = {label: plan(pattern) for label, pattern in scrubber.SHAPES}
+    plans = {label: scrubber._shape_plan(pattern) for label, pattern in scrubber.SHAPES}
     assert plans["github-token"][0] == 20
     assert min(min_len for min_len, _lits in plans.values()) == 20
     assert {label: lits for label, (_min, lits) in plans.items()} == (
@@ -425,8 +423,7 @@ def test_shape_helpers_keep_finding_every_policy_shape():
 def test_shape_plan_respects_flags_alternation_escapes_and_unknown_ops():
     """The analyzer proves literals from Python's regex AST only, and falls through
     to no prefilter for case-insensitive or unhandled constructs."""
-    plan = getattr(scrubber, "_shape_plan", None)
-    assert plan is not None
+    plan = scrubber._shape_plan
     assert plan(re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}", re.ASCII)) == (
         20,
         ("KIA", "SIA"),
@@ -440,12 +437,12 @@ def test_shape_plan_respects_flags_alternation_escapes_and_unknown_ops():
 def test_shape_fast_paths_skip_short_text_and_absent_literals(monkeypatch):
     """Short strings skip every shape, and a shape whose proved literal is absent
     never calls its regex; a shape without a proof always runs."""
-    assert hasattr(scrubber, "_scrub_shapes")
 
     class Pattern:
         """A shape whose sub counts calls."""
 
         def __init__(self) -> None:
+            """Start with no recorded substitution calls."""
             self.calls = 0
 
         def sub(self, repl: str, text: str) -> str:
@@ -491,18 +488,22 @@ def test_keyed_json_gate_skips_text_without_quote_and_colon(monkeypatch):
     assert calls == []
 
 
-def test_is_sensitive_key_uses_a_bounded_cache():
-    """Key classification is memoized with a documented bound and unchanged results."""
-    cached = getattr(scrubber.is_sensitive_key, "cache_info", None)
-    assert cached is not None
-    assert scrubber.is_sensitive_key.cache_parameters()["maxsize"] == (
-        scrubber._SENSITIVE_KEY_CACHE_SIZE
-    )
-    scrubber.is_sensitive_key.cache_clear()
+def test_is_sensitive_key_caches_short_keys_and_skips_long_ones():
+    """Classification keeps the policy results, short keys hit the bounded cache,
+    and keys past its length bound are classified without being retained."""
+    cached = scrubber._cached_sensitive_key
+    assert cached.cache_parameters()["maxsize"] == scrubber._SENSITIVE_KEY_CACHE_SIZE
+    cached.cache_clear()
     assert scrubber.is_sensitive_key("access_token")
+    assert not scrubber.is_sensitive_key("step_id")
+    info = cached.cache_info()
+    assert info.misses == 2 and info.hits == 0 and info.currsize == 2
     assert scrubber.is_sensitive_key("access_token")
-    info = cached()
-    assert info.misses == 1 and info.hits == 1
+    assert cached.cache_info().hits == 1
+    long_key = "field_name" * 20
+    assert scrubber.is_sensitive_key(long_key + "_token")
+    assert not scrubber.is_sensitive_key(long_key)
+    assert cached.cache_info().currsize == 2
 
 
 def _reference_label(value: str) -> str:
