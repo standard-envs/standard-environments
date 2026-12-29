@@ -11,7 +11,7 @@ import { ApiRequestError } from "@/data/client";
 import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
 import { docsEditorHref, docsEditorReturn } from "@/lib/docs-editor-return";
-import { DOCS_TARGETS, docsTargetAccessible, docsTargetHostsPath } from "@/lib/docs-targets";
+import { DOCS_TARGETS, RETIRED_DOCS_LINKS, docsTargetAccessible, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks, docsInlineText } from "./docs-blocks";
@@ -52,6 +52,14 @@ function docsOutline(blocks: DocsBlock[]): DocsBlock[] {
 /** Preserve browser behavior for modified or non-primary link clicks. */
 function ordinaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
   return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+/** Identify the app route without reader-owned documentation query parameters. */
+function appRouteKey(pathname: string, search: URLSearchParams): string {
+  const params = new URLSearchParams(search.toString());
+  params.delete("docs"); params.delete("docsBlock");
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
 }
 
 /** Capture only a single document block so quote offsets remain unambiguous. */
@@ -226,6 +234,27 @@ export function DocsReader({ slug }: { slug?: string }) {
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
   useLiveSubjects(["docs"], pageKey);
   const pageData = page.error instanceof ApiRequestError && [401, 403, 404].includes(page.error.status) ? undefined : page.data;
+  const retiredLink = RETIRED_DOCS_LINKS.find(/** Match the retired page route and required query values. */ (link) => link.pathname === pathname && Object.entries(link.search).every(/** Require each retired query value. */ ([name, value]) => appSearch.getAll(name).join() === value));
+  const replacementTarget = retiredLink ? DOCS_TARGETS.find(/** Match the registered replacement target. */ (target) => target.key === retiredLink.replacement.targetKey) : undefined;
+  const replacementBinding = retiredLink ? tree.data?.find(/** Find the published guide holding the replacement passage. */ (page) => page.slug === retiredLink.replacement.slug)?.targets.find(/** Require the published replacement passage binding. */ (target) => target.key === retiredLink.replacement.targetKey && target.block_id === retiredLink.replacement.blockId) : undefined;
+  const replacementAccessible = replacementTarget ? docsTargetAccessible(replacementTarget.key, { isAdmin, isOwner, canWrite }) : false;
+  const appRoute = appRouteKey(pathname, appSearch);
+  const lastAppRoute = useRef<string | undefined>(undefined);
+  const retiredTransition = useRef<{ link: (typeof RETIRED_DOCS_LINKS)[number]; replace: boolean } | undefined>(undefined);
+  const selectDocsPassage = docs.select;
+  useEffect(/** Replace a retired link once on each arrival, preserving explicit selections on the same app route. */ () => {
+    const initial = lastAppRoute.current === undefined;
+    const arrived = !initial && lastAppRoute.current !== appRoute;
+    lastAppRoute.current = appRoute;
+    if (!retiredLink) { retiredTransition.current = undefined; return; }
+    if (!retiredTransition.current || retiredTransition.current.link !== retiredLink || arrived) {
+      retiredTransition.current = { link: retiredLink, replace: initial || arrived };
+    }
+    const transition = retiredTransition.current;
+    if (!transition.replace || !replacementAccessible || !replacementBinding) return;
+    transition.replace = false;
+    selectDocsPassage(retiredLink.replacement.slug, retiredLink.replacement.blockId, "replace");
+  }, [appRoute, retiredLink, replacementAccessible, replacementBinding, selectDocsPassage]);
   if (pageData && anchorSelection && !anchorSelection.revisionId && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData.slug)) {
     setAnchorSelection(docsOutline(pageData.blocks).some(/** Confirm the linked block exists in this revision. */ (block) => block.id === anchorSelection.anchor.block_id) ? { ...anchorSelection, revisionId: pageData.revision_id } : undefined);
   }
@@ -301,8 +330,14 @@ export function DocsReader({ slug }: { slug?: string }) {
     if (!key || !tree.data) return;
     const targetPage = tree.data.find(/** Find the page bound to the app target. */ (item) => item.targets.some(/** Check whether this target is registered. */ (target) => target.key === key));
     const target = targetPage?.targets.find(/** Find this page's binding for the target. */ (item) => item.key === key);
-    if (pending) docs.clearFollowedTarget();
-    if (targetPage && target) docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
+    const targetBlockId = target?.block_id ?? undefined;
+    if (pending) {
+      docs.clearFollowedTarget();
+      if (targetPage && target) docs.select(targetPage.slug, targetBlockId, "replace");
+      return;
+    }
+    if (!targetPage || !target || (docs.selectedSlug === targetPage.slug && docs.blockId === targetBlockId)) return;
+    docs.select(targetPage.slug, targetBlockId, "replace", "automatic");
   }, [docs, pathname, tree.data]);
   /** Reveal a passage in the documentation pane. */
   function scrollToBlock(id: string) {
