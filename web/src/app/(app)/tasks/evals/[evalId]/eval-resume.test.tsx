@@ -102,11 +102,13 @@ function setup({
   evalOverrides = {},
   resumeStatus = 200,
   resumeBody = resumePayload(),
+  credentialsStatus = 200,
   onResume,
 }: {
   evalOverrides?: Record<string, unknown>;
   resumeStatus?: number;
   resumeBody?: unknown;
+  credentialsStatus?: number;
   onResume?: (body: Record<string, unknown>) => Response | Promise<Response>;
 } = {}) {
   const sent: Record<string, unknown>[] = [];
@@ -134,7 +136,10 @@ function setup({
       return new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 });
     }
     if (pathname.includes(`/refinement/workflows/${WF}/credentials`)) {
-      return new Response(JSON.stringify(credentialsBody()), { status: 200 });
+      return new Response(
+        JSON.stringify(credentialsStatus === 200 ? credentialsBody() : { detail: "Unavailable" }),
+        { status: credentialsStatus },
+      );
     }
     throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
   }));
@@ -271,4 +276,15 @@ it("sends cleared role picks as null when retrying the same UUID after a lost an
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1].id).toBe(sent[0].id);
   expect(sent[1].roles).toEqual({ builder: null });
+});
+
+it("blocks submit when credential loading fails before data arrives", async () => {
+  const user = userEvent.setup();
+  const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }), credentialsStatus: 503 });
+
+  expect(await screen.findByText("Could not load sign-ins or keys.")).toBeInTheDocument();
+  const button = screen.getByRole("button", { name: "Resume mapping" });
+  expect(button).toBeDisabled();
+  await user.click(button);
+  expect(sent).toHaveLength(0);
 });

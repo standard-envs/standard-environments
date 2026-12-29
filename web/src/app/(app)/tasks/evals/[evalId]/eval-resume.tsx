@@ -176,6 +176,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
   const missingCreds = followEnabled
     ? roleRows.flatMap(({ label, signIn, picked }) => (!picked && signIn?.problem ? [label.toLowerCase()] : []))
     : [];
+  const credsBlocked = followEnabled && !credentials.data;
   const label = action?.label ?? "Resume";
   const failed = resume.error
     ? pressFailure(resume.error, "eval").startsWith("No answer")
@@ -189,11 +190,13 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
       id: kept.id,
     };
     if (canOffer) {
-      const roles: Record<string, string | null> = {};
-      for (const row of roleRows) {
-        roles[row.name] = row.picked || null;
+      if (!credsBlocked) {
+        const roles: Record<string, string | null> = {};
+        for (const row of roleRows) {
+          roles[row.name] = row.picked || null;
+        }
+        if (Object.keys(roles).length > 0) body.roles = roles;
       }
-      if (Object.keys(roles).length > 0) body.roles = roles;
       for (const field of fields) {
         const raw = kept.values[field.name];
         if (raw === undefined) continue;
@@ -233,7 +236,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || (followEnabled && credentials.isPending)) return;
+            if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked) return;
             resume.mutate(payload());
           }}
         >
@@ -312,7 +315,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
               type="submit"
               className="button-primary"
               aria-describedby={costId}
-              disabled={resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || (followEnabled && credentials.isPending)}
+              disabled={resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked}
             >
               {resume.isPending ? "Resuming…" : action!.label}
             </button>
