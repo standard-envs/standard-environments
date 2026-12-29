@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-1864-target-help-end-report"
+  at: "2026-12-29T05:54:50.260287Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the diff: trace-data.md Target and End run sections, docs-authoring.md Initial guides. Not read: the rest of each note."
+  details: "STA-1864: workflow Target note for the owner, and Send end report on an ended run with no service record."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1864-target-help-end-report"
+  at: "2026-12-29T05:54:50.260287Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the diff: trace-data.md Target and End run sections, docs-authoring.md Initial guides. Not read: the rest of each note."
+  details: "STA-1864: workflow Target note for the owner, and Send end report on an ended run with no service record."

@@ -510,12 +510,14 @@ it("says a workflow link covers no lane, and only on the workflow control", () =
   const view = render(
     <div>
       <div data-testid="workflow"><WorkflowRepository workflowId={WORKFLOW} userId={OWNER} repository={WF_LINK} owned /></div>
+      <div data-testid="shared"><WorkflowRepository workflowId={WORKFLOW} userId={SHARED} repository={WF_LINK} owned={false} /></div>
       <div data-testid="lane"><WorkflowRepository workflowId={WORKFLOW} userId={OWNER} lane="alpha" repository={ALPHA_OWN_LINK} owned /></div>
     </div>,
     { wrapper: Wrapper },
   );
   expect(within(screen.getByTestId("workflow")).getByText(note)).toBeInTheDocument();
   expect(within(screen.getByTestId("lane")).queryByText(note)).not.toBeInTheDocument();
+  expect(within(screen.getByTestId("shared")).queryByText(note)).not.toBeInTheDocument();
   view.unmount();
 });
 

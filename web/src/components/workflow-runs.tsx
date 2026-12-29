@@ -245,18 +245,20 @@ export function EndRun({
   name,
   onEnded,
   disabled = false,
-  label = "End run",
+  variant = "end",
 }: {
   workflowId: string;
   lane: string;
   name: string;
   onEnded?: () => void;
   disabled?: boolean;
-  /** Words on the button; "End run" closes an open run, "Send end report" reports one that ended. */
-  label?: string;
+  /** "end" closes an open run; "report" sends the end report for one that already ended. */
+  variant?: "end" | "report";
 }) {
-  const report = label !== "End run";
+  const report = variant === "report";
+  const label = report ? "Send end report" : "End run";
   const [confirming, setConfirming] = useState(false);
+  const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -268,6 +270,7 @@ export function EndRun({
     try {
       await endWorkflowRun(workflowId, lane, name);
       setConfirming(false);
+      if (report) setSent(true);
       onEnded?.();
     } catch {
       setFailed(true);
@@ -276,6 +279,7 @@ export function EndRun({
     }
   }
 
+  if (sent) return <span className="ml-auto text-[11px] text-ok">End report sent</span>;
   if (!confirming) {
     return (
       <button
@@ -308,7 +312,7 @@ export function EndRun({
       >
         Cancel
       </button>
-      <button type="button" className={report ? "button-secondary" : "button-danger"} disabled={busy || disabled} onClick={() => void confirm()}>
+      <button type="button" className={report ? "button-primary" : "button-danger"} disabled={busy || disabled} onClick={() => void confirm()}>
         {label}
       </button>
       {failed ? <span role="alert" className="text-[11px] text-err">{report ? "Could not send the end report." : "Could not end this run."}</span> : null}
