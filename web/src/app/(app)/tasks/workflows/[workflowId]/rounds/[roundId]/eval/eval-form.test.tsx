@@ -492,6 +492,7 @@ it("sends what the form shows: no sign-in unless one is picked, the solver as th
 function offered() {
   const base = formDoc({ folders: [], team: teamDoc() });
   const form = base.form;
+  /** One field as the service lists it. */
   const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({
     name, type, label, help: "", choices: null as object[] | null, default: fallback, ...extra,
   });
@@ -541,7 +542,10 @@ it("offers the author, the MCP names and a map timeout of zero, with the plan's 
 
 it("hides the mapping deadline on a task and keeps a form that omits the new fields", async () => {
   const team = { ...teamDoc(), map_only: false };
-  const made = app(formDoc({ team }));
+  const withDeadline = offered();
+  const deadline = withDeadline.form.fields.find((field) => field.name === "map_timeout_minutes");
+  const base = formDoc({ team });
+  const made = app({ ...base, form: { ...base.form, fields: [...base.form.fields, deadline!] } });
   renderForm();
   await screen.findByRole("button", { name: "Start eval" });
   await userEvent.selectOptions(screen.getByLabelText("Task type"), "single");
