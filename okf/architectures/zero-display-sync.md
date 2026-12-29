@@ -771,6 +771,8 @@ For Standard groups and Model groups on benchmarks and datasets, `pageForRead` k
 stored order, filters before paging and retains the original ranks. A filtered read requires
 page-level `workflows` and a kind on each row, including incomplete and off-page rows.
 A team needs a roster with at least one seat. If these are missing, REST answers.
+Both group and round reads defer nonfinite or reversed score bounds and invalid
+filter text to REST.
 [Custom benchmarks](../datasets/custom-benchmarks.md#leaderboard-filters) describes the query.
 
 ## Stored dataset rounds
@@ -783,6 +785,10 @@ The dataset rounds summary stays in a separate [header part](analyze-board.md).
 Rebuilt rows include agreed seat roles and labels, effort and drift on resolved teams,
 and `step_scores` for steps with scored rewards. The temporary grade-to-root map stays out
 of the published round.
+
+An effort refresh on a round whose payload lacks `workflow_enriched` omits the kind,
+team and step scores from `public_row`. This keeps a kind inferred from an older
+configuration from making the replica look complete before the rebuild.
 
 The browser derives observed workflows from both round lists before filtering. REST also
 reads the public task flags. A filtered read falls back to REST when the completed count

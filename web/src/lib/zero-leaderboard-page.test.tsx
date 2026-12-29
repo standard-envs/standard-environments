@@ -845,6 +845,18 @@ describe("team facet pages", () => {
   /** Try the same complete replica with each filter list. */
   const read = (seat_filters: SeatPredicate[]) => pageForRead(row, { filters: { seat_filters } });
 
+  it("leaves invalid bounds and text to REST even when unscored rows could match", () => {
+    for (const filters of [{ min_score: 1, max_score: 0 }, { min_score: Number.NaN }, { max_score: Infinity }, { step: "x\0" }]) {
+      expect(pageForRead(row, { filters: { ...filters, include_unscored: true } })).toBeUndefined();
+    }
+    for (const bad of ["\0", "\ud800", "\udfff"]) {
+      expect(read([{ role: [bad] }])).toBeUndefined();
+      expect(read([{ labels: { [bad]: ["ok"] } }])).toBeUndefined();
+      expect(read([{ labels: { key: [bad] } }])).toBeUndefined();
+    }
+    expect(read([{ role: ["🛠"] }])?.total).toBe(0);
+  });
+
   it("defers oversized UTF-8 filters to REST at the byte boundary", () => {
     const value = "é".repeat(2035) + "x";
     const atLimit = [{ role: ["builder", value] }];

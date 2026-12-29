@@ -65,8 +65,16 @@ function choices(fields: Record<string, string[] | undefined>) {
   });
 }
 
-/** Keep the stored sort and tie order. Defer invalid seat filters to REST. */
+/** Match the text PostgreSQL accepts in arrays, label objects and step names. */
+function invalidText(value: string) {
+  return value.includes("\0") || !value.isWellFormed();
+}
+
+/** Keep the stored sort and tie order. Defer invalid filters to REST. */
 export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
+  const { min_score: low, max_score: high, step } = filters;
+  if ((low !== undefined && !Number.isFinite(low)) || (high !== undefined && !Number.isFinite(high))
+    || (low !== undefined && high !== undefined && low > high) || (step && invalidText(step))) return undefined;
   const predicates = filters.seat_filters;
   if (predicates?.length && new TextEncoder().encode(JSON.stringify(predicates)).length > MAX_SEAT_FILTERS_BYTES) return undefined;
   const distinct = new Map<string, SeatPredicate>();
@@ -74,6 +82,7 @@ export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
   for (const predicate of predicates ?? []) {
     const { labels, ...fields } = predicate;
     const values = choices(fields), keys = choices(labels ?? {});
+    if (Object.keys(labels ?? {}).some(invalidText) || [...values, ...keys].some(([, options]) => options.some(invalidText))) return undefined;
     if (!values.length && !keys.length) return undefined;
     const identity = JSON.stringify([values, keys]);
     if (distinct.has(identity)) continue;

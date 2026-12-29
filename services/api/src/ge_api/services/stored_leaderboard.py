@@ -36,7 +36,11 @@ from ge_api.services.analyze_rebuild import Owner
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
-from ge_api.services.leaderboard_facets import FacetFilter, filtered_rows
+from ge_api.services.leaderboard_facets import (
+    FacetFilter,
+    filtered_rows,
+    requires_workflow_enrichment,
+)
 from ge_api.services.leaderboard_groups import (
     UNKNOWN_PARTITION,
     saved_groups,
@@ -44,7 +48,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
-from ge_api.services.leaderboard_workflows import workflow_descriptor
+from ge_api.services.leaderboard_workflows import WORKFLOW_ENRICHED, workflow_descriptor
 from ge_api.services.observability import (
     authorize_trial_set,
     readable_trial_sets,
@@ -527,6 +531,13 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     if current is None:
         # A build replaced the page between the reads; its `leaderboard:` wake follows.
         return building("coverage")
+    if (
+        requires_workflow_enrichment(filters)
+        and isinstance(current[0], dict)
+        and not current[0].get(WORKFLOW_ENRICHED)
+    ):
+        store_read(owner, "workflows")
+        return None
     page_data = deepcopy(current[0])
     if not isinstance(page_data, dict) or not await restore_evidence(
         session, stored.board_id, page_data, stored.page_id, parts=current[2] or {}

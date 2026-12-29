@@ -405,6 +405,13 @@ describe("team facet rounds", () => {
 
   it("requires REST for filtered rounds that predate competitor metadata", () => {
     expect(zeroDatasetRoundsToPage(header, { names, members, query: { ...query, filters } })).toBeUndefined();
+    expect(zeroDatasetRoundsToPage(header, { names, members, query: { filters: { step: "review", max_score: 0 } } })).toBeUndefined();
+  });
+
+  it("defers invalid score bounds to REST on a complete replica", () => {
+    for (const bounds of [{ min_score: 1, max_score: 0 }, { min_score: -Infinity }, { max_score: Number.NaN }]) {
+      expect(zeroDatasetRoundsToPage(synced, { names, members, query: { ...query, filters: { ...bounds, include_unscored: true } } })).toBeUndefined();
+    }
   });
 
   it("defers empty and excessive seat predicates to REST even on a complete replica", () => {

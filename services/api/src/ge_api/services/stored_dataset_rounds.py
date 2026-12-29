@@ -62,7 +62,11 @@ from ge_api.services.dataset_leaderboard import (
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
-from ge_api.services.leaderboard_facets import SEAT_FIELDS, FacetFilter
+from ge_api.services.leaderboard_facets import (
+    SEAT_FIELDS,
+    FacetFilter,
+    requires_workflow_enrichment,
+)
 from ge_api.services.leaderboard_workflows import (
     WORKFLOW_ENRICHED,
     TaskWorkflowFlag,
@@ -675,8 +679,13 @@ def public_round(
             missing_offset=0,
         )
     )
+    exclude = set(_READ_TIME)
+    # An effort refresh can infer a kind from a legacy config before the rebuild
+    # supplies the seat labels and step scores Zero needs for filtered reads.
+    if not stored.payload.get(WORKFLOW_ENRICHED):
+        exclude.update(("competitor_kind", "team", "step_scores"))
     return {
-        **read.model_dump(mode="json", exclude=set(_READ_TIME)),
+        **read.model_dump(mode="json", exclude=exclude),
         "contributor_shares": [
             {
                 "user_id": share["user_id"] if share["attributed"] else None,
@@ -1255,14 +1264,7 @@ async def stored_dataset_leaderboard(
             "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
-    if filters and (
-        filters.competitor_kind != "all"
-        or filters.seat_filters
-        or (
-            filters.step
-            and (filters.min_score is not None or filters.max_score is not None)
-        )
-    ):
+    if requires_workflow_enrichment(filters):
         # The rebuild stores the part and row facets together. Don't infer them
         # by loading every offered configuration on a public page read.
         rebuilt = sa.exists().where(

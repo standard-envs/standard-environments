@@ -22,8 +22,9 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
-from ge_api.services.leaderboard_facets import FacetFilter
+from ge_api.services.leaderboard_facets import FacetFilter, requires_workflow_enrichment
 from ge_api.services.leaderboard_sort import SortKey
+from ge_api.services.leaderboard_workflows import WORKFLOW_ENRICHED
 from ge_api.services.organization_access import own_organizations
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.stored_leaderboard import stored_page_window
@@ -190,6 +191,9 @@ async def reader_stored_page(
     if (
         row is not None
         and isinstance(row.page, dict)
+        and (
+            not requires_workflow_enrichment(filters) or row.page.get(WORKFLOW_ENRICHED)
+        )
         and await restore_evidence(
             session, row.board_id, row.page, row.page_id, parts=row.evidence_parts or {}
         )

@@ -287,18 +287,36 @@ async def test_the_page_is_cut_for_this_read_and_carries_its_flags(
 
 
 @pytest.mark.parametrize("ordinary", [True, False], ids=["reader", "owner"])
+@pytest.mark.parametrize(
+    ("query", "fallback"),
+    [
+        (None, False),
+        ({"step": "verify"}, False),
+        ({"min_score": 0}, False),
+        ({"competitor_kind": "team"}, True),
+        ({"seat_filters": [{"seat": ["dev"]}]}, True),
+        ({"step": "verify", "max_score": 0, "include_unscored": True}, True),
+    ],
+)
 async def test_legacy_model_page_omits_unsaved_workflows(
-    stored: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, ordinary: bool
+    stored: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    ordinary: bool,
+    query: dict[str, Any] | None,
+    fallback: bool,
 ) -> None:
-    """Older model pages leave workflow discovery to the summary."""
+    """Leave reads requiring workflow metadata to the live scorer until rebuilt."""
     from ge_api.db.tables import AnalyzeModelStats
     from ge_api.leaderboard_model_schemas import LeaderboardModelPage
     from ge_api.services import stored_leaderboard
+    from ge_api.services.leaderboard_facets import FacetFilter
 
+    filters = FacetFilter.model_validate(query) if query else None
+    stored.page.pop("workflow_enriched")
     stored.page.pop("workflows")
     stored.page["items"][0].pop("competitor_kind")
     if ordinary:
-        page = await _read(_Reads(COVERED, row=stored), offset=1)
+        page = await _read(_Reads(COVERED, row=stored), offset=1, filters=filters)
     else:
         monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
         current = (stored.page, stored.computed_at, stored.evidence_parts)
@@ -315,7 +333,11 @@ async def test_legacy_model_page_omits_unsaved_workflows(
             offset=1,
             limit=1,
             table=AnalyzeModelStats,
+            filters=filters,
         )
+    if fallback:
+        assert page is None
+        return
     assert page is not None and page.items == [] and page.total == 1
     assert page.workflows is None
     assert "workflows" not in page.model_dump()

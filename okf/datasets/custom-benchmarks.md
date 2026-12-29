@@ -2021,6 +2021,7 @@ REST checks the URL-decoded JSON before parsing it. The limit is 4,096 UTF-8 byt
 including whitespace and duplicates. Each predicate needs a nonempty list. Across at
 most 16 distinct predicates, the limits are 64 nonempty label lists and 128 choices.
 A key counts once per predicate and a choice once per field or label list.
+Step names, seat choices, label keys and label choices must encode as UTF-8 without NUL.
 REST returns 422 on violations. Zero checks the JSON it would send and leaves
 these requests to REST.
 
@@ -2029,6 +2030,10 @@ mean, round score or score so far. Bounds drop unscored rows unless `include_uns
 Malformed predicates, unknown kinds and nonfinite or inverted bounds return 422.
 Pages keep the original ranks and count matches before pagination. Standard group totals
 exclude incomplete rows. Model group totals include them.
+For both group types, a specific kind, a nonempty seat filter or a score bound on
+a named step needs a page marked `workflow_enriched`. REST skips older pages,
+including ordinary reader copies, and uses the existing fallback for that viewer.
+An overall score bound or a step without bounds can still use an older page.
 On the [dataset rounds and snapshot routes](dataset-taxonomy-publication.md), a specific
 kind, a nonempty seat filter or a score bound on a named step returns Building while
 the header lacks its workflows part, even with `include_unscored=true`.

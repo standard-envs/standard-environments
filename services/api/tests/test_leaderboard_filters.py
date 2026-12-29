@@ -45,6 +45,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         benchmark_id=str(OWNER),
         group_id=str(GROUP),
         workflows=GOLDEN["workflows"],
+        workflow_enriched=True,
         items=items,
         total=len(items),
         offset=0,
@@ -113,6 +114,82 @@ def test_zero_replica_and_rest_return_identical_filtered_team_pages_and_ranks(
         "limit": page["limit"],
     } == expected
     assert page["workflows"] == GOLDEN["workflows"]
+
+
+@pytest.mark.parametrize("dataset", [False, True])
+async def test_group_facet_reads_skip_a_legacy_page(
+    client: TestClient, dataset: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check the current page after the coverage read, even with a data mark."""
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.services.leaderboard_facets import FacetFilter
+
+    assert isinstance(client.app, FastAPI)
+    session = client.app.dependency_overrides[deps.get_session]()
+    assert isinstance(stored_leaderboard._flagged_row, AsyncMock)
+    stored = stored_leaderboard._flagged_row.return_value[0]
+    current = {
+        **stored.page,
+        "items": json.loads(RECORDED.read_text())["items"][:1],
+        "total": 1,
+    }
+    current.pop("workflow_enriched")
+    current.pop("workflows")
+    session.execute.return_value = Mock(
+        one_or_none=lambda: (current, datetime.now(UTC), {})
+    )
+    marks = {stored.board_id: ("digest", "data")}
+    monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value=marks))
+    principal = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+
+    async def read(filters: FacetFilter):
+        """Read through the appropriate saved group owner."""
+        if dataset:
+            return await stored_leaderboard.stored_dataset_page(
+                session,
+                OWNER,
+                GROUP,
+                principal,
+                partition_id=None,
+                sort=(),
+                offset=0,
+                limit=1,
+                filters=filters,
+            )
+        return await stored_leaderboard.stored_leaderboard_page(
+            session,
+            CustomBenchmark(benchmark_id=OWNER),
+            principal,
+            revision=None,
+            group_id=GROUP,
+            partition_id=None,
+            sort=(),
+            offset=0,
+            limit=1,
+            filters=filters,
+        )
+
+    page = await read(FacetFilter(min_score=0))
+    assert page is not None and page.total == 1 and page.scores_updating
+    assert await read(FacetFilter(competitor_kind="team")) is None
+
+
+@pytest.mark.parametrize("bad", ["\0", "\ud800", "\udfff"])
+async def test_filter_text_must_fit_postgres(bad: str) -> None:
+    """Step names, field choices, label names and label choices are text in SQL."""
+    from ge_api.routers.leaderboard_filters import parse_facet_filters
+
+    for predicate in (
+        {"role": [bad]},
+        {"labels": {bad: ["x"]}},
+        {"labels": {"k": [bad]}},
+    ):
+        with pytest.raises(HTTPException) as error:
+            await parse_facet_filters(json.dumps([predicate]))
+        assert error.value.status_code == 422
+    with pytest.raises(HTTPException) as error:
+        await parse_facet_filters(step=bad, max_score=0)
+    assert error.value.status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -220,9 +297,18 @@ def test_more_label_keys_and_choices_do_not_expand_round_query_binds() -> None:
                 compile_kwargs={"render_postcompile": True},
             )
         )
+        sql = str(compiled)
+        assert "jsonb_array_elements" in sql and " = ANY (" in sql
+        assert "jsonb_each" in sql and "jsonb_exists" in sql
+        assert (
+            "role" in compiled.params.values()
+            and sorted(choices) in compiled.params.values()
+        )
+        normalized = {key: sorted(choices) for key in sorted(choices)}
+        assert json.dumps(normalized) in compiled.params.values()
         return len(compiled.params)
 
-    assert binds(["lead", "reviewer", "builder"]) == binds(["lead"])
+    assert binds(["lead", "reviewer", "builder"]) == binds(["lead"]) > 0
 
 
 @pytest.mark.parametrize(
@@ -281,6 +367,7 @@ def test_model_page_counts_matching_unranked_rows(
                 ]
     else:
         page["workflows"] = GOLDEN["workflows"]
+        page["workflow_enriched"] = True
     for row in rows[2:]:
         row.update(rank=None, completed_rounds=0, unfinished=True)
     page.update(benchmark_id=str(OWNER), items=rows, incomplete=rows[2:], total=4)
@@ -365,6 +452,7 @@ def test_model_page_counts_matching_unranked_rows(
         "max_score=inf",
         "min_score=0.5&max_score=0",
         "competitor_kind=missing",
+        "step=verify%00&max_score=0",
     ],
 )
 def test_invalid_filter_is_unprocessable(client: TestClient, query: str) -> None:

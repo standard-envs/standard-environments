@@ -73,3 +73,17 @@
   status: pass
   method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
   details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T18:17:04.375517Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard filter and effort refresh paragraphs with FilterText, parse_facet_filters, requires_workflow_enrichment, answer_from_store, reader_stored_page, public_round, matchingIndices and its two callers. Did not reread unrelated sections."
+  details: "Group filters requiring kind, seat or bounded step data skip pages without workflow_enriched. An effort refresh omits legacy round facets. Zero defers invalid bounds and text to REST. The parser rejects NUL and unpaired surrogates in step names, field choices, label keys and values."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T18:17:04.375517Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard filter and effort refresh paragraphs with FilterText, parse_facet_filters, requires_workflow_enrichment, answer_from_store, reader_stored_page, public_round, matchingIndices and its two callers. Did not reread unrelated sections."
+  details: "Group filters requiring kind, seat or bounded step data skip pages without workflow_enriched. An effort refresh omits legacy round facets. Zero defers invalid bounds and text to REST. The parser rejects NUL and unpaired surrogates in step names, field choices, label keys and values."

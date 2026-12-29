@@ -5,9 +5,9 @@ Both suites assert one fixture, so a change here changes that file with it.
 import json
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, FiniteFloat, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, FiniteFloat, field_validator
 
 from ge_api.schemas import BenchmarkLeaderboardRow, CompetitorKind
 
@@ -23,17 +23,28 @@ MAX_SEAT_LABEL_KEYS = 64
 MAX_SEAT_CHOICES = 128
 
 
+def _filter_text(value: str) -> str:
+    """PostgreSQL text and JSONB need valid UTF-8 without NUL."""
+    value.encode("utf-8")
+    if "\0" in value:
+        raise ValueError("NUL in leaderboard filter")
+    return value
+
+
+FilterText = Annotated[str, AfterValidator(_filter_text)]
+
+
 class SeatPredicate(BaseModel):
     """Lists of allowed values, all matched on one seat."""
 
     model_config = ConfigDict(extra="forbid")
 
-    seat: list[str] = []
-    role: list[str] = []
-    model: list[str] = []
-    reasoning: list[str] = []
-    harness: list[str] = []
-    labels: dict[str, list[str]] = {}
+    seat: list[FilterText] = []
+    role: list[FilterText] = []
+    model: list[FilterText] = []
+    reasoning: list[FilterText] = []
+    harness: list[FilterText] = []
+    labels: dict[FilterText, list[FilterText]] = {}
 
 
 class FacetFilter(BaseModel):
@@ -41,7 +52,7 @@ class FacetFilter(BaseModel):
 
     seat_filters: list[SeatPredicate] = []
     competitor_kind: CompetitorKind | Literal["all"] = "all"
-    step: str = ""
+    step: FilterText = ""
     min_score: FiniteFloat | None = None
     max_score: FiniteFloat | None = None
     include_unscored: bool = False
@@ -81,6 +92,18 @@ class FacetFilter(BaseModel):
             if label_count > MAX_SEAT_LABEL_KEYS or choice_count > MAX_SEAT_CHOICES:
                 raise ValueError("Too many seat filter labels or choices")
         return list(unique.values())
+
+
+def requires_workflow_enrichment(filters: FacetFilter | None) -> bool:
+    """Only kind, seat and bounded step matches need data from the workflow build."""
+    return filters is not None and (
+        filters.competitor_kind != "all"
+        or bool(filters.seat_filters)
+        or (
+            bool(filters.step)
+            and (filters.min_score is not None or filters.max_score is not None)
+        )
+    )
 
 
 SEAT_FIELDS = {
