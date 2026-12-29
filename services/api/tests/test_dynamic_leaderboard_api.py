@@ -435,27 +435,46 @@ async def test_attach_workflows_sets_descriptor_once() -> None:
     assert len(session.statements) == 1
 
 
-def test_dataset_workflow_flags_sql_aggregates_scalars_not_tag_arrays() -> None:
-    """The snapshot query builds flags without array_agg over tag arrays."""
+def test_dataset_workflow_flags_are_read_once_outside_the_page_query() -> None:
+    """One single-row query builds flags without array_agg over tag arrays."""
+    import asyncio
+
     from sqlalchemy.dialects import postgresql
 
-    from ge_api.services.stored_dataset_rounds import _stored_snapshot_query
+    from ge_api.services.stored_dataset_rounds import _stored_workflow_inputs
 
-    statement = _stored_snapshot_query(
-        uuid4(),
-        limit=50,
-        offset=0,
-        incomplete_offset=0,
-        missing_limit=20,
-        missing_offset=0,
-        section="all",
-        held_round=None,
-        held_digests=[],
+    class _Capture:
+        def __init__(self) -> None:
+            self.statements: list[Any] = []
+
+        async def scalar(self, statement: Any) -> Any:
+            self.statements.append(statement)
+            return {
+                "flags": {"team": True, "single": False, "multi": False},
+                "rows": [
+                    {"competitor_kind": "team", "team": None, "step_scores": None}
+                ],
+            }
+
+    session = _Capture()
+    flags, rows = asyncio.run(
+        _stored_workflow_inputs(cast(Any, session), uuid4(), [uuid4()])
     )
-    sql = str(statement.compile(dialect=postgresql.dialect()))
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
     assert "bool_or(" in sql
     assert "array_agg(DISTINCT tasks.tags)" not in sql
     assert "public_row" in sql
+    assert "stored_round_page" not in sql
+    assert workflow_descriptor(flags, rows).modes == ["team"]
+    assert workflow_descriptor(flags, rows).counts["team"] == 1
+
+
+def test_safe_text_rejects_windows_paths_and_keeps_plain_text() -> None:
+    """The sanitizer filters a normal Windows path but keeps ordinary model text."""
+    from ge_api.services.leaderboard_workflows import _safe_text
+
+    assert _safe_text(r"C:\Users\bob\key") is None
+    assert _safe_text("gpt-5") == "gpt-5"
 
 
 @pytest.mark.asyncio

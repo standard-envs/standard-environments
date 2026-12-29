@@ -230,6 +230,10 @@ class _ScriptedSession:
             self.writes += 1
         return self._executed.pop(0)
 
+    async def scalar(self, _statement: Any) -> Any:
+        """Return no stored workflow facets for scripted reads."""
+        return None
+
 
 async def _read(
     session: _ScriptedSession, dataset_id: UUID, **kwargs: Any

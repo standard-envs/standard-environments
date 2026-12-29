@@ -34,7 +34,7 @@ from ge_api.services.reward_policy import pick_reward
 
 _SECRET = re.compile(
     r"(?:api[_ -]?key|secret|password|token|bearer)\s*[:=]|-----BEGIN |"
-    r"sk-[A-Za-z0-9_-]{8,}|(?:^|[\s'\"(])(?:/(?:home|tmp|var|etc|Users|private|workspace|mnt|opt)/|[A-Za-z]:\\\\)",
+    r"sk-[A-Za-z0-9_-]{8,}|(?:^|[\s'\"(])(?:/(?:home|tmp|var|etc|Users|private|workspace|mnt|opt)/|[A-Za-z]:\\)",
     re.IGNORECASE,
 )
 _SECRET_KEY = re.compile(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -48,7 +48,7 @@ from ge_api.services.dataset_leaderboard import (
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
-from ge_api.services.leaderboard_workflows import TaskWorkflowFlag
+from ge_api.services.leaderboard_workflows import TaskWorkflowFlag, workflow_descriptor
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import public_task_clause, trial_readable_to
 from ge_core.process_logging import info_line
@@ -892,6 +892,44 @@ def _nearest_stored_cte(
     )
 
 
+async def _stored_workflow_inputs(
+    session: AsyncSession, dataset_id: UUID, task_ids: Sequence[UUID]
+) -> tuple[list[TaskWorkflowFlag], Sequence[Any]]:
+    """One single-row query for the dataset workflow flags and stored row facets."""
+    table, tags = StoredDatasetRoundRow, Task.tags
+    team = sa.func.bool_or(sa.literal("team-harness") == sa.any_(tags))
+    single = sa.func.bool_or(sa.not_(sa.literal("team-harness") == sa.any_(tags)))
+    multi = sa.func.bool_or(
+        sa.or_(
+            sa.literal("multi-step") == sa.any_(tags),
+            Task.runtime_has_explicit_steps.is_(True),
+        )
+    )
+    flags_select = sa.select(
+        sa.func.jsonb_build_object("team", team, "single", single, "multi", multi)
+    )
+    flags = flags_select.where(
+        Task.task_id == sa.any_(uuid_array(list(task_ids))),
+        public_task_clause(),
+    ).scalar_subquery()
+    row = sa.func.jsonb_build_object(
+        "competitor_kind",
+        table.public_row["competitor_kind"],
+        "team",
+        table.public_row["team"],
+        "step_scores",
+        table.public_row["step_scores"],
+    )
+    rows_select = sa.select(
+        sa.func.coalesce(sa.func.jsonb_agg(row), sa.literal([], JSONB))
+    )
+    rows = rows_select.where(table.dataset_id == dataset_id).scalar_subquery()
+    data = await session.scalar(
+        sa.select(sa.func.jsonb_build_object("flags", flags, "rows", rows))
+    )
+    return _workflow_flags((d := data or {}).get("flags") or {}), d.get("rows") or ()
+
+
 def _stored_snapshot_query(
     dataset_id: UUID,
     *,
@@ -1033,48 +1071,6 @@ def _stored_snapshot_query(
             ),
             complete_total.label("total"),
             incomplete_total_sq.label("progress_total"),
-            sa.select(
-                sa.func.jsonb_build_object(
-                    "team",
-                    sa.func.bool_or(sa.literal("team-harness") == sa.any_(Task.tags)),
-                    "single",
-                    sa.func.bool_or(
-                        sa.not_(sa.literal("team-harness") == sa.any_(Task.tags))
-                    ),
-                    "multi",
-                    sa.func.bool_or(
-                        sa.or_(
-                            sa.literal("multi-step") == sa.any_(Task.tags),
-                            Task.runtime_has_explicit_steps.is_(True),
-                        )
-                    ),
-                )
-            )
-            .where(
-                Task.task_id == sa.any_(StoredDatasetRounds.task_ids),
-                public_task_clause(),
-            )
-            .correlate(StoredDatasetRounds)
-            .scalar_subquery()
-            .label("workflow_flags"),
-            sa.select(
-                sa.func.coalesce(
-                    sa.func.jsonb_agg(
-                        sa.func.jsonb_build_object(
-                            "competitor_kind",
-                            table.public_row["competitor_kind"],
-                            "team",
-                            table.public_row["team"],
-                            "step_scores",
-                            table.public_row["step_scores"],
-                        )
-                    ),
-                    sa.literal([], JSONB),
-                )
-            )
-            .where(mine)
-            .scalar_subquery()
-            .label("workflow_rows"),
             ranked_page.c.config_digest,
             ranked_page.c.round_pool,
             ranked_page.c.round_number,
@@ -1266,9 +1262,9 @@ async def stored_dataset_leaderboard(
             stored_at=snapshot_stored_at,
         )
 
-    from ge_api.services.leaderboard_workflows import workflow_descriptor
-
-    workflow_flags = _workflow_flags(first.get("workflow_flags") or {})
+    workflow_flags, workflow_rows = await _stored_workflow_inputs(
+        session, dataset_id, header.task_ids
+    )
     ranked_rows = [row for row in fetched if row["config_digest"] is not None]
     has_progress = first["progress_config_digest"] is not None
     resolved_offset = (
@@ -1311,7 +1307,7 @@ async def stored_dataset_leaderboard(
         if has_progress
         else None
     )
-    workflows = workflow_descriptor(workflow_flags, first.get("workflow_rows") or ())
+    workflows = workflow_descriptor(workflow_flags, workflow_rows)
     return DatasetLeaderboard(
         rows,
         total,
