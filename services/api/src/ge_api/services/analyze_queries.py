@@ -395,13 +395,13 @@ o AS MATERIALIZED (
 )
 """
 
-#: Max label-map bytes kept in `TEAM_SEATS` (2026-12-29: PR #5080 security review).
+#: Max label-map bytes kept in `TEAM_SEATS` (2026-12-29: bounds 500 tasks × 256 KiB).
 MAX_ROLE_LABEL_BYTES = 1024
 #: Max bytes for any `trial_team_members` text column before grouping/storage
-#: (2026-12-29: PR #5080 security review `PRRT_kwDOT8sw5c7KESsM`, 500 tasks × 256 KiB).
+#: (2026-12-29: bounds 500 tasks × 256 KiB text columns).
 MAX_TEAM_TEXT_BYTES = 256
 #: Max distinct seats kept per config in `TEAM_SEATS` and `TEAM_SEAT_TASKS`
-#: (2026-12-29: PR #5080 security review, 500 tasks × 8 × 1,024 seats = 4M rows).
+#: (2026-12-29: bounds 500 tasks × 8 attempts × 1,024 seats = 4M rows).
 MAX_CONFIG_SEATS = 100
 _SMALL_LABEL = (
     "pg_column_compression(tm.labels) IS NULL "
@@ -410,19 +410,27 @@ _SMALL_LABEL = (
 _BOUNDED_LABELS = f"CASE WHEN {_SMALL_LABEL} THEN tm.labels ELSE '{{}}'::jsonb END"
 
 
-def _bounded_text(col: str) -> str:
-    """Reject TOAST-compressed or >MAX_TEAM_TEXT_BYTES text in O(1) before grouping."""
+def _text_ok(col: str) -> str:
+    """O(1) predicate verifying text is uncompressed and <= MAX_TEAM_TEXT_BYTES."""
     return (
-        f"CASE WHEN pg_column_compression({col}) IS NULL "
-        f"AND pg_column_size({col}) <= {MAX_TEAM_TEXT_BYTES} "
-        f"THEN {col} END"
+        f"pg_column_compression({col}) IS NULL "
+        f"AND pg_column_size({col}) <= {MAX_TEAM_TEXT_BYTES}"
     )
 
 
+def _bounded_text(col: str) -> str:
+    """Reject TOAST-compressed or >MAX_TEAM_TEXT_BYTES text in O(1) before grouping."""
+    return f"CASE WHEN {_text_ok(col)} THEN {col} END"
+
+
 def _drifted_pair(planned: str, observed: str) -> str:
-    """Detect drift between two bounded text columns without detoasting."""
+    """Detect planned/observed text drift (incl. bounded vs oversized) in O(1)."""
     p, obs = _bounded_text(planned), _bounded_text(observed)
-    return f"({p} IS NOT NULL AND {obs} IS NOT NULL AND {p} <> {obs})"
+    return (
+        f"(({p} IS NOT NULL AND {obs} IS NOT NULL AND {p} <> {obs}) "
+        f"OR ({planned} IS NOT NULL AND {observed} IS NOT NULL "
+        f"AND (({p} IS NULL) <> ({obs} IS NULL))))"
+    )
 
 
 _TOP_CONFIG_SEATS = f"""
@@ -436,8 +444,7 @@ top_seats AS MATERIALIZED (
              ) AS rn
         FROM o
         JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
-       WHERE pg_column_compression(tm.seat_name) IS NULL
-         AND pg_column_size(tm.seat_name) <= {MAX_TEAM_TEXT_BYTES}
+       WHERE {_text_ok("tm.seat_name")}
        GROUP BY o.config, tm.seat_name
     ) ranked
    WHERE rn <= {MAX_CONFIG_SEATS}
@@ -445,10 +452,11 @@ top_seats AS MATERIALIZED (
 
 
 def _single_val(col: str) -> str:
-    """Return a bounded seat text column only when all non-null values agree."""
+    """Return a seat text column only when all non-null values are bounded and agree."""
     out = col.split(".", 1)[-1]
     val = _bounded_text(col)
-    return f"CASE WHEN count(DISTINCT {val}) = 1 THEN min({val}) END AS {out}"
+    ok = f"bool_and({col} IS NULL OR ({_text_ok(col)}))"
+    return f"CASE WHEN {ok} AND count(DISTINCT {val}) = 1 THEN min({val}) END AS {out}"
 
 
 _TC_TOTAL = " + ".join(
@@ -584,27 +592,27 @@ _SEAT_METRIC_SELECT = f"""
          FILTER (WHERE o.outcome_class = 'scored'
                    AND (am.document->'tool_classes'->>'edit')::double precision > 0)
          AS read_edit_ratio,
-       avg(COALESCE((SELECT sum(e.v::double precision)
-                       FROM jsonb_each_text(am.document->'commands') e(k, v)), 0))
-         FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
-                   AND jsonb_typeof(am.document->'commands') = 'object')
+       avg(NULLIF(
+         am.document->'metrics'->'commands_total'->>'value', ''
+       )::double precision)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available')
          AS commands_mean,
        avg(am.skill_calls) FILTER (WHERE o.outcome_class = 'scored')
          AS skill_calls_mean,
        avg(CASE WHEN am.skill_calls = 0 THEN 0.0
-                ELSE (SELECT count(*)::double precision
-                        FROM jsonb_object_keys(am.document->'skills')) END)
+                ELSE NULLIF(
+                  am.document->'metrics'->'skills_used'->>'value', ''
+                )::double precision END)
          FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
-                   AND am.skill_calls IS NOT NULL
-                   AND jsonb_typeof(am.document->'skills') = 'object')
+                   AND am.skill_calls IS NOT NULL)
          AS skills_used_mean,
        avg(am.mcp_calls) FILTER (WHERE o.outcome_class = 'scored') AS mcp_calls_mean,
        avg(CASE WHEN am.mcp_calls = 0 THEN 0.0
-                ELSE (SELECT count(*)::double precision
-                        FROM jsonb_object_keys(am.document->'mcp_servers')) END)
+                ELSE NULLIF(
+                  am.document->'metrics'->'mcp_servers_used'->>'value', ''
+                )::double precision END)
          FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
-                   AND am.mcp_calls IS NOT NULL
-                   AND jsonb_typeof(am.document->'mcp_servers') = 'object')
+                   AND am.mcp_calls IS NOT NULL)
          AS mcp_servers_used_mean,
        avg(o.score_reward) FILTER (WHERE o.outcome_class = 'scored') AS team_reward_mean
 """
@@ -616,7 +624,8 @@ WITH {_TEAM_OUTCOMES},
 SELECT o.config,
        tm.seat_name,
        {_single_val("tm.role")},
-       CASE WHEN count(DISTINCT {_BOUNDED_LABELS}) = 1
+       CASE WHEN bool_and(tm.labels IS NULL OR ({_SMALL_LABEL}))
+             AND count(DISTINCT {_BOUNDED_LABELS}) = 1
             THEN min(({_BOUNDED_LABELS})::text)::jsonb END AS labels,
        {_single_val("tm.planned_cli")},
        {_single_val("tm.planned_model")},

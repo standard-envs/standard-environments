@@ -2073,11 +2073,13 @@ reads it yet.
   CTE keeping at most `MAX_CONFIG_SEATS` (100) seats per config (`count(*) DESC, seat_name
   COLLATE "C"`) and rejecting TOAST-compressed or `> 256`-byte `seat_name` values in O(1).
   `TEAM_SEATS` bounds all 8 singular text identity columns (`role`, `planned_*`, `observed_*`)
-  to uncompressed `<= 256` B in O(1) before grouping/drift comparison, emits them and bounded
-  `labels` (`<= 1,024` B uncompressed) only when all pooled trials agree (omitting ambiguous
-  values while preserving `drifted`), reads strict `trial_actor_metric_projections.cost_usd`
-  only (never falling back to `trial_team_members.cost_usd`), and carries scalar skill/MCP
-  counts. Their names and digests are hashed into `first_view.team_later` (omitted when none
+  to uncompressed `<= 256` B in O(1) before grouping/drift checks, emits them and bounded
+  `labels` (`<= 1,024` B uncompressed) only when every non-null pooled trial value is within
+  bounds and agrees (suppressing unanimity if any trial exceeds the bound, and flagging
+  bounded-vs-oversized drift in O(1)), reads strict `trial_actor_metric_projections.cost_usd`
+  only (never falling back to `trial_team_members.cost_usd`), and reads O(1) precomputed scalar
+  `commands_total`, `skills_used`, and `mcp_servers_used` counts from `am.document->'metrics'`
+  with zero per-row JSONB key iteration. Their names and digests are hashed into `first_view.team_later` (omitted when none
   exist), leaving `first_view.later` and `VIEW_PARTS` unchanged. Single-agent, single-step
   boards run zero team SQL queries and emit none of these parts (`team_analytics` in
   `BOARD_SECTIONS` rebuilds existing built boards once). REST `_alias_edits` aliases hidden

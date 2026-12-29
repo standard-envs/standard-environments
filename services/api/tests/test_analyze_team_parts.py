@@ -176,8 +176,8 @@ def test_team_seats_query_joins_root_trial_id_for_replace_regrades() -> None:
 
 
 def test_measured_cost_uses_strict_am_cost_usd_never_tm_cost_usd() -> None:
-    """When am is absent or unavailable, measured cost stays omitted (None) even when
-    tm.cost_usd is set, and team_roles keeps empty matched_substitutions for PR 09."""
+    """When am is absent or unavailable, `format_team_seats` omits measured cost and
+    NULL `sum()`-derived totals while keeping estimated cost and `count()` fields."""
     seat_without_am = {
         "config": "c1",
         "seat_name": "lead",
@@ -207,19 +207,32 @@ def test_measured_cost_uses_strict_am_cost_usd_never_tm_cost_usd() -> None:
 
 
 def test_team_seats_bounds_label_size_before_grouping() -> None:
-    """TEAM_SEATS rejects TOAST-compressed and >1 KiB label maps before grouping."""
+    """TEAM_SEATS rejects TOAST-compressed and >1 KiB label maps before grouping and
+    suppresses unanimity when any pooled trial carries an oversized label map."""
     assert q.MAX_ROLE_LABEL_BYTES == 1024
     assert "pg_column_compression(tm.labels) IS NULL" in q.TEAM_SEATS
     assert f"pg_column_size(tm.labels) <= {q.MAX_ROLE_LABEL_BYTES}" in q.TEAM_SEATS
     assert "seat_labels AS (" not in q.TEAM_SEATS
+    assert "bool_and(tm.labels IS NULL OR (" in q.TEAM_SEATS
     assert "count(DISTINCT CASE WHEN pg_column_compression(tm.labels) IS NULL" in (
         q.TEAM_SEATS
     )
 
 
+def test_team_seats_reads_precomputed_scalar_map_counts_without_jsonb_iteration() -> (
+    None
+):
+    """TEAM_SEATS reads precomputed O(1) scalar counts from `am.document->'metrics'`
+    instead of expanding JSONB maps with `jsonb_each_text` or `jsonb_object_keys`."""
+    assert "jsonb_each_text" not in q.TEAM_SEATS
+    assert "jsonb_object_keys" not in q.TEAM_SEATS
+    for key in ("commands_total", "skills_used", "mcp_servers_used"):
+        assert f"am.document->'metrics'->'{key}'->>'value'" in q.TEAM_SEATS
+
+
 def test_team_seats_omits_varying_singular_identity_instead_of_min() -> None:
-    """TEAM_SEATS requires all non-null trial values to agree before emitting singular
-    role/planned/observed identity columns, omitting ambiguous values on drift."""
+    """TEAM_SEATS requires all non-null trial values to be bounded and agree before
+    emitting singular identity columns, and flags bounded-vs-oversized drift."""
     for col in (
         "role",
         "planned_cli",
@@ -235,10 +248,16 @@ def test_team_seats_omits_varying_singular_identity_instead_of_min() -> None:
             f"AND pg_column_size(tm.{col}) <= {q.MAX_TEAM_TEXT_BYTES} "
             f"THEN tm.{col} END"
         )
-        assert (
-            f"CASE WHEN count(DISTINCT {bounded}) = 1 THEN min({bounded}) END AS {col}"
-            in q.TEAM_SEATS
+        ok = (
+            f"bool_and(tm.{col} IS NULL OR "
+            f"(pg_column_compression(tm.{col}) IS NULL "
+            f"AND pg_column_size(tm.{col}) <= {q.MAX_TEAM_TEXT_BYTES}))"
         )
+        assert (
+            f"CASE WHEN {ok} AND count(DISTINCT {bounded}) = 1 "
+            f"THEN min({bounded}) END AS {col}" in q.TEAM_SEATS
+        )
+    assert "IS NULL) <> (" in q.TEAM_SEATS
     seats = format_team_seats(
         [
             {
@@ -309,7 +328,8 @@ def test_team_seats_requires_unanimous_bounded_labels_not_array_agg() -> None:
     """TEAM_SEATS emits labels only when pooled trials agree (bounded, no array_agg)."""
     assert "array_agg(tm.labels" not in q.TEAM_SEATS
     assert "DISTINCT ON (o.config, tm.seat_name)" not in q.TEAM_SEATS
-    assert "CASE WHEN count(DISTINCT" in q.TEAM_SEATS
+    assert "bool_and(tm.labels IS NULL OR (" in q.TEAM_SEATS
+    assert "AND count(DISTINCT CASE WHEN" in q.TEAM_SEATS
     assert "END AS labels" in q.TEAM_SEATS
 
 
@@ -341,7 +361,7 @@ def test_team_seats_and_seat_tasks_share_per_config_seat_cap() -> None:
 
 def test_team_parts_never_expose_startup_error_or_paths() -> None:
     """Private fields (`startup_error`, `trajectory_path`, `trace_digest`) never appear
-    in config metadata, team_seats, team_roles, or team_seat_tasks."""
+    in config metadata, `team_seats`, or `team_seat_tasks`."""
     secret_err = "secret-startup-traceback"
     secret_path = "agent/lead/trajectory.json"
     secret_digest = "sha256:" + "d" * 64
@@ -628,14 +648,16 @@ async def test_non_team_board_issues_zero_team_queries_and_omits_team_later(
         assert section not in doc
     parts = {p.part: p for p in split(doc)}
     assert "team_later" not in parts[BOARD_PART].content[FIRST_VIEW]
+    with pytest.raises(ValueError):
+        analyze_stats._task_rows([("acme/t1", "acme", "t1", None)], {})
 
 
 @pytest.mark.asyncio
 async def test_team_multistep_and_model_group_mixed_lineups_document_build(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`_document` populates team roster, shared lineup labels, seat/role/task/step
-    parts, and handles pooled Model Groups (`agent_options.seats == 'Mixed'`)."""
+    """`_document` populates team roster, shared lineup labels, `team_seats`, and
+    `team_seat_tasks`, and handles pooled Model Groups (`seats == 'Mixed'`)."""
 
     async def _noop(*_: Any, **__: Any) -> Any:
         """No-op async helper."""

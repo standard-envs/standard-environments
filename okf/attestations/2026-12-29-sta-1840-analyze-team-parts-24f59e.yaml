@@ -124,3 +124,17 @@
   status: pass
   method: "read edited lines in analyze-board.md (L2000-2030), adr-0089 (L110-130), and adr-0111 (L45-164) against analyze_parts.py (L175-218), analyze_queries.py (L395-470, L600-680), analyze_team.py (L440-480), and analyze_stats.py (L1080-1125)"
   details: "Moved TEAM_ROLES to STA-1840-D and applied O(1) <=256 B uncompressed text bounds across all 9 trial_team_members text columns in _TOP_CONFIG_SEATS and TEAM_SEATS"
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:24:51.307617Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2045-2085) and adr-0111 (L40-171) against analyze_queries.py (L395-689), analyze_parts.py (L190-250), analyze_stats.py (L1055-1065), and test_analyze_team_parts.py (L320-355); did not re-read unrelated sections of analyze-board.md"
+  details: "Round 10: O(1) precomputed scalar map counts (commands_total/skills_used/mcp_servers_used), bounded-unanimous suppression on oversized text/labels, bounded-vs-oversized drift, and rebased onto origin/main a624e4a9b with measured PG 18.7 timings"
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:24:51.307617Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2045-2085) and adr-0111 (L40-171) against analyze_queries.py (L395-689), analyze_parts.py (L190-250), analyze_stats.py (L1055-1065), and test_analyze_team_parts.py (L320-355); did not re-read unrelated sections of analyze-board.md"
+  details: "Round 10: O(1) precomputed scalar map counts (commands_total/skills_used/mcp_servers_used), bounded-unanimous suppression on oversized text/labels, bounded-vs-oversized drift, and rebased onto origin/main a624e4a9b with measured PG 18.7 timings"

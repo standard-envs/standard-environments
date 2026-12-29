@@ -146,16 +146,17 @@ A second run of the third row gave 70.8 ms and 99.7 ms, so differences of that s
 No index is needed. Narrow rows left most columns empty, at about 154 bytes, so the whole table was cheap to
 read. The table sizes and row widths were chosen for the test and are not production's.
 - Final PR 06 queries (`TEAM_SEATS` with O(1) `<= 256` B uncompressed bounds on all 9 text
-  columns, unanimous singular identity, and unanimous `<= 1,024` B bounded `labels`, and
-  `TEAM_SEAT_TASKS` with sparse `task_indices` sharing the `MAX_CONFIG_SEATS` (100) per-config
+  columns, bounded-unanimous singular identity and `<= 1,024` B `labels`, O(1) precomputed
+  `commands_total`/`skills_used`/`mcp_servers_used` scalar lookups with zero JSONB key iteration,
+  and `TEAM_SEAT_TASKS` with sparse `task_indices` sharing the `MAX_CONFIG_SEATS` (100) per-config
   `top_seats` cap with `TEAM_SEATS`, joining `trial_team_members` and
   `trial_actor_metric_projections` on `root_trial_id` with `DISTINCT ON` deduplication, strict
   `am.cost_usd`, and 1/3 Replace regrades) on the same 50 × 20 × 3 × 11 target plus 15,000 team
   and 45,000 single background trials (warm medians of 10 runs, `auto` / `force_generic_plan`,
-  2026-12-29): `TEAM_SEATS` 560.3 / 512.8 ms, `TEAM_SEAT_TASKS` 213.0 / 171.2 ms. Combined lazy
+  2026-12-29): `TEAM_SEATS` 438.3 / 442.7 ms, `TEAM_SEAT_TASKS` 172.2 / 141.5 ms. Combined lazy
   payload across all 40 team parts: 862.1 KiB raw (882,788 B; 9.0 KiB gzip;
   `configurations[*].team` in `["board"]`: 31.5 KiB raw). Adversarial 500-task × 1,000-seat
-  `TEAM_SEATS`/`TEAM_SEAT_TASKS` check: 100/100 rows, 59.2 ms, 0 disk spill (and 256 KiB TOASTed
+  `TEAM_SEATS`/`TEAM_SEAT_TASKS` check: 100/100 rows, 59.3 ms, 0 disk spill (and 256 KiB TOASTed
   text / >256 B `seat_name` rejected in O(1)). Matched Substitutions and bounded per-seat skill/MCP name
   maps (`TEAM_SEAT_MAPS`) are tracked in `STA-1840-B`; `workflow_steps` and `team_seats[*].steps`
   in `STA-1840-C`; `["team_roles"]` in `STA-1840-D`.

@@ -1055,11 +1055,9 @@ def _task_rows(
     out: list[dict[str, Any]] = []
     has_steps = False
     has_team_tag = False
-    for row in rows:
-        task, org, name, case = row[:4]
-        if len(row) >= 6:
-            has_steps = has_steps or bool(row[4])
-            has_team_tag = has_team_tag or bool(row[5])
+    for task, org, name, case, step_flag, team_flag in rows:
+        has_steps = has_steps or bool(step_flag)
+        has_team_tag = has_team_tag or bool(team_flag)
         out.append(
             {
                 "task": task,

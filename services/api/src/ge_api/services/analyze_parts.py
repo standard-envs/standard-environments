@@ -203,7 +203,7 @@ def split(document: dict[str, Any]) -> list[Part]:
         }
         if team_later:
             # Kept separate from `first_view.later` so older clients' `laterDigest`
-            # stays valid during rolling deploys (ADR-0111); PR 09 hydrates it.
+            # stays valid during rolling deploys (ADR-0111).
             first_view["team_later"] = Part(
                 "", {part.part: part.digest for part in team_later}
             ).digest
