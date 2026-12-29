@@ -3249,9 +3249,10 @@ a package setup. Ingest and `evaluation-config-backfill` use `package_credential
 check the submitter's saved bindings and routes. Unknown funding leaves the trial unrecorded
 as `credential_source_unknown`, even if its old job or trial tier is known.
 
-With funding established, either job's `start_sh.env` can cause `judge_exposed_to_agent`.
-Any binding to either job's judge credential counts, including an address or private proxy.
-So does any `JUDGE_ENV_*` binding to a credential or a nonempty literal. The current job's judge
+With funding established, a match between either judge credential and a login in either job's
+`start_sh.env` or `start_sh.gateway_seats` causes `judge_exposed_to_agent`. The launcher stores
+gateway seat grants separately from its environment. Addresses and private proxies count,
+as does any `JUDGE_ENV_*` binding to a credential or a nonempty literal. The current job's judge
 rows take precedence over its reviewed launcher selectors. The existing judge checks still apply.
 
 The package agent must name a Python `module:Class` in `import_path` or, when absent, `name`.

@@ -47,3 +47,24 @@
   status: pass
   method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
   details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T14:21:47.141673Z"
+  kind: reread
+  status: pass
+  method: "Checked the package judge paragraphs and Runs guide against start_sh_picks, launcher_seat_grants, worker activation, package_scoring and its ingest and backfill callers. Checked guide source references. Did not inspect live jobs or unrelated guide sections."
+  details: "A gateway seat using either judge login disqualifies the package setup even with an empty launcher environment."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T14:21:47.141673Z"
+  kind: reread
+  status: pass
+  method: "Checked the package judge paragraphs and Runs guide against start_sh_picks, launcher_seat_grants, worker activation, package_scoring and its ingest and backfill callers. Checked guide source references. Did not inspect live jobs or unrelated guide sections."
+  details: "A gateway seat using either judge login disqualifies the package setup even with an empty launcher environment."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T14:21:47.141673Z"
+  kind: reread
+  status: pass
+  method: "Checked the package judge paragraphs and Runs guide against start_sh_picks, launcher_seat_grants, worker activation, package_scoring and its ingest and backfill callers. Checked guide source references. Did not inspect live jobs or unrelated guide sections."
+  details: "A gateway seat using either judge login disqualifies the package setup even with an empty launcher environment."

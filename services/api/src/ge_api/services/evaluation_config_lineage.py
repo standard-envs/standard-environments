@@ -232,6 +232,11 @@ async def package_scoring(
             )
             for key in pair
             for name, entry in (launches.get(key, {}).get("env") or {}).items()
+        ) or any(
+            # start_sh_picks removes gateway seat logins from the launcher env.
+            grant["credential_id"] in judge_ids
+            for key in pair
+            for grant in (launches.get(key, {}).get("gateway_seats") or {}).values()
         )
         evidence[job] = PackageScoring(
             funding[agent], exposed, start_sh_judge_env(launches.get(job), {})

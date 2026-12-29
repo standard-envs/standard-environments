@@ -290,9 +290,9 @@ are stored as they started. A grading takes the plan of the run it grades. A job
 stored version, or whose version cannot be read, gets no plan and shows none. Ingest can retain a
 [lineup digest](adr-0063-team-evaluations.md) even when unknown credentials leave the run unranked.
 
-For scoring, keep the judge's login out of the launcher's `.env`. A saved credential bound
-to the original or replacement judge rules out a team setup if either launcher receives it,
-even as a proxy address. A private proxy grants the launcher access to every model on it.
+For scoring, keep the judge's login separate from agent logins. A team cannot rank if either
+launcher's `.env` or gateway seats use a saved credential bound to the original or replacement
+judge. Even a proxy address counts. A private proxy grants the launcher access to every model on it.
 A saved login or nonempty value under any `JUDGE_ENV_*` name also rules out the setup.
 [Run outcome classification](../architectures/run-outcome-classification.md) covers funding,
 class names and retention settings for [STA-1837](https://linear.app/standard-environments/issue/STA-1837).

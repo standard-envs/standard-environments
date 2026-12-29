@@ -75,7 +75,34 @@ async def _project(
         env["JUDGE_ENV_URL"] = {"credential": str(uuid4()), "part": "address"}
     if case == "unfunded":
         env = {}
-    launch = {"start_sh": {"args": [], "env": env}}
+    launch: dict[str, Any] = {"start_sh": {"args": [], "env": env}}
+    if "gateway" in case:
+        provider = CredentialProvider.OPENROUTER
+        seat_key = {
+            "gateway-clean": agent_key,
+            "gateway": judge,
+            "regrade-gateway-original": judge,
+            "regrade-gateway-new": replacement,
+        }[case]
+        launch["start_sh"] = {
+            "args": [],
+            "env": {},
+            "gateway_seats": {
+                "lead": {
+                    "credential_id": str(seat_key),
+                    "binding": {
+                        "provider": provider.value,
+                        "kind": kind.value,
+                        "route": "byok",
+                        "protocol": "messages",
+                        "harness": "claude-code",
+                        "version": "2.1.0",
+                        "model": model,
+                        "effort": None,
+                    },
+                }
+            },
+        }
     current = {"source_jobs": [str(source_id)]} if regrade else launch
     orchestration = "external" if case == "external" else "temporal"
     job = JobSubmission(
@@ -233,6 +260,24 @@ async def _project(
             credential_source=CredentialSource.BYO_API_KEY,
         )
     return stored.trials[trial_id]
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+@pytest.mark.parametrize(
+    "case",
+    ["gateway", "regrade-gateway-original", "regrade-gateway-new", "gateway-clean"],
+)
+async def test_package_gateway_seat_judge_isolation(
+    monkeypatch: pytest.MonkeyPatch, path: str, case: str
+) -> None:
+    """A gateway seat needs its own login even when the launcher env is empty."""
+    row = await _project(monkeypatch, path, case, model="anthropic/claude-haiku-5-5")
+    if case == "gateway-clean":
+        assert row.get("evaluation_config_digest")
+        assert row["evaluation_config"]["credential_source"] == "byo_api_key"
+    else:
+        assert row.get("evaluation_config_unrecorded") == "judge_exposed_to_agent"
+        assert row.get("evaluation_config_digest") is None
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
