@@ -680,6 +680,8 @@ async def test_read_task_requires_judge_returns_false_on_bundle_errors(
         await continuation_svc.read_task_requires_judge(storage, ARCHIVE_DIGEST)
         is False
     )
+    with pytest.raises(type(error)):
+        await continuation_svc.read_task_continuation(storage, ARCHIVE_DIGEST)
 
 
 @pytest.mark.asyncio

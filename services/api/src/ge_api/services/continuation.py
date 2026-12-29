@@ -44,8 +44,7 @@ _NO_FACTS = TaskContinuation(default=False)
 async def _read_task_toml(
     storage: ObjectStorage, archive_digest: str | None
 ) -> dict[str, Any] | None:
-    """Read and parse `task.toml`, returning None on missing/corrupt/oversized bundles
-    and raising only `TaskStorageUnreachable` on transient storage outages."""
+    """Read and parse `task.toml`, returning None on missing/legacy/malformed TOML."""
     if archive_digest is None:
         return None
     try:
@@ -55,9 +54,6 @@ async def _read_task_toml(
     except (
         FileNotFoundError,
         LegacyTarballBundle,
-        CorruptBundleObject,
-        LayerManifestError,
-        TooLarge,
         KeyError,
         UnicodeDecodeError,
         tomllib.TOMLDecodeError,
@@ -77,8 +73,12 @@ async def read_task_continuation(
 async def read_task_requires_judge(
     storage: ObjectStorage, archive_digest: str | None
 ) -> bool:
-    """Whether the stored `task.toml` requires a launch judge, ignoring other keys."""
-    raw = await _read_task_toml(storage, archive_digest)
+    """Whether the stored `task.toml` requires a launch judge; raises only
+    `TaskStorageUnreachable` on transient storage outages."""
+    try:
+        raw = await _read_task_toml(storage, archive_digest)
+    except (CorruptBundleObject, LayerManifestError, TooLarge):
+        return False
     return task_requires_judge(raw) if raw is not None else False
 
 
