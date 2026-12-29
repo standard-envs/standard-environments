@@ -435,6 +435,9 @@ class ActorPass:
             "finished_at": life.get("exit_utc"),
         }
         told = mapping((document or {}).get("trace_metadata"))
+        # Review finding (a nameless trace is read as the CLI "unknown") shown invalid:
+        # ATIF requires the name, Harbor's four converters write the readers' own keys,
+        # and `observed_cli` is that same name, from the trace before the launcher.
         return _Part(
             {
                 **_document_figures(document),
