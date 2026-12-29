@@ -1,0 +1,74 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:05.999557Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the changed Build, Serving and Rebuild by hand passages against build_owed, index_builder and publish_catalog_index in catalog_search_build.py, CatalogSearchHolder in catalog_search.py, the lifespan order in main.py and migration c4e81f6a27d9. The word-set, Unicode rule and task-list sections were read but not re-checked against code."
+  details: "Build says triggers store the transaction id and a build deletes only the ids its snapshot read, and names what builder covers. Serving says a start or reconnect asks only for an owed build. Rebuild by hand says an API must be listening."
+- note: "okf/adrs/adr-0118-catalog-index-builds-only-when-owed.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:09.272880Z"
+  kind: reread
+  status: pass
+  method: "New note. Read against build_owed, index_builder, publish_catalog_index, CatalogSearchHolder and migration c4e81f6a27d9; the production figures come from the STA-1573 log research and were not measured again."
+  details: "Records when an API start builds the catalog search index."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:12.529760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because catalog-search-index.md changed. Read only the Catalog search section, which says a q is answered by the index and nothing on when it is built. The rest was not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:45:15.729162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
