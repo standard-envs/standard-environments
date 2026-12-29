@@ -68,6 +68,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services import dataset_groups
 from ge_api.services.agent_receipts import replaced_attempts
 from ge_api.services.analyze_cells import (
     BoardInputs,
@@ -214,6 +215,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_dataset_rounds import (
+    WORKFLOWS,
     _lock_header,
     create_dataset_headers,
     dataset_rounds_for_store,
@@ -2496,15 +2498,43 @@ async def mark_dataset_boards(
 ) -> None:
     """A group save or a publish changed what a dataset's groups compare: mark their
     boards stale by definition and ask for the rebuild once the save commits."""
+    if not await _sync_dataset_groups(session, dataset_id, group_ids):
+        return
+    if group_ids is None:
+        # A publish changes the member tasks the rounds are over; a group save does not.
+        await mark_boards(
+            session,
+            (await _dataset_header_boards(session, [dataset_id])).values(),
+            DEFINITION,
+        )
+    request_rebuilds(session, [("dataset", dataset_id)], cause="definition")
+
+
+async def _sync_dataset_groups(
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_ids: set[UUID] | None,
+    *,
+    rebuilding: bool = False,
+) -> bool:
+    """Serialize group changes before board writes and report publication."""
+    await dataset_groups.lock_dataset_groups(session, dataset_id)
     await _lock_dataset(session, dataset_id)
     # A publish can change a model setup's members; a Standard group save cannot.
     if group_ids is None:
         await mark_model_group_settings(session, "dataset", dataset_id, DEFINITION)
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     groups = [] if publication is None else await _dataset_groups(session, dataset_id)
+    changed = publication is not None and await dataset_groups.sync_automatic_group(
+        session, dataset_id, groups
+    )
+    if rebuilding and not changed:
+        return publication is not None
+    if changed and group_ids is not None:
+        group_ids = group_ids | {dataset_groups.automatic_group_id(dataset_id)}
     await _drop_unsaved_dataset_boards(session, dataset_id, groups, publication is None)
     if publication is None:
-        return
+        return False
     due = [g.group_id for g in groups if group_ids is None or g.group_id in group_ids]
     await mark_boards(
         session, await _dataset_group_boards(session, dataset_id, due), DEFINITION
@@ -2515,14 +2545,7 @@ async def mark_dataset_boards(
         )
     )
     await mark_boards(session, judge, DATA)
-    if group_ids is None:
-        # A publish changes the member tasks the rounds are over; a group save does not.
-        await mark_boards(
-            session,
-            (await _dataset_header_boards(session, [dataset_id])).values(),
-            DEFINITION,
-        )
-    request_rebuilds(session, [("dataset", dataset_id)], cause="definition")
+    return True
 
 
 async def _dataset_holdings(
@@ -2669,6 +2692,10 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                 ).where(
                     sa.or_(
                         StoredDatasetRounds.stored_at.is_(None),
+                        ~sa.exists().where(
+                            AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
+                            AnalyzeBoardPart.part == WORKFLOWS,
+                        ),
                         StoredDatasetRounds.published.is_(False),
                     ),
                     ~sa.exists().where(
@@ -2799,7 +2826,7 @@ async def mark_roundless_pages(sessions: async_sessionmaker[AsyncSession]) -> in
 
 #: The fields the current build writes into every stored leaderboard row; a page stored
 #: without one predates it, and `mark_pages_missing_row_fields` has it rebuilt once.
-PAGE_ROW_FIELDS = ("unfinished", "usage.retried_attempts")
+PAGE_ROW_FIELDS = ("unfinished", "usage.retried_attempts", "competitor_kind")
 
 
 def _missing_row_fields(table: str, key: str, page: str) -> str:
@@ -4219,8 +4246,10 @@ async def rebuild_dataset(
     with pass_lap("totals"):
         totals = await _rebuild_creator_totals(sessions, dataset_id)
     rounds = await _rebuild_rounds_header(sessions, dataset_id)
-    async with sessions() as session:
-        unpublished = await session.get(CanonicalDatasetPublication, dataset_id) is None
+    async with sessions() as session, session.begin():
+        unpublished = not await _sync_dataset_groups(
+            session, dataset_id, set(), rebuilding=True
+        )
     remarked = await _rebuild_marked(
         sessions,
         ("dataset", dataset_id),
@@ -4532,6 +4561,9 @@ async def _settled_headers(
     marked = sa.exists().where(
         AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == MARK
     )
+    workflows = sa.exists().where(
+        AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == WORKFLOWS
+    )
     found = await session.scalars(
         sa.select(header.board_id).where(
             header.dataset_id == sa.any_(uuid_array(dataset_ids)),
@@ -4539,6 +4571,7 @@ async def _settled_headers(
             header.public_rows,
             header.trial_ids.contains(uuid_array(trials)),
             ~marked,
+            workflows,
         )
     )
     return set(found)

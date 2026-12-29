@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -42,6 +43,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
+from ge_api.services.leaderboard_workflows import workflow_descriptor
 from ge_api.services.observability import (
     authorize_trial_set,
     readable_trial_sets,
@@ -421,6 +423,31 @@ async def _build_pending(
     return bool(boards) and bool(await marks_of(session, boards, owed=owed))
 
 
+def stored_page_window[PageT: BenchmarkLeaderboardPage](
+    page: PageT,
+    *,
+    sort: Sequence[SortKey],
+    offset: int,
+    limit: int,
+    updating: bool,
+    stale: bool,
+    computed_at: datetime,
+    board_computed_at: datetime,
+) -> PageT:
+    """Sort and slice an authorized page while preserving its saved descriptor."""
+    return page.model_copy(
+        update={
+            "items": sort_rows(page.items, sort)[offset : offset + limit],
+            "limit": limit,
+            "offset": offset,
+            "scores_updating": updating,
+            "scores_stale": stale,
+            "computed_at": computed_at,
+            "board_computed_at": board_computed_at,
+        }
+    )
+
+
 async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
     session: AsyncSession,
     stored: Any,
@@ -511,17 +538,15 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         return None
     store_read(owner, "stored")
     updating, stale = flags
-    rows: list[Any] = page.items
-    return page.model_copy(
-        update={
-            "items": sort_rows(rows, sort)[offset : offset + limit],
-            "limit": limit,
-            "offset": offset,
-            "scores_updating": updating or bool(marks),
-            "scores_stale": stale,
-            "computed_at": current[1],
-            "board_computed_at": current[1],
-        }
+    return stored_page_window(
+        page,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+        updating=updating or bool(marks),
+        stale=stale,
+        computed_at=current[1],
+        board_computed_at=current[1],
     )
 
 
@@ -818,10 +843,15 @@ async def stored_groups_summary(
             return rest
         return rest | await boards_viewer_reads(session, principal, benchmark, held)
 
+    from ge_api.services.leaderboard_groups import visible_benchmark_group_tasks
+
+    saved = {tid for group in groups for tid in group.task_ids}
+    tasks = await visible_benchmark_group_tasks(session, benchmark, principal, saved)
     return LeaderboardGroupsSummary(
         archived=benchmark.archived_at is not None,
         groups=entries,
         opens_group_id=await first_ranked_group(entries, stored, readable),
+        workflows=workflow_descriptor(tasks),
     )
 
 

@@ -70,6 +70,8 @@ def _sql(clause: Any) -> str:
 
 def _model_page() -> LeaderboardModelPage:
     """A one-group model page carrying five samples, as the setup build scores it."""
+    from ge_api.services.leaderboard_workflows import live_workflows
+
     samples = [
         _sample(T1, 1, sample_round=1, reward=0.0, included=True),
         _sample(T2, 2, sample_round=1, reward=1.0, included=True),
@@ -86,6 +88,7 @@ def _model_page() -> LeaderboardModelPage:
     )
     return LeaderboardModelPage(
         items=cast(list[LeaderboardModelRow], rows),
+        workflows=live_workflows([], rows),
         total=1,
         limit=1,
         offset=0,
@@ -363,6 +366,7 @@ async def test_a_new_answer_keeps_the_readers_page_with_its_stamp(
 
     assert passed == RebuildPass()
     [row] = write.added
+    assert page.workflows and page.workflows.counts["single"] == 1
     assert (row.settings_id, row.benchmark_id) == (SETTINGS_ID, BENCHMARK_ID)
     assert (row.reader_generation, row.base_generation, row.owner_computed_at) == STAMP
     [kept] = keep.await_args_list

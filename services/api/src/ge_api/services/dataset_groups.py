@@ -4,7 +4,7 @@ signed-in user reads, and each user's custom groups, which only their creator re
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any, Literal, cast
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +49,7 @@ from ge_api.services.leaderboard_groups import (
     validate_groups,
 )
 from ge_api.services.leaderboard_sort import SortKey
+from ge_api.services.leaderboard_workflows import workflow_descriptor
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.stored_leaderboard import (
     dataset_opening_group,
@@ -65,6 +66,52 @@ COMMUNITY_KEY = "community"
 COMMUNITY_NAME = "Community"
 #: Reads a dataset's public pool for a publish; nobody signs in as it.
 _PUBLISHER = Principal(user_id="campaign-publisher", role=Role.ADMIN)
+AUTOMATIC_GROUP_KEY = "automatic"
+AUTOMATIC_GROUP_NAME = "All runs"
+
+
+def automatic_group_id(dataset_id: UUID) -> UUID:
+    """The deterministic id of a dataset's automatic default group."""
+    return uuid5(NAMESPACE_URL, f"ge:dataset-automatic:{dataset_id}")
+
+
+def automatic_group_row(
+    dataset_id: UUID, members: Sequence[Task]
+) -> LeaderboardGroup | None:
+    """A public group over every member task for team/multi-step datasets; the
+    rebuild path persists it by its deterministic id and system key."""
+    modes = workflow_descriptor(members, ()).modes
+    if not any(mode in modes for mode in ("team", "multi_step")):
+        return None
+    group_id = automatic_group_id(dataset_id)
+    group = LeaderboardComparisonGroup(
+        group_id=group_id,
+        name=AUTOMATIC_GROUP_NAME,
+        task_ids=[task.task_id for task in members],
+        # Review (mixed pins) checked on live and folded evidence. Each family
+        # already stops at its own pin before this shared range applies.
+        task_version_to=max(task.version for task in members),
+    )
+    return LeaderboardGroup(
+        system_key=AUTOMATIC_GROUP_KEY,
+        group_id=group_id,
+        dataset_id=dataset_id,
+        kind="public",
+        created_by=None,
+        position=-1,
+        definition=stored_definition(
+            group,
+            [
+                LeaderboardGroupTaskChoice(
+                    task_id=task.task_id,
+                    task_name=task.name,
+                    org=task.org,
+                    versions=[task.version],
+                )
+                for task in members
+            ],
+        ),
+    )
 
 
 class DatasetGroupForbidden(PermissionError):
@@ -96,6 +143,8 @@ def _version(row: LeaderboardGroup) -> str:
 
 def _editable(row: LeaderboardGroup, principal: Principal) -> bool:
     """Whether *principal* may change or remove *row*."""
+    if row.system_key == AUTOMATIC_GROUP_KEY:
+        return False
     if row.kind == "public":
         return principal.is_admin
     return row.created_by == principal.user_id
@@ -129,6 +178,7 @@ async def _rows(
         sa.select(LeaderboardGroup)
         .where(
             LeaderboardGroup.dataset_id == dataset_id,
+            LeaderboardGroup.system_key.is_distinct_from(AUTOMATIC_GROUP_KEY),
             sa.or_(
                 LeaderboardGroup.kind == "public",
                 LeaderboardGroup.created_by == principal.user_id,
@@ -143,6 +193,39 @@ async def _rows(
     if for_update:
         statement = statement.with_for_update()
     return list(await session.scalars(statement))
+
+
+async def automatic_group(
+    session: AsyncSession, dataset_id: UUID, rows: Sequence[LeaderboardGroup]
+) -> LeaderboardGroup | None:
+    """Derive the default from public members without a saved public group."""
+    if any(r.kind == "public" and r.system_key != AUTOMATIC_GROUP_KEY for r in rows):
+        return None
+    return automatic_group_row(dataset_id, await _members(session, dataset_id, None))
+
+
+async def sync_automatic_group(
+    session: AsyncSession, dataset_id: UUID, rows: list[LeaderboardGroup]
+) -> bool:
+    """Under both dataset locks, update the default and report any definition change."""
+    old: LeaderboardGroup | None = next(
+        (r for r in rows if r.system_key == AUTOMATIC_GROUP_KEY), None
+    )
+    new = await automatic_group(session, dataset_id, rows)
+    if old is None:
+        if new is None:
+            return False
+        session.add(new)
+        rows.append(new)
+    elif new is None:
+        await session.delete(old)
+        rows.remove(old)
+    elif old.definition != new.definition:
+        old.definition = new.definition
+    else:
+        return False
+    await session.flush()
+    return True
 
 
 def _read(
@@ -203,10 +286,10 @@ async def read_dataset_groups(
     harness_versions, harness_models = await observed_harness_choices(
         session, group_evidence(creator_scope(dataset_id, principal.user_id))
     )
-    groups = [
-        _read(row, principal, members)
-        for row in await _rows(session, dataset_id, principal)
-    ]
+    rows = await _rows(session, dataset_id, principal)
+    if automatic := await automatic_group(session, dataset_id, rows):
+        rows.insert(0, automatic)
+    groups = [_read(row, principal, members) for row in rows]
     return DatasetLeaderboardGroupsRead(
         version=canonical_run_group_digest([g.version for g in groups]),
         archived=False,
@@ -216,6 +299,7 @@ async def read_dataset_groups(
         task_versions=sorted({v for task in tasks for v in task.versions}),
         harness_versions=harness_versions,
         harness_models=harness_models,
+        workflows=workflow_descriptor(members, ()),
     )
 
 
@@ -227,6 +311,13 @@ async def read_dataset_groups_to_open(
     read.opens_group_id = await dataset_opening_group(
         session, dataset_id, principal, read.groups
     )
+    automatic = automatic_group_id(dataset_id)
+    if (
+        read.opens_group_id is None
+        and len(read.groups) == 1
+        and read.groups[0].group_id == automatic
+    ):
+        read.opens_group_id = automatic
     return read
 
 
@@ -289,7 +380,7 @@ async def create_dataset_group(
             LeaderboardGroup.group_id == body.group.group_id,
         )
     )
-    if taken:
+    if taken or body.group.group_id == automatic_group_id(dataset_id):
         raise CustomBenchmarkConflict("that group id is already saved")
     current = await read_dataset_groups(session, dataset_id, principal)
     # Review finding (PR 1259, an admin's public group can compare a private member)
@@ -504,6 +595,7 @@ async def _score(
     offset: int,
     sort: Sequence[SortKey],
     evidence: sa.CTE | None = None,
+    automatic: bool = False,
 ) -> BenchmarkLeaderboardPage:
     """Score *group* over *scope*'s single pool, or *evidence* folded from it, as a
     custom group's page is scored."""
@@ -520,10 +612,13 @@ async def _score(
             owner_id=dataset_id,
             evidence=group_evidence(scope) if evidence is None else evidence,
             runs=[],
-            visible_tasks=await _members(session, dataset_id, principal),
+            visible_tasks=await _members(
+                session, dataset_id, None if automatic else principal
+            ),
             stored=[definition],
             partitions=partitions,
             run_pools=False,
+            automatic=automatic,
         ),
         partition_id,
         limit,
@@ -564,7 +659,12 @@ async def preview_dataset_group(
 async def readable_group(
     session: AsyncSession, dataset_id: UUID, principal: Principal, group_id: UUID
 ) -> LeaderboardGroup | None:
-    """One group this viewer reads: a public group, or the viewer's own custom group."""
+    """One group this viewer reads: a public group, the viewer's own custom group, or
+    the automatic default group when the dataset has no saved public group."""
+    if group_id == automatic_group_id(dataset_id):
+        return await automatic_group(
+            session, dataset_id, await _rows(session, dataset_id, principal)
+        )
     rows = await _rows(session, dataset_id, principal, group_id=group_id)
     return rows[0] if rows else None
 
@@ -595,6 +695,7 @@ async def score_saved_group(
         offset,
         sort,
         evidence,
+        automatic=row.system_key == AUTOMATIC_GROUP_KEY,
     )
 
 

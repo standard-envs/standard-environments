@@ -71,6 +71,8 @@ def _definition() -> dict[str, Any]:
 
 def _page(number: int) -> BenchmarkLeaderboardPage:
     """Score one sample in each of two version partitions."""
+    from ge_api.services.leaderboard_workflows import live_workflows
+
     pools = [POOL_R1, POOL_R2]
     sample = _sample(T1, number, pool=pools[number - 1], task_version=number)
     row = leaderboard_row(
@@ -83,6 +85,7 @@ def _page(number: int) -> BenchmarkLeaderboardPage:
         revisions=[],
         unresolved_group_ids=[],
         items=[row],
+        workflows=live_workflows([], [row]),
         incomplete=[],
         offset=0,
         limit=analyze_stats.ALL_ROWS,
@@ -189,6 +192,7 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
         assert row.__tablename__ == "analyze_reader_group_stats"
         assert (row.reader_generation, row.base_generation) == (2, 1)
         assert row.page["task_keys"] == [str(T1)]
+        assert row.page["workflows"]["counts"]["single"] == 1
         assert await restore_evidence(
             writer, row.board_id, row.page, row.page_id, parts=row.evidence_parts
         )

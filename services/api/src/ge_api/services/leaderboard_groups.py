@@ -83,6 +83,7 @@ from ge_api.services.leaderboard_scoring import (
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_sources import fetch_rows
+from ge_api.services.leaderboard_workflows import live_workflows, workflow_descriptor
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
@@ -525,34 +526,39 @@ async def visible_benchmark_group_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal | None,
+    saved_ids: Collection[UUID] = (),
 ) -> list[Task]:
-    """Read current members' task families: a member, or another version of one that
-    ran in an authorized slot; with no principal, as its ordinary readers see them."""
+    """Include readable saved versions of families with a visible member or run."""
     members = _member_families(benchmark).subquery()
     ran = (
         sa.select(RunGroupTask.task_id)
         .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
         .where(*visible_run_scope(benchmark, principal))
     )
-    tasks = await fetch_rows(
-        session,
+    current = sa.select(CustomBenchmarkTask.task_id).where(
+        CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+    )
+    query = (
         sa.select(Task)
         .join(members, sa.and_(Task.org == members.c.org, Task.name == members.c.name))
-        .where(
-            _group_task_access(benchmark, principal),
-            sa.or_(
-                Task.task_id.in_(ran),
-                Task.task_id.in_(
-                    sa.select(CustomBenchmarkTask.task_id).where(
-                        CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
-                    )
-                ),
-            ),
-        )
-        # The picker lists families in the benchmark's own order.
-        .order_by(members.c.ordinal, Task.version, Task.task_id),
+        .where(_group_task_access(benchmark, principal))
+        .order_by(members.c.ordinal, Task.version, Task.task_id)
     )
-    return [r[0] for r in tasks]
+    if not saved_ids:
+        tasks = await fetch_rows(
+            session, query.where(Task.task_id.in_(ran) | Task.task_id.in_(current))
+        )
+        return [r[0] for r in tasks]
+    active = ran.union(current).subquery()
+    offered = active.c.task_id.is_not(None)
+    rows = await fetch_rows(
+        session,
+        query.outerjoin(active, Task.task_id == active.c.task_id)
+        .add_columns(offered)
+        .where(offered | (Task.task_id == sa.any_(uuid_array(saved_ids)))),
+    )
+    families = {(t.org, t.name) for t, visible in rows if visible}
+    return [t for t, _ in rows if (t.org, t.name) in families]
 
 
 def _member_families(benchmark: CustomBenchmark) -> sa.Select[Any]:
@@ -759,14 +765,17 @@ async def read_groups(
         )
         for g in groups
     ]
+    choices = visible_tasks + [r[0] for r in saved]
     if summary_only:
         return LeaderboardGroupsSummary(
-            archived=benchmark.archived_at is not None, groups=visible_groups
+            archived=benchmark.archived_at is not None,
+            groups=visible_groups,
+            workflows=workflow_descriptor(choices),
         )
     # Built only here: every open reader takes the summary after a group save.
     evidence = benchmark_evidence(benchmark, principal)
     # Members first, in member order; a saved row only adds versions to its family.
-    for task in visible_tasks + [r[0] for r in saved]:
+    for task in choices:
         family = families.setdefault(
             (task.org, task.name),
             {
@@ -806,6 +815,7 @@ async def read_groups(
         task_versions=sorted({v for f in families.values() for v in f["versions"]}),
         harness_versions=harness_versions,
         harness_models=harness_models,
+        workflows=workflow_descriptor(choices),
     )
 
 
@@ -1105,6 +1115,8 @@ def _exclusion(
     families: sa.FromClause,
     group: LeaderboardComparisonGroup,
     selected_runs: set[str] | None,
+    *,
+    automatic: bool = False,
 ) -> sa.ColumnElement[str | None]:
     """The saved run, task, version, harness and model boundaries one execution fails
     first, in this order, or NULL when admitted; a missing value fails its boundary."""
@@ -1140,7 +1152,7 @@ def _exclusion(
         """A NULL run, version, harness or listed model fails; no list holds one."""
         return sa.func.coalesce(admits, False).is_(False)
 
-    return sa.case(
+    cases: list[tuple[sa.ColumnElement[bool], str]] = [
         (
             sa.literal(selected_runs is not None)
             & fails(evidence.c.round_pool.in_(sorted(selected_runs or [""]))),
@@ -1155,6 +1167,11 @@ def _exclusion(
             ),
             "Task version outside range",
         ),
+    ]
+    if automatic:
+        return sa.case(*cases)
+    return sa.case(
+        *cases,
         (fails(allowed.has_key(harness)), "Harness not allowed"),
         (
             fails(
@@ -1196,6 +1213,7 @@ def classify_executions(
     selected_runs: set[str] | None,
     *,
     family_rows: sa.FromClause | None = None,
+    automatic: bool = False,
 ) -> sa.Select[Any]:
     """`evidence` (task_org, family_name, executed_version, round_pool, config) with
     each row's `task_key` and the boundary it fails first as `exclusion`."""
@@ -1205,7 +1223,9 @@ def classify_executions(
         sa.select(
             evidence,
             family_rows.c.alias.label("task_key"),
-            _exclusion(evidence, family_rows, group, selected_runs).label("exclusion"),
+            _exclusion(
+                evidence, family_rows, group, selected_runs, automatic=automatic
+            ).label("exclusion"),
         )
         .select_from(evidence)
         .outerjoin(
@@ -1424,6 +1444,8 @@ class GroupEvidence:
     members: frozenset[tuple[str, str]] | None = None
     #: Benchmark task access for saved aliases. Datasets use the principal.
     task_access: sa.ColumnElement[bool] | None = None
+    #: The automatic dataset group admits every harness, version and model.
+    automatic: bool = False
 
 
 async def group_page(
@@ -1478,7 +1500,9 @@ async def group_page(
         {pool: pid for pool, (pid, _label) in partitions.items()}, JSONB
     )
     filtered = (
-        classify_executions(evidence, families, group, selected_runs)
+        classify_executions(
+            evidence, families, group, selected_runs, automatic=source.automatic
+        )
         .add_columns(partition_ids[evidence.c.round_pool].astext.label("partition_id"))
         .cte("group_filtered_evidence")
     )
@@ -1564,6 +1588,11 @@ async def group_page(
         aggregated.append(row)
     ranked = rank_rows(aggregated)
     progress = incomplete_rows(aggregated)
+    visible = [*source.visible_tasks, *(task for task, allowed in chosen if allowed)]
+    keys = set(task_keys)
+    workflows = live_workflows(
+        (t for t in visible if str(t.task_id) in keys), [*ranked, *progress]
+    )
     page = await order_page(
         session,
         ranked,
@@ -1603,6 +1632,7 @@ async def group_page(
         ignore_task_versions=group.task_versions == "combine",
         scores_updating=updating,
         scores_stale=stale,
+        workflows=workflows,
     ).with_scored(
         [*ranked, *progress],
         task_keys,

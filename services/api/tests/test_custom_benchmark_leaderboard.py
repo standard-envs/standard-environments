@@ -879,3 +879,281 @@ async def test_concurrent_leaderboard_reads_do_not_queue_behind_slots(
         timeout=5,
     )
     assert [page.revision for page in pages] == ["live"] * 5
+
+
+async def test_legacy_workflows_respect_member_visibility(
+    seams: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hidden team in a full revision cannot turn on team mode for this viewer."""
+    from custom_benchmarks_unit_support import Result
+    from selected_reads_support import asked, selected_rows
+
+    from ge_api.services import leaderboard_groups
+
+    held = board()
+    ordinary = task("first", tags=[], state="accepted", visibility="benchmark")
+    team = task(
+        "team",
+        tags=["team-harness"],
+        state="accepted",
+        visibility="private",
+        contributor_id="other",
+    )
+    members = [ordinary, team]
+
+    class WorkflowReads(Reads):
+        """Evaluate the flag predicate against the task rows behind the snapshot."""
+
+        async def execute(self, statement: Any, *args: object) -> Result:
+            """Answer from both tasks, subject to the issued filter."""
+            if asked(statement)[0] == ("tags", "runtime_has_explicit_steps"):
+                return Result(selected_rows(statement, members))
+            return await super().execute(statement, *args)
+
+    monkeypatch.setattr(
+        leaderboard_groups,
+        "visible_to",
+        lambda viewer: Task.contributor_id == viewer.user_id,
+    )
+    for expected in (["single"], ["single", "team", "mixed"]):
+        session = WorkflowReads(
+            {MEMBERS: [[member(held, i, v) for i, v in enumerate(members)]]}
+        )
+        page = await lb.benchmark_leaderboard(
+            session, held, OWNER, revision=None, limit=10, offset=0, include_usage=False
+        )
+        assert page.workflows is not None
+        assert page.workflows.modes == expected
+        assert page.revisions[0].task_count == 2
+        team.contributor_id = OWNER.user_id
+
+
+@pytest.mark.parametrize("case", ["saved", "legacy", "empty"])
+async def test_stored_group_does_not_guess_missing_workflows(
+    seams: SimpleNamespace, case: str
+) -> None:
+    """A pending comparison or empty snapshot cannot advertise current members."""
+    ordinary = task("plain", tags=[])
+    held = board(leaderboard_task_ids=[ordinary.task_id])
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Ordinary", task_ids=[ordinary.task_id]
+    )
+    seams.stored = answered(held, "")
+    seams.stored.group_id = group.group_id if case == "saved" else LEGACY_GROUP_ID
+    seams.stored.building = case != "empty"
+    if case == "empty":
+        seams.stored.task_keys = []
+        seams.stored.source_unavailable = True
+    session = Reads(
+        {
+            ("tags", "runtime_has_explicit_steps"): [
+                [([], False), (["team-harness"], False)]
+            ]
+        },
+        scalars=[[saved(group, [ordinary])] if case == "saved" else []],
+    )
+    page = await lb.read_leaderboard(
+        session,
+        held,
+        OWNER,
+        revision=None,
+        group_id=seams.stored.group_id,
+        limit=10,
+        offset=0,
+    )
+    assert page.workflows is None
+    assert "workflows" not in page.model_dump()
+    assert not session.asked
+
+
+@pytest.mark.parametrize(
+    ("field", "other", "suffix"),
+    [
+        ("cli", "cursor", "lead cursor m high 1"),
+        ("reasoning", "low", "lead codex m low 1"),
+        ("harness_version", "2", "lead codex m high 2"),
+    ],
+)
+async def test_live_lineup_labels_distinguish_off_page_seats(
+    seams: SimpleNamespace, field: str, other: str, suffix: str
+) -> None:
+    """Two lineups sharing a short label stay distinct across page boundaries."""
+    from ge_api.services.evaluation_config import team_lineup
+
+    held, first = board(), task("team", tags=["team-harness"])
+    run, slots = launched(held, [first])
+    seat = {"cli": "codex", "model": "m", "reasoning": "high", "harness_version": "1"}
+    for key, plan in (("a", seat), ("b", seat | {field: other})):
+        lineup = team_lineup({"lead": plan})
+        assert lineup is not None
+        seats, digest = lineup
+        entry = scored(key, str(run.group_id), [first], rounds=1)
+        entry.samples[0]["config"].update(
+            harness="team-harness",
+            model_name=digest,
+            agent_options={"lineup_digest": digest, "seats": seats},
+        )
+        seams.scored[key] = entry
+
+    labels = []
+    for offset in (0, 1):
+        session = Reads(
+            {MEMBERS: [[member(held, 0, first)]], RUNS: [[(run,)]], SLOTS: [slots]}
+        )
+        page = await lb.benchmark_leaderboard(
+            session,
+            held,
+            OWNER,
+            revision=None,
+            limit=1,
+            offset=offset,
+            include_usage=False,
+        )
+        [row] = page.items
+        assert row.rank == 1
+        assert row.team is not None
+        labels.append(row.team.label)
+    assert labels == ["m [lead codex m high 1]", f"m [{suffix}]"]
+
+
+@pytest.mark.parametrize("field", ["seats", "launcher"])
+def test_projected_team_with_mixed_options_is_unresolved(field: str) -> None:
+    """A merged comparison cannot borrow the first execution's roster or launcher."""
+    from ge_api.services.leaderboard_groups import merge_original_configurations
+    from ge_api.services.leaderboard_scoring import leaderboard_row
+    from ge_api.services.leaderboard_workflows import live_workflows
+
+    first = task("team", tags=["team-harness"])
+    entry = scored("a", str(uuid4()), [first], rounds=1)
+    config = entry.samples[0]["config"]
+    seats = {"lead": {"cli": "codex", "model": "m"}}
+    options = {"seats": seats, "launcher": "team"}
+    config.update(
+        harness="team-harness", model_provider="team-harness", agent_options=options
+    )
+    other = config | {
+        "agent_options": options
+        | {field: "package" if field == "launcher" else {"other": seats["lead"]}}
+    }
+    row = leaderboard_row("projected", entry, [str(first.task_id)])
+    merge_original_configurations(row, [("a", config), ("b", other)], {})
+    assert row.configuration.agent_options[field] == "Mixed"
+    descriptor = live_workflows([first], [row])
+    assert (row.competitor_kind, row.team) == ("unresolved", None)
+    assert descriptor.counts["unresolved"] == 1
+
+
+@pytest.mark.parametrize("merged", [False, True], ids=["separate", "merged"])
+def test_unstamped_team_launchers_follow_the_scored_harness(merged: bool) -> None:
+    """The same seats on hosted and custom harnesses have distinct launchers."""
+    from test_evaluation_config_team import _codex
+
+    from ge_api.services.evaluation_config import (
+        UnrecordedReason,
+        evaluate_configuration,
+    )
+    from ge_api.services.leaderboard_groups import merge_original_configurations
+    from ge_api.services.leaderboard_scoring import leaderboard_row
+    from ge_api.services.leaderboard_workflows import live_workflows
+    from ge_cli_core.team import TEAM_HARNESS
+    from ge_core.models.market import CredentialSource
+
+    member_task = task("team", tags=["team-harness"])
+    seats = {"lead": {"cli": "codex", "model": "gpt-6.3-astra"}}
+    hosted = {"agent_info": {"name": TEAM_HARNESS, "version": "0.1.0"}}
+    custom = _codex()
+    custom["agent_result"] = {"metadata": {"team": {"seats": seats}}}
+    rows = []
+    originals = []
+    for payload, source in (
+        (hosted, CredentialSource.OWNER_KEYS),
+        (custom, CredentialSource.BYO_API_KEY),
+    ):
+        result = evaluate_configuration(
+            payload, credential_source=source, team_seats=seats
+        )
+        assert not isinstance(result, UnrecordedReason)
+        config, digest = result
+        originals.append((digest, config))
+        entry = scored(digest, str(uuid4()), [member_task], rounds=1)
+        entry.samples[0]["config"] = config
+        rows.append(leaderboard_row(digest, entry, [str(member_task.task_id)]))
+    if merged:
+        row = rows[0]
+        merge_original_configurations(row, originals, {})
+        live_workflows([member_task], [row])
+        assert (row.competitor_kind, row.team) == ("unresolved", None)
+    else:
+        live_workflows([member_task], rows)
+        assert [(row.team.launcher, row.team.label) for row in rows if row.team] == [
+            ("team", "gpt-6.3-astra [team]"),
+            ("package", "gpt-6.3-astra [package]"),
+        ]
+
+
+@pytest.mark.parametrize("kind", ["team", "single", "unresolved", None])
+async def test_round_gap_keeps_the_matched_competitor(
+    monkeypatch: pytest.MonkeyPatch, kind: str | None
+) -> None:
+    """Progress keeps the row's public identity even when its newest trial differs."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import round_completion as completion
+    from ge_api.services.evaluation_config import team_lineup
+    from ge_api.services.leaderboard_scoring import leaderboard_row
+    from ge_api.services.leaderboard_workflows import live_workflows
+
+    held, first, second = board(), task("first"), task("second")
+    keys = list(exact(first, second))
+    key = digest()
+    entry = scored(key, str(uuid4()), [first], rounds=0)
+    config = entry.samples[0]["config"]
+    if kind != "single":
+        lineup = team_lineup({"lead": {"cli": "codex", "model": "m"}})
+        assert lineup is not None
+        seats, lineup_digest = lineup
+        config.update(
+            harness="team-harness",
+            model_provider="team-harness",
+            model_name=lineup_digest,
+            agent_options={"seats": seats, "lineup_digest": lineup_digest},
+        )
+    row = leaderboard_row(key, entry, keys)
+    if kind == "unresolved":
+        row.original_configurations = [config, config | {"harness": "codex"}]
+    if kind is not None:
+        live_workflows([first, second], [row])
+    page = answered(held, digest()).with_scored([row], keys)
+    page.incomplete = [row]
+    current = {str(t.task_id): t for t in (first, second)}
+    stats = completion._RoundTrials(config, key, [], [], [], EARLIER)
+    monkeypatch.setattr(
+        completion, "_current_tasks", AsyncMock(return_value=(current, {}))
+    )
+    monkeypatch.setattr(completion, "_round_trials", AsyncMock(return_value=stats))
+    monkeypatch.setattr(completion, "observed_efforts", AsyncMock(return_value={}))
+
+    gap = await completion._row_gap(
+        AsyncMock(),
+        page,
+        lambda candidate: candidate.configuration_id == key,
+        1,
+        completion.TaskSource(custom_benchmark_id=held.benchmark_id),
+        principal=OWNER,
+        admitted=None,
+        task_range=None,
+        row_key=key,
+        missing_limit=20,
+        missing_offset=0,
+    )
+    progress = gap.progress.model_dump(mode="json")
+    assert gap.missing == [second.task_id]
+    if kind is None:
+        assert "competitor_kind" not in progress
+    else:
+        assert progress.get("competitor_kind") == kind
+    if kind == "team":
+        assert progress["team"]["label"] == "m"
+        assert progress["team"]["seats"][0]["name"] == "lead"
+    else:
+        assert "team" not in progress

@@ -71,6 +71,10 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page
+from ge_api.services.leaderboard_workflows import (
+    live_workflows,
+    workflow_descriptor,
+)
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.ordinary_reader import reader_stored_page
 from ge_api.services.pass_timing import pass_lap
@@ -386,6 +390,7 @@ def read_model_summary(context: ModelGroupContext) -> LeaderboardModelSummary:
         editable=context.owner.editable(),
         unavailable=unavailable,
         task_count=len(families),
+        workflows=workflow_descriptor(families[key] for key in selected),
     )
 
 
@@ -779,12 +784,18 @@ async def model_group_page(
     groups = context.groups if body is None else body.groups
     families = _families(context, definition)
     task_keys = list(families.values())
+    workflow_tasks = [t for t in context.tasks if (t.org, t.name) in families]
     board_computed_at = None
     if body is None and use_prepared:
         stored = await _stored_model_page(
             session, context, task_keys, limit=limit, offset=offset, sort=sort
         )
         if stored is not None:
+            # Older pages omit the descriptor until rebuilt. Summaries supply modes.
+            if stored.workflows is not None:
+                stored.workflows = workflow_descriptor(
+                    workflow_tasks, base=stored.workflows
+                )
             return stored
         if context.row is not None and context.groups:
             kind = setup_kind(context.row)
@@ -897,6 +908,7 @@ async def model_group_page(
     )
     ranked = rank_rows(aggregated)
     incomplete = [row for row in aggregated if not row.completed_rounds]
+    workflows = live_workflows(workflow_tasks, [*ranked, *incomplete])
     # Review (unfinished rows interleave under a column sort): by design. Rule 6, which
     # the principal confirmed, keeps them after ranked rows in rank order while a column
     # sort places them by their value.
@@ -930,6 +942,7 @@ async def model_group_page(
         scores_updating=updating,
         scores_stale=stale,
         board_computed_at=board_computed_at,
+        workflows=workflows,
     ).with_scored(aggregated, task_keys)
 
 

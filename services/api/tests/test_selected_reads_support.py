@@ -18,7 +18,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.orm.evaluator import UnevaluatableError
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import Campaign, CampaignTask, CustomBenchmark
+from ge_api.db.tables import AnalyzeGroupStats, Campaign, CampaignTask, CustomBenchmark
 from ge_api.db.tables.docs import (
     DocComment,
     DocPage,
@@ -265,6 +265,28 @@ def test_a_table_joined_twice_keeps_its_two_rows_apart() -> None:
     )
 
     assert selected_rows(statement, STORED) == [("old", "new", STORED[3])]
+
+
+def test_json_array_indexes_read_from_either_end_of_a_stored_page() -> None:
+    """Read nested fields by signed index and return NULL for absent array entries."""
+    page = AnalyzeGroupStats(
+        page={"items": [{"configuration_id": "first"}, {"configuration_id": "last"}]}
+    )
+    items = AnalyzeGroupStats.page["items"]
+    statement = sa.select(
+        items[0]["configuration_id"],
+        items[1]["configuration_id"],
+        items[-1]["configuration_id"],
+        items[-2]["configuration_id"],
+        items[2],
+        items[-3],
+        items[0]["missing"],
+    )
+
+    assert selected_rows(statement, [page]) == [
+        ("first", "last", "last", "first", None, None, None)
+    ]
+    assert selected_rows(statement, [AnalyzeGroupStats(page=None)]) == [(None,) * 7]
 
 
 def test_a_union_holds_every_branch_and_each_row_once() -> None:

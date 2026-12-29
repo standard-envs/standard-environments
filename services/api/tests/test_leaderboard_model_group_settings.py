@@ -1257,7 +1257,17 @@ async def test_page_answers_a_stored_page_without_scoring_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A stored page that this reader may have answers the read, and nothing scores."""
-    stored = SimpleNamespace(items=[])
+    stored = LeaderboardModelPage(
+        benchmark_id=FIRST,
+        items=[],
+        incomplete=[],
+        total=0,
+        limit=50,
+        offset=0,
+        revision="r",
+        revisions=[],
+        unresolved_group_ids=[],
+    )
     monkeypatch.setattr(subject, "_stored_model_page", AsyncMock(return_value=stored))
     monkeypatch.setattr(subject, "score_samples", AsyncMock())
     context = _writable(groups=[_group()])

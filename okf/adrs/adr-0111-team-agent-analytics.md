@@ -31,8 +31,7 @@ links:
 Accepted on 2026-12-29 for [STA-1782](https://linear.app/standard-environments/issue/STA-1782). The
 principal's decisions are in the
 [epic plan](https://linear.app/standard-environments/document/sta-1782-team-agent-analytics-epic-plan-and-round-1-decisions-703bc64598f0).
-The work ships as several pull requests. This one ships decision 1. The others are agreed and not
-built yet; each pull request that builds one updates this list.
+The work ships as several pull requests. Each updates the decisions it implements.
 
 | Decision | Issue | State on 2026-12-29 |
 |---|---|---|
@@ -41,7 +40,7 @@ built yet; each pull request that builds one updates this list.
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | agreed |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | agreed |
-| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | agreed |
+| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, configured rosters and automatic dataset groups built. Root-trial seats and step scores belong to STA-1841-ENRICH. Filters and UI pending. |
 
 ## Context
 
@@ -86,6 +85,9 @@ they were.
 6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
    shows the matching views with nothing to set up. A team's reward is never shown as a seat's score. Two
    lineups that differ in one seat are compared on the tasks they share, apart from the plain averages.
+   Dataset rounds keep a workflow summary under the existing header so a page read need not scan
+   the rosters. The automatic public group has a stable stored identity for board and page grants
+   (see [Analyze boards](../architectures/analyze-board.md)).
 
 ## Why the queue row looks as it does
 

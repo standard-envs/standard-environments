@@ -362,7 +362,14 @@ async def test_another_version_fills_a_hidden_tasks_slot_only_where_any_counts(
         score=1.0,
     )
     page: Any = SimpleNamespace(
-        scored_rows=[SimpleNamespace(completed_rounds=0, evidence=[evidence])],
+        scored_rows=[
+            SimpleNamespace(
+                completed_rounds=0,
+                evidence=[evidence],
+                competitor_kind="single",
+                team=None,
+            )
+        ],
         task_keys=[str(ran.task_id), str(scored.task_id)],
         ignore_task_versions=any_version,
     )

@@ -2204,6 +2204,8 @@ does a switch of the Model groups audience or the Standard group or partition, w
 the panel (keyed by audience, or by the page's `group_id` and `partition_id`). The panel is
 built from the page already loaded. Its missing-task list (with contributors and routes) is
 read from `GET .../round-gap` only when the list opens, so a panel at rest makes no read.
+Standard and Model group round gaps and successful completion previews carry the matched
+row's public `competitor_kind` and `team` when present, preserving its lineup label.
 `Complete this round` calls
 `GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
 (with the page's `group_id`/`partition_id`), or
@@ -2598,6 +2600,21 @@ previously loaded legacy settings, which Task QA shares across its inventory req
 Exact task/version and namespace/name matching use separate keyed joins over JSON
 membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
 Legacy wildcard family resolution also uses one bounded JSON parameter.
+
+Standard and Model Group summaries expose `workflows` before a trial scores (STA-1841).
+Stored and live Standard summaries include readable saved versions of a family
+when a member or authorized run makes that family visible in the editor.
+Building and older group pages without a saved descriptor omit it until rebuilt.
+Task tags and the explicit-step flag supply modes for visible tasks.
+Live and rebuilt pages label teams from `agent_options.seats` after merging
+configurations and before pagination.
+For a roster without a recorded launcher, the leaderboard shows `team` for the
+`team-harness` harness and `package` for other harnesses.
+Mixed seat maps or launchers give an `unresolved` competitor without a roster.
+Each Model Group counts once, including groups with the same model and effort.
+The roster builder drops seat text that the artifact scrubber would redact.
+Evaluation strips roles and labels before computing the lineup digest. STA-1841-ENRICH
+covers those fields from trial seats, observed settings, drift and step scores.
 
 <!-- Review finding declined (PR 3304): dated notes are this note's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->

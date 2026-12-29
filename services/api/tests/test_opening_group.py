@@ -29,7 +29,11 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsSummary,
 )
-from ge_api.services import dataset_groups, leaderboard_groups, stored_leaderboard
+from ge_api.services import (
+    dataset_groups,
+    leaderboard_groups,
+    stored_leaderboard,
+)
 from ge_core.ports.identity import Principal, Role
 
 READER = Principal(user_id="reader", role=Role.CONTRIBUTOR)
@@ -130,6 +134,9 @@ def hidden(monkeypatch: pytest.MonkeyPatch) -> set[UUID]:
     monkeypatch.setattr(stored_leaderboard, "visible_run_scope", runs)
     monkeypatch.setattr(
         stored_leaderboard, "viewer_sees_every_task", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(
+        leaderboard_groups, "visible_benchmark_group_tasks", AsyncMock(return_value=[])
     )
     return refused
 

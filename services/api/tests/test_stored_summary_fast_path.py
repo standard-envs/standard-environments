@@ -66,6 +66,13 @@ def _install_rows(
     listing = SimpleNamespace(definitions=AsyncMock(return_value=definitions))
     monkeypatch.setattr(stored_leaderboard, "benchmark_owner", lambda _b: listing)
     monkeypatch.setattr(stored_leaderboard, "marks_of", AsyncMock(return_value={}))
+    from ge_api.services import leaderboard_groups
+
+    monkeypatch.setattr(
+        leaderboard_groups,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[]),
+    )
     return SimpleNamespace(
         execute=AsyncMock(return_value=SimpleNamespace(all=lambda: list(rows)))
     )
@@ -311,3 +318,133 @@ async def test_stored_groups_summary_returns_none_before_auth_on_missing_coverag
         await stored_leaderboard.stored_groups_summary(session, bench, READER) is None
     )
     auth.assert_not_awaited()
+
+
+async def test_stored_summary_includes_visible_run_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader's retained v1 contributes a team mode beside the ordinary v2."""
+    from custom_benchmarks_unit_support import task
+
+    from ge_api.services import leaderboard_groups, leaderboard_workflows
+
+    held, group_id = benchmark(), uuid4()
+    current = task("compare", version=2, tags=[])
+    earlier = task("compare", version=1, tags=["team-harness"])
+    row = _row(
+        held,
+        group_id,
+        trial_ids=[],
+        page_trial_ids=[],
+        run_group_ids=[],
+        named_run_group_ids=[],
+        task_ids=[current.task_id],
+    )
+    session = _install_rows(monkeypatch, [group_id], [row])
+    monkeypatch.setattr(
+        stored_leaderboard, "viewer_may_read_stored_page", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(
+        leaderboard_workflows,
+        "load_task_workflow_flags",
+        AsyncMock(return_value=[current]),
+    )
+    monkeypatch.setattr(
+        leaderboard_groups,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[earlier, current]),
+    )
+    summary = await stored_leaderboard.stored_groups_summary(session, held, READER)
+    assert summary is not None and summary.workflows is not None
+    assert summary.workflows.modes == ["single", "team", "mixed"]
+
+
+@pytest.mark.parametrize("path", ["editor", "summary", "stored"])
+@pytest.mark.parametrize("access", ["readable", "private", "hidden_family"])
+async def test_summary_tracks_saved_task_modes(
+    monkeypatch: pytest.MonkeyPatch, path: str, access: str
+) -> None:
+    """The viewer must see both the saved version and its family to see its tags."""
+    import sqlalchemy as sa
+    from custom_benchmarks_unit_support import task
+
+    from ge_api.services import leaderboard_groups as groups
+
+    held, group_id = benchmark(), uuid4()
+    current = task("compare", version=2, tags=[], visibility="benchmark")
+    saved = task(
+        "hidden_family" if access == "hidden_family" else "compare",
+        version=1,
+        task_id=TASK,
+        visibility="private" if access == "private" else "benchmark",
+        tags=["team-harness", "multi-step"],
+    )
+    row = _row(
+        held,
+        group_id,
+        trial_ids=[],
+        page_trial_ids=[],
+        run_group_ids=[],
+        named_run_group_ids=[],
+        task_ids=[current.task_id],
+    )
+    visible_reader = groups.visible_benchmark_group_tasks
+    session = _install_rows(monkeypatch, [group_id], [row])
+    monkeypatch.setattr(
+        stored_leaderboard, "viewer_may_read_stored_page", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(groups, "benchmark_owner", stored_leaderboard.benchmark_owner)
+    monkeypatch.setattr(groups, "_group_inputs", AsyncMock(return_value=([], [])))
+    monkeypatch.setattr(groups, "visible_benchmark_group_tasks", visible_reader)
+
+    async def fetch(_session: Any, query: sa.Select[Any]) -> list[tuple[Any, ...]]:
+        """Simulate a saved alias with no authorized run and a public current member."""
+        from sqlalchemy.dialects import postgresql
+
+        sql = query.compile(dialect=postgresql.dialect())
+        saved_requested = [TASK] in (sql.params or {}).values()
+        if "run_group_tasks" not in str(sql):
+            assert saved_requested
+            return [(saved, access != "private")]
+        assert query.whereclause is not None
+        access_sql = str(groups._group_task_access(held, READER))
+        assert any(
+            access_sql in str(clause) for clause in query.whereclause.get_children()
+        )
+        if len(query.column_descriptions) == 1:
+            return [(current,)]
+        rows = [(current, True)]
+        if saved_requested and access != "private":
+            rows.append((saved, False))
+        return rows
+
+    monkeypatch.setattr(groups, "fetch_rows", fetch)
+    monkeypatch.setattr(
+        groups,
+        "benchmark_member_families",
+        AsyncMock(return_value={(current.org, current.name), (saved.org, saved.name)}),
+    )
+    if path == "stored":
+        result = await stored_leaderboard.stored_groups_summary(session, held, READER)
+    else:
+        session.execute.return_value = SimpleNamespace(all=lambda: [])
+        evidence = sa.select(sa.literal("pool").label("round_pool")).cte()
+        monkeypatch.setattr(groups, "benchmark_evidence", lambda *_: evidence)
+        monkeypatch.setattr(
+            groups, "observed_harness_choices", AsyncMock(return_value=({}, {}))
+        )
+        monkeypatch.setattr(
+            groups,
+            "read_settings",
+            AsyncMock(return_value=SimpleNamespace(version="v")),
+        )
+        if path == "summary":
+            result = await groups.read_groups(session, held, READER, summary_only=True)
+        else:
+            result = await groups.read_groups(session, held, READER)
+    assert result is not None and result.workflows is not None
+    assert result.workflows.modes == (
+        ["single", "team", "multi_step", "mixed"]
+        if access == "readable"
+        else ["single"]
+    )

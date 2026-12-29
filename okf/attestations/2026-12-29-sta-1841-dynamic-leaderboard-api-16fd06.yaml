@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T12:59:44.330068Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 6 and the edited group, header and completion passages against automatic_group_row, pinned_version_of, _sync_dataset_groups, rebuild_dataset, _settled_headers, test_reread_rounds, _replace_rows, _write_parts, read_round_page, model_group_page and _round_gap. Other sections were not rechecked."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T12:59:44.330068Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 6 and the edited group, header and completion passages against automatic_group_row, pinned_version_of, _sync_dataset_groups, rebuild_dataset, _settled_headers, test_reread_rounds, _replace_rows, _write_parts, read_round_page, model_group_page and _round_gap. Other sections were not rechecked."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T12:59:45.937697Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed roster, round and workflow passages against live_workflows, public_round, _replace_rows, the stored snapshot and withdrawal checks, and read_round_page. Other sections and browser delivery were not rechecked."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T12:59:45.937697Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed roster, round and workflow passages against live_workflows, public_round, _replace_rows, the stored snapshot and withdrawal checks, and read_round_page. Other sections and browser delivery were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T12:59:47.473626Z"
+  kind: reread
+  status: pass
+  method: "Checked the updated progress and workflow paragraphs against _row_gap, completion_read, visible_benchmark_group_tasks, read_groups, stored_groups_summary, read_model_summary, model_group_page, live_workflows, initial_metadata, _safe_text and team_lineup. Other sections were not rechecked."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T12:59:49.346045Z"
+  kind: reread
+  status: pass
+  method: "Read the round completion exception in What members can use against _current_tasks, _row_gap and the hidden task and alternate version cases in test_organization_access. Other sections were not rechecked."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T12:59:50.989375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for round_completion, _round_gap, leaderboard, automatic, team roster, workflow and Analyze. Checked the Library round source in Converting a round against convertible_round. Did not reread the rest of the campaign note."

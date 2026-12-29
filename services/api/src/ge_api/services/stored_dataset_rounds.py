@@ -30,8 +30,19 @@ from ge_api.db.tables import (
     TrialOutcome,
     User,
 )
-from ge_api.schemas import DatasetLeaderboardProgressRead, DatasetRoundKey
-from ge_api.services.analyze_parts import MARK, marks_of, serves_stored_page
+from ge_api.schemas import (
+    DatasetLeaderboardProgressRead,
+    DatasetRoundKey,
+    LeaderboardWorkflowsRead,
+)
+from ge_api.services.analyze_parts import (
+    MARK,
+    Part,
+    _stored_digests,
+    _write_parts,
+    marks_of,
+    serves_stored_page,
+)
 from ge_api.services.dataset_leaderboard import (
     ROUND_KEYS,
     DatasetLeaderboard,
@@ -43,11 +54,17 @@ from ge_api.services.dataset_leaderboard import (
     pinned_task,
     progress_configuration,
     progress_read,
+    read_round_page,
     round_matches,
     round_row,
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
+from ge_api.services.leaderboard_workflows import (
+    TaskWorkflowFlag,
+    batch_metadata,
+    workflow_descriptor,
+)
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import public_task_clause, trial_readable_to
 from ge_core.process_logging import info_line
@@ -55,6 +72,8 @@ from ge_core.process_logging import info_line
 #: Its `leaderboard_building` lines are counted in production, so they reach the log
 #: under the API's WARNING root.
 logger = info_line(__name__)
+
+WORKFLOWS = '["workflows"]'
 
 # What a row holds in its own columns or only in the statement, so not in its payload.
 # Review: `round_id` and `latest_analysis_id` are joined when a row is read, because the
@@ -396,6 +415,10 @@ async def _replace_rows(
         )
     )
     rounds = built.rounds
+    offered = [r.payload for r in rounds if r.complete or r.missing_ordinals]
+    metadata = batch_metadata(payload["config"] for payload in offered)
+    for payload, meta in zip(offered, metadata, strict=True):
+        payload.update(meta.model_dump(mode="json"))
     observed = await observed_efforts(session, {s.config_digest for s in rounds})
     table = StoredDatasetRoundRow
     await session.execute(
@@ -443,6 +466,15 @@ async def _replace_rows(
                 for stored in rounds
             ],
         )
+    assert board_id is not None
+    workflows = workflow_descriptor(rows=offered)
+    await _write_parts(
+        session,
+        board_id,
+        await _stored_digests(session, board_id),
+        [Part(WORKFLOWS, workflows.model_dump())],
+        (),
+    )
     await session.execute(_stored_round_ids(dataset_id))
     await session.execute(_tie_ranks(dataset_id))
     await session.flush()
@@ -664,6 +696,15 @@ async def with_names(
     ]
 
 
+def _workflow_flags(flags: Mapping[str, Any]) -> list[TaskWorkflowFlag]:
+    """Represent each declared mode in the scalar SQL summary."""
+    multi = bool(flags.get("multi"))
+    out = [TaskWorkflowFlag(("team-harness",), multi)] if flags.get("team") else []
+    if flags.get("single") or (multi and not out):
+        out.append(TaskWorkflowFlag((), multi))
+    return out
+
+
 def _unpack_stored_row(row: Mapping[Any, Any], *, prefix: str = "") -> dict[str, Any]:
     """Unpack one stored round's columns and JSON payload from a query mapping."""
     return {
@@ -848,6 +889,49 @@ def _nearest_stored_cte(
     )
 
 
+def _workflow_columns(dataset_id: UUID) -> tuple[sa.ColumnElement[Any], ...]:
+    """Read public task flags and the header's compact facets once per statement."""
+    tags = Task.tags
+    team = sa.func.bool_or(sa.literal("team-harness") == sa.any_(tags))
+    single = sa.func.bool_or(sa.not_(sa.literal("team-harness") == sa.any_(tags)))
+    multi = sa.func.bool_or(
+        sa.or_(
+            sa.literal("multi-step") == sa.any_(tags),
+            Task.runtime_has_explicit_steps.is_(True),
+        )
+    )
+    flags_select = sa.select(
+        sa.func.jsonb_build_object("team", team, "single", single, "multi", multi)
+    )
+    flags = (
+        flags_select.where(
+            StoredDatasetRounds.dataset_id == dataset_id,
+            Task.task_id == sa.any_(StoredDatasetRounds.task_ids),
+            public_task_clause(),
+        )
+        .correlate(None)
+        .scalar_subquery()
+    )
+    part = (
+        sa.select(AnalyzeBoardPart.content)
+        .where(
+            StoredDatasetRounds.dataset_id == dataset_id,
+            AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
+            AnalyzeBoardPart.part == WORKFLOWS,
+        )
+        .correlate(None)
+        .scalar_subquery()
+    )
+    return flags.label("workflow_flags"), part.label("workflows")
+
+
+def _snapshot_workflows(first: Mapping[Any, Any]) -> LeaderboardWorkflowsRead:
+    """Combine the offered rounds' facets with the currently public task modes."""
+    stored = LeaderboardWorkflowsRead.model_validate(first.get("workflows") or {})
+    flags = _workflow_flags(first.get("workflow_flags") or {})
+    return workflow_descriptor(flags, base=stored)
+
+
 def _stored_snapshot_query(
     dataset_id: UUID,
     *,
@@ -975,6 +1059,7 @@ def _stored_snapshot_query(
     return (
         sa.select(
             StoredDatasetRounds.stored_at,
+            *_workflow_columns(dataset_id),
             StoredDatasetRounds.task_count,
             StoredDatasetRounds.published,
             _dependencies_revoked_expr().label("dependencies_revoked"),
@@ -1026,7 +1111,6 @@ def _stored_snapshot_query(
         )
         .outerjoin(nearest, sa.true())
         .where(StoredDatasetRounds.dataset_id == dataset_id)
-        .order_by(*complete_round_order(ranked_page))
     )
 
 
@@ -1099,6 +1183,7 @@ async def stored_dataset_leaderboard(
             scores_stale=False,
             building=False,
             stored_at=header.stored_at,
+            workflows=workflow_descriptor(),
         )
     public_task_ids = (
         list(
@@ -1120,7 +1205,15 @@ async def stored_dataset_leaderboard(
         if held_round is not None and section != "completed"
         else []
     )
-    result = await session.execute(
+    table = StoredDatasetRoundRow
+    offered = sa.select(
+        table.config_digest, table.payload["config"].label("config")
+    ).where(
+        table.dataset_id == dataset_id,
+        sa.or_(table.complete, _has_public_missing_task(dataset_id)),
+    )
+    fetched, metadata = await read_round_page(
+        session,
         _stored_snapshot_query(
             dataset_id,
             limit=limit,
@@ -1132,9 +1225,9 @@ async def stored_dataset_leaderboard(
             held_round=held_round,
             held_digests=held_digests,
             require_settled_public=require_settled_public,
-        )
+        ),
+        offered.subquery(),
     )
-    fetched = list(result.mappings().all())
     if (
         not fetched
         or fetched[0]["stored_at"] is None
@@ -1178,6 +1271,7 @@ async def stored_dataset_leaderboard(
             scores_stale=stale,
             building=False,
             stored_at=snapshot_stored_at,
+            workflows=workflow_descriptor(),
         )
 
     ranked_rows = [row for row in fetched if row["config_digest"] is not None]
@@ -1190,6 +1284,8 @@ async def stored_dataset_leaderboard(
     raw_rounds = [_unpack_stored_row(row) for row in ranked_rows]
     if has_progress:
         raw_rounds.append(_unpack_stored_row(first, prefix="progress_"))
+    for row in raw_rounds:
+        row.update(metadata.get(row["config_digest"], {}))
     named_rounds = await with_names(session, raw_rounds) if raw_rounds else []
     observed = (
         await observed_efforts(
@@ -1233,4 +1329,5 @@ async def stored_dataset_leaderboard(
         stale,
         building=False,
         stored_at=snapshot_stored_at,
+        workflows=_snapshot_workflows(first),
     )

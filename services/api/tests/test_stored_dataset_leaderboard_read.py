@@ -230,6 +230,10 @@ class _ScriptedSession:
             self.writes += 1
         return self._executed.pop(0)
 
+    async def scalar(self, _statement: Any) -> Any:
+        """Return no stored workflow facets for scripted reads."""
+        return None
+
 
 async def _read(
     session: _ScriptedSession, dataset_id: UUID, **kwargs: Any
@@ -875,3 +879,343 @@ async def test_stored_dataset_leaderboard_published_and_parity_guard(
         mismatch_session.executed_statements[-1].compile(dialect=postgresql.dialect())
     )
     assert "trials.job_id IS NOT NULL" in snapshot_sql
+
+
+async def test_round_facets_follow_the_authorized_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The offset page includes other rounds' facets until the snapshot is revoked."""
+    _wire_stored_read(monkeypatch)
+    dataset = uuid4()
+    header = _header(dataset)
+    for revoked in (False, True):
+        snapshot = _snapshot_rows(total=3, revoked=revoked)
+        snapshot.mappings().all()[0]["workflows"] = {
+            "modes": ["team"],
+            "roles": ["lead"],
+            "steps": [],
+            "label_keys": ["rung"],
+            "counts": {"single": 0, "team": 3, "unresolved": 0},
+        }
+        session = _ScriptedSession(
+            header=header, scalars=[header.task_ids], executed=[snapshot]
+        )
+        board = await _read(session, dataset, offset=3)
+        assert board.rows == []
+        if revoked:
+            assert board.building
+            assert not board.workflows or not board.workflows.roles
+        else:
+            assert board.workflows is not None
+            assert board.workflows.roles == ["lead"]
+            assert board.workflows.counts["team"] == 3
+            assert board.workflows.label_keys == ["rung"]
+
+
+async def test_header_backfill_finds_rows_that_predate_the_facet_part(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Backfill a built header missing facets and preserve any existing mark."""
+    from selected_reads_support import selected_rows
+
+    from ge_api.db.tables import AnalyzeBoardPart
+
+    legacy, marked, current = [_header(uuid4()) for _ in range(3)]
+    for header in (legacy, marked, current):
+        header.public_rows = True
+    stored = [
+        legacy,
+        marked,
+        current,
+        AnalyzeBoardPart(
+            board_id=current.board_id,
+            part='["workflows"]',
+            digest="current",
+            content={},
+        ),
+        AnalyzeBoardPart(
+            board_id=marked.board_id,
+            part='["stale"]',
+            digest="mark",
+            content={"why": "data"},
+        ),
+    ]
+
+    @asynccontextmanager
+    async def sessions() -> Any:
+        """Apply the start pass selection to the three stored headers."""
+        session = MagicMock()
+        session.execute = AsyncMock(
+            side_effect=lambda stmt: _result(selected_rows(stmt, stored))
+        )
+        yield session
+
+    monkeypatch.setattr(
+        analyze_stats, "create_dataset_headers", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(analyze_stats, "mark_boards", AsyncMock())
+    requested = MagicMock()
+    monkeypatch.setattr(analyze_stats, "request_rebuilds", requested)
+    assert await analyze_stats._backfill_dataset_headers(sessions) == 1  # type: ignore[arg-type]
+    assert requested.call_args.args[1] == [("dataset", legacy.dataset_id)]
+
+
+async def test_regrade_preserves_both_access_dependencies() -> None:
+    """A replacement grade keeps both trials as access dependencies."""
+    dataset, task, root, grade = uuid4(), uuid4(), uuid4(), uuid4()
+    source = _stored_row(dataset, covered_tasks=1)
+    fetched = {
+        **stored_dataset_rounds.stored_round(source),
+        "members": 1,
+        "member_ids": [task],
+        "member_ordinals": [1],
+        "complete": True,
+        "missing_ordinals": None,
+        "dependencies": [root, grade],
+    }
+    session = MagicMock(
+        execute=AsyncMock(return_value=_result([fetched], mappings=True))
+    )
+    built = await stored_dataset_rounds.dataset_rounds_for_store(session, dataset)
+    assert set(built.trial_ids) == {root, grade}
+    [stored] = built.rounds
+    assert "step_scores" not in stored.payload
+    assert "counted" not in stored.payload
+
+
+async def test_round_writer_labels_configured_lineups_before_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Complete and partial rounds share batch labels on REST and Zero."""
+    from ge_api.services.evaluation_config import team_lineup
+
+    dataset = uuid4()
+    rounds = []
+    for i, version in enumerate(("1", "2")):
+        lineup = team_lineup(
+            {
+                "lead": {
+                    "cli": "codex",
+                    "model": "m",
+                    "reasoning": "high",
+                    "harness_version": version,
+                }
+            }
+        )
+        assert lineup is not None
+        seats, digest = lineup
+        config = _config() | {
+            "harness": "team-harness",
+            "model_provider": "team-harness",
+            "model_name": digest,
+            "agent_options": {"seats": seats, "lineup_digest": digest},
+        }
+        source = _stored_row(
+            dataset,
+            digest=digest,
+            config=config,
+            complete=not i,
+            covered_tasks=2 - i,
+            missing_ordinals=[1] if i else None,
+        )
+        rounds.append(
+            stored_dataset_rounds.StoredRound(
+                config_digest=digest,
+                round_pool=source.round_pool,
+                round_number=source.round_number,
+                complete=source.complete,
+                score=source.score,
+                completed_at=source.completed_at,
+                covered_tasks=source.covered_tasks,
+                payload=source.payload,
+                missing_ordinals=source.missing_ordinals,
+            )
+        )
+    writer = MagicMock(
+        execute=AsyncMock(return_value=_result([])),
+        scalar=AsyncMock(return_value=uuid4()),
+        scalars=AsyncMock(return_value=[]),
+        flush=AsyncMock(),
+    )
+    monkeypatch.setattr(stored_dataset_rounds, "marks_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        stored_dataset_rounds, "observed_efforts", AsyncMock(return_value={})
+    )
+    parts = AsyncMock()
+    monkeypatch.setattr(stored_dataset_rounds, "_write_parts", parts)
+    built = stored_dataset_rounds.StoredDatasetBuild(
+        [uuid4(), uuid4()], [], rounds, complete_round_count=1
+    )
+    await stored_dataset_rounds._replace_rows(writer, dataset, built)
+    [written] = [
+        call.args[1] for call in writer.execute.await_args_list if len(call.args) == 2
+    ]
+    for key in ("payload", "public_row"):
+        assert [r[key].get("competitor_kind") for r in written] == ["team", "team"]
+        assert [r[key]["team"]["label"] for r in written] == [
+            "m [lead codex m high 1]",
+            "m [lead codex m high 2]",
+        ]
+        assert all("step_scores" not in r[key] for r in written)
+    [write] = parts.await_args_list
+    [part] = write.args[3]
+    assert part.part == stored_dataset_rounds.WORKFLOWS
+    assert part.content["counts"]["team"] == 2
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["live", "legacy"])
+@pytest.mark.parametrize("progress", [False, True], ids=["completed", "progress"])
+async def test_round_labels_include_off_page_peers(
+    monkeypatch: pytest.MonkeyPatch, stored: bool, progress: bool
+) -> None:
+    """A one-section read distinguishes teams against the other section's lineups."""
+    from ge_api.services.evaluation_config import team_lineup
+
+    dataset = uuid4()
+    configs = {}
+    for key, cli in [(DIGEST_A, "codex"), (DIGEST_B, "cursor")]:
+        lineup = team_lineup(
+            {
+                "lead": {
+                    "cli": cli,
+                    "model": "m",
+                    "reasoning": "high",
+                    "harness_version": "1",
+                }
+            }
+        )
+        assert lineup is not None
+        seats, digest = lineup
+        configs[key] = _config() | {
+            "model_provider": "team-harness",
+            "model_name": digest,
+            "harness": "team-harness",
+            "agent_options": {"seats": seats, "lineup_digest": digest},
+        }
+    key = DIGEST_B if progress else DIGEST_A
+    chosen = _stored_row(
+        dataset,
+        digest=key,
+        config=configs[key],
+        complete=not progress,
+        covered_tasks=3 if progress else 4,
+        missing_ordinals=[3] if progress else None,
+    )
+    section: Any = "progress" if progress else "completed"
+    peers = [
+        {
+            "config_digest": None,
+            "progress_config_digest": None,
+            "peer_digest": digest,
+            "peer_config": config,
+        }
+        for digest, config in configs.items()
+    ]
+    if stored:
+        header = _header(dataset)
+        _wire_stored_read(monkeypatch)
+        snapshot = _snapshot_rows(
+            ranked=[] if progress else [(chosen, None, None)],
+            nearest=chosen if progress else None,
+        )
+        snapshot.mappings().all()[:0] = peers
+        page = await _read(
+            _ScriptedSession(
+                header=header, scalars=[header.task_ids], executed=[snapshot]
+            ),
+            dataset,
+            section=section,
+            limit=1,
+        )
+    else:
+        monkeypatch.setattr(
+            live_service, "scores_state", AsyncMock(return_value=(False, False))
+        )
+        monkeypatch.setattr(
+            live_service, "observed_efforts", AsyncMock(return_value={})
+        )
+        projected = stored_dataset_rounds.stored_round(chosen)
+        projected["contributors"][0]["display_name"] = "Alice"
+        prefix = "progress_" if progress else ""
+        row = {
+            "members": 4,
+            "total": int(not progress),
+            "progress_total": int(progress),
+            "config_digest": None,
+            "progress_config_digest": None,
+            "progress_config": None,
+            "nearest_position": 0 if progress else None,
+            "progress_missing_tasks": [],
+            **{prefix + name: value for name, value in projected.items()},
+        }
+        session = MagicMock(
+            execute=AsyncMock(
+                side_effect=[
+                    _result([(uuid4(), True) for _ in range(4)]),
+                    _result([*peers, row], mappings=True),
+                ]
+            )
+        )
+        page = await live_service.dataset_leaderboard(
+            session,
+            None,
+            dataset,
+            limit=1,
+            offset=0,
+            incomplete_offset=0,
+            missing_limit=1,
+            missing_offset=0,
+            section=section,
+        )
+    shown = page.nearest_incomplete_round if progress else page.rows[0]
+    assert shown is not None and shown.team is not None
+    cli = "cursor" if progress else "codex"
+    assert shown.team.label == f"m [lead {cli} m high 1]"
+
+
+@pytest.mark.parametrize("unchanged", [True, False])
+async def test_rebuild_writes_changed_workflows_only(
+    monkeypatch: pytest.MonkeyPatch,
+    unchanged: bool,
+) -> None:
+    """Rebuilding an empty leaderboard touches its facet part only on change."""
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import Part
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
+
+    board = uuid4()
+    facet = Part(stored_dataset_rounds.WORKFLOWS, workflow_descriptor().model_dump())
+    before = facet.digest if unchanged else "prior"
+    monkeypatch.setattr(stored_dataset_rounds, "marks_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        stored_dataset_rounds, "observed_efforts", AsyncMock(return_value={})
+    )
+    writes = []
+
+    async def execute(query: Any) -> Any:
+        """Read the existing part, keeping the payload of any upsert."""
+        if query.is_insert and query.table.name == AnalyzeBoardPart.__tablename__:
+            writes.append(query.compile().params["value"])
+        return _result([(facet.part, before)])
+
+    session = MagicMock(
+        execute=AsyncMock(side_effect=execute),
+        scalar=AsyncMock(return_value=board),
+        flush=AsyncMock(),
+    )
+    await stored_dataset_rounds._replace_rows(
+        session, uuid4(), stored_dataset_rounds.StoredDatasetBuild([], [], [])
+    )
+    assert writes == (
+        []
+        if unchanged
+        else [
+            {
+                "modes": [],
+                "roles": [],
+                "label_keys": [],
+                "steps": [],
+                "counts": {"single": 0, "team": 0, "unresolved": 0},
+            }
+        ]
+    )

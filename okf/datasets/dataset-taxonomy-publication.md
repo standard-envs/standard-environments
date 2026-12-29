@@ -735,6 +735,13 @@ evidence remains classified as imported after a regrade replaces its root trial.
 Another judge's grading of a run (`grading_purpose = "additional"`, 2026-10-23) is not an
 attempt: `attempt_count` joins `replace` regrades only, and such a grading never changes
 which trial a leaderboard counts.
+
+The stored leaderboard API reads the [workflow summary](../architectures/analyze-board.md)
+and current public task flags in the same snapshot as the rounds (STA-1841). Its `workflows`
+counts cover the offered rounds across pages. Team labels come from configured seats.
+A withdrawn header returns Building without the summary. Root-trial seats and step scores
+are planned in STA-1841-ENRICH.
+
 The benchmark's Leaderboard tab walks enough bounded response pages to render the top 1,000
 completed rounds in one table without completed-round navigation, and
 labels the total when more exist. A first read that fails shows its message with a Try again button, and the tab sends
