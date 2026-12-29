@@ -432,19 +432,20 @@ def test_a_relative_download_path_sends_the_login_and_a_refusal_is_not_refreshed
     assert server.listed == listed + 1
 
 
+@pytest.mark.parametrize("status", [402, 403])
 def test_a_refused_refresh_fails_that_file_and_the_rest_continue(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
 ) -> None:
-    """A 403 while refreshing an expired link fails one file, not the download."""
+    """A 402 or 403 while refreshing an expired link fails one file."""
     saved = {"files/a": b"a", "files/b": b"b"}
     server = _Server(monkeypatch, saved)
     server.store = {("files/a", 1): httpx.Response(400)}
     server.on_store = lambda: setattr(
-        server, "refusal", (403, "This account is suspended.")
+        server, "refusal", (status, "The refresh was refused.")
     )
     res = _files("my-team", "--download", str(tmp_path / "out"))
     assert res.exit_code == 1, res.output
-    assert "files/a: This account is suspended." in res.stderr
+    assert "files/a: The refresh was refused." in res.stderr
     assert (tmp_path / "out" / "files/b").read_bytes() == b"b"
 
 
