@@ -17,6 +17,8 @@ from ge_api.leaderboard_model_schemas import LeaderboardModelRow
 from ge_api.routers import custom_benchmarks, datasets, leaderboard_model_groups
 from ge_api.services import dataset_groups, leaderboard_sort, stored_leaderboard
 from ge_api.services import leaderboard_model_groups as models
+from ge_api.services.evaluation_config import team_lineup
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.ports.identity import Principal, Role
 
 GOLDEN = json.loads(
@@ -163,6 +165,29 @@ def test_model_page_counts_matching_unranked_rows(
         }
         for row in GOLDEN["items"]
     ]
+    predicates = GOLDEN["filters"]["seat_filters"]
+    if source == "live":
+        # The normalized seat map carries names and models but omits roles.
+        predicates = [{"seat": ["dev"], "model": ["Astra"]}]
+        for row in rows:
+            team = row.pop("team", None)
+            row.pop("competitor_kind")
+            if team:
+                lineup = team_lineup(
+                    {
+                        seat["name"]: {"cli": "codex", "model": seat["model"]}
+                        for seat in team["seats"]
+                    }
+                )
+                assert lineup is not None
+                seats, digest = lineup
+                row["configuration"] = {
+                    **row["configuration"],
+                    "harness": TEAM_HARNESS,
+                    "model_provider": TEAM_HARNESS,
+                    "model_name": digest,
+                    "agent_options": {"lineup_digest": digest, "seats": seats},
+                }
     for row in rows[2:]:
         row.update(rank=None, completed_rounds=0, unfinished=True)
     page.update(benchmark_id=str(OWNER), items=rows, incomplete=rows[2:], total=4)
@@ -221,7 +246,7 @@ def test_model_page_counts_matching_unranked_rows(
     response = client.get(
         f"{owner}/model-groups",
         params={
-            "seat_filters": json.dumps(GOLDEN["filters"]["seat_filters"]),
+            "seat_filters": json.dumps(predicates),
             "offset": 1,
             "limit": 1,
         },
