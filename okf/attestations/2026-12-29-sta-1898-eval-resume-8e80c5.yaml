@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "antigravity/sta-1898-eval-resume"
+  at: "2026-12-29T12:46:03.225732Z"
+  kind: reread
+  status: pass
+  method: "Updated STA-1898 sections against refinement.py, refinement-client.ts, eval-resume.tsx, eval-page.tsx, and docs_seed/tasks.json; did not re-read unrelated sections of trace-data.md, rest-inventory.md, docs-authoring.md, or refinement-service.md"
+  details: "Document owner-only resume-form and resume bridge, client, UI, and docs seed"
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1898-eval-resume"
+  at: "2026-12-29T12:46:03.225732Z"
+  kind: reread
+  status: pass
+  method: "Updated STA-1898 sections against refinement.py, refinement-client.ts, eval-resume.tsx, eval-page.tsx, and docs_seed/tasks.json; did not re-read unrelated sections of trace-data.md, rest-inventory.md, docs-authoring.md, or refinement-service.md"
+  details: "Document owner-only resume-form and resume bridge, client, UI, and docs seed"
+- note: "okf/architectures/rest-inventory.md"
+  by: "antigravity/sta-1898-eval-resume"
+  at: "2026-12-29T12:46:03.225732Z"
+  kind: reread
+  status: pass
+  method: "Updated STA-1898 sections against refinement.py, refinement-client.ts, eval-resume.tsx, eval-page.tsx, and docs_seed/tasks.json; did not re-read unrelated sections of trace-data.md, rest-inventory.md, docs-authoring.md, or refinement-service.md"
+  details: "Document owner-only resume-form and resume bridge, client, UI, and docs seed"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1898-eval-resume"
+  at: "2026-12-29T12:46:03.225732Z"
+  kind: reread
+  status: pass
+  method: "Updated STA-1898 sections against refinement.py, refinement-client.ts, eval-resume.tsx, eval-page.tsx, and docs_seed/tasks.json; did not re-read unrelated sections of trace-data.md, rest-inventory.md, docs-authoring.md, or refinement-service.md"
+  details: "Document owner-only resume-form and resume bridge, client, UI, and docs seed"
+- note: "okf/runbooks/refinement-service.md"
+  by: "antigravity/sta-1898-eval-resume"
+  at: "2026-12-29T12:46:03.225732Z"
+  kind: reread
+  status: pass
+  method: "Updated STA-1898 sections against refinement.py, refinement-client.ts, eval-resume.tsx, eval-page.tsx, and docs_seed/tasks.json; did not re-read unrelated sections of trace-data.md, rest-inventory.md, docs-authoring.md, or refinement-service.md"
+  details: "Document owner-only resume-form and resume bridge, client, UI, and docs seed"

@@ -29,7 +29,7 @@ from pydantic import (
     StringConstraints,
 )
 
-from ge_api.db.tables import RefinementRound
+from ge_api.db.tables import RefinementRound, TraceFolder
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -65,6 +65,7 @@ from ge_api.services.refinement_jobs import (
 )
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, RoleName, Text
+from ge_api.services.refinement_service import UNAVAILABLE
 from ge_api.services.trace_ingest import Lane as TraceLane
 from ge_api.services.traces import (
     TraceNotFound,
@@ -879,6 +880,7 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
         "approve",
         "send",  # the service starts the master it made due before it answers
         "evals",
+        "resume",
     )
 
 
@@ -1831,6 +1833,213 @@ async def cancel_refinement_eval(
         refinement,
         f"/v1/evals/{eval_id}/cancel",
         "cancel",
+    )
+
+
+_RESUME_LIMITS = ("builder_timeout_minutes", "map_timeout_minutes")
+
+
+class EvalResume(BaseModel):
+    """Resume request with an idempotent UUID, role credential IDs and time limits."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    roles: dict[RoleName, UUID | None] = {}
+    builder_timeout_minutes: Annotated[StrictInt, Field(ge=1)] | None = None
+    map_timeout_minutes: Annotated[StrictInt, Field(ge=0)] | None = None
+
+
+async def _find_resume_form(
+    eval_id: str,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> tuple[OwnedWorkflows, dict[str, Any]]:
+    """Find the owning claim batch and `resume_form` document for *eval_id*."""
+    readable = await readable_workflow_owners(session, principal)
+    await session.commit()
+    for part in for_claims(row for row in readable if row[0] == principal.user_id):
+        try:
+            document = await refinement.read(
+                principal.user_id,
+                part,
+                f"/v1/evals/{eval_id}/resume-form",
+                missing=NO_SUCH_EVAL,
+            )
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+            continue
+        return part, document
+    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+
+
+async def _resolve_resume_scope(
+    user_id: str,
+    part: OwnedWorkflows,
+    form: dict[str, Any],
+    session: DbSession,
+    refinement: Refinement,
+) -> tuple[UUID, str, str, bool] | None:
+    """Return `(workflow_id, workflow_name, lane, deleting)` for a resume form round."""
+    round_id = form.get("round")
+    if not isinstance(round_id, str) or not re.fullmatch(ROUND_ID, round_id):
+        return None
+    try:
+        round_doc = await refinement.read(
+            user_id, part, f"/v1/rounds/{round_id}", missing=NO_SUCH_EVAL
+        )
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_404_NOT_FOUND:
+            return None
+        raise
+    rounds = round_doc.get("rounds")
+    if not isinstance(rounds, list) or len(rounds) != 1:
+        return None
+    one = rounds[0]
+    if not isinstance(one, dict) or one.get("id") != round_id:
+        return None
+    raw_wf = one.get("workflow")
+    if not isinstance(raw_wf, str):
+        return None
+    try:
+        workflow_id = UUID(raw_wf)
+    except ValueError:
+        return None
+    if workflow_id not in part.workflow_ids:
+        return None
+    match (one.get("kind"), one.get("lane")):
+        case ("master", None):
+            lane = ""
+        case ("lane" | "custom", str(lane)) if lane:
+            pass
+        case _:
+            return None
+    name = await session.scalar(
+        sa.select(TraceFolder.name).where(
+            TraceFolder.folder_id == workflow_id,
+            TraceFolder.owner_id == user_id,
+        )
+    )
+    if name is None:
+        return None
+    deleting = await open_lane_removals(session, workflow_id)
+    await session.commit()
+    return (
+        workflow_id,
+        name,
+        lane,
+        _round_document_hides_lane(round_doc, workflow_id, deleting),
+    )
+
+
+@router.get(
+    "/evals/{eval_id}/resume-form",
+    response_model=dict[str, Any],
+    summary="Whether one of the caller's team evals can resume from its saved draft",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_resume_form(
+    eval_id: EvalId,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Return the service's `resume_form` with owning workflow and lane metadata."""
+    part, document = await _find_resume_form(eval_id, principal, session, refinement)
+    form = document.get("resume_form")
+    if not isinstance(form, dict):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    scope = await _resolve_resume_scope(
+        principal.user_id, part, form, session, refinement
+    )
+    if scope is not None and scope[3]:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    if scope is None and form.get("refused") is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    if scope is None:
+        return {**document, "workflow_id": None, "workflow_name": None, "lane": None}
+    workflow_id, workflow_name, lane, _ = scope
+    return {
+        **document,
+        "workflow_id": str(workflow_id),
+        "workflow_name": workflow_name,
+        "lane": lane,
+    }
+
+
+@router.post(
+    "/evals/{eval_id}/resume",
+    response_model=dict[str, Any],
+    summary="Resume one of the caller's unfinished team evals from its saved draft",
+    responses={**_REFUSED, **_NO_EVAL},
+)
+async def resume_refinement_eval(
+    eval_id: EvalId,
+    sent: EvalResume,
+    principal: SessionUser,
+    gateway: GatewayAvailable,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save optional fixed-role picks under `sent.id` and forward only id and limits."""
+    part, document = await _find_resume_form(eval_id, principal, session, refinement)
+    form = document.get("resume_form")
+    if not isinstance(form, dict):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    scope = await _resolve_resume_scope(
+        principal.user_id, part, form, session, refinement
+    )
+    claim = part
+    if form.get("refused") is None:
+        if scope is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+        workflow_id, _, _, deleting = scope
+        if deleting:
+            raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
+        claim = OwnedWorkflows(principal.user_id, (workflow_id,))
+        if sent.roles:
+            form_roles = form.get("roles")
+            picks: dict[str, tuple[str, UUID | None]] = {}
+            for role_name, cred_id in sent.roles.items():
+                role_entry = (
+                    form_roles.get(role_name) if isinstance(form_roles, dict) else None
+                )
+                cli = role_entry.get("cli") if isinstance(role_entry, dict) else None
+                if not isinstance(cli, str) or not cli:
+                    raise HTTPException(
+                        status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        f"Unknown role: {role_name}",
+                    )
+                picks[role_name] = (cli, cred_id)
+            try:
+                await save_eval_choices(
+                    session,
+                    principal.user_id,
+                    workflow_id,
+                    sent.id,
+                    picks,
+                    gateway=gateway,
+                )
+            except RefinementRefused as exc:
+                raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+            await session.commit()
+    elif scope is not None:
+        claim = OwnedWorkflows(principal.user_id, (scope[0],))
+    forwarded: dict[str, Any] = {"id": str(sent.id)}
+    for name in _RESUME_LIMITS:
+        if name in sent.model_fields_set:
+            forwarded[name] = getattr(sent, name)
+    return await _eval_press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/evals/{eval_id}/resume",
+        "resume",
+        forwarded,
+        claim=claim,
+        missing=NO_SUCH_EVAL,
     )
 
 

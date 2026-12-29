@@ -26,6 +26,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1774"
   - "https://linear.app/standard-environments/issue/STA-1871"
   - "https://linear.app/standard-environments/issue/STA-1893"
+  - "https://linear.app/standard-environments/issue/STA-1898"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -87,6 +88,17 @@ through `fetchEvalLibraryTask`, renders provenance, confirmed/unconfirmed HTTPS 
 saved map links, gate rounds with reasons, and original task files with `All files`/`Tests`
 filtering and binary/truncated/withheld/missing states (decisions 2–3, 5, 8).
 Evaluations → Eval library (STA-1872) reads the list route with search, project, status, publication and file filters and cursor pagination, grouping rows by viewer-local day; each row links to its task anchor on the parent eval page.
+
+[STA-1898](https://linear.app/standard-environments/issue/STA-1898) adds the owner-only
+`GET /refinement/evals/{eval_id}/resume-form` and `POST /refinement/evals/{eval_id}/resume`
+routes. Both iterate the caller's owned-workflow claims (excluding shared workflows) to
+locate the eval, resolve the round's workflow and lane from `GET /v1/rounds/{round_id}` and
+`TraceFolder.name`, keep `resume_form` unchanged beside top-level `workflow_id`,
+`workflow_name` and `lane`, save optional fixed-role credential IDs under the new request
+UUID only when `resume_form.refused` is null (deriving each CLI strictly from
+`resume_form.roles` so unknown roles fail with 422), and forward only `id` and explicitly
+supplied time limits (`builder_timeout_minutes`, `map_timeout_minutes`) so lost-answer
+receipt replays still succeed if inputs changed (decisions 2–3).
 
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.

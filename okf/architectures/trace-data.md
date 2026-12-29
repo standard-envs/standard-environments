@@ -950,6 +950,22 @@ shown rows. Empty results say `No eval library tasks yet.` without filters and `
 with them. `tasks-eval-library` is the docs target, and the sidebar core section sits directly
 after Evals.
 
+`GET /refinement/evals/{eval_id}/resume-form` and `POST /refinement/evals/{eval_id}/resume`
+(STA-1898) proxy the service's owner-only resume routes (`STA-1894`). Both iterate the
+caller's owned-workflow claims (excluding shared workflows) to locate the eval, resolve
+`(workflow_id, workflow_name, lane)` from `GET /v1/rounds/{round_id}` and `TraceFolder.name`,
+and return 404 `Eval not found` for foreign or missing evals. `GET` returns `resume_form`
+unchanged beside top-level `workflow_id`, `workflow_name` and `lane` (null when refused and
+round lookup misses) and hides rounds on deleting lanes as 404. `POST` requires a browser
+session, accepts `{id, roles?, builder_timeout_minutes?, map_timeout_minutes?}` with
+`extra="forbid"`, validates role names against `resume_form.roles` (422 for unknown roles,
+deriving each CLI from the server's `resume_form`), blocks deleting lanes as 409, and saves
+optional credential IDs under `id` before forwarding only `id` and fields present in
+`model_fields_set` (explicit `null` clears a limit; omitted keeps it). When
+`resume_form.refused` is set, `POST` skips deleting-lane checks and `save_eval_choices` so
+lost-answer receipt replays reach the service. `resume` is marked unhurried in
+`_starts_work` and emits the caller's `refinement_evals` notice.
+
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the
 same 404s. The app's `workflow_run_events` are the list: newest first by `at` and then by id,
