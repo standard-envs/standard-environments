@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
-import { Chip, type ChipProps } from "@/components/ui/chip";
+import { Chip } from "@/components/ui/chip";
 import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
@@ -25,6 +25,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cn, formatRelative } from "@/lib/utils";
 
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
+import { EVAL_TASK_WORDS } from "../../eval-words";
 import { tasksSectionHref } from "../../tasks-sections";
 import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
 import { DANGER, TaskDecision } from "./eval-decision";
@@ -40,13 +41,7 @@ const STAGE_WORDS: Readonly<Record<string, string>> = {
 const STATE_COLORS: Readonly<Record<string, string>> = { running: "text-accent", done: "text-ok", failed: "text-err" };
 
 /** Task status words and chip tones shared across eval detail pages. */
-export const TASK_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
-  gated: ["Gated", "ok"],
-  held: ["Held for you", "warn"],
-  not_gated: ["Not gated", "err"],
-  no_gate: ["No gate yet", "neutral"],
-  setup_draft: ["Needs setup", "warn"],
-};
+export const TASK_WORDS = EVAL_TASK_WORDS;
 
 /** The DOM anchor id for one task section, matching earlier-attempt links. */
 function taskAnchor(taskId: string): string {
@@ -213,7 +208,9 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     enabled: data.rounds.length > 0,
   });
   const blocks = taskBlocks(data);
+  const taskAnchors = blocks.flatMap((block) => block.task ? [taskAnchor(block.task.id)] : []).join(" ");
   const scrolledRef = useRef<string | null>(null);
+  // The browser tries the URL's hash before this eval's task sections render; retry as tasks appear.
   useEffect(() => {
     const raw = window.location.hash.slice(1);
     if (!raw) return;
@@ -228,8 +225,8 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     const node = document.getElementById(targetId);
     if (!node) return;
     scrolledRef.current = key;
-    node.scrollIntoView?.();
-  }, [record.id, blocks.length]);
+    node.scrollIntoView?.({ block: "start" });
+  }, [record.id, taskAnchors]);
   const about = [
     ...builderWords(record),
     record.effort,
@@ -301,7 +298,7 @@ function Task({ userId, evalId, block, retryOf, team, why }: {
 }) {
   const { task } = block;
   const missing = task?.status === "setup_draft" ? task.missing : null;
-  const [words, tone] = task ? (TASK_WORDS[task.status] ?? [plain(task.status), "neutral" as const]) : [null, undefined];
+  const [words, tone] = task ? (EVAL_TASK_WORDS[task.status] ?? [plain(task.status), "neutral" as const]) : [null, undefined];
   const of = block.of === null ? "" : ` of ${block.of}`;
   /** Whether *each*, a task's reasons, is of this block's task: by its id, or its name where neither has one. */
   const own = (each: { task: string | null; task_id: string | null }) =>
@@ -322,7 +319,7 @@ function Task({ userId, evalId, block, retryOf, team, why }: {
     <section
       id={task ? taskAnchor(task.id) : undefined}
       aria-label={block.name}
-      className="surface-card scroll-mt-4 space-y-1 px-4 py-3"
+      className="scroll-mt-24 surface-card space-y-1 px-4 py-3"
     >
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="min-w-0 break-all font-mono text-[12px] font-medium">{block.name}</h2>

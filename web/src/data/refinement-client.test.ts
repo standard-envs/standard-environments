@@ -1569,6 +1569,7 @@ it("reads one Eval library task detail with its eval, task, gates and files", as
     code: "gate_held",
   })]);
   expect(detail.files).toEqual([{ path: "instruction.md", size: 12, binary: false, truncated: false }]);
+  expect(refinementKeys.evalLibraryAll("u1")).toEqual(["refinement-eval-library", "u1"]);
   expect(refinementKeys.evalLibraryTask("u1", LIBRARY_TASK)).toEqual(["refinement-eval-library-task", "u1", LIBRARY_TASK]);
 });
 

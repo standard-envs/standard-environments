@@ -13,6 +13,7 @@ it.each([
   [{ section: "benchmarks", tab: "shared" }, "benchmarks", "shared"],
   [{ section: "tasks" }, "tasks", undefined],
   [{ section: "evals" }, "evals", undefined],
+  [{ section: "eval-library" }, "eval-library", undefined],
   [{ section: "workflows" }, "workflows", undefined],
   [{ section: "refinements" }, "refinements", undefined],
   [{ section: "unknown", tab: "organization" }, "benchmarks", "organization"],

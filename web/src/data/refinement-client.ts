@@ -1036,6 +1036,8 @@ export const refinementKeys = {
   /** What the form that starts an eval of one round shows. */
   evalForm: (userId: string, workflowId: string, roundId: string) => ["refinement-eval-form", userId, workflowId, roundId] as const,
   evals: (userId: string) => ["refinement-evals", userId] as const,
+  /** The prefix shared by every Eval library list, so one live notice re-reads filtered and unfiltered lists. */
+  evalLibraryAll: (userId: string) => ["refinement-eval-library", userId] as const,
   /** One filtered Eval library list; a filter change asks again from the top. */
   evalLibrary: (userId: string, filters: EvalLibraryFilters = {}) => ["refinement-eval-library", userId, filters] as const,
   /** One Eval library task detail by deterministic UUID. */

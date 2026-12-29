@@ -291,6 +291,52 @@ def test_tasks_guide_explains_prompt_recovery_after_downgrade():
     ) in text
 
 
+def test_tasks_guide_documents_the_eval_library_navigation_filters_and_states():
+    """The Eval library guide covers its route, filters, rows, links and states."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")
+    assert "okf/adrs/adr-0072-evaluations-sidebar-navigation.md" in guide["source_refs"]
+    assert "okf/architectures/trace-data.md" in guide["source_refs"]
+    assert {"key": "tasks-eval-library", "block_id": "tasks-eval-library"} in guide[
+        "targets"
+    ]
+    intro = _inline(_block("tasks", "tasks-p")["content"])
+    assert "Eval library (/tasks?section=eval-library)" in intro
+    heading = _block("tasks", "tasks-eval-library")
+    assert heading["type"] == "heading"
+    assert heading["content"][0]["text"] == "Eval library"
+    text = _inline(_block("tasks", "tasks-eval-library-p")["content"])
+    for phrase in (
+        "/tasks?section=eval-library",
+        "Refinement is not switched on yet.",
+        "an access message",
+        "Use Retry",
+        "/tasks/evals/<evalId>#task-<taskId>",
+        "Held for you",
+        "No gate yet",
+        "Needs setup",
+        "Pull request",
+        "Publication unconfirmed",
+        "No files",
+        "Files still running",
+        "Files lost",
+        "Show more",
+    ):
+        assert phrase in text, phrase
+    filters = _inline(_block("tasks", "tasks-eval-library-filters-p")["content"])
+    for phrase in (
+        "Search",
+        "Status",
+        "Published",
+        "Files",
+        "All projects",
+        "No eval library tasks yet.",
+        "No tasks match.",
+        "Refinement is unavailable. Try again later.",
+        "nothing refreshes on a timer.",
+    ):
+        assert phrase in filters, phrase
+
+
 def test_tasks_guide_describes_live_workflow_run_page():
     """The Evaluations guide covers the live workflow run page behavior."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")

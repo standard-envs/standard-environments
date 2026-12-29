@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
@@ -108,6 +108,55 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("gives each task section the UUID anchor the Eval library links to", async () => {
+  const record = taskRecord();
+  await open({ body: evalDocument({}, [record]) });
+  expect(task()).toHaveAttribute("id", `task-${record.id}`);
+  expect(task()).toHaveClass("scroll-mt-24");
+});
+
+it("scrolls to the task named in the URL once the async eval shows its tasks", async () => {
+  const scrolled: Element[] = [];
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: function mockScroll(this: Element) {
+      scrolled.push(this);
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    window.history.replaceState(null, "", "/");
+  });
+  const record = taskRecord();
+  window.history.replaceState(null, "", `/#task-${record.id}`);
+  await open({ body: evalDocument({}, [record]) });
+  expect(scrolled).toContain(task());
+});
+
+it("scrolls when a live refresh adds the task named in the URL", async () => {
+  const scrolled: Element[] = [];
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: function mockScroll(this: Element) {
+      scrolled.push(this);
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    window.history.replaceState(null, "", "/");
+  });
+  const record = taskRecord();
+  window.history.replaceState(null, "", `/#task-${record.id}`);
+  const { made } = await open({ body: evalDocument({}, []) });
+  expect(scrolled).toEqual([]);
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  made.read = { body: evalDocument({}, [record]) };
+  act(() => emitChange([NOTICE]));
+  const section = await screen.findByRole("region", { name: TASK });
+  expect(section).toHaveAttribute("id", `task-${record.id}`);
+  await waitFor(() => expect(scrolled).toContain(section));
 });
 
 it("reads a held team eval as held for the reader, never as done or passed", async () => {

@@ -818,8 +818,8 @@ no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty.
 settings and the key are in [the runbook](../runbooks/refinement-service.md).
 
 `GET /refinement/status` requires an authenticated caller and returns `configured` from
-whether the app has a service URL; it does not check service reachability. Refinements and
-Evals read this first: false shows `Refinement is not switched on yet.` without mounting
+whether the app has a service URL; it does not check service reachability. Refinements, Evals
+and the Eval library read this first: false shows `Refinement is not switched on yet.` without mounting
 their lists or live subscriptions. A status refusal with 401 or 403 shows an access message;
 other status errors offer Retry. The page keeps the last answer (on, off or refused) while it
 reads the status again and when that read fails, so a loaded list and its live subscription stay
@@ -908,6 +908,18 @@ when `has_map`/`map_eval` is present), confirmed/unconfirmed publication history
 `safeHttpsUrl`-filtered PR links, gate rounds via `RoundLine` and `fetchEvalReasons`, and
 original task files via `TaskFilesBrowser` (`eval-files.tsx`) with `All files`/`Tests`
 filtering plus binary, >256 KB truncated, withheld, `still_running` and `files_lost` states.
+Evaluations → Eval library (STA-1872) reads the list route through `refinement-client.ts` under
+the shared refinement status check. It keeps one filtered query keyed by `userId` and its
+filters, follows `liveSubject.refinementEvals(userId)`, and reads older pages with the `next`
+cursor through `Show more`. It groups tasks by viewer-local date of `created_at`, falling back
+to `updated_at` and else `Undated`, in API order; each task shows its status, project, org,
+kind, publication/PR state and file availability, and links its name to
+`/tasks/evals/<evalId>#task-<taskId>`. Search commits trimmed `q` on Enter or blur, the selects
+send `status`, `published` and `files`, and project buttons send `project`. Initial failures
+show Retry (503 uses the shared unavailable sentence); refresh and next-page failures keep
+shown rows. Empty results say `No eval library tasks yet.` without filters and `No tasks match.`
+with them. `tasks-eval-library` is the docs target, and the sidebar core section sits directly
+after Evals.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the

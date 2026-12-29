@@ -12,6 +12,7 @@ sources:
   - "web/src/app/(app)/tasks/tasks-extensions.ts"
   - "web/src/app/(app)/tasks/tasks-surface.tsx"
   - "web/src/app/(app)/tasks/tasks-nav-shell.tsx"
+  - "web/src/app/(app)/tasks/eval-library.tsx"
   - "web/src/app/(app)/tasks/tasks-surface-extensions.tsx"
   - "web/src/app/(app)/tasks/workflows/layout.tsx"
   - "web/src/app/(app)/tasks/workflows/workflows-nav-shell.tsx"
@@ -51,6 +52,7 @@ Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar +
    - **My benchmarks** (`benchmarks`, default on `/tasks`) — shows the benchmark count badge and hosts **My benchmarks**, conditional **Shared with me** (`?tab=shared`), and conditional **My organization** benchmarks (`?tab=organization`).
    - **Tasks** (`?section=tasks`) — shows the authored-task count badge and consolidates **Tasks** (default), **Drafts** (`?tab=drafts`), **Forks** (`?tab=forks`), and conditional **My organization** tasks (`?tab=organization`) into a `role="tablist"` sub-tab bar inside the pane.
    - **Evals** (`?section=evals`) — no count badge; lists the caller's evals where refinement is set up and is blank elsewhere (STA-1394, [ADR-0086](adr-0086-refinement-service.md)). The `tasks-evals` docs target points here.
+   - **Eval library** (`?section=eval-library`) — no count badge; lists the caller's own eval tasks newest first in viewer-local date groups with search, project, status, publication and file filters, cursor `Show more`, and links to each eval page's task anchor where refinement is set up; elsewhere it shows the shared refinement-off/refusal status message (STA-1872). The `tasks-eval-library` docs target points here.
    - **Workflows** (`?section=workflows`) — shows **Agent traces** (`AgentTraces`) without a count badge for every signed-in user. The API checks folder access independently of plugin settings ([STA-1136](https://linear.app/standard-environments/issue/STA-1136)).
    - **Refinements** (`?section=refinements`) — shown to every signed-in user with no count badge and no docs follow target. `?section=refinement-sessions` redirects here; the admins' `Collect sessions` switch and collected runs moved to Settings → Plugins → Workflow refinement ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)).
    - **Deployment sections** — `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx` (`EXTRA_TASKS_SECTION_BODY`) let a deployment append sections after the core ones at build time via `composeTasksSections` (verified at module load by `verifyTasksSectionBodies`), optionally filtered by `audience` (`sectionVisibleTo`, refusing disallowed direct URLs with `"{label}: not available for this identity."`) and receiving the raw `?tab=` parameter without docs follow targets or sidebar counts; `audience` hides a section on the page and is not an access check (the API behind a section enforces access). A server may add sections below the core ones ([ADR-0090](adr-0090-sandboxes.md)).

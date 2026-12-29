@@ -28,6 +28,20 @@ describe("tasks sections", () => {
     expect(tasksSectionFrom("unknown")).toBe("benchmarks");
   });
 
+  it("places the Eval library core section directly after Evals with its target href", () => {
+    expect(CORE_TASKS_SECTIONS.map((section) => section.id)).toEqual([
+      "benchmarks",
+      "tasks",
+      "evals",
+      "eval-library",
+      "workflows",
+      "refinements",
+    ]);
+    expect(CORE_TASKS_SECTIONS.find((section) => section.id === "eval-library")?.label).toBe("Eval library");
+    expect(tasksSectionFrom("eval-library")).toBe("eval-library");
+    expect(tasksSectionHref("eval-library")).toBe("/tasks?section=eval-library");
+  });
+
   it("resolves every registered benchmarks sub-tab and falls back to mine", () => {
     for (const tab of BENCHMARK_SUBTABS) {
       expect(benchmarksTabFrom(tab.id)).toBe(tab.id);

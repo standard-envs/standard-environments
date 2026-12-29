@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "agent10/sta-1872-eval-library-ui"
+  at: "2026-12-29T09:24:16.958199Z"
+  kind: reread
+  status: pass
+  method: "Compared the new Eval library sidebar bullet and source entry with tasks-sections.ts, tasks-nav-shell.tsx, eval-library.tsx and docs-targets.ts at this head. Other ADR-0072 sections were not re-read."
+  details: "STA-1872 adds the Eval library core section after Evals with the tasks-eval-library target and owner task list."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "agent10/sta-1872-eval-library-ui"
+  at: "2026-12-29T09:24:25.626458Z"
+  kind: reread
+  status: pass
+  method: "Compared the replaced final sentence of the STA-1871 library paragraph with eval-library.tsx and fetchEvalLibrary in refinement-client.ts at this head. Other ADR-0086 sections were not re-read."
+  details: "STA-1872 adds the Evaluations Eval library list reading the STA-1871 list route with filters, cursor pages and task links."
+- note: "okf/architectures/trace-data.md"
+  by: "agent10/sta-1872-eval-library-ui"
+  at: "2026-12-29T09:24:33.338354Z"
+  kind: reread
+  status: pass
+  method: "Compared the added Evaluations Eval library paragraph and status list change with eval-library.tsx, tasks-sections.ts, docs-targets.ts and refinement-client.ts at this head. Other trace-data sections were not re-read."
+  details: "STA-1872 adds the Eval library list UI behavior, filters, date groups, links, states and docs target."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1872-eval-library-ui"
+  at: "2026-12-29T09:24:41.110448Z"
+  kind: reread
+  status: pass
+  method: "Compared the added Evaluations Eval library guide sentence with docs_seed/tasks.json blocks and test_docs_seed_content.py at this head. Other docs-authoring sections were not re-read."
+  details: "STA-1872 documents the new Eval library guide section and its tests."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent10/sta-1872-eval-library-ui"
+  at: "2026-12-29T09:24:48.197982Z"
+  kind: reread
+  status: pass
+  method: "Compared the added Eval library core section entry with CORE_TASKS_SECTIONS and eval-library.tsx at this head. Other ui-lab-consoles sections were not re-read."
+  details: "STA-1872 adds Eval library to the Evaluations core sidebar sections."

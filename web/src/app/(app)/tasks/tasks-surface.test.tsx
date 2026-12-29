@@ -55,13 +55,16 @@ describe("TasksSurface sidebar and category views", () => {
       "/tasks",
       "/tasks?section=tasks",
       "/tasks?section=evals",
+      "/tasks?section=eval-library",
       "/tasks?section=workflows",
       "/tasks?section=refinements",
     ]);
-    const [benchmarksLink, tasksLink, evalsLink, workflowsLink, refinementsLink] = links;
+    const [benchmarksLink, tasksLink, evalsLink, evalLibraryLink, workflowsLink, refinementsLink] = links;
     expect(benchmarksLink).toHaveAttribute("aria-current", "page");
     expect(tasksLink).not.toHaveAttribute("aria-current");
     expect(evalsLink).toHaveTextContent(/^Evals$/);
+    expect(evalLibraryLink).toHaveTextContent(/^Eval library$/);
+    expect(evalLibraryLink).toHaveAttribute("data-docs-follow-target", "tasks-eval-library");
     expect(workflowsLink).toHaveTextContent(/^Workflows$/);
     expect(refinementsLink).toHaveTextContent(/^Refinements$/);
     expect(await within(benchmarksLink!).findByText("2")).toBeVisible();
@@ -441,6 +444,24 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
     expect(screen.getByRole("region", { name: "New custom benchmark" })).toBeVisible();
+  });
+
+  it("shows the Eval library section with its guide target and explains when refinement is off", async () => {
+    vi.mocked(statusApi.fetchRefinementStatus).mockResolvedValue({ configured: false });
+    const librarySpy = vi.spyOn(refinementApi, "fetchEvalLibrary").mockResolvedValue({ tasks: [], projects: [], total: 0, next: null });
+    mockTaskLists(() => EMPTY_PAGE);
+
+    renderPage({ section: "eval-library" });
+
+    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    const link = within(nav).getByRole("link", { name: "Eval library" });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link).toHaveAttribute("data-docs-follow-target", "tasks-eval-library");
+    expect(link).not.toHaveTextContent(/\d/);
+    const section = screen.getByRole("region", { name: "Eval library" });
+    expect(section).toHaveAttribute("data-docs-target", "tasks-eval-library");
+    expect(await within(section).findByText("Refinement is not switched on yet.")).toBeVisible();
+    expect(librarySpy).not.toHaveBeenCalled();
   });
 
   it("shows Agent traces under Workflows without the plugin", async () => {
