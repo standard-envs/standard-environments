@@ -88,3 +88,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by ge-okf impact because repo_manifest.py, bundles.py, task_runtime.py or task_runtime_backfill.py changed. Not read: searched none of them."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-1841-leaderboard-facets"
+  at: "2026-12-29T03:30:38.519990Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact because services/api/tests/test_canonical_task_counts.py changed by one removed stub field. Not read."
