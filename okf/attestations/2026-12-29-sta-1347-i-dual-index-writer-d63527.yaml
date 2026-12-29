@@ -1,0 +1,6 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-i-dual-index-writer"
+  at: "2026-12-29T08:35:36.182524Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder note for catalog search and Search v2 references and API service callers for the new writer and projection. The catalog note adds the separate v2 build. Did not reread the full builder note or exercise builder queries."
