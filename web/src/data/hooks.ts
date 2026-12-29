@@ -978,7 +978,7 @@ export function useDatasetLeaderboard(
   // Each dataset wake invalidates these reads through the shared query client (okf/architectures/live-events.md).
   const completed = useBenchmarkQuery({
     queryKey: completedKey,
-    queryFn: async ({ signal }) => {
+    queryFn: /** Apply the same filters to the completed snapshot or the requested page. */ async ({ signal }) => {
       const order = ++readSequence;
       const page = (await (allCompleted
         ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal, filters)

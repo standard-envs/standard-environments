@@ -56,9 +56,9 @@ export function replicaCompetitors(values: unknown[], requireEnriched = false): 
   return rows;
 }
 
-// 2026-12-29, #5099 review PRRT_kwDOT8sw5c7KDtew. Match the REST seat scan limit.
+// Match the REST limit. On 2026-12-29 about 9 KB of filters produced 1,000 EXISTS clauses.
 const MAX_SEAT_FILTERS = 16;
-// 2026-12-29 #5099 review PRRT_kwDOT8sw5c7KE9-S. Match the REST limits on nested choices.
+// Match the REST limits. On 2026-12-29 one predicate could still carry unlimited label lists and choices.
 const MAX_SEAT_FILTERS_BYTES = 4096;
 const MAX_SEAT_LABEL_KEYS = 64;
 const MAX_SEAT_CHOICES = 128;

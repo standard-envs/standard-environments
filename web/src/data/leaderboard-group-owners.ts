@@ -73,7 +73,7 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
     separateVersions: false,
     summary: (id, signal) => GROUP_OWNERS.dataset.groups(id, signal),
     groups: async (id, signal) => groupsSchema.parse(await fetchCustomBenchmarkJson(datasetGroups(id), { signal })),
-    page: async (id, { offset, signal, groupId, partitionId, sort, filters }) => {
+    page: /** Send the selected filters with the dataset group page request. */ async (id, { offset, signal, groupId, partitionId, sort, filters }) => {
       const params = new URLSearchParams({ limit: "50", offset: String(offset) });
       appendFacetFilters(params, filters);
       if (partitionId) params.set("partition_id", partitionId);

@@ -13,11 +13,11 @@ from ge_api.schemas import BenchmarkLeaderboardRow, CompetitorKind
 
 Row = Mapping[str, Any]
 
-# 2026-12-29, #5099 review PRRT_kwDOT8sw5c7KDtew reported 1,000 correlated EXISTS
-# from a 9 KB query. Each distinct predicate adds one seat scan before paging.
+# On 2026-12-29 a query of about 9 KB produced 1,000 correlated EXISTS clauses.
+# Each distinct predicate adds a seat scan before paging.
 MAX_SEAT_FILTERS = 16
-# 2026-12-29 #5099 review PRRT_kwDOT8sw5c7KE9-S. One predicate could still
-# supply unbounded label keys and choices for every seat in the count and page.
+# On 2026-12-29 a single predicate could still supply unbounded label keys
+# and choices for every seat in the count and page.
 MAX_SEAT_FILTERS_BYTES = 4096
 MAX_SEAT_LABEL_KEYS = 64
 MAX_SEAT_CHOICES = 128
