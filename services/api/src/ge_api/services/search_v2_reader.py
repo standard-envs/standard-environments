@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 import shutil
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
 
 import tantivy
 from fastapi import HTTPException
@@ -21,6 +19,7 @@ from ge_api.services.search_v2_build import (
     SearchV2Manifest,
     incompatible_format,
     needs_rebuild,
+    search_v2_pair_directory,
     search_v2_schema,
 )
 from ge_api.services.search_v2_projection import SearchSurface
@@ -28,8 +27,6 @@ from ge_api.services.search_v2_revisions import read_search_v2_revisions
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
 from ge_core.thread_work import joined, shielded_thread
-
-logger = logging.getLogger(__name__)
 
 
 class SearchV2Unavailable(HTTPException):
@@ -137,12 +134,12 @@ def _open_pair(
     )
 
 
-def _remove_pair(path: Path) -> None:
-    """Report cleanup failures without changing the result of a load or search."""
-    try:
-        shutil.rmtree(path)
-    except OSError:
-        logger.warning("Could not remove search index pair at %s", path, exc_info=True)
+@dataclass
+class _Lease:
+    """Retain the pair directory until the holder and its readers release it."""
+
+    cleanup: AsyncExitStack
+    references: int = 1
 
 
 class SearchV2Holder:
@@ -155,13 +152,13 @@ class SearchV2Holder:
         *,
         budget_bytes: int | None = None,
     ) -> None:
-        """Own only the generation directories created by this holder."""
+        """Use a dedicated scratch root for extracted generations."""
         self._storage = storage
         self._root = root
         self._budget_bytes = budget_bytes
         self._loading = asyncio.Lock()
         self._active: SearchV2Generation | None = None
-        self._references: dict[SearchV2Generation, int] = {}
+        self._leases: dict[SearchV2Generation, _Lease] = {}
         self._closed = False
 
     def current(self) -> SearchV2Generation:
@@ -174,7 +171,7 @@ class SearchV2Holder:
     async def acquire(self) -> AsyncIterator[SearchV2Generation]:
         """Pin the current pair until this search exits, including on cancellation."""
         pair = self.current()
-        self._references[pair] += 1
+        self._leases[pair].references += 1
         try:
             yield pair
         finally:
@@ -182,10 +179,11 @@ class SearchV2Holder:
 
     async def _release(self, pair: SearchV2Generation) -> None:
         """Start cleanup when the holder and every reader release the pair."""
-        self._references[pair] -= 1
-        if not self._references[pair]:
-            del self._references[pair]
-            await shielded_thread(_remove_pair, pair.path)
+        lease = self._leases[pair]
+        lease.references -= 1
+        if not lease.references:
+            del self._leases[pair]
+            await lease.cleanup.aclose()
 
     async def load(self, manifest_digest: str) -> None:
         """Install a compatible pair unless it is already active or behind it."""
@@ -208,17 +206,19 @@ class SearchV2Holder:
             incoming = manifest.unpacked_bytes + await self._storage.stat(
                 manifest.artifact_digest
             )
-            self._root.mkdir(parents=True, exist_ok=True)
-            if self._budget_bytes is not None:
-                retained = await shielded_thread(_file_bytes, self._root)
-                if incoming + retained > self._budget_bytes:
-                    raise TooLarge("Search index pair exceeds the scratch budget")
-            if incoming > shutil.disk_usage(self._root).free:
-                raise TooLarge("Insufficient scratch space for the search index pair")
+            async with AsyncExitStack() as cleanup:
+                target = await cleanup.enter_async_context(
+                    search_v2_pair_directory(self._root)
+                )
+                if self._budget_bytes is not None:
+                    retained = await shielded_thread(_file_bytes, self._root)
+                    if incoming + retained > self._budget_bytes:
+                        raise TooLarge("Search index pair exceeds the scratch budget")
+                if incoming > shutil.disk_usage(self._root).free:
+                    raise TooLarge(
+                        "Insufficient scratch space for the search index pair"
+                    )
 
-            target = self._root / uuid4().hex
-            target.mkdir()
-            try:
                 await joined(
                     asyncio.create_task(
                         self._storage.extract_dir(manifest.artifact_digest, target)
@@ -227,10 +227,7 @@ class SearchV2Holder:
                 fresh = await shielded_thread(
                     _open_pair, target, manifest_digest, manifest
                 )
-            except BaseException:
-                await shielded_thread(_remove_pair, target)
-                raise
-            self._references[fresh] = 1
+                self._leases[fresh] = _Lease(cleanup.pop_all())
             self._active = fresh
             if previous is not None:
                 await self._release(previous)

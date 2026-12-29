@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import logging
+import os
+import re
 import shutil
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +41,8 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 from ge_core.taxonomy_report import canonical_taxonomy_report_json
 from ge_core.thread_work import joined, shielded_thread
+
+logger = logging.getLogger(__name__)
 
 SEARCH_V2_SCHEMA_VERSION = 2
 SEARCH_V2_NORMALIZER_VERSION = 1
@@ -188,6 +195,47 @@ def _write_pair(snapshot: SearchV2Snapshot, target: Path) -> int:
     return sum(path.stat().st_size for path in target.rglob("*") if path.is_file())
 
 
+def _remove_pair(path: Path) -> None:
+    """Report cleanup failures without changing the search or upload result."""
+    try:
+        shutil.rmtree(path)
+    except OSError:
+        logger.warning("Could not remove search index pair at %s", path, exc_info=True)
+
+
+def _claim_workspace(root: Path, folder: int) -> None:
+    """Reclaim crashed pairs when no reader or builder holds the directory."""
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if re.fullmatch(r"[0-9a-f]{32}", entry.name) and entry.is_dir(
+                    follow_symlinks=False
+                ):
+                    _remove_pair(Path(entry.path))
+    fcntl.flock(folder, fcntl.LOCK_SH)
+
+
+@asynccontextmanager
+async def search_v2_pair_directory(root: Path) -> AsyncIterator[Path]:
+    """Hold a shared lock from before staging through the last use of the pair."""
+    root.mkdir(parents=True, exist_ok=True)
+    folder = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        await shielded_thread(_claim_workspace, root, folder)
+        target = root / uuid4().hex
+        target.mkdir()
+        try:
+            yield target
+        finally:
+            await shielded_thread(_remove_pair, target)
+    finally:
+        os.close(folder)
+
+
 async def store_search_v2_snapshot(
     snapshot: SearchV2Snapshot,
     revisions: SearchV2Revisions,
@@ -195,12 +243,9 @@ async def store_search_v2_snapshot(
     workspace: Path,
 ) -> tuple[SearchV2Manifest, str]:
     """Store the pair first, then return its manifest and the manifest's own digest."""
-    target = workspace / uuid4().hex
-    try:
+    async with search_v2_pair_directory(workspace) as target:
         unpacked_bytes = await shielded_thread(_write_pair, snapshot, target)
         artifact = await joined(asyncio.create_task(storage.put_dir(target)))
-    finally:
-        await shielded_thread(shutil.rmtree, target, True)
 
     manifest = SearchV2Manifest(
         schema_version=SEARCH_V2_SCHEMA_VERSION,

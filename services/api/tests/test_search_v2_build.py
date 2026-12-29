@@ -320,6 +320,33 @@ async def test_rebuild_for_format_taxonomy_or_new_content(
     assert build.needs_rebuild(manifest, _REVISIONS) == "taxonomy_version_changed"
 
 
+@pytest.mark.timeout(5)
+async def test_builder_reclaims_abandoned_staging_and_preserves_active_upload(
+    tmp_path: Path,
+) -> None:
+    """A second builder can use the workspace during the first upload."""
+    workspace = tmp_path / "build"
+    abandoned = workspace / uuid4().hex / "benchmark"
+    abandoned.mkdir(parents=True)
+    peer = LocalFileStorage(tmp_path / "cas")
+    snapshot = _snapshot()
+
+    class Storage(LocalFileStorage):
+        """Start a second publication while the first pair is on disk."""
+
+        async def put_dir(self, source: Path, **kwargs: object) -> StoredObject:
+            """Require the pending upload to survive the second build."""
+            assert not abandoned.parent.exists()
+            await build.store_search_v2_snapshot(snapshot, _REVISIONS, peer, workspace)
+            assert (source / "task").is_dir()
+            return await super().put_dir(source)
+
+    await build.store_search_v2_snapshot(
+        snapshot, _REVISIONS, Storage(tmp_path / "cas"), workspace
+    )
+    assert not list(workspace.iterdir())
+
+
 async def test_failed_pair_upload_leaves_no_manifest_or_scratch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -182,6 +182,14 @@ active digest and ignores a lower content generation. The reader checks
 the manifest size against `SMALL_OBJECT_BYTES`, verifies the CAS stream
 and rejects an incompatible schema, normalizer or taxonomy before extraction.
 
+The reader and builder use separate scratch roots. Before staging, each
+tries to lock its root exclusively without waiting. On success it removes
+leftover directories named with 32 lowercase hexadecimal digits, skipping
+symlinks. If the lock is busy it skips cleanup. In either case it takes a
+shared lock before creating a directory and holds it through cleanup after
+upload, a failed load or the last reader’s release. A crashed process drops
+its locks, so the next exclusive owner can reclaim the space.
+
 The staged archive and incoming files must fit in the free space on the
 reader filesystem. In the API container, v1 and other scratch files share
 the [512 MiB tmpfs](../runbooks/main-vm.md). By default the reader imposes

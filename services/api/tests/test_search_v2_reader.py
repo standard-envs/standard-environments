@@ -276,6 +276,43 @@ async def test_staging_headroom(
 
 
 @pytest.mark.timeout(5)
+async def test_restart_recovers_space_without_removing_leased_pairs(
+    pair: Pair, tmp_path: Path
+) -> None:
+    """Reclaim an abandoned extraction before checking space and protect peers."""
+    storage, manifest, first, second = pair
+    root = tmp_path / "reader"
+    orphan = root / uuid4().hex
+    orphan.mkdir(parents=True)
+    await storage.extract_dir(manifest.artifact_digest, orphan)
+    unrelated = root / "unrelated"
+    unrelated.mkdir()
+    link = root / uuid4().hex
+    link.symlink_to(unrelated, target_is_directory=True)
+    budget = (
+        manifest.unpacked_bytes
+        + await storage.stat(manifest.artifact_digest)
+        + link.lstat().st_size
+    )
+    holder = SearchV2Holder(storage, root, budget_bytes=budget)
+    peer = SearchV2Holder(storage, root)
+    try:
+        await holder.load(first)
+    except TooLarge:
+        pytest.fail("the abandoned pair exhausted the staging budget")
+    assert not orphan.exists()
+    async with holder.acquire() as leased:
+        await holder.close()
+        await peer.load(second)
+        index = tantivy.Index.open(str(leased.path / "task"))
+        assert index.searcher().num_docs == 1
+        assert peer.current().task.searcher().num_docs == 2
+    await peer.close()
+    assert set(root.iterdir()) == {unrelated, link}
+    assert link.is_symlink() and unrelated.is_dir()
+
+
+@pytest.mark.timeout(5)
 async def test_budget_tracks_retired_generations(pair: Pair, tmp_path: Path) -> None:
     """Exactly two unpacked generations and a download fit until a lease retires."""
     storage, manifest, first, _ = pair
