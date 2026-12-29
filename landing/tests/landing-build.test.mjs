@@ -14,7 +14,7 @@ import { buttonAim, footerReach, harborAim, styleRules } from "./footer-style.mj
 
 let site;
 before(() => {
-  site = buildSite("real-content");
+  site = buildSite("real-content", null, { PUBLIC_GTM_ID: "GTM-BUILD" });
   assert.equal(site.status, 0, site.log);
 });
 
@@ -53,6 +53,20 @@ test("the CLI reference is built and indexed as a public page", () => {
   assert.deepEqual([...new Set(appLinks.map((link) => link.getAttribute("href")))], [`${appOrigin}/docs`, `${appOrigin}/docs/quickstart`]);
   assert.doesNotMatch(html, /github\.com\/davidbzyk\/general-environments/);
   assert.ok(readBuilt(site.out, "llms.txt").includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
+});
+
+/** Check the markup consumed by the consent script and its canonical-page filter. */
+test("a configured build renders the consent card on public pages", () => {
+  const { document } = parseHTML(readBuilt(site.out, "privacy/index.html"));
+  const card = document.querySelector('[data-analytics-consent="GTM-BUILD"]');
+  assert.equal(card?.id, "analytics-consent", "the public page is missing its consent card");
+  assert.equal(card.querySelector('a[href="/privacy/#site-analytics"]')?.textContent, "Details");
+  assert.equal(document.querySelector("[data-analytics-choices]")?.getAttribute("aria-controls"), card.id);
+  for (const path of ["404.html", "blog/drafts/index.html"]) {
+    const { document } = parseHTML(readBuilt(site.out, path));
+    assert.equal(document.querySelector("[data-analytics-consent]"), null, path + " has a consent card");
+    assert.ok(document.querySelector("[data-analytics-choices]")?.hasAttribute("hidden"), path + " exposes the footer control");
+  }
 });
 
 test("the built page carries no count: the strip ships hidden with empty slots", () => {

@@ -133,7 +133,8 @@ failed that way while older commits sat built and unshipped.
    pending `ge-release-healer-deadline-*.timer` units with a fresh `20m5s` deadline
    for `ge-release-healer.service` ([STA-1135](https://linear.app/standard-environments/issue/STA-1135)).
    The healer can rerun eligible CI or Build runs for the tip and dispatch a missing
-   landing deploy. Failed push CI and Migrate remain outside its scope.
+   landing deploy. It acts on the CI or Build decision before reading landing's push paths
+   from the tip it is comparing. Failed push CI and Migrate remain outside its scope.
    `DEPLOY_PAUSED` holds the landing dispatch, not CI or Build repair.
 8. **An hourly tick ships `main`'s newest built commit** (recommended defaults taken 2026-12-11, hourly since
    2026-12-14, the newest built commit since 2026-12-23; STA-582 / run 12-10-26-mac-i).

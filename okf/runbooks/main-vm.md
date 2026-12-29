@@ -1083,7 +1083,8 @@ sends nothing if it moved; start the service again to judge the new tip. `DEPLOY
 CI or Build repair, since neither workflow reads it; it holds only the landing dispatch
 below, and an unset variable reads as not paused, as in the
 workflows. A tip with no push CI is only logged. The landing site gets its own rule, since
-`deploy-landing.yml` still deploys on merge. The healer reads its push paths. For an owner merge
+`deploy-landing.yml` still deploys on merge. After acting on the CI or Build decision, the healer
+reads the landing workflow's push paths from the tip it is comparing. For an owner merge
 with green push CI, it waits 20 minutes from CI creation and dispatches once if a landing input
 changed since the last successful deploy. An active landing run, or an existing run or recorded
 repair for the tip, holds the dispatch. The healer records its decisions in

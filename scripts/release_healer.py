@@ -14,7 +14,6 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
-import yaml
 from deploy_decide import changed_since
 
 REPO = "davidbzyk/general-environments"
@@ -287,16 +286,23 @@ def fetch(repo: str) -> Snapshot:
 def landing_changed(checkout: Path) -> Callable[[str, str], bool]:
     """Use Deploy landing's push paths to recover events for the same inputs."""
 
-    workflow = REPO_ROOT / ".github" / "workflows" / LANDING
-    patterns: list[str] = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["on"][
-        "push"
-    ]["paths"]
-
     def changed(since: str, head: str) -> bool:
-        """Whether any changed path matches a landing build input."""
+        """Read push paths from the compared tip after applying the chain decision."""
+        import yaml
+
         subprocess.run(
             ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
         )
+        workflow = subprocess.run(
+            ["git", "show", f"{head}:.github/workflows/{LANDING}"],
+            cwd=checkout,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        patterns: list[str] = yaml.load(workflow, Loader=yaml.BaseLoader)["on"]["push"][
+            "paths"
+        ]
         paths = changed_since(since, head, cwd=checkout)
         return any(fnmatchcase(path, pattern) for path in paths for pattern in patterns)
 

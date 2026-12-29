@@ -24,6 +24,7 @@ const current = (prefix: string) => (path.startsWith(prefix) ? "page" : undefine
     <a href="/benchmarks/" aria-current={current("/benchmarks/")}>Benchmarks</a>
     <a href="/about/" aria-current={current("/about/")}>About</a>
     {hasBlog && <a href="/blog/" aria-current={current("/blog/")}>Blog</a>}
+    {/* STA-1809 links to the public guides after STA-1805 ships them. */}
     <a href={PUBLIC_DOCS_URL}>Docs</a>
     <a href="/contact/" aria-current={current("/contact/")}>Contact</a>
     {showSignIn && <a class="signIn" href={`${APP_ORIGIN}/auth/sign-in`}>Developer sign in</a>}

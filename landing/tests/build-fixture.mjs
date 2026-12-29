@@ -8,11 +8,11 @@ import { fileURLToPath } from "node:url";
 const landing = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cacheRoot = join(homedir(), ".cache", "ge-landing-tests");
 
-/** Runs `astro build` for one case; `content` names a folder under tests/fixtures, or null for real content. */
-export function buildSite(name, content = null) {
+/** Builds one case with optional environment overrides and fixture content. */
+export function buildSite(name, content = null, overrides = {}) {
   const out = join(cacheRoot, name, "dist");
   rmSync(join(cacheRoot, name), { recursive: true, force: true });
-  const env = { ...process.env, GE_ASTRO_CACHE: join(cacheRoot, name, "cache") };
+  const env = { ...process.env, ...overrides, GE_ASTRO_CACHE: join(cacheRoot, name, "cache") };
   if (content) env.GE_BLOG_CONTENT = join(landing, "tests", "fixtures", content);
   const run = spawnSync(join(landing, "node_modules", ".bin", "astro"), ["build", "--outDir", out], {
     cwd: landing,

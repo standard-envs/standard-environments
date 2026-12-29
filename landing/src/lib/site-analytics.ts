@@ -13,6 +13,7 @@ export function mountAnalyticsConsent(): void {
   const card = document.querySelector<HTMLElement>("[data-analytics-consent]");
   const choices = document.querySelector<HTMLButtonElement>("[data-analytics-choices]");
   const gtmId = card?.dataset.analyticsConsent;
+  // Every built page uses SiteFooter, which owns the control that reopens the card.
   if (!card || !choices || !gtmId || automatedBrowser()) return;
   let reopened = false;
 

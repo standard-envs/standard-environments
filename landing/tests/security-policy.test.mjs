@@ -13,7 +13,7 @@ function hasClass(anchor, token) {
 }
 
 before(/** Builds the public site once for the policy checks. */ () => {
-  site = buildSite("security-policy");
+  site = buildSite("security-policy", null, { PUBLIC_GTM_ID: "" });
   assert.equal(site.status, 0, site.log);
 });
 
@@ -71,6 +71,14 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
   const contact = html.match(/<h2[^>]*>Contact us<\/h2>([\s\S]*?)<\/div>/)?.[1] ?? "";
   assert.ok(contact.includes(`<a href="mailto:${email}">${email}</a>`), "Contact us has no mailto link to the configured address");
   assert.ok(contact.includes(address), "Contact us does not show the mailing address");
+});
+
+/** Check an empty setting omits both controls in the rendered public page. */
+test("an unconfigured build omits optional analytics controls", () => {
+  const html = readBuilt(site.out, "privacy/index.html");
+  assert.ok(html, "privacy/index.html was not built");
+  assert.doesNotMatch(html, /data-analytics-(?:consent|choices)=/);
+  assert.doesNotMatch(html, /\bdata-analytics-choices(?:\s|>)/);
 });
 
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {

@@ -26,3 +26,24 @@
   status: pass
   method: "Read the public package-links paragraph against docs/cli.astro, brand.ts and wrangler.jsonc. The rest of the packaging ADR was outside this read."
   details: "The CLI reference links to the public quickstart at the configured app origin."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T02:13:02.888075Z"
+  kind: reread
+  status: pass
+  method: "Read the landing recovery paragraphs against decide, main and landing_changed and compared the workflow push inputs. Other release sections were outside this read."
+  details: "The healer applies the CI or Build decision before reading Deploy landing push paths from the same tip it compares."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T02:13:02.888075Z"
+  kind: reread
+  status: pass
+  method: "Read the landing recovery paragraphs against decide, main and landing_changed and compared the workflow push inputs. Other release sections were outside this read."
+  details: "The healer applies the CI or Build decision before reading Deploy landing push paths from the same tip it compares."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T02:13:05.224998Z"
+  kind: reread
+  status: pass
+  method: "Read decision 4 against analyticsSettings, AnalyticsConsentProvider and the app layout after resolving the rebase conflict. Other app decisions were outside this read."
+  details: "The app-runtime paragraph keeps the signed-in PostHog setting from main, and the landing build setting is described separately."
