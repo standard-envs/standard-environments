@@ -86,6 +86,35 @@ async def test_package_group_target_uses_only_an_agreed_lineup(
     assert seats[0].labels == {"rung": "HIGH"}
 
 
+@pytest.mark.parametrize(
+    ("override", "role", "labels"),
+    [
+        ({"role": "planner"}, None, {"rung": "HIGH"}),
+        ({"labels": {"rung": "LOW"}}, "reviewer", {}),
+    ],
+)
+async def test_agreed_package_lineup_returns_only_consistent_metadata(
+    override: dict[str, Any], role: str | None, labels: dict[str, str]
+) -> None:
+    """Different display metadata leaves lineup identity and agreeing fields intact."""
+    group_id = uuid4()
+    member = _member("agent1", "claude-haiku-5-5")
+    session = AsyncMock()
+    session.execute.return_value = Rows(
+        SimpleNamespace(
+            group_id=group_id, target_ordinal=0, trial_id=uuid4(), _mapping=row
+        )
+        for row in (member, {**member, **override})
+    )
+    rosters = await _package_target_rosters(session, {(group_id, 0)})
+    digest, [seat] = rosters[(group_id, 0)]
+    assert digest.startswith("sha256:")
+    assert seat.seat_name == "agent1"
+    assert seat.model == "claude-haiku-5-5"
+    assert seat.role == role
+    assert seat.labels == labels
+
+
 async def test_package_funding_precedence_uses_only_agent_bindings() -> None:
     """A judge, address-only pick or deleted agent login cannot prove agent funding."""
     oauth, api, owner, judge_only, missing = (uuid4() for _ in range(5))

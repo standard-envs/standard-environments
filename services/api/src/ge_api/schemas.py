@@ -2121,7 +2121,7 @@ class RunGroupTargetRead(BaseModel):
     #: target in the group today -- one credential funds the whole run (430).
     credential_source: CredentialSource | None = None
     judge: JudgeSelectorsRead | None = None
-    #: The frozen team lineup this target runs; None for a single-agent target.
+    #: The frozen or inferred team lineup for the target.
     lineup_digest: str | None = None
     seat_summary: list[RunGroupSeatRead] = Field(default_factory=list)
 

@@ -124,3 +124,10 @@
   status: unknown
   method: "Dependency-only: Searched for evaluation_config_lineage, credential_source and roster. Read the matching source and provenance excerpts. The full note was not reread."
   details: "The added package launch helpers support worker funding and group roster display. The scoring admission changes moved to STA-1837-C."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:20:17.248349Z"
+  kind: reread
+  status: pass
+  method: "Read the final stored-run-group text against _package_target_rosters and the role and label agreement checks, _parts, the REST viewer mask and run-group detail endpoint."
+  details: "The roster keeps its lineup identity when a seat metadata field differs. The display omits that field."

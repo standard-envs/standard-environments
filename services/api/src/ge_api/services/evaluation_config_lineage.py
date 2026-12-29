@@ -109,6 +109,8 @@ async def package_credential_sources(
             and "credential" in entry
             and entry.get("part", "key") == "key"
         }
+        # Owner-funded hosted grants use a different path. start_sh_picks writes
+        # gateway_seats only for saved credentials, required by launcher_seat_grants.
         if any(
             seat.get("binding", {}).get("route") == "byok"
             for seat in (launch.get("gateway_seats") or {}).values()

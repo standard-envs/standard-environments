@@ -4354,8 +4354,9 @@ refinement, task QA, observability) still call the calculator.
 
 For a package target with no launch lineup or seats, the calculator uses a lineup
 digest when every finished, retained package trial produced the same usable lineup.
-The stored detail keeps those rosters and their seat labels for REST readers who can
-open the contributing trials. The summary sent to Zero carries frozen launch lineups.
+The stored detail keeps those rosters for REST readers who can open the contributing
+trials. Each seat's role and label map are included when the trials agree on that field.
+The summary sent to Zero carries frozen launch lineups.
 
 For a package launch, the worker derives its funding tier from the stored agent
 bindings and routes. An unknown package tier falls through to the job's ordinary

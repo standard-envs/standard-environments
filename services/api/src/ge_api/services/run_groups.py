@@ -2451,18 +2451,28 @@ async def _package_target_rosters(
             continue
         seats, digest = lineup
         target = by_target.setdefault(key, {})
-        if digest in target:
-            continue
         metadata = {
-            member["seat_name"]: {"role": member["role"], "labels": member["labels"]}
+            member["seat_name"].strip(): {
+                "role": member["role"],
+                "labels": member["labels"],
+            }
             for member in members
         }
-        target[digest] = [
-            RunGroupSeatRead.model_validate(
-                {**seat, "seat_name": name, **metadata.get(name, {})}
+        roster = {
+            name: RunGroupSeatRead.model_validate(
+                {**seat, "seat_name": name, **metadata[name]}
             )
             for name, seat in seats.items()
-        ]
+        }
+        if digest not in target:
+            target[digest] = list(roster.values())
+            continue
+        for agreed in target[digest]:
+            observed = roster[agreed.seat_name]
+            if agreed.role != observed.role:
+                agreed.role = None
+            if agreed.labels != observed.labels:
+                agreed.labels = {}
     return {
         key: next(iter(lineups.items()))
         for key, lineups in by_target.items()
