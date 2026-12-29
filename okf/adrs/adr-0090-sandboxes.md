@@ -325,6 +325,11 @@ migrates before deployment and replaces the gateway when its image or startup in
 change. The [rollout procedure](../runbooks/main-vm.md#sandbox-gateway-rollouts)
 describes template selection and image reuse.
 
+Clean paired control-plane builds stage available sandbox bake controller scripts from
+the selected hosted revision under `/app/scripts/`; dirty builds use the hosted working
+tree. The private guest recipe is not staged in the application image. The public-only
+image remains usable without a hosted checkout.
+
 Shared host image bakes run in the `ge-sandbox-base-bake` Cloud Run job in the
 control-plane project under the dedicated `ge-dev-sandbox-baker` service account,
 instead of on a second Beast runner

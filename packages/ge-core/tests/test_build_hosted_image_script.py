@@ -838,6 +838,7 @@ def test_the_control_plane_image_ships_the_sandbox_shell_digest(
 
     script._stage_app(tmp_path)
     assert (tmp_path / "app" / "sandbox_image" / "shell.digest").read_bytes() == pin
+    assert not (tmp_path / "app" / "scripts" / "sandbox_bake_job.py").exists()
 
     hosted = tmp_path / "hosted"
     sha = _init_hosted_repo(hosted)
@@ -845,6 +846,7 @@ def test_the_control_plane_image_ships_the_sandbox_shell_digest(
     paired.mkdir()
     script._stage_app(paired, hosted=script.HostedPair(hosted, sha, "production"))
     assert (paired / "app" / "sandbox_image" / "shell.digest").read_bytes() == pin
+    assert not (paired / "app" / "scripts" / "sandbox_bake_job.py").exists()
 
     dockerfile = (
         SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
