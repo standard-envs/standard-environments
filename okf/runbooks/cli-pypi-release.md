@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Release the se CLI to PyPI"
-description: "Configure Trusted Publishing, check a CLI build before its version bump merges, then merge it, which publishes to TestPyPI and PyPI."
+description: "Configure Trusted Publishing, follow the version each merge to the CLI publishes to TestPyPI and PyPI, check a build before its merge, and recover a failed upload."
 resource: ".github/workflows/pypi-publish.yml"
 status: stable
 tags: [runbook, cli, packaging, release]
@@ -23,30 +23,32 @@ links:
 # Release the se CLI to PyPI
 
 Publish the `standardenvs-core` and `standardenvs` distributions together. The workflow builds
-a wheel and source distribution for each package, uploads the four files as one
-artifact, and publishes those files to TestPyPI, then to PyPI. Both indexes publish core
+a wheel and source distribution for each package, installs the two wheels and runs `se --help`,
+uploads the four files as one artifact, and publishes those files to TestPyPI, then to PyPI. Both indexes publish core
 before the CLI. **Run workflow** in GitHub Actions builds and saves the artifact
 and publishes nothing.
 
-Merging a version bump to `main` is the release. A push to `main` that changes
-`cli/pyproject.toml` or `packages/ge-cli-core/pyproject.toml` starts a run, and so does a
+Merging a change to either package is the release. A push to `main` that touches the
+`src/`, `pyproject.toml`, `README.md`, `LICENSE` or `hatch_build.py` of `cli/` or
+`packages/ge-cli-core/` starts a run, and so does a
 `cli-v*` tag push. Either one publishes to both indexes with no approval in between, and PyPI
 never lets a version be replaced, so every check comes before the merge or the tag.
-Whoever may merge a version bump to `main` can publish.
+Whoever may merge to `main` can publish.
 
-The run publishes when all of these hold. When one does not, it builds, says why in its log,
-publishes nothing and ends green.
+A run on `main` picks the version itself. It looks up both packages on PyPI and TestPyPI and the
+`cli-v*` tags, and publishes the patch after the newest of them. A pre-release or a yanked version
+counts. The run writes that version into both manifests and the CLI's pin on core in its own
+checkout and commits nothing, so `main` keeps an older number than PyPI.
 
-- Both packages declare the same version.
-- That version is newer than every version of both packages on PyPI, compared with
-  `packaging.version`. A pre-release or a yanked version on PyPI counts as published.
-- On `main`, no `cli-v<version>` tag exists. Only the tag's own run publishes a tagged version.
+To publish a new minor or major version, raise it in both manifests and in the CLI's pin on core,
+then run `uv lock`. A version on `main` newer than all of the above is published as it is, and
+later merges count up from it.
 
-The run fails, and publishes nothing, when PyPI cannot be read or when a pushed tag differs
+A tag's run publishes only the version its commit declares, and only when that is newer than every
+version on both indexes. Otherwise it builds, says why in its log, publishes nothing and ends green.
+
+The run fails, and publishes nothing, when an index cannot be read or when a pushed tag differs
 from the version either package declares.
-
-The run does not ask which line of the file changed. An edit of a dependency pin also
-publishes the version `main` declares when the rules above hold.
 
 Tag and `main` runs share one queue, go one at a time, and do not replace each other.
 Each build uses a fresh uv cache on the runner and requires hashes for its
@@ -78,13 +80,11 @@ workflow and environment.
 
 ## Cut and verify a release
 
-1. Open the PR that raises the version: `cli/pyproject.toml` and
-   `packages/ge-cli-core/pyproject.toml` name the same version, and the CLI pins that version
-   of core. Rebase it onto `main`, because the merge publishes everything `main` holds by then.
-   Push it, and build its branch without publishing.
+1. A change that needs a live check before it is public is built from its branch first, without
+   publishing. Rebase it onto `main`, because the merge publishes everything `main` holds by then.
 
    ```bash
-   BRANCH=my-version-bump
+   BRANCH=my-cli-change
    RUN=$(basename "$(gh workflow run pypi-publish.yml --ref "$BRANCH")")
    gh run view "$RUN" --web
    ```
@@ -103,10 +103,9 @@ workflow and environment.
    Run the release's live checks with these wheels. A failed check is fixed on the branch
    and this step starts again with a new build.
 
-2. When every check has passed, merge the PR. The merge's own run builds and publishes the
-   merged commit. It makes no tag.
+2. Merge the PR. The merge's own run builds and publishes the merged commit. It makes no tag.
 
-   To publish a version that is already on `main` without another edit to either file, a
+   To publish by hand the version `main` declares, when it is newer than both indexes, a
    repository admin pushes its tag instead. Do step 1's build and checks with `BRANCH=main`,
    then tag the commit that was built. The tag's own run builds that commit again.
 
@@ -119,33 +118,23 @@ workflow and environment.
    ```
 
 3. Follow **Publish CLI distributions** for that merge or tag until `publish-pypi` succeeds.
-   Confirm the wheel and source distribution of both packages are on PyPI, then run the smoke
-   command.
+   Its build log names the version on the line that starts with `Publishing`. Confirm the wheel and
+   source distribution of both packages are on PyPI, then run the smoke command.
 
    ```bash
    VERSION=0.1.0
    uv tool run --isolated --refresh --from "standardenvs==$VERSION" se --help
    ```
 
-4. After both distributions are on PyPI and the smoke
-   command succeeds, update `landing/src/pages/docs/cli.astro` and the in-app guides
-   in `services/api/src/ge_api/docs_seed/cli.json` and
-   `services/api/src/ge_api/docs_seed/quickstart.json`.
-   Pin both `uv tool install standardenvs==<version>` and `pip install standardenvs==<version>`
-   in the CLI guide, and the `uv tool install standardenvs==<version>` command in the
-   quickstart, to the verified version. Update the `uv tool install` command in the root
-   `README.md` to match. Its version badge reads from PyPI automatically.
-   Update `WORKFLOW_CLI_VERSION` in `web/src/components/workflow-keys.tsx` to match.
-   Update the expected commands in
-   `landing/tests/landing-build.test.mjs`, the CLI guide and quickstart pins in
-   `services/api/tests/test_docs_seed_content.py`, and the expected version in
-   `web/src/components/agent-traces.test.tsx`.
+The install commands in the README, on the public CLI page, in the in-app guides and in a
+workflow's setup panel name no version, so a release changes none of them. They pass `--upgrade`,
+because `uv tool install` leaves an older installed `se` as it is without it.
 
 ## Recover a partial upload
 
-If an upload fails after TestPyPI or PyPI accepts files, publish both packages at a new patch version.
-Uploaded filenames stay reserved. The workflow keeps `skip-existing` off so collisions fail visibly.
-Bump both versions and the CLI's exact `standardenvs-core` pin, run `uv lock`, then merge to `main`,
-which publishes them. Yank the incomplete release on the affected index if needed.
-Re-running all jobs does not finish it: once PyPI has one of the packages, the run publishes
-nothing and ends green.
+Uploaded filenames stay reserved, and the workflow keeps `skip-existing` off so collisions fail
+visibly. If an upload on `main` fails after TestPyPI or PyPI accepts files, re-run all of that run's
+jobs, not only the failed ones: the version step sees the half-uploaded version and takes the next.
+The next merge that touches either package does the same. After a tag's failed upload, push a tag for
+a new patch version, or let the next merge publish it. Yank the incomplete release on the affected
+index if needed.

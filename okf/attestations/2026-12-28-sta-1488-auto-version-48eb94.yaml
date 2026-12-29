@@ -1,0 +1,69 @@
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:23:42.818470Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook against .github/workflows/pypi-publish.yml in the working tree, and ran the workflow's version and build steps from a scratch clone against live PyPI and TestPyPI."
+  details: "Every merge that changes either package publishes the next version; the steps that updated pinned install commands are gone."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:23:44.022136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0033 whole and the changed paragraphs of ADR-0030, docs-authoring.md and trace-data.md against pypi-publish.yml, workflow-keys.tsx, the seeded guides, llms.txt and test_docs_seed_content.py. The rest of those three notes was not re-read."
+  details: "Merges publish the CLI by themselves (STA-1488); install commands name no version; llms.txt drops the workaround for CLI 0.2.5."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:23:44.022136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0033 whole and the changed paragraphs of ADR-0030, docs-authoring.md and trace-data.md against pypi-publish.yml, workflow-keys.tsx, the seeded guides, llms.txt and test_docs_seed_content.py. The rest of those three notes was not re-read."
+  details: "Merges publish the CLI by themselves (STA-1488); install commands name no version; llms.txt drops the workaround for CLI 0.2.5."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:23:44.022136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0033 whole and the changed paragraphs of ADR-0030, docs-authoring.md and trace-data.md against pypi-publish.yml, workflow-keys.tsx, the seeded guides, llms.txt and test_docs_seed_content.py. The rest of those three notes was not re-read."
+  details: "Merges publish the CLI by themselves (STA-1488); install commands name no version; llms.txt drops the workaround for CLI 0.2.5."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:23:44.022136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0033 whole and the changed paragraphs of ADR-0030, docs-authoring.md and trace-data.md against pypi-publish.yml, workflow-keys.tsx, the seeded guides, llms.txt and test_docs_seed_content.py. The rest of those three notes was not re-read."
+  details: "Merges publish the CLI by themselves (STA-1488); install commands name no version; llms.txt drops the workaround for CLI 0.2.5."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:23:45.245894Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/public/llms.txt. Searched the note for llms.txt, 0.2.5 and the CLI version: it says only that the file is hand-written and copied into the build. Not re-read otherwise."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:47:17.075071Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraph of each note against the paths list in pypi-publish.yml and the sdist only-include list in both pyproject.toml files. The rest was not re-read for this edit."
+  details: "The release run also starts for README.md, LICENSE and hatch_build.py, which the packages are built from."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:47:17.075071Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraph of each note against the paths list in pypi-publish.yml and the sdist only-include list in both pyproject.toml files. The rest was not re-read for this edit."
+  details: "The release run also starts for README.md, LICENSE and hatch_build.py, which the packages are built from."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-29T00:14:55.711517Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences, and the runbook's paragraph on how the version is picked, against pypi-publish.yml. Ran the workflow's three build steps from a scratch clone, once as is and once with a broken import, which the last step stopped. The rest was not re-read for this edit."
+  details: "The run installs both built wheels and runs se --help before any upload, and prerelease tags count when the version is picked."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-29T00:14:55.711517Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences, and the runbook's paragraph on how the version is picked, against pypi-publish.yml. Ran the workflow's three build steps from a scratch clone, once as is and once with a broken import, which the last step stopped. The rest was not re-read for this edit."
+  details: "The run installs both built wheels and runs se --help before any upload, and prerelease tags count when the version is picked."

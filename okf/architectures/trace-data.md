@@ -1672,7 +1672,7 @@ setup panel so the owner can retry. Each owned workflow row shows its copyable
 workflow id, live keys (filtered from `useApiKeys(userId)` by `workflowId`, with
 no extra request per row), inline key-creation form (for write-capable
 accounts; others read "Only accounts that can write can create a key."), step 1 install-only Claude Code setup prompt (running `uv tool
-install standardenvs==<version>` from `WORKFLOW_CLI_VERSION`, `claude plugin
+install --upgrade standardenvs`, `claude plugin
 marketplace add standard-envs/live-traces`, and `claude plugin install
 live-traces`, never containing or asking for the key), and step 2 terminal
 connect commands (derived from `window.location.origin` + `API_BASE_URL`; the second names

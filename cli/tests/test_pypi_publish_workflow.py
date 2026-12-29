@@ -5,6 +5,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -28,14 +29,18 @@ def test_every_release_waits_in_one_queue() -> None:
 
 
 def test_a_release_starts_from_main_or_a_cli_tag() -> None:
-    """On main only the two manifests start a run, and no pull request does."""
+    """On main a change to either package starts a run, and no pull request does."""
     triggers = _workflow()["on"]
     assert set(triggers) == {"push", "workflow_dispatch"}
-    assert triggers["push"] == {
-        "tags": ["cli-v*"],
-        "branches": ["main"],
-        "paths": ["cli/pyproject.toml", "packages/ge-cli-core/pyproject.toml"],
-    }
+    paths = triggers["push"].pop("paths")
+    assert triggers["push"] == {"tags": ["cli-v*"], "branches": ["main"]}
+    root = WORKFLOW.parents[2]
+    built = []
+    for package in ("cli", "packages/ge-cli-core"):
+        manifest = tomllib.loads((root / package / "pyproject.toml").read_text())
+        sources = manifest["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
+        built += [f"{package}/{name}" for name in ("pyproject.toml", *sources)]
+    assert sorted(path.removesuffix("/**") for path in paths) == sorted(built)
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -52,21 +57,27 @@ def _decide(
     published: tuple[str, str] | None,
     ref: str,
     tags: tuple[str, ...] = (),
+    on_test: tuple[str, str] | None = None,
 ) -> str:
     """Run the workflow's decision on *ref* and return what it hands the publish jobs.
-    Versions are core's, then the CLI's; *published* None is an index with no answer."""
+    Versions are core's, then the CLI's; *published* None is an index with no answer.
+    TestPyPI holds *on_test*, or else what PyPI holds."""
     repo = tmp_path / "checkout"
     names = ("standardenvs-core", "standardenvs")
     manifests = ("packages/ge-cli-core/pyproject.toml", "cli/pyproject.toml")
     for manifest, version in zip(manifests, declared, strict=True):
         (repo / manifest).parent.mkdir(parents=True)
-        (repo / manifest).write_text(f'[project]\nversion = "{version}"\n')
-    for name, versions in zip(names, published or (), strict=published is not None):
-        answer = tmp_path / "pypi" / name / "json"
-        answer.parent.mkdir(parents=True)
-        # Every file is yanked: a yanked version still counts as published.
-        releases = {version: [{"yanked": True}] for version in versions.split()}
-        answer.write_text(json.dumps({"releases": releases}))
+        (repo / manifest).write_text(
+            f'[project]\nversion = "{version}"\n'
+            f'dependencies = ["httpx==0.29.0", "standardenvs-core=={version}"]\n'
+        )
+    for index, held in (("live", published), ("test", on_test or published)):
+        for name, versions in zip(names, held or (), strict=held is not None):
+            answer = tmp_path / index / "pypi" / name / "json"
+            answer.parent.mkdir(parents=True)
+            # Every file is yanked: a yanked version still counts as published.
+            releases = {version: [{"yanked": True}] for version in versions.split()}
+            answer.write_text(json.dumps({"releases": releases}))
     _git(repo, "init", "-q")
     _git(repo, "remote", "add", "origin", str(repo))
     _git(repo, "commit", "-q", "--allow-empty", "-m", "c")
@@ -83,7 +94,7 @@ def _decide(
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env |= {
         "PATH": f"{uv.parent}{os.pathsep}{env['PATH']}",
-        "INDEX": tmp_path.as_uri(),
+        "INDEXES": f"{tmp_path.as_uri()}/live {tmp_path.as_uri()}/test",
         "GITHUB_OUTPUT": str(output),
         "GITHUB_REF_TYPE": "branch" if ref == "main" else "tag",
         "GITHUB_REF_NAME": ref,
@@ -95,42 +106,71 @@ def _decide(
     return output.read_text()
 
 
+def _built(tmp_path: Path) -> set[str]:
+    """Every version the two manifests name when the build starts."""
+    named = set()
+    for manifest in ("packages/ge-cli-core/pyproject.toml", "cli/pyproject.toml"):
+        project = tomllib.loads((tmp_path / "checkout" / manifest).read_text())[
+            "project"
+        ]
+        other, core = project["dependencies"]
+        assert other == "httpx==0.29.0"
+        named |= {project["version"], core.removeprefix("standardenvs-core==")}
+    return named
+
+
 @pytest.mark.parametrize(
-    ("declared", "published", "ref", "tags", "publish"),
+    ("declared", "published", "on_test", "tags", "version"),
     [
-        (("0.2.10",) * 2, ("0.2.4 0.2.9",) * 2, "main", ("cli-v0.2.1",), "true"),
-        (("0.2.5",) * 2, ("0.2.4 0.2.5",) * 2, "main", (), "false"),
-        (("0.2.4",) * 2, ("0.2.3 0.2.5",) * 2, "main", (), "false"),
-        (("0.2.6",) * 2, ("0.2.5 0.3.0rc1",) * 2, "main", (), "false"),
-        (("0.2.5",) * 2, ("0.2.5", "0.2.4"), "main", (), "false"),
-        (("0.2.6", "0.2.5"), ("0.2.4",) * 2, "main", (), "false"),
-        (("0.2.5",) * 2, ("0.2.4",) * 2, "main", ("cli-v0.2.5",), "false"),
-        (("0.2.5",) * 2, ("0.2.4",) * 2, "cli-v0.2.5", ("cli-v0.2.5",), "true"),
-        (("0.2.5",) * 2, ("0.2.5",) * 2, "cli-v0.2.5", ("cli-v0.2.5",), "false"),
+        (("0.2.5",) * 2, ("0.2.4 0.2.5",) * 2, None, (), "0.2.6"),
+        (("0.2.5",) * 2, ("0.2.9 0.2.10",) * 2, None, (), "0.2.11"),
+        (("0.3.0",) * 2, ("0.2.9",) * 2, None, ("cli-v0.2.1",), "0.3.0"),
+        (("0.3.0", "0.2.5"), ("0.2.5",) * 2, None, (), "0.3.0"),
+        (("0.2.5",) * 2, ("0.2.6", "0.2.5"), None, (), "0.2.7"),
+        (("0.2.5",) * 2, ("0.2.5",) * 2, ("0.2.6", "0.2.5"), (), "0.2.7"),
+        (("0.2.6",) * 2, ("0.2.5",) * 2, None, ("cli-v0.2.6",), "0.2.7"),
+        (("0.2.5",) * 2, ("0.2.5",) * 2, None, ("cli-vnext",), "0.2.6"),
+        (("0.2.5",) * 2, ("0.2.5",) * 2, None, ("cli-v0.3.0rc1",), "0.3.1"),
+        (("0.2.6",) * 2, ("0.2.5 0.3.0rc1",) * 2, None, (), "0.3.1"),
     ],
     ids=[
-        "newer",
-        "already-published",
-        "older",
-        "older-than-a-pre-release",
-        "core-already-published",
+        "next-patch",
+        "compared-as-numbers",
+        "raised-by-hand",
         "core-raised-alone",
+        "half-on-pypi",
+        "half-on-testpypi",
         "its-tag-exists",
-        "tag",
-        "tag-already-published",
+        "a-tag-names-no-version",
+        "a-prerelease-is-tagged",
+        "past-a-pre-release",
     ],
 )
-def test_a_push_publishes_only_a_version_newer_than_pypi(
+def test_a_merge_always_publishes_a_version_no_index_or_tag_has(
     tmp_path: Path,
     declared: tuple[str, str],
     published: tuple[str, str],
-    ref: str,
+    on_test: tuple[str, str] | None,
     tags: tuple[str, ...],
-    publish: str,
+    version: str,
 ) -> None:
-    """A version PyPI has, or has passed, ends the run without an upload or an error."""
-    decided = _decide(tmp_path, declared, published, ref, tags)
+    """Both packages and the CLI's pin on core are built as the one free version."""
+    decided = _decide(tmp_path, declared, published, "main", tags, on_test)
+    assert decided == "publish=true\n"
+    assert _built(tmp_path) == {version}
+
+
+@pytest.mark.parametrize(
+    ("published", "publish"), [("0.2.4", "true"), ("0.2.5", "false")]
+)
+def test_a_tag_publishes_only_its_own_new_version(
+    tmp_path: Path, published: str, publish: str
+) -> None:
+    """A tag's run never picks another number, whatever the indexes hold."""
+    tag = "cli-v0.2.5"
+    decided = _decide(tmp_path, ("0.2.5",) * 2, (published,) * 2, tag, (tag,))
     assert decided == f"publish={publish}\n"
+    assert _built(tmp_path) == {"0.2.5"}
 
 
 @pytest.mark.parametrize(
@@ -160,6 +200,18 @@ def test_only_a_decided_release_reaches_an_index() -> None:
     assert jobs["publish-testpypi-core"]["if"] == (
         "github.event_name == 'push' && needs.build.outputs.publish == 'true'"
     )
+
+
+def test_the_built_command_runs_before_its_files_are_kept() -> None:
+    """Every publish job takes the kept files, so a broken command stops them all."""
+    steps = _workflow()["jobs"]["build"]["steps"]
+    order = [step.get("name", step.get("uses", "").partition("@")[0]) for step in steps]
+    assert order[-3:] == [
+        "Build both distributions",
+        "Run the built command",
+        "actions/upload-artifact",
+    ]
+    assert steps[-2]["run"].endswith(" se --help")
 
 
 def test_cli_release_build_uses_no_shared_uv_cache() -> None:

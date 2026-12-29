@@ -12,8 +12,6 @@ import { formatViewerDate } from "@/lib/utils";
 const COPIED_MS = 1500;
 // Review note (#4291): not a new cap. The API already refuses a label over 100 characters (schemas.py, ApiKeyCreate).
 export const MAX_KEY_LABEL_LENGTH = 100;
-/** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
-export const WORKFLOW_CLI_VERSION = "0.2.5";
 
 /** A new key's secret, held in memory only until the owner has copied it. */
 export interface ShownWorkflowKey {
@@ -52,7 +50,7 @@ export function buildWorkflowSetupPrompt(workflowName: string): string {
   // safe to commit). Whether `se` should ask once per checkout is still undecided.
   return [
     `Install live tracing for Standard Environments workflow ${JSON.stringify(workflowName)} by running only these commands:`,
-    `1. uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`,
+    "1. uv tool install --upgrade standardenvs",
     "2. claude plugin marketplace add standard-envs/live-traces",
     "3. claude plugin install live-traces",
     "",

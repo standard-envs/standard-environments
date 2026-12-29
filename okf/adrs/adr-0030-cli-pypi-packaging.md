@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se depends on ge-cli-core without Harbor or GCP. The two distributions build together and publish to TestPyPI and then to PyPI through Trusted Publishing when main declares a new version or a CLI release tag is pushed."
+description: "se depends on ge-cli-core without Harbor or GCP. The two distributions build together and publish to TestPyPI and then to PyPI through Trusted Publishing when a merge to main changes either package or a CLI release tag is pushed."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -111,6 +111,7 @@ passed in a lane container, and the public and in-app install commands name 0.2.
 The same day both distributions were set to 0.2.5 in source, for the run-ended event that `se workflow done` sends
 ([ADR-0093](adr-0093-workflow-run-ended-event.md)): 0.2.4 was built from a commit before it.
 On 2026-12-26 UTC 0.2.5 followed 0.2.4 on PyPI, from run 51889249451 of `cli-v0.2.5`, and the smoke check passed from a folder outside the repo.
+From 0.2.6 the number is chosen when a merge publishes (STA-1488, below), so this list ends here and PyPI is the record.
 
 ## Status
 
@@ -319,19 +320,31 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   past it needs a new version. Repository admins alone can create the tags. The
   [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
   registration and the check.
-- **A version bump on `main` publishes itself
-  ([STA-1488](https://linear.app/standard-environments/issue/STA-1488), agreed 2026-12-25).**
-  A push to `main` that edits either manifest starts the same run as a tag. The run
-  publishes a version that both packages declare and that is newer than all of PyPI's, so a
-  re-run or an older version uploads nothing. On `main` it leaves a version that already has a
-  tag to that tag's run. An index that cannot be read fails the run.
-  The four environments allow `main` beside `cli-v*`, so whoever may merge a bump to `main`
-  can publish. Two other designs were left out:
+- **A merge that changes either package publishes the next version
+  ([STA-1488](https://linear.app/standard-environments/issue/STA-1488), agreed 2026-12-28).**
+  It replaces the rule of 2026-12-25, under which only a merge that raised the version published:
+  0.2.5 stayed the newest for three days while 19 merges changed the packages.
+  A push to `main` that touches a file either package is built from starts the run: `src/`,
+  `pyproject.toml`, `README.md`, `LICENSE` or `hatch_build.py`. The run
+  takes the newest version among both packages on PyPI and TestPyPI and the `cli-v*` tags, and
+  publishes the patch after it. A version declared on `main` that is newer than all of those is
+  published as it is, which is how a minor or major version is made.
+  The run writes the version into its own checkout: both manifests and the CLI's pin on core. `main`
+  keeps the version it declares, so a build from a checkout shows an older number than PyPI.
+  An index that cannot be read fails the run, and so does a built `se` that cannot start: the run
+  installs both wheels and runs `se --help` before any upload. It checks nothing else, so the
+  packages' own tests are the PR's. A tag's run still publishes only the version its
+  commit declares. The install commands on the site, in the guides and in the README name no version.
+  The four environments allow `main` beside `cli-v*`, so whoever may merge to `main` can publish.
+  Three other designs were left out:
   - *The merge makes the tag, and the tag publishes.* A tag pushed with the workflow's own
     token starts no run, and only repository admins may create `cli-v*` tags. The tag stays
     the way to publish by hand.
-  - *Compare with the commit before the push.* It never asks PyPI, so a re-run would upload
-    the same version again.
+  - *The run commits the new version to `main`.* Each publish would add a commit that `main`'s own
+    image build and hourly release then pick up, and the number is already on PyPI.
+  - *Publish after a deploy.* It would hold a command back until the API it calls is live. A deploy
+    also runs for changes that touch neither package, so each would need its own check for one.
+    A new command can therefore reach PyPI up to an hour before the API it calls.
 
 ## Step projectors, STA-1137
 
