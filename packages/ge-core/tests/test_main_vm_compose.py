@@ -73,16 +73,16 @@ def test_only_the_api_receives_checkout_and_claim_signing_secrets() -> None:
                 assert service.get("environment", {}).get(secret) == "", (name, secret)
 
 
-def test_only_the_main_worker_receives_the_stripe_meter_key() -> None:
-    """Mask the worker's restricted meter key in other shared-env services."""
+def test_only_the_main_worker_receives_the_meter_and_email_keys() -> None:
+    """Mask the worker's Stripe meter and Resend keys in other shared-env services."""
     services = _services()
-    secret = "GE_WORKER_STRIPE_METER_SECRET_KEY"
     worker = services["worker"]
     assert worker["env_file"] == "/etc/ge/control-plane.env"
-    assert secret not in worker["environment"]
-    for name, service in services.items():
-        if name != "worker" and service.get("env_file") == worker["env_file"]:
-            assert service.get("environment", {}).get(secret) == "", name
+    for secret in ("GE_WORKER_STRIPE_METER_SECRET_KEY", "GE_WORKER_RESEND_API_KEY"):
+        assert secret not in worker["environment"]
+        for name, service in services.items():
+            if name != "worker" and service.get("env_file") == worker["env_file"]:
+                assert service.get("environment", {}).get(secret) == "", (name, secret)
 
 
 def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:

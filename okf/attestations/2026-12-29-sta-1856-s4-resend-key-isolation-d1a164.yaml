@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1856-s4-resend-key-isolation"
+  at: "2026-12-29T09:30:59.433382Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences (lines 366-368) against compose.yaml (the key is blank in api, score-worker and finish-worker, absent from worker's environment) and searched services/ and packages/ for both names: only the compose test has the key and nothing has the From address. The sending-only key is advice, not checked by code. The rest of the runbook was not re-read."
+  details: "Names the billing email key and From address, and says Compose masks the key outside the main worker."
