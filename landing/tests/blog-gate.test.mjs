@@ -30,7 +30,7 @@ describe("a post still marked with the removed hidden state", () => {
 
 describe("a blog with published posts and drafts", () => {
   const buildStarted = Date.now();
-  const site = buildSite("mixed", "mixed");
+  const site = buildSite("mixed", "mixed", { PUBLIC_GTM_ID: "GTM-BUILD" });
 
   test("lists only published posts on the index", () => {
     assert.equal(site.status, 0, site.log);
@@ -55,6 +55,15 @@ describe("a blog with published posts and drafts", () => {
     assert.match(draft, /<meta name="robots" content="noindex"/);
     assert.doesNotMatch(draft, /rel="canonical"/);
     assert.doesNotMatch(readBuilt(site.out, "blog/published-post/index.html"), /Draft, in progress/);
+  });
+
+  /** Checks drafts under the shared Post layout omit both consent controls. */
+  test("omits analytics markup on draft articles", () => {
+    for (const slug of ["draft-post", "harness-draft"]) {
+      const draft = readBuilt(site.out, `blog/drafts/${slug}/index.html`);
+      assert.ok(draft, `no draft page for ${slug}`);
+      assert.doesNotMatch(draft, /data-analytics-(?:consent|choices)[\s=>]/, slug);
+    }
   });
 
   test("a draft shows the day it was built, not its frontmatter date, and a published post keeps its own", () => {

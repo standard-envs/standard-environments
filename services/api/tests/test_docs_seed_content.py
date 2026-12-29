@@ -410,6 +410,16 @@ def test_task_format_gpu_row_states_an_a2_type_with_fewer_vcpus_per_gpu():
                 assert f"the {count}-GPU {name} VM has {vcpus} vCPUs in all" in row
 
 
+def test_getting_started_explains_analytics_coverage_and_both_choice_controls():
+    """The analytics guide names both public surfaces and where to change consent."""
+    block = _block("getting-started", "getting-started-analytics-choices-p")
+    text = _inline(block["content"])
+    assert "public pages on standardenvs.com and public guides" in text
+    assert "Google Analytics stays off signed-in pages" in text
+    assert "Analytics choices in the standardenvs.com footer" in text
+    assert "open Settings and press Analytics choices at the top right" in text
+
+
 def test_getting_started_defines_a_round_and_says_who_can_read_a_run():
     """Round is a core term, the roles table has every role, readers end at visitors."""
     core = _table("getting-started", "getting-started-core-concepts-table")

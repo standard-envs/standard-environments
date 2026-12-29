@@ -1,10 +1,18 @@
 ---
-import { SITE_NAME } from "../lib/brand";
+import { PUBLIC_DOCS_URL, SITE_NAME } from "../lib/brand";
 import { hasPublicBlog } from "../lib/posts";
+
+/** Whether the page renders a consent card for the footer control to open. */
+interface Props {
+  showAnalyticsChoices: boolean;
+}
+
+const { showAnalyticsChoices } = Astro.props;
 
 /** The footer's links, in order; `blog` ones show once a post is public, and a new page adds its row here. */
 const LINKS = [
   { label: "Blog", href: "/blog/", blog: true },
+  { label: "Docs", href: PUBLIC_DOCS_URL },
   { label: "About", href: "/about/" },
   { label: "Contact", href: "/contact/" },
   { label: "Security", href: "/security-policy/" },
@@ -20,5 +28,14 @@ const links = LINKS.filter(/** Keeps a row unless it is the blog link and no pos
   <span>© 2026 {SITE_NAME}</span>
   {/* Review finding shown invalid: plain links are what STA-347 asks for, resting in the text color like the header nav's links.
       UI rule 1 colors actions, status and notices, and STA-347 keeps this footer's links plain. */}
-  <nav aria-label="Footer">{links.map(/** Renders one footer row as a plain text link. */ ({ label, href }) => <a href={href}>{label}</a>)}</nav>
+  <nav aria-label="Footer">
+    {links.map(/** Renders one footer row as a plain text link. */ ({ label, href }) => <a href={href}>{label}</a>)}
+    {showAnalyticsChoices && <button type="button" class="analyticsChoices" data-analytics-choices aria-controls="analytics-consent" aria-expanded="false" hidden>Analytics choices</button>}
+  </nav>
 </footer>
+
+<style>
+  .analyticsChoices { border: 0; padding: 0; background: transparent; color: var(--blue); font: inherit; cursor: pointer; }
+  .analyticsChoices:hover { text-decoration: underline; }
+  .analyticsChoices:focus-visible { outline: 2px solid var(--lime); outline-offset: 4px; }
+</style>

@@ -29,8 +29,8 @@ def _load():
     spec = importlib.util.spec_from_file_location(
         "release_healer", ROOT / "scripts" / "release_healer.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[spec.name] = module
     with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
         spec.loader.exec_module(module)
@@ -211,6 +211,54 @@ def test_a_landing_change_with_no_deploy_dispatches_landing() -> None:
     assert asked == [(LANDED, HEALTHY)]
 
 
+@pytest.mark.parametrize(
+    ("path", "changed"),
+    [
+        ("landing/src/pages/privacy.astro", True),
+        ("services/api/src/ge_api/docs_public.json", True),
+        ("web/src/lib/public-docs.ts", True),
+        ("web/src/lib/analytics-consent.ts", True),
+        ("web/src/lib/tag-manager.ts", True),
+        ("web/src/lib/analytics-settings.ts", False),
+    ],
+)
+def test_landing_changed_selects_the_workflows_build_inputs(
+    path: str, changed: bool
+) -> None:
+    """Recover a missed deploy when a landing build input is the only change."""
+    workflow = (ROOT / ".github" / "workflows" / healer.LANDING).read_text()
+    with (
+        patch.object(
+            healer.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess([], 0, stdout=workflow),
+        ),
+        patch.object(healer, "changed_since", return_value=[path]),
+    ):
+        assert healer.landing_changed(ROOT)("previous", "head") is changed
+
+
+def test_landing_recovery_uses_the_workflow_at_the_compared_tip(tmp_path: Path) -> None:
+    """Use the tip's push paths when the healer runs from an older release."""
+    path = "web/src/lib/new-landing-input.ts"
+
+    def git(args, **kwargs):
+        """Return the requested tip's workflow or acknowledge the fetch."""
+        if args == ["git", "show", f"head:.github/workflows/{healer.LANDING}"]:
+            assert kwargs["cwd"] == tmp_path
+            return subprocess.CompletedProcess(
+                args, 0, stdout=f"on:\n  push:\n    paths: [{path}]\n"
+            )
+        assert args[:4] == ["git", "-C", str(tmp_path), "fetch"]
+        return subprocess.CompletedProcess(args, 0)
+
+    with (
+        patch.object(healer.subprocess, "run", git),
+        patch.object(healer, "changed_since", return_value=[path]),
+    ):
+        assert healer.landing_changed(tmp_path)("previous", "head") is True
+
+
 def test_an_unchanged_landing_dispatches_nothing() -> None:
     """No landing/ path between the last landing deploy and the tip."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z")
@@ -219,9 +267,7 @@ def test_an_unchanged_landing_dispatches_nothing() -> None:
         snap, _at("2026-10-19T20:00:00Z"), lambda since, head: False
     )
 
-    assert decision == healer.Decision(
-        None, "landing/ is unchanged since its last deploy"
-    )
+    assert decision == healer.Decision(None, "landing inputs match the last deploy")
 
 
 #: The incident with its Build event lost: CI green at 16:03, no Build run.
@@ -453,6 +499,43 @@ def test_a_tick_re_runs_a_failed_build_and_nothing_else(tmp_path: Path) -> None:
         assert healer.main(["--checkout", str(tmp_path)]) == 0
 
     assert sent == [(healer.BUILD, 39310459822)]
+
+
+def test_workflow_read_failure_keeps_the_build_repair(tmp_path: Path) -> None:
+    """A missing landing workflow cannot prevent a due Build repair."""
+    snap = _snap(
+        HEALTHY,
+        "2026-10-19T20:00:00Z",
+        overrides={39310459822: {"conclusion": "failure"}},
+    )
+    sent: list[str] = []
+
+    def dispatch(
+        repo: str, tip: str, workflow: str, *, rerun: int | None = None
+    ) -> bool:
+        """Record the repair that main dispatched."""
+        sent.append(workflow)
+        return True
+
+    def git(args, **kwargs):
+        """Simulate a fetched tip whose workflow cannot be read."""
+        if args[1] == "show":
+            raise subprocess.CalledProcessError(128, args)
+        return subprocess.CompletedProcess(args, 0)
+
+    with (
+        patch.object(healer, "REPO_ROOT", tmp_path),
+        patch.object(healer, "fetch", return_value=snap),
+        patch.object(healer, "dispatch", dispatch),
+        patch.object(healer.subprocess, "run", git),
+        pytest.raises((FileNotFoundError, subprocess.CalledProcessError)),
+    ):
+        healer.main(["--checkout", str(tmp_path)])
+
+    assert sent == [healer.BUILD]
+    assert healer.recorded(tmp_path / ".ge-data" / "release-healer", HEALTHY) == {
+        healer.BUILD
+    }
 
 
 def test_what_beast_runs_from_its_release_worktree_is_deployable() -> None:

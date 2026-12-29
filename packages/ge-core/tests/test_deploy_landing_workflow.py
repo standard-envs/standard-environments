@@ -23,7 +23,7 @@ def _workflow() -> dict:
     return document
 
 
-def test_only_the_public_site_and_llms_inputs_trigger_deploy() -> None:
+def test_only_the_public_site_and_shared_inputs_trigger_deploy() -> None:
     """An owner merge touching a build input can start the landing deploy."""
     push = _workflow()["on"]["push"]
 
@@ -32,7 +32,24 @@ def test_only_the_public_site_and_llms_inputs_trigger_deploy() -> None:
         "landing/**",
         "services/api/src/ge_api/docs_public.json",
         "web/src/lib/public-docs.ts",
+        "web/src/lib/analytics-consent.ts",
+        "web/src/lib/tag-manager.ts",
     ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "landing/README.md",
+        "okf/runbooks/main-vm.md",
+        "okf/adrs/adr-0112-analytics-consent-choice.md",
+    ],
+)
+def test_landing_analytics_settings_document_the_manual_dispatch(path: str) -> None:
+    """Give operators the trigger that publishes a changed build-time setting."""
+    assert "workflow_dispatch" in _workflow()["on"]
+    instructions = " ".join((ROOT / path).read_text().split())
+    assert "manually dispatch **Deploy landing** on `main`" in instructions
 
 
 def test_only_the_owner_on_main_deploys_with_the_landing_token() -> None:
@@ -103,6 +120,8 @@ def test_deploy_steps_run_only_after_the_latest_inputs_check() -> None:
         ("landing", False),
         ("services/api/src/ge_api/docs_public.json", False),
         ("web/src/lib/public-docs.ts", False),
+        ("web/src/lib/analytics-consent.ts", False),
+        ("web/src/lib/tag-manager.ts", False),
     ],
 )
 def test_landing_compare_skips_only_when_a_build_input_changed(
@@ -120,7 +139,7 @@ def test_landing_compare_skips_only_when_a_build_input_changed(
         """#!/usr/bin/env bash
 for argument in "$@"; do
   case "$argument" in
-    site=*|docs_public=*|public_docs=*)
+    site=*|docs_public=*|public_docs=*|consent=*|tags=*)
       if [[ "${argument#*=}" == "main:$NEWER_INPUT" ]]; then
         printf 'new\\n'
       else
@@ -164,6 +183,8 @@ def test_landing_compare_queries_and_filters_every_build_input() -> None:
         "site": "landing",
         "docs_public": "$DOCS_PUBLIC_SOURCE",
         "public_docs": "$PUBLIC_DOCS_SOURCE",
+        "consent": "$CONSENT_SOURCE",
+        "tags": "$TAG_MANAGER_SOURCE",
     }
     for alias, target in expected.items():
         assert f'-f {alias}="$1:{target}"' in run

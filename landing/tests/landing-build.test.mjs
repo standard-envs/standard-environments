@@ -14,7 +14,7 @@ import { buttonAim, footerReach, harborAim, styleRules } from "./footer-style.mj
 
 let site;
 before(() => {
-  site = buildSite("real-content");
+  site = buildSite("real-content", null, { PUBLIC_GTM_ID: "GTM-BUILD" });
   assert.equal(site.status, 0, site.log);
 });
 
@@ -45,8 +45,48 @@ test("the CLI reference is built and indexed as a public page", () => {
   assert.match(document.querySelector(".prose").textContent, /se task init.*pip.*Harbor 0\.28\.0/);
   assert.doesNotMatch(html, /first PyPI release is pending/);
   assert.match(html, /reference solution for a score of 1 only if the no-op earns a clean 0/);
-  assert.doesNotMatch(html, /dev\.standardenvs\.com|github\.com\/davidbzyk\/general-environments/);
+  const appOrigin = workerVars().APP_ORIGIN;
+  assert.equal(document.querySelector('header nav a[href$="/docs"]')?.textContent, "Docs");
+  assert.equal(document.querySelector('footer nav a[href$="/docs"]')?.textContent, "Docs");
+  assert.equal(document.querySelector(`main a[href="${appOrigin}/docs/quickstart"]`)?.textContent, "setup guide");
+  const appLinks = [...document.querySelectorAll(`a[href^="${appOrigin}/"]`)];
+  assert.deepEqual([...new Set(appLinks.map((link) => link.getAttribute("href")))], [`${appOrigin}/docs`, `${appOrigin}/docs/quickstart`]);
+  assert.doesNotMatch(html, /github\.com\/davidbzyk\/general-environments/);
   assert.ok(readBuilt(site.out, "llms.txt").includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
+});
+
+/** Check the markup consumed by the consent script and its canonical-page filter. */
+test("a configured build renders the consent card on public pages", () => {
+  const { document } = parseHTML(readBuilt(site.out, "privacy/index.html"));
+  const card = document.querySelector('[data-analytics-consent="GTM-BUILD"]');
+  assert.equal(card?.id, "analytics-consent", "the public page is missing its consent card");
+  assert.equal(card.querySelector('a[href="/privacy/#site-analytics"]')?.textContent, "Details");
+  assert.equal(document.querySelector("[data-analytics-choices]")?.getAttribute("aria-controls"), card.id);
+});
+
+for (const path of ["404.html", "blog/drafts/index.html"]) {
+  /** Checks an excluded page renders neither consent control. */
+  test(`a configured build omits analytics markup on ${path}`, () => {
+    const { document } = parseHTML(readBuilt(site.out, path));
+    assert.equal(document.querySelector("[data-analytics-consent]"), null, path + " has a consent card");
+    assert.equal(document.querySelectorAll("[data-analytics-choices]").length, 0, path + " has a footer control");
+  });
+}
+
+/** Checks both legal pages render their approved version dates. */
+test("the Privacy and Terms pages show their effective and updated dates", () => {
+  const privacy = readBuilt(site.out, "privacy/index.html");
+  const terms = readBuilt(site.out, "terms/index.html");
+  assert.match(privacy, /<p>Effective date: December 3, 2026\s*<br\s*\/?>\s*Last updated: December 29, 2026<\/p>/);
+  assert.match(terms, /<p>Effective Date: December 29, 2026\s*<br\s*\/?>\s*Last Updated: December 29, 2026<\/p>/);
+});
+
+/** Check the built mobile stylesheet makes room for the measured card. */
+test("the public footer can scroll above the mobile consent card", () => {
+  const css = readAssets(site.out, ".css") + readBuilt(site.out, "about/index.html");
+  const mobile = [...css.matchAll(/@media\s*\(width<=600px\)\{((?:[^{}]*\{[^{}]*\})*)\}/g)]
+    .map((match) => match[1]).join("");
+  assert.match(mobile, /body\{padding-bottom:var\(--consent-bar-height,0(?:px)?\)/, "the mobile document has no room below its footer");
 });
 
 test("the built page carries no count: the strip ships hidden with empty slots", () => {
@@ -986,12 +1026,17 @@ test("SiteFooter is the only source that renders a footer element", () => {
   assert.deepEqual(own, ["components/SiteFooter.astro"], "a source other than SiteFooter renders its own footer");
 });
 
-/** Checks every built page renders the same single footer of plain links, which never names Harbor and shows Blog only when the blog was built. */
-test("every built page renders one identical footer of plain links", () => {
+/** Checks that every built footer renders the same links independently of analytics eligibility. */
+test("every built page renders one shared footer with the same plain links", () => {
   const pages = readdirSync(site.out, { recursive: true }).filter(/** Keeps the built HTML files. */ (file) => file.endsWith(".html"));
   const parsed = pages.map(/** Lists every footer element one built page renders. */ (file) => ({ file, found: [...parseHTML(readBuilt(site.out, file)).document.querySelectorAll("footer")] }));
   assert.deepEqual(parsed.filter(/** Keeps pages that do not render exactly one footer. */ ({ found }) => found.length !== 1).map(/** Names the page. */ ({ file }) => file), [], "these built pages do not render exactly one footer");
-  const footers = parsed.map(/** Takes each page's single footer as HTML and as the text it shows. */ ({ file, found }) => ({ file, html: found[0].outerHTML, text: found[0].textContent }));
+  const footers = parsed.map(/** Compares footer markup after removing the optional consent control. */ ({ file, found: [footer] }) => {
+    const original = footer.outerHTML;
+    const text = footer.textContent;
+    footer.querySelector("[data-analytics-choices]")?.remove();
+    return { file, html: footer.outerHTML, original, text };
+  });
   assert.ok(footers.length >= 4, `only ${footers.length} built pages have a footer`);
   const odd = footers.filter(/** Keeps footers that differ from the first page's. */ ({ html }) => html !== footers[0].html).map(/** Names the page. */ ({ file }) => file);
   assert.deepEqual(odd, [], `these pages render a footer that differs from ${footers[0].file}`);
@@ -1004,11 +1049,10 @@ test("every built page renders one identical footer of plain links", () => {
   for (const anchor of anchors) assert.ok(!anchor.classList.contains("button"), `${anchor.textContent} is styled as a button`);
   // Review finding shown invalid: an exact href set would fail each time a page adds its row to SiteFooter.astro's registry,
   // which that registry invites, and STA-347 asks only that Harbor stay out of the footer.
-  // Review finding shown invalid: a failure already prints this one-line footer as `actual`, so quoting the match adds
-  // nothing, and the first page stands for all because `odd` above fails on any footer that differs from it.
-  assert.doesNotMatch(footers[0].html, /harbor/i, "the footer names or links to Harbor");
-  // Inline tags can split the name in the HTML, as `Har<strong>bor</strong>`, so the shown text is searched too.
-  assert.doesNotMatch(footers[0].text, /harbor/i, "the footer's text names Harbor");
+  for (const { file, original, text } of footers) {
+    assert.doesNotMatch(original, /harbor/i, file + " footer names or links to Harbor");
+    assert.doesNotMatch(text, /harbor/i, file + " footer text names Harbor");
+  }
 });
 
 /** Reads each built page as a `[file, html]` pair. */

@@ -133,7 +133,8 @@ failed that way while older commits sat built and unshipped.
    pending `ge-release-healer-deadline-*.timer` units with a fresh `20m5s` deadline
    for `ge-release-healer.service` ([STA-1135](https://linear.app/standard-environments/issue/STA-1135)).
    The healer can rerun eligible CI or Build runs for the tip and dispatch a missing
-   landing deploy. Failed push CI and Migrate remain outside its scope.
+   landing deploy. It acts on the CI or Build decision before reading landing's push paths
+   from the tip it is comparing. Failed push CI and Migrate remain outside its scope.
    `DEPLOY_PAUSED` holds the landing dispatch, not CI or Build repair.
 8. **An hourly tick ships `main`'s newest built commit** (recommended defaults taken 2026-12-11, hourly since
    2026-12-14, the newest built commit since 2026-12-23; STA-582 / run 12-10-26-mac-i).
@@ -299,8 +300,8 @@ failed that way while older commits sat built and unshipped.
   The healer no longer retries it and nothing alerts: the orchestrator following each
   release is the only detector, and a new release of the newest built commit repairs it.
 - Prereleases count: publishing one ships it like any other release.
-- The landing site's `deploy-landing.yml` still deploys on merges that touch
-  `landing/`, since it is a separate Worker this decision does not cover.
+- The landing site's `deploy-landing.yml` still deploys its separate Worker on merges that
+  change `landing/` or a shared public-docs or consent input listed in the workflow's push paths.
 - Beast runs the healer from the released commit, so the one live when this change
   merges still dispatches Migrate for `main`'s tip about 20 minutes after its chain
   stops. That deploys the merge carrying this change, and its `release.sh` links the new

@@ -1,0 +1,25 @@
+---
+const analyticsRevision = "December 29, 2026";
+const dates = {
+  privacy: {
+    effectiveLabel: "Effective date",
+    effective: "December 3, 2026",
+    updatedLabel: "Last updated",
+    updated: analyticsRevision,
+  },
+  terms: {
+    effectiveLabel: "Effective Date",
+    effective: analyticsRevision,
+    updatedLabel: "Last Updated",
+    updated: analyticsRevision,
+  },
+};
+
+/** Which legal page's approved effective and revision dates to show. */
+interface Props {
+  policy: keyof typeof dates;
+}
+
+const { effectiveLabel, effective, updatedLabel, updated } = dates[Astro.props.policy];
+---
+<p>{effectiveLabel}: {effective}<br />{updatedLabel}: {updated}</p>

@@ -2,14 +2,14 @@
 import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
 /** Privacy policy for information sent through the service and the contact form. */
 import Header from "../components/Header.astro";
-import SiteFooter from "../components/SiteFooter.astro";
+import LegalDates from "../components/LegalDates.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
 // Review note (PR 3170, finding shown invalid): this page names what is recorded and promises no
 // filtering of it. The recorder replaces only a literal provider key of eight or more characters
 // (infra/litellm/callbacks/ge_call_records.py `encode`); the API keys guide states that limit.
 ---
-<Base title={`Privacy policy · ${SITE_NAME}`} description={`How ${SITE_NAME} records information sent through the service and contact form.`}>
+<Base title={`Privacy policy · ${SITE_NAME}`} description={`How ${SITE_NAME} handles site analytics and information you send through the service and contact form.`}>
   <Header />
   <main id="main" class="post">
     <div class="postHead">
@@ -17,7 +17,7 @@ import "../styles/blog.css";
       <p class="dek">How we handle information you send through Standard Environments.</p>
     </div>
     <div class="prose">
-      <p>Effective date: December 3, 2026</p>
+      <LegalDates policy="privacy" />
       <p>Standard Environments LLC is a Florida limited liability company. The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results. For calls routed through the hosted gateway, when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records from the first call after the gateway has the change. By using Standard Environments, you agree to this data handling. If you are not comfortable with this data handling, please do not use the service.</p>
 
       <p>When you sign in, the service receives an account identifier from your identity provider and stores it to recognize your account. It also stores your email address when provided for account display. Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them.</p>
@@ -39,6 +39,12 @@ import "../styles/blog.css";
       <h2>Usage logs</h2>
       <p>The service logs each API request's route, status and timings, with your account identifier when the request is authenticated. When you are signed in, it also logs each page you open (its path, without any query string) and how long the page takes to load. We use these logs to see how the service is used and how fast it runs.</p>
 
+      <h2 id="site-analytics">Site analytics</h2>
+      <p>We use Google Analytics and PostHog only after you choose Allow analytics. Google Analytics measures visits to public pages and how visitors find us. It receives the page address without the query string and can receive campaign labels from a link. We use this information to fix the product and see which ads work.</p>
+      <p>PostHog measures what you click and where you get stuck in the signed-in app. We tie that activity to your account. Session recordings hide what you type and skip API keys, billing, traces, private benchmarks or account pages.</p>
+      <p>Cloudflare Web Analytics counts visits on all pages without cookies. Server logs still record which pages you open when you are signed in, so we can run the service. Choosing No thanks leaves those counts and logs in place.</p>
+      <p>Use Analytics choices in the footer to change your choice. We keep it in a cookie for 180 days and share it between the public site and the app. Choose No thanks to stop optional analytics and clear Google's and PostHog's cookies.</p>
+
       <h2>Blog comments</h2>
       <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count. The count covers ten minutes. Expired entries are removed in batches as later comments are posted, so an entry can stay stored for longer than ten minutes, and a later comment from the same visitor renews the entry instead of removing it.</p>
 
@@ -50,5 +56,4 @@ import "../styles/blog.css";
       <p>Questions about this policy can go to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}.</p>
     </div>
   </main>
-  <SiteFooter />
 </Base>
