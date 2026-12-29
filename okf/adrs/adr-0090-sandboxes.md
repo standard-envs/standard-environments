@@ -123,6 +123,12 @@ person's SSH or command connection starts a stopped sandbox; service connections
 browser terminals and ports do not. Opened ports are accessible to signed-in people
 only, rather than publicly, to restrict access.
 
+Deleting a stopped sandbox with its files saved applies the same enrollment and
+prepaid credit checks as starting it; refusal returns HTTP 402. An internal payer is
+exempt from these billing requirements. Deleting without saving skips those checks
+and does not start the stopped sandbox. At its 59-day expiry, an unenrolled,
+unfunded or suspended sandbox is deleted without starting or saving its files.
+
 Whatever `network` says, a sandbox cannot send on TCP port 25: the sandbox network denies
 it on every machine, because a sandbox machine and a container on it both reached a mail
 server on that port when measured on 2026-12-23. That rule leaves ports 465 and 587 alone.
