@@ -350,6 +350,8 @@ class ActorPass:
 
     def _row(self, seat: str, part: _Part) -> dict[str, Any]:
         """One stored row."""
+        # Review finding (a trace too large to keep is unavailable, with a cost) shown
+        # invalid: the status is the document's, so the save keeps an earlier one.
         document = part.document or {"trace_status": "unavailable"}
         metrics = document.setdefault("metrics", {})
         available = document["trace_status"] == "available"
