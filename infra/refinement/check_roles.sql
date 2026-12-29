@@ -6,6 +6,10 @@ DECLARE
   made boolean := after OR EXISTS (SELECT FROM pg_roles WHERE rolname IN ('t2s_maker', 't2s_logins'))
                         OR to_regnamespace('t2s_shared') IS NOT NULL;
   jobs boolean := after OR to_regrole('t2s_jobs') IS NOT NULL;
+  -- On Cloud SQL its own superuser counts as the giver of what cloudsqlsuperuser gives, and whoever creates a
+  -- role does not become its admin. On plain Postgres both are the other way round.
+  google boolean := EXISTS (SELECT FROM pg_roles WHERE oid = 10 AND rolname = 'cloudsqladmin');
+  giver text := CASE WHEN google THEN 'the first superuser' ELSE 'cloudsqlsuperuser' END;
   difference text;
 BEGIN
   WITH
@@ -62,7 +66,8 @@ BEGIN
       WHERE datname = current_database()
     UNION ALL SELECT format('schema %s belongs to %s', nspname, name) FROM pg_namespace n JOIN who ON who.oid = nspowner
       WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'
-    UNION ALL SELECT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
+    -- Once each: in a new database Cloud SQL gives cloudsqlsuperuser by name what it has on public as the owner.
+    UNION ALL SELECT DISTINCT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
         CASE WHEN is_grantable THEN ', who may pass it on' END)
       FROM acl, aclexplode(items) x JOIN who e ON e.oid = x.grantee JOIN who g ON g.oid = x.grantor
     -- Everything of a person's, whatever its kind, belongs to that person, and only its owner has a right to it.
@@ -123,10 +128,8 @@ BEGIN
     UNION ALL SELECT unnest(ARRAY[
       'role t2s_maker may: create roles, inherit',
       'role t2s_logins may: inherit',
-      'cloudsqlsuperuser is in t2s_maker: admin, by the first superuser',
-      'cloudsqlsuperuser is in t2s_maker: set, by cloudsqlsuperuser',
-      'cloudsqlsuperuser is in t2s_logins: admin, by the first superuser',
-      format('%s is in t2s_logins: inherit, set, by cloudsqlsuperuser', current_setting('t2s.service')),
+      format('cloudsqlsuperuser is in t2s_maker: set, by %s', giver),
+      format('%s is in t2s_logins: inherit, set, by %s', current_setting('t2s.service'), giver),
       'the database: CONNECT to t2s_logins, by cloudsqlsuperuser',
       'the database: CREATE to t2s_maker, by cloudsqlsuperuser',
       'schema t2s_shared belongs to cloudsqlsuperuser',
@@ -143,9 +146,10 @@ BEGIN
       'function make_owner: EXECUTE to t2s_logins, by t2s_maker']) WHERE made
     UNION ALL SELECT unnest(ARRAY[
       'role t2s_jobs may: inherit',
-      'cloudsqlsuperuser is in t2s_jobs: admin, by the first superuser',
-      't2s_maker is in t2s_jobs: admin, by cloudsqlsuperuser',
+      format('t2s_maker is in t2s_jobs: admin, by %s', giver),
       'the database: CONNECT to t2s_jobs, by cloudsqlsuperuser']) WHERE jobs
+    UNION ALL SELECT format('cloudsqlsuperuser is in %s: admin, by the first superuser', name)
+      FROM (VALUES ('t2s_maker', made), ('t2s_logins', made), ('t2s_jobs', jobs)) x(name, there) WHERE there AND NOT google
     UNION ALL SELECT format(f, name, args, config) FROM (VALUES
         ('drop_owner', 'pg_catalog.text', ', createrole_self_grant=, lock_timeout=0'),
         ('open_job', 'pg_catalog.text,pg_catalog.text,pg_catalog.text,timestamp with time zone', ', createrole_self_grant='),
