@@ -9,6 +9,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from typing import Any
 from uuid import UUID
 
@@ -71,6 +72,7 @@ from ge_core.harbor.trajectory_metrics import (
     metric_sum,
     trajectory_metrics,
 )
+from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import ModelPrice
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
@@ -221,6 +223,23 @@ def _trace_calls(
     if usage.get("total_cached_tokens") == sum(c.cache_read or 0 for c in calls):
         return [replace(c, cache_read=c.cache_read or 0) for c in calls]
     return calls
+
+
+def _split(
+    resolved: ResolvedTrialArtifacts, under: str
+) -> Callable[[str], ResolvedTrialArtifacts]:
+    """*resolved* with only the stored files of one folder in *under*, all listed in one
+    pass: a pass for each of 800 steps took 3 s. A local tree is walked by folder."""
+    if (tree := resolved.tree) is None:
+        return lambda _: resolved
+    start = f"{resolved.trial_dir.as_posix()}/{under}"
+    found: defaultdict[str, dict[str, LayerEntry]] = defaultdict(dict)
+    for path, entry in tree.entries.items():
+        if path.startswith(start):
+            found[path[len(start) :].partition("/")[0]][path] = entry
+    return lambda name: replace(
+        resolved, tree=replace(tree, entries=found.get(name, {}))
+    )
 
 
 def _read_json(resolved: ResolvedTrialArtifacts, step: str, name: str) -> Any:
@@ -422,8 +441,10 @@ class ActorPass:
     #: Masks what the run's own scrubber knows, before anything is kept.
     mask: Callable[[str], str]
     #: Bytes of documents that may still be kept; a trajectory past them is unread.
+    #: The documents of 200 seats held 715 MB without it (2026-12-29).
     room: int
-    traces: dict[tuple[str, str], _Trace | None] = field(default_factory=dict)
+    #: By phase, then actor; None for a trajectory that could not be read.
+    traces: dict[str, dict[str, _Trace | None]] = field(default_factory=dict)
 
     @staticmethod
     def scope(path: str) -> tuple[str, str] | None:
@@ -435,6 +456,12 @@ class ActorPass:
         *_, seat, _file = parts = path.split("/")
         return (parts[1] if parts[0] == "steps" else ""), seat
 
+    def expect(self, paths: Iterable[str]) -> None:
+        """Note each trajectory the trial lists, so one its reader refuses leaves its
+        actor's totals incomplete rather than too small."""
+        for step, actor in filter(None, map(self.scope, paths)):
+            self.traces.setdefault(step, {}).setdefault(actor, None)
+
     def observe(
         self,
         path: str,
@@ -443,14 +470,13 @@ class ActorPass:
     ) -> None:
         """Keep the counts of a trajectory its reader holds, under the totals its file
         *sealed*; one past the projection limits or the `room` is unread. Blocking."""
-        scope = self.scope(path)
-        if scope is None:
+        if (scope := self.scope(path)) is None:
             return
+        step, actor = scope
         # Review finding (other sources' totals are lost) shown invalid: a seat's or a
         # step's path is one file. Only the trial's own path joins several.
         if sealed:
             document = {**document, "final_metrics": sealed[0]}
-        self.traces[scope] = None
         try:
             compact = scrub_structure(compact_trajectory(document), self.mask)
         except TraceProjectionLimitExceeded:
@@ -460,16 +486,19 @@ class ActorPass:
             return
         self.room -= size
         usage = trajectory_metrics(document)
-        calls = _trace_calls(document, usage, self.routes.get(scope[1]))
-        self.traces[scope] = _Trace(compact, usage, calls)
+        calls = _trace_calls(document, usage, self.routes.get(actor))
+        self.traces.setdefault(step, {})[actor] = _Trace(compact, usage, calls)
 
     def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
         """Every row of the trial, reading its hub and session files once. Blocking."""
-        steps = list(dict.fromkeys([*self.steps, *(s for s, _ in self.traces if s)]))
-        parts = {step: self._seats(resolved, step) for step in steps}
+        steps = list(dict.fromkeys([*self.steps, *filter(None, self.traces)]))
+        files = _split(resolved, "steps/")
+        # The hub also logs calls it could not name a seat for.
+        seats = {*self.members, *chain.from_iterable(self.traces.values())} - {""}
+        parts = {step: self._seats(files(step), step, seats) for step in steps}
         # As `parse_team_evidence`: the whole trial's folder when no step holds a seat.
         if not any(parts.values()):
-            parts[""] = self._seats(resolved, "")
+            parts[""] = self._seats(resolved, "", seats)
         rows = [
             self._row(step, seat, part)
             for step, found in parts.items()
@@ -477,7 +506,7 @@ class ActorPass:
             for seat, part in found.items()
         ]
         rows += [
-            self._row(step, "", self._phase(resolved, step, parts[step]))
+            self._row(step, "", self._phase(files(step), step, parts[step]))
             for step in steps
         ]
         for seat in sorted({*self.members, *(s for f in parts.values() for s in f)}):
@@ -486,20 +515,24 @@ class ActorPass:
             rows.append(self._row("", seat, part))
         return rows
 
-    def _seats(self, resolved: ResolvedTrialArtifacts, step: str) -> dict[str, _Part]:
-        """Each seat with a trace or a hub record in one step, or in the whole trial."""
-        hub = _read_hub(resolved, step, self.routes)
-        seats = {seat for phase, seat in self.traces if seat and phase == step}
-        seats |= {*hub.calls, *hub.seats, *hub.usage}
-        # The hub also logs calls it could not name a seat for.
-        seats &= {*self.members, *seats.intersection(s for _, s in self.traces)}
-        return {seat: self._seat(resolved, step, seat, hub) for seat in sorted(seats)}
+    def _seats(
+        self, resolved: ResolvedTrialArtifacts, step: str, seats: Collection[str]
+    ) -> dict[str, _Part]:
+        """Each of *seats* with a trace or a hub record in one step, or in the whole
+        trial."""
+        files = _split(resolved, f"steps/{step}/agent/" if step else "agent/")
+        hub = _read_hub(files("hub"), step, self.routes)
+        found = {*self.traces.get(step, {}), *hub.calls, *hub.seats, *hub.usage}
+        return {
+            seat: self._seat(files(seat), step, seat, hub)
+            for seat in sorted(found.intersection(seats))
+        }
 
     def _seat(
         self, resolved: ResolvedTrialArtifacts, step: str, seat: str, hub: _Hub
     ) -> _Part:
         """One seat in one step, or in the whole of a trial without steps."""
-        trace = self.traces.get((step, seat))
+        trace = self.traces.get(step, {}).get(seat)
         document = trace.document if trace else None
         usage = trace.usage if trace else {}
         own = tuple(usage.get(key) for key in _TOKENS.values())
@@ -524,13 +557,24 @@ class ActorPass:
             hubs = sealed["usd"] is None
             cost = _own_cost(amount, max(asked if hubs else traced_calls, 1))
         else:
-            missing = max(asked - hub.logged[seat], 0) if seat in hub.calls else 0
+            counted = seat in hub.calls or not calls
+            missing = max(asked - hub.logged[seat], 0) if counted else 0
             cost = seat_cost(
                 calls,
                 prices=self.prices,
                 route=self.routes.get(seat),
                 total_requests=sum(c.requests for c in calls) + missing,
             )
+            if not calls and summary is not None and summary.cost_usd is not None:
+                # No call to price: the hub's own sum over those it priced.
+                priced = max(missing - (summary.unpriced_requests or missing), 0)
+                if priced:
+                    cost = replace(
+                        cost,
+                        known_subtotal_usd=summary.cost_usd,
+                        priced_calls=priced,
+                        cost_source="measured",
+                    )
             cost = _or_harness(cost, usage)
         life = hub.seats.get(seat, {})
         launched = {
@@ -562,7 +606,7 @@ class ActorPass:
         """One step: its seats added up, or its only agent's trace, under Harbor's own
         usage and times. Seats run several models, so a team's step has no TTFT."""
         record = self.steps.get(step, {})
-        trace = self.traces.get((step, ""))
+        trace = self.traces.get(step, {}).get("")
         if seats:
             part = self._total(seats)
         else:
@@ -585,7 +629,7 @@ class ActorPass:
         for column in _TOKENS:
             if (count := metric_number(result.get(column), count=True)) is not None:
                 part.figures[column] = int(count)
-        traces = [t for (phase, _), t in self.traces.items() if phase == step]
+        traces = self.traces.get(step, {}).values()
         guess = harness_estimate_total(
             {
                 "trajectories": [{"metrics": t.usage if t else {}} for t in traces],

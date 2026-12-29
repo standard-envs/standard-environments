@@ -538,6 +538,8 @@ async def save_trial_display(
                 phase=AGENT_PHASE,
             ),
         )
+        if actors is not None:
+            actors.expect(paths)
         paths = list(
             dict.fromkeys(
                 [

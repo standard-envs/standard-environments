@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -40,7 +40,7 @@ from ge_api.services.actor_metrics import ActorPass
 from ge_api.services.session_ttft import TimedCalls
 from ge_api.services.trace_metrics import compact_trajectory
 from ge_api.services.trace_tool_metrics import MAX_TOOL_MAP_ENTRIES
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, StoredTree
 from ge_cli_core.scrubber import Scrubber
 from ge_core.harbor.team_evidence import parse_team_evidence, step_records
 from ge_core.ports.model_gateway import ModelPrice
@@ -663,11 +663,98 @@ def _extract(
         str,
         trial_display.MAX_TRIAL_BYTES,
     )
-    for path in sorted(root.rglob("trajectory.json")):
-        name = path.relative_to(root).as_posix()
+    names = [
+        path.relative_to(root).as_posix()
+        for path in sorted(root.rglob("trajectory.json"))
+    ]
+    actors.expect(names)
+    for name in names:
         if actors.scope(name):
             trial_display.extract_playback(artifacts, name, str, actors.observe)
     return {(row["phase"], row["actor"]): row for row in actors.rows(artifacts)}
+
+
+@pytest.mark.parametrize(
+    ("entry", "counted"),
+    [
+        ({"unpriced": 1}, (None, None, 2, 3, 0.2)),
+        ({"unpriced": 3, "usd": 0}, (None, None, 0, 3, None)),
+    ],
+    ids=["part priced", "none priced"],
+)
+def test_a_hub_that_kept_no_call_log_still_counts_its_calls(
+    tmp_path: Path, entry: dict[str, Any], counted: tuple[Any, ...]
+) -> None:
+    """Its summary says how many calls there were and what the priced ones cost, also
+    when the log is there but cannot be read."""
+    for number, log in enumerate(({}, {"agent/hub/model_calls.json": b"{"})):
+        _write(tmp_path / str(number), {**_hub_usage(**entry), **log})
+        row = _extract(tmp_path / str(number))[("", "dev")]
+        known = row["document"]["metrics"].get("known_cost_usd", {}).get("value")
+        assert (*_picked(row, *COST), known) == counted
+
+
+async def test_a_step_whose_trajectory_is_unreadable_leaves_no_whole_total(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """The seat ran in both steps, so the figures of one are not its total."""
+    bad = {"steps/check/agent/dev/trajectory.json": b"{"}
+    good = {"steps/build/agent/dev/trajectory.json": DEV_BUILD}
+    _write(tmp_path / "trial", {**good, **bad})
+    run = SavedRun(
+        {"step_results": [{"step_name": "build"}, {"step_name": "check"}]},
+        seats=("dev",),
+    )
+    await prepare(run)
+    states = {key: row["status"] for key, row in run.actor_rows.items()}
+    assert states[("build", "dev")] == "available"
+    assert (states[("check", "dev")], states[("", "dev")]) == ("unavailable",) * 2
+    assert run.actor_rows[("", "dev")]["n_input_tokens"] is None
+
+
+@pytest.mark.parametrize(
+    ("homes", "seats", "passes"),
+    [
+        ([f"steps/s{n}/agent" for n in range(20)], ["dev"], 1),
+        (["agent"], [f"dev{n}" for n in range(20)], 2),
+        ([f"steps/s{n}/agent" for n in range(20)], [], 2),
+    ],
+    ids=["steps", "seats", "no team"],
+)
+def test_a_trials_files_are_listed_once_for_all_its_parts(
+    homes: list[str], seats: list[str], passes: int
+) -> None:
+    """Building the rows of 800 steps took 3 s when each step went through all files."""
+
+    class Listed(dict[str, Any]):
+        """Stored entries that count how often they are gone through."""
+
+        passes = 0
+
+        def items(self) -> Any:
+            """Count one pass over the entries."""
+            self.passes += 1
+            return super().items()
+
+        def __iter__(self) -> Any:
+            """Count one pass over the paths."""
+            self.passes += 1
+            return super().__iter__()
+
+    folders = [f"{home}/{seat}" for home in homes for seat in seats] or homes
+    root = PurePosixPath("job/trial")
+    entries = Listed({f"{root}/{folder}/{CODEX}": MagicMock() for folder in folders})
+    tree = StoredTree(MagicMock(), entries)
+    artifacts = ResolvedTrialArtifacts(
+        uuid4(), root, root.parent, "team-harness" if seats else "codex", tree=tree
+    )
+    members: dict[str, str | None] = dict.fromkeys(seats, "codex")
+    actors = ActorPass(uuid4(), "rev", {}, members, {}, {}, str, 1)
+    paths = [f"{folder}/trajectory.json" for folder in folders]
+    actors.expect(paths)
+    rows = {(row["phase"], row["actor"]) for row in actors.rows(artifacts)}
+    assert rows >= set(filter(None, map(actors.scope, paths)))
+    assert entries.passes == passes
 
 
 async def test_seat_files_beside_a_steps_folder_keep_their_hub_and_session(

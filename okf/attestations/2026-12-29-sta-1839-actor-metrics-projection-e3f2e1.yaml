@@ -77,8 +77,8 @@
   details: "STA-1839: seat_tokens and seat_recorded_cost are public names now; their rules did not change."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T05:54:55.450830Z"
+  at: "2026-12-29T06:38:48.047243Z"
   kind: reread
   status: pass
-  method: "Read the section 'Seat and step metrics' against actor_metrics.py (actor_pass, ActorPass, current_actor_trials, lock_actor_rows, save_actor_rows, refresh_seat_ttft), seat_cost.py, team_evidence.seat_recorded_cost, harness_estimate_total, display_purge.py, save_trial_display's room and task_history._project. The rest of the note was not re-read."
-  details: "STA-1839: seats' and steps' metrics are stored by display preparation, with their owners' cost rules, the run's own masking, a 128 MiB limit per trial, one lock order, and a new preparation when an import adds a seat."
+  method: "Read the cost bullet of 'Seat and step metrics' again against ActorPass._seat, seat_cost and seat_recorded_cost, and the section's other lines against actor_metrics.py (_split, ActorPass.expect, observe, rows, _seats, _phase, _total) and save_trial_display. The rest of the note was not re-read."
+  details: "STA-1839: seats' and steps' metrics are stored by display preparation; a seat with no call to price takes its counts and partial sum from its hub's usage.json, and a listed trajectory that cannot be read leaves its totals unavailable."
