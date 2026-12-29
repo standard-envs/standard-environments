@@ -249,12 +249,8 @@ it("shows both changed hunks and collapses the unchanged lines between them", as
   expect(within(diff).queryByText("common 4")).toBeNull();
 });
 
-it.each([
-  ["", "new", "+ new"],
-  ["same", "same\n", "+"],
-  ["same\n", "same", "-"],
-  ["same\nnext", "same\r\nnext", "+ same␍"],
-])("shows line changes for empty or newline-only text differences", async (original, current, changedLine) => {
+/** Open the inline comparison of two versions of instruction.md. */
+async function compareText(original: string, current: string) {
   app({
     origFiles: { "instruction.md": { body: { binary: false, truncated: false, text: original } } },
     gitFiles: {
@@ -267,8 +263,36 @@ it.each([
 
   const files = await screen.findByRole("region", { name: "Task files" });
   await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
-  const diff = await within(files).findByLabelText("Unified line diff");
-  expect(within(diff).getByText(changedLine)).toBeInTheDocument();
+  return within(files).findByLabelText("Unified line diff");
+}
+
+it.each([
+  ["", "new", ["+ new"]],
+  ["same", "same\n", ["  same", "+ "]],
+  ["same\n", "same", ["  same", "- "]],
+  ["same\nnext", "same\r\nnext", ["- same", "+ same␍", "  next"]],
+] as const)("shows line changes for empty or newline-only text differences", async (original, current, lines) => {
+  const diff = await compareText(original, current);
+  expect(Array.from(diff.querySelectorAll("[data-diff-row]"), (row) => row.textContent)).toEqual(lines);
+});
+
+it.each([
+  ["trailing spaces", "two words", "two words  ", ["- two words", "+ two words··"]],
+  ["a tab", "foo\t", "foo", ["- foo→", "+ foo"]],
+  ["a carriage return", "foo\rbar", "foobar", ["- foo␍bar", "+ foobar"]],
+  ["mixed whitespace", "a\tb \r\nold \t \r", "a\tb \r\n\tnew  \r", ["  a→b·␍", "- old·→·␍", "+ →new··␍"]],
+] as const)("makes %s visible in the diff", async (_, original, current, lines) => {
+  const diff = await compareText(original, current);
+  expect(Array.from(diff.querySelectorAll("[data-diff-row]"), (row) => row.textContent)).toEqual(lines);
+});
+
+it("highlights generated whitespace markers and leaves literal symbols unmarked", async () => {
+  const diff = await compareText("ctx\t \r\n→·␍", "ctx\t \r\n\t \r");
+  const [context, removed, added] = diff.querySelectorAll("[data-diff-row]");
+  expect(context.querySelector("mark")?.textContent).toBe("→·␍");
+  expect(removed.textContent).toBe("- →·␍");
+  expect(removed.querySelector("mark")).toBeNull();
+  expect(added.querySelector("mark")?.textContent).toBe("→·␍");
 });
 
 it("switches between Original, Current (Git), and Compare views with Tests filter, exact equality, and non-text guards", async () => {

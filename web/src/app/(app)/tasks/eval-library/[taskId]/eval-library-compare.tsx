@@ -37,6 +37,7 @@ type FilesMode = "original" | "current" | "compare";
 const EVAL_FOLDER_PATTERN = /^evals\/[^/\0\\]+$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 // 2026-12-29, PR #5119: 4,000 rewritten lines used ~296 MiB / 1.26s in the Myers trace.
+// At 2,000 total (1,000 replaced per side), diffSequence took 66–107 ms on Node 24.22.1.
 const MAX_DIFF_SPAN_LINES = 2_000;
 const DIFF_CONTEXT_LINES = 3;
 const COMMITTED_TEST_ENTRYPOINTS = [
@@ -602,6 +603,7 @@ function boundedLineDiff(original: string, current: string): DiffRow[] | null {
 
   const oldMid = oldLines.slice(prefix, oldLines.length - suffix);
   const newMid = newLines.slice(prefix, newLines.length - suffix);
+  // Count even unchanged lines between distant edits to bound both inputs before Myers runs.
   if (oldMid.length + newMid.length > MAX_DIFF_SPAN_LINES) return null;
 
   const rows: DiffRow[] = [];
@@ -636,6 +638,33 @@ function boundedLineDiff(original: string, current: string): DiffRow[] | null {
   return rows;
 }
 
+/** Highlight tabs, carriage returns and trailing spaces while leaving literal symbols unmarked. */
+function displayDiffText(text: string) {
+  const parts: React.ReactNode[] = [];
+  let start = 0;
+  for (const match of text.matchAll(/[ \t\r]+/g)) {
+    const run = match[0];
+    const end = match.index + run.length;
+    let markers = run.replaceAll("\t", "→").replaceAll("\r", "␍");
+    if (end === text.length) markers = markers.replaceAll(" ", "·");
+    if (markers === run) continue;
+    parts.push(text.slice(start, match.index));
+    parts.push(
+      <mark
+        key={match.index}
+        className="bg-accent-dim text-accent underline decoration-dotted"
+        title="→ tab, ␍ carriage return, · trailing space"
+      >
+        {markers}
+      </mark>,
+    );
+    start = end;
+  }
+  if (start === 0) return text;
+  parts.push(text.slice(start));
+  return parts;
+}
+
 /** Display one unified diff in a scrollable, selectable text region. */
 function UnifiedDiffLines({ rows }: { readonly rows: readonly DiffRow[] }) {
   return (
@@ -647,7 +676,12 @@ function UnifiedDiffLines({ rows }: { readonly rows: readonly DiffRow[] }) {
             data-diff-row=""
             className={cn("whitespace-pre px-4", row.kind === "insert" && "bg-ok-dim text-ok", row.kind === "delete" && "bg-err-dim text-err", row.kind === "skip" && "text-muted")}
           >
-            {row.kind === "skip" ? `… ${row.count} unchanged lines …` : `${row.kind === "insert" ? "+" : row.kind === "delete" ? "-" : " "} ${row.text.replaceAll("\r", "␍")}`}
+            {row.kind === "skip" ? `… ${row.count} unchanged lines …` : (
+              <>
+                {row.kind === "insert" ? "+ " : row.kind === "delete" ? "- " : "  "}
+                {displayDiffText(row.text)}
+              </>
+            )}
           </div>
         ))}
       </pre>
