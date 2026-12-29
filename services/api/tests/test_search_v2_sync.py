@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -436,7 +435,7 @@ async def test_empty_start_ready_access_and_reconnect(tmp_path: Path) -> None:
     try:
         coordinator.resync()
         await _settle(coordinator)
-        assert asks.await_count == 1
+        assert asks.await_count == 0
         with pytest.raises(SearchV2Unavailable):
             holder.current()
         first = await publish(5)
@@ -451,14 +450,14 @@ async def test_empty_start_ready_access_and_reconnect(tmp_path: Path) -> None:
         assert not (await holder.current().read_revision(session)).accepts(binding)
         coordinator.resync()
         await _settle(coordinator)
-        assert asks.await_count == 1
+        assert asks.await_count == 0
         assert seen == [first, first]
         second = await publish(6)
         session.execute.return_value.one.return_value = (7, 13)
         coordinator.resync()
         await _settle(coordinator)
         assert seen == [first, first, second]
-        assert asks.await_count == 2
+        assert asks.await_count == 0
     finally:
         await coordinator.close()
     with pytest.raises(SearchV2Unavailable):
@@ -466,32 +465,20 @@ async def test_empty_start_ready_access_and_reconnect(tmp_path: Path) -> None:
 
 
 @pytest.mark.timeout(2, func_only=True)
-async def test_busy_build_wake_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An in-flight ask gets one follow-up for a burst, even after a failed send."""
+async def test_changed_notice_does_not_request_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Content notices leave the paused Search v2 builder idle."""
     monkeypatch.setattr(catalog_search, "_RETRY_DELAYS", (0.0,))
-    started, finish = asyncio.Event(), asyncio.Event()
-    calls = 0
-
-    async def ask() -> None:
-        """Fail once and hold the retry open until the burst has arrived."""
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise OSError("Temporal unavailable")
-        started.set()
-        await finish.wait()
-
+    ask = AsyncMock()
     coordinator = sync.SearchV2Coordinator(
         MagicMock(), Mock(spec=SearchV2Holder), ask, Mock()
     )
     try:
-        coordinator.receive_changed(None, 1, "search_v2_content_changed", "")
-        await started.wait()
-        for _ in range(5):
+        for _ in range(3):
             coordinator.receive_changed(None, 1, "search_v2_content_changed", "")
-        finish.set()
         await _settle(coordinator)
-        assert calls == 3
+        assert ask.await_count == 0
     finally:
         await coordinator.close()
 

@@ -227,9 +227,10 @@ a 2 min gap, as that note describes.
 The same queue runs `SearchV2IndexWorkflow` under a separate ID, by default
 `search-v2/catalog-search-index.<deployment>`. An `ask` during the activity
 requests one more pass. The workflow continues as new when Temporal suggests
-it before a pass. The `search_v2_build` activity uses `RESTART_SAFE` and checks
-[what is owed](catalog-search-index.md#publishing-and-refreshing-search-v2)
-on each attempt, including after a worker restart.
+it before a pass. The `search_v2_build` activity uses `RESTART_SAFE`, remains
+registered so existing histories replay, and currently returns immediately
+without checking or building so in-flight workflows drain cleanly pending
+chunked, batched builds ([Search v2](catalog-search-index.md#publishing-and-refreshing-search-v2)).
 
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so

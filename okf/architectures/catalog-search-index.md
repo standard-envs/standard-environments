@@ -161,18 +161,21 @@ Migration `e7c153e1bd42` creates the table and its lookup index. The v1
 worker prunes rows in its own table, `catalog_search_indexes`.
 
 Each API process subscribes before checking for a stored pair. On the
-first connection and each reconnect, it starts a load and an independent
-build check in the background. Startup can proceed without a pair.
-Both reads match schema, normalizer and taxonomy versions. They choose the
-highest content generation, breaking ties by latest build time and then
+first connection and each reconnect, `resync()` starts a load in the
+background without waking the build checker. Startup can proceed without a
+pair. Both reads match schema, normalizer and taxonomy versions. They choose
+the highest content generation, breaking ties by latest build time and then
 greatest manifest digest. A late build of an older snapshot cannot win
 by finishing last.
 
-The API requests a build when the check finds no compatible row or newer
-content, and on each `search_v2_content_changed` notice. Concurrent requests
-share a [control workflow](temporal-orchestration.md). The worker checks
-again before building. A ready notice prompts a fresh lookup, so its payload
-cannot choose the pair. Failed checks, requests and loads retry with backoff.
+Search v2 build requests and execution are paused pending chunked, batched
+builds (after the 2026-12-29 outage at `publish_search_v2_index`).
+`SearchV2Coordinator.receive_changed()` returns without waking the asker,
+and `SearchV2Activities.build()` returns immediately so in-flight
+[control workflows](temporal-orchestration.md) drain cleanly. The v1
+`CatalogSearchHolder` and `CatalogSearchIndexWorkflow` remain active. A
+ready notice still prompts a fresh lookup, so its payload cannot choose the
+pair. Failed loads retry with backoff.
 See [live events](live-events.md) for access changes and subscriber wakes.
 
 ## Loading a Search v2 pair

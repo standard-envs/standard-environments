@@ -6,9 +6,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
 
-from ge_api.services.search_v2_sync import publish_and_announce, search_v2_build_owed
 from ge_core.ports.storage import ObjectStorage
-from ge_worker.activity_heartbeat import heartbeating
 
 
 @dataclass
@@ -21,9 +19,6 @@ class SearchV2Activities:
 
     @activity.defn(name="search_v2_build")
     async def build(self) -> None:
-        """Skip delayed asks and retries whose generation has already landed."""
-        async with heartbeating():
-            async with self.sessions() as session:
-                if not await search_v2_build_owed(session):
-                    return
-            await publish_and_announce(self.sessions, self.storage, self.workspace)
+        """Drain in-flight Search v2 builds without running the unchunked builder."""
+        # Paused after 2026-12-29 outage (search_v2_build.py:288), pending chunking.
+        return
