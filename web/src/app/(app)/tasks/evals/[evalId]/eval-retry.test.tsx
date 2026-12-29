@@ -101,13 +101,17 @@ it("keeps fixed settings and a tab's request across a lost answer, linking the c
   page.unmount();
   state.postStatus = 200;
   open();
-  expect(await screen.findByLabelText("Builder sign-in or key")).toHaveValue(KEY);
-  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  const recover = await screen.findByRole("button", { name: "Recover retry" });
+  expect(screen.queryByLabelText("Builder sign-in or key")).toBeNull();
+  expect(screen.queryByLabelText("Repair rounds per task")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull();
+  expect(screen.getByText(/runs on a new machine/)).toBeVisible();
+  fireEvent.click(recover);
   expect(await screen.findByRole("link", { name: "Open retry" })).toHaveAttribute("href", "/tasks/evals/eval-child");
   expect(state.sent[1]).toEqual(state.sent[0]);
 });
 
-it("recovers the submitted retry after a lost reply and an expired map, ignoring later edits", async () => {
+it("preserves the original settings through a rejected recovery and subsequent map expiry", async () => {
   const state = app();
   state.postStatus = 503;
   const page = open();
@@ -116,7 +120,10 @@ it("recovers the submitted retry after a lost reply and an expired map, ignoring
   fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/already be under way/);
-  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "3" } });
+  state.postStatus = 409;
+  fireEvent.click(screen.getByRole("button", { name: "Recover retry" }));
+  expect(await screen.findByText("Choose another key.")).toBeVisible();
+  expect(state.sent[1]).toEqual(state.sent[0]);
   page.unmount();
 
   state.postStatus = 200;
@@ -124,15 +131,46 @@ it("recovers the submitted retry after a lost reply and an expired map, ignoring
   const reopened = open();
   expect(await screen.findByRole("alert")).toHaveTextContent("Map the workflow again.");
   expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start over" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Recover retry" }));
   expect(await screen.findByRole("link", { name: "Open retry" })).toHaveAttribute("href", "/tasks/evals/eval-child");
-  expect(state.sent[1]).toEqual({
+  expect(state.sent[2]).toEqual({
     id: state.sent[0].id, roles: { builder: KEY }, image_timeout_minutes: null, repair_rounds: 0,
   });
   reopened.unmount();
   open();
   expect(await screen.findByRole("alert")).toHaveTextContent("Map the workflow again.");
   expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
+});
+
+it("starts a separate draft for a replacement key without launching another build on Start over", async () => {
+  const state = app();
+  state.postStatus = 503;
+  const page = open();
+  fireEvent.change(await screen.findByLabelText("Builder sign-in or key"), { target: { value: KEY } });
+  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/already be under way/);
+  expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull();
+  page.unmount();
+
+  state.available = false;
+  state.postStatus = 200;
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
+  expect(await screen.findByLabelText("Builder sign-in or key")).toHaveValue(KEY);
+  expect(screen.getByLabelText("Repair rounds per task")).toHaveValue(0);
+  expect(screen.getByRole("button", { name: "Retry build" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
+  expect(state.sent).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Builder sign-in or key"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  expect(await screen.findByRole("link", { name: "Open retry" })).toBeVisible();
+  expect(state.sent[1]).toEqual({
+    id: expect.stringMatching(/^[a-f0-9-]{36}$/), roles: { builder: null }, repair_rounds: 3,
+  });
+  expect(state.sent[1].id).not.toEqual(state.sent[0].id);
 });
 
 it("does not offer recovery for a rejected retry after the map expires", async () => {

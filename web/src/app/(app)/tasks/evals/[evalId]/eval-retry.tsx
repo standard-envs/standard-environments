@@ -31,7 +31,7 @@ const draftSchema = z.object({
 type Draft = z.infer<typeof draftSchema>;
 type Submission = NonNullable<Draft["submitted"]>;
 
-/** Keep the submitted inputs separate from any edits made after a lost response. */
+/** Keep the request ID with the inputs it owns, including across reloads. */
 function save(slot: string, draft: Draft): Draft {
   try {
     window.sessionStorage.setItem(slot, JSON.stringify(draft));
@@ -39,6 +39,11 @@ function save(slot: string, draft: Draft): Draft {
     // With storage disabled the open form still has its UUID.
   }
   return draft;
+}
+
+/** Reuse the form values for a separate request. */
+function newDraft({ edits, picks }: Draft): Draft {
+  return { id: crypto.randomUUID(), edits, picks };
 }
 
 /** Restore this viewer's draft for the parent eval in this tab. */
@@ -78,7 +83,7 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
     },
     onSuccess: () => {
       const current = restore(slot, draft);
-      if (current.id === draft.id) save(slot, { ...current, id: crypto.randomUUID(), submitted: undefined });
+      if (current.id === draft.id) save(slot, newDraft(current));
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
     },
   });
@@ -96,22 +101,34 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
   if (!read.data) return null;
   const form = read.data.retry_form;
   const { submitted } = draft;
-  const action = form.actions.find((item) => item.id === "start");
-  if (form.refused && !submitted) return <Failure text={form.refused.summary} />;
-  if (!form.refused && !action) return null;
+  const action = form.refused ? undefined : form.actions.find((item) => item.id === "start");
+  if (!submitted && !action) return form.refused ? <Failure text={form.refused.summary} /> : null;
+  /** Leave the outstanding request alone and open a separate draft without submitting it. */
+  function startOver() {
+    start.reset();
+    update(newDraft(draft));
+  }
   return (
     <section aria-label="Retry team build" className="surface-card space-y-3 px-4 py-3 text-[12px]">
       <h2 className="text-[14px] font-medium">Retry team build</h2>
-      {form.refused && submitted ? (
+      {form.refused ? <Failure text={form.refused.summary} /> : null}
+      {submitted ? (
         <>
-          <Failure text={form.refused.summary} />
-          <p>Check for the retry you already submitted using its original settings.</p>
-          <button className="button-secondary" disabled={start.isPending} onClick={() => start.mutate(submitted)}>
-            {start.isPending ? "Checking…" : "Recover retry"}
-          </button>
+          <p>Recover retry resends your original settings to find the build. If it never started, recovery can start it while the build is still available.</p>
+          {action ? (
+            <p className="text-warn">Start over opens a separate draft. Submitting it can start a second build.</p>
+          ) : null}
+          <MachineCost what="Each new build" />
+          <div className="flex flex-wrap gap-2">
+            <button className="button-primary w-full sm:w-auto" disabled={start.isPending} onClick={() => start.mutate(submitted)}>
+              {start.isPending ? "Sending…" : "Recover retry"}
+            </button>
+            {action ? (
+              <button className="button-secondary w-full sm:w-auto" disabled={start.isPending} onClick={startOver}>Start over</button>
+            ) : null}
+          </div>
         </>
-      ) : null}
-      {!form.refused && action ? (
+      ) : action ? (
         <RetryFields userId={userId} draft={draft} update={update} data={read.data} action={action} send={start.mutate} busy={start.isPending} />
       ) : null}
       {start.isError ? <Failure text={pressFailure(start.error, "eval")} /> : null}
