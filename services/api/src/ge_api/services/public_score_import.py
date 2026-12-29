@@ -30,7 +30,8 @@ from ge_api.services.public_score_adapters import (
     TaskPublicScoreSnapshotRecord,
 )
 
-#: Records resolved per batch to bound memory and parameter sizes.
+# Review (local): asyncpg limits each query to 32767 binds (db/base.py:72); batching
+# 500 rows (19 cols = 9500 binds) keeps total input size unbounded without crashing.
 CHUNK_RECORDS = 500
 _SCHEMA_VERSION = 1
 
@@ -302,7 +303,10 @@ def _json_number(value: Any, field_name: str) -> float:
     """Require a finite JSON number and reject booleans and numeric strings."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError(f"{field_name} must be numeric")
-    number = float(value)
+    try:
+        number = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be finite") from exc
     if not math.isfinite(number):
         raise ValueError(f"{field_name} must be finite")
     return number

@@ -198,6 +198,12 @@ def test_parse_valid_task_and_benchmark_records_copy_plain_dict() -> None:
         (
             '{"schema_version":1,"benchmark":"b","task_name":"t","source_adapter":"a",'
             '"source_url":"https://example.org/x","source_revision":"r",'
+            '"score_unit":"pass_rate","per_model_scores":{"m":' + "9" * 400 + "}}",
+            "finite",
+        ),
+        (
+            '{"schema_version":1,"benchmark":"b","task_name":"t","source_adapter":"a",'
+            '"source_url":"https://example.org/x","source_revision":"r",'
             '"score_unit":"pass_rate","per_model_scores":{"m":NaN}}',
             "not a JSON number",
         ),
@@ -556,3 +562,22 @@ async def test_cli_import_command_dry_run_report_and_guards(
     )
     assert rc_dir == 2
     assert "directory" in capsys.readouterr().err
+
+    def _fail_stage(path: Path, text: str, cleanup: Any) -> Path:
+        raise PermissionError("read-only report directory")
+
+    monkeypatch.setattr(cli, "_stage_public_score_output", _fail_stage)
+    rc_post_commit = await cli._main(
+        [
+            "public-scores",
+            "import",
+            str(jsonl),
+            "--apply",
+            "--report",
+            str(tmp_path / "unwritable.json"),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc_post_commit == 2
+    assert json.loads(captured.out)["upserted"] == 1
+    assert "failed to write report" in captured.err

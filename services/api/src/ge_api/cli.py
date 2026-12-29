@@ -4605,15 +4605,22 @@ async def _run_public_scores_import(args: argparse.Namespace) -> int:
             report = await import_public_scores(
                 session, args.input, apply=bool(args.apply)
             )
-        rendered = json.dumps(report.as_json(), indent=2, sort_keys=True) + "\n"
-        if args.report is not None:
-            with ExitStack() as cleanup:
-                temporary = _stage_public_score_output(args.report, rendered, cleanup)
-                temporary.replace(args.report)
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    rendered = json.dumps(report.as_json(), indent=2, sort_keys=True) + "\n"
     print(rendered, end="")
+    if args.report is not None:
+        try:
+            with ExitStack() as cleanup:
+                temporary = _stage_public_score_output(args.report, rendered, cleanup)
+                temporary.replace(args.report)
+        except OSError as exc:
+            print(
+                f"error: failed to write report after import completed: {exc}",
+                file=sys.stderr,
+            )
+            return 2
     return 1 if report.failed else 0
 
 
