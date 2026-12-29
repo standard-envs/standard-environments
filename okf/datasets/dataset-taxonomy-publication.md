@@ -698,7 +698,8 @@ incomplete, else the `incomplete_offset` entry. The key carries the published di
 statement finds the stored digests that publish as it (`_held_round_digests`), and no later score
 changes them. The page statement then picks that round and its place among the incomplete rounds
 in its own snapshot (`_nearest_incomplete`), so a score committed between the two statements
-cannot answer another round. A read with no key makes the same single statement as before.
+cannot answer another round. A read with no key skips the digest lookup for a held
+round. Kind and seat filters have a separate [lookup for older rounds](../architectures/analyze-board.md#a-public-datasets-group-boards).
 Completion planning still takes `config_digest` alone as the configuration at the panel's
 position. Neither route limits the digest's length. A digest naming no round reads as no key
 here, and completion refuses it as a round that moved. A non-public missing task, or one this viewer

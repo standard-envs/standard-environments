@@ -315,3 +315,59 @@ def test_completed_round_keeps_its_original_position(
     body = response.json()
     assert [r.get("rank") for r in body["items"]] == [4]
     assert body["items"][0]["step_scores"] == {"build": 0}
+
+
+@pytest.mark.parametrize(
+    ("predicates", "expected"),
+    [
+        ({"competitor_kind": "single"}, "single"),
+        ({"competitor_kind": "unresolved"}, "unresolved"),
+        ({"competitor_kind": "team"}, "team"),
+        ({"seat_filters": [{"seat": ["dev"], "model": ["Astra"]}]}, "team"),
+    ],
+)
+async def test_legacy_round_filters_bind_the_inferred_matches(
+    monkeypatch: pytest.MonkeyPatch, predicates: dict[str, object], expected: str
+) -> None:
+    """Old rows lack facet fields. Pass the matching configuration to the page SQL."""
+    from test_stored_dataset_leaderboard_read import (
+        DIGEST_A,
+        DIGEST_B,
+        DIGEST_C,
+        _config,
+        _header,
+        _read,
+        _ScriptedSession,
+        _snapshot_rows,
+        _wire_stored_read,
+    )
+
+    from ge_api.services.leaderboard_facets import FacetFilter
+
+    _wire_stored_read(monkeypatch)
+    header = _header(OWNER)
+    lineup = team_lineup({"dev": {"cli": "codex", "model": "Astra"}})
+    assert lineup is not None
+    seats, digest = lineup
+    team = {
+        **_config(),
+        "model_provider": TEAM_HARNESS,
+        "harness": TEAM_HARNESS,
+        "model_name": digest,
+        "agent_options": {"seats": seats, "lineup_digest": digest},
+    }
+    digests = {"team": DIGEST_A, "single": DIGEST_B, "unresolved": DIGEST_C}
+    configs = [
+        (DIGEST_A, team),
+        (DIGEST_B, _config()),
+        (DIGEST_C, {**_config(), "harness": TEAM_HARNESS}),
+    ]
+    result = _snapshot_rows()
+    result.tuples.return_value.all.return_value = configs
+    session = _ScriptedSession(
+        header=header, scalars=[header.task_ids], executed=[result, _snapshot_rows()]
+    )
+    filters = FacetFilter.model_validate({**predicates, "min_score": 0.5})
+    await _read(session, OWNER, filters=filters)
+    params = session.executed_statements[-1].compile().params
+    assert [digests[expected]] in params.values()

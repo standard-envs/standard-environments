@@ -49528,7 +49528,7 @@
     },
     "/datasets/{dataset_id}/leaderboard/snapshot": {
       "get": {
-        "description": "Read up to 1,000 completed rounds in one statement, without progress scans.",
+        "description": "Read up to 1,000 completed rounds without returning progress.",
         "operationId": "getDatasetLeaderboardSnapshot",
         "parameters": [
           {

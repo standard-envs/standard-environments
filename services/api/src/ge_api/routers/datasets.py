@@ -379,7 +379,7 @@ async def get_dataset_leaderboard_snapshot(
     dataset_id: UUID,
     filters: LeaderboardFilters = None,
 ) -> DatasetLeaderboardPage:
-    """Read up to 1,000 completed rounds in one statement, without progress scans."""
+    """Read up to 1,000 completed rounds without returning progress."""
     return await _read_dataset_leaderboard(
         session,
         dataset_id,

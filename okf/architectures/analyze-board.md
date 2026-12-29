@@ -750,6 +750,10 @@ use stored configurations for those labels. Stored answers skip both enrichment 
 For filtered dataset rounds, `_stored_snapshot_query` numbers completed rounds in
 `complete_round_order` before filtering. The same SQL predicate selects the page,
 counts matches and limits held or nearest progress to matching rounds with public gaps.
+For kind or seat filters, REST first checks for the workflows part. When it is absent,
+that query returns the distinct offered configurations. REST matches their public
+metadata and passes the matching digests to the page query for rows without a kind.
+Rebuilt rows use their stored facets even if the rebuild lands between reads.
 
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
 the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no

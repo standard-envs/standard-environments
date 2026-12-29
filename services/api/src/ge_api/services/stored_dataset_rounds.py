@@ -62,7 +62,11 @@ from ge_api.services.dataset_leaderboard import (
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
-from ge_api.services.leaderboard_facets import SEAT_FIELDS, FacetFilter
+from ge_api.services.leaderboard_facets import (
+    SEAT_FIELDS,
+    FacetFilter,
+    filter_competitors,
+)
 from ge_api.services.leaderboard_workflows import (
     WORKFLOW_ENRICHED,
     TaskWorkflowFlag,
@@ -851,15 +855,41 @@ async def _held_stored_digests(
     ]
 
 
+async def _legacy_facet_matches(
+    session: AsyncSession,
+    board_id: UUID,
+    offered: sa.Select[Any],
+    filters: FacetFilter | None,
+) -> list[str]:
+    """Match the public projection of pre-workflow configurations before SQL paging."""
+    if filters is None or (
+        filters.competitor_kind == "all" and not filters.seat_filters
+    ):
+        return []
+    rebuilt = sa.exists().where(
+        AnalyzeBoardPart.board_id == board_id, AnalyzeBoardPart.part == WORKFLOWS
+    )
+    result = await session.execute(offered.where(~rebuilt).distinct())
+    configs = dict(result.tuples().all())
+    metadata = batch_metadata(configs.values())
+    rows = [
+        {"digest": digest, **meta.model_dump()}
+        for digest, meta in zip(configs, metadata, strict=True)
+    ]
+    facets = filters.model_dump(include={"competitor_kind", "seat_filters"})
+    return [row["digest"] for row in filter_competitors(rows, facets)]
+
+
 def round_matches_facets(
-    payload: Any, score: Any, filters: FacetFilter | None
+    payload: Any,
+    score: Any,
+    filters: FacetFilter | None,
+    legacy_matches: list[str] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Apply filter_competitors to stored rounds inside the page and count snapshot."""
     if filters is None:
         return sa.true()
     terms: list[sa.ColumnElement[bool]] = []
-    if filters.competitor_kind != "all":
-        terms.append(payload["competitor_kind"].astext == filters.competitor_kind)
     if filters.min_score is not None or filters.max_score is not None:
         if filters.step:
             score = sa.cast(payload["step_scores"][filters.step].astext, sa.Float)
@@ -872,6 +902,10 @@ def round_matches_facets(
         terms.append(
             sa.or_(score.is_(None), inside) if filters.include_unscored else inside
         )
+    facets: list[sa.ColumnElement[bool]] = []
+    kind = payload["competitor_kind"].astext
+    if filters.competitor_kind != "all":
+        facets.append(kind == filters.competitor_kind)
     for predicate in filters.seat_filters:
         seats = sa.func.jsonb_array_elements(payload["team"]["seats"]).table_valued(
             sa.column("value", JSONB)
@@ -890,8 +924,15 @@ def round_matches_facets(
             for key, values in predicate.labels.items()
             if values
         )
-        terms.append(sa.exists(sa.select(1).select_from(seats).where(*fields)))
-    return sa.and_(sa.true(), *terms)
+        facets.append(sa.exists(sa.select(1).select_from(seats).where(*fields)))
+    matched = sa.and_(sa.true(), *facets)
+    if legacy_matches:
+        # A rebuild between reads supplies its own facets. Scores stay per round.
+        legacy = StoredDatasetRoundRow.config_digest == sa.any_(
+            text_array(legacy_matches)
+        )
+        matched = sa.or_(matched, sa.and_(kind.is_(None), legacy))
+    return sa.and_(matched, *terms)
 
 
 def _nearest_stored_cte(
@@ -1012,12 +1053,13 @@ def _stored_snapshot_query(
     held_digests: list[str],
     require_settled_public: bool = False,
     filters: FacetFilter | None = None,
+    legacy_matches: list[str] | None = None,
 ) -> sa.Select[Any]:
     """One SQL statement reading header, dependency validity, counts, completed page,
     nearest incomplete round and SQL-paged public missing tasks in one snapshot."""
     table = StoredDatasetRoundRow
     mine = table.dataset_id == dataset_id
-    matches = round_matches_facets(table.payload, table.score, filters)
+    matches = round_matches_facets(table.payload, table.score, filters, legacy_matches)
     complete_total = (
         sa.select(sa.func.count())
         .select_from(table)
@@ -1290,6 +1332,9 @@ async def stored_dataset_leaderboard(
         table.dataset_id == dataset_id,
         sa.or_(table.complete, _has_public_missing_task(dataset_id)),
     )
+    legacy_matches = await _legacy_facet_matches(
+        session, header.board_id, offered, filters
+    )
     fetched, metadata = await read_round_page(
         session,
         _stored_snapshot_query(
@@ -1304,6 +1349,7 @@ async def stored_dataset_leaderboard(
             held_digests=held_digests,
             require_settled_public=require_settled_public,
             filters=filters,
+            legacy_matches=legacy_matches,
         ),
         offered.subquery(),
     )
