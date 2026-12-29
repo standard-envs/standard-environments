@@ -347,14 +347,19 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         setPort(String(parsed.port));
         setDatabase(parsed.database);
         setLogin(parsed.login);
-        // The string's own password wins, and an empty one clears the one typed before.
-        setPassword(parsed.password);
+        // The string's own password wins. An empty one clears the retained one only
+        // when the string was edited: its input clears it on each change.
+        if (parsed.password) setPassword(parsed.password);
         setTailscale(parsed.tailscale);
       }
     } else if (host && database && login) {
       const shown = connectionStringFrom({ host, port: Number(port) || 5432, database, login });
       connectionStringNow.current = shown;
       setConnectionString(shown);
+    } else {
+      // A cleared field leaves no URI, so the switch cannot submit the previous one.
+      connectionStringNow.current = "";
+      setConnectionString("");
     }
     setStringError("");
     setAsString(!asString);

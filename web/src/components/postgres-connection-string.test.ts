@@ -110,6 +110,12 @@ describe("parsePostgresConnectionString", () => {
     expect(
       withoutPassword(`postgresql://reader:${raw}@db.example.com/lanes`),
     ).toBe("postgresql://reader@db.example.com/lanes");
+    const querySecret = ["top", "secret"].join("-");
+    expect(
+      withoutPassword(
+        `postgresql://reader@db.example.com/lanes?Password=${querySecret}&opt=a`,
+      ),
+    ).toBe("postgresql://reader@db.example.com/lanes?opt=a");
   });
 
   it("names a broken percent encoding", () => {

@@ -308,6 +308,69 @@ describe("DatabaseForm connection string", () => {
     });
   });
 
+  it("keeps a Tailscale password across an untouched switch to the string", async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(
+      screen.getByRole("button", { name: "Enter fields separately" }),
+    );
+    fireEvent.change(screen.getByLabelText("Server name"), {
+      target: { value: "box.tail123.ts.net" },
+    });
+    fireEvent.change(screen.getByLabelText("Database name"), {
+      target: { value: "lanes" },
+    });
+    fireEvent.change(screen.getByLabelText("Login"), {
+      target: { value: "lanes_reader" },
+    });
+    fireEvent.change(screen.getByLabelText("Reached by"), {
+      target: { value: "tailscale" },
+    });
+    fireEvent.change(screen.getByLabelText("Password (optional)"), {
+      target: { value: "kept" },
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Use a connection string" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Enter fields separately" }),
+    );
+    expect(screen.getByLabelText("Password (optional)")).toHaveValue("kept");
+  });
+
+  it("submits no string after a field is cleared and the mode switches", async () => {
+    const user = userEvent.setup();
+    const saves = mount();
+    await user.click(
+      screen.getByRole("button", { name: "Enter fields separately" }),
+    );
+    fireEvent.change(screen.getByLabelText("Server name"), {
+      target: { value: "db.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Database name"), {
+      target: { value: "lanes" },
+    });
+    fireEvent.change(screen.getByLabelText("Login"), {
+      target: { value: "reader" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "kept" },
+    });
+    fireEvent.change(screen.getByLabelText("Login"), { target: { value: "" } });
+    await user.click(
+      screen.getByRole("button", { name: "Use a connection string" }),
+    );
+    expect(screen.getByLabelText("Connection string")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Connection string"), {
+      target: { value: "not a connection string" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Use a postgresql:// or postgres://",
+    );
+  });
+
   it("lets a public URI replace a Tailscale one without picking a key", async () => {
     const user = userEvent.setup();
     const saves = mount();

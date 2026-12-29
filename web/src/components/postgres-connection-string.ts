@@ -125,9 +125,19 @@ export function withFieldPassword(value: string, password: string): string {
   return `${scheme[0]}${authority.slice(0, at)}:${encodeURIComponent(password)}@${authority.slice(at + 1)}${rest.slice(cut)}`;
 }
 
+/** The query with every `password` parameter removed and the rest kept. */
+function queryWithoutPassword(query: string): string {
+  const kept = query
+    .replace(/^[?#]/, "")
+    .split("&")
+    .filter((part) => part.split("=")[0].toLowerCase() !== "password");
+  return kept.length ? `?${kept.join("&")}` : "";
+}
+
 /**
  * The same URI with its password removed, so a refusal keeps no secret. The
- * password ends at the last "@" before the path, query or fragment.
+ * userinfo password ends at the last "@" before the path, and a `password`
+ * query parameter goes too, with the other parameters left as typed.
  */
 export function withoutPassword(value: string): string {
   const text = value.trim();
@@ -144,5 +154,9 @@ export function withoutPassword(value: string): string {
   const at = authority.lastIndexOf("@");
   if (at < 0) return text;
   const login = authority.slice(0, at).split(":")[0];
-  return `${scheme[0]}${login}@${authority.slice(at + 1)}${rest.slice(authority.length)}`;
+  const after = rest.slice(authority.length);
+  const queryAt = after.search(/[?#]/);
+  const path = queryAt < 0 ? after : after.slice(0, queryAt);
+  const query = queryAt < 0 ? "" : queryWithoutPassword(after.slice(queryAt));
+  return `${scheme[0]}${login}@${authority.slice(at + 1)}${path}${query}`;
 }
