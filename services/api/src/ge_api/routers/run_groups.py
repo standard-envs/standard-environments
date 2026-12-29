@@ -508,6 +508,11 @@ def _require_group_launch_judge(
     packages: Mapping[UUID, dict[str, Any]] | None = None,
 ) -> None:
     """Refuse a group up front if any task requires a judge and none is selected."""
+    if not isinstance(continuations, Mapping) or not any(
+        isinstance(facts, TaskContinuation) and facts.requires_judge
+        for facts in continuations.values()
+    ):
+        return
     env = launch.env.as_mapping()
     sandboxes: Sequence[ResolvedSandbox | None] = (
         resolved_sandboxes

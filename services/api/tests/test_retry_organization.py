@@ -783,6 +783,7 @@ async def test_individual_regrade_uses_its_submitters_organization(
         "regrade_task_choices",
         AsyncMock(return_value=[SimpleNamespace(task=task, refusal=None)]),
     )
+    monkeypatch.setattr(jobs, "read_task_requires_judge", AsyncMock(return_value=False))
     monkeypatch.setattr(jobs, "grading_evidence_refusal", lambda *_: None)
     monkeypatch.setattr(jobs, "launch_lane_refusal", lambda *_: None)
     monkeypatch.setattr(jobs, "regrade_lane_refusal", lambda *_: None)

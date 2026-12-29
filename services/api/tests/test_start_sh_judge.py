@@ -135,6 +135,7 @@ def _regrade(
         "campaign_regrade_refusal": AsyncMock(return_value=None),
         "regrade_task_choices": AsyncMock(return_value=[choice]),
         "latest_regrade_choice": AsyncMock(return_value=choice),
+        "read_task_requires_judge": AsyncMock(return_value=False),
         "grading_evidence_refusal": lambda *_: None,
         "launch_lane_refusal": lambda *_: None,
         "regrade_lane_refusal": lambda *_: None,
