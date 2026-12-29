@@ -92,11 +92,15 @@ def _descendants(roots: sa.CTE) -> sa.CTE:
 
 
 async def task_run_times(
-    session: AsyncSession, task_ids: Collection[UUID]
+    session: AsyncSession,
+    task_ids: Collection[UUID],
+    *,
+    run_keys: Sequence[str] | None = None,
 ) -> dict[UUID, RunTimes]:
-    """Each task's run times, over the runs of every task sharing its lineage's start;
-    a task with no such run is absent."""
-    if not task_ids:
+    """Each task's run times over *run_keys* (default every signed-in account's),
+    pooled across versions and forks; a task with no such run is absent."""
+    allowed_keys = list(account_run_keys() if run_keys is None else run_keys)
+    if not task_ids or not allowed_keys:
         return {}
     targets = _roots(
         "target_roots", sa.select(sa.func.unnest(uuid_array(sorted(task_ids))))
@@ -129,7 +133,7 @@ async def task_run_times(
             ~replaced_by_retry(),
             sa.exists().where(
                 RunListKey.job_id == TrialOutcome.job_id,
-                RunListKey.key.in_(account_run_keys()),
+                RunListKey.key.in_(allowed_keys),
             ),
         )
         .cte("visible_trials")

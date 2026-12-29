@@ -31,6 +31,8 @@ covers:
   - "web/src/data/search-words.generated.test.ts"
   - "services/api/migrations/versions/20261216_library_search_metadata.py"
   - "services/api/tests/test_library_search_metadata_migration.py"
+  - "services/api/src/ge_api/services/search_v2_projection.py"
+  - "services/api/tests/test_search_v2_projection.py"
 ---
 
 # Catalog search index
@@ -334,3 +336,36 @@ These apply to every builder chat on every harness, the benchmarks page and the 
   published and drop out once it is unpublished, archived or being deleted. They never count on the
   Benchmarks page.
 - A container with no usable index answers that search is unavailable.
+
+## Search v2 projection registry
+
+`services/api/src/ge_api/services/search_v2_projection.py` implements the shared Phase 1
+typed field-projection and query-normalization layer specified by ADR-0119 while keeping
+the v1 index and word-set builder untouched.
+
+- **Shared normalization:** `tokenize_search_text`, `normalize_search_text`, and
+  `parse_search_query` lowercase and split alphanumeric runs on whitespace, underscores,
+  punctuation, and NUL so index projection and query parsing stay aligned.
+  `extract_benchmark_basename` strips the organization prefix for exact and prefix
+  precedence, and `resolve_subject_taxonomy_terms` derives controlled subject phrases
+  directly from `TAXONOMY_REGISTRY`.
+- **Typed records and registry:** `SEARCH_V2_FIELD_REGISTRY` declares the fields of
+  `BenchmarkSearchDoc`, `TaskSearchDoc` (keyed by `(task_id, digest)`), and
+  `BenchmarkMembershipEdge` (`(dataset_id, task_id, digest)`). Exact `apps`
+  (`tasks.app_slugs` with recorded provenance) stay separate from inferred `software`,
+  named `mcps` (`$.mcp.servers[*].name`) stay separate from `declared_mcp_server_count`,
+  supplied `summary` stays separate from `generated_summary`, active controlled taxonomy
+  consults legacy columns only on unassigned axes, and `observed_runtime_seconds` from
+  `task_run_times` keeps unknown runtimes as `None` separate from
+  `declared_agent_timeout_sec`.
+- **Read-only snapshot loaders:** `current_benchmark_snapshot_query` (omitting
+  `signed_in_scored_run_count` as `NULL` when `principal is None`),
+  `current_membership_snapshot_query`, `task_snapshot_query`,
+  `read_search_v2_snapshot` (pure caller-session read that pins membership reads to the
+  loaded benchmark IDs and scopes `task_run_times` via `run_visibility.audience_keys(None)`
+  for anonymous snapshots or `account_run_keys()` for signed-in snapshots), and
+  `load_search_v2_snapshot` (opening a fresh `REPEATABLE READ READ ONLY` transaction from
+  an `async_sessionmaker`) reuse `dataset_filters.current_publication_ids`,
+  `dataset_filters.member_task_join` (retaining pinned superseded versions),
+  `task_access.visible_to`, `task_access.public_member`, `task_access.returned_fork`,
+  and `task_run_times`.
