@@ -113,7 +113,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
         </p>
       </details>
       {unsent ? (
-        <p className={`flex flex-wrap items-center gap-2 text-[11px] ${reportSent ? "text-ok" : "text-muted"}`}>
+        <p role={reportSent ? "status" : undefined} className={`flex flex-wrap items-center gap-2 text-[11px] ${reportSent ? "text-ok" : "text-muted"}`}>
           {reportSent ? "End report sent" : "End report missing"}
           {owned && !reportSent ? (
             <EndRun

@@ -261,7 +261,6 @@ export function EndRun({
   const report = variant === "report";
   const label = report ? "Send end report" : "End run";
   const [confirming, setConfirming] = useState(false);
-  const [sentHere, setSentHere] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -273,10 +272,7 @@ export function EndRun({
     try {
       await endWorkflowRun(workflowId, lane, name);
       setConfirming(false);
-      if (report) {
-        setSentHere(true);
-        onSent?.();
-      }
+      if (report) onSent?.();
       onEnded?.();
     } catch {
       setFailed(true);
@@ -285,7 +281,6 @@ export function EndRun({
     }
   }
 
-  if (sentHere) return <span className="text-[11px] text-ok">End report sent</span>;
   if (!confirming) {
     return (
       <button
