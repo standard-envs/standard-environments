@@ -923,15 +923,25 @@ def test_a_trace_too_large_to_keep_still_gives_its_tokens_and_cost(
     assert _picked(row, *COST) == (None, 0.25, 1, 1)
 
 
-def test_the_calls_of_a_recorded_cost_are_unknown_where_none_was_read(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("sealed", "expected"),
+    [
+        ({"total_cost_usd": 0.25}, (0.25, None, None, None)),
+        ({}, (None, None, 0, 0)),
+    ],
+    ids=["a recorded cost", "no cost"],
+)
+def test_a_trace_that_lists_no_turn_has_no_call_unless_it_cost_something(
+    tmp_path: Path, sealed: dict[str, float], expected: tuple[Any, ...]
 ) -> None:
-    """A CLI can seal what its run cost in a trace that lists no turn."""
-    trace = _sealed(_trace("codex", "m-1"), total_cost_usd=0.25)
+    """A CLI can seal what its run cost in a trace that lists no turn, so that many
+    calls are unknown; with no cost there was none."""
+    trace = _sealed(_trace("codex", "m-1"), **sealed)
     _write(tmp_path, _one_seat("dev", trace))
     row = _extract(tmp_path)[("", "dev")]
-    assert _picked(row, *COST) == (0.25, None, None, None)
-    assert row["document"]["metrics"]["known_cost_usd"]["value"] == 0.25
+    assert _picked(row, *COST) == expected
+    known = row["document"]["metrics"].get("known_cost_usd", {}).get("value")
+    assert known == sealed.get("total_cost_usd")
 
 
 async def test_a_run_with_no_seat_stores_no_row(
