@@ -517,8 +517,7 @@ it.each([
 
   const unsent = await screen.findByRole("listitem", { name: "unsent" });
   const ask = within(unsent).queryByRole("button", { name: "Send end report" });
-  if (offered) expect(within(unsent).queryByText("End report missing")).not.toBeInTheDocument();
-  else expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
+  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
   if (!offered) {
     expect(ask).not.toBeInTheDocument();
     return;
@@ -527,12 +526,13 @@ it.each([
   expect(within(unsent).getByText(/sends the missing end report/)).toBeInTheDocument();
   let release!: () => void;
   made.pause = new Promise<void>((done) => { release = done; });
-  await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
+  const confirm = within(unsent).getAllByRole("button", { name: "Send end report" });
+  await userEvent.click(confirm[confirm.length - 1]);
   await waitFor(() => expect(end).toHaveBeenCalledWith(WF, "control-plane", "unsent"));
   expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
   made.pause = undefined;
   release();
-  expect(within(unsent).queryByText("End report missing")).not.toBeInTheDocument();
+  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
   expect(within(unsent).queryByRole("button", { name: "Send end report" })).not.toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.workflow(USER, WF) });
 });

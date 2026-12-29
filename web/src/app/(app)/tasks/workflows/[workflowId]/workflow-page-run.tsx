@@ -114,7 +114,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
       </details>
       {unsent ? (
         <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
-          {owned ? null : "End report missing"}
+          End report missing
           {owned ? (
             <EndRun
               workflowId={run.workflow_id}
