@@ -277,7 +277,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
             if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started) return;
             const sent = payload();
             // Persist the immutable snapshot before dispatch so reload recovery replays it verbatim.
-            const saved = store(slot, { ...restore(slot), submitted: sent });
+            const saved = store(slot, { ...kept, submitted: sent });
             setKept(saved);
             resume.mutate(sent);
           }}

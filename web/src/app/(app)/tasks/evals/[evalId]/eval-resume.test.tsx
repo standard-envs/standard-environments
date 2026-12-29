@@ -324,6 +324,28 @@ it("clears the submitted snapshot and unlocks the form after a definite 409 refu
   expect(stored.submitted).toBeNull();
 });
 
+it("preserves in-memory picks and limits on submit when sessionStorage is unavailable", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("blocked", "SecurityError");
+  });
+  setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => new Response(JSON.stringify({ detail: "The lane is being deleted." }), { status: 409 }),
+  });
+
+  const picker = await screen.findByLabelText("Builder sign-in or key");
+  await user.selectOptions(picker, CRED_B);
+  const mapLimit = screen.getByLabelText("Map workflow");
+  await user.clear(mapLimit);
+  await user.type(mapLimit, "25");
+  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+
+  expect(await screen.findByText("The lane is being deleted.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Builder sign-in or key")).toHaveValue(CRED_B);
+  expect(screen.getByLabelText("Map workflow")).toHaveValue(25);
+});
+
 it("blocks submit when credential loading fails before data arrives", async () => {
   const user = userEvent.setup();
   const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }), credentialsStatus: 503 });
