@@ -755,8 +755,10 @@ that query returns the distinct offered configurations. REST matches their publi
 metadata and passes the matching digests to the page query for rows without a kind.
 Rebuilt rows use their stored facets even if the rebuild lands between reads.
 The [seat filter rules](../datasets/custom-benchmarks.md#leaderboard-filters) limit
-each match to 16 distinct seat lookups. PostgreSQL receives field choices as text
-arrays and each predicate's label choices as one JSON object.
+each match to 16 distinct seat lookups. The API checks the decoded byte length
+before parsing and counts label keys and choices across those lookups before
+building SQL. PostgreSQL receives field choices as text arrays and each predicate's
+label choices as one JSON object.
 
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
 the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no

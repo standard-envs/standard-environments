@@ -842,11 +842,33 @@ describe("team facet pages", () => {
   const row = { ...base, page: { ...base.page, incomplete: [], workflows: golden.workflows } };
   const query = { filters: golden.filters, offset: golden.cut.offset, limit: golden.cut.limit };
 
+  /** Try the same complete replica with each filter list. */
+  const read = (seat_filters: SeatPredicate[]) => pageForRead(row, { filters: { seat_filters } });
+
+  it("defers oversized UTF-8 filters to REST at the byte boundary", () => {
+    const value = "é".repeat(2035) + "x";
+    const atLimit = [{ role: ["builder", value] }];
+    expect(new TextEncoder().encode(JSON.stringify(atLimit))).toHaveLength(4096);
+    expect(read(atLimit)?.total).toBe(3);
+    expect(read([{ role: ["builder", value + "x"] }])).toBeUndefined();
+  });
+
+  it("counts label keys across distinct predicates even when their names repeat", () => {
+    const labels = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [String(i), ["x"]]));
+    const left = { labels, role: ["builder"] }, right = { labels, role: ["lead"] };
+    expect(read([left, right, left])?.total).toBe(0);
+    expect(read([left, { ...right, labels: { ...labels, extra: ["x"] } }])).toBeUndefined();
+  });
+
+  it("counts distinct field and label choices across the entire filter", () => {
+    const values = Array.from({ length: 64 }, (_, i) => String(i));
+    const left = { model: values };
+    expect(read([left, { labels: { rung: [...values, "0"] } }, left])?.total).toBe(0);
+    expect(read([left, { labels: { rung: [...values, "64"] } }])).toBeUndefined();
+  });
+
   it("defers invalid predicates to REST and counts equivalent predicates once", () => {
     const predicates = Array.from({ length: 16 }, (_, i) => ({ role: ["builder", String(i)] }));
-    /** Try the same complete replica with each filter list. */
-    const read = (seat_filters: SeatPredicate[]) =>
-      pageForRead(row, { filters: { seat_filters } });
     expect(read([{}])).toBeUndefined();
     expect(read([{ role: [], labels: { rung: [] } }])).toBeUndefined();
     expect(read([...predicates, { role: ["builder"] }])).toBeUndefined();

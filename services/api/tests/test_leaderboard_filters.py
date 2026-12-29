@@ -133,6 +133,12 @@ def test_zero_replica_and_rest_return_identical_filtered_team_pages_and_ranks(
         [{}],
         [{"role": [], "labels": {"rung": []}}],
         [{"role": ["builder", str(i)]} for i in range(17)],
+        [{"role": ["builder", "é" * 2035 + "xx"]}],
+        [{"labels": {str(i): ["x"] for i in range(n)}} for n in (32, 33)],
+        [
+            {"model": [str(i) for i in range(64)]},
+            {"labels": {"rung": [str(i) for i in range(65)]}},
+        ],
     ],
 )
 def test_malformed_predicate_rejected_before_page_lookup(
@@ -148,8 +154,33 @@ def test_malformed_predicate_rejected_before_page_lookup(
         (leaderboard_model_groups, "_owner"),
     ):
         monkeypatch.setattr(module, name, AsyncMock(side_effect=HTTPException(404)))
-    response = client.get(path, params={"seat_filters": json.dumps(predicates)})
+    raw = json.dumps(predicates, ensure_ascii=False, separators=(",", ":"))
+    response = client.get(path, params={"seat_filters": raw})
     assert response.status_code == 422
+
+
+async def test_seat_filter_budget_counts_bytes_and_distinct_choices() -> None:
+    """Accept the byte and aggregate limits, ignoring duplicates for the latter."""
+    from ge_api.routers.leaderboard_filters import parse_facet_filters
+
+    raw = json.dumps(
+        [{"role": ["builder", "é" * 2035 + "x"]}],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    assert len(raw.encode()) == 4096
+    assert await parse_facet_filters(raw) is not None
+    with pytest.raises(HTTPException) as error:
+        await parse_facet_filters(raw + " ")
+    assert error.value.status_code == 422
+    labels = {str(i): ["x", "x"] for i in range(32)}
+    models = [str(i) for i in range(32)]
+    left = {"model": models, "labels": labels}
+    right = {"seat": models, "labels": labels}
+    parsed = await parse_facet_filters(json.dumps([left, right, left]))
+    assert parsed is not None
+    assert len(parsed.seat_filters) == 2
+    assert parsed.seat_filters[1].labels["31"] == ["x"]
 
 
 async def test_duplicate_seat_predicates_share_the_same_lookup() -> None:

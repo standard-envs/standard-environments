@@ -16,6 +16,11 @@ Row = Mapping[str, Any]
 # 2026-12-29, #5099 review PRRT_kwDOT8sw5c7KDtew reported 1,000 correlated EXISTS
 # from a 9 KB query. Each distinct predicate adds one seat scan before paging.
 MAX_SEAT_FILTERS = 16
+# 2026-12-29 #5099 review PRRT_kwDOT8sw5c7KE9-S. One predicate could still
+# supply unbounded label keys and choices for every seat in the count and page.
+MAX_SEAT_FILTERS_BYTES = 4096
+MAX_SEAT_LABEL_KEYS = 64
+MAX_SEAT_CHOICES = 128
 
 
 class SeatPredicate(BaseModel):
@@ -48,6 +53,7 @@ class FacetFilter(BaseModel):
     ) -> list[SeatPredicate]:
         """Count equivalent choices once before building any per-seat lookups."""
         unique: dict[str, SeatPredicate] = {}
+        label_count = choice_count = 0
         for predicate in predicates:
             fields = {
                 key: sorted(set(values))
@@ -62,9 +68,18 @@ class FacetFilter(BaseModel):
             if not fields and not labels:
                 raise ValueError("Empty seat predicate")
             normalized = SeatPredicate(labels=labels, **fields)
-            unique[normalized.model_dump_json()] = normalized
+            identity = normalized.model_dump_json()
+            if identity in unique:
+                continue
+            unique[identity] = normalized
+            label_count += len(labels)
+            choice_count += sum(map(len, fields.values())) + sum(
+                map(len, labels.values())
+            )
             if len(unique) > MAX_SEAT_FILTERS:
                 raise ValueError("Too many distinct seat predicates")
+            if label_count > MAX_SEAT_LABEL_KEYS or choice_count > MAX_SEAT_CHOICES:
+                raise ValueError("Too many seat filter labels or choices")
         return list(unique.values())
 
 

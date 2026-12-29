@@ -52,24 +52,35 @@ export function replicaCompetitors(values: unknown[]): CompetitorRow[] | undefin
 
 // 2026-12-29, #5099 review PRRT_kwDOT8sw5c7KDtew. Match the REST seat scan limit.
 const MAX_SEAT_FILTERS = 16;
+// 2026-12-29 #5099 review PRRT_kwDOT8sw5c7KE9-S. Match the REST limits on nested choices.
+const MAX_SEAT_FILTERS_BYTES = 4096;
+const MAX_SEAT_LABEL_KEYS = 64;
+const MAX_SEAT_CHOICES = 128;
 
 /** Ignore empty lists and compare OR choices independently of their order. */
 function choices(fields: Record<string, string[] | undefined>) {
   return Object.keys(fields).sort().flatMap((key) => {
     const values = fields[key];
-    return values?.length ? [[key, [...new Set(values)].sort()]] : [];
+    return values?.length ? [[key, [...new Set(values)].sort()] as const] : [];
   });
 }
 
 /** Keep the stored sort and tie order. Defer invalid seat filters to REST. */
 export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
+  const predicates = filters.seat_filters;
+  if (predicates?.length && new TextEncoder().encode(JSON.stringify(predicates)).length > MAX_SEAT_FILTERS_BYTES) return undefined;
   const distinct = new Map<string, SeatPredicate>();
-  for (const predicate of filters.seat_filters ?? []) {
+  let labelCount = 0, choiceCount = 0;
+  for (const predicate of predicates ?? []) {
     const { labels, ...fields } = predicate;
     const values = choices(fields), keys = choices(labels ?? {});
     if (!values.length && !keys.length) return undefined;
-    distinct.set(JSON.stringify([values, keys]), predicate);
-    if (distinct.size > MAX_SEAT_FILTERS) return undefined;
+    const identity = JSON.stringify([values, keys]);
+    if (distinct.has(identity)) continue;
+    distinct.set(identity, predicate);
+    labelCount += keys.length;
+    for (const [, options] of [...values, ...keys]) choiceCount += options.length;
+    if (distinct.size > MAX_SEAT_FILTERS || labelCount > MAX_SEAT_LABEL_KEYS || choiceCount > MAX_SEAT_CHOICES) return undefined;
   }
   const normalized = { ...filters, seat_filters: [...distinct.values()] };
   return new Set(filterCompetitors(rows, normalized).map((row) => Number(row.id)));

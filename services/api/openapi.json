@@ -44945,13 +44945,13 @@
             }
           },
           {
-            "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+            "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
             "in": "query",
             "name": "seat_filters",
             "required": false,
             "schema": {
               "default": "[]",
-              "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+              "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
               "title": "Seat Filters",
               "type": "string"
             }
@@ -47139,13 +47139,13 @@
             }
           },
           {
-            "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+            "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
             "in": "query",
             "name": "seat_filters",
             "required": false,
             "schema": {
               "default": "[]",
-              "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+              "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
               "title": "Seat Filters",
               "type": "string"
             }
@@ -48778,13 +48778,13 @@
             }
           },
           {
-            "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+            "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
             "in": "query",
             "name": "seat_filters",
             "required": false,
             "schema": {
               "default": "[]",
-              "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+              "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
               "title": "Seat Filters",
               "type": "string"
             }
@@ -49411,13 +49411,13 @@
             }
           },
           {
-            "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+            "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
             "in": "query",
             "name": "seat_filters",
             "required": false,
             "schema": {
               "default": "[]",
-              "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+              "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
               "title": "Seat Filters",
               "type": "string"
             }
@@ -49542,13 +49542,13 @@
             }
           },
           {
-            "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+            "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
             "in": "query",
             "name": "seat_filters",
             "required": false,
             "schema": {
               "default": "[]",
-              "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+              "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
               "title": "Seat Filters",
               "type": "string"
             }
@@ -49849,13 +49849,13 @@
             }
           },
           {
-            "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+            "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
             "in": "query",
             "name": "seat_filters",
             "required": false,
             "schema": {
               "default": "[]",
-              "description": "JSON array of up to 16 distinct seat predicates. Each needs a nonempty field or label list.",
+              "description": "JSON array up to 4096 UTF-8 bytes after URL decoding. Up to 16 distinct seat predicates, each with a nonempty list. In total, up to 64 label lists and 128 choices, counting distinct values per list.",
               "title": "Seat Filters",
               "type": "string"
             }

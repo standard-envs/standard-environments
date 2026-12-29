@@ -6,7 +6,13 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Query
 
 from ge_api.schemas import CompetitorKind
-from ge_api.services.leaderboard_facets import MAX_SEAT_FILTERS, FacetFilter
+from ge_api.services.leaderboard_facets import (
+    MAX_SEAT_CHOICES,
+    MAX_SEAT_FILTERS,
+    MAX_SEAT_FILTERS_BYTES,
+    MAX_SEAT_LABEL_KEYS,
+    FacetFilter,
+)
 
 
 async def parse_facet_filters(
@@ -14,8 +20,11 @@ async def parse_facet_filters(
         str,
         Query(
             description=(
-                f"JSON array of up to {MAX_SEAT_FILTERS} distinct seat predicates. "
-                "Each needs a nonempty field or label list."
+                f"JSON array up to {MAX_SEAT_FILTERS_BYTES} UTF-8 bytes "
+                "after URL decoding. "
+                f"Up to {MAX_SEAT_FILTERS} distinct seat predicates, each with a "
+                f"nonempty list. In total, up to {MAX_SEAT_LABEL_KEYS} label lists "
+                f"and {MAX_SEAT_CHOICES} choices, counting distinct values per list."
             )
         ),
     ] = "[]",
@@ -27,6 +36,8 @@ async def parse_facet_filters(
 ) -> FacetFilter | None:
     """Validate the predicates before the route looks up the board."""
     try:
+        if len(seat_filters.encode("utf-8")) > MAX_SEAT_FILTERS_BYTES:
+            raise ValueError("Seat filters exceed the byte limit")
         filters = FacetFilter(
             seat_filters=json.loads(seat_filters),
             competitor_kind=competitor_kind,
