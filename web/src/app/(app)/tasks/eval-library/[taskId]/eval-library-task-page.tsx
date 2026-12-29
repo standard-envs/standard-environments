@@ -79,10 +79,12 @@ export function EvalLibraryTaskPageView({ taskId }: { readonly taskId: string })
   const { identity } = useIdentity();
   const canonicalId = canonicalUuid(taskId);
   return (
-    <div className="mx-auto w-full max-w-5xl">
-      <RefinementAvailability userId={identity.userId}>
-        <EvalLibraryTaskView key={`${identity.userId} ${canonicalId}`} userId={identity.userId} taskId={canonicalId} />
-      </RefinementAvailability>
+    <div className="h-full min-h-0 w-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-5xl">
+        <RefinementAvailability userId={identity.userId}>
+          <EvalLibraryTaskView key={`${identity.userId} ${canonicalId}`} userId={identity.userId} taskId={canonicalId} />
+        </RefinementAvailability>
+      </div>
     </div>
   );
 }
