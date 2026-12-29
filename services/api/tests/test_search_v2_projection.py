@@ -40,6 +40,7 @@ from ge_api.services.search_v2_projection import (
     tokenize_search_text,
 )
 from ge_api.services.task_run_times import RunTimes
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import TaxonomyAxis
@@ -461,7 +462,12 @@ async def test_load_search_v2_snapshot_assembles_rows_and_run_times(
 
     session = AsyncMock()
     session.execute = AsyncMock(
-        side_effect=[_Result([bench_row]), _Result([task_row]), _Result([edge_row])]
+        side_effect=[
+            _Result([]),
+            _Result([bench_row]),
+            _Result([task_row]),
+            _Result([edge_row]),
+        ]
     )
     mock_run_times = AsyncMock(
         return_value={
@@ -527,3 +533,130 @@ def test_benchmark_projection_rejects_unknown_date_kind_and_parses_taxonomy() ->
         TaxonomyAxis.DOMAIN: ("finance_accounting",),
         TaxonomyAxis.CAPABILITY: ("tool_api_use",),
     }
+
+
+def test_visibility_scope_distinguishes_listed_accepted_and_public_forks() -> None:
+    """Public listed, public fork, and returned-fork rows stay out of SCOPED_PRIVATE."""
+    listed_accepted = _task_row(
+        visibility=TaskVisibility.LISTED,
+        state=ReviewState.ACCEPTED,
+        is_community_member=False,
+        is_returned_fork=False,
+    )
+    listed_draft = _task_row(
+        visibility=TaskVisibility.LISTED,
+        state=ReviewState.DRAFT,
+        is_community_member=False,
+        is_returned_fork=False,
+    )
+    public_fork = _task_row(
+        visibility=TaskVisibility.PUBLIC_FORK,
+        state=ReviewState.DRAFT,
+        is_community_member=False,
+        is_returned_fork=False,
+    )
+    returned_fork_row = _task_row(
+        visibility=TaskVisibility.PRIVATE,
+        state=ReviewState.DRAFT,
+        is_community_member=False,
+        is_returned_fork=True,
+    )
+    community_row = _task_row(
+        visibility=TaskVisibility.PRIVATE,
+        state=ReviewState.DRAFT,
+        is_community_member=True,
+        is_returned_fork=False,
+    )
+
+    assert projection.classify_task_visibility_scope(listed_accepted) is (
+        VisibilityScope.PUBLIC_LISTED
+    )
+    assert projection.classify_task_visibility_scope(listed_draft) is (
+        VisibilityScope.SCOPED_PRIVATE
+    )
+    assert projection.classify_task_visibility_scope(public_fork) is (
+        VisibilityScope.PUBLIC_FORK
+    )
+    assert projection.classify_task_visibility_scope(returned_fork_row) is (
+        VisibilityScope.PUBLIC_FORK
+    )
+    assert projection.classify_task_visibility_scope(community_row) is (
+        VisibilityScope.COMMUNITY_PUBLIC
+    )
+
+    viewer = Principal(user_id="user-1", role=Role.CONTRIBUTOR)
+    viewer_sql = _compile_pg(task_snapshot_query(principal=viewer))
+    assert "task_run_returns" in viewer_sql
+
+
+def test_project_task_doc_ignores_malformed_jsonb_scalars_and_mappings() -> None:
+    """Non-iterable JSONB scalars and mappings never crash or leak dict keys."""
+    doc = project_task_doc(
+        _task_row(tags=["valid-tag"]),
+        metadata_document={
+            "judgment": {
+                "keywords": 5,
+                "software": {"leaked_key": 1},
+                "skills": True,
+            },
+            "declared": {"tags": 123},
+            "mcp": {"hints": {"secret_key": "val"}},
+        },
+    )
+
+    assert doc.keywords == ()
+    assert doc.software == ()
+    assert doc.skills == ()
+    assert doc.mcp_hints == ()
+    assert doc.tags == ("valid-tag",)
+
+
+async def test_load_search_v2_snapshot_uses_repeatable_read_and_pins_dataset_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Snapshot loader sets REPEATABLE READ READ ONLY and pins benchmark dataset IDs."""
+    dataset_id = uuid4()
+    bench_row = SimpleNamespace(
+        dataset_id=dataset_id,
+        name="acme/pinned-suite",
+        org="acme",
+        description=None,
+        source_published_at=None,
+        source_published_at_kind=None,
+        source_published_at_source=None,
+        signed_in_scored_run_count=0,
+        public_scored_run_count=0,
+    )
+
+    class _Result:
+        """Fake SQLAlchemy execution result returning preset rows."""
+
+        def __init__(self, rows: list[Any]) -> None:
+            """Store *rows* for `.all()`."""
+            self._rows = rows
+
+        def all(self) -> list[Any]:
+            """Return stored rows."""
+            return self._rows
+
+    executed: list[object] = []
+
+    async def _fake_execute(stmt: object) -> _Result:
+        """Record each SQL statement and return canned rows."""
+        executed.append(stmt)
+        if len(executed) == 1:
+            return _Result([])
+        if len(executed) == 2:
+            return _Result([bench_row])
+        return _Result([])
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=_fake_execute)
+    monkeypatch.setattr(projection, "task_run_times", AsyncMock(return_value={}))
+
+    snapshot = await load_search_v2_snapshot(session)
+    assert len(snapshot.benchmarks) == 1
+    assert "REPEATABLE READ READ ONLY" in str(executed[0])
+    membership_sql = _compile_pg(executed[3])
+    assert "DISTINCT ON (canonical_dataset_publications.name)" not in membership_sql
+    assert str(dataset_id) in membership_sql

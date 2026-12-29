@@ -34,8 +34,9 @@ from ge_api.services.dataset_source_metadata import (
     SOURCE_PUBLISHED_AT_KINDS,
     SourcePublishedAtKind,
 )
-from ge_api.services.task_access import public_member, visible_to
+from ge_api.services.task_access import public_member, returned_fork, visible_to
 from ge_api.services.task_run_times import RunTimes, task_run_times
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -80,6 +81,8 @@ class VisibilityScope(StrEnum):
     """Visibility boundary carried by projected Search v2 records."""
 
     PUBLIC_BENCHMARK = "public_benchmark"
+    PUBLIC_LISTED = "public_listed"
+    PUBLIC_FORK = "public_fork"
     COMMUNITY_PUBLIC = "community_public"
     SCOPED_PRIVATE = "scoped_private"
 
@@ -683,9 +686,9 @@ def _clean_optional(value: object) -> str | None:
     return cleaned or None
 
 
-def _dedupe_strings(values: Iterable[object] | None) -> tuple[str, ...]:
-    """Return deduplicated stripped non-empty strings preserving order."""
-    if values is None or isinstance(values, (str, bytes)):
+def _dedupe_strings(values: object) -> tuple[str, ...]:
+    """Return deduplicated stripped non-empty strings from non-mapping iterables."""
+    if not isinstance(values, Iterable) or isinstance(values, (str, bytes, Mapping)):
         return ()
     seen: dict[str, None] = {}
     for item in values:
@@ -823,11 +826,7 @@ def project_task_doc(
     scope = (
         visibility_scope
         if visibility_scope is not None
-        else (
-            VisibilityScope.PUBLIC_BENCHMARK
-            if task.visibility == TaskVisibility.BENCHMARK
-            else VisibilityScope.SCOPED_PRIVATE
-        )
+        else classify_task_visibility_scope(task)
     )
     apps = _dedupe_strings(getattr(task, "app_slugs", ()))
     app_sources = tuple(AppFacetEntry(slug=slug, source=app_source) for slug in apps)
@@ -863,10 +862,10 @@ def project_task_doc(
         ),
         keywords=_dedupe_strings(judgment.get("keywords")),
         tags=_dedupe_strings(
-            [
-                *list(getattr(task, "tags", ()) or ()),
-                *(_dedupe_strings(declared.get("tags"))),
-            ]
+            (
+                *_dedupe_strings(getattr(task, "tags", ())),
+                *_dedupe_strings(declared.get("tags")),
+            )
         ),
         software=_dedupe_strings(judgment.get("software")),
         summary=_clean_optional(getattr(task, "summary", None)),
@@ -947,9 +946,18 @@ def current_benchmark_snapshot_query() -> sa.Select[Any]:
 
 
 def current_membership_snapshot_query(
-    *, principal: Principal | None = None
+    *,
+    principal: Principal | None = None,
+    dataset_ids: Sequence[UUID] | None = None,
 ) -> sa.Select[Any]:
     """Read-only SQL query for current pinned membership edges, superseded included."""
+    dataset_clause: sa.ColumnElement[bool]
+    if dataset_ids is None:
+        dataset_clause = Membership.dataset_id.in_(current_publication_ids())
+    elif dataset_ids:
+        dataset_clause = Membership.dataset_id.in_(list(dataset_ids))
+    else:
+        dataset_clause = sa.false()
     return (
         sa.select(
             Membership.dataset_id,
@@ -959,10 +967,7 @@ def current_membership_snapshot_query(
         )
         .select_from(Membership)
         .join(Task, member_task_join())
-        .where(
-            Membership.dataset_id.in_(current_publication_ids()),
-            visible_to(principal),
-        )
+        .where(dataset_clause, visible_to(principal))
         .order_by(Membership.dataset_id.asc(), Membership.ordinal.asc())
     )
 
@@ -982,6 +987,11 @@ def task_snapshot_query(
         if include_community or principal is not None
         else sa.literal(False).label("is_community_member")
     )
+    returned_fork_flag = (
+        returned_fork().label("is_returned_fork")
+        if principal is not None
+        else sa.literal(False).label("is_returned_fork")
+    )
     return (
         sa.select(
             Task.task_id,
@@ -998,10 +1008,12 @@ def task_snapshot_query(
             Task.declared_agent_timeout_sec,
             Task.declared_mcp_servers,
             Task.visibility,
+            Task.state,
             Task.superseded_by_task_id,
             TaskMetadataDocument.document,
             assignments.c.assigned,
             community_flag,
+            returned_fork_flag,
         )
         .outerjoin(
             TaskMetadataDocument,
@@ -1016,12 +1028,22 @@ def task_snapshot_query(
     )
 
 
-def _row_visibility_scope(row: Any) -> VisibilityScope:
-    """Classify one snapshot task row into its Search v2 visibility scope."""
-    if row.visibility == TaskVisibility.BENCHMARK:
+def classify_task_visibility_scope(row: Any) -> VisibilityScope:
+    """Classify one task row into its Search v2 visibility scope."""
+    visibility = getattr(row, "visibility", None)
+    if visibility == TaskVisibility.BENCHMARK:
         return VisibilityScope.PUBLIC_BENCHMARK
     if getattr(row, "is_community_member", False):
         return VisibilityScope.COMMUNITY_PUBLIC
+    if (
+        visibility == TaskVisibility.LISTED
+        and getattr(row, "state", None) == ReviewState.ACCEPTED
+    ):
+        return VisibilityScope.PUBLIC_LISTED
+    if visibility == TaskVisibility.PUBLIC_FORK or getattr(
+        row, "is_returned_fork", False
+    ):
+        return VisibilityScope.PUBLIC_FORK
     return VisibilityScope.SCOPED_PRIVATE
 
 
@@ -1031,8 +1053,13 @@ async def load_search_v2_snapshot(
     principal: Principal | None = None,
     include_community: bool = False,
     include_run_times: bool = True,
+    repeatable_read: bool = True,
 ) -> SearchV2Snapshot:
-    """Load benchmarks, tasks, memberships, and run times from *session*."""
+    """Load benchmarks, tasks, memberships, and run times from one snapshot."""
+    if repeatable_read:
+        await session.execute(
+            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        )
     benchmark_rows = (await session.execute(current_benchmark_snapshot_query())).all()
     task_rows = (
         await session.execute(
@@ -1041,9 +1068,18 @@ async def load_search_v2_snapshot(
             )
         )
     ).all()
+    dataset_ids = [row.dataset_id for row in benchmark_rows]
     membership_rows = (
-        await session.execute(current_membership_snapshot_query(principal=principal))
-    ).all()
+        (
+            await session.execute(
+                current_membership_snapshot_query(
+                    principal=principal, dataset_ids=dataset_ids
+                )
+            )
+        ).all()
+        if dataset_ids
+        else []
+    )
     runtimes: Mapping[UUID, RunTimes] = (
         await task_run_times(session, [row.task_id for row in task_rows])
         if include_run_times and task_rows
@@ -1056,7 +1092,7 @@ async def load_search_v2_snapshot(
             metadata_document=row.document,
             assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
             run_times=runtimes.get(row.task_id),
-            visibility_scope=_row_visibility_scope(row),
+            visibility_scope=classify_task_visibility_scope(row),
         )
         for row in task_rows
     )

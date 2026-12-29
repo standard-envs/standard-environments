@@ -345,6 +345,8 @@ the v1 index and word-set builder untouched.
   `declared_agent_timeout_sec`.
 - **Read-only snapshot loaders:** `current_benchmark_snapshot_query`,
   `current_membership_snapshot_query`, `task_snapshot_query`, and
-  `load_search_v2_snapshot` reuse `dataset_filters.current_publication_ids`,
-  `dataset_filters.member_task_join` (retaining pinned superseded versions),
-  `task_access.visible_to`, `task_access.public_member`, and `task_run_times`.
+  `load_search_v2_snapshot` (running under `REPEATABLE READ READ ONLY` by default and
+  pinning membership reads to the loaded benchmark IDs) reuse
+  `dataset_filters.current_publication_ids`, `dataset_filters.member_task_join`
+  (retaining pinned superseded versions), `task_access.visible_to`,
+  `task_access.public_member`, `task_access.returned_fork`, and `task_run_times`.
