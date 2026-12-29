@@ -468,6 +468,8 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
                 upstream=None,
                 source_digest=None,
                 source_published_at=datetime(2026, 6, 1, tzinfo=UTC),
+                source_published_at_source=None,
+                source_published_at_kind=None,
                 license_expression="Apache-2.0",
                 license_source=None,
                 notices=[],

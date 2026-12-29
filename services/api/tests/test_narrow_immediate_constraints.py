@@ -144,7 +144,7 @@ class _OrderRecordingSession:
         del statement
         return Mock(all=Mock(return_value=list(self._locked_rows)))
 
-    async def execute(self, statement: object) -> None:
+    async def execute(self, statement: object) -> Mock:
         """Record SET CONSTRAINTS and DML order and invoke targeted callbacks."""
         sql = str(statement)
         match = _SET_CONSTRAINTS_RE.match(sql)
@@ -168,7 +168,7 @@ class _OrderRecordingSession:
                     self._callbacks.pop(name)()
             elif targets == ["ALL"] or "fk_analyses_previous_analysis_id" in targets:
                 self._predecessor_immediate = False
-            return
+            return Mock(one_or_none=Mock(return_value=None))
         upper = sql.upper()
         if upper.startswith("UPDATE ANALYSES"):
             self.events.append("update_analyses")
@@ -178,6 +178,7 @@ class _OrderRecordingSession:
                 raise IntegrityError(
                     sql, {}, Exception("fk_analyses_previous_analysis_id")
                 )
+        return Mock(one_or_none=Mock(return_value=None))
 
     async def rollback(self) -> None:
         """Record transaction rollback."""
