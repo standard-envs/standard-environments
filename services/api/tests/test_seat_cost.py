@@ -1,7 +1,7 @@
 """One seat can run models from several providers during one trial."""
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -17,8 +17,8 @@ from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 _NOW = datetime(2026, 12, 29, tzinfo=UTC)
 
 
-def _catalog_session() -> Any:
-    """The stored public OpenRouter snapshot at its observation time."""
+def _catalog_session(age: timedelta = timedelta()) -> Any:
+    """The stored public OpenRouter snapshot, read *age* after its observation."""
     helium = CatalogModel(
         "google/gemini-helium",
         "openrouter/google/gemini-helium",
@@ -30,10 +30,21 @@ def _catalog_session() -> Any:
             input_cache_read_usd_per_token=Decimal("0.000000075"),
         ),
     )
-    row = ("https://openrouter.ai/api/v1/models", _dump([helium], _NOW), _NOW, _NOW)
+    row = ("https://openrouter.ai/api/v1/models", _dump([helium], _NOW), _NOW)
+    stored = SimpleNamespace(endpoint=row[0], models=row[1], observed_at=row[2])
+    timed = Mock(one_or_none=Mock(return_value=(*row, _NOW + age)))
     return SimpleNamespace(
-        execute=AsyncMock(return_value=Mock(one_or_none=Mock(return_value=row)))
+        execute=AsyncMock(return_value=timed), get=AsyncMock(return_value=stored)
     )
+
+
+async def test_an_old_price_list_still_prices_a_finished_seat() -> None:
+    """Only a launch needs a fresh list: a stored row with no price is not redone."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost, seat_prices
+
+    prices = await seat_prices(_catalog_session(timedelta(days=2)))
+    call = SeatCall("google", "gemini-helium", 1000, 100)
+    assert seat_cost([call], prices=prices).estimated_usd == pytest.approx(0.00225)
 
 
 async def test_mixed_seat_pricing_rejects_a_wrong_provider(

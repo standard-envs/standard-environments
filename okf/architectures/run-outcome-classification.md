@@ -3326,7 +3326,7 @@ For [STA-1839](https://linear.app/standard-environments/issue/STA-1839),
 `seat_cost` prices each request in a seat's call inventory separately.
 A recorded cost takes precedence over an estimate for the same request ID.
 For standard calls with token counts, the estimator tries a matching frozen route,
-then provider-qualified prices. GE's stored OpenRouter catalog can price
+then provider-qualified prices. GE's stored OpenRouter catalog, read at any age, can price
 `google/gemini-helium` when the bundled list lacks it.
 A missing price or a request count larger than the inventory leaves the complete
 amounts empty and keeps the priced subtotal. A complete amount that includes an

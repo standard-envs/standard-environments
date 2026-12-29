@@ -54,13 +54,6 @@
   status: unknown
   method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
   details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
-- note: "okf/architectures/run-outcome-classification.md"
-  by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T05:19:35.947629Z"
-  kind: reread
-  status: pass
-  method: "Read the paragraph on a seat's tokens and cost against seat_tokens and seat_recorded_cost in team_evidence.py. The rest of the note was not re-read."
-  details: "STA-1839: seat_tokens and seat_recorded_cost are public names now; their rules did not change."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-actor-metrics-projection"
   at: "2026-12-29T08:06:43.596937Z"
@@ -82,3 +75,10 @@
   status: pass
   method: "Read decision 4 and the STA-1839 status row against actor_metrics.py and migration 20261229_trial_actor_metric_projections. The other decisions and the measurements were not checked again."
   details: "STA-1839: the table holds one row for each seat and each step; a seat in one step, and figures of seats that ran in steps, follow in STA-1839-C."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T08:43:02.821585Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on seat_cost against _price, seat_cost and seat_prices in seat_cost.py and StoredPlatformCatalog.read, and earlier the paragraph on a seat's tokens and cost against team_evidence.py. The rest of the note was not re-read."
+  details: "STA-1839: seat prices read the stored OpenRouter list at any age; seat_tokens and seat_recorded_cost are public names now."

@@ -11,7 +11,7 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import PluginRunGatewayRoute
-from ge_api.services.platform_catalogs import admission_snapshot
+from ge_api.services.platform_catalogs import StoredPlatformCatalog
 from ge_api.services.retained_metrics import _token_cost
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_cli_core.models.model_shapes import AGY_EFFORT_VALUES, GROK_EFFORT_VALUES
@@ -59,8 +59,9 @@ class SeatCostSummary:
 
 
 async def seat_prices(session: AsyncSession) -> dict[str, ModelPrice]:
-    """Read the advertised OpenRouter prices once for a batch of seats."""
-    public = await admission_snapshot(session, OPENROUTER_PROVIDER_ID)
+    """Read the advertised OpenRouter prices once for a batch of seats, at any age."""
+    stored = StoredPlatformCatalog(lambda: nullcontext(session), OPENROUTER_PROVIDER_ID)
+    public = await stored.read()
     if public is None:
         return {}
     return {

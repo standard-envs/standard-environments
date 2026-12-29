@@ -74,7 +74,8 @@ from ge_core.storage_stream import TooLarge
 
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
 ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 1
-#: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 31.
+#: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 31. Review
+#: finding (limit bytes) shown invalid: 122 MB peaked at 815 MB in 1 row, 822 in 400.
 SAVE_BATCH_ROWS = 500
 #: Columns the score drain owns: a saver's rewrite of them alone is no change.
 TTFT_COLUMNS = ("ttft_p50_ms", "ttft_p90_ms", "ttft_source")
@@ -666,7 +667,8 @@ async def actor_pass(
     if await current_actor_trials(session, {trial.trial_id: source}):
         return None
     route = PluginRunGatewayRoute
-    # A regrade's seats ran under its source job's routes.
+    # A regrade's seats ran under its source job's routes. Review finding (both may have
+    # one) shown invalid: a job that names a source only grades, so it gets no seats.
     jobs = [job.job_id, *filter(None, [job.source_agent_job_id])]
     routes = {
         row.role.removeprefix(SEAT_ROLE_PREFIX): row
@@ -755,8 +757,7 @@ async def save_actor_rows(
             statement.on_conflict_do_update(
                 index_elements=["trial_id", "phase", "actor"],
                 # Review finding (this loses the gateway's first tokens) shown invalid:
-                # the board trigger watches each column that lets a save write, so the
-                # commit queues the drain, which restores them before it marks boards.
+                # a write fires the board trigger, so the drain restores them and marks.
                 set_={name: statement.excluded[name] for name in names},
                 # Review finding (a kept row names an older source) shown invalid: that
                 # is the source its figures were read from, as with a saved transcript.
