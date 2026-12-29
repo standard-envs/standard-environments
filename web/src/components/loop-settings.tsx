@@ -203,7 +203,7 @@ export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit"
   children?: ReactNode;
   /** `"summary"` on mounted workflow/lane pages; `"edit"` (default) on standalone `/settings`. */
   credentialMode?: "edit" | "summary";
-  /** Override the initial open state when refinement is on (used by standalone `/settings`). */
+  /** Override the initial open state (used by standalone `/settings`). */
   defaultOpen?: boolean;
 }) {
   const owned = folder.owner_id === userId;
@@ -320,11 +320,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const scopeLinks = workflowLinks(folder);
   const scopeRepository = lane !== undefined ? repositoryForLane(scopeLinks, lane) : (scopeLinks?.repository ?? null);
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
-  const [open, setOpen] = useState(() => {
-    if (defaultOpen !== undefined) return defaultOpen;
-    if (!serviceOn) return false;
-    return !scopeRepository || interrupted;
-  });
+  const [open, setOpen] = useState(() => defaultOpen ?? false);
 
   /** Cancel every pending debounced timer on this scope without sending it. */
   const dropPendingTimers = useCallback(() => {

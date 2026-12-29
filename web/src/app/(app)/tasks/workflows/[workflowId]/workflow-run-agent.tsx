@@ -88,7 +88,7 @@ export function useRunAgent(offered: boolean, disabled: boolean) {
           const next = event.target.value;
           setPick(next ? { cli: next, model, effort } : undefined);
         }}>
-          <option value="" />
+          <option value="">On the lane&apos;s CLI</option>
           {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>

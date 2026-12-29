@@ -995,7 +995,7 @@ lane. A missing built-in or custom choice selects the first remaining model and 
 a supported effort. A credential pick keeps its model ID outside the service list.
 Choosing a newly listed effort uses the refreshed account options for that model.
 Refine sends the CLI, model and effort for one run. If either role uses a different
-credential, the picker links to lane settings. Clearing or losing the CLI removes the override.
+credential, the picker links to lane settings. Choosing `On the lane's CLI` or losing the CLI removes the override.
 Missing settings or lost settings access hide the picker and leave the run
 actions in place. Mark sends no agent, and picking an agent saves no settings.
 Refine and Mark work independently. Each ignores repeat clicks on the same row
@@ -1176,8 +1176,8 @@ The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, renders `<Workfl
 `LoopSettingsCard` section with `defaultOpen` (`web/src/components/loop-settings.tsx`, STA-1647, STA-1660, STA-1751).
 The inline disclosure heading includes `"Refinement is not switched on yet."` (`role="status"`) when off,
 Target when on and accessible, and, when present, Stop at and workflow New lanes, with its bottom border only when open.
-When refinement is off, the card starts collapsed even if `defaultOpen` is passed; when on, it honors
-`defaultOpen` and otherwise starts open without a repository at this scope or after an interrupted agent save.
+The workflow and lane cards start collapsed; the standalone settings page passes `defaultOpen` and starts open,
+whether refinement is on or off.
 The owner's ADR-0099 session-retention disclosure sits inside the expanded `<details>` footer.
 A late interruption reopens it. Toggling leaves the fields mounted. The settings read
 error and Retry, save status and interruption notice sit outside the disclosure.

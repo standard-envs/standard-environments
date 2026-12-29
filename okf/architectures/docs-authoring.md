@@ -426,7 +426,7 @@ mounted on workflow and lane pages (collapsed read-only defaults before switch-o
 `"Refinement is not switched on yet."` in the heading summary, `"Default"` for Brief, `"—"` for unfetched
 Target, and Database, which works before switch-on; live service settings after switch-on, with inline Sign-in or key summaries
 only for saved overrides, and the owner session-retention disclosure inside the expanded footer)
-and on the standalone settings route (open by default with breadcrumbs), when it starts open, how to
+and on the standalone settings route (open by default with breadcrumbs), with inline cards closed initially, how to
 retry a failed read while closed, who sees controls, owner link/change/unlink controls and
 read-only viewer display for scope-only app-linked Target (`"None linked for this lane."`
 with no workflow fallback on a lane), `Skills and plugins to bundle` (`extras` repository-root-relative folders,

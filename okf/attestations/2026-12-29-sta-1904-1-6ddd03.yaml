@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent8/sta-1904-1"
+  at: "2026-12-29T17:11:41.788504Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data lines 985-1000, 1171-1188 and 1307-1315 and docs-authoring lines 421-431 against loop-settings.tsx initialization, disclosure, interruption and summary; workflow, lane and standalone mounts; workflow-run-agent.tsx option and selection. Other sections not reread."
+  details: "Updated initial disclosure behavior and lane CLI default label; standalone default and late interruption remain."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-1904-1"
+  at: "2026-12-29T17:11:41.788504Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data lines 985-1000, 1171-1188 and 1307-1315 and docs-authoring lines 421-431 against loop-settings.tsx initialization, disclosure, interruption and summary; workflow, lane and standalone mounts; workflow-run-agent.tsx option and selection. Other sections not reread."
+  details: "Updated initial disclosure behavior and lane CLI default label; standalone default and late interruption remain."
