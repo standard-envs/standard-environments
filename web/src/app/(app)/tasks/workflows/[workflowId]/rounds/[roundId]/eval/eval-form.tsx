@@ -65,8 +65,9 @@ const STAGE_LIMITS = ["plan_timeout_minutes", "create_timeout_minutes", "repair_
 const BRIEF_PAIR = ["scenarios", "success_criteria"];
 /** What only a task has: a map reads the team and writes none. */
 const TASK_ONLY = ["max_tasks", "repair_rounds", "lint", "check", "analyze"];
-/** Whether a map takes this field; of the time limits it takes the builder's, the team's and the mapping one. */
+/** The time limits a map takes: the builder's, the team's and the mapping one. */
 const MAP_LIMITS = ["builder_timeout_minutes", "team_timeout_minutes", "map_timeout_minutes"];
+/** Whether a map takes this field. */
 const mapUses = (name: string) => (name.endsWith("_timeout_minutes") ? MAP_LIMITS.includes(name) : !TASK_ONLY.includes(name));
 
 /** Pluralize a prefill count from the service's `counts` record. */
