@@ -101,6 +101,11 @@ Resume mapping and Resume map and build (`GET /refinement/evals/{eval_id}/resume
 routes (`47dba5aa` or newer). With an older service, `/resume-form` answers 404 and the Eval
 detail page hides the Resume panel; a 503 renders a retryable unavailable alert.
 
+The MAC team editor needs the service release with STA-1881, which supplies
+`POST /v1/rounds/{round_id}/team-check` and accepts typed overrides on
+`POST /v1/evals`. With an older service the editor cannot load its linked
+plugins, and the untouched saved-team form can still map its workflow.
+
 1. Check that the VM's runtime account may call the service (`roles/run.invoker`).
 2. Make the key pair in shell variables, so the private key never becomes a file. This
    needs OpenSSL 3; macOS's own `/usr/bin/openssl` can't make this kind of key.

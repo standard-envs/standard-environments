@@ -123,6 +123,11 @@ team's eval, between mapping its workflow and building from a fresh map. The ser
 as form actions with the roles and CLIs each takes, and the app sends an explicit `map_only` for
 either. A service that does not offer both is only asked to map (decisions 2–3).
 
+STA-1887 uses the same signed workflow boundary for a read-only team draft
+check. The app forwards typed edits and the published commit. The service
+validates the draft on preview and again on Start. See
+[ADR-0128](adr-0128-hosted-eval-team-drafts.md).
+
 [STA-1631](https://linear.app/standard-environments/issue/STA-1631) adds model-list
 writes to the signed workflow owner path. The refinement service stores one list per
 owner and supplies its validation and settings records (decisions 1–3).

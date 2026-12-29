@@ -926,6 +926,10 @@ through the editor return link.
 
 The Hub guide (`tasks`, `docs_seed/tasks.json`) also describes pre-activation Loop settings staging, standalone `/settings`, workflow and lane `Settings` links and lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) while refinement is off, and explicit `Send saved settings` handoff with `staged_left` Clear actions once refinement is on (STA-1777).
 
+Its round eval form section describes the MAC team editor, including the linked
+folder picker, member routing, time limits, per-row problems and command preview
+(STA-1887). See [ADR-0128](../adrs/adr-0128-hosted-eval-team-drafts.md).
+
 The CLI, Repositories and Custom benchmarks guides cover historical job
 discovery, duplicate handling, version labels and the private trial links.
 

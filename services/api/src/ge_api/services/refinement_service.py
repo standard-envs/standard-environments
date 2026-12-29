@@ -37,6 +37,7 @@ _NOT_A_SENTENCE = re.compile(r"[\r\n\\]|Traceback|(?<!\w)(?:~|\.{1,2})?/\S")
 _FILE_GONE = "This file is no longer kept."
 #: What the service calls a claim it refuses: a wrong key, or a wrong clock.
 _CLAIM_CODES = ("claim_refused", "claim_expired")
+_PROBLEM_NAME = re.compile(r"[a-z_]+(?:\.[a-z_]+)?")
 
 
 class _NoAnswer(Exception):
@@ -81,12 +82,18 @@ class RefinementService:
         *,
         missing: str | None = None,
         refusable: bool = False,
+        body: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """The records at *path* that *viewer_id* may see of *workflows*, 404 with
-        *missing* for none, or 503; *refusable* passes a 409's sentence on."""
+        """Read signed records, using POST when the read takes a body.
+        Missing records get 404; *refusable* passes a 409's sentence on."""
         try:
             headers = await self._headers(viewer_id, workflows)
-            reply = await self._call("GET", path, headers, params=params)
+            if body is None:
+                reply = await self._call("GET", path, headers, params=params)
+            else:
+                reply = await self._call(
+                    "POST", path, headers, params=params, json=body
+                )
             _refuse_missing(reply, missing)
             if refusable and reply.status_code == httpx.codes.CONFLICT:
                 raise HTTPException(reply.status_code, _sentence(reply))
@@ -123,6 +130,7 @@ class RefinementService:
         *,
         unhurried: bool = False,
         missing: str | None = None,
+        team_problems: bool = False,
     ) -> dict[str, Any]:
         """The service's records after a press, a 402/409/422 sentence, *missing*
         as a 404, or 503. *changed* gets the rounds to tell, if done."""
@@ -153,7 +161,11 @@ class RefinementService:
             httpx.codes.CONFLICT,
             httpx.codes.UNPROCESSABLE_ENTITY,
         ):
-            raise HTTPException(reply.status_code, _sentence(reply))
+            said = _refusal_body(reply)
+            detail = _public_sentence(said.get("summary"))
+            if team_problems and reply.status_code == httpx.codes.UNPROCESSABLE_ENTITY:
+                raise HTTPException(reply.status_code, _team_refusal(said, detail))
+            raise HTTPException(reply.status_code, detail)
         _refuse_missing(reply, missing)
         try:
             return _records(reply)
@@ -289,11 +301,48 @@ def _records(reply: httpx.Response) -> dict[str, Any]:
 
 def _sentence(reply: httpx.Response) -> str:
     """A refusal's `summary`, unless it is no sentence a page can show."""
+    return _public_sentence(_refusal_body(reply).get("summary"))
+
+
+def _refusal_body(reply: httpx.Response) -> dict[str, Any]:
+    """The service's refusal object when readable."""
     try:
         said = from_json(reply.content)
     except ValueError:
-        said = None
-    summary = said.get("summary") if isinstance(said, dict) else None
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def _public_sentence(summary: object) -> str:
+    """Filter refusal text before showing it on a page."""
     if isinstance(summary, str) and summary and not _NOT_A_SENTENCE.search(summary):
         return summary
     return NOT_ACCEPTED
+
+
+def _team_refusal(said: dict[str, Any], summary: str) -> str | dict[str, Any]:
+    """Project the indexed team refusal, preserving the usual sentence otherwise."""
+    problems = said.get("problems")
+    if said.get("error") != "team_overrides" or not isinstance(problems, list):
+        return summary
+    rows = []
+    for problem in problems:
+        if not isinstance(problem, dict):
+            continue
+        field, code, row = (problem.get(key) for key in ("field", "code", "row"))
+        if (
+            isinstance(field, str)
+            and _PROBLEM_NAME.fullmatch(field)
+            and isinstance(code, str)
+            and _PROBLEM_NAME.fullmatch(code)
+            and (row is None or (type(row) is int and row >= 0))
+        ):
+            rows.append(
+                {
+                    "field": field,
+                    "code": code,
+                    "row": row,
+                    "summary": _public_sentence(problem.get("summary")),
+                }
+            )
+    return {"summary": summary, "problems": rows} if rows else summary
