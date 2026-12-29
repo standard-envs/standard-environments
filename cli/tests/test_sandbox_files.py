@@ -435,7 +435,7 @@ def test_a_relative_download_path_sends_the_login_and_a_refusal_is_not_refreshed
 def test_a_refused_refresh_fails_that_file_and_the_rest_continue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A 503 while refreshing an expired link fails one file, not the download."""
+    """A 403 while refreshing an expired link fails one file, not the download."""
     saved = {"files/a": b"a", "files/b": b"b"}
     server = _Server(monkeypatch, saved)
     server.store = {("files/a", 1): httpx.Response(400)}
@@ -449,7 +449,7 @@ def test_a_refused_refresh_fails_that_file_and_the_rest_continue(
 
 
 @pytest.mark.parametrize(
-    "url", ["//evil.test/x", "/\\evil.test", "https://evil.test/x"]
+    "url", ["//evil.test/x", "/\\evil.test", "https://evil.test/x", "/../admin"]
 )
 def test_an_address_that_leaves_the_api_stays_anonymous(url: str) -> None:
     """A protocol-relative or absolute address is never fetched with the login."""

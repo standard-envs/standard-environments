@@ -86,7 +86,7 @@ def _api_url(login: _push.Login, url: str) -> str | None:
         base.scheme,
         base.host,
         base.port,
-    )
+    ) and joined.path.startswith(base.path)
     return str(joined) if same else None
 
 
@@ -98,7 +98,7 @@ def _fetch(
     resolved = _api_url(login, url)
     headers = {"Accept-Encoding": "identity"}
     if resolved is not None:
-        headers["Authorization"] = f"Bearer {login.key}"
+        headers.update(login.headers)
         url = resolved
     with client.stream("GET", url, headers=headers, follow_redirects=False) as response:
         if resolved is not None and response.status_code in (402, 403):
