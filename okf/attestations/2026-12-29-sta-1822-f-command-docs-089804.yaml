@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "agy/sta-1822-f-command-docs"
+  at: "2026-12-29T07:59:58.980104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ADR-0090, trigger, command, on_timeout, SE_PROMPT, registry_secret and play; matches concern registry build credentials and CLI push commands. Did not reread the full note."
+  details: "ADR-0090 Command trigger prompt, timeout and network inheritance exceptions do not change private registry build or push design."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1822-f-command-docs"
+  at: "2026-12-29T08:00:00.820185Z"
+  kind: reread
+  status: pass
+  method: "Read the sandboxes guide inventory paragraph (lines 895-923) against sandboxes.json Trigger/Command/timeout blocks, ADR-0090 and hosted commit f602550722. Unrelated guides were not reread."
+  details: "Document Command triggers and updated Webhook filter label in sandboxes.json inventory."

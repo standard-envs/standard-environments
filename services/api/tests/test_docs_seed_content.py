@@ -945,6 +945,61 @@ def test_sandboxes_guide_says_who_launches_and_covers_github_and_catchup():
     assert "within the last 10 minutes" in catchup
 
 
+def test_sandboxes_guide_documents_command_triggers_and_webhook_label():
+    """Command triggers, timeout stop override and the Webhook label match the app."""
+    source = _inline(_block("sandboxes", "sandboxes-trig-source")["content"])
+    for kind in ("command", "webhook", "linear", "github"):
+        assert kind in source, kind
+
+    intents = _inline(_block("sandboxes", "sandboxes-trig-intents")["content"])
+    assert "Only for these event names" in intents
+    assert (
+        "The `intent` your sender puts in the event. Leave empty to take every event."
+        in intents
+    )
+    assert "This trigger takes no intents." in intents
+    assert "Take every intent" in intents
+
+    busy = _inline(_block("sandboxes", "sandboxes-trig-busy")["content"])
+    assert "event triggers" in busy.lower()
+    prompt = _inline(_block("sandboxes", "sandboxes-trig-prompt")["content"])
+    assert "event triggers" in prompt.lower()
+
+    end = _inline(_block("sandboxes", "sandboxes-end-p")["content"])
+    assert "Command trigger" in end and 'on_timeout = "stop"' in end
+
+    command = _section("sandboxes", "sandboxes-trig-command")
+    for phrase in (
+        "Name",
+        "Setup",
+        "Command",
+        "Starting command",
+        "Prompt",
+        "default",
+        "start.command",
+        "lane-start {name}",
+        "-2",
+        "Runs as",
+        "Play",
+        "Confirm and save",
+        "Tailscale",
+        "SE_PROMPT",
+        "Clear",
+        "Retry",
+        "503",
+        "Starting",
+        "Building",
+        "Open",
+        "Sandbox unavailable",
+        "resumed",
+        "builder time",
+        "silent fallback",
+        "on_timeout",
+    ):
+        assert phrase in command, phrase
+    assert "—" not in command
+
+
 def test_workflow_setup_offers_the_three_ways_to_trace_a_run():
     """Trace your first run names live calls, one hosted trial and saved uploads, and
     the CLI guide links it."""
