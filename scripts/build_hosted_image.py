@@ -81,6 +81,7 @@ _HOSTED_WEB_CORE_HELPERS = (
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
     "images/web/reuse-port.cjs",
+    "images/web/register.mjs",
 )
 _HOSTED_ZERO_CORE_HELPERS = (
     ".nvmrc",
@@ -697,6 +698,7 @@ _WEB_INPUTS = (
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
     "images/web/reuse-port.cjs",
+    "images/web/register.mjs",
 )
 
 #: Zero's manifest, lockfile, sources and Node pin; runtime/comment-stripped tag only.

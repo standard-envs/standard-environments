@@ -29,6 +29,10 @@ async function renderLayout() {
   return (await AppLayout({ children: "page" })) as ReactElement<{ initialIdentity: unknown; children: ReactElement }>;
 }
 
+it("asks crawlers to leave private pages and links out of search", /** Check the layout metadata inherited by app pages. */ async () => {
+  expect(await import("./layout")).toMatchObject({ metadata: { robots: { index: false, follow: false } } });
+});
+
 it("renders a signed-in user with their own identity", async () => {
   vi.mocked(authenticatedIdentity).mockResolvedValue(alice);
   const layout = await renderLayout();

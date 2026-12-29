@@ -80,6 +80,8 @@ It also explains when comparison verdicts update in an open Runs tab or Analyze 
 Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and that its submitter sees them in full in the Runs list (STA-1516).
 Its `runs-p` paragraph says a task page's run rows appear and take a regrade with no reload, and what shows only after one: gate runs, and others' runs where live updates are unavailable (STA-1539).
 Review and Retry and rerun direct readers to those scoped surfaces.
+Getting started links to the public guide index and explains which pages the app
+asks search engines to skip ([ADR-0117](../adrs/adr-0117-app-search-indexing.md)).
 Quickstart is the single setup page (STA-1799): it tells invite-only visitors to request access at
 `https://standardenvs.com/#access`, gives `uv tool install --upgrade standardenvs`, checks
 `se --help`, and walks through Settings → Profile, Settings → API keys,

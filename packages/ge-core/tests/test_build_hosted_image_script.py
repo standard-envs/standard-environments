@@ -12,6 +12,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
+from unittest.mock import Mock
 
 import pytest
 from hosted_image_test_support import (
@@ -1184,17 +1185,29 @@ def test_the_web_context_carries_the_node_release_files(tmp_path: Path) -> None:
         assert (tmp_path / path).is_file(), path
 
 
+@pytest.mark.parametrize("paired", [False, True])
 def test_the_web_server_starts_on_a_port_the_next_release_can_share(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    paired: bool,
 ) -> None:
-    """The preload that adds reusePort is staged, copied in and required by the CMD."""
+    """Both builds stage the port and indexing preloads before the standalone server."""
     mod = _load()
-    mod._stage_web(tmp_path)
+    if paired:
+        # The private assembler supplies app sources. The builder stages the helpers.
+        monkeypatch.setattr(mod, "_run_assemble_web_zero", Mock())
+        pair = mod.HostedPair(tmp_path, "a" * 40, "production")
+        mod._stage_web(tmp_path, source_commit="b" * 40, hosted=pair)
+    else:
+        mod._stage_web(tmp_path)
     assert (tmp_path / "images/web/reuse-port.cjs").is_file()
+    assert (tmp_path / "images/web/register.mjs").is_file()
     dockerfile = (WEB_IMAGE / "Dockerfile").read_text()
     assert "COPY images/web/reuse-port.cjs ./reuse-port.cjs" in dockerfile
+    assert "COPY images/web/register.mjs ./register.mjs" in dockerfile
     assert (
-        'CMD ["node", "--require", "./reuse-port.cjs", "web/server.js"]' in dockerfile
+        'CMD ["node", "--require", "./reuse-port.cjs", "--import", "./register.mjs", '
+        '"web/server.js"]' in dockerfile
     )
 
 
@@ -2789,6 +2802,7 @@ def test_web_image_stages_only_guide_json_files_and_excludes_media(
         "images/web/fetch_node.py",
         "images/web/node-releases.json",
         "images/web/reuse-port.cjs",
+        "images/web/register.mjs",
     ):
         _commit(repo, rel, "{}\n")
     monkeypatch.setattr(mod, "REPO_ROOT", repo)

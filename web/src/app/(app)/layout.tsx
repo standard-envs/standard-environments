@@ -1,5 +1,6 @@
 import { ReadIntentPrefetch } from "@/components/read-intent-prefetch";
 
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import { AccountScopedShell } from "@/components/account-scoped-shell";
@@ -10,6 +11,8 @@ import { ViewerQueryClient } from "@/lib/viewer-cache";
 import { workosEnabled } from "@/lib/auth-config";
 import { authenticatedIdentity, IdentityUnavailableError } from "@/lib/auth-session";
 import { EARLY_MINT_SCRIPT, viewerScope } from "@/lib/early-mint";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 /** Keep one authenticated route tree; capabilities gate its pages (SPEC §6.2). */
 export default async function AppLayout({ children }: { children: ReactNode }) {

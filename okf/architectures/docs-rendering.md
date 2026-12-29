@@ -16,6 +16,11 @@ covers:
   - "web/src/app/docs/layout.tsx"
   - "web/src/app/docs/page.tsx"
   - "web/src/app/docs/[[]slug[]]/page.tsx"
+  - "web/src/app/robots.ts"
+  - "web/src/app/sitemap.ts"
+  - "web/src/app/llms.txt/route.ts"
+  - "web/src/instrumentation.ts"
+  - "web/src/lib/robots-policy.ts"
   - "web/src/components/docs/docs-code.tsx"
   - "web/src/lib/code-languages.ts"
   - "web/src/components/docs/docs-diagram.tsx"
@@ -236,3 +241,8 @@ Open Graph tags, preserves `?docsBlock=` selection and scroll targeting via `Pub
 and links into the app via plain `<a href="/benchmarks?docs=<slug>...">` full page loads. Any
 unlisted, private, or unknown slug redirects identically to `/benchmarks?docs=<slug>` (preserving
 `?docsBlock=`).
+
+The public guide footer links to Terms and Privacy on the landing site.
+The app sitemap lists the index and opted-in guides. For the indexing rules
+on private pages, unlisted guides and redirects, see
+[ADR-0117](../adrs/adr-0117-app-search-indexing.md).

@@ -65,6 +65,9 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html).toContain('href="/benchmarks?docs="');
     expect(html).not.toContain("settings-admin");
     expect(html).not.toContain("Analytics choices");
+    const footer = html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/)?.[1];
+    expect(footer).toMatch(/<a href="https:\/\/standardenvs\.com\/terms\/"[^>]*>Terms<\/a>/);
+    expect(footer).toMatch(/<a href="https:\/\/standardenvs\.com\/privacy\/"[^>]*>Privacy<\/a>/);
 
     const enabledHtml = renderToStaticMarkup(
       <AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST123", posthogKey: null }}>

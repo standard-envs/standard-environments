@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildPublicDocsCatalog,
@@ -52,6 +52,19 @@ function collectTypes(blocks: DocsBlock[]): string[] {
   walk(blocks);
   return types;
 }
+
+it("locates guide files from both projects and the repository root", /** Exercise bundled, explicit and absent locations. */ () => {
+  const root = resolve(process.cwd(), "..");
+  const expected = resolve(root, "services/api/src/ge_api");
+  const cwd = vi.spyOn(process, "cwd");
+  for (const project of ["web", "landing", "."]) {
+    cwd.mockReturnValue(resolve(root, project));
+    expect(resolveDocsSeedDir()).toBe(expected);
+  }
+  cwd.mockReturnValue(resolve(root, "web/src"));
+  expect(resolveDocsSeedDir("custom")).toBe("custom");
+  expect(() => resolveDocsSeedDir()).toThrow("Unable to locate docs_public.json");
+});
 
 describe("public docs opt-in manifest and projection", /** Verify opt-in allowlist and projection invariants. */ () => {
   it("lists the exact 30 public core guides plus billing and excludes settings-admin", /** Check manifest membership and metadata quality. */ () => {

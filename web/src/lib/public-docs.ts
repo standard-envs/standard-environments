@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import type { DocsBlock, DocsInline, DocsTableCell } from "./docs-block-types";
 
@@ -193,7 +193,7 @@ export function buildPublicDocsCatalog(
   return { entries: [...entries], guides, bySlug, tree: roots };
 }
 
-const DOCS_API_SEGMENTS = ["services", "api", "src", "ge_api"] as const;
+const PUBLIC_MANIFEST = "services/api/src/ge_api/docs_public.json";
 
 /** Read a checked-in UTF-8 guide file from disk without triggering whole-repo file tracing. */
 function readGuideFile(filePath: string): string {
@@ -203,13 +203,11 @@ function readGuideFile(filePath: string): string {
 /** Locate `services/api/src/ge_api` from `web/`, `landing/`, repo root, or standalone runtime. */
 export function resolveDocsSeedDir(customDir?: string): string {
   if (customDir) return customDir;
-  const candidates = [
-    resolve(/*turbopackIgnore: true*/ process.cwd(), ...DOCS_API_SEGMENTS),
-    resolve(/*turbopackIgnore: true*/ process.cwd(), "..", ...DOCS_API_SEGMENTS),
-  ];
-  for (const dir of candidates) {
-    if (existsSync(/*turbopackIgnore: true*/ resolve(dir, "docs_public.json"))) return dir;
-  }
+  const local = resolve(/*turbopackIgnore: true*/ process.cwd(), PUBLIC_MANIFEST);
+  if (existsSync(/*turbopackIgnore: true*/ local)) return dirname(local);
+  // Turbopack traces this file for instrumentation, which has no route to match in outputFileTracingIncludes.
+  const adjacent = resolve(process.cwd(), "..", PUBLIC_MANIFEST);
+  if (existsSync(adjacent)) return dirname(adjacent);
   throw new Error(`Unable to locate docs_public.json from ${process.cwd()}`);
 }
 
