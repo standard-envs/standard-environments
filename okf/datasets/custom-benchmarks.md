@@ -2030,7 +2030,8 @@ Malformed predicates, unknown kinds and nonfinite or inverted bounds return 422.
 Pages keep the original ranks and count matches before pagination. Standard group totals
 exclude incomplete rows. Model group totals include them.
 On the [dataset rounds and snapshot routes](dataset-taxonomy-publication.md), a specific
-kind or a nonempty seat filter returns Building while the header lacks its workflows part.
+kind, a nonempty seat filter or a score bound on a named step returns Building while
+the header lacks its workflows part, even with `include_unscored=true`.
 
 ### Sorting and group reads
 

@@ -45,3 +45,31 @@
   status: pass
   method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
   details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T17:37:13.884279Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
+  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T17:37:13.884279Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
+  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T17:37:13.884279Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
+  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T17:37:13.884279Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
+  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."

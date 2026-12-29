@@ -389,12 +389,15 @@ def test_completed_round_keeps_its_original_position(
     _wire_stored_read(monkeypatch)
     header = _header(OWNER)
     row = _stored_row(OWNER)
-    row.payload.update(competitor_kind="single", step_scores={"build": 0.0})
+    row.payload.update(
+        competitor_kind="single", step_scores={"build": 0.0}, workflow_enriched=True
+    )
     result = _snapshot_rows(ranked=[(row, None, None)])
-    result.mappings().all()[0]["rank"] = 4
+    result.mappings().all()[0].update(rank=4, workflows={"steps": ["build"]})
     session = _ScriptedSession(
         header=header, scalars=[header.task_ids], executed=[result]
     )
+    monkeypatch.setattr(session, "scalar", AsyncMock(return_value=True))
     assert isinstance(client.app, FastAPI)
     client.app.dependency_overrides[deps.get_session] = lambda: session
     response = client.get(path, params={"step": "build", "max_score": 0})
@@ -412,6 +415,8 @@ def test_completed_round_keeps_its_original_position(
         "competitor_kind=unresolved",
         "competitor_kind=team",
         'seat_filters=[{"seat":["dev"]}]&min_score=0.5',
+        "step=build&min_score=0",
+        "step=build&max_score=0&include_unscored=true",
     ],
 )
 def test_legacy_round_facets_wait_for_workflows(
@@ -455,13 +460,14 @@ def test_legacy_round_facets_wait_for_workflows(
     [
         ("", False),
         ("competitor_kind=all&seat_filters=[]&min_score=0.5", False),
+        ("step=build", False),
         ("competitor_kind=single", True),
     ],
 )
 def test_legacy_round_scores_and_rebuilt_kind_return_the_page(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, query: str, rebuilt: bool
 ) -> None:
-    """Score filters need no workflows part. Kind filters work once it exists."""
+    """Round scores and steps without bounds need no part. Rebuilt kinds match."""
     from test_stored_dataset_leaderboard_read import (
         _header,
         _ScriptedSession,

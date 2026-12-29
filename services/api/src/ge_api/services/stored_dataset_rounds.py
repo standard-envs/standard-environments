@@ -1255,7 +1255,14 @@ async def stored_dataset_leaderboard(
             "leaderboard_building kind=dataset owner=%s reason=revoked", dataset_id
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
-    if filters and (filters.competitor_kind != "all" or filters.seat_filters):
+    if filters and (
+        filters.competitor_kind != "all"
+        or filters.seat_filters
+        or (
+            filters.step
+            and (filters.min_score is not None or filters.max_score is not None)
+        )
+    ):
         # The rebuild stores the part and row facets together. Don't infer them
         # by loading every offered configuration on a public page read.
         rebuilt = sa.exists().where(
