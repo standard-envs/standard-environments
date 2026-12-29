@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/sta-1350-p4f-nanoseconds"
+  at: "2026-12-29T13:04:14.345065Z"
+  kind: reread
+  status: pass
+  method: "Checked the runtime and import sections against the OTel-Bench field map, duration conversion, aggregation, import validation, ORM and both migration directions. Ran the adapter, registry, storage, extraction and import tests. Did not check production data or revalidate other source artifacts."
+  details: "OTel-Bench reports median seconds from scored Duration values. Both snapshot tables accept nanosecond provenance."
