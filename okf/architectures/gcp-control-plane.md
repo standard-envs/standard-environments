@@ -30,6 +30,7 @@ sources:
 covers:
   - "infra/control-plane/**"
   - "infra/refinement/**"
+  - "infra/sandboxes/**"
   - "services/api/src/ge_api/performance.py"
   - "services/api/src/ge_api/main.py"
   - "services/api/src/ge_api/serve.py"
@@ -442,6 +443,10 @@ A topic for sandbox machines, `se-sandbox-events`, is declared in
 release applies it. It is in the sandbox project, and the sandbox launcher account reads its
 per-deployment subscriptions. The main VM's `api` and `worker` get the `prod` one's name (below);
 no code in this repository reads it yet, so the metric and alert above do not cover it.
+
+The same topic feeds `se-sandbox-host-bake-events`, a separate pull subscription
+for the release deployer. Terraform gives the main VM its full name in
+`ge-sandbox-bake-events-subscription` once the sandboxes state has the output.
 
 A second one, `se-sandbox-build-logs`, is declared in
 [`infra/sandboxes/build_events.tf`](../../infra/sandboxes/build_events.tf) (STA-1189) for what a

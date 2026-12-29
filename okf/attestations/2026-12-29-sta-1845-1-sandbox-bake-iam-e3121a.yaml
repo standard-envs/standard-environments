@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1845-1"
+  at: "2026-12-29T02:25:21.849335Z"
+  kind: reread
+  status: pass
+  method: "Read Release placement against the STA-1845 ruling, infra/sandboxes/accounts.tf, buckets.tf, kms.tf, events.tf and README. The controller and Deploy job are later changes. Other ADR passages were outside this reread."
+  details: "Records the approved production Deploy identity and the Terraform access for shared image bakes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1845-1"
+  at: "2026-12-29T02:25:24.575539Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Pub/Sub and sandbox settings passages against infra/sandboxes/events.tf and outputs.tf, infra/control-plane/dev/main_vm.tf, and infra/terraform-roots.toml. Other sections were outside this reread."
+  details: "The sandboxes root publishes a dedicated bake subscription ID and the control-plane root adds it to main VM metadata when present."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1845-1"
+  at: "2026-12-29T02:25:24.575539Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Pub/Sub and sandbox settings passages against infra/sandboxes/events.tf and outputs.tf, infra/control-plane/dev/main_vm.tf, and infra/terraform-roots.toml. Other sections were outside this reread."
+  details: "The sandboxes root publishes a dedicated bake subscription ID and the control-plane root adds it to main VM metadata when present."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1845-1"
+  at: "2026-12-29T02:25:26.446817Z"
+  kind: reread
+  status: pass
+  method: "Read the sandbox part of TB14 against the topic, sink filter, dedicated subscription and IAM in infra/sandboxes/events.tf. Other trust boundaries were outside this reread."
+  details: "TB14 records the deployer Subscriber binding and the shared lifecycle stream."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1845-1"
+  at: "2026-12-29T02:25:28.232563Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent ADR for sandbox, host image, public key, event, subscriber, deployer and bake. The planned changes concern resource access for the shared host. Did not reread the customer registry implementation."
+  details: "ADR-0090 changes the shared host image bake decision, outside the customer OCI registry flow."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1845-1"
+  at: "2026-12-29T02:25:30.362543Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both dependent notes for sandbox, host image, public key, event, subscriber, deployer and bake. Did not reread their capacity and usage implementation."
+  details: "The GCP control-plane note adds a Pub/Sub resource and metadata handoff for shared host bakes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1845-1"
+  at: "2026-12-29T02:25:30.362543Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both dependent notes for sandbox, host image, public key, event, subscriber, deployer and bake. Did not reread their capacity and usage implementation."
+  details: "The GCP control-plane note adds a Pub/Sub resource and metadata handoff for shared host bakes."

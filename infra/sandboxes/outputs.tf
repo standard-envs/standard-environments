@@ -16,6 +16,7 @@ output "sandbox_secrets_bucket" { value = google_storage_bucket.sandbox_secrets.
 output "sandbox_events_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.sandbox_events : deployment => sub.id }
 }
+output "sandbox_bake_events_subscription" { value = google_pubsub_subscription.bake_events.id }
 output "sandbox_build_log_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.sandbox_build_logs : deployment => sub.id }
 }

@@ -67,7 +67,7 @@ locals {
     }
     network = {
       id          = "seSandboxLauncherNetwork"
-      title       = "Sandbox launcher: use the VM subnet"
+      title       = "Sandbox VM subnet access"
       permissions = ["compute.subnetworks.use", "compute.subnetworks.useExternalIp"]
     }
   }
@@ -295,4 +295,94 @@ resource "google_project_iam_member" "deployer_gateway_iap" {
     title      = "se-gateway-iap-only"
     expression = "resource.type == \"iap.googleapis.com/TunnelInstance\" && destination.port == 22"
   }
+}
+
+# ------------------------------------------------------------ host bake --
+
+locals {
+  bake_names = join(" || ", [
+    for type, scope in {
+      Disk     = { path = "disks", prefix = "se-sbx-bake-" }
+      Image    = { path = "images", prefix = "sandbox-base-auto-" }
+      Instance = { path = "instances", prefix = "se-sbx-bake-" }
+    } : "(resource.type == \"compute.googleapis.com/${type}\" && resource.name.extract(\"/${scope.path}/{name}\").startsWith(\"${scope.prefix}\"))"
+  ])
+  bake_deployer_roles = {
+    read = {
+      id    = "seSandboxHostBakeRead"
+      title = "Sandbox host bake: read the image family and operations"
+      permissions = [
+        "compute.globalOperations.get",
+        "compute.images.getFromFamily",
+        "compute.zoneOperations.get",
+      ]
+    }
+    named = {
+      id    = "seSandboxHostBakeNamed"
+      title = "Sandbox host bake: manage bake resources"
+      permissions = [
+        "compute.disks.create",
+        "compute.disks.delete",
+        "compute.disks.use",
+        "compute.disks.useReadOnly",
+        "compute.images.create",
+        "compute.images.get",
+        "compute.images.update",
+        "compute.instances.create",
+        "compute.instances.delete",
+        "compute.instances.get",
+        "compute.instances.getGuestAttributes",
+        "compute.instances.setLabels",
+        "compute.instances.setMetadata",
+        "compute.instances.setTags",
+        "compute.instances.stop",
+      ]
+    }
+  }
+}
+
+resource "google_project_iam_custom_role" "bake_deployer" {
+  for_each    = local.bake_deployer_roles
+  project     = var.sandbox_project_id
+  role_id     = each.value.id
+  title       = each.value.title
+  permissions = each.value.permissions
+  depends_on  = [google_project_service.apis]
+}
+
+resource "google_project_iam_member" "deployer_bake_reads" {
+  project = var.sandbox_project_id
+  role    = google_project_iam_custom_role.bake_deployer["read"].id
+  member  = local.deployer_member
+}
+
+resource "google_project_iam_member" "deployer_bake_named" {
+  project = var.sandbox_project_id
+  role    = google_project_iam_custom_role.bake_deployer["named"].id
+  member  = local.deployer_member
+  condition {
+    title      = "sandbox-host-bake-names-only"
+    expression = local.bake_names
+  }
+}
+
+resource "google_compute_subnetwork_iam_member" "deployer_bake_network" {
+  region     = var.region
+  subnetwork = google_compute_subnetwork.vms.name
+  role       = google_project_iam_custom_role.launcher["network"].id
+  member     = local.deployer_member
+}
+
+resource "google_project_iam_custom_role" "bake_sign_urls" {
+  project     = var.project_id
+  role_id     = "seSandboxHostBakeSignUrls"
+  title       = "Sandbox host bake: sign recipe URLs"
+  permissions = ["iam.serviceAccounts.signBlob"]
+  depends_on  = [google_project_service.apis]
+}
+
+resource "google_service_account_iam_member" "deployer_bake_signs_urls" {
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${var.deployer_account}"
+  role               = google_project_iam_custom_role.bake_sign_urls.id
+  member             = local.deployer_member
 }

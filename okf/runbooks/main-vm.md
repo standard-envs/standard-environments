@@ -1976,6 +1976,10 @@ The API and worker receive thirteen `GE_SANDBOX_*` settings from `infra/sandboxe
 
 The launcher has no `serviceUsageConsumer` grant; [Google's quota-project rules](https://docs.cloud.google.com/docs/quotas/set-quota-project) charge its pulls to its own project, and if a pull is refused for `serviceusage.services.use`, grant `roles/serviceusage.serviceUsageConsumer` on the sandbox project to `local.launcher_member` in `infra/sandboxes/accounts.tf`.
 
+After the sandboxes root exports `sandbox_bake_events_subscription`, the next
+control-plane apply adds `ge-sandbox-bake-events-subscription` to the main VM's
+metadata. Check for that key in step 2.
+
 The switch is `sandbox_settings_enabled = true` in `infra/control-plane/dev/dev.auto.tfvars`. To bring the values onto the main VM, in order:
 
 1. Deploy applies `infra/sandboxes` (including `environment_name`, the two subscription outputs, and any gateway outputs when enabled). Check with `terraform -chdir=infra/sandboxes output -json` that the expected values are present and non-empty.
