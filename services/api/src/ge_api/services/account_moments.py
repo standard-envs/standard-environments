@@ -35,6 +35,8 @@ SOURCE_FIELDS: Final[dict[str, str | None]] = {
     "referring_site": "referring_site",
 }
 _SAVED: Final = ("google_client_id", *SOURCE_FIELDS)
+#: The session.info key holding the moments a transaction asks for at its commit.
+MOMENTS_KEY: Final = "ge_account_moments"
 
 
 class AccountMoment(StrEnum):
@@ -43,6 +45,7 @@ class AccountMoment(StrEnum):
     SIGNED_UP = "signed_up"
     CLI_CONNECTED = "cli_connected"
     FIRST_RUN_FINISHED = "first_run_finished"
+    #: Asked for by the build that takes payments; this repository takes none.
     PAID = "paid"
 
 
@@ -62,8 +65,15 @@ def note_moment(
 ) -> None:
     """Send *moment* once, beside the caller, for an account whose Allow is saved."""
     keys = get_settings().analytics
-    if keys.posthog_key or keys.google_api_secret:
+    if keys.posthog_key or (keys.google_measurement_id and keys.google_api_secret):
         run_beside(partial(_reach, user_id, moment, sessions), f"account {moment}")
+
+
+def note_moment_on_commit(
+    session: AsyncSession, user_id: str, moment: AccountMoment
+) -> None:
+    """Ask as `note_moment` does once *session* commits; a rollback drops the ask."""
+    session.sync_session.info.setdefault(MOMENTS_KEY, set()).add((user_id, moment))
 
 
 def note_sign_up(
@@ -76,6 +86,8 @@ def note_sign_up(
 
 async def _sign_up(user_id: str, header: str | None, sessions: Sessions | None) -> None:
     """Claim the sign-up with the browser's choice, or apply a later No thanks."""
+    # Review finding shown invalid: the header reaches only its sender's own row, which
+    # their own cookies fill anyway. A value PostgreSQL refuses is logged and not sent.
     given = {name: values[0] for name, values in parse_qs(header or "").items()}
     choice = given.get("choice")
     saved: dict[str, Any] = {}

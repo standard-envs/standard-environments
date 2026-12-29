@@ -40,6 +40,8 @@ async def get_current_identity(
         note_moment(principal.user_id, AccountMoment.CLI_CONNECTED, sessions)
     else:
         # Read off the request, as the dev header is, so it never reaches OpenAPI.
+        # Review finding shown invalid: reading the row first costs the same checkout,
+        # and once signed up this UPDATE matches no row, so it takes no row lock.
         note_sign_up(principal.user_id, request.headers.get(CHOICE_HEADER), sessions)
     return principal
 

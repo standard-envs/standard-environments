@@ -9,6 +9,7 @@ status: stable
 sources:
   - "services/api/src/ge_api/services/account_moments.py"
   - "services/api/src/ge_api/routers/identity.py"
+  - "services/api/src/ge_api/db/session.py"
   - "services/api/src/ge_api/db/tables/identity.py"
   - "services/api/migrations/versions/20261229_account_moments.py"
   - "services/worker/src/ge_worker/service.py"
@@ -60,8 +61,8 @@ payment webhook. Tag Manager stays off signed-in pages ([ADR-0112](adr-0112-anal
    | --- | --- |
    | `signed_up` | the first `/identity/current` call without an API key, which the web server makes as a page opens |
    | `cli_connected` | an `/identity/current` call with an API key, which the CLI makes as it signs in |
-   | `first_run_finished` | the worker, after it records a submitted `harbor_run` job as succeeded |
-   | `paid` | the build that takes payments, through `note_moment` |
+   | `first_run_finished` | the worker, once the transaction that acknowledges a submitted `harbor_run` job as succeeded commits |
+   | `paid` | the build that takes payments, through `note_moment_on_commit` |
 
 6. **Sending never holds up the caller.** The claim and the send run beside the request or job, in their own
    transaction. A failure is logged and not retried, because a retry could count an account twice.
@@ -69,8 +70,8 @@ payment webhook. Tag Manager stays off signed-in pages ([ADR-0112](adr-0112-anal
    gets the event name, the account ID that ADR-0114 already identifies people by, and the source with the click ID.
    Neither gets an email, a benchmark or run name, or a page address.
 8. **Keys are runtime settings** of the API and the worker: `GE_ANALYTICS__POSTHOG_KEY`, `GE_ANALYTICS__GOOGLE_MEASUREMENT_ID`
-   and `GE_ANALYTICS__GOOGLE_API_SECRET`. With none set nothing is sent. `signed_up_at` is stamped either way, so
-   setting the keys later does not announce accounts that already exist.
+   and `GE_ANALYTICS__GOOGLE_API_SECRET`. Google needs both of its two. With none set nothing is sent.
+   `signed_up_at` is stamped either way, so setting the keys later does not announce accounts that already exist.
 9. **The PostHog funnel starts at `signed_up`,** split by source. Ad visits stay in Google Analytics
    (the principal, 2026-12-29). The funnel is made in PostHog after release; nothing here creates it.
 
@@ -79,10 +80,12 @@ payment webhook. Tag Manager stays off signed-in pages ([ADR-0112](adr-0112-anal
 - The migration stamps every existing account as signed up, so those accounts send none of the four.
 - No thanks reaches the server at the next full page load in the signed-in app. Someone who refuses on
   the public site and does not open the app again can still cause a CLI, run or payment event.
+- A process that dies between the commit and the claim loses that ask, and the account's next page, CLI sign-in,
+  successful run or payment asks again.
 - Imported runs and outcome repairs set a succeeded status without the worker's acknowledgement, so they do not count.
 - The visitor ID comes from Google's own cookie, so there is none until Tag Manager is on
   ([STA-1816](https://linear.app/standard-environments/issue/STA-1816)). PostHog still gets the events; Google does not.
 - Google's collection address answers 204 to a malformed event too, so the log shows refused requests and not lost events.
 - Google's API secret travels in the address, which `httpx` logs. A filter in `account_moments.py` drops those lines.
 - Each `/identity/current` call starts one `UPDATE` on the caller's own account. An API-key call does so only
-  while a key is set.
+  while PostHog's key or both of Google's are set.

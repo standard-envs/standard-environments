@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for PostHog, Google, analytics, GE_ANALYTICS and env.example, and read main-vm.md's env file paragraphs. Did not re-read the notes in full."
   details: "env.example gains three blank GE_ANALYTICS rows in the control-plane file."
+- note: "okf/adrs/adr-0116-account-moments.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:24:25.421383Z"
+  kind: reread
+  status: pass
+  method: "After the review's fixes, read the moments table, points 5 to 8 and the consequences of ADR-0116, and the first finished run section of the worker note, against note_moment, note_moment_on_commit, the two session.py hooks and _ack_terminal. The rest of the worker note was not re-read."
+  details: "A first run is asked for once its transaction commits, and Google needs both of its settings."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1815-four-account-moments"
+  at: "2026-12-29T02:24:25.421383Z"
+  kind: reread
+  status: pass
+  method: "After the review's fixes, read the moments table, points 5 to 8 and the consequences of ADR-0116, and the first finished run section of the worker note, against note_moment, note_moment_on_commit, the two session.py hooks and _ack_terminal. The rest of the worker note was not re-read."
+  details: "A first run is asked for once its transaction commits, and Google needs both of its settings."

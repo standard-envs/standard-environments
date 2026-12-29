@@ -33,11 +33,10 @@ async def test_only_an_accounts_own_successful_run_is_noted(
 ) -> None:
     """A failed, cancelled or ownerless run, or a benchmark check, is no first run."""
     note = Mock()
-    monkeypatch.setattr(worker_service, "note_moment", note)
+    monkeypatch.setattr(worker_service, "note_moment_on_commit", note)
     monkeypatch.setattr(worker_service, "close_job_attempts", AsyncMock())
     monkeypatch.setattr(worker_service, "record_harbor_checks", AsyncMock())
     service: Any = object.__new__(JobService)
-    service._sessionmaker = object()
     for step in (
         "_release_gateway_route",
         "_end_job_role_routes",
@@ -48,8 +47,9 @@ async def test_only_an_accounts_own_successful_run_is_noted(
         job_id="job", kind=kind, submitted_by=owner, status=None, finished_at=None
     )
 
-    await service._ack_terminal(AsyncMock(), job, status=status)
+    session = AsyncMock()
+    await service._ack_terminal(session, job, status=status)
 
     assert job.status is status
-    expected = [("account", AccountMoment.FIRST_RUN_FINISHED, service._sessionmaker)]
+    expected = [(session, "account", AccountMoment.FIRST_RUN_FINISHED)]
     assert [call.args for call in note.call_args_list] == (expected if noted else [])

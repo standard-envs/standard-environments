@@ -16,8 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.deps import get_current_user
 from ge_api.routers import identity
-from ge_api.services import account_moments
-from ge_api.services.account_moments import AccountMoment, note_moment, note_sign_up
+from ge_api.services import account_moments, score_projection
+from ge_api.services.account_moments import (
+    AccountMoment,
+    note_moment,
+    note_moment_on_commit,
+    note_sign_up,
+)
 from ge_core.config import AnalyticsSettings
 from ge_core.ports.identity import Principal, Role
 
@@ -226,11 +231,19 @@ async def test_a_later_allow_changes_nothing(sent) -> None:
     assert sent == []
 
 
-async def test_with_no_keys_nothing_is_sent_but_a_sign_up_is_marked(
-    monkeypatch: pytest.MonkeyPatch, sent
+@pytest.mark.parametrize(
+    "keys",
+    [
+        AnalyticsSettings(),
+        AnalyticsSettings(google_api_secret=SecretStr("SECRET")),
+        AnalyticsSettings(google_measurement_id="G-TEST"),
+    ],
+)
+async def test_with_no_usable_keys_nothing_is_sent_but_a_sign_up_is_marked(
+    monkeypatch: pytest.MonkeyPatch, sent, keys: AnalyticsSettings
 ) -> None:
-    """A self-hosted copy that sets keys later does not announce its old accounts."""
-    use(monkeypatch, AnalyticsSettings(), lambda request: sent.append(request))
+    """Half of Google's pair sends nothing, so it must not use a moment up either."""
+    use(monkeypatch, keys, lambda request: sent.append(request))
     database = Database(SOURCE, SOURCE)
     note_moment(ACCOUNT, AccountMoment.PAID, database)
     await settle()
@@ -239,6 +252,28 @@ async def test_with_no_keys_nothing_is_sent_but_a_sign_up_is_marked(
     await settle()
     assert len(database.writes) == 1
     assert sent == []
+
+
+@pytest.mark.parametrize("saved", [True, False])
+async def test_a_moment_waits_for_its_transaction(
+    monkeypatch: pytest.MonkeyPatch, saved: bool
+) -> None:
+    """A commit asks for the moment once; a rollback drops it, for later commits too."""
+    asked: list[tuple[str, AccountMoment]] = []
+    monkeypatch.setattr(account_moments, "note_moment", lambda *ask: asked.append(ask))
+    # Another commit hook, which reads the database.
+    monkeypatch.setattr(score_projection, "project_on_commit", lambda _session: None)
+    async with AsyncSession() as session:
+        await session.begin()
+        note_moment_on_commit(session, ACCOUNT, AccountMoment.FIRST_RUN_FINISHED)
+        async with session.begin_nested():
+            """A released savepoint is not the commit."""
+        await (await session.begin_nested()).rollback()
+        assert asked == []
+        await (session.commit() if saved else session.rollback())
+        await session.begin()
+        await session.commit()
+    assert asked == ([(ACCOUNT, AccountMoment.FIRST_RUN_FINISHED)] if saved else [])
 
 
 async def test_one_service_down_does_not_stop_the_other_or_show_the_secret(

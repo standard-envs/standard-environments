@@ -95,7 +95,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.db.tables.traces import TraceGroup, TraceGroupStatus
 from ge_api.services.access_looks import runs_spending
-from ge_api.services.account_moments import AccountMoment, note_moment
+from ge_api.services.account_moments import AccountMoment, note_moment_on_commit
 from ge_api.services.activity import (
     maintain_activity_counts as fold_and_prune_activity_counts,
 )
@@ -5549,8 +5549,8 @@ class JobService:
             and job.kind == HARBOR_RUN_KIND
             and job.submitted_by is not None
         ):
-            note_moment(
-                job.submitted_by, AccountMoment.FIRST_RUN_FINISHED, self._sessionmaker
+            note_moment_on_commit(
+                session, job.submitted_by, AccountMoment.FIRST_RUN_FINISHED
             )
         await self._release_gateway_route(job)
         await self._end_job_role_routes(session, job.job_id)

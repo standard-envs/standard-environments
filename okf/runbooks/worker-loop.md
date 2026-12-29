@@ -1769,8 +1769,8 @@ An event run reaches `PluginRunWorkflow` like a click's: `dispatch_start_plugin_
 ## A first finished run (2026-12-29)
 
 After `store.ack`, `_ack_terminal` asks for the account's `first_run_finished` moment when the status is
-succeeded, the job is a `harbor_run` and it has a submitter. `note_moment` does the write and the send
-beside the job, so neither holds up the acknowledgement ([ADR-0116](../adrs/adr-0116-account-moments.md)).
+succeeded, the job is a `harbor_run` and it has a submitter. The ask runs once that transaction commits and a
+rollback drops it. The write and the send run beside the job, so neither holds up the acknowledgement ([ADR-0116](../adrs/adr-0116-account-moments.md)).
 
 ## Compute usage metering (2026-10-18)
 
