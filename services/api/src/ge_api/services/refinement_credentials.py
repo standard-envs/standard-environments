@@ -529,6 +529,30 @@ def _app_cli(name: str, role: str) -> str:
     raise role_refused("cli_not_covered", role)
 
 
+async def _reserved_retry(
+    session: AsyncSession,
+    workflow_id: UUID,
+    eval_id: UUID,
+    picks: Mapping[str, tuple[str, UUID | None]],
+) -> bool:
+    """Match a retry's explicit picks against the reservations kept before dispatch.
+    A deleted key leaves a row with no credential, which still blocks admission."""
+    expected = {
+        (role, _app_cli(named, role)): pick
+        for role, (named, pick) in picks.items()
+        if pick is not None
+    }
+    rows = await session.scalars(
+        sa.select(RefinementCredentialChoice).filter_by(
+            workflow_id=workflow_id, eval_id=eval_id
+        )
+    )
+    saved = {(row.role, row.cli): row.credential_id for row in rows}
+    return saved.keys() == expected.keys() and all(
+        saved[key] is None or saved[key] == pick for key, pick in expected.items()
+    )
+
+
 async def save_eval_choices(
     session: AsyncSession,
     owner: str,
@@ -537,6 +561,7 @@ async def save_eval_choices(
     picks: Mapping[str, tuple[str, UUID | None]],
     *,
     gateway: bool,
+    retry: bool = False,
 ) -> None:
     """Keep *owner*'s picks for one eval; a role with none uses the workflow's again.
     Picks of a refused press stay, even over an eval already made: the same owner's."""
@@ -549,6 +574,11 @@ async def save_eval_choices(
                 keys = await list_credentials(session, user_id=owner)
             offered = await _offered(session, owner, cli, keys)
             if credential_id not in {one.credential_id for one in offered}:
+                # A key can disappear after the child starts. Keep its picks.
+                if retry and await _reserved_retry(
+                    session, workflow_id, eval_id, picks
+                ):
+                    return
                 raise RefinementRefused("choice_not_offered", f"{role}: {_NOT_OFFERED}")
         scope = {"workflow_id": workflow_id, "role": role, "cli": cli, "lane": ""}
         checked.append((scope, credential_id))

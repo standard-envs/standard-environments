@@ -1167,6 +1167,62 @@ async def test_retry_recovers_a_lost_answer_after_the_map_expires(
     ]
 
 
+@pytest.mark.parametrize("deleted", [False, True], ids=["revoked", "deleted"])
+async def test_retry_recovers_after_the_chosen_credential_disappears(
+    form: Presses, deleted: bool
+) -> None:
+    """Keep the lost reply recoverable and refuse a fresh use of the key."""
+    chosen = _save(form)
+    roles = {"builder": str(chosen.credential_id), "solver": None}
+    sent = {"id": str(FORM_ID), "roles": roles}
+
+    def lose_reply(request: httpx.Request) -> httpx.Response:
+        """The service received the retry but its answer did not reach the app."""
+        if request.method == "POST":
+            raise httpx.ReadError("reply lost")
+        return _retry_document(request)
+
+    form.answer = lose_reply
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 503
+    (saved,) = form.store.choices()
+    assert saved.credential_id == chosen.credential_id
+    if deleted:
+        form.store.rows.remove(chosen)
+        saved.credential_id = None  # ON DELETE SET NULL
+    else:
+        chosen.revoked_at = NOW
+    before = _kept(form)
+    form.answer = _retry_document
+    fresh = await form.press(OWNER, RETRY, {**sent, "id": str(uuid4())})
+    assert fresh.status_code == 409
+    replay = await form.press(OWNER, RETRY, sent)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["evals"][0]["retry_of"] == EVAL
+    assert _kept(form) == before
+
+
+async def test_retry_rejects_changed_picks_when_a_saved_key_is_revoked(
+    form: Presses,
+) -> None:
+    """A reservation cannot cover another role or a different missing key."""
+    chosen = _save(form)
+    form.answer = _retry_document
+    builder = {"builder": str(chosen.credential_id)}
+    sent = {"id": str(FORM_ID), "roles": builder}
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 200
+    chosen.revoked_at = NOW
+    other = _save(form, revoked_at=NOW)
+    for roles in (
+        {"builder": str(other.credential_id)},
+        {**builder, "judge": str(other.credential_id)},
+    ):
+        answer = await form.press(OWNER, RETRY, {**sent, "roles": roles})
+        assert answer.status_code == 409
+    assert _kept(form) == [
+        (WORKFLOW, FORM_ID, "", "builder", "codex", chosen.credential_id)
+    ]
+
+
 async def test_retry_stops_when_the_parent_lane_is_being_removed(form: Presses) -> None:
     """Hide the offer and reject a submission from an earlier open page."""
     form.answer = _retry_document

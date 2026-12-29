@@ -899,7 +899,9 @@ and saved inputs. The app reads the parent round under the matching owner claim
 and returns the workflow ID and lane alongside the form for credential selection.
 An open removal of the round's lane or a source lane hides the form and blocks a start.
 The signed-in owner's POST rechecks ownership. When the form offers the build,
-the app commits explicit picks under the request UUID for the fixed roles and CLIs.
+the app saves explicit picks under the request UUID for the fixed roles and CLIs.
+If a pick is no longer offered, the app can reuse matching reservations without
+changing them ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16).
 A refused form leaves picks intact so the service can still return an existing child.
 The service receives the UUID and supplied numeric limits. Omission retains a
 limit and null resets it. The tab saves the submitted UUID, credential IDs

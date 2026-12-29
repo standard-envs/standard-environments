@@ -1908,6 +1908,7 @@ async def retry_refinement_eval(
                 sent.id,
                 {name: (roles[name]["cli"], pick) for name, pick in sent.roles.items()},
                 gateway=gateway,
+                retry=True,
             )
         except RefinementRefused as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
