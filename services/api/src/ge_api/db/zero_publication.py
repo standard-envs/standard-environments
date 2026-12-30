@@ -19,6 +19,8 @@ import sqlalchemy as sa
 REPO_ROOT = Path(__file__).resolve().parents[5]
 PUBLICATION_FILE = REPO_ROOT / "services" / "zero" / "publication.json"
 PUBLICATION_CHANNEL = "ge_zero_publication_changed"
+#: Zero's own schema: its app id (`config.ts`, ZERO_APP_ID) and shard 0.
+SHARD_SCHEMA = "ge_display_0"
 
 
 class PublishedTable(TypedDict):
@@ -187,15 +189,29 @@ GRANTED_SELECTS = sa.text(
 )
 
 
+#: The public tables the login may lock, which only `copy_grants` grants it.
+MAINTAINED_TABLES = sa.text(
+    "SELECT c.relname FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a "
+    "WHERE n.nspname = 'public' AND a.privilege_type = 'MAINTAIN' "
+    "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :login) "
+    "ORDER BY c.relname"
+)
+
+
 def revoke_statements(
     connection: sa.Connection, document: PublicationDocument, login: str
 ) -> list[str]:
-    """REVOKEs for every SELECT *login* holds beyond the columns `granted` lists."""
+    """REVOKEs for every SELECT *login* holds beyond the columns `granted` lists, and
+    for what the last `copy_grants` gave: `ctid` is in no list, nor is MAINTAIN."""
     wanted: dict[str, set[str]] = {}
     for item in granted(document):
         wanted.setdefault(item["table"], set()).update(item["columns"])
     extra: dict[str, set[str]] = {}
-    statements = []
+    statements = [
+        f"REVOKE MAINTAIN ON {quote(table)} FROM {quote(login)}"
+        for (table,) in connection.execute(MAINTAINED_TABLES, {"login": login})
+    ]
     for table, column in connection.execute(GRANTED_SELECTS, {"login": login}):
         if column is None:
             statements.append(f"REVOKE SELECT ON {quote(table)} FROM {quote(login)}")
@@ -218,6 +234,51 @@ def set_table_statement(document: PublicationDocument) -> str:
     return f"ALTER PUBLICATION {quote(document['publication'])} SET TABLE {listing}"
 
 
+def additions(
+    held: dict[str, list[str]], wanted: dict[str, list[str]]
+) -> list[str] | None:
+    """The tables *wanted* adds or widens, or None when it also takes something away."""
+    if any(not set(columns) <= set(wanted.get(t, ())) for t, columns in held.items()):
+        return None
+    return sorted(t for t, columns in wanted.items() if columns != held.get(t))
+
+
+#: Whether the launcher has opened Zero's schema to this role (`in-place.ts`).
+SHARD_OPEN = sa.text(
+    "SELECT count(*) = 2 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = :schema AND c.relname IN ('publishedSchema', 'shardConfig') "
+    "AND has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT')"
+)
+
+
+def applies_in_place(connection: sa.Connection) -> bool:
+    """Whether the running Zero applies an announced change, not only copies afresh."""
+    if not connection.scalar(SHARD_OPEN, {"schema": SHARD_SCHEMA}):
+        return False
+    detection = f'SELECT "ddlDetection" FROM {quote(SHARD_SCHEMA)}."shardConfig"'
+    return bool(connection.scalar(sa.text(detection)))
+
+
+def announce(connection: sa.Connection, document: PublicationDocument) -> None:
+    """Publish the document's list and tell Zero what changed in the same transaction,
+    so it copies only that."""
+    shard = quote(SHARD_SCHEMA)
+    # Zero never refreshes its own record after a full copy, so it may be out of date.
+    baseline = f'UPDATE {shard}."publishedSchema" SET current = {shard}.schema_specs()'
+    connection.execute(sa.text(baseline))
+    connection.execute(sa.text(set_table_statement(document)))
+    connection.execute(sa.text(f"SELECT {shard}.update_schemas()"))
+
+
+def copy_grants(tables: list[str], login: str) -> list[str]:
+    """What Zero needs to lock and page through *tables* while it copies them; the
+    next converge revokes both."""
+    return [
+        f"GRANT MAINTAIN, SELECT (ctid) ON {quote(table)} TO {quote(login)}"
+        for table in tables
+    ]
+
+
 def converge(
     connection: sa.Connection, document: PublicationDocument | None = None
 ) -> str:
@@ -237,18 +298,25 @@ def converge(
     if has_login is None:
         raise RuntimeError(f"database role {login} does not exist")
     wanted = {item["table"]: sorted(item["columns"]) for item in document["tables"]}
-    # Revoke then grant in one transaction: the login never holds more than the list.
-    revokes = revoke_statements(connection, document, login)
-    for statement in [*revokes, *grant_statements(document, login)]:
+    privileges = [
+        *revoke_statements(connection, document, login),
+        *grant_statements(document, login),
+        "GRANT SELECT (name, generation) ON public.zero_publication_revisions "
+        f"TO {quote(login)}",
+    ]
+    held = published(connection, name)
+    if held == wanted:
+        done = f"publication {name} already lists {len(wanted)} tables"
+    elif (changed := additions(held, wanted)) and applies_in_place(connection):
+        announce(connection, document)
+        privileges += copy_grants(changed, login)
+        done = f"publication {name} changed in place: {', '.join(changed)}"
+    else:
+        connection.execute(sa.text(set_table_statement(document)))
+        notify(connection, name)
+        done = f"publication {name} now lists {len(wanted)} tables"
+    # Privileges last: the ALTER holds each table's lock by then, and an autovacuum
+    # holding that lock would wait on a privilege row written first and deadlock.
+    for statement in privileges:
         connection.execute(sa.text(statement))
-    connection.execute(
-        sa.text(
-            "GRANT SELECT (name, generation) ON public.zero_publication_revisions "
-            f"TO {quote(login)}"
-        )
-    )
-    if published(connection, name) == wanted:
-        return f"publication {name} already lists {len(wanted)} tables"
-    connection.execute(sa.text(set_table_statement(document)))
-    notify(connection, name)
-    return f"publication {name} now lists {len(wanted)} tables"
+    return done

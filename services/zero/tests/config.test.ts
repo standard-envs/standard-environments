@@ -41,9 +41,9 @@ test('zeroEnvironment sets fast single-container swap defaults parsed by Zero', 
   assert.equal(parsed.changeStreamer.startupDelayMs, 600_000);
 });
 
-test("Zero's replication epoch is the generation of the publication state the launcher read", /** Verify the env name and value against Zero options. */ () => {
+test("Zero's replication epoch is the generation the launcher read", /** Verify the env name and value against Zero options. */ () => {
   const env = {...zeroEnvironment({ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test', ZERO_UPSTREAM_PG_REPLICATION_EPOCH: '3'},
-    '/data/operators', 4912), ...epochEnvironment(`${'ab'.repeat(32)}:41`)};
+    '/data/operators', 4912), ...epochEnvironment('41')};
   const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env, argv: []});
   assert.equal(parsed.upstream.pgReplicationEpoch, 41);
 });

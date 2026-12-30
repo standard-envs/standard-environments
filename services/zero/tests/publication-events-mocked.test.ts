@@ -3,7 +3,7 @@ import test from 'node:test';
 import type postgres from 'postgres';
 import {PUBLICATION_CHANNEL, watchPublication} from '../src/publication-fingerprint.ts';
 
-type Row = {generation: string; tablename: string; attnames: string[]};
+type Row = {generation: string};
 type Deferred<T> = {promise: Promise<T>; resolve(value: T): void; reject(error: Error): void};
 
 /** Return an event the test can settle without a timer. */
@@ -16,7 +16,7 @@ function event<T>(): Deferred<T> {
 
 /** Supply the snapshot shape returned by the real query. */
 function rows(generation: string): Row[] {
-  return [{generation, tablename: 'tasks', attnames: ['task_id']}];
+  return [{generation}];
 }
 
 /** Drive a real watcher through a fake LISTEN connection and held snapshot reads. */
@@ -79,7 +79,7 @@ for (const wake of ['notice', 'reconnect'] as const) {
     await fake.readStarted(2);
     assert.equal(changes, 0);
     fake.reads[1].resolve(rows('2'));
-    assert.match(await starting, /:2$/);
+    assert.equal(await starting, '2');
     assert.equal(changes, 0, 'startup adopts the newest snapshot');
     await watcher.close();
     assert.deepEqual(fake.calls, ['listen', 'read:1', 'read:2', 'end:5']);
@@ -110,7 +110,7 @@ test('only a matching notice with a changed generation requests restart', /** Ig
   fake.reads[2].resolve(rows('2'));
   await turn();
   assert.equal(changes, 1);
-  assert.match(initial, /:0$/);
+  assert.equal(initial, '0');
   await watcher.close();
 });
 
@@ -134,7 +134,7 @@ test('reconnect rereads durable generation and ignores unchanged state', /** Rec
   await fake.readStarted(3);
   fake.reads[2].resolve(rows('2'));
   await turn();
-  assert.equal(changes, 1, 'same table shape with newer generation must restart');
+  assert.equal(changes, 1, 'a newer generation must restart');
   await watcher.close();
 });
 
