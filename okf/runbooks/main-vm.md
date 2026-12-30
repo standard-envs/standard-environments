@@ -1931,9 +1931,10 @@ deployment's `-prod` subscription as `ge-batch-worker` (`temporal-orchestration.
 
 On a first rollout, apply Terraform in `infra/gcpbatch` and `infra/control-plane/dev`, then add the
 rows to `ge-main-control-plane-env` the way the snippet above does (extend its `grep -vE` and
-`printf` lists with these four names), then rerun the boot script, so no job names a topic that does not exist yet. Without the rows, the startup report shows the switches off.
-The reconcile checks Batch and plugin jobs every `reconcile_interval_seconds`.
-Search v2 has a separate [deadline read](worker-loop.md#search-v2-builds). With them set,
+`printf` lists with these four names), then rerun the boot script, so no job names a topic that does not exist yet.
+The worker skips subscriptions with empty names. The deployment's remote
+reconcile can recover missed Batch and plugin events. Search v2 has a separate
+[deadline read](worker-loop.md#search-v2-builds). With the subscriptions set,
 `batch event missed` / `cloud run event missed` lines drive the `ge/missed_events` alert.
 
 `GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` (2026-11-10) is another prod-only row: the `-prod`
