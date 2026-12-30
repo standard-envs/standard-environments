@@ -58,6 +58,8 @@ export const normalizedPage = (page: PageSelection): PageSelection => 'settingsI
 export const pageKey = (page: PageSelection): string => JSON.stringify(Object.values(normalizedPage(page)));
 /** A source whose run group list a viewer reads: exactly one of a dataset and a custom benchmark. */
 export const groupListArgs = z.union([z.object({datasetId: z.uuid()}).strict(), z.object({customBenchmarkId: z.uuid()}).strict()]);
+/** A custom benchmark, the one source whose groups have activity rows. */
+const groupActivityArgs = z.object({customBenchmarkId: z.uuid()}).strict();
 /** One group, named by its id. */
 const groupArgs = z.object({groupId: z.uuid()});
 /** A source's stored group rows that hold one of *keys*, in the REST list's order; a client has no keys and keeps what the server synced. */
@@ -66,6 +68,11 @@ const groupArgs = z.object({groupId: z.uuid()});
 const sourceRows = (args: z.output<typeof groupListArgs>, keys: string[] | undefined) => {
   const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
     : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');
+  return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
+};
+/** The ids of a source's groups that hold one of *keys*; a client has no keys and keeps what the server synced. */
+const sourceIds = (args: z.output<typeof groupListArgs>, keys: string[] | undefined) => {
+  const rows = zql.runGroups.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId) : cmp('customBenchmarkId', args.customBenchmarkId));
   return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
 };
 const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
@@ -680,11 +687,9 @@ export const coreQueryDefinitions = {
     // the write's event wakes the pass, which keys the asked groups in a commit ahead of their summaries, and REST keeps the live rule.
     forSource: defineQuery(groupListArgs, ({args, ctx}) => sourceRows(args, ctx.keys)),
     // Every listed group id of a source so the browser knows when a summary row is missing.
-    idsForSource: defineQuery(groupListArgs, /** The ids of a source's groups that hold one of the viewer's keys. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.runGroups.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId) : cmp('customBenchmarkId', args.customBenchmarkId));
-      return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
-    }),
+    idsForSource: defineQuery(groupListArgs, ({args, ctx}) => sourceIds(args, ctx.keys)),
+    // The same ids, each with its submitter and active flag; a group whose row is not stored yet stays listed without one.
+    activityForSource: defineQuery(groupActivityArgs, ({args, ctx}) => sourceIds(args, ctx.keys).related('activity')),
     // The viewer's own groups of a source alone, so a page reading its own rows syncs no other person's.
     // Review finding shown invalid (client result wider than the grant): a client has no `ctx.keys`,
     // so rows `forSource` synced for another page can appear here, but nothing more syncs. The one reader,

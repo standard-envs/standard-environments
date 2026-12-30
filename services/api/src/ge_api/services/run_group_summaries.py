@@ -18,7 +18,12 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
+from ge_api.db.tables import (
+    RunGroup,
+    RunGroupActivity,
+    RunGroupSummary,
+    RunGroupSummaryAsk,
+)
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.board_keys import store_run_page_keys
@@ -45,6 +50,7 @@ from ge_api.services.run_groups import (
     evidence_readable_group_ids,
     group_skill_overlays,
     group_viewer_owns,
+    read_run_group,
     stockout_read,
 )
 from ge_api.services.worker_wakes import worker_wakes
@@ -222,14 +228,21 @@ async def store_run_group(
     await session.flush()
 
 
-async def store_answer(session: AsyncSession, read: RunGroupRead) -> RunGroupRead:
-    """Store what a control route answers, so the actor's next read shows their change;
-    the ask it leaves settles a pass that finished while the route calculated."""
+async def store_answer(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> RunGroupRead:
+    """Read what a committed control answers and store it, so the actor's next read
+    shows their change; its ask brings the pass, which also writes the keys."""
+    # Before the read, so a pass that committed first is read and never written over.
     await session.execute(
-        sa.select(sa.func.pg_advisory_xact_lock(*_lock_key(read.group_id)))
+        sa.select(sa.func.pg_advisory_xact_lock(*_lock_key(group_id)))
     )
-    await store_run_group(session, await session.get_one(RunGroup, read.group_id), read)
-    session.add(RunGroupSummaryAsk(group_id=read.group_id))
+    group = await session.get(RunGroup, group_id, populate_existing=True)
+    if group is None:
+        raise RunGroupNotFound(f"no run group {group_id}")
+    read = await read_run_group(session, group_id, principal)
+    await store_run_group(session, group, read)
+    session.add(RunGroupSummaryAsk(group_id=group_id))
     await session.commit()
     return read
 
@@ -353,6 +366,44 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
         # An older worker's pass clears asks and writes no key, and a changed key rule
         # asks for no group; one statement (45 ms, 607 groups, 2026-11-29) covers both.
         await _key(session, None)
+    await fill_activity(factory)
+
+
+async def fill_activity(factory: async_sessionmaker[AsyncSession]) -> None:
+    """Write the activity row of each custom benchmark group whose summary was stored
+    before the trigger was, one commit per group, so a restart resumes."""
+    stored = RunGroupSummary
+    async with factory() as session:
+        missing = await session.scalars(
+            sa.select(stored.group_id)
+            .outerjoin(RunGroupActivity, RunGroupActivity.group_id == stored.group_id)
+            .where(
+                stored.custom_benchmark_id.is_not(None),
+                RunGroupActivity.group_id.is_(None),
+            )
+            .order_by(stored.group_id)
+        )
+        group_ids = list(missing)
+    for group_id in group_ids:
+        async with factory() as session, session.begin():
+            # Locked in a statement of its own, so the next one reads the row a
+            # concurrent write left, and a deleted group's row is not there to read.
+            await session.execute(
+                sa.select(stored.group_id)
+                .where(stored.group_id == group_id)
+                .with_for_update(key_share=True)
+            )
+            await session.execute(
+                sa.select(
+                    sa.func.store_run_group_activity(
+                        stored.group_id,
+                        stored.custom_benchmark_id,
+                        stored.submitted_by,
+                        stored.trial_data_visible,
+                        stored.summary,
+                    )
+                ).where(stored.group_id == group_id)
+            )
 
 
 async def run_group_summaries(

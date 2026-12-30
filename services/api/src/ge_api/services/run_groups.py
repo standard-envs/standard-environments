@@ -2112,7 +2112,7 @@ def _has_started(job: JobSubmission) -> bool:
 
 async def cancel_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
-) -> RunGroupRead:
+) -> None:
     """Cancel queued work and let started campaign trials finish grading.
     Outside campaigns, also stop a Batch grader that hasn't started."""
     group = await session.scalar(
@@ -2133,12 +2133,11 @@ async def cancel_run_group(
         await lock_campaigns(session, {group.campaign_id}, ending=True)
         await store_starter_may_end(session, group.campaign_id)
     await session.commit()
-    return await read_run_group(session, group_id, principal)
 
 
 async def pause_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
-) -> RunGroupRead:
+) -> None:
     """Hold queued trials and retries. Started trials finish and grade."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
@@ -2161,12 +2160,11 @@ async def pause_run_group(
         group.paused_at = datetime.now(UTC)
         wake_dispatcher_on_commit(session.sync_session)
     await session.commit()
-    return await read_run_group(session, group_id, principal)
 
 
 async def resume_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
-) -> RunGroupRead:
+) -> None:
     """Release paused trials to the dispatcher and admission pass."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
@@ -2177,7 +2175,6 @@ async def resume_run_group(
         group.paused_at = None
         wake_dispatcher_on_commit(session.sync_session)
     await session.commit()
-    return await read_run_group(session, group_id, principal)
 
 
 async def operator_cancel_run_group(

@@ -487,6 +487,29 @@ test('a source list and its id list open by the groups\' stored keys', async () 
   }
 });
 
+/** The child row is reached only through a listed group, so its columns open by that group's keys and by nothing else. */
+test('a benchmark\'s activity list opens by the groups\' stored keys and attaches each group\'s activity row', async () => {
+  const customBenchmarkId = '00000000-0000-4000-8000-0000000000bb';
+  const response = await handleRequest(request('runGroups.activityForSource', {customBenchmarkId}));
+  assert.equal(response.status, 200);
+  const ast: QueryAST & {related?: Predicate['related'][]} = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'run_groups');
+  requireScalar(ast, 'custom_benchmark_id', '=', customBenchmarkId);
+  requireScalar(requireExists(ast, 'run_group_keys', ['group_id'], ['group_id']), 'key', 'IN', KEYS);
+  assert.equal(conjuncts(ast.where).length, 2, 'a group with no activity row stays listed');
+  assert.equal(ast.related?.length, 1);
+  assert.equal(ast.related[0]!.subquery.table, 'run_group_activity');
+  assert.deepEqual(ast.related[0]!.correlation, {parentField: ['group_id'], childField: ['group_id']});
+});
+
+/** Only a custom benchmark has activity rows, so any other argument is refused before the list is read. */
+test('the activity list refuses a dataset, an extra argument and an id that is no UUID', async () => {
+  const customBenchmarkId = '00000000-0000-4000-8000-0000000000bb';
+  for (const args of [{datasetId: customBenchmarkId}, {customBenchmarkId, datasetId: customBenchmarkId}, {customBenchmarkId, keys: ['audience:evidence']}, {customBenchmarkId: 'all'}, {}]) {
+    assert.equal((await handleRequest(request('runGroups.activityForSource', args), unread)).status, 400, JSON.stringify(args));
+  }
+});
+
 /** A share or the operator audience opens another person's group, so the own list matches the submitter's key alone. */
 test('an own list opens only by the viewer\'s own key, whatever else the stored list holds', async () => {
   const customBenchmarkId = '00000000-0000-4000-8000-0000000000bb';
@@ -585,7 +608,8 @@ function requireOpenTo(ast: QueryAST, keys: string[]): void {
 const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}},
   {name: 'runs.byFamily', args: {family: 'acme/sort'}}];
 const everyGroupQuery = [{name: 'runGroups.reviewEvents', args: {groupId: taskId}}, {name: 'runGroups.forSource', args: {datasetId: taskId}},
-  {name: 'runGroups.idsForSource', args: {customBenchmarkId: benchmarkId}}, {name: 'runGroups.ownForSource', args: {customBenchmarkId: benchmarkId}}];
+  {name: 'runGroups.idsForSource', args: {customBenchmarkId: benchmarkId}}, {name: 'runGroups.ownForSource', args: {customBenchmarkId: benchmarkId}},
+  {name: 'runGroups.activityForSource', args: {customBenchmarkId: benchmarkId}}];
 
 test('the stored role reaches the org queries, so a lab viewer gets none', /** The handler passes the role it read, not a client gate. */ async () => {
   const {asts: [lab]} = await runsAsts([{name: 'organizations.named', args: {}}], KEYS, access(KEYS, 'lab'));
@@ -733,7 +757,7 @@ test('a batch of runs and jobs queries makes no network call', async t => {
 test('a batch of run group queries makes no network call', async t => {
   const fetched = t.mock.method(globalThis, 'fetch', /** Any call is counted. */ async () => Response.error());
   const {asts} = await runsAsts(everyGroupQuery);
-  assert.deepEqual(asts.map(ast => ast.table), ['run_group_review_events', 'run_group_summaries', 'run_groups', 'run_group_summaries']);
+  assert.deepEqual(asts.map(ast => ast.table), ['run_group_review_events', 'run_group_summaries', 'run_groups', 'run_group_summaries', 'run_groups']);
   assert.equal(fetched.mock.callCount(), 0);
 });
 

@@ -1589,9 +1589,8 @@ async def cancel_run_group_route(
     principal: CurrentUser, session: DbSession, group_id: UUID
 ) -> RunGroupRead:
     try:
-        return await store_answer(
-            session, await cancel_run_group(session, group_id, principal)
-        )
+        await cancel_run_group(session, group_id, principal)
+        return await store_answer(session, group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -1608,9 +1607,8 @@ async def pause_run_group_route(
 ) -> RunGroupRead:
     """Hold the group's queued trials and retries until it is resumed."""
     try:
-        return await store_answer(
-            session, await pause_run_group(session, group_id, principal)
-        )
+        await pause_run_group(session, group_id, principal)
+        return await store_answer(session, group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -1631,9 +1629,8 @@ async def resume_run_group_route(
 ) -> RunGroupRead:
     """Release the group's queued trials to admission."""
     try:
-        return await store_answer(
-            session, await resume_run_group(session, group_id, principal)
-        )
+        await resume_run_group(session, group_id, principal)
+        return await store_answer(session, group_id, principal)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

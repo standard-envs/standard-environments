@@ -64,6 +64,11 @@ test('run_groups replicates only its group id and source foreign keys', /** Pin 
   assert.deepEqual(columns, ['custom_benchmark_id', 'dataset_id', 'group_id']);
 });
 
+test('run_group_activity replicates the submitter and the active flag, and no progress', /** Pin the activity allowlist. */ () => {
+  const columns = committed.tables.find(/** Locate the activity table. */ (entry: {table: string}) => entry.table === 'run_group_activity')?.columns;
+  assert.deepEqual(columns, ['active', 'group_id', 'submitted_by']);
+});
+
 test('task_keys replicates the two columns a task is read through', /** Pin the task key allowlist. */ () => {
   assert.deepEqual(committed.tables.find((entry: {table: string}) => entry.table === 'task_keys')?.columns, ['key', 'task_id']);
 });

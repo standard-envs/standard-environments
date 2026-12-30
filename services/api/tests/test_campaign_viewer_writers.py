@@ -94,7 +94,6 @@ async def test_cancel_run_group_rewrites_only_the_starter_answer(
     monkeypatch.setattr(run_groups, "request_group_cancel", AsyncMock())
     starter = AsyncMock()
     monkeypatch.setattr(campaigns, "store_starter_may_end", starter)
-    monkeypatch.setattr(run_groups, "read_run_group", AsyncMock(return_value=object()))
 
     await run_groups.cancel_run_group(
         session, GROUP, Principal(user_id="alice", role=Role.CONTRIBUTOR)
