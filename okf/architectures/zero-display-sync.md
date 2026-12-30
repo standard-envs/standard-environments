@@ -974,6 +974,8 @@ its members, rounds and scores when a group settles (`useMembersRefreshOnSettle`
   under another person is not asked for.
 - A listed group with no stored row, or a replica that does not answer, sends the page to REST's
   first 50 groups, and an active group that leaves those is followed by its own read until it settles.
+  One whose own read comes back withheld, 403 or 404 is no longer followed and is forgotten.
+- A REST answer counts only once it is read anew: a cached one, however recent, is an unknown until then.
 - A group Zero no longer lists is forgotten. If it comes back finished it counts as new. When the
   whole list is withdrawn, the next answer is a first answer again.
 

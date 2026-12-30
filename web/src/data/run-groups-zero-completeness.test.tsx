@@ -611,7 +611,8 @@ const listed = (groupId: string, active: boolean | null | undefined, submittedBy
 
 /** Mount the settle watcher over the real Zero provider, counting its refreshes and every group request. */
 async function watchSettles() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Production's freshness window (`createQueryClient`), so an old cached answer is there to be mistaken for a new one.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   const calls: string[] = [];
   const cancel = client.cancelQueries.bind(client), invalidate = client.invalidateQueries.bind(client);
   vi.spyOn(client, "cancelQueries").mockImplementation((filters, options) => { calls.push(`cancel ${JSON.stringify(filters)}`); return cancel(filters, options); });
@@ -739,6 +740,56 @@ it("does not take a settled group for running from an old REST page while a new 
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   await act(async () => { fresh.resolve({ items: [restGroup(nth(1), true)], total: 1, limit: 50, offset: 0 }); });
   await waitFor(() => expect(streamSubjects()).toEqual(["user_runs:viewer"]));
+  expect(refreshes()).toBe(1);
+});
+
+/** One REST answer for *groupId* with *runningCount* tasks at work. */
+const working = (groupId: string, runningCount: number): api.RunGroup =>
+  ({ ...restGroup(groupId, true), progress: { ...restGroup(groupId, true).progress, runningCount } });
+
+it("waits for a new answer when the viewer's withheld groups are ones it has read before", async () => {
+  const { list, refreshes, answer } = await watchSettles();
+  list.mockResolvedValue({ items: [working(WITHHELD, 0)], total: 1, limit: 50, offset: 0 });
+  await answer([listed(WITHHELD, null, "viewer")]);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  list.mockResolvedValue({ items: [working(WITHHELD, 1), working(WITHHELD_B, 1)], total: 2, limit: 50, offset: 0 });
+  await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, null, "viewer")]);
+  await waitFor(() => expect(streamSubjects()).toEqual([`run_group:${WITHHELD}`, `run_group:${WITHHELD_B}`]));
+  const fresh = Promise.withResolvers<api.RunGroupPage>();
+  list.mockReturnValue(fresh.promise);
+  await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, true, "viewer")]);
+  expect(refreshes()).toBe(0);
+  await act(async () => { fresh.resolve({ items: [working(WITHHELD, 0)], total: 1, limit: 50, offset: 0 }); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+});
+
+it("follows a group off the page by a new read, not by the detail another view left cached", async () => {
+  const { client, list, detail, refreshes, answer } = await watchSettles();
+  client.setQueryData(["run-group", "viewer", nth(1)], working(nth(1), 0));
+  await answer([listed(nth(1), true)]);
+  list.mockResolvedValue({ items: [], total: 1, limit: 50, offset: 0 });
+  const fresh = Promise.withResolvers<api.RunGroup>();
+  detail.mockReturnValue(fresh.promise);
+  await answer([listed(nth(1), true), listed(nth(2), undefined)]);
+  await waitFor(() => expect(detail).toHaveBeenCalled());
+  expect(refreshes()).toBe(0);
+  await act(async () => { fresh.resolve(working(nth(1), 0)); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+});
+
+it.each([
+  ["withheld", () => Promise.resolve(restGroup(nth(1), false))],
+  ["refused", () => Promise.reject(Object.assign(new Error("not found"), { status: 404 }))],
+])("stops following a group whose detail is %s, and counts it as new when it comes back finished", async (_, read) => {
+  const { list, detail, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true)]);
+  list.mockResolvedValue({ items: [], total: 1, limit: 50, offset: 0 });
+  detail.mockImplementation(read);
+  await answer([listed(nth(1), true), listed(nth(2), undefined)]);
+  await waitFor(() => expect(detail).toHaveBeenCalled());
+  await waitFor(() => expect(streamSubjects()).toEqual(["user_runs:viewer"]));
+  expect(refreshes()).toBe(0);
+  await answer([listed(nth(1), false), listed(nth(2), true)]);
   expect(refreshes()).toBe(1);
 });
 

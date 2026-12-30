@@ -42,7 +42,8 @@ export function useRunGroups(
 }
 
 /** REST's half of a group list: *page* read while the replica's *rows* do not answer, re-read on the viewer's own
- *  changes and on each listed group still working, and hidden while access is refused or being rechecked. */
+ *  changes and on each listed group still working, and hidden while access is refused or being rechecked.
+ *  *staleTime* 0 reads again however recent the cached page is. */
 export function useRestRunGroups(
   devUserId: string,
   source: BenchmarkSource,
@@ -50,8 +51,9 @@ export function useRestRunGroups(
   enabled: boolean,
   rows: readonly unknown[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined,
   answered: boolean,
+  staleTime?: number,
 ) {
-  const query = runGroupsQuery(devUserId, source, page);
+  const query = { ...runGroupsQuery(devUserId, source, page), ...(staleTime === undefined ? {} : { staleTime }) };
   const revokedAt = enabled && isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
   const { rest: groups, gate, viaRest } = useZeroRestQuery(query, {
     enabled, fromZero: answered, fallback: !answered && rows !== ZERO_PENDING, revokedAt,
