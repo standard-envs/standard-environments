@@ -573,6 +573,17 @@ check, `completion_gap_ms` the fold/live fallback read, `completion_source_job_m
 `_source_job` and `completion_agent_credential_ms` each `_agent_credential` call. Other
 requests omit those five keys.
 
+`GET /trials/{trial_id}/artifacts` also logs request shape flags (`artifacts_outputs`,
+`artifacts_task_log`, `artifacts_paged`), five stage times (`reader_ms` around
+`_read_resolved_artifact`, `outputs_manifest_ms` around the manifest read in
+`_output_catalog`, `outputs_dir_ms` around `_run_folder(outputs_only=True)`,
+`outputs_sniff_ms` around `_run_serves`, and `archive_scan_ms` around `_scan_archive`),
+and four unmasked counts (`output_files_count`, `output_archives_count`,
+`output_archives_bytes`, `output_refused_count`), never trial IDs, paths, or artifact
+names. `Server-Timing` is unchanged, and other requests (including preview and download
+routes that share `_output_catalog` or `_scan_archive`) omit those twelve keys because
+only `list_trial_artifacts` sets `artifacts_outputs`.
+
 Stages run by concurrent tasks of one request add up, so a stage can exceed
 `duration_ms`.
 

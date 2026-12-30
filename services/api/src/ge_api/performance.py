@@ -122,6 +122,18 @@ class RequestTimings:
     completion_gap_ms: float = 0.0
     completion_source_job_ms: float = 0.0
     completion_agent_credential_ms: float = 0.0
+    artifacts_outputs: bool | None = None
+    artifacts_task_log: bool = False
+    artifacts_paged: bool = False
+    reader_ms: float = 0.0
+    outputs_manifest_ms: float = 0.0
+    outputs_dir_ms: float = 0.0
+    outputs_sniff_ms: float = 0.0
+    archive_scan_ms: float = 0.0
+    output_files_count: int = 0
+    output_archives_count: int = 0
+    output_archives_bytes: int = 0
+    output_refused_count: int = 0
     user_id: str | None = None
     statements: dict[str, _StatementTally] = field(default_factory=dict)
     ledger_closed: bool = False
@@ -167,6 +179,31 @@ def record_completion_outcome(outcome: str) -> None:
         timings.completion_outcome = outcome
 
 
+def record_artifact_list_request(*, outputs: bool, task_log: bool, paged: bool) -> None:
+    """Mark an artifact-listing request's flags on the `api_request` line."""
+    timings = _timings.get()
+    if timings is not None:
+        timings.artifacts_outputs = outputs
+        timings.artifacts_task_log = task_log
+        timings.artifacts_paged = paged
+
+
+def record_output_counts(
+    *,
+    files: int = 0,
+    archives: int = 0,
+    archive_bytes: int = 0,
+    refused: int = 0,
+) -> None:
+    """Add unmasked output counts and archive bytes to this request's timings."""
+    timings = _timings.get()
+    if timings is not None:
+        timings.output_files_count += files
+        timings.output_archives_count += archives
+        timings.output_archives_bytes += archive_bytes
+        timings.output_refused_count += refused
+
+
 @contextmanager
 def measure_stage(
     name: Literal[
@@ -177,10 +214,14 @@ def measure_stage(
         "completion_gap_ms",
         "completion_source_job_ms",
         "completion_agent_credential_ms",
+        "reader_ms",
+        "outputs_manifest_ms",
+        "outputs_dir_ms",
+        "outputs_sniff_ms",
+        "archive_scan_ms",
     ],
 ) -> Iterator[None]:
-    """Add a stage's wall time (authentication, scrubber, bucket or completion stage)
-    to the current request."""
+    """Add a stage's wall time to the current request."""
     timings = _timings.get()
     started = perf_counter()
     try:
@@ -656,6 +697,19 @@ class RequestTimingMiddleware:
                 payload["completion_agent_credential_ms"] = round(
                     timings.completion_agent_credential_ms, 2
                 )
+            if timings.artifacts_outputs is not None:
+                payload["artifacts_outputs"] = timings.artifacts_outputs
+                payload["artifacts_task_log"] = timings.artifacts_task_log
+                payload["artifacts_paged"] = timings.artifacts_paged
+                payload["reader_ms"] = round(timings.reader_ms, 2)
+                payload["outputs_manifest_ms"] = round(timings.outputs_manifest_ms, 2)
+                payload["outputs_dir_ms"] = round(timings.outputs_dir_ms, 2)
+                payload["outputs_sniff_ms"] = round(timings.outputs_sniff_ms, 2)
+                payload["archive_scan_ms"] = round(timings.archive_scan_ms, 2)
+                payload["output_files_count"] = timings.output_files_count
+                payload["output_archives_count"] = timings.output_archives_count
+                payload["output_archives_bytes"] = timings.output_archives_bytes
+                payload["output_refused_count"] = timings.output_refused_count
             rows = _close_ledger(timings)
             if rows:
                 payload["db_statements"] = rows

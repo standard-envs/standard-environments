@@ -60,6 +60,7 @@ from ge_api.deps import (
     OriginalArtifactStorage,
     Storage,
 )
+from ge_api.performance import measure_stage, record_artifact_list_request
 from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
@@ -1686,6 +1687,11 @@ async def list_trial_artifacts(
 ) -> list[TrialArtifactRead]:
     """Visible trace groups; follow X-Next-Cursor as `cursor`, even past an empty page.
     Trial-wide files are on the first page; `outputs=false` skips the output files."""
+    record_artifact_list_request(
+        outputs=outputs,
+        task_log=bool(task_log),
+        paged=bool(cursor),
+    )
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1700,9 +1706,10 @@ async def list_trial_artifacts(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    rows, following = await _read_resolved_artifact(
-        resolved, artifact_page, cursor, outputs
-    )
+    with measure_stage("reader_ms"):
+        rows, following = await _read_resolved_artifact(
+            resolved, artifact_page, cursor, outputs
+        )
     if following:
         response.headers["X-Next-Cursor"] = following
     return rows
