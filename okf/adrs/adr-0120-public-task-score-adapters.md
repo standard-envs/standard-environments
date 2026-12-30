@@ -192,8 +192,18 @@ BENCHMARK --input PATH --output PATH [--report-json PATH]` to stage
 plus optional split rows, no `task_name`) directly consumable by
 `ge-ingest public-scores import` and `ge-ingest search-metrics rollup`.
 
-Three verified general Tier 1 sources are registered from full pinned
+`model_key_is_row_key` reads a JSON or YAML object whose keys are model
+names: each entry becomes one row carrying its key as `model`, and the flag
+rejects a `records_key` or a file that is not JSON or YAML.
+
+Four verified general benchmark-level sources are registered from full pinned
 artifacts:
+
+- `facebook/BigOBench` reads `docs/data/model_results_for_leaderboard.json`
+  (`bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9`) with `model_key_is_row_key`,
+  scaling `time.generation.pass@1` from `[0, 100]` across 20 models. The
+  `time.prediction`, `time.ranking` and `space` groups stay unread, and the
+  file has no duration column.
 
 - `agentvqa` reads `docs/assets/results.csv` (`f3f353d887b1b2c5e683dd983ff2da379e3b82a7`),
   scaling `[0, 100]` `Overall` (`split_name = ""`) and five category splits
@@ -212,7 +222,18 @@ artifacts:
   submissions, and emits `split_name = ""` alongside `level1`, `level2`, and
   `level3` with no runtime column.
 
-Two optional general candidates were audited and skipped:
+Six general candidates were audited and skipped:
+
+- `epoch-ai/chess-puzzles` (`epoch-research/chess-puzzles-mirror`,
+  `32a4269348e7bca5515753b4ceaaf2363cbc2ef7`) publishes the task code only;
+  its model scores are served by an authenticated API, not a pinned file.
+- `synthdcb` (`assets/benchmark-data.js`,
+  `d04a850f704f4f66dec89166c4d4ad6096bac0c5`) is a JavaScript assignment, and
+  its 28 models use two different attempt totals.
+- `tlaps-bench` (`data.js`, `b940d58ecdd379a612793648ae14bf0f6dca636b`) is a
+  JavaScript assignment holding 3 models.
+- `wildawm` (`90311639862c1e7bca62bd265583b0c412c28204`) has no leaderboard
+  file in the repository.
 
 - `navital-gym` (`docs/leaderboard.json`, `c37f8e1ef574d7f87253fc75b3b39377517d5b26`)
   publishes only per-environment splits with overlapping `support` subsets

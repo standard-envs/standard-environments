@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "grok/sta-1350-benchmark-scores-wave-2"
+  at: "2026-12-30T19:19:03.346593Z"
+  kind: reread
+  status: pass
+  method: "Re-read the benchmark-level section against benchmark_public_scores.py at this worktree head; the per-task sections were not re-read."
+  details: "Adds facebook/BigOBench and the model_key_is_row_key reader, and records four skipped general candidates."
