@@ -2510,9 +2510,6 @@ def test_billing_guide_is_a_customer_faq_without_internal_rates():
         block for block in blocks if block.get("id") == "billing-checkout-p"
     )
     assert _text(checkout).startswith("When payments are available,")
-    assert "When payments are available, select Manage payment methods" in _text(
-        checkout
-    )
     links = [
         item["href"]
         for block in blocks
@@ -2534,11 +2531,12 @@ def test_billing_guide_is_a_customer_faq_without_internal_rates():
         "Pay with a credit card",
         "popup",
         "Stripe Checkout",
-        "Manage payment methods",
         "Settings → Usage",
         "paid downloads",
     ):
         assert phrase in text, phrase
+    assert "Manage payment methods" not in text
+    assert "Customer Portal" not in text
     assert "/settings?section=usage" in links
     lowered = text.lower()
     for banned in (
