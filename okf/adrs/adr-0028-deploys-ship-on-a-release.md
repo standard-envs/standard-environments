@@ -14,6 +14,7 @@ sources:
   - ".github/workflows/release.yml"
   - ".github/workflows/migrate-database.yml"
   - ".github/workflows/deploy.yml"
+  - "scripts/dispatch_sandbox_bake.py"
   - ".github/workflows/build-images.yml"
   - ".github/workflows/release-healer.yml"
   - "infra/beast/arm-release-healer.sh"
@@ -152,8 +153,7 @@ failed that way while older commits sat built and unshipped.
    and a dispatch `main`'s tip. A tick whose chosen commit already shipped finds no
    migration pending and nothing deployable; Deploy's `pending` job marks it a no-op when
    the gateway (against its own last apply) and Terraform decisions also find nothing, and
-   every job that names an environment skips, since GitHub opens one as soon as such a job
-   starts, whatever its steps decide, so the tick opens no Deployment at all. A failed
+   jobs that open Deployments skip. The host image check can still run (decision 12). A failed
    attempt, or one a pause never made, runs its job. Migrate's and Deploy's `pending` jobs
    and the migrator's trust policy admit `schedule` with the same owner-actor test as every
    other event: a tick's actor is the account that last changed its cron line, so a tick
@@ -230,6 +230,14 @@ failed that way while older commits sat built and unshipped.
     migration's own Deploy ships it. A rollback no longer replaces the release waiting ahead
     of it. An operator who cannot wait cancels the runs ahead of the rollback.
 
+12. **Dispatch host image bakes separately** ([STA-1845](https://linear.app/standard-environments/issue/STA-1845)).
+    Deploy's `sandbox-base` job runs on Ubuntu with the production environment and
+    `deployment: false`. An uncancelled run needs a successful `pending` and successful
+    or skipped `build` and `terraform`. An unpaused automatic run with a selection checks
+    the pair if `apply` succeeded or skipped. An automatic dispatch failure leaves
+    the app release intact. Manual rollback requires a successful `apply` and uses
+    a separate queue to [invalidate pending work](../runbooks/main-vm.md#sandbox-host-image-bakes).
+
 ## Alternatives considered
 
 - **Trigger Migrate database on `release` directly.** Rejected: its runs would have a
@@ -280,8 +288,7 @@ failed that way while older commits sat built and unshipped.
   as it refuses a release, until the newer one is built. A tick with nothing to ship
   finds no migration pending and nothing deployable, and Deploy's `pending` job marks it a
   no-op when the gateway (against its own last apply) and Terraform decisions also find
-  nothing, skipping every job that names an environment and so opening no Deployment at
-  all; a failed attempt, or one a pause never made, runs its job.
+  nothing. This opens no Deployment. A failed attempt, or one a pause never made, runs its job.
 - Only a commit whose tree has `release.yml` can be released, so the first release names
   a commit at or after the one that added it.
 - A release of an unbuilt or off-main commit is refused at Migrate's preflight and

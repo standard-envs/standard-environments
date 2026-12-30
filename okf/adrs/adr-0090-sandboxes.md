@@ -7,6 +7,8 @@ tags: [adr, sandboxes, configuration, hosting]
 status: stable
 timestamp: "2026-12-22"
 sources:
+  - "scripts/sandbox_bake_state.py"
+  - "infra/control-plane/dev/sandbox_bake_job.tf"
   - "packages/ge-cli-core/src/ge_cli_core/harness_package.py"
   - "cli/src/ge_cli/_sandbox_files.py"
   - "cli/src/ge_cli/_sandbox_mcp.py"
@@ -375,6 +377,15 @@ and `roles/iam.serviceAccountUser` on the baker). `infra/sandboxes` grants the
 baker [scoped bake resource access and the `se-sandbox-host-bake-events` subscription](../../infra/sandboxes/README.md#shared-host-image-bake)
 alongside the existing deployer bake grants until post-canary cleanup removes
 the deployer's direct bake bindings.
+
+Deploy keeps its queue, dispatch, release order, rollback and input cache in
+`sandbox-base/deployer.json`, which the baker cannot write. The shared
+`sandbox-base/state.json` carries the controller request, owner, cleanup and result.
+To confirm a submitting or submitted dispatch that has not been rolled back, Deploy
+matches the result's dispatch ID, execution name and action (`promoted` or `noop`).
+Cloud Run must report the pinned image with that ID as its sole argument, a completion
+time, a successful Completed condition or a positive success count, and zero failed
+and cancelled tasks. Deploy copies the confirmed inputs from its own dispatch record.
 
 ## Alternatives considered
 
