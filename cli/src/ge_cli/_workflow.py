@@ -629,11 +629,11 @@ def done(
                 typer.echo(auth.redact(f"Ended run {target.run}"))
                 return
             cut_at = time.time()
-            if report is None:
-                for _, meta in rows:
-                    report = meta.get("end_outcomes", {}).get(target.run)
-                    if report is not None:
-                        break
+            for _, meta in rows:
+                saved = meta.get("end_outcomes", {}).get(target.run)
+                if saved is not None:
+                    report = saved
+                    break
             if report is not None:
                 body["outcomes"] = report
             pending = {}

@@ -1054,7 +1054,7 @@ def test_done_sends_the_run_ended_event_also_when_it_is_sent_later(
     assert platform.ends == [event, event]
 
 
-@pytest.mark.parametrize("retry", ["hook", "command", "named", "late"])
+@pytest.mark.parametrize("retry", ["hook", "command", "named", "late", "changed"])
 def test_done_preserves_run_outcomes(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, retry: str
 ) -> None:
@@ -1090,12 +1090,19 @@ def test_done_preserves_run_outcomes(
         "version": 1,
         "run": "team" if retry == "named" else path.stem,
     }
-    if retry in {"hook", "late"}:
+    if retry == "changed":
+        platform.next_end_status.append(503)
+        changed = dict(report, counts=dict(counts, round=9))
+        retried = runner.invoke(app, [*done, "--outcomes", json.dumps(changed)])
+        assert retried.exit_code == 1, retried.output
+    if retry in {"hook", "late", "changed"}:
         upload(_event(path, "Stop"))
     elif retry == "command":
         assert runner.invoke(app, done).exit_code == 0
     reported = dict(event, outcomes=report)
-    if retry == "late":
+    if retry == "changed":
+        assert platform.ends == [reported, reported, reported]
+    elif retry == "late":
         assert platform.ends == [event, reported, reported]
     else:
         assert platform.ends == [event if retry == "named" else reported, reported]
