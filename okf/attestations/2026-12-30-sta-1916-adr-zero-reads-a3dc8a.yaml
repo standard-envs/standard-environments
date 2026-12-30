@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0124-every-page-reads-from-zero.md"
+  by: "grok/sta-1916-adr-zero-reads"
+  at: "2026-12-30T00:16:48.830264Z"
+  kind: reread
+  status: pass
+  method: "Reread the ADR against the cited code at d27540341e: layout.tsx 17-48, identity.py 22-47, sync_reads.py 9-32, early-mint.ts 12, trials.py 1668-1708 and 1793-1820, trial-stream.ts 830-850, trial_artifacts.py 2084-2128, agents.py 76-89 and 92-189, judges.py 196-268, provider_http_catalogs.py 236-272, tasks.py 225-244, dataset_filters.py 156-193, live-events.tsx 80, task_qa_sessions.py 564-572 and 682-693, _task_io.py 215-233, ra_fetch.py 161-173, plus ADR-0027 51-105, ADR-0049 38-83, ADR-0061 183-229, ADR-0119 24-41, live-events.md 182-215 and zero-display-sync.md 845-855. The display-sync edit adds one related link. No production code changed."
+- note: "okf/adrs/adr-0124-every-page-reads-from-zero.md"
+  by: "grok/sta-1916-adr-zero-reads"
+  at: "2026-12-30T00:33:49.134203Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR (121 lines) on 2026-12-30 after commit bc99c0263, and read CLAUDE.md Code rules 10-13 the same turn: rule 10 is the event wait and the one shared batched reconcile, rule 12 the recorded incident for a cap, rule 13 no in-memory application data across requests, matching the ADR lines 65-69. The code ranges were read earlier the same session at d27540341e and were not reread this turn."
