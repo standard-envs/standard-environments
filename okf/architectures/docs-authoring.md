@@ -386,7 +386,8 @@ marks with their legend. STA-1777 documents the owner's workflow and lane `Setti
 lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) before and after
 refinement is turned on. It covers
 each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
-`Show more` and `End run` for open owned runs, the compact run row and its `Usage` disclosure,
+`Show more` and `End run` for open owned runs, the run row with visible length, session count,
+tokens and cost plus its `Usage` disclosure for full local timestamps (STA-1933),
 each run's status (ordered precedence and
 `Not published` in `tasks-agent-traces-workflow-page-status-p`), steps and grade counts, and
 breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. It describes lane save and step times

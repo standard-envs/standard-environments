@@ -165,7 +165,7 @@ afterEach(() => {
 });
 
 describe("normal producer-shaped fixtures", () => {
-  it("keeps exact usage in a disclosure", async () => {
+  it("shows duration, sessions, tokens, and costs on the row and keeps full timestamps in Usage", async () => {
     pinTimeZone("America/New_York");
     stubRefinement(detailDoc({ runs: [runRecord("nightly")] }));
     mountLane({ runs: [makeRun("r-1", "nightly", {
@@ -181,17 +181,18 @@ describe("normal producer-shaped fixtures", () => {
     expect(within(row).getByText("Dec 25, 22:30")).toBeVisible();
     expect(within(row).getByRole("link", { name: "nightly" })).toBeVisible();
     expect(within(row).getByText(/2 trace files/)).toBeVisible();
-    const summary = within(row).getByText("Usage");
-    const details = summary.closest("details");
-    expect(details).not.toHaveAttribute("open");
-    expect(within(row).getByText(/684,384,127 tokens/)).not.toBeVisible();
-    await userEvent.click(summary);
-    expect(details).toHaveAttribute("open");
-    expect(within(row).getByText(/2026-12-25 22:30 EST/)).toBeVisible();
+    expect(within(row).getByText(/1:30:00/)).toBeVisible();
     expect(within(row).getByText(/50 sessions/)).toBeVisible();
     expect(within(row).getByText(/684,384,127 tokens/)).toBeVisible();
     expect(within(row).getByText(/gateway \$0.42 known \(1\/2 calls\)/)).toBeVisible();
     expect(within(row).getByText(/estimated \$0.10/)).toBeVisible();
+    const summary = within(row).getByText("Usage");
+    const details = summary.closest("details");
+    expect(details).not.toHaveAttribute("open");
+    expect(within(row).getByText(/2026-12-25 22:30 EST/)).not.toBeVisible();
+    await userEvent.click(summary);
+    expect(details).toHaveAttribute("open");
+    expect(within(row).getByText(/2026-12-25 22:30 EST/)).toBeVisible();
   });
 
   it("distinguishes zero usage from missing usage for shared readers", async () => {
@@ -203,13 +204,22 @@ describe("normal producer-shaped fixtures", () => {
 
     const zero = await screen.findByRole("listitem", { name: "zero" });
     const missing = await screen.findByRole("listitem", { name: "missing" });
-    await userEvent.click(within(zero).getByText("Usage"));
-    await userEvent.click(within(missing).getByText("Usage"));
-    expect(zero).toHaveTextContent("0 sessions · 0 tokens · estimated $0.00");
-    expect(missing).toHaveTextContent("0 sessions");
+    expect(zero).toHaveTextContent("1:30:00 · 0 sessions · 0 tokens · estimated $0.00");
+    expect(missing).toHaveTextContent("1:30:00 · 0 sessions");
     expect(missing).not.toHaveTextContent("tokens");
     expect(missing).not.toHaveTextContent("estimated");
     expect(within(zero).queryByRole("button")).toBeNull();
+  });
+
+  it("omits duration on the row when timestamps are reversed or invalid", async () => {
+    stubRefinement(detailDoc());
+    mountLane({ owner: "someone-else", runs: [
+      makeRun("bad", "bad", { started_at: ENDED, ended_at: STARTED, session_count: 2, total_tokens: 500 }),
+    ] });
+
+    const bad = await screen.findByRole("listitem", { name: "bad" });
+    expect(within(bad).getByText("2 sessions · 500 tokens")).toBeVisible();
+    expect(bad).not.toHaveTextContent(/NaN|-\d+:\d+/);
   });
 
   it.each([
@@ -267,6 +277,7 @@ describe("normal producer-shaped fixtures", () => {
     const row = await screen.findByRole("listitem", { name: "live-run" });
     expect(within(row).getByText("2026-12-25")).toBeInTheDocument();
     expect(within(row).getByText("running")).toBeInTheDocument();
+    expect(within(row).getByText(/1:45:00/)).toBeVisible();
     expect(within(row).getByText(/updated 2026-12-25 19:45 PST/)).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "End run" })).toBeInTheDocument();
     expect(within(row).queryByText("Next to refine")).toBeNull();

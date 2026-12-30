@@ -1448,9 +1448,11 @@ those settings across remounts and manual cache updates until that REST read suc
 
 On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays a short
 local `run.ended_at` in a `<time>` element; an open run shows its start date and `running`
-chip. The linked name and positive trace-file count appear on the next line. The `Usage`
-disclosure holds the full local time, the last update for open runs, session and available
-token counts, and available gateway and estimated costs. The row passes
+chip. The linked name and positive trace-file count appear on the next line, followed by a
+visible summary line showing the run length (`ended_at - started_at`, or `last_event_at - started_at`
+when open, via `formatWorkflowRunDuration` / `formatDuration`; omitted when invalid or negative),
+session count, available token count, and available gateway and estimated costs. The `Usage`
+disclosure holds the full local time and the last update for open runs. The row passes
 `isNext={lane?.nextRun === run.folder}` into `RunStatus`, which replaces only the normal
 `Waiting` chip with `Next to refine` so importing, round, skipped, marked done, saving, and
 `Lane off` states keep precedence and `Waiting` never appears beside `Next to refine`.
@@ -2694,7 +2696,10 @@ once it ends, the row keeps its place and drops that subscription, and a `trace_
 that reopens it restores the subscription. Nothing refetches on a timer.
 
 **The run page header (STA-1308, STA-1147).** `/tasks/workflows/<workflow_id>/runs/<run_id>`
-shows the run's cost after its tokens, and the same rule holds on the runs list and session pane.
+shows the run's cost after its tokens, followed by its length (`ended_at - started_at`, or
+`last_event_at - started_at` when open, via `formatWorkflowRunDuration` / `formatDuration`;
+omitted when invalid or negative) before `ended` or `updated`, and the same cost rule holds
+on the runs list and session pane.
 For the owner, a run or session with a matched `gateway_cost` whose `cost_usd` is non-null
 renders that spend bare via `formatMeasuredUsage` and `formatRecordedCost` (`$0.00` for zero,
 four decimals below `$0.01`, two decimals at or above `$0.01`), or
