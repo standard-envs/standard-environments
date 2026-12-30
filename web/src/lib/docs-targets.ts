@@ -149,7 +149,7 @@ export const DOCS_TARGETS = TARGETS.filter(({ href }) => {
   return true;
 });
 
-export type DocsTargetKey = (typeof DOCS_TARGETS)[number]["key"];
+export type DocsTargetKey = (typeof TARGETS)[number]["key"];
 
 /** Retired explicit documentation links, replaced once when a page opens on them. */
 export const RETIRED_DOCS_LINKS = [
