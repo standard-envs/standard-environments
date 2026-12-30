@@ -8,14 +8,21 @@ for the priced rows, once per credential.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
+from ge_api.db.tables import UserCredential
+from ge_api.routers.settings import get_credential_models
+from ge_api.services.api_proxy import make_catalog, store_proxy_catalog
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.identity import Principal, Role
 
 
 class _FakeSecretStore:
@@ -35,6 +42,41 @@ DEEPSEEK_MODELS_BODY = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
 ).read_bytes()
+
+
+async def test_proxy_model_detail_applies_the_requested_harness_filter() -> None:
+    """A native-only harness reads its family and an unscoped read keeps both."""
+    now = datetime.now(UTC)
+    proxy = UserCredential(
+        credential_id=uuid4(),
+        user_id="viewer",
+        kind=CredentialKind.API_PROXY,
+        provider=CredentialProvider.OPENAI,
+        proxy_url="https://proxy.example.net",
+    )
+    store_proxy_catalog(
+        proxy,
+        make_catalog(
+            proxy.provider, proxy.proxy_url, ["gemini-2.5-pro", "gpt-5"], now, proxy
+        ),
+    )
+    session = AsyncMock()
+    session.get.return_value = proxy
+    owner = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    catalogs = ModelCatalogService({}, MODEL_PROVIDERS)
+
+    unscoped = await get_credential_models(
+        owner, session, catalogs, proxy.credential_id
+    )
+    scoped = await get_credential_models(
+        owner, session, catalogs, proxy.credential_id, proxy_harness="antigravity-cli"
+    )
+    assert [model.provider_model_id for model in unscoped.items] == [
+        "gemini-2.5-pro",
+        "gpt-5",
+    ]
+    assert [model.provider_model_id for model in scoped.items] == ["gemini-2.5-pro"]
+    assert scoped.total == 1
 
 
 def test_a_credential_whose_row_cannot_list_reports_listing_unsupported() -> None:

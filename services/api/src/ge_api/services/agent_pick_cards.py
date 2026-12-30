@@ -24,6 +24,7 @@ from ge_api.services.agents import ViewerRosterReads, viewer_roster
 from ge_api.services.refinement_credentials import offered_credentials
 from ge_api.services.refinement_roles import RefinementRefused
 from ge_api.services.roster_payload import dedupe_roster_models
+from ge_core.models.credential import CredentialKind
 from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
@@ -63,12 +64,8 @@ async def viewer_cards(
     held = {key.credential_id for key in owned}
     cards: dict[str, dict[str, Any]] = {}
     saved = await _picked_keys(session, principal)
-    gateway_keys = (
-        owned
-        if reads.gateway_available and reads.settings.cheaperinference_byok_enabled
-        else ()
-    )
-    workflow_harnesses = plugin_harnesses_for(()) if owned else ()
+    sign_ins = [key for key in owned if key.kind is CredentialKind.OAUTH_SUBSCRIPTION]
+    workflow_harnesses = plugin_harnesses_for(()) if sign_ins else ()
     for harness in dict.fromkeys((*saved, *workflow_harnesses)):
         keys = frozenset(held & saved.get(harness, set()))
         plugin = (
@@ -79,7 +76,7 @@ async def viewer_cards(
         try:
             offered = (
                 await offered_credentials(
-                    session, principal.user_id, harness, gateway_keys, credentials=owned
+                    session, principal.user_id, harness, (), credentials=sign_ins
                 )
                 if harness in workflow_harnesses
                 else []
@@ -91,9 +88,11 @@ async def viewer_cards(
         if workflow_keys:
             workflow = (
                 plugin
-                if keys == workflow_keys and plugin is not None
+                if len(sign_ins) == len(owned)
+                and keys == workflow_keys
+                and plugin is not None
                 else await _build_card(
-                    session, reads, principal, owned, harness, workflow_keys
+                    session, reads, principal, sign_ins, harness, workflow_keys
                 )
             )
         if plugin is not None or workflow is not None:

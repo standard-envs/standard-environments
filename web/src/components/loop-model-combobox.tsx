@@ -13,7 +13,7 @@ import { accessFailure } from "@/lib/benchmark-query";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { currentListing } from "@/lib/harness-routing";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { isKeyAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { isKeyAccessRefused, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 /** Keep the owner's label and distinguish the provider and credential type. */
 export function credentialLabel(credential: CredentialRead) {
@@ -91,28 +91,37 @@ function listed(items: readonly AgentCatalogModel[], choices: readonly string[] 
   return [...rows.values()];
 }
 
-/** Read the offered credentials together so the roster includes non-preferred sign-ins. */
+/** Read native sign-ins from the workflow card and fetch key details as needed. */
 function CredentialModels({ props, harness, credentials }: {
   props: PickerProps;
   harness: string;
   credentials: readonly CredentialRead[];
 }) {
-  const credentialIds = useMemo(() => [...new Set(credentials.map(({ credential_id }) => credential_id))].sort(), [credentials]);
-  const { row, pending: rosterPending, failed } = useWorkflowPickerRow(props.userId, harness, credentialIds);
+  const credentialIds = useMemo(() => [...new Set(credentials.flatMap(({ kind, credential_id }) =>
+    kind === "oauth_subscription" ? [credential_id] : []))].sort(), [credentials]);
+  const { row, pending: rosterPending, failed, withdrawnAt } = useWorkflowPickerRow(props.userId, harness, credentialIds);
   const [open, setOpen] = useState(false);
   const eager = new Set([props.active, ...(props.rolesToCheck ?? []).map((role) => role.active)]);
-  const keys = credentials.filter((each) => each.kind === "api_key")
+  const keys = credentials.filter((each) => each.kind === "api_key" || each.kind === "api_proxy")
     .sort((a, b) => Number(eager.has(b.credential_id)) - Number(eager.has(a.credential_id)));
   const client = useQueryClient();
-  useObserveQueryRefusals();
   const prefix = ["loop-models", props.userId];
+  const resetting = useZeroRevocationReset(prefix, withdrawnAt, {
+    scopeKey: prefix,
+    match: (key) => key[0] === prefix[0] && key[1] === prefix[1],
+  });
+  /** Proxy lists are filtered to the harness. Vendor lists share one key. */
+  const detailKey = ({ credential_id, kind }: CredentialRead) =>
+    kind === "api_proxy" ? [...prefix, credential_id, harness] : [...prefix, credential_id];
   useLiveSubjects([liveSubject.credentials(props.userId), liveSubject.listings(props.userId), liveSubject.platformModels], prefix);
   // Effort and role warnings need their keys even with the menu closed.
   const reads = useQueries({
-    queries: keys.map(({ credential_id }) => ({
-      queryKey: [...prefix, credential_id],
-      enabled: open || eager.has(credential_id),
-      queryFn: ({ signal }: { signal: AbortSignal }) => fetchCredentialModels(credential_id, signal),
+    queries: keys.map((key) => ({
+      queryKey: detailKey(key),
+      enabled: !resetting && (open || eager.has(key.credential_id)),
+      queryFn: ({ signal }: { signal: AbortSignal }) => key.kind === "api_proxy"
+        ? fetchCredentialModels(key.credential_id, signal, harness)
+        : fetchCredentialModels(key.credential_id, signal),
     })),
   });
   const groups = credentials.map((credential): Group => {
@@ -122,10 +131,11 @@ function CredentialModels({ props, harness, credentials }: {
     const route = row?.modelRoutes?.find((each) => each.credentialId === id);
     const catalog: AgentModelCatalog | undefined = native ?? route?.catalog;
     const read = reads[keys.indexOf(credential)];
-    const listing = route ? currentListing(route, read?.data) : read?.data;
+    const detail = resetting ? undefined : read?.data;
+    const listing = route ? currentListing(route, detail) : detail;
     const full = listing && (!listing.freshness || listing.freshness === "fresh");
     // Keep the last full account list through an outage. An access refusal hides it until a successful read.
-    const refused = read && (accessFailure(read.error) || isKeyAccessRefused(client, [...prefix, id]));
+    const refused = read && (accessFailure(read.error) || isKeyAccessRefused(client, detailKey(credential)));
     const unavailable = refused || (read?.isError && !full) || listing?.freshness === "unavailable";
     let models: Model[];
     if (unavailable) models = [];
@@ -134,7 +144,7 @@ function CredentialModels({ props, harness, credentials }: {
     else if (catalog?.freshness === "unavailable") models = [];
     else models = listed(catalog?.models ?? [], catalog?.choices);
     const complete = !unavailable && Boolean(full || (catalog?.freshness === "fresh" && !catalog.truncated));
-    const pending = !unavailable && (Boolean(read?.isFetching && !read?.data) || (rosterPending && !full));
+    const pending = !unavailable && (Boolean(read && (resetting || (read.isFetching && !detail))) || (rosterPending && !full));
     return { credential, models, complete, pending };
   });
   /** Put the active account first, then sign-ins and proxies before API keys. */

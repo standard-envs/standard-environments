@@ -1422,7 +1422,7 @@ const cardSubjects = (devUserId: string): string[] => [liveSubject.credentials(d
 
 const NO_PICKED_ROWS: PickedAgentRows = { rows: new Map(), rowErrors: new Map(), pendingRows: new Set() };
 
-/** Read one workflow's offered model lists without a roster subscription. */
+/** Read one workflow's native sign-in lists without a roster subscription. */
 export function useWorkflowPickerRow(devUserId: string, harness: string, credentialIds: readonly string[]) {
   const queryClient = useQueryClient();
   const scope = credentialIds.join(",");
@@ -1432,25 +1432,29 @@ export function useWorkflowPickerRow(devUserId: string, harness: string, credent
   const marker = Array.isArray(stored) && stored[0]?.userId === devUserId ? stored[0] : undefined;
   const wire = marker?.cards.find((row) => row.harness === harness);
   const card = useMemo(() => wire && api.agentPickCardFromWire(harness, wire.card, true), [harness, wire]);
-  const row = card && credentialIds.every((id) => card.credentialIds.includes(id)) ? card.row : undefined;
-  const waiting = stored === ZERO_PENDING || (isZeroRevoked(stored) && "rebuilding" in stored && stored.rebuilding === true);
-  const fallback = !waiting && row === undefined;
+  const enabled = !!devUserId && credentialIds.length > 0;
+  const row = enabled && card && credentialIds.every((id) => card.credentialIds.includes(id)) ? card.row : undefined;
+  const withdrawal = isZeroRevoked(stored) ? stored : undefined;
+  const waiting = enabled && (stored === ZERO_PENDING || (withdrawal !== undefined && "rebuilding" in withdrawal && withdrawal.rebuilding === true));
+  const fallback = enabled && !waiting && row === undefined;
   const handoff = useZeroFallbackBoundary(queryKey, row !== undefined, fallback);
-  const revokedAt = isZeroRevoked(stored) ? stored.zeroReadRevokedAt : handoff;
+  const revokedAt = withdrawal?.zeroReadRevokedAt ?? handoff;
   const { rest, gate, viaRest, resetting } = useZeroRestQuery({
     queryKey,
     queryFn: ({ signal }) => api.fetchAgentModels(harness, signal, undefined, true, [...credentialIds]),
-  }, { enabled: !!devUserId, fromZero: row !== undefined, fallback, revokedAt });
+  }, { enabled, fromZero: row !== undefined, fallback, revokedAt });
   useLiveSubjects(viaRest ? cardSubjects(devUserId) : [], queryKey);
   const showReplica = row !== undefined && !gate.refusalError && !resetting;
   useEffect(/** Abort an obsolete fallback when Zero answers the same key. */ () => {
     if (showReplica && rest.isFetching) void queryClient.cancelQueries({ queryKey, exact: true });
   }, [queryClient, queryKey, rest.isFetching, showReplica]);
-  if (showReplica) return { row, pending: false, failed: false };
+  const withdrawnAt = withdrawal?.zeroReadRevokedAt;
+  if (showReplica) return { row, pending: false, failed: false, withdrawnAt };
   return {
-    row: waiting || gate.maskCachedData ? undefined : rest.data,
+    row: !enabled || waiting || gate.maskCachedData ? undefined : rest.data,
     pending: waiting || gate.awaitingFreshRest || (rest.isFetching && !rest.data),
-    failed: !waiting && (rest.isError || !!gate.refusalError),
+    failed: enabled && !waiting && (rest.isError || !!gate.refusalError),
+    withdrawnAt,
   };
 }
 

@@ -1663,11 +1663,11 @@ export interface CredentialModelListing {
 export async function fetchCredentialModels(
   credentialId: string,
   signal?: AbortSignal,
+  proxyHarness?: string,
 ): Promise<CredentialModelListing> {
-  const response = await fetch(
-    `${API_BASE_URL}/settings/credentials/${credentialId}/models`,
-    { method: "GET", signal },
-  );
+  const path = `${API_BASE_URL}/settings/credentials/${credentialId}/models`;
+  const url = proxyHarness ? `${path}?proxy_harness=${encodeURIComponent(proxyHarness)}` : path;
+  const response = await fetch(url, { method: "GET", signal });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const retryAfter = Number(response.headers.get("Retry-After"));

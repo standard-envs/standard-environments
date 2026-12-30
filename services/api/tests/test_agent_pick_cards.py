@@ -228,6 +228,52 @@ async def test_workflow_card_lists_unsaved_offers_without_changing_the_plugin_pi
     assert "model-foreign" not in str(workflow)
 
 
+async def test_workflow_card_keeps_native_sign_ins_and_excludes_key_catalogs(
+    monkeypatch,
+) -> None:
+    """Gateway and proxy offers leave their model objects on the detail path."""
+    native = _sign_in(1, "native")
+    gateway = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 2)
+    proxy = _credential(CredentialProvider.OPENAI, CredentialKind.API_PROXY, 3)
+    proxy.proxy_url = "https://proxy.example.net"
+    proxy.proxy_models = ["gpt-5-fixture-proxy"]
+    proxy.proxy_listed_at = NOW
+    _roster(monkeypatch, [native, gateway, proxy])
+    monkeypatch.setattr(
+        agents_service,
+        "own_key_catalogs",
+        AsyncMock(
+            side_effect=lambda _session, _catalogs, credentials, _ids: [
+                (gateway, _own_list(gateway, 1))
+                for key in credentials
+                if key is gateway
+            ]
+        ),
+    )
+    definitions = tuple(
+        replace(row, credential_kinds=(*row.credential_kinds, CredentialKind.API_PROXY))
+        if row.name == "codex"
+        else row
+        for row in _native_definitions()
+    )
+    monkeypatch.setattr(agents_service, "native_agent_definitions", lambda: definitions)
+    monkeypatch.setattr(
+        credentials_service, "native_agent_definitions", lambda: definitions
+    )
+    version = uuid4()
+    session = _rebuild_session("contributor", version, [])
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    cards = _cards(session)
+    assert set(cards) == {"codex"}
+    workflow = cards["codex"]["workflow"]
+    assert workflow["credential_ids"] == [str(native.credential_id)]
+    assert "model-native" in str(workflow)
+    assert str(gateway.credential_id) not in str(workflow)
+    assert str(proxy.credential_id) not in str(workflow)
+
+
 def _own_list(
     key: Any, count: int, *, freshness: CatalogFreshness = CatalogFreshness.FRESH
 ) -> ModelCatalog:
@@ -519,7 +565,8 @@ async def test_who_reads_the_shared_picks(monkeypatch, role: str, shared: bool) 
 async def test_an_openrouter_key_leaves_its_viewer_their_cards(monkeypatch) -> None:
     """Its list is read from storage, so a build never sends OpenRouter the key."""
     key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
-    _roster(monkeypatch, [_sign_in(2, "picked"), key])
+    sign_in = _sign_in(2, "picked")
+    _roster(monkeypatch, [sign_in, key])
     stored = AsyncMock(return_value=None)
     monkeypatch.setattr(StoredAccountCatalogs, "read", stored)
     asked = AsyncMock(
@@ -534,11 +581,8 @@ async def test_an_openrouter_key_leaves_its_viewer_their_cards(monkeypatch) -> N
     await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
 
     cards = _cards(session)
-    assert cards.keys() == {"codex", "claude-code"}
-    assert "row" not in cards["claude-code"]
-    assert cards["claude-code"]["workflow"]["credential_ids"] == [
-        str(key.credential_id)
-    ]
+    assert cards.keys() == {"codex"}
+    assert cards["codex"]["workflow"]["credential_ids"] == [str(sign_in.credential_id)]
     stored.assert_awaited()
     assert all(call.args[0] is None for call in asked.await_args_list)
 

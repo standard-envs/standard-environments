@@ -1334,11 +1334,11 @@ off, the card omits the section and makes no credential or model requests.
 
 For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
 workflow API offers for that CLI. The picker reads stored model lists from the
-viewer's [workflow card](zero-display-sync.md) when it covers the offered credentials.
+viewer's [workflow card](zero-display-sync.md) when it covers the offered native sign-ins.
 A dirty marker withdraws those lists. The picker waits for the rebuild, then reads
-the full plugin row with the offered IDs if the wait deadline expires.
-The picker requests account lists for the active API key and keys used for role
-checks on mount. Opening Model loads the other API key lists.
+the plugin row with the offered sign-in IDs if the wait deadline expires.
+The picker requests account lists for the active API key or proxy and those used for
+role checks on mount. Opening Model loads the other key and proxy lists.
 The credential filter sits above the list when there are multiple offered
 credentials or a pinned credential disappears while the picker stays open.
 Each opening starts on the active credential when it has models or its list is

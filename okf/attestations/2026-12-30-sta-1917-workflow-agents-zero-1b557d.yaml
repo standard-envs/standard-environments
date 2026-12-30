@@ -153,3 +153,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for workflow picker cards and the existing API discovery, fallback and admission boundaries. The new workflow-card reader uses those existing decisions."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1917-workflow-agents-zero"
+  at: "2026-12-30T03:44:29.775827Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow picker paragraphs against viewer_cards, offered_credentials, useWorkflowPickerRow, useZeroAgentPickCards, useZeroRevocationReset, CredentialModels and the owner and harness predicates in get_credential_models. The remaining sections were not reread."
+  details: "The workflow card and roster fallback cover offered native sign-ins. API keys and proxies load their own catalogs by credential, with harness-family filtering for proxies and cache withdrawal on Zero revocation."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1917-workflow-agents-zero"
+  at: "2026-12-30T03:44:29.775827Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow picker paragraphs against viewer_cards, offered_credentials, useWorkflowPickerRow, useZeroAgentPickCards, useZeroRevocationReset, CredentialModels and the owner and harness predicates in get_credential_models. The remaining sections were not reread."
+  details: "The workflow card and roster fallback cover offered native sign-ins. API keys and proxies load their own catalogs by credential, with harness-family filtering for proxies and cache withdrawal on Zero revocation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1917-workflow-agents-zero"
+  at: "2026-12-30T03:44:29.775827Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow picker paragraphs against viewer_cards, offered_credentials, useWorkflowPickerRow, useZeroAgentPickCards, useZeroRevocationReset, CredentialModels and the owner and harness predicates in get_credential_models. The remaining sections were not reread."
+  details: "The workflow card and roster fallback cover offered native sign-ins. API keys and proxies load their own catalogs by credential, with harness-family filtering for proxies and cache withdrawal on Zero revocation."

@@ -829,7 +829,8 @@ async def record_listing(
     row.updated_at = now
     await session.flush()
     if unusable - previous_unusable:
-        # The sweep records one group at transaction end. Withdraw cards on refusal.
+        # New refusals withdraw cards. Recovery changes versions, so the existing
+        # listing trigger sets cards_version and the worker rebuilds the cards.
         await session.execute(sa.select(sa.func.agent_verdict_mark(group.user_id)))
 
 

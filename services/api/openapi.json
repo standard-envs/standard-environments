@@ -64455,6 +64455,22 @@
               "title": "Credential Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "proxy_harness",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Proxy Harness"
+            }
           }
         ],
         "responses": {

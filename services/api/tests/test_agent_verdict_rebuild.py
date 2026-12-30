@@ -572,7 +572,11 @@ async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
     async def credentials(_session, *, user_id):
         """The viewer's vault, noting each read."""
         reads.append(
-            [_credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)]
+            [
+                _credential(
+                    CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, 1
+                )
+            ]
         )
         return reads[-1]
 
@@ -612,7 +616,6 @@ async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
     assert handed == {
         (None, False): reads[0],
         (None, True): reads[0],
-        ("claude-code", True): reads[0],
         ("codex", True): reads[0],
     }
 

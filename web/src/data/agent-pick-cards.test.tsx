@@ -148,6 +148,42 @@ it("lists models for twelve offered workflow sign-ins without either agents GET"
   } finally { page.unmount(); client.clear(); }
 });
 
+it("loads an active proxy and an opened gateway list beside a native card without an agents GET", async () => {
+  const payload = card("replica-model");
+  zero.cards.mockReturnValue(clean({ workflow: payload }));
+  zero.verdicts.mockReturnValue(undefined);
+  const models = serveGet("rest-model");
+  const verdicts = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const detail = vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => ({
+    freshness: "fresh", total: 1,
+    items: [{ providerModelId: id === UNPICKED ? "gpt-5-proxy" : "gateway-model", efforts: ["high"], available: true }],
+  }) as Awaited<ReturnType<typeof api.fetchCredentialModels>>);
+  const credentials: CredentialRead[] = [
+    { credential_id: PICKED, label: "Native", kind: "oauth_subscription", provider: "openai" },
+    { credential_id: UNPICKED, label: "Proxy", kind: "api_proxy", provider: "openai" },
+    { credential_id: API_KEY, label: "Gateway", kind: "api_key", provider: "openrouter" },
+  ];
+  const { Wrapper, client } = liveWrapper();
+  const page = render(
+    <LoopModelCombobox userId="alice" cli="codex" model="gpt-5-proxy" models={[]} active={UNPICKED}
+      credentials={credentials} effort="" onModel={vi.fn()} onEffort={vi.fn()}>
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: Wrapper },
+  );
+  try {
+    expect(await screen.findByRole("option", { name: "high" }, { timeout: 500 })).toBeVisible();
+    expect(detail.mock.calls.map(([id]) => id)).toContain(UNPICKED);
+    expect(detail.mock.calls.map(([id]) => id)).not.toContain(API_KEY);
+    fireEvent.click(screen.getByRole("button", { name: "Model: gpt-5-proxy" }));
+    expect(await screen.findByRole("option", { name: "gpt-5-proxy" }, { timeout: 500 })).toBeVisible();
+    fireEvent.change(screen.getByRole("combobox", { name: "Credential filter" }), { target: { value: "all" } });
+    expect(await screen.findByRole("option", { name: "gateway-model" }, { timeout: 500 })).toBeVisible();
+    expect(screen.getByRole("option", { name: "replica-model" })).toBeVisible();
+    expect(models).not.toHaveBeenCalled();
+    expect(verdicts).not.toHaveBeenCalled();
+  } finally { page.unmount(); client.clear(); }
+});
+
 it("shows a saved pick's release and models from its stored card with no GET", async () => {
   const get = serveGet();
   const page = mountPicker(clean(card("card-model")));

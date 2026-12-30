@@ -611,11 +611,10 @@ open a shared pick. A card is built from its account's own vault, so a shared pi
 another admin's key shows nothing of that key.
 
 Loop Settings, Refine and Eval read a separate `workflow` payload in the same row.
-It stores the default-release full row for an app CLI with offers, scoped to the viewer's
-runnable native sign-ins, compatible proxies and eligible gateway keys.
-The builder reuses the same offer rule as workflow credential choices. A workflow-only
-card has just that payload. When there is also a saved plugin pick, the top-level row
-retains the scope of the plugin's saved keys.
+It holds the default-release row for the viewer's offered native subscription sign-ins.
+The builder applies the workflow offer rule to the subscription credentials in the vault.
+A workflow-only card has just that payload. When there is also a saved plugin pick,
+the top-level row retains the scope of the plugin's saved keys.
 
 A service credential choice is stored in `user_plugin_credentials`. The model-card triggers read `user_plugin_picks`, so a Linear selection does not mark the model cards.
 
@@ -702,15 +701,17 @@ The effect removes that exact query synchronously, so its cleanup cannot delete 
 card while `GET /agents` is pending. A dirty marker or outage keeps the previous row.
 A clean marker missing the card leaves a REST row in place. The run launcher reads no card.
 
-The workflow picker reads its payload when it can decode it and the payload explicitly
-lists each credential offered to that picker. It does not subscribe to deferred verdicts.
+The workflow picker reads a decodable payload that covers every offered native sign-in.
+It skips the deferred verdict subscription.
 If coverage is missing, the old schema cannot supply the payload, or the replica is
-unavailable, it reads the full REST row using the offered credential IDs.
+unavailable, it reads the REST row using the offered native sign-in IDs.
 A complete withdrawal hides the workflow row and clears the fallback cache before
 reauthorizing through REST. When that withdrawal is the account's dirty marker, the
 picker gives the rebuild the shared wait deadline before it reads REST.
-The picker still reads separate API key model details for the selected or checked keys
-and opens the remaining key lists with the Model menu.
+The picker reads API key and proxy catalogs through the owner's per-credential model
+endpoint for the selected and checked credentials, and loads the rest on opening Model.
+For a proxy, the endpoint applies the requested harness's model-family filter.
+Durable Zero catalogs for these per-credential lists are a separate migration.
 
 ## Credential Choices (2026-09-14)
 
