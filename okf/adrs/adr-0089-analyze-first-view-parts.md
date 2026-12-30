@@ -13,7 +13,9 @@ timestamp: "2026-12-22"
 sources:
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/services/analyze_team.py"
   - "services/api/tests/test_analyze_board_text.py"
+  - "services/api/tests/test_analyze_team_parts.py"
   - "services/zero/src/queries.ts"
   - "web/src/components/analyze-board/board-model.ts"
   - "web/src/components/analyze-board/board-sector-charts.ts"
@@ -34,7 +36,10 @@ Accepted on 2026-12-22 for [STA-1392](https://linear.app/standard-environments/i
 in three changes. The first stores the new parts, the second adds the Zero queries that
 read them, and the third has the page open from them. Amended on 2026-12-23 for
 [STA-1506](https://linear.app/standard-environments/issue/STA-1506): decision 8 names one more
-card that asks, and decision 9 is new.
+card that asks, and decision 9 is new. Amended on 2026-12-29 for
+[STA-1840](https://linear.app/standard-environments/issue/STA-1840): decision 10 adds
+`first_view.team_later` for lazy team document parts without altering
+`VIEW_PARTS` or `first_view.later`.
 
 ## Context
 
@@ -107,6 +112,14 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    leaves no figure rather than a wrong one. A measure whose stored cells hold their aggregate,
    and every figure over the whole board, is read as stored. A test on each side holds the two
    workings to one file, `sector-folds.json`.
+10. **Team lazy parts carry their own digest, `first_view.team_later` (STA-1840).**
+    `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]`, stored as unkeyed parts with no
+    empty REST placeholders so pre-PR readers assemble full multi-config lists during rolling
+    deploys; `workflow_steps` follows in `STA-1840-C` and `team_roles` in `STA-1840-D`)
+    replicates automatically through existing `analyzeBoards.values` and `publicValues` and
+    assembles on REST fallback. Their names and digests hash into `first_view.team_later`,
+    omitted when a board has none, so `first_view.later` and `v1:` `parts_digest` remain
+    unchanged for older clients.
 
 No migration and no publication change: the parts table takes any part name, and its
 published columns are the same.

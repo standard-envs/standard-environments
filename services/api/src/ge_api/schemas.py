@@ -4929,14 +4929,15 @@ def _omit_empty(value: Any) -> bool:
     return not value
 
 
+WorkflowMode = Literal["single", "team", "multi_step", "mixed"]
+
+
 class LeaderboardWorkflowsRead(BaseModel):
     """The workflow capabilities one leaderboard page exposes to this viewer."""
 
     model_config = ConfigDict(extra="forbid")
 
-    modes: list[Literal["single", "team", "multi_step", "mixed"]] = Field(
-        default_factory=list
-    )
+    modes: list[WorkflowMode] = Field(default_factory=list)
     roles: list[str] = Field(default_factory=list)
     label_keys: list[str] = Field(default_factory=list)
     steps: list[str] = Field(default_factory=list)

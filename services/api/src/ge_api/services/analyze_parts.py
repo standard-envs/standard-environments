@@ -34,6 +34,8 @@ SPLIT: dict[str, tuple[str, ...]] = {
 }
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
+#: Team sections stored as unkeyed lazy parts, hashed in `first_view.team_later`.
+TEAM_APART = ("team_seats", "team_seat_tasks")
 REST = "board"
 
 
@@ -145,6 +147,18 @@ def _frontier_tasks(mean: Mapping[str, Sequence[float | None]]) -> dict[str, int
     return {"reward": sum(r is not None for r in rewards), **both}
 
 
+def _split_section(
+    rest: dict[str, Any], section: str, fields: tuple[str, ...]
+) -> list[Part]:
+    """Group a list section by *fields*, leave `[]` in *rest*, and return its parts."""
+    runs: dict[tuple[Any, ...], list[Any]] = {}
+    for row in rest[section]:
+        runs.setdefault(tuple(row[f] for f in fields), []).append(row)
+    # Left empty in the rest, so a section with no rows assembles as one.
+    rest[section] = []
+    return [Part(_name(section, *key), rows) for key, rows in runs.items()]
+
+
 def split(document: dict[str, Any]) -> list[Part]:
     """*document* as parts, which `assemble` turns back into an equal document, and
     beside them its cells' values parts and first-view figures (ADR-0089)."""
@@ -154,23 +168,24 @@ def split(document: dict[str, Any]) -> list[Part]:
     for section, fields in SPLIT.items():
         if section not in rest:
             continue
-        runs: dict[tuple[Any, ...], list[Any]] = {}
-        for row in rest[section]:
-            runs.setdefault(tuple(row[f] for f in fields), []).append(row)
-        # Left empty in the rest, so a section with no rows assembles as one.
-        rest[section] = []
-        made = [Part(_name(section, *key), rows) for key, rows in runs.items()]
+        made = _split_section(rest, section, fields)
         parts += made
         if section in LATER:
             later += made
     for section in APART:
         if section in rest:
             parts.append(Part(_name(section), rest.pop(section)))
+    team_later: list[Part] = []
+    for section in TEAM_APART:
+        if section in rest:
+            part = Part(_name(section), rest.pop(section))
+            parts.append(part)
+            team_later.append(part)
     if "cells" in document:
         values = _values(document["cells"])
         parts += values.values()
         later += values.values()
-        rest[FIRST_VIEW] = {
+        first_view: dict[str, Any] = {
             "cell_range": _cell_range(document["cells"]),
             "frontier_tasks": {
                 config: _frontier_tasks(part.content["mean"])
@@ -181,6 +196,13 @@ def split(document: dict[str, Any]) -> list[Part]:
             # whenever one of them does.
             "later": Part("", {part.part: part.digest for part in later}).digest,
         }
+        if team_later:
+            # Kept separate from `first_view.later` so older clients' `laterDigest`
+            # stays valid during rolling deploys (ADR-0111).
+            first_view["team_later"] = Part(
+                "", {part.part: part.digest for part in team_later}
+            ).digest
+        rest[FIRST_VIEW] = first_view
     parts.append(Part(_name(REST), rest))
     return parts
 

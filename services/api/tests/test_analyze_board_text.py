@@ -506,3 +506,76 @@ def test_the_web_fixture_is_the_parts_split_writes() -> None:
     }
     names = "".join(c["key"] for c in document["configurations"])
     assert set('"\\é\x7f\U0001f642') <= set(names)
+
+
+async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
+    monkeypatch: Any,
+) -> None:
+    """REST `_served` splices team lazy parts and aliases hidden task keys inside
+    `["team_seat_tasks"]` without exposing raw hidden names."""
+    document = _document() | {
+        "workflow_modes": ["team", "multi_step"],
+        "team_seats": [
+            {
+                "config": "c1",
+                "seat_name": "lead",
+                "role": "orchestrator",
+                "seat_trials": 2,
+            }
+        ],
+        "team_seat_tasks": [
+            {
+                "config": "c1",
+                "tasks": [SEEN, HIDDEN],
+                "seats": {
+                    "lead": {
+                        "task_indices": [0, 1],
+                        "mean": {"cost_usd": [0.4, 0.8]},
+                        "n": [2, 2],
+                    }
+                },
+            }
+        ],
+    }
+    names, cases = {HIDDEN: "hidden task 1"}, {CASE: "hidden case 1"}
+    body, _ = await _serve(monkeypatch, names, cases, _texts(document))
+    served = _loads(body)
+    assert not {HIDDEN, CASE} & _strings(served)
+    board = served["board"]
+    assert board["workflow_modes"] == ["team"]
+    assert board["team_seats"] == document["team_seats"]
+    assert board["team_seat_tasks"] == [
+        {
+            "config": "c1",
+            "tasks": [SEEN, "hidden task 1"],
+            "seats": {
+                "lead": {
+                    "task_indices": [0, 1],
+                    "mean": {"cost_usd": [0.4, 0.8]},
+                    "n": [2, 2],
+                }
+            },
+        }
+    ]
+    single_step_doc = _document() | {"workflow_modes": ["single", "multi_step"]}
+    single_body, _ = await _serve(monkeypatch, names, cases, _texts(single_step_doc))
+    assert "workflow_modes" not in _loads(single_body)["board"]
+
+    hidden_step_doc = _document() | {"workflow_modes": ["team", "multi_step"]}
+    hidden_step_doc["tasks"] = [
+        {**t, "has_steps": True} if t["task"] == HIDDEN else t
+        for t in hidden_step_doc["tasks"]
+    ]
+    hidden_body, _ = await _serve(monkeypatch, names, cases, _texts(hidden_step_doc))
+    hidden_board = _loads(hidden_body)["board"]
+    assert hidden_board["workflow_modes"] == ["team"]
+    assert all("has_steps" not in t for t in hidden_board["tasks"])
+
+    visible_step_doc = _document() | {"workflow_modes": ["team", "multi_step"]}
+    visible_step_doc["tasks"] = [{**t, "has_steps": True} for t in _document()["tasks"]]
+    vis_body, _ = await _serve(monkeypatch, names, cases, _texts(visible_step_doc))
+    vis_board = _loads(vis_body)["board"]
+    assert vis_board["workflow_modes"] == ["team", "multi_step"]
+    by_task = {t["task"]: t for t in vis_board["tasks"]}
+    assert by_task[SEEN]["has_steps"] is True
+    assert "has_steps" not in by_task["hidden task 1"]

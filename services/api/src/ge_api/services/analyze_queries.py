@@ -2,7 +2,14 @@
 counts; the `BASE` queries share one set of binds, the others bind trial ids alone."""
 
 from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
+from ge_api.services.evaluation_config_lineage import LEVEL_SEPARATOR
 from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
+from ge_api.services.trace_tool_metrics import TOOL_CLASS_NAMES
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    provider_for_harness,
+    seat_harnesses,
+)
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too; void, grading and
@@ -271,13 +278,17 @@ SELECT task, array_agg(DISTINCT substr(key, length(:reward) + 1)) AS dimensions
 """
 )
 
-#: Each counted task's family and promoted case key, for pairing graders; a family
-#: whose scored versions name different cases (or some none) has no case.
+#: Each counted task's family, promoted case key, and workflow-capability flags;
+#: a family whose scored versions name different cases (or some none) has no case.
 TASKS = """
 SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
        CASE WHEN count(DISTINCT t.case_key) FILTER (WHERE o.scored) = 1
              AND bool_and(t.case_key IS NOT NULL) FILTER (WHERE o.scored)
-            THEN min(t.case_key) FILTER (WHERE o.scored) END AS case_key
+            THEN min(t.case_key) FILTER (WHERE o.scored) END AS case_key,
+       bool_or(COALESCE(t.runtime_has_explicit_steps, false)
+               OR 'multi-step' = ANY(t.tags)) AS has_steps,
+       bool_or('team-harness' = ANY(t.tags)
+               OR 'start-sh' = ANY(t.tags)) AS has_team_tag
   FROM (SELECT *, outcome_class = 'scored' AND eligible AS scored FROM trial_outcomes
          WHERE trial_id = ANY(CAST(:trials AS uuid[]))) o
   JOIN tasks t ON t.task_id = o.task_id
@@ -361,3 +372,450 @@ DESCRIPTIVE = (
     ("task_field", TASK_FIELD),
     ("metric_field", METRIC_FIELD),
 )
+
+#: Counted team/multi-step outcomes deduplicated per `(config, root_trial_id)`;
+#: joins run facts on `root_trial_id` (ADR-0067) and drops voids and failed regrades.
+_TEAM_OUTCOMES = """
+m(config, trial_id) AS MATERIALIZED (
+  SELECT * FROM unnest(CAST(:configs AS text[]), CAST(:trials AS uuid[]))
+),
+o AS MATERIALIZED (
+  SELECT DISTINCT ON (m.config, t.root_trial_id)
+         m.config, t.trial_id, t.root_trial_id,
+         t.task_org || '/' || t.task_name AS task,
+         t.task_version,
+         t.outcome_class,
+         t.eligible,
+         t.score_reward
+    FROM m
+    JOIN trial_outcomes t ON t.trial_id = m.trial_id
+   WHERE t.outcome_class IN ('scored', 'failed')
+     AND (t.outcome_class <> 'failed' OR COALESCE(t.failure_class, 'agent') = 'agent')
+     AND (t.outcome_class = 'failed' OR t.eligible)
+     AND (t.trial_id = t.root_trial_id OR t.outcome_class <> 'failed')
+   ORDER BY m.config, t.root_trial_id,
+            (t.outcome_class = 'scored') DESC,
+            (t.trial_id <> t.root_trial_id) DESC,
+            t.finished_at DESC NULLS LAST,
+            t.trial_id DESC
+)
+"""
+
+#: Max label-map bytes kept in `TEAM_SEATS` (2026-12-29: PG 18.7 500×256 KiB bound).
+MAX_ROLE_LABEL_BYTES = 1024
+#: Max uncompressed bytes for `trial_team_members` text columns before grouping
+#: (2026-12-29: measured PG 18.7 500×256 KiB TOAST bound).
+MAX_TEAM_TEXT_BYTES = 256
+#: Max distinct seats kept per config in `TEAM_SEATS`
+#: (2026-12-29: measured PG 18.7 500×1,000 seat bound).
+MAX_CONFIG_SEATS = 100
+#: Max `trial_team_members` rows scanned per config before grouping in `TEAM_SEATS`
+#: (2026-12-29: measured PG 18.7 pre-GROUP BY scan bound).
+MAX_CONFIG_SEAT_SCAN = 4_000
+#: Max board-wide `trial_team_members` rows scanned before grouping in `TEAM_SEATS`
+#: (2026-12-29: measured PG 18.7 pre-GROUP BY board scan bound).
+MAX_BOARD_SEAT_SCAN = 64_000
+#: Max board-wide `(config, trial, seat)` rows in final `TEAM_SEATS` join
+#: (2026-12-30: measured PG 18.7 32×500×100 final-join bound).
+MAX_BOARD_SEAT_ROWS = 160_000
+#: Max board-wide `(config, seat_name)` rows kept in `TEAM_SEAT_TASKS`
+#: (2026-12-29: measured PG 18.7 32×500×100 board-wide bound).
+MAX_BOARD_SEAT_TASK_SEATS = 256
+#: Max board-wide `(config, task, seat)` cells in `TEAM_SEAT_TASKS`
+#: (2026-12-29: measured PG 18.7 32×500×100 board-wide bound).
+MAX_BOARD_SEAT_TASK_CELLS = 32_000
+#: Max uncompressed `trial_actor_metric_projections.document` bytes read in
+#: `TEAM_SEATS` (2026-12-29: measured PG 18.7 inline bound, zero TOAST detoast).
+MAX_ACTOR_DOCUMENT_BYTES = 2048
+_SMALL_LABEL = (
+    "pg_column_compression(tm.labels) IS NULL "
+    f"AND pg_column_size(tm.labels) <= {MAX_ROLE_LABEL_BYTES}"
+)
+_BOUNDED_LABELS = f"CASE WHEN {_SMALL_LABEL} THEN tm.labels ELSE '{{}}'::jsonb END"
+_SMALL_ACTOR_DOC = (
+    "pg_column_compression(am.document) IS NULL "
+    f"AND pg_column_size(am.document) <= {MAX_ACTOR_DOCUMENT_BYTES}"
+)
+
+
+def _doc_field(expr: str) -> str:
+    """Dereference `am.document` only when inline and <= MAX_ACTOR_DOCUMENT_BYTES."""
+    return f"(CASE WHEN {_SMALL_ACTOR_DOC} THEN {expr} END)"
+
+
+def _text_ok(col: str) -> str:
+    """O(1) predicate verifying text is uncompressed and <= MAX_TEAM_TEXT_BYTES."""
+    return (
+        f"pg_column_compression({col}) IS NULL "
+        f"AND pg_column_size({col}) <= {MAX_TEAM_TEXT_BYTES}"
+    )
+
+
+def _bounded_text(col: str) -> str:
+    """Reject TOAST-compressed or >MAX_TEAM_TEXT_BYTES text in O(1) before grouping."""
+    return f"CASE WHEN {_text_ok(col)} THEN {col} END"
+
+
+def _cli_harness_sql(cli_expr: str, model_expr: str) -> str:
+    """SQL equivalent of `seat_harness(cli, model)` from the harness registry."""
+    by_prog: dict[str, list[str]] = {}
+    for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        for prog in row.programs:
+            if prog not in PINNED_HARNESS_PROVIDER_SUPPORT:
+                by_prog.setdefault(prog, []).append(harness)
+    maker = f"split_part(split_part(COALESCE({model_expr}, ''), '/', 1), '-', 1)"
+    clauses: list[str] = []
+    for prog, harnesses in sorted(by_prog.items()):
+        default = seat_harnesses(prog, None)[0]
+        if len(harnesses) > 1:
+            for h in harnesses:
+                if h == default:
+                    continue
+                own = provider_for_harness(h)
+                prefixes = (
+                    sorted({p for p in (own.id, own.harbor_model_prefix) if p})
+                    if own
+                    else []
+                )
+                if prefixes:
+                    quoted = ", ".join(f"'{p}'" for p in prefixes)
+                    clauses.append(
+                        f"WHEN {cli_expr} = '{prog}' AND {maker} IN ({quoted})"
+                        f" THEN '{h}'"
+                    )
+        clauses.append(f"WHEN {cli_expr} = '{prog}' THEN '{default}'")
+    return f"CASE {' '.join(clauses)} ELSE {cli_expr} END"
+
+
+def _nonempty_o1(col: str) -> str:
+    """O(1) non-empty check using CASE so Postgres never detoasts oversized text."""
+    return (
+        f"(CASE WHEN {col} IS NULL THEN false "
+        f"WHEN {_text_ok(col)} THEN {col} <> '' ELSE true END)"
+    )
+
+
+def _oversized_pair(planned: str, observed: str, p: str, obs: str) -> str:
+    """Whether both sides are non-empty and at least one exceeds O(1) text bounds."""
+    return (
+        f"({_nonempty_o1(planned)} AND {_nonempty_o1(observed)} "
+        f"AND ({p} IS NULL OR {obs} IS NULL))"
+    )
+
+
+def _seat_drifted_sql() -> tuple[str, str]:
+    """SQL `(proven_drift, unknown_drift)` mirroring `seat_drifted` in O(1)."""
+    pc = f"NULLIF({_bounded_text('tm.planned_cli')}, '')"
+    oc = f"NULLIF({_bounded_text('tm.observed_cli')}, '')"
+    pm = f"NULLIF({_bounded_text('tm.planned_model')}, '')"
+    om = f"NULLIF({_bounded_text('tm.observed_model')}, '')"
+    pr = f"NULLIF({_bounded_text('tm.planned_reasoning')}, '')"
+    or_ = f"NULLIF({_bounded_text('tm.observed_reasoning')}, '')"
+    p_harness = _cli_harness_sql(pc, f"COALESCE({pm}, {om})")
+    o_harness = _cli_harness_sql(oc, f"COALESCE({om}, {pm})")
+    p_suffix = (
+        f"CASE WHEN strpos({pm}, '/') > 0"
+        f" THEN substr({pm}, strpos({pm}, '/') + 1) ELSE '' END"
+    )
+    o_suffix = (
+        f"CASE WHEN strpos({om}, '/') > 0"
+        f" THEN substr({om}, strpos({om}, '/') + 1) ELSE '' END"
+    )
+    sep = LEVEL_SEPARATOR.replace("'", "''")
+    proven = " OR ".join(
+        (
+            f"({pc} IS NOT NULL AND {oc} IS NOT NULL AND {p_harness} <> {o_harness})",
+            f"({pm} IS NOT NULL AND {om} IS NOT NULL AND {pm} <> {om}"
+            f" AND {p_suffix} <> {om} AND {o_suffix} <> {pm})",
+            f"({pr} IS NOT NULL AND {or_} IS NOT NULL"
+            f" AND NOT (string_to_array({pr}, '{sep}')"
+            f" @> string_to_array({or_}, '{sep}')))",
+        )
+    )
+    unknown = " OR ".join(
+        (
+            _oversized_pair("tm.planned_cli", "tm.observed_cli", pc, oc),
+            _oversized_pair("tm.planned_model", "tm.observed_model", pm, om),
+            _oversized_pair("tm.planned_reasoning", "tm.observed_reasoning", pr, or_),
+        )
+    )
+    return proven, unknown
+
+
+_DRIFT_PROVEN, _DRIFT_UNKNOWN = _seat_drifted_sql()
+
+
+_TOP_CONFIG_SEATS = f"""
+cfg_trials AS MATERIALIZED (
+  SELECT config, array_agg(root_trial_id ORDER BY root_trial_id) AS trial_ids,
+         count(*) AS cfg_trials
+    FROM o GROUP BY config
+),
+config_seat_budget AS MATERIALIZED (
+  SELECT LEAST({MAX_CONFIG_SEAT_SCAN},
+               {MAX_BOARD_SEAT_SCAN} / GREATEST(count(*)::integer, 1))
+         AS max_scan FROM cfg_trials
+),
+config_seat_sample AS (
+  SELECT ct.config, s.seat_name
+    FROM cfg_trials ct
+    CROSS JOIN config_seat_budget cb
+    CROSS JOIN LATERAL (
+      SELECT tm.seat_name
+        FROM trial_team_members tm
+       WHERE tm.trial_id = ANY(ct.trial_ids) AND {_text_ok("tm.seat_name")}
+       ORDER BY tm.trial_id, tm.seat_name
+       LIMIT cb.max_scan
+    ) s
+),
+top_seats AS MATERIALIZED (
+  SELECT config, seat_name
+    FROM (
+      SELECT r.config, r.seat_name,
+             sum(c.cfg_trials) OVER (
+               ORDER BY r.rn, r.config COLLATE "C", r.seat_name COLLATE "C"
+             ) AS cum_rows
+        FROM (
+          SELECT config, seat_name,
+                 row_number() OVER (
+                   PARTITION BY config ORDER BY count(*) DESC, seat_name COLLATE "C"
+                 ) AS rn
+            FROM config_seat_sample GROUP BY config, seat_name
+        ) r
+        JOIN cfg_trials c ON c.config = r.config
+       WHERE r.rn <= {MAX_CONFIG_SEATS}
+    ) budgeted
+   WHERE cum_rows <= {MAX_BOARD_SEAT_ROWS}
+)"""
+
+
+def _single_val(col: str) -> str:
+    """Return a seat text column only when all non-null values are bounded and agree."""
+    out = col.split(".", 1)[-1]
+    val = _bounded_text(col)
+    ok = f"bool_and({col} IS NULL OR ({_text_ok(col)}))"
+    return f"CASE WHEN {ok} AND min({val}) = max({val}) THEN min({val}) END AS {out}"
+
+
+def _tc_val(name: str) -> str:
+    """Inline-guarded numeric tool-class count from `am.document->'tool_classes'`."""
+    return _doc_field(f"(am.document->'tool_classes'->>'{name}')::double precision")
+
+
+def _doc_metric(key: str, field: str = "value") -> str:
+    """Inline-guarded numeric metric field from `am.document->'metrics'`."""
+    return _doc_field(
+        f"NULLIF(am.document->'metrics'->'{key}'->>'{field}', '')::double precision"
+    )
+
+
+_TC_TOTAL = " + ".join(f"COALESCE({_tc_val(name)}, 0)" for name in TOOL_CLASS_NAMES)
+_TC_SHARES = ",\n       ".join(
+    f"avg(COALESCE({_tc_val(name)}, 0) / NULLIF({_TC_TOTAL}, 0))"
+    f" FILTER (WHERE o.outcome_class = 'scored' AND {_TC_TOTAL} > 0) AS share_{name}"
+    for name in TOOL_CLASS_NAMES
+)
+
+
+_SCORED = "FILTER (WHERE o.outcome_class = 'scored')"
+_TOK_IN = "COALESCE(am.n_input_tokens, tm.n_input_tokens)"
+_TOK_CA = "COALESCE(am.n_cache_tokens, tm.n_cache_tokens)"
+_TOK_OUT = "COALESCE(am.n_output_tokens, tm.n_output_tokens)"
+_LIFE_SQL = ",\n       ".join(
+    f"count(*) FILTER (WHERE tm.lifecycle_status = '{s}') AS {s}"
+    for s in (
+        "completed",
+        "unassigned",
+        "startup_failed",
+        "errored",
+        "timed_out",
+        "unknown",
+    )
+)
+_TASK_ARR_COLS = (
+    "n",
+    "cost_usd",
+    "estimated_cost_usd",
+    "input_tokens",
+    "output_tokens",
+    "agent_seconds",
+    "ttft_p50_ms",
+    "tool_calls",
+    "assigned_rate",
+)
+_TASK_ARR_SQL = ",\n       ".join(
+    f'array_agg({c} ORDER BY task COLLATE "C") AS {c}_arr' for c in _TASK_ARR_COLS
+)
+_ERR_COV = _doc_metric("tool_errors", "covered")
+_KNOWN_DOC = _doc_metric("known_cost_usd")
+_MCP_USED = _doc_metric("mcp_servers_used")
+
+
+def _sf(cond: str) -> str:
+    """Scored-trial SQL aggregate filter with an extra condition."""
+    return f"FILTER (WHERE o.outcome_class = 'scored' AND {cond})"
+
+
+def _med(col: str) -> str:
+    """Scored-trial median SQL expression for *col*."""
+    filt = _sf(f"{col} IS NOT NULL")
+    return f"percentile_cont(0.5) WITHIN GROUP (ORDER BY {col}) {filt}"
+
+
+#: Shared seat-metric aggregates over `trial_team_members` (`tm`) and
+#: `trial_actor_metric_projections` (`am`); never selects startup_error or trace paths.
+_SEAT_METRIC_SELECT = f"""
+       count(*) AS seat_trials, count(*) {_SCORED} AS scored_trials,
+       {_LIFE_SQL},
+       count(*) FILTER (WHERE tm.assigned IS TRUE) AS assigned_trials,
+       avg(tm.assignment_count) {_SCORED} AS assignment_count_mean,
+       avg(tm.n_steps) {_SCORED} AS n_steps_mean, avg(am.turns) {_SCORED} AS turns_mean,
+       avg(am.llm_calls) {_SCORED} AS llm_calls_mean,
+       avg(am.truncated_turns) {_SCORED} AS truncated_turns_mean,
+       avg({_TOK_IN}) {_SCORED} AS input_tokens_mean,
+       avg({_TOK_CA}) {_SCORED} AS cached_tokens_mean,
+       avg(am.n_cache_write_tokens) {_SCORED} AS cache_write_tokens_mean,
+       avg({_TOK_OUT}) {_SCORED} AS output_tokens_mean,
+       avg(am.n_reasoning_tokens) {_SCORED} AS reasoning_tokens_mean,
+       avg(GREATEST({_TOK_IN} - {_TOK_CA}, 0))
+         {_sf(f"{_TOK_IN} IS NOT NULL AND {_TOK_CA} IS NOT NULL")}
+         AS uncached_input_tokens_mean,
+       avg({_TOK_CA}::double precision / {_TOK_IN})
+         {_sf(f"{_TOK_IN} > 0 AND {_TOK_CA} IS NOT NULL")} AS cache_hit_rate,
+       avg(am.n_reasoning_tokens::double precision / {_TOK_OUT})
+         {_sf(f"{_TOK_OUT} > 0 AND am.n_reasoning_tokens IS NOT NULL")}
+         AS thinking_share,
+       avg(am.cost_usd) {_SCORED} AS cost_usd_mean,
+       sum(am.cost_usd) {_SCORED} AS cost_usd_total,
+       count(am.cost_usd) {_SCORED} AS cost_priced_trials,
+       avg(am.estimated_cost_usd) {_SCORED} AS estimated_cost_usd_mean,
+       sum(am.estimated_cost_usd) {_SCORED} AS estimated_cost_usd_total,
+       count(am.estimated_cost_usd) {_SCORED} AS estimated_cost_trials,
+       count(*) {_sf("(am.cost_usd IS NOT NULL OR am.estimated_cost_usd IS NOT NULL)")}
+         AS known_cost_trials,
+       count(*) {_sf("am.total_calls IS NULL")} AS unmeasured_call_trials,
+       avg(COALESCE(am.cost_usd, am.estimated_cost_usd)) {_SCORED}
+         AS effective_cost_usd_mean,
+       sum(COALESCE(am.cost_usd, am.estimated_cost_usd)) {_SCORED}
+         AS effective_cost_usd_total,
+       sum(COALESCE(am.cost_usd, am.estimated_cost_usd, {_KNOWN_DOC}))
+         {_SCORED} AS known_cost_usd_total,
+       sum(am.priced_calls) {_SCORED} AS priced_calls,
+       sum(am.total_calls) {_SCORED} AS total_calls,
+       sum(tm.unpriced_requests) {_SCORED} AS unpriced_requests_total,
+       avg(am.wall_seconds) {_SCORED} AS wall_seconds_mean,
+       {_med("am.wall_seconds")} AS wall_seconds_median,
+       avg(am.agent_seconds) {_SCORED} AS agent_seconds_mean,
+       {_med("am.agent_seconds")} AS agent_seconds_median,
+       avg({_TOK_OUT}::double precision / am.agent_seconds)
+         {_sf(f"am.agent_seconds > 0 AND {_TOK_OUT} IS NOT NULL")}
+         AS output_tokens_per_second_mean,
+       {_med("am.ttft_p50_ms")} AS ttft_p50_ms_median,
+       avg(am.ttft_p50_ms) {_SCORED} AS ttft_p50_ms_mean,
+       {_med("am.ttft_p90_ms")} AS ttft_p90_ms_median,
+       avg(am.ttft_p90_ms) {_SCORED} AS ttft_p90_ms_mean,
+       count(am.ttft_p50_ms) {_SCORED} AS ttft_trials,
+       avg(am.tool_calls) {_SCORED} AS tool_calls_mean,
+       avg(am.tool_errors) {_SCORED} AS tool_errors_mean,
+       sum(am.tool_errors) {_SCORED} AS tool_errors_total,
+       avg(am.tool_errors::double precision / NULLIF({_ERR_COV}, 0))
+         {_sf(f"am.tool_errors IS NOT NULL AND {_ERR_COV} > 0")} AS tool_error_rate,
+       {_TC_SHARES},
+       avg((COALESCE({_tc_val("read")}, 0) + COALESCE({_tc_val("search")}, 0))
+           / NULLIF({_tc_val("edit")}, 0)) {_sf(f"{_tc_val('edit')} > 0")}
+         AS read_edit_ratio,
+       avg({_doc_metric("commands_total")}) {_sf("am.status = 'available'")}
+         AS commands_mean,
+       avg(am.skill_calls) {_SCORED} AS skill_calls_mean,
+       avg(CASE WHEN am.skill_calls = 0 THEN 0.0 ELSE {_doc_metric("skills_used")} END)
+         {_sf("am.status = 'available' AND am.skill_calls IS NOT NULL")}
+         AS skills_used_mean,
+       avg(am.mcp_calls) {_SCORED} AS mcp_calls_mean,
+       avg(CASE WHEN am.mcp_calls = 0 THEN 0.0 ELSE {_MCP_USED} END)
+         {_sf("am.status = 'available' AND am.mcp_calls IS NOT NULL")}
+         AS mcp_servers_used_mean,
+       avg(o.score_reward) {_SCORED} AS team_reward_mean
+"""
+
+#: Per-config × per-seat rollup joining run facts on `root_trial_id` (ADR-0067).
+TEAM_SEATS = f"""
+WITH {_TEAM_OUTCOMES},
+{_TOP_CONFIG_SEATS}
+SELECT o.config,
+       tm.seat_name,
+       {_single_val("tm.role")},
+       CASE WHEN bool_and(tm.labels IS NULL OR ({_SMALL_LABEL}))
+             AND min(({_BOUNDED_LABELS})::text) = max(({_BOUNDED_LABELS})::text)
+            THEN min(({_BOUNDED_LABELS})::text)::jsonb END AS labels,
+       {_single_val("tm.planned_cli")},
+       {_single_val("tm.planned_model")},
+       {_single_val("tm.planned_reasoning")},
+       bool_or(tm.planned_cli IS NOT NULL) AS has_planned_cli,
+       bool_or(tm.planned_model IS NOT NULL) AS has_planned_model,
+       bool_or(tm.planned_reasoning IS NOT NULL) AS has_planned_reasoning,
+       {_single_val("tm.observed_cli")},
+       {_single_val("tm.observed_model")},
+       {_single_val("tm.observed_version")},
+       {_single_val("tm.observed_reasoning")},
+       CASE WHEN bool_or({_DRIFT_PROVEN}) THEN true
+            WHEN bool_or({_DRIFT_UNKNOWN}) THEN NULL
+            ELSE false END AS drifted,
+       {_SEAT_METRIC_SELECT},
+       avg(o.score_reward) {_sf("tm.assigned IS TRUE")} AS team_reward_when_assigned,
+       count(o.score_reward) {_sf("tm.assigned IS TRUE")} AS assigned_scored_trials,
+       avg(o.score_reward) {_sf("tm.assigned IS FALSE")} AS team_reward_when_unassigned,
+       count(o.score_reward) {_sf("tm.assigned IS FALSE")} AS unassigned_scored_trials
+  FROM o
+  JOIN top_seats ts ON ts.config = o.config
+  JOIN trial_team_members tm
+    ON tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name
+  LEFT JOIN trial_actor_metric_projections am
+    ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+ GROUP BY o.config, tm.seat_name
+ ORDER BY o.config, tm.seat_name
+"""
+
+#: Board-bounded, SQL-collapsed per-config × per-seat By-Task measures.
+TEAM_SEAT_TASKS = f"""
+WITH {_TEAM_OUTCOMES},
+scored_o AS MATERIALIZED (
+  SELECT config, task, root_trial_id FROM o WHERE outcome_class = 'scored'
+),
+task_budget AS MATERIALIZED (
+  SELECT LEAST({MAX_BOARD_SEAT_TASK_SEATS},
+               {MAX_BOARD_SEAT_TASK_CELLS} / GREATEST(count(DISTINCT task)::integer, 1))
+         AS max_seats FROM scored_o
+),
+board_seats AS MATERIALIZED (
+  SELECT s.config, s.seat_name
+    FROM unnest(CAST(:seat_configs AS text[]), CAST(:seat_names AS text[]))
+         WITH ORDINALITY AS s(config, seat_name, ord)
+    CROSS JOIN task_budget tb
+   WHERE s.ord <= tb.max_seats
+),
+per_task AS (
+  SELECT o.config, o.task, tm.seat_name, count(*) AS n,
+         avg(am.cost_usd) AS cost_usd,
+         avg(am.estimated_cost_usd) AS estimated_cost_usd,
+         avg({_TOK_IN}) AS input_tokens,
+         avg({_TOK_OUT}) AS output_tokens,
+         avg(am.agent_seconds) AS agent_seconds,
+         avg(am.ttft_p50_ms) AS ttft_p50_ms,
+         avg(am.tool_calls) AS tool_calls,
+         avg(CASE WHEN tm.assigned IS TRUE THEN 1.0
+                  WHEN tm.assigned IS FALSE THEN 0.0 END) AS assigned_rate
+    FROM scored_o o
+    JOIN board_seats bs ON bs.config = o.config
+    JOIN trial_team_members tm
+      ON tm.trial_id = o.root_trial_id AND tm.seat_name = bs.seat_name
+    LEFT JOIN trial_actor_metric_projections am
+      ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+   GROUP BY o.config, o.task, tm.seat_name
+)
+SELECT config, seat_name,
+       array_agg(task ORDER BY task COLLATE "C") AS tasks,
+       {_TASK_ARR_SQL}
+  FROM per_task
+ GROUP BY config, seat_name
+ ORDER BY config, seat_name
+"""

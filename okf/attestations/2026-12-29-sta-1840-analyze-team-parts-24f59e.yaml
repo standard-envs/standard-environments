@@ -1,0 +1,84 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T05:29:14.653360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: rg searched campaigns.md for team_seats, team_roles, team_later, LATER_APART, TEAM_SPLIT, BOARD_SECTIONS, first_view (0 matches); did not re-read full campaigns.md"
+  details: "Dependency-only impact from analyze-board.md; no campaign behavior changed"
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T22:35:45.255210Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2058-2105), prepared-display-reads.md (L185-208), adr-0089 (L112-130), and adr-0111 (L80-176) against actor_metrics.py (L205-250), analyze_parts.py, analyze_queries.py (L395-525), analyze_team.py, and analyze_stats.py; did not re-read unrelated sections"
+  details: "Round 12: unkeyed TEAM_APART parts for rolling-deploy safety"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T23:09:53.074933Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/analyze.json added one analyze-metrics-team-api paragraph block; rg searched docs-authoring.md for team_seats|team_seat_tasks|workflow_modes|analyze-metrics-team-api|analyze.json (0 matches); note was not re-read"
+  details: "No docs-authoring workflow or seed schema change"
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-30T00:52:29.487146Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in prepared-display-reads.md (L190-210) against actor_metrics.py (L210-280); did not re-read unrelated sections"
+  details: "Round 15 Class 149 redesign: _compact_actor_document enforces MAX_ACTOR_SUMMARY_BYTES (1,400 B) unconditionally by bounding metric source strings to 64 chars, trimming metrics to the 5 board-read keys when over budget, and greedily adding trace_metadata/skills/mcp_servers only if within budget"
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-30T01:34:17.358649Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2070-2090) and adr-0111 (L160-181) against analyze_queries.py (L540-595) and docs_seed/analyze.json; did not re-read unrelated sections"
+  details: "Round 16: added board-wide MAX_BOARD_SEAT_ROWS (160,000) cumulative cfg_trials final-join budget in TEAM_SEATS plus streaming ORDER BY root_trial_id subquery in config_seat_sample, verified on PG 18.7 (32x500x100: 320 seats, 160,000 joined rows, 1,843 ms, 0 disk spill; Limit stopped at 4,000 rows in 9.87 ms)"
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-30T02:33:28.551918Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2064-2112) against analyze_queries.py (L485-585, L740-785), analyze_team.py (L1-538), and docs_seed/analyze.json (L18-20); did not re-read unrelated sections"
+  details: "Round 17: deterministic ANY(ct.trial_ids) ORDER BY tm.trial_id, tm.seat_name in config_seat_sample; tri-state drifted=NULL on oversized/compressed pairs without proven drift; board-wide MAX_BOARD_META_SEATS=1,000 and MAX_LINEUP_LABEL_CHARS=256 in configurations[*].team"

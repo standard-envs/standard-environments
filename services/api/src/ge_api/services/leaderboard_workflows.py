@@ -52,7 +52,7 @@ _SECRET_KEY = re.compile(
 )
 
 
-def _safe_text(value: object) -> str | None:
+def safe_team_text(value: object) -> str | None:
     """Public-safe stripped text, free of obvious credential markers."""
     if not isinstance(value, str):
         return None
@@ -62,17 +62,21 @@ def _safe_text(value: object) -> str | None:
     return cleaned
 
 
-def _safe_labels(value: object) -> dict[str, str]:
+def safe_team_labels(value: object) -> dict[str, str]:
     """Flat string labels; non-string or unsafe entries are dropped."""
     if not isinstance(value, Mapping):
         return {}
     labels: dict[str, str] = {}
     for raw_key, raw_value in sorted(value.items(), key=lambda item: str(item[0])):
-        key = _safe_text(raw_key)
-        text = _safe_text(raw_value)
+        key = safe_team_text(raw_key)
+        text = safe_team_text(raw_value)
         if key is not None and text is not None and not _SECRET_KEY.search(key):
             labels[key] = text
     return labels
+
+
+_safe_text = safe_team_text
+_safe_labels = safe_team_labels
 
 
 @dataclass(frozen=True, slots=True)

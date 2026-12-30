@@ -55,7 +55,7 @@ from ge_core.ports.model_gateway import ModelPrice
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
 
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
-ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 1
+ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 2
 #: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 32. Review
 #: finding (limit bytes) shown invalid: 122 MB peaked at 815 MB in 1 row, 822 in 400
 #: (2026-12-29).
@@ -208,6 +208,82 @@ def _own_cost(amount: float, calls: int) -> SeatCostSummary:
     return SeatCostSummary(amount, None, amount, calls, calls, "measured")
 
 
+#: Max estimated binary jsonb bytes for persisted actor `document` summary so
+#: full tuple stays under Postgres ~1,996 B TOAST threshold (2026-12-29: PG 18.7).
+MAX_ACTOR_SUMMARY_BYTES = 1400
+_SUMMARY_BASE_KEYS = ("trace_status", "skill_reads", "tool_classes")
+_BOARD_METRIC_KEYS = frozenset(
+    {
+        "known_cost_usd",
+        "tool_errors",
+        "commands_total",
+        "skills_used",
+        "mcp_servers_used",
+    }
+)
+_SCALAR_DOCUMENT_METRICS: tuple[tuple[str, str], ...] = (
+    ("commands_total", "commands"),
+    ("skills_used", "skills_used"),
+    ("mcp_servers_used", "mcp_servers_used"),
+)
+
+
+def _jsonb_size_bound(value: Any) -> int:
+    """Estimate Postgres binary jsonb bytes (4 B JEntry + payload per element)."""
+    if isinstance(value, Mapping):
+        return 8 + sum(
+            4 + len(str(k).encode()) + _jsonb_size_bound(v) for k, v in value.items()
+        )
+    if isinstance(value, str):
+        return 4 + len(value.encode())
+    if isinstance(value, bool) or value is None:
+        return 4
+    return 12
+
+
+def _bounded_metrics(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy metric entries with `source` strings bounded to 64 chars."""
+    out: dict[str, Any] = {}
+    for key, entry in raw.items():
+        if isinstance(entry, Mapping):
+            out[key] = {
+                k: v[:64] if k == "source" and isinstance(v, str) else v
+                for k, v in entry.items()
+            }
+        else:
+            out[key] = entry
+    return out
+
+
+def _compact_actor_document(document: dict[str, Any]) -> dict[str, Any]:
+    """Guarantee persisted actor `document` fits within `MAX_ACTOR_SUMMARY_BYTES`."""
+    summary: dict[str, Any] = {
+        key: document[key] for key in _SUMMARY_BASE_KEYS if key in document
+    }
+    raw_metrics = document.get("metrics")
+    if isinstance(raw_metrics, Mapping):
+        metrics = _bounded_metrics(raw_metrics)
+        summary["metrics"] = metrics
+        if _jsonb_size_bound(summary) > MAX_ACTOR_SUMMARY_BYTES:
+            summary["metrics"] = {
+                k: v for k, v in metrics.items() if k in _BOARD_METRIC_KEYS
+            }
+    meta = document.get("trace_metadata")
+    if isinstance(meta, Mapping):
+        bounded_meta = {
+            k: v[:128] if isinstance(v, str) else v for k, v in meta.items()
+        }
+        candidate = {**summary, "trace_metadata": bounded_meta}
+        if _jsonb_size_bound(candidate) <= MAX_ACTOR_SUMMARY_BYTES:
+            summary = candidate
+    for optional in ("skills", "mcp_servers"):
+        if optional in document:
+            candidate = {**summary, optional: document[optional]}
+            if _jsonb_size_bound(candidate) <= MAX_ACTOR_SUMMARY_BYTES:
+                summary = candidate
+    return summary
+
+
 def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
     """The count columns and working time that one seat's trace states; a count that not
     every part of it recorded is unknown, as on the boards."""
@@ -217,6 +293,16 @@ def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
     source = TrialMetricInput(agent_name=harness, trace=document)
     found = extract_metrics(source)
     document["tool_classes"] = dict(source.tool_counts)
+    if document.get("trace_status") == "available":
+        metrics = document.setdefault("metrics", {})
+        for metric_key, registry_key in _SCALAR_DOCUMENT_METRICS:
+            scalar = found.get(registry_key)
+            value = (
+                int(scalar.value) if scalar is not None and scalar.complete else None
+            )
+            metrics[metric_key] = measurement(
+                value, covered=1 if value is not None else 0
+            )
     stamps = [t["at"] for t in document.get("trace_steps", ()) if t["at"] is not None]
     return {
         **{
@@ -362,7 +448,7 @@ class ActorPass:
             "priced_calls": cost.priced_calls if counted else None,
             "total_calls": cost.total_calls if counted else None,
             "score": None,
-            "document": document,
+            "document": _compact_actor_document(document),
         }
         for name, largest in _LARGEST.items():
             if (row[name] or 0) > largest:

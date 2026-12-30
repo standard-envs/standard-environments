@@ -136,6 +136,11 @@ from ge_api.services.analyze_statistics import (
     judge_agreement,
     mean_interval,
 )
+from ge_api.services.analyze_team import (
+    build_team_sections,
+    extract_team_option,
+    select_seat_task_budget,
+)
 from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import (
@@ -487,6 +492,7 @@ def _selection(
     rows stay on the leaderboard page and never enter Analyze (STA-867)."""
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
     row_ids: dict[str, str] = {}
+    team_options: dict[str, dict[str, Any]] = {}
     runs: set[UUID] = set()
     row_runs: dict[str, set[str]] = {}
     digests: dict[str, list[str]] = {}
@@ -505,6 +511,8 @@ def _selection(
             for evidence in row.evidence
             if evidence.included
         }
+        if (team_opt := extract_team_option(row, included_digests)) is not None:
+            team_options[key] = team_opt
         harness, harness_version, effort_label = _included_labels(row, included_digests)
         meta.append(
             {
@@ -561,6 +569,7 @@ def _selection(
         "complete": complete,
         "meta": meta,
         "row_ids": row_ids,
+        "team_options": team_options,
         "digests": digests,
         "tasks": tasks,
         "versions": {
@@ -1045,22 +1054,75 @@ def _metrics(configs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _task_rows(
     rows: Iterable[Any], dimensions: Mapping[str, Sequence[str]]
-) -> list[dict[str, Any]]:
-    """`TASKS` rows as the document's task entries, each case's with its dimensions."""
-    return [
-        {
-            "task": task,
-            "org": org,
-            "name": name,
-            "case": case,
-            # Only a case's tasks are paired, so only theirs name their graders. Review
-            # finding (PR 1251, a hidden task's dimensions leak) does not hold: the
-            # trial-set read gives this viewer every covered trial's reward dimensions
-            # under the same `authorize_trial_set` check.
-            "dimensions": sorted(dimensions.get(task, ())) if case else [],
-        }
-        for task, org, name, case in rows
-    ]
+) -> tuple[list[dict[str, Any]], bool, bool]:
+    """`TASKS` rows as document task entries plus `(has_steps, has_team_tag)` flags."""
+    out: list[dict[str, Any]] = []
+    has_steps = False
+    has_team_tag = False
+    for task, org, name, case, step_flag, team_flag in rows:
+        has_steps = has_steps or bool(step_flag)
+        has_team_tag = has_team_tag or bool(team_flag)
+        out.append(
+            {
+                "task": task,
+                "org": org,
+                "name": name,
+                "case": case,
+                # Only a case's tasks are paired, so only theirs name their graders.
+                # Review finding (PR 1251, a hidden task's dimensions leak) does not
+                # hold: the trial-set read gives this viewer every covered trial's
+                # reward dimensions under the same `authorize_trial_set` check.
+                "dimensions": sorted(dimensions.get(task, ())) if case else [],
+                **({"has_steps": True} if step_flag else {}),
+            }
+        )
+    return out, has_steps, has_team_tag
+
+
+async def _team_sections(
+    session: AsyncSession,
+    chosen: Mapping[str, Any],
+    *,
+    has_team_tag: bool,
+    has_steps: bool,
+) -> dict[str, Any] | None:
+    """Read team aggregates on the board session; 0 queries on plain boards."""
+    team_options: Mapping[str, Any] = chosen.get("team_options") or {}
+    check_team = bool(team_options) or has_team_tag
+    if not chosen["trials"] or (not check_team and not has_steps):
+        return None
+    binds = {"configs": chosen["configs"], "trials": chosen["trials"]}
+    seat_rows: list[dict[str, Any]] = []
+    task_rows: list[dict[str, Any]] = []
+    if check_team:
+        seat_rows = [
+            dict(r._mapping)
+            for r in await session.execute(sa.text(q.TEAM_SEATS), binds)
+        ]
+        if seat_rows:
+            seat_configs, seat_names = select_seat_task_budget(seat_rows)
+            if seat_configs:
+                task_rows = [
+                    dict(r._mapping)
+                    for r in await session.execute(
+                        sa.text(q.TEAM_SEAT_TASKS),
+                        {
+                            **binds,
+                            "seat_configs": seat_configs,
+                            "seat_names": seat_names,
+                        },
+                    )
+                ]
+    if not seat_rows and not team_options and not has_steps:
+        return None
+    return await asyncio.to_thread(
+        build_team_sections,
+        configs_meta=chosen["meta"],
+        team_options=team_options,
+        seat_rows=seat_rows,
+        task_rows=task_rows,
+        has_steps=has_steps,
+    )
 
 
 def _binds(chosen: Mapping[str, Any]) -> dict[str, Any]:
@@ -1125,6 +1187,7 @@ async def _document(
         "rounded_ties": True,
         "written_calls": True,
         "listed_sectors": True,
+        "team_analytics": True,
         TOOLS_BY_TASK: True,
     }
     runs = chosen["runs"] if source.runs else []
@@ -1170,7 +1233,7 @@ async def _document(
             task: found
             for task, found in await session.execute(sa.text(q.DIMENSIONS), params)
         }
-        document["tasks"] = _task_rows(
+        document["tasks"], has_steps, has_team_tag = _task_rows(
             await session.execute(sa.text(q.TASKS), {"trials": trials}), dimensions
         )
         ids = [c["key"] for c in chosen["meta"]]
@@ -1183,6 +1246,23 @@ async def _document(
         document["usage"] = usage_totals(
             document["cells"], ids, [dict(row._mapping) for row in retried]
         )
+        team_sections = await _team_sections(
+            session,
+            chosen,
+            has_team_tag=has_team_tag,
+            has_steps=has_steps,
+        )
+        if team_sections is not None:
+            for cfg_meta in document["configurations"]:
+                team_info = team_sections["team_meta"].get(cfg_meta["key"])
+                if team_info is not None:
+                    cfg_meta["team"] = team_info
+            if team_sections["workflow_modes"] is not None:
+                document["workflow_modes"] = team_sections["workflow_modes"]
+            if team_sections["team_seats"]:
+                document["team_seats"] = team_sections["team_seats"]
+            if team_sections["team_seat_tasks"]:
+                document["team_seat_tasks"] = team_sections["team_seat_tasks"]
     # Up to a second of numpy work per group: off the event loop, so requests move.
     with pass_lap("statistics"):
         stats = await asyncio.to_thread(
@@ -2882,6 +2962,7 @@ BOARD_SECTIONS = (
     "written_calls",
     FIRST_VIEW,
     "listed_sectors",
+    "team_analytics",
 )
 #: Marks a board whose Tools called averages by task (STA-1307). Not one of
 #: `BOARD_SECTIONS`: a board without it is wrong only where repeats are uneven.
@@ -5724,6 +5805,7 @@ def _alias_edits(
 ) -> tuple[Callable[[list[Any], str], str], Callable[[dict[str, Any]], dict[str, Any]]]:
     """`assemble_text`'s edits aliasing hidden tasks; for the board (`stats` set) they
     also rewrite its task fields, trim thin sectors and add the viewer's stats."""
+    visible_steps = False
 
     def literal(found: re.Match[str]) -> str:
         """A string literal, its decoded value compared, aliased if it is hidden."""
@@ -5734,8 +5816,10 @@ def _alias_edits(
     def edit(key: list[Any], text: str) -> str:
         """A part's stored text with hidden keys aliased, parsed only for the board's
         task fields."""
+        nonlocal visible_steps
         if stats is not None and key[0] == "tasks" and (names or cases):
-            return _tasks_aliased(text, names, cases)
+            aliased, visible_steps = _tasks_aliased(text, names, cases)
+            return aliased
         if not names:
             return text
         own = {k: json.dumps(k, ensure_ascii=False) for k in key[1:] if "/" in str(k)}
@@ -5759,6 +5843,12 @@ def _alias_edits(
         # hold: on a board of RandomBench's 6,172 parts it is 1.07 MB of 34.7 MB, and
         # the whole splice, this parse included, took 18-26 ms against the old 422 ms.
         rest = _relabel(rest, names) if names else rest
+        if names and not visible_steps and isinstance(rest.get("workflow_modes"), list):
+            modes = [m for m in rest["workflow_modes"] if m != "multi_step"]
+            if modes and modes != ["single"]:
+                rest["workflow_modes"] = modes
+            else:
+                rest.pop("workflow_modes", None)
         if stats is not None:
             _trim_hidden_sectors(rest, set(names.values()))
             rest.setdefault("stats", {}).update(stats)
@@ -5767,16 +5857,24 @@ def _alias_edits(
     return edit, edit_rest
 
 
-def _tasks_aliased(text: str, names: dict[str, str], cases: dict[str, str]) -> str:
-    """The board's `tasks` part, hidden tasks' keys, names, orgs and cases aliased."""
+def _tasks_aliased(
+    text: str, names: dict[str, str], cases: dict[str, str]
+) -> tuple[str, bool]:
+    """The board's `tasks` part, hidden tasks' fields aliased and step flags stripped,
+    plus whether any visible task carries `has_steps`."""
     tasks = _relabel(json.loads(text), names)
+    hidden = set(names.values())
+    visible_steps = False
     # By key, not bare name: another org's visible task of the same name keeps it. A
     # case is any author's string, so only the board's case fields change.
     for task in tasks:
-        if task["task"] in names.values():
+        if task["task"] in hidden:
             task["name"], task["org"] = task["task"], None
+            task.pop("has_steps", None)
+        elif task.get("has_steps"):
+            visible_steps = True
         task["case"] = cases.get(task["case"], task["case"])
-    return json.dumps(tasks, separators=(",", ":"))
+    return json.dumps(tasks, separators=(",", ":")), visible_steps
 
 
 async def _served(
