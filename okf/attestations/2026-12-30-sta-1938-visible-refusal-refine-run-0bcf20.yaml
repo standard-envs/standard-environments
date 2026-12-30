@@ -10,5 +10,5 @@
   at: "2026-12-30T22:01:24.069437Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched the diff for eval team drafts and found none; refinement-client.ts changed by a comment naming the service contract. Did not re-read the ADR."
+  method: "Dependency-only: searched the diff against origin/main for 'eval team draft' and 'team draft' and the only match is this sentence. refinement-client.ts changed by a comment naming the service contract. Did not re-read the ADR."
   details: "Named only because refinement-client.ts is one of its sources."
