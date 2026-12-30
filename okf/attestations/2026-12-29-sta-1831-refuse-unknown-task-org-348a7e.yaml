@@ -19,20 +19,13 @@
   status: pass
   method: "Searched okf/architectures/docs-authoring.md for upload-requirements, import-from-github, settings-organizations, task org, and org_refusal (lines 107, 769); rest of note not re-read."
   details: "STA-1831 updated prose and source_refs inside docs_seed/upload-requirements.json, import-from-github.json, and settings-organizations.json without changing guide slugs, positions, targets, or seeding rules."
-- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
-  by: "agent3/sta-1831-refuse-unknown-task-org"
-  at: "2026-12-29T23:47:20.920029Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: searched both notes for upload-requirements, import-from-github, settings-organizations, task org, and org_refusal (0 matches); neither note was re-read in full."
-  details: "STA-1831 changed only a one-line comment in tasks-surface.tsx and one Main features bullet in landing/src/lib/llms.ts."
 - note: "okf/runbooks/main-vm.md"
   by: "agent3/sta-1831-refuse-unknown-task-org"
   at: "2026-12-29T23:47:20.920029Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched both notes for upload-requirements, import-from-github, settings-organizations, task org, and org_refusal (0 matches); neither note was re-read in full."
-  details: "STA-1831 changed only a one-line comment in tasks-surface.tsx and one Main features bullet in landing/src/lib/llms.ts."
+  method: "Dependency-only: searched okf/runbooks/main-vm.md for upload-requirements, import-from-github, settings-organizations, task org, and org_refusal (0 matches); note not re-read in full."
+  details: "STA-1831 updated one Main features bullet in landing/src/lib/llms.ts and its assertion in landing/tests/llms-txt.test.mjs."
 - note: "okf/architectures/campaigns.md"
   by: "agent3/sta-1831-refuse-unknown-task-org"
   at: "2026-12-29T23:47:24.354374Z"
