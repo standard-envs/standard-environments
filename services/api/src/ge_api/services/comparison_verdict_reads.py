@@ -75,7 +75,7 @@ async def _readable(
     if not rows:
         return set()
     wanted = {group for row in rows for group in (row.group_id, row.baseline_group_id)}
-    groups = await open_groups(session, wanted, principal)
+    groups = await open_groups(session, wanted, principal, original_evidence=True)
     read = await evidence_readable_group_ids(session, groups, principal)
     hidden = {
         (row.comparison_id, row.measure)

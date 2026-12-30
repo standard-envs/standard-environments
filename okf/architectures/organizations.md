@@ -314,9 +314,10 @@ open transcripts, which check access again. A page open on a run loses it when t
 answers 404 (`RUN_ROOTS`, `web/src/lib/query-client.ts`).
 
 **After a deletion.** On every lane, members see [shared totals and history](run-submission.md#stored-run-group-rows-2026-11-06)
-for the remaining runs of a dataset or custom benchmark group. If the last run is purged or
-a remaining input is unreadable, members who can open the group see its settings with no
-results or history.
+for the remaining runs of a dataset or custom benchmark group. A surviving replacement
+grade can still count after its source leaves history. Without a surviving execution
+or qualifying grade, or with an unreadable remaining input, members who can open the
+group see its settings with no results or history.
 
 ## Batch labels and metering accounts (step 2, PR C)
 

@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
-    JobSubmission,
     RunGroup,
     RunGroupActivity,
     RunGroupSummary,
@@ -38,6 +37,7 @@ from ge_api.services.run_group_retries import (
 )
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_visibility import (
+    _has_purge,
     group_list_filters,
     group_trial_data_readable_to,
     open_groups,
@@ -231,22 +231,6 @@ async def store_run_group(
     row.shape = SHAPE
     row.computed_at = sa.func.now()
     await session.flush()
-
-
-def _has_purge(group_id: Any) -> sa.Exists:
-    """A shared summary cannot supply the audit detail once a job is purged."""
-    ids = (
-        [group_id]
-        if isinstance(group_id, UUID)
-        else sa.select(group_id).correlate(RunGroup)
-    )
-    runs = group_runs(ids)
-    return (
-        sa.select(1)
-        .join_from(runs, JobSubmission, JobSubmission.job_id == runs.c.job_id)
-        .where(JobSubmission.purged_at.is_not(None))
-        .exists()
-    )
 
 
 async def discard_job_summaries(session: AsyncSession, job_id: UUID) -> None:

@@ -15,8 +15,8 @@ from ge_api.services.actor_metrics import lock_actor_rows
 
 
 async def delete_job_displays(session: AsyncSession, job_id: UUID) -> None:
-    """Remove prepared display scopes, the seat metrics read with them, and
-    queued work for every trial in one job."""
+    """Remove trial displays, actor metrics, queued work and affected group summaries.
+    The purge update asks the worker to rebuild those summaries."""
     from ge_api.services.run_group_summaries import discard_job_summaries
 
     await discard_job_summaries(session, job_id)

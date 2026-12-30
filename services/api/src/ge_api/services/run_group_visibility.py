@@ -13,10 +13,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.plan_mode import plan_as
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    Trial,
+)
 from ge_api.schemas import RunGroupRead, RunGroupTargetRead
 from ge_api.services.benchmark_access import (
     _shared_job_ids,
+    group_runs,
     organization_group,
     shared_group,
     shared_job,
@@ -150,16 +158,71 @@ def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None
     return None, group.custom_benchmark_id
 
 
+def _has_purge(group_id: Any) -> sa.Exists:
+    """Whether the group has a purged execution, launch job or replacement grade."""
+    ids = (
+        [group_id]
+        if isinstance(group_id, UUID)
+        else sa.select(group_id).correlate(RunGroup)
+    )
+    runs = group_runs(ids)
+    return (
+        sa.select(1)
+        .join_from(runs, JobSubmission, JobSubmission.job_id == runs.c.job_id)
+        .where(JobSubmission.purged_at.is_not(None))
+        .exists()
+    )
+
+
+def _counted_regrade(job: Any, trial: Any) -> sa.ColumnElement[bool]:
+    """The authoritative grade of a successful, unpurged replacement job."""
+    return sa.and_(
+        job.replaces_grade,
+        job.status == RunStatus.SUCCEEDED,
+        job.purged_at.is_(None),
+        complete_grade(trial),
+        authoritative_trial(trial),
+    )
+
+
+def surviving_regrades(group_ids: Sequence[UUID] | None = None) -> sa.Select[Any]:
+    """Grade jobs that still count for a current slot after its source was purged."""
+    slot = RunGroupAttemptSlot
+    current = RunGroupAttemptCurrentExecution
+    grade = sa.orm.aliased(Trial)
+    replacement = sa.orm.aliased(JobSubmission)
+    query = (
+        sa.select(slot.group_id, slot.task_id, replacement.job_id)
+        .select_from(slot)
+        .join(current, current.slot_id == slot.slot_id)
+        .join(JobSubmission, JobSubmission.job_id == current.job_id)
+        .join(Trial, Trial.job_id == current.job_id)
+        .join(replacement, replacement.retry_of_trial_id == Trial.trial_id)
+        .join(grade, grade.job_id == replacement.job_id)
+        .where(
+            JobSubmission.purged_at.is_not(None), _counted_regrade(replacement, grade)
+        )
+    )
+    if group_ids is not None:
+        return query.where(slot.group_id == sa.any_(_id_array(group_ids)))
+    return query.where(slot.group_id == RunGroupAttemptExecution.group_id).correlate(
+        RunGroupAttemptExecution
+    )
+
+
 def _all_purged(
     *, group: Any = RunGroup, group_ids: GroupIds | None = None
 ) -> sa.Select[tuple[UUID]]:
-    """Groups with at least one execution and no surviving job."""
+    """Groups with executions but no surviving job or replacement grade."""
     execution = RunGroupAttemptExecution
     query = (
         sa.select(execution.group_id)
         .join(JobSubmission, JobSubmission.job_id == execution.job_id)
         .group_by(execution.group_id)
-        .having(sa.func.bool_and(JobSubmission.purged_at.is_not(None)))
+        .having(
+            sa.func.bool_and(JobSubmission.purged_at.is_not(None)),
+            ~surviving_regrades().exists(),
+        )
     )
     if group_ids is not None:
         return query.where(execution.group_id == sa.any_(_id_array(group_ids)))
@@ -183,8 +246,6 @@ def _contributing_trials(
         .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
         .distinct()
     )
-    if not include_purged:
-        source_query = source_query.where(_unpurged())
     correlated = group_ids is None and candidate_ids is None
     if group_ids is not None:
         source_query = source_query.where(
@@ -198,26 +259,17 @@ def _contributing_trials(
         source_query = source_query.where(
             RunGroupAttemptExecution.group_id == group.group_id
         ).correlate(group)
+    # A purged trial can still link the group to a surviving external grade.
     sources = source_query.subquery()
-    source_trials = sa.select(sources.c.group_id, sources.c.trial_id)
+    kept = sources if include_purged else source_query.where(_unpurged()).subquery()
+    source_trials = sa.select(kept.c.group_id, kept.c.trial_id)
     replacement = sa.orm.aliased(JobSubmission)
     replacement_trial = sa.orm.aliased(Trial)
     regrades = (
         sa.select(sources.c.group_id, replacement_trial.trial_id.label("trial_id"))
-        .join(
-            replacement,
-            sa.and_(
-                replacement.retry_of_trial_id == sources.c.trial_id,
-                replacement.replaces_grade,
-            ),
-        )
+        .join(replacement, replacement.retry_of_trial_id == sources.c.trial_id)
         .join(replacement_trial, replacement_trial.job_id == replacement.job_id)
-        .where(
-            replacement.status == RunStatus.SUCCEEDED,
-            replacement.purged_at.is_(None),
-            complete_grade(replacement_trial),
-            authoritative_trial(replacement_trial),
-        )
+        .where(_counted_regrade(replacement, replacement_trial))
     )
     if correlated:
         regrades = regrades.correlate(group)
@@ -528,7 +580,9 @@ def _evidence_open(
     )
 
 
-def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
+def _open_groups_query(
+    viewer: QueryViewer, original_evidence: bool = False
+) -> sa.Select[tuple[RunGroup]]:
     """The groups in `group_ids` that are *viewer*'s own, or whose every trial and
     trial-less job they may open, with sharing worked out once for those jobs alone."""
     group_ids = bound_ids("group_ids")
@@ -566,17 +620,30 @@ def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
         _evidence_open(viewer, trials, jobs, trial_readable, job_readable),
         sa.true()
         if viewer.is_admin
-        else sa.or_(RunGroup.submitted_by == viewer.user_id, ~_all_purged().exists()),
+        else sa.or_(
+            RunGroup.submitted_by == viewer.user_id,
+            ~_has_purge(RunGroup.group_id)
+            if original_evidence
+            else ~_all_purged().exists(),
+        ),
     )
 
 
 async def open_groups(
-    session: AsyncSession, group_ids: Collection[UUID], principal: Principal
+    session: AsyncSession,
+    group_ids: Collection[UUID],
+    principal: Principal,
+    *,
+    original_evidence: bool = False,
 ) -> list[RunGroup]:
-    """The named groups whose every run *principal* may open, asked by history, detail
-    and verdicts. Each caller also asks whether the reader may see the group at all."""
+    """History and detail use surviving runs. Stored verdicts can predate a purge
+    while a retry is pending, so shared readers need the original evidence."""
     found = await session.scalars(
-        viewer_statement(_open_groups_query, BoundViewer(is_admin=principal.is_admin)),
+        viewer_statement(
+            _open_groups_query,
+            BoundViewer(is_admin=principal.is_admin),
+            original_evidence,
+        ),
         {"viewer_id": principal.user_id, "group_ids": sorted(set(group_ids))},
     )
     return list(found)

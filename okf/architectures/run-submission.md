@@ -4545,8 +4545,8 @@ can view it, one branch per benchmark for a stored batch; any other read looks b
 grants up only in its access statement (`test_benchmark_sharing_batch_reads.py`, deleted in STA-107). The
 lineage checks in a column of its own statement.
 
-Before storing a shared row, `store_run_group` checks each surviving source trial and its successful,
-unpurged external replacement regrade with one query against the least-privileged audience
+Before storing a shared row, `store_run_group` checks the surviving source trials and authoritative
+replacement grades, including grades whose source was purged, with one query against the least-privileged audience
 context (`_hidden_shared_group_ids` in `run_group_visibility.py` groups non-`owner_only` rows
 by distinct `(audience, benchmark_id)` with `group_id = ANY(uuid[])` over `_hidden_group_arms`,
 keeping bind parameters constant as groups grow for a fixed set of audience buckets—bind count
@@ -4564,8 +4564,11 @@ rebuild it. A control response after a purge also stores a fresh shared calculat
 The shared calculation skips purged executions, including jobs without trials, when
 checking access and computing children and totals. Shared history skips them before
 counting and paging and omits a purged predecessor's id. The group's launch settings
-and planned counts stay fixed. When the last execution is purged, `_all_purged`
-withholds shared values and shared history is empty. A private
+and planned counts stay fixed. For a purged current execution, `surviving_regrades`
+keeps a successful, complete, unpurged, authoritative replacement grade in the
+outcome counts without restoring the source's cost, usage or history. When the last
+execution is purged, shared history is empty and `_all_purged` withholds shared
+values unless such a grade remains. A private
 benchmark share reaches only its current members and shared run lineage. If any
 trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
@@ -4651,6 +4654,10 @@ row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verd
 comparison's rows on one measure only when the reader may open every group in that comparison and
 every contributing trial, since each row's Holm-adjusted p carries its siblings'; one unreadable
 sibling withholds the whole measure ([measured verdicts](../strategy/ge-analyze-implementation.md)).
+On Docker, GKE and GCP Batch, a pending retry can leave a stored verdict based on
+a deleted score. For verdicts, `open_groups` therefore withholds a group containing
+a purged launch job, execution or replacement grade from a reader who is neither
+its submitter nor an operator. The rule applies even after remeasurement.
 `GET /run-groups/{id}/cohort` lists a member only when the reader can open every contributing
 trial, since membership shows that the group finished and was fully graded. An initially
 unreadable anchor answers 404. An anchor that passes that check but fails the later cohort

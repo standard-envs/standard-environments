@@ -229,7 +229,12 @@ so it does not undo a later comparison or an analyst's later verdict with the sa
 | None | Unchanged |
 
 `GET /run-groups/{group_id}/verdicts` answers the comparison a readable group sits in, mean reward
-first, and nothing until every job has settled. Holm adjusts each row's p by its siblings' on the
+first. The first measurement waits for settlement. During a retry the previous
+measurement can remain stored. On Docker, GKE and GCP Batch, `open_groups` checks
+the [original evidence](../architectures/run-submission.md#stored-run-group-rows-2026-11-06)
+for verdicts. A purged launch job, execution or replacement grade withholds that group
+from shared verdict readers even after remeasurement. The group's submitter and operators
+keep their existing evidence checks. Holm adjusts each row's p by its siblings' on the
 same measure, so with two siblings a readable row's `p_holm` can be exactly twice the other's p. On
 every lane a comparison's rows on one measure therefore show only to a reader of every run group in
 that comparison, the baseline and each sibling (`evidence_readable_group_ids`, benchmark shares

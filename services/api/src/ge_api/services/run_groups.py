@@ -139,6 +139,7 @@ from ge_api.services.run_group_visibility import (
     _hidden_shared_group_ids,
     _hidden_trial_ids,
     group_trial_data_readable_to,
+    surviving_regrades,
     withhold_trial_derived_data,
 )
 from ge_api.services.runs import (
@@ -2859,6 +2860,13 @@ async def _calculated_reads(
     retained_jobs = await session.execute(
         _retained_jobs_query(lineage_jobs, metric_jobs, trial_summaries)
     )
+    # A standalone grade belongs to no execution. Keep its outcome when its source
+    # disappears, without restoring the source job's spend, usage or child id.
+    shared_ids = tuple(set(group_ids).difference(audit))
+    if shared_ids:
+        metric_jobs = sa.union(
+            sa.select(metric_jobs), surviving_regrades(shared_ids)
+        ).subquery()
     # The real-data plan repeated this aggregate 1,446 times beneath a nested loop.
     # Materialization computes it once before the outcome count consumes it.
     reward_statuses = (
