@@ -99,6 +99,18 @@ it("uses each custom request's lane for a repository reason", async () => {
   expect(within(linux).getByText("No repository is linked.")).toBeVisible();
 });
 
+it("shows a distinct repository refusal with its attempt and a Target link", async () => {
+  const when = new Date(Date.now() - 3_600_000).toISOString();
+  const waiting = { code: "disconnected", summary: "The linked repository was disconnected. Link it again, then retry.", last_attempt: when };
+  service({ [PATH]: listed([record("mac", { waiting })]) });
+  renderCard();
+
+  const row = (await screen.findByText("Asked in mac")).closest("li")!;
+  expect(within(row).getByText(waiting.summary)).toBeVisible();
+  expect(within(row).getByText("1h ago")).toBeVisible();
+  expect(within(row).getByRole("link", { name: "Target" })).toHaveAttribute("href", `/tasks/workflows/${WF}/settings?lane=mac`);
+});
+
 it("reads the earlier ones only once opened, from before the newest", async () => {
   const made = service({
     [PATH]: listed([record("new")], { earlier: 1 }),

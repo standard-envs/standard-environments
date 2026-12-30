@@ -66,9 +66,17 @@ function stageWords({ label, status, startedAt, endedAt }: RefinementStage): str
   return endedAt ? `${words} ${formatRelative(endedAt)}` : words;
 }
 
-/** A reason's sentence. The service has one code for a repository it can't use, and none linked is one. */
+/** A repository the service can't use. The five named causes, and the general one old rows still carry. */
+export const REPOSITORY_CAUSES = ["no_repository", "disconnected", "no_access", "no_commit", "folder_missing", "repository"];
+
+/** A reason's sentence. Rows from before the split name every repository cause `repository`. */
 export function reasonText(reason: Reason, linked: boolean): string {
   return reason.code === "repository" && !linked ? "No repository is linked." : reason.summary;
+}
+
+/** Whether a waiting note is the service refusing the linked repository. */
+export function repositoryRefusal(reason: Reason): boolean {
+  return reason.code !== undefined && REPOSITORY_CAUSES.includes(reason.code);
 }
 
 /** A round's three steps in words. */

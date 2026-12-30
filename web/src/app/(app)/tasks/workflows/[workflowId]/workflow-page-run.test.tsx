@@ -280,6 +280,38 @@ describe("normal producer-shaped fixtures", () => {
     expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
   });
 
+  it("shows a repository refusal in place of Next to refine, with its attempt and a Target link", async () => {
+    const when = new Date(Date.now() - 3_600_000).toISOString();
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
+      runs: [runRecord("nightly", {
+        waiting: { code: "no_repository", summary: "No repository is linked. Link one, then retry.", last_attempt: when },
+      })],
+    }));
+    mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    const chip = await within(row).findByText("No repository is linked. Link one, then retry.");
+    expect(chip.className).toContain("warn");
+    expect(within(row).queryByText("Next to refine")).toBeNull();
+    expect(within(row).queryByText("Waiting")).toBeNull();
+    expect(within(row).getByText("1h ago")).toBeInTheDocument();
+    const link = within(row).getByRole("link", { name: "Target" });
+    expect(link).toHaveAttribute("href", `/tasks/workflows/${WF}/settings?lane=control-plane`);
+  });
+
+  it("keeps a repository refusal from a shared reader, with no Target link", async () => {
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
+      runs: [runRecord("nightly", { waiting: { code: "no_access", summary: "The linked repository can't be read. Check its access, then retry." } })],
+    }));
+    mountLane({ owner: "someone-else" });
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("The linked repository can't be read. Check its access, then retry.")).toBeInTheDocument();
+    expect(within(row).queryByRole("link", { name: "Target" })).toBeNull();
+  });
+
   it("shows Waiting once and no Next to refine on a non-selected waiting run", async () => {
     pinTimeZone("America/New_York");
     stubRefinement(detailDoc({

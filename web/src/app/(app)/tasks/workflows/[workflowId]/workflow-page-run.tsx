@@ -8,7 +8,7 @@ import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
-import { BatchChip, reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
+import { BatchChip, reasonText, repositoryRefusal, RoundChip, WorkflowRound } from "@/components/workflow-round";
 import { EndRun } from "@/components/workflow-runs";
 import { refinementKeys, type RefinementOutcomes, type RefinementRound, type RefinementRun, type WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
@@ -19,7 +19,7 @@ import {
 } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 
-import { workflowRoundHref, workflowRunHref } from "../workflow-addresses";
+import { workflowRoundHref, workflowRunHref, workflowSettingsHref } from "../workflow-addresses";
 import { RetryBuild, RunActions } from "./workflow-run-actions";
 
 /** The local dashboard's words for each graded event: one, many, and its column by seat. */
@@ -88,7 +88,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
             )}
             {run.ended_at === null ? <Chip tone="accent">running</Chip> : null}
             {record ? (
-              <RunStatus record={record} round={newest} laneOff={lane?.on === false} isNext={lane?.nextRun === run.folder} />
+              <RunStatus record={record} round={newest} laneOff={lane?.on === false} isNext={lane?.nextRun === run.folder} linked={linked} />
             ) : null}
             {record ? <BatchChip launch={record} /> : null}
           </div>
@@ -138,7 +138,15 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           ) : null}
         </p>
       ) : null}
-      {record?.waiting ? <p className="text-[11px] text-muted"><CreditRefusalText text={reasonText(record.waiting, linked)} /></p> : null}
+      {record?.waiting && repositoryRefusal(record.waiting) ? (
+        <p className="flex flex-wrap items-center gap-2 text-[11px] text-warn">
+          {record.waiting.lastAttempt ? <span className="font-mono text-[10.5px]">{formatRelative(record.waiting.lastAttempt)}</span> : null}
+          {owned ? <Link className="underline" href={workflowSettingsHref(run.workflow_id, run.lane)}>Target</Link> : null}
+        </p>
+      ) : null}
+      {record?.waiting && !repositoryRefusal(record.waiting) ? (
+        <p className="text-[11px] text-muted"><CreditRefusalText text={reasonText(record.waiting, linked)} /></p>
+      ) : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
       {newest ? <WorkflowRound round={newest} linked={linked}><PlanLink workflowId={run.workflow_id} round={newest} />{retry(newest)}</WorkflowRound> : null}
@@ -177,11 +185,14 @@ function RunStatus({
   round,
   laneOff,
   isNext,
+  linked,
 }: {
   record: RefinementRun;
   round?: RefinementRound;
   laneOff: boolean;
   isNext: boolean;
+  /** Whether the lane has a linked repository. */
+  linked: boolean;
 }) {
   if (record.importingSince) {
     return (
@@ -206,6 +217,8 @@ function RunStatus({
   }
   if (!record.finished) return <Chip>{LANE_CHIPS.saving[0]}</Chip>;
   if (laneOff) return <Chip>Lane off</Chip>;
+  // A refusal stands in for the chip, so the row says why nothing starts.
+  if (record.waiting && repositoryRefusal(record.waiting)) return <Chip tone="warn">{reasonText(record.waiting, linked)}</Chip>;
   return <Chip>{isNext ? "Next to refine" : LANE_CHIPS.waiting[0]}</Chip>;
 }
 
