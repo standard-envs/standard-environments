@@ -414,6 +414,13 @@ names = ["cli_home_root"]
 host = "SCRATCH"
 reason = "the listing consumer's start pass: one empty home per baked CLI's --version probe, removed on exit"
 
+[[allow]]
+module = "services/worker/src/ge_worker/search_v2_build_job.py"
+function = "_build"
+names = ["data_dir"]
+host = "EH"
+reason = "the ge-search-v2-build Cloud Run task stages its pair under search-v2-build and attempts cleanup on exit from the staging context"
+
 # Review found no defect. Both worker rows match by module, function and name.
 # Each covers its name throughout `_serve`, so reviewers check each new use.
 [[allow]]

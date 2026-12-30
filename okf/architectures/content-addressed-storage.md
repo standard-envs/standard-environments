@@ -340,7 +340,9 @@ data-dir path that does not name its host and reason.
 The [Search v2 writer](catalog-search-index.md#search-v2-index-pair) uses
 `SCRATCH` for the two indexes it packs with `put_dir`. It attempts to remove the
 staging tree in `finally` and stores the manifest separately with `put_bytes`.
-The control worker [publishes the manifest digest](catalog-search-index.md#publishing-and-refreshing-search-v2)
+The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) names its
+`search-v2-build/` workspace under `data_dir` on the execution host (`EH`).
+It [publishes the manifest digest](catalog-search-index.md#publishing-and-refreshing-search-v2)
 in PostgreSQL after both uploads succeed.
 The [Search v2 reader](catalog-search-index.md#loading-a-search-v2-pair)
 uses `DERIVED` for the pair it unpacks with `extract_dir`. It counts files

@@ -51,3 +51,10 @@
   status: pass
   method: "Checked the changed Search v2 passages against the job, grants, VM metadata, Deploy step, worker entrypoint and paused coordinator and activity. Did not recheck unrelated sections or live infrastructure."
   details: "Documented the one-shot publisher, its access and the separate rollout of grants and image."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:53:57.145771Z"
+  kind: reread
+  status: pass
+  method: "Read the Search v2 workspace and publication paragraph against the execution-host registry, Cloud Run command, worker workspace, staging cleanup and publish_and_announce. Did not recheck other storage paths."
+  details: "Named the Cloud Run workspace and the point when the job publishes its digest."
