@@ -1,0 +1,24 @@
+- note: "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
+  by: "codex/sta-870-p3b"
+  at: "2026-12-30T15:13:17.851224Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited Run scores passages against the startup query, page-key callback, watch registration, audience selection, scoped missing trial checks and locked grant replacement. Checked Zero publication and query. Other sections were not reverified."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-870-p3b"
+  at: "2026-12-30T15:13:17.851224Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited Run scores passages against the startup query, page-key callback, watch registration, audience selection, scoped missing trial checks and locked grant replacement. Checked Zero publication and query. Other sections were not reverified."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-870-p3b"
+  at: "2026-12-30T15:13:17.851224Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited Run scores passages against the startup query, page-key callback, watch registration, audience selection, scoped missing trial checks and locked grant replacement. Checked Zero publication and query. Other sections were not reverified."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-870-p3b"
+  at: "2026-12-30T15:13:19.247678Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns for analyze-board, Run scores, public_benchmark_round, authorized_benchmark_round, rounds and custom benchmark. Compared its conversion reference with the changed Run scores passage. Did not reread the full campaigns note."

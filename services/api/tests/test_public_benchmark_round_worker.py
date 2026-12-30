@@ -8,13 +8,23 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from custom_benchmarks_unit_support import Result, Session, benchmark
-from test_custom_benchmark_run_scores import AT, header
+from custom_benchmarks_unit_support import OWNER, Result, Session, benchmark
+from sqlglot import parse_one
+from sqlglot.executor import execute
+from test_custom_benchmark_run_scores import AT, header, proof
 
-from ge_api.db.tables import CustomBenchmark, PublicBenchmarkRounds
+from ge_api.db.tables import (
+    AuthorizedBenchmarkRounds,
+    CustomBenchmark,
+    PublicBenchmarkRounds,
+    StoredBenchmarkRounds,
+    User,
+)
 from ge_api.services import custom_benchmark_run_scores as scores
 from ge_api.services import public_benchmark_rounds as worker
+from ge_api.services.task_access import AudiencePrincipal
 from ge_api.services.task_keys import SIGNED_IN_KEY
+from ge_core.ports.identity import Principal
 
 _REQUEST = (41, True, 17, AT)
 
@@ -85,6 +95,162 @@ async def _serve(
         checked.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("case", "priorities"),
+    [
+        ("covered", [1, 2, 3, 4]),
+        ("archive", [1, 2, 3]),
+        ("share revoked", [1, 2, 4]),
+        ("personal org", [1, 2, 3]),
+        ("owner lost membership", [2, 3, 4]),
+        ("private evidence", [1, 2]),
+        ("extra run", [1]),
+        ("unknown coverage", [1]),
+        ("omission", [1]),
+        ("inactive owner", []),
+        ("new request", []),
+        ("public refused", [1, 2, 3, 4]),
+    ],
+)
+async def test_private_page_proves_each_audience_before_publication(
+    monkeypatch: pytest.MonkeyPatch, case: str, priorities: list[int]
+) -> None:
+    """A private or public-proof-failed page keeps only independently proven readers."""
+    org = uuid4()
+    public = case == "public refused"
+    private = benchmark(
+        visibility="public" if public else "private",
+        organization_id=org,
+        archived_at=AT if case == "archive" else None,
+    )
+    bid = private.benchmark_id
+    stored = header(
+        private,
+        coverage_group_ids=[],
+        coverage_group_revisions=[],
+        coverage_omissions={},
+    )
+    request = (41, public, 17, AT)
+    missing = uuid4()
+    watches = {("organization", org), ("user", uuid4())}
+    reader = Session(
+        executes=[
+            [],
+            [request],
+            watches,
+            watches,
+            [(case != "share revoked", case != "personal org")],
+            [
+                proof(
+                    valid=case != "unknown coverage",
+                    omissions={str(uuid4()): [str(missing)]}
+                    if case == "omission"
+                    else {},
+                )
+            ],
+        ],
+        gets={
+            (CustomBenchmark, bid): private,
+            (StoredBenchmarkRounds, bid): stored,
+            (User, OWNER.user_id): User(
+                user_id=OWNER.user_id,
+                role=OWNER.role,
+                is_active=case != "inactive owner",
+            ),
+        },
+        scalar=[False, case == "extra run"],
+        scalars=[[], [missing]],
+    )
+    held = scores.HeldRounds.capture(stored)
+    page = scores.CustomBenchmarkRounds([], 0, [], stale=True).page(bid, None, 0)
+
+    async def check(
+        session: object,
+        target: CustomBenchmark,
+        viewer: Principal,
+        *,
+        limit: int | None,
+    ) -> Any:
+        """Expose the held page according to the viewer's minimum rights."""
+        assert limit is None
+        if viewer.user_id == OWNER.user_id:
+            allowed = case != "owner lost membership"
+        elif viewer.is_admin:
+            allowed = True
+        elif isinstance(viewer, AudiencePrincipal):
+            allowed = case != "private evidence" and (
+                (viewer.granted_benchmark_id, viewer.member_organization_id)
+                in ((bid, None), (None, org))
+            )
+        else:
+            allowed = False
+        return (held, page) if allowed else "rounds_viewer"
+
+    monkeypatch.setattr(scores, "checked_stored_rounds", check)
+    writer = _Writer((42, public, 17, AT) if case == "new request" else request)
+    factory = MagicMock()
+    factory.begin.side_effect = [nullcontext(reader), nullcontext(writer)]
+    await worker._serve_rounds(factory, bid)
+    if case == "new request":
+        assert not writer.deleted
+    else:
+        assert writer.deleted == {
+            "public_benchmark_rounds",
+            "authorized_benchmark_rounds",
+            "public_benchmark_round_asks",
+        }
+    expected = {
+        1: (f"user:{OWNER.user_id}", None),
+        2: ("audience:evidence", None),
+        3: (f"bench:{bid}", None),
+        4: (f"org_member:{org}", org),
+    }
+    assert [(row.priority, row.key, row.organization_id) for row in writer.added] == [
+        (priority, *expected[priority]) for priority in priorities
+    ]
+    for row in writer.added:
+        assert isinstance(row, AuthorizedBenchmarkRounds)
+        assert (row.benchmark_id, row.generation, row.computed_at, row.request_seq) == (
+            bid,
+            17,
+            AT,
+            41,
+        )
+        assert row.answer["scores_stale"] is True and row.answer["limit"] == 1
+
+
+async def test_startup_recovers_unserved_headers_after_public_only_drain() -> None:
+    """Seed missing and archived pages without replacing pending requests."""
+    session = AsyncMock()
+    await worker.seed_missing_round_asks(
+        MagicMock(begin=MagicMock(return_value=nullcontext(session)))
+    )
+    insert = parse_one(str(session.execute.await_args.args[0]), read="postgres")
+    public, private, missing, deleting, no_header, archived = ids = [
+        str(uuid4()) for _ in range(6)
+    ]
+    tables = {
+        "custom_benchmarks": [
+            {
+                "benchmark_id": bid,
+                "deletion_started_at": "today" if bid == deleting else None,
+                "archived_at": "today" if bid == archived else None,
+            }
+            for bid in ids
+        ],
+        "stored_benchmark_rounds": [
+            {"benchmark_id": bid} for bid in ids if bid != no_header
+        ],
+        "public_benchmark_rounds": [{"benchmark_id": public}],
+        "authorized_benchmark_rounds": [{"benchmark_id": private}],
+    }
+    assert set(execute(insert.expression, tables=tables).rows) == {
+        (missing,),
+        (archived,),
+    }
+    assert insert.args["conflict"].args["action"].name == "DO NOTHING"
+
+
 async def test_new_sources_renew_the_request_before_answering(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -104,7 +270,11 @@ async def test_denied_trial_stays_watched_then_empty_page_is_granted(
     watches = {("trial", uuid4())}
     denied = _Writer(_REQUEST)
     await _serve(monkeypatch, denied, seen=watches, inputs=watches, allowed=False)
-    assert denied.deleted == {"public_benchmark_rounds", "public_benchmark_round_asks"}
+    assert denied.deleted == {
+        "public_benchmark_rounds",
+        "authorized_benchmark_rounds",
+        "public_benchmark_round_asks",
+    }
     assert not denied.added and not denied.renewed
     retry = (42, True, 17, AT)
     allowed = _Writer(retry)
@@ -151,15 +321,18 @@ async def test_publication_requires_the_held_generation_time_and_live_scope(
     assert not writer.deleted and not writer.added
 
 
-async def test_deletion_retires_the_watches(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("deleted", [(44, None, None, None), (44, None, 17, AT)])
+async def test_deletion_retires_the_watches(
+    monkeypatch: pytest.MonkeyPatch, deleted: tuple[Any, ...]
+) -> None:
     """A deleted benchmark leaves neither a standing grant nor watch debt."""
-    deleted = (44, None, None, None)
     writer = _Writer(deleted)
     await _serve(
         monkeypatch, writer, seen={("user", uuid4())}, inputs=set(), request=deleted
     )
     assert writer.deleted == {
         "public_benchmark_rounds",
+        "authorized_benchmark_rounds",
         "public_benchmark_round_watches",
         "public_benchmark_round_asks",
     }

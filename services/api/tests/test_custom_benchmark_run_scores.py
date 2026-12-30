@@ -30,6 +30,7 @@ from ge_api.services import analyze_stats
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
 from ge_api.services.run_group_visibility import BoundViewer, viewer_statement
+from ge_api.services.task_access import AudiencePrincipal
 from ge_core.ports.identity import Principal, Role
 
 AT = datetime(2026, 11, 2, 9, tzinfo=UTC)
@@ -567,7 +568,9 @@ async def test_a_benchmark_page_is_updating_while_a_group_or_judge_board_is_mark
         gets={(CustomBenchmark, held.benchmark_id): held},
     )
 
-    flags = await rs._stored_rounds_flags(session, header(held), OWNER, None)
+    flags = await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(header(held)), OWNER, None
+    )
 
     assert flags == (updating, False)
 
@@ -599,7 +602,7 @@ async def test_a_page_is_updating_once_a_finished_trial_is_missing_from_the_stor
     )
 
     result = await rs._stored_rounds_flags(
-        session, header(held, task_ids=[task_id]), OWNER, None
+        session, rs.HeldRounds.capture(header(held, task_ids=[task_id])), OWNER, None
     )
 
     assert result == flags
@@ -628,7 +631,9 @@ async def test_a_run_page_follows_only_the_comparisons_covering_that_run(
         gets={(CustomBenchmark, held.benchmark_id): held},
     )
 
-    flags = await rs._stored_rounds_flags(session, header(held), OWNER, run)
+    flags = await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(header(held)), OWNER, run
+    )
 
     assert flags == (covering, False)
 
@@ -654,7 +659,7 @@ async def test_a_run_page_reads_the_runs_own_tasks(
     )
 
     flags = await rs._stored_rounds_flags(
-        session, header(held, task_ids=[other_task]), OWNER, run
+        session, rs.HeldRounds.capture(header(held, task_ids=[other_task])), OWNER, run
     )
 
     assert flags == (True, False)
@@ -674,7 +679,7 @@ async def test_a_run_page_covers_nothing_for_a_hidden_run_or_a_gone_benchmark(
     session = RoundSession(scalar=[None, None, None], gets=gets)
 
     flags = await rs._stored_rounds_flags(
-        session, header(held, task_ids=[task_id]), OWNER, run
+        session, rs.HeldRounds.capture(header(held, task_ids=[task_id])), OWNER, run
     )
 
     assert flags == (False, False)
@@ -1010,10 +1015,14 @@ async def test_certified_rounds_skip_history_and_keep_independent_flags(
         executes=[[proof()], [proof()]],
     )
     monkeypatch.setattr(rs, "eligible_round_trials", Mock(side_effect=AssertionError))
-    assert await rs._stored_rounds_flags(session, page, OWNER, None) == (True, True)
+    assert await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(page), OWNER, None
+    ) == (True, True)
     assert len(session.executes) == 2
     getattr(seams, busy).clear()
-    assert await rs._stored_rounds_flags(session, page, OWNER, None) == (False, True)
+    assert await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(page), OWNER, None
+    ) == (False, True)
     assert not await rs.stored_rounds_behind(session, held.benchmark_id, OWNER)
     assert not session.executes
 
@@ -1060,7 +1069,9 @@ async def test_replaced_rounds_recheck_the_held_ids_in_both_readers(
     session.execute = AsyncMock(side_effect=replace)
     session.scalar = AsyncMock(side_effect=hit)
     expected = None not in ids
-    assert await rs._stored_rounds_flags(session, page, OWNER, None) == (expected, True)
+    assert await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(page), OWNER, None
+    ) == (expected, True)
     page.generation, page.page_trial_ids = 17, ids.copy()
     assert await rs.stored_rounds_behind(session, held.benchmark_id, OWNER) is expected
     assert len(checks) == 2 and len(arms) == 4
@@ -1093,7 +1104,9 @@ async def test_visible_omissions_need_exact_group_and_lineage_checks(
     )
     session.scalar = AsyncMock(wraps=session.scalar)
     session.execute = AsyncMock(wraps=session.execute)
-    result = await rs._stored_rounds_flags(session, page, OWNER, run)
+    result = await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(page), OWNER, run
+    )
     assert result == (matched, False)
     assert run in bound_values(session.execute.await_args.args[0])
     assert session.scalar.await_count == 3
@@ -1190,6 +1203,35 @@ async def test_two_readers_send_the_same_exact_check_with_their_own_values(
         )
 
 
+@pytest.mark.parametrize("share", [True, False])
+async def test_exact_checks_bind_each_stand_ins_scope(share: bool) -> None:
+    """Cached graded and ungraded checks bind the current share or organization."""
+    for _ in range(2):
+        org = uuid4()
+        held = benchmark(organization_id=org)
+        viewer = AudiencePrincipal(
+            user_id=f"stand-in:{uuid4()}",
+            role=Role.CONTRIBUTOR,
+            granted_benchmark_id=held.benchmark_id if share else None,
+            member_organization_id=None if share else org,
+        )
+        session: Any = RoundSession(
+            gets={(CustomBenchmark, held.benchmark_id): held},
+            executes=[[proof(valid=False)]],
+            scalar=[None, True],
+        )
+        session.scalar = AsyncMock(wraps=session.scalar)
+        assert await rs._finished_trial_missing(
+            session, rs.HeldRounds.capture(header(held)), viewer, None, repeatable=True
+        )
+        name = "granted_benchmark_id" if share else "member_organization_id"
+        assert len(session.scalar.await_args_list) == 2
+        for call in session.scalar.await_args_list:
+            statement, bindings = call.args
+            assert name in statement.compile().params
+            assert bindings[name] == (held.benchmark_id if share else org)
+
+
 @pytest.mark.parametrize("role", list(Role))
 def test_the_kept_exact_check_is_each_roles_own(role: Role) -> None:
     """A role reads the SQL built for it alone, so no rule can tell two roles of one
@@ -1240,7 +1282,8 @@ async def test_public_candidate_shortcut_requires_live_repeatable_proof(
         assert {
             node.key
             for node in sa.sql.visitors.iterate(call.args[0])
-            if getattr(node, "table", None) is TrialOutcome.__table__
+            if isinstance(node, sa.Column)
+            and node.table is TrialOutcome.__table__
             and node.key in outcomes
         } == {expected}
         assert ([late] in bound_values(*call.args)) is (
@@ -1292,7 +1335,9 @@ async def test_changed_groups_and_clean_omissions_are_both_candidates(
         scalar=[None, True],
     )
     session.scalars = AsyncMock(wraps=session.scalars)
-    assert await rs._stored_rounds_flags(session, page, OWNER, None) == (False, False)
+    assert await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(page), OWNER, None
+    ) == (False, False)
     args = bound_values(session.scalars.await_args.args[0])
     assert [dirty] in args and [saved] in args and [omitted] in args
     assert [clean] not in args
@@ -1312,5 +1357,7 @@ async def test_invalid_omissions_force_an_exact_get(
         scalars=[[]],
         scalar=[None, True],
     )
-    assert await rs._stored_rounds_flags(session, page, OWNER, None) == (True, False)
+    assert await rs._stored_rounds_flags(
+        session, rs.HeldRounds.capture(page), OWNER, None
+    ) == (True, False)
     assert not session.executes

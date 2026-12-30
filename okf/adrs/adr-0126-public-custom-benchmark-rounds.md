@@ -15,6 +15,7 @@ sources:
   - "services/api/src/ge_api/routers/custom_benchmarks.py"
   - "services/api/tests/test_public_benchmark_rounds.py"
   - "services/api/src/ge_api/services/public_benchmark_round_inputs.py"
+  - "services/api/src/ge_api/services/authorized_analyze_grants.py"
   - "services/api/src/ge_api/services/public_benchmark_rounds.py"
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/tests/test_public_benchmark_round_worker.py"
@@ -56,7 +57,7 @@ Revision `870b4f16be38` adds `authorized_benchmark_rounds` alongside the
 public answer. Each benchmark and audience key can hold one complete answer
 with its own priority, page version and proof fields. Priority 4 requires an
 organization ID. Other priorities leave it null. The migration creates the
-table empty. The worker and Zero still publish the public answer alone.
+table empty. Zero still delivers the public answer alone.
 
 ## Withdrawal
 
@@ -95,8 +96,12 @@ Request writes wake the page-key consumer at commit.
 
 ## Register before answering
 
-The control worker drains each benchmark separately. For a live public
-benchmark with a stored header, it lists dependencies in a read-only
+At startup the control worker requests stored pages with neither kind of
+grant, skipping benchmarks under deletion and preserving pending requests.
+This recovers requests an earlier worker consumed without granting a page.
+
+The worker drains each benchmark separately. For a stored header on a
+benchmark outside deletion, it lists dependencies in a read-only
 repeatable snapshot. It watches the held tasks' families even when the
 score queue is empty. A new queue entry can change the answer's flags
 without changing the header.
@@ -112,6 +117,28 @@ fresh pass. A change that committed before the first watch becomes visible
 in the new snapshot. Once the watches cover the inputs, the worker calls
 `public_rounds_answer` in the same snapshot that listed those inputs.
 
+## Check each audience
+
+A successful signed-in answer takes precedence. Otherwise the worker
+resolves the active owner and checks the [Analyze audiences](adr-0125-authorized-analyze-board-grants.md)
+with `checked_stored_rounds` for the complete page. Without an active owner
+it writes no authorized grants.
+
+1. Check the owner with their current role.
+2. Check an operator with no personal runs.
+3. If a View or Edit share exists, check a contributor with that read grant.
+4. For an unarchived benchmark in a shared organization, check a contributor
+   with membership in that organization.
+
+A sharee may see a private run hidden from the stand-in. On private or
+archived benchmarks, priorities 2–4 therefore require
+every group to be visible to the owner and `rounds_candidates` to return
+an empty list for the owner's unfiltered page. An unknown result or a
+candidate outside that page leaves those audiences without a grant.
+Live public benchmarks use the shared run scope. Viewer-specific checks
+for missing trials bind the reader's identity and share or membership
+on each call.
+
 ## Publish under the withdrawal lock
 
 For registration and publication, a short READ COMMITTED transaction takes
@@ -122,11 +149,10 @@ generation and computation time. A missing or replaced request ends the
 pass for that benchmark. A scope or header mismatch on the same request
 leaves it for retry.
 
-The worker commits the grant or withdrawal, retires obsolete watches and
-acknowledges the matching sequence together. A denied answer on a live
-public benchmark with a header keeps its inputs watched for recovery.
-If the benchmark closes or the header disappears, the worker removes
-its watches. Benchmark and header changes request a new pass directly.
+The worker replaces both sets of grants, retires obsolete watches and
+acknowledges the matching sequence in one commit. Denied pages keep their
+watches. Deletion or a missing header retires them. Benchmark and header
+changes request a new pass directly.
 
 ## Delivery
 

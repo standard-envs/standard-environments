@@ -1,11 +1,10 @@
-"""Register Run scores inputs before answering a signed-in rounds request."""
+"""Register Run scores inputs before answering public and authorized requests."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,16 +13,29 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
+    AuthorizedBenchmarkRounds,
     CustomBenchmark,
     PublicBenchmarkRoundAsk,
     PublicBenchmarkRounds,
     PublicBenchmarkRoundWatch,
+    RunGroup,
     StoredBenchmarkRounds,
 )
-from ge_api.services.custom_benchmark_run_scores import public_rounds_answer
+from ge_api.services import custom_benchmark_run_scores as scores
+from ge_api.services.authorized_analyze_grants import (
+    GRANT_PRIORITY_MEMBER,
+    GRANT_PRIORITY_OWNER,
+    benchmark_audiences,
+    benchmark_sharing,
+)
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.leaderboard_groups import visible_run_scope
 from ge_api.services.public_benchmark_round_inputs import Watch, round_inputs
-from ge_api.services.task_access import public_benchmark
+from ge_api.services.run_group_freshness import rounds_candidates
+from ge_api.services.run_visibility import EVIDENCE_KEY
+from ge_api.services.task_access import is_live_public, public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
+from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +45,7 @@ class _Request:
     """The request token, publication scope and stored page seen together."""
 
     token: int
-    live: bool | None
+    public: bool | None
     generation: int | None
     computed_at: datetime | None
 
@@ -45,7 +57,9 @@ async def _request(session: AsyncSession, benchmark_id: UUID) -> _Request | None
         await session.execute(
             sa.select(
                 ask.request_seq,
-                public_benchmark(),
+                sa.case(
+                    (CustomBenchmark.deletion_started_at.is_(None), public_benchmark())
+                ),
                 header.generation,
                 header.computed_at,
             )
@@ -82,19 +96,106 @@ async def _register(
     )
 
 
+async def _common_scope(
+    session: AsyncSession, benchmark: CustomBenchmark, owner: Principal
+) -> bool:
+    """A stand-in cannot rule out the reader's own extra run or missing trial."""
+    if is_live_public(benchmark):
+        return True
+    outside = sa.exists().where(
+        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+        sa.and_(*visible_run_scope(benchmark, owner)).is_not(True),
+    )
+    if await session.scalar(sa.select(outside)):
+        return False
+    header = await session.get(StoredBenchmarkRounds, benchmark.benchmark_id)
+    assert header is not None
+    candidates = await rounds_candidates(
+        session,
+        benchmark,
+        header.generation,
+        tuple(header.page_trial_ids),
+        owner,
+        None,
+        repeatable=True,
+    )
+    return candidates == []
+
+
+type _Grant = PublicBenchmarkRounds | AuthorizedBenchmarkRounds
+
+
+async def _answers(
+    session: AsyncSession, benchmark: CustomBenchmark, request: _Request
+) -> list[_Grant]:
+    """Prefer the signed-in page, then prove each narrower audience independently."""
+    from ge_api.services.board_keys import _stand_ins
+
+    bid = benchmark.benchmark_id
+    public = await scores.public_rounds_answer(session, benchmark)
+    if public is not None:
+        held, answer = public
+        return [
+            PublicBenchmarkRounds(
+                benchmark_id=bid,
+                key=SIGNED_IN_KEY,
+                generation=held.generation,
+                computed_at=held.computed_at,
+                request_seq=request.token,
+                answer=answer,
+            )
+        ]
+
+    owner = await DatabasePrincipalRepository.read_principal(
+        session, benchmark.owner_id
+    )
+    if owner is None:
+        return []
+    shared, team = (
+        await session.execute(
+            sa.select(*benchmark_sharing()).where(CustomBenchmark.benchmark_id == bid)
+        )
+    ).one()
+    admin = next(p for p, key in _stand_ins() if key == EVIDENCE_KEY)
+    common = await _common_scope(session, benchmark, owner)
+    grants: list[_Grant] = []
+    for priority, key, viewer in benchmark_audiences(
+        benchmark, owner, admin, shared=shared, team=team
+    ):
+        if priority != GRANT_PRIORITY_OWNER and not common:
+            continue
+        checked = await scores.checked_stored_rounds(
+            session, benchmark, viewer, limit=None
+        )
+        if isinstance(checked, str):
+            continue
+        held, page = checked
+        grants.append(
+            AuthorizedBenchmarkRounds(
+                benchmark_id=bid,
+                key=key,
+                priority=priority,
+                organization_id=benchmark.organization_id
+                if priority == GRANT_PRIORITY_MEMBER
+                else None,
+                generation=held.generation,
+                computed_at=held.computed_at,
+                request_seq=request.token,
+                answer=page.model_dump(mode="json"),
+            )
+        )
+    return grants
+
+
 async def _publish(
     session: AsyncSession,
     benchmark_id: UUID,
     request: _Request,
-    answer: dict[str, Any] | None,
+    grants: list[_Grant],
     obsolete: set[Watch],
 ) -> None:
-    """Replace the grant, retire unused inputs and acknowledge the checked token."""
-    watch, grant, ask = (
-        PublicBenchmarkRoundWatch,
-        PublicBenchmarkRounds,
-        PublicBenchmarkRoundAsk,
-    )
+    """Replace the grants, retire unused inputs and acknowledge the checked token."""
+    watch, ask = PublicBenchmarkRoundWatch, PublicBenchmarkRoundAsk
     if obsolete:
         await session.execute(
             sa.delete(watch).where(
@@ -106,18 +207,11 @@ async def _publish(
                 ),
             )
         )
-    await session.execute(sa.delete(grant).where(grant.benchmark_id == benchmark_id))
-    if answer is not None:
-        session.add(
-            grant(
-                benchmark_id=benchmark_id,
-                key=SIGNED_IN_KEY,
-                generation=request.generation,
-                computed_at=request.computed_at,
-                request_seq=request.token,
-                answer=answer,
-            )
+    for grant in (PublicBenchmarkRounds, AuthorizedBenchmarkRounds):
+        await session.execute(
+            sa.delete(grant).where(grant.benchmark_id == benchmark_id)
         )
+    session.add_all(grants)
     await session.execute(
         sa.delete(ask).where(
             ask.benchmark_id == benchmark_id, ask.request_seq == request.token
@@ -144,15 +238,13 @@ async def _serve_rounds(
         )
         seen = {(kind, source) for kind, source in rows}
         inputs: set[Watch] = set()
-        answer = None
-        if request.live and request.generation is not None:
+        grants: list[_Grant] = []
+        if request.public is not None and request.generation is not None:
             inputs = await round_inputs(reader, benchmark_id)
             if inputs <= seen:
                 benchmark = await reader.get(CustomBenchmark, benchmark_id)
                 assert benchmark is not None
-                checked = await public_rounds_answer(reader, benchmark)
-                if checked is not None:
-                    _, answer = checked
+                grants = await _answers(reader, benchmark, request)
 
     async with factory.begin() as writer:
         await writer.execute(sa.text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
@@ -174,7 +266,28 @@ async def _serve_rounds(
         if added := inputs - seen:
             await _register(writer, benchmark_id, added)
         else:
-            await _publish(writer, benchmark_id, request, answer, seen - inputs)
+            await _publish(writer, benchmark_id, request, grants, seen - inputs)
+
+
+_SEED_MISSING_ASKS = sa.text("""
+INSERT INTO public_benchmark_round_asks (benchmark_id)
+SELECT b.benchmark_id FROM custom_benchmarks b
+JOIN stored_benchmark_rounds h USING (benchmark_id)
+WHERE b.deletion_started_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM public_benchmark_rounds p WHERE p.benchmark_id = b.benchmark_id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM authorized_benchmark_rounds a WHERE a.benchmark_id = b.benchmark_id
+  )
+ON CONFLICT DO NOTHING
+""")
+
+
+async def seed_missing_round_asks(factory: async_sessionmaker[AsyncSession]) -> None:
+    """Recover stored headers that a public-only worker left without a grant."""
+    async with factory.begin() as session:
+        await session.execute(_SEED_MISSING_ASKS)
 
 
 async def drain_public_round_asks(
