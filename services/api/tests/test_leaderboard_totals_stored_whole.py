@@ -298,6 +298,11 @@ KEPT = [
     "job_submissions.kind = 'harbor_run'",
     "job_submissions.purged_at IS NULL",
 ]
+DATASET_KEPT = [
+    *KEPT,
+    "(trials.evaluation_config['agent_options']['seats'] IS NULL OR "
+    "trials.evaluation_config['judge']['team_public'] = to_jsonb(true))",
+]
 
 
 def _asks_only(sql: str, conditions: list[str]) -> None:
@@ -376,12 +381,12 @@ def test_an_attempt_the_backfill_looks_for_is_one_the_full_read_counts():
     asked = {
         "dataset": [
             f"({public})",
-            *KEPT,
+            *DATASET_KEPT,
             f"canonical_dataset_tasks.dataset_id = ANY (ARRAY['{owner_id}'])",
         ],
         "benchmark": [f"(NOT ({live}) AND {allowed} OR {shared})", *KEPT],
     }
-    counted = {"dataset": [*KEPT, public], "benchmark": [*KEPT, live, shared]}
+    counted = {"dataset": [*DATASET_KEPT, public], "benchmark": [*KEPT, live, shared]}
     for kind, scope in scopes.items():
         check = _line(attempted[kind]([owner_id]))
         _asks_only(check, asked[kind])
@@ -402,7 +407,7 @@ def test_a_page_not_built_is_woken_for_the_attempts_it_counts():
     by the same attempts as the backfill's check, and by nothing else."""
     conditions = [
         f"({_alone(Trial, public_task_trial_clause())})",
-        *KEPT,
+        *DATASET_KEPT,
         "(trial_outcomes.contributor_user_id = ANY (ARRAY['u1'])"
         " OR trials.evaluation_config_digest = ANY (ARRAY['c1']))",
         "NOT (EXISTS (SELECT * FROM stored_dataset_rounds"
