@@ -1,8 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, normalizeSeatPredicates } from "@/data/leaderboard-filters";
+import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
 import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
 import { benchmarkDetailKind } from "@/lib/benchmark-views";
 import { replaceUrl } from "@/lib/url-view";
@@ -96,7 +96,60 @@ function writeScope(filters?: FacetFilters, groupBy = "", replace = false) {
 export function useWorkflowScope() {
   const url = useSyncExternalStore(subscribe, read, serverSnapshot);
   const scope = useMemo(() => parseScope(url), [url]);
-  return { ...scope, setScope: writeScope };
+  return { ...scope, requestedStep: scope.filters?.step, setScope: writeScope };
+}
+
+type StepDescriptor = { steps: readonly string[]; updatedAt: number; fromZero?: boolean };
+type KnownSteps = {
+  scope: string;
+  steps: readonly string[];
+  zeroAt?: number;
+  restFenceAt?: number;
+  lastRestAt?: number;
+};
+
+/** Apply the URL step wherever the current comparison still offers it. */
+export function useLeaderboardStepFilters(requested: FacetFilters | undefined, scope: string) {
+  const [known, setKnown] = useState<KnownSteps>();
+  const steps = known?.scope === scope ? known.steps : undefined;
+  const filters = useMemo(/** Keep other predicates and leave the shared link intact. */ () => {
+    if (!requested?.step || !steps || steps.includes(requested.step)) return requested;
+    const overall = { ...requested, step: undefined };
+    return hasFacetFilters(overall) ? overall : undefined;
+  }, [requested, steps]);
+
+  const remember = useCallback(/** Compare server versions and browser receipts on separate clocks. */ (answer?: StepDescriptor) => {
+    const displayedAt = Date.now();
+    setKnown((previous) => {
+      if (!answer) return undefined;
+      const current = previous?.scope === scope ? previous : undefined;
+      const { steps, updatedAt, fromZero } = answer;
+      if (fromZero) {
+        if (current?.zeroAt !== undefined && updatedAt <= current.zeroAt) return previous;
+        return { ...current, scope, steps, zeroAt: updatedAt, restFenceAt: displayedAt };
+      }
+      // A new REST answer can arrive in the same millisecond as the Zero display.
+      if (current?.restFenceAt !== undefined && updatedAt < current.restFenceAt) return previous;
+      if (current?.lastRestAt !== undefined && updatedAt <= current.lastRestAt) return previous;
+      return { ...current, scope, steps, lastRestAt: updatedAt };
+    });
+  }, [scope]);
+
+  return [filters, remember] as const;
+}
+
+/** Learn from the committed page, including an empty step list, and forget revoked results. */
+export function useRememberLeaderboardSteps(
+  remember: (answer?: StepDescriptor) => void,
+  read: { data?: { building?: boolean; workflows?: Workflows } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
+  refused: boolean,
+) {
+  const { data, isPlaceholderData, dataUpdatedAt, fromZero } = read;
+  const steps = !isPlaceholderData && !data?.building ? data?.workflows?.steps : undefined;
+  useLayoutEffect(() => {
+    if (refused) remember();
+    else if (steps) remember({ steps, updatedAt: dataUpdatedAt, fromZero });
+  }, [remember, refused, steps, dataUpdatedAt, fromZero]);
 }
 
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */

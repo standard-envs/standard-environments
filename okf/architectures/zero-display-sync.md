@@ -799,6 +799,13 @@ Leaderboard controls pass the same predicates to this cut and the corresponding 
 cache keys include filters while the refusal scope stays shared across every page of a comparison.
 If a filtered row's Details panel opens offline, the REST read uses the same filters and offset.
 
+Standard and Model groups on custom benchmarks and datasets take the step list from the
+results page. Building, placeholder rows and a missing list leave the choice unchanged.
+An empty list switches a requested step to Overall. For the current comparison, the browser
+compares Zero versions by server time and records when it displays each new version.
+A REST receipt must be newer than the last accepted REST receipt and at least as recent
+as that display. A new REST answer can therefore take over in the same millisecond.
+
 ## Stored dataset rounds
 
 Since STA-1019 (2026-12-16, revision `cbb7dcfb00ba`, ADR-0053 part B) a public dataset's stored Standard board is published for signed-in readers. `datasets.rounds({datasetId})` returns the `stored_dataset_rounds` header (`published`, `public_rows`, `stored_at`, `task_count`, `complete_round_count`, `scores_updating`, `scores_stale`) only while `published AND public_rows`, with its rows as two relations. `completedRows` are the complete rows ordered `score desc, completedAt desc, tieRank`, each with its `completed_rounds` row (`round_id`, `latest_analysis_id`) as `completedRound`. `incompleteRows` are the incomplete rows with `has_public_gap`, ordered `coveredTasks desc, roundNumber, completedAt desc, tieRank`: these are the rounds REST's `incomplete_offset` pages. Like `people.names` and `datasetPipelines`, it matches no key, because REST serves the same board to every reader, the signed-out included; a signed-out request for it is refused with 401.

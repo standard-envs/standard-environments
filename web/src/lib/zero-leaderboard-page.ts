@@ -466,11 +466,11 @@ export function hiddenResult<T>(query: UseQueryResult<unknown, Error>): UseQuery
 }
 
 /** Overlay a ready stored page without persisting it or exposing a pre-revocation or refused REST result. */
-export function pageReadResult<T>(query: UseQueryResult<T, Error>, data: T | undefined, freshAfter: number, updatedAt = 0, refused = false): UseQueryResult<T, Error> {
+export function pageReadResult<T>(query: UseQueryResult<T, Error>, data: T | undefined, freshAfter: number, updatedAt = 0, refused = false): UseQueryResult<T, Error> & { fromZero?: true } {
   if (refused) return hiddenResult<T>(query);
-  if (data !== undefined) return { ...query, data, error: null, status: "success", isError: false, isPending: false, isSuccess: true,
+  if (data !== undefined) return { ...query, data, fromZero: true, error: null, status: "success", isError: false, isPending: false, isSuccess: true,
     isLoading: false, isInitialLoading: false, isLoadingError: false, isRefetchError: false, isRefetching: false,
-    isFetching: false, fetchStatus: "idle", isPaused: false, isPlaceholderData: false, dataUpdatedAt: updatedAt } as UseQueryResult<T, Error>;
+    isFetching: false, fetchStatus: "idle", isPaused: false, isPlaceholderData: false, dataUpdatedAt: updatedAt } as UseQueryResult<T, Error> & { fromZero: true };
   if (freshAfter > 0 && query.isPlaceholderData) return hiddenResult<T>(query);
   return query;
 }

@@ -1080,7 +1080,7 @@ it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s r
   expect(screen.getAllByText("0.4200")).toHaveLength(4);
 });
 
-it.each(["dataset", "custom"] as const)("retains a %s Model groups shared step and lets the viewer clear it", async (kind) => {
+it.each(["dataset", "custom"] as const)("applies Overall automatically for a retired %s Model groups step", async (kind) => {
   window.history.replaceState(null, "", "/?view=leaderboard&step=retired&min_score=0.25");
   const workflows = { modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 1 } };
   const { fetch } = mount((url) => {
@@ -1090,10 +1090,8 @@ it.each(["dataset", "custom"] as const)("retains a %s Model groups shared step a
     return page({ workflows, items: [row({ competitor_kind: "single", step_scores: { review: 0.7 } })] });
   }, kind);
 
-  expect(await screen.findByText("No rows match these filters.")).toBeVisible();
-  const step = screen.getByRole("combobox", { name: "Step" });
-  expect(step).toHaveValue("retired");
-  fireEvent.change(step, { target: { value: "" } });
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Step" })).toHaveValue(""));
+  expect(window.location.search).toContain("step=retired");
   expect(await screen.findByRole("cell", { name: "0.4200" })).toBeVisible();
   const reads = setupReads(fetch).filter(([url]) => String(url).includes("/model-groups?"));
   const filters = new URL(reads.at(-1)![0], "http://localhost").searchParams;
@@ -1101,7 +1099,7 @@ it.each(["dataset", "custom"] as const)("retains a %s Model groups shared step a
   expect(filters.has("step")).toBe(false);
 });
 
-it.each(["dataset", "custom"] as const)("restarts %s Model groups pagination when the viewer deselects a step", async (kind) => {
+it.each(["dataset", "custom"] as const)("restarts %s Model groups pagination when a later page retires the step", async (kind) => {
   window.history.replaceState(null, "", "/?view=leaderboard&step=review&min_score=0.25");
   const workflows = { modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 2 } };
   const updated = { ...workflows, steps: ["verify"] };
@@ -1118,8 +1116,7 @@ it.each(["dataset", "custom"] as const)("restarts %s Model groups pagination whe
 
   expect(await screen.findByRole("cell", { name: "0.7000" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  expect(await screen.findByText("No rows match these filters.")).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "" } });
+  await waitFor(() => expect(screen.getByLabelText("Step")).toHaveValue(""));
   expect(await screen.findByRole("cell", { name: /0\.(2800|4200)/ })).toHaveTextContent("0.4200");
   expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
   const reads = setupReads(fetch).filter(([url]) => String(url).includes("/model-groups?"));

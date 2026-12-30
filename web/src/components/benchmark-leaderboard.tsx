@@ -12,7 +12,7 @@ import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { GROUP_OWNERS, groupScopes } from "@/data/leaderboard-group-owners";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useClearWorkflowScope, useWorkflowScope } from "@/lib/workflow-scope-url";
+import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import type { FacetFilters } from "@/lib/leaderboard-facets";
 
@@ -103,7 +103,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
   const [heldCopy, hold] = useState<HeldRound | null>(null);
   const activeHold = heldCopy?.scope === ownerScope ? heldCopy : null;
-  const filters = activeHold ? activeHold.filters : scope.filters;
+  const [applied, rememberSteps] = useLeaderboardStepFilters(scope.filters, ownerScope);
+  const filters = activeHold ? activeHold.filters : applied;
   const filterKey = JSON.stringify([ownerScope, filters]);
   const [priorFilter, setPriorFilter] = useState(filterKey);
   if (priorFilter !== filterKey) {
@@ -137,6 +138,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const removedAt = "withdrawnAt" in leaderboard ? leaderboard.withdrawnAt : undefined;
   const withdrawn = refused || removedAt !== undefined;
   useClearWorkflowScope(identity.userId, { refused, removedAt, hasReplacement: !!page });
+  useRememberLeaderboardSteps(rememberSteps, leaderboard, withdrawn);
   if (withdrawn && activeHold) hold(null);
   const workflows = mergeWorkflows(page?.workflows, fromZero && !summaryRefused ? summary.data?.workflows : undefined);
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;

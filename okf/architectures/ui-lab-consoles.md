@@ -532,10 +532,11 @@ row uses its stored lineup label and opens a roster beside the model cell. The r
 seats' roles, labels, models, reasoning and harness versions. A mixed board exposes counts for All,
 Single, Teams and any Unresolved evidence. When unresolved rows coexist with known single-agent
 rows, the controls also offer Single. Declared multi-step workflows are shown as a capability.
-A Step selector appears on the workflow toolbar when the descriptor names steps or a step is selected.
-It remains available on single-only leaderboards when a shared link still selects a step.
-A selected step adds its score column when the descriptor includes it. Zero and REST apply
-the step in the URL until the viewer changes it. Choosing Overall leaves the other filters in place.
+The toolbar shows Step when the workflow lists steps or the link requests one.
+A selected step adds its score column when the descriptor includes it. If the results
+list omits the requested step, Step shows Overall and subsequent reads apply the same
+score range to the overall score. The address keeps the step so another comparison
+or a later result can restore it. Choosing Overall leaves the other filters in place.
 A filtered Custom Standard page with zero ranked matches names completed configurations,
 and matching in-progress configurations still appear below it. Group by operates on loaded rows,
 keeps their original ranks, and uses the same available fields in the selector and table. Team boards

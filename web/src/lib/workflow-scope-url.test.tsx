@@ -1,7 +1,10 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { invalidFilterText } from "@/data/leaderboard-filters";
-import { useWorkflowScope } from "./workflow-scope-url";
+import type { FacetFilters } from "./leaderboard-facets";
+import { pageReadResult } from "./zero-leaderboard-page";
+import { useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "./workflow-scope-url";
 
 /** Read the selected workflow scope using the same URL convention as a shared link. */
 function readScope(params: Record<string, string>) {
@@ -40,4 +43,76 @@ it.each([
 it.each([ ["role", "role"], ["label:rung", "label:rung"], ["score_bucket", "score_bucket"],
   ["score_band", "score_bucket"], ["label:", ""], ["unknown", ""] ])("reads the %s shared grouping as %s", (group_by, expected) => {
   expect(readScope({ group_by }).groupBy).toBe(expected);
+});
+
+/** One settled workflow summary as carried by a leaderboard page. */
+function descriptor(steps: string[]) {
+  return { workflows: { steps, modes: ["multi_step" as const], roles: [], label_keys: [], counts: { single: 1 } } };
+}
+
+/** Supply a TanStack page receipt with a fixed browser timestamp. */
+function receipt(steps: string[], at: number) {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  return new QueryObserver<ReturnType<typeof descriptor>>(client, { queryKey: ["page"], initialData: descriptor(steps), initialDataUpdatedAt: at }).getCurrentResult();
+}
+
+it("marks the displayed stored descriptor but leaves REST and refused pages unmarked", () => {
+  const rest = receipt(["review"], 300);
+  const stored = descriptor(["verify"]);
+  expect(pageReadResult(rest, stored, 0, 100)).toMatchObject({ fromZero: true, dataUpdatedAt: 100, data: stored });
+  expect(pageReadResult(rest, undefined, 0, 100)).not.toHaveProperty("fromZero");
+  expect(pageReadResult(rest, stored, 0, 100, true)).not.toHaveProperty("fromZero");
+});
+
+it.each([
+  { rest: ["review"], zero: ["verify"], before: "review", after: undefined },
+  { rest: [], zero: ["review"], before: undefined, after: "review" },
+])("accepts a fresh REST receipt at the Zero display time with stored steps $zero", ({ rest, zero, before, after }) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(400);
+  onTestFinished(() => { clock.mockRestore(); });
+  const requested = { step: "review", min_score: 0, max_score: 0.8, include_unscored: true, seat_filters: [{ role: ["builder"] }] };
+  const first = receipt(rest, 300);
+  const { result, rerender } = renderHook((page: ReturnType<typeof receipt>) => {
+    const [filters, remember] = useLeaderboardStepFilters(requested, "comparison");
+    useRememberLeaderboardSteps(remember, page, false);
+    return filters;
+  }, { initialProps: first });
+
+  expect(result.current).toEqual({ ...requested, step: before });
+  rerender(pageReadResult(first, descriptor(zero), 0, 100));
+  expect(result.current).toEqual({ ...requested, step: after });
+  rerender(receipt(rest, 399));
+  expect(result.current?.step).toBe(after);
+  rerender(receipt(rest, 400));
+  expect(result.current).toEqual({ ...requested, step: before });
+  rerender(receipt(zero, 400));
+  expect(result.current?.step).toBe(before);
+  rerender(pageReadResult(first, descriptor(zero), 0, 90));
+  expect(result.current?.step).toBe(before);
+  rerender(pageReadResult(first, descriptor(zero), 0, 101));
+  expect(result.current?.step).toBe(after);
+});
+
+it("ignores Building, placeholder and missing descriptors and forgets a refused step list", () => {
+  const requested = { step: "review" };
+  const empty = receipt([], 300);
+  const next = receipt(["review"], 500);
+  const { result, rerender } = renderHook<FacetFilters | undefined, Parameters<typeof useRememberLeaderboardSteps>[1]>((read) => {
+    const [filters, remember] = useLeaderboardStepFilters(requested, "comparison");
+    useRememberLeaderboardSteps(remember, read, !read.data);
+    return filters;
+  }, { initialProps: empty });
+  expect(result.current).toBeUndefined();
+  rerender({ ...next, data: { ...next.data, building: true } });
+  expect(result.current).toBeUndefined();
+  rerender({ ...next, isPlaceholderData: true });
+  expect(result.current).toBeUndefined();
+  rerender({ ...next, data: {} });
+  expect(result.current).toBeUndefined();
+  rerender(pageReadResult(next, descriptor(["review"]), 0, 100, true));
+  expect(result.current).toEqual(requested);
+  rerender(empty);
+  expect(result.current).toBeUndefined();
+  rerender(next);
+  expect(result.current).toEqual(requested);
 });

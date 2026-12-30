@@ -133,9 +133,9 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   const showSingle = mixed || (unresolved > 0 && (counts.single ?? 0) > 0);
   const { filters, groupBy, setScope } = scope;
   const { fields, value } = workflowGrouping(workflows, groupBy);
-  const clear = filters && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
+  const clear = (filters || scope.requestedStep) && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
   const clearGrouping = groupBy && !value && <Button size="sm" type="button" onClick={() => setScope(filters)}>Clear grouping</Button>;
-  const stepControl = (steps.length > 0 || selectedStep) && <label className="flex items-center gap-2">Step
+  const stepControl = (steps.length > 0 || selectedStep || scope.requestedStep) && <label className="flex items-center gap-2">Step
     <select aria-label="Step" className="input" value={selectedStep} onChange={(event) => setScope({ ...filters, step: event.target.value || undefined }, groupBy)}>
       <option value="">Overall</option>
       {selectedStep && !steps.includes(selectedStep) && <option value={selectedStep}>{selectedStep}</option>}

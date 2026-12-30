@@ -1045,8 +1045,9 @@ Pooled dataset evidence links to its Trial page; its pool id is not a run-group 
 so the view omits the Run link. Unavailable saved task scopes return 409.
 
 For Dataset Standard, the Leaderboard combines the groups response's declared workflow modes with
-observed modes when Zero supplies the rounds. A declared team can open with no rounds. The Step
-selector needs step names. Standard and Model groups share the roster and facet controls.
+observed modes when Zero supplies the rounds. A declared team can open with no rounds. Standard and Model groups
+share the [roster and facet controls](../architectures/ui-lab-consoles.md). A link that names a
+step keeps the Step selector visible even when the comparison lists no steps.
 
 Outside `local`, only the owner starts a dataset pipeline. Classification spends the owner's taxonomy OpenRouter key, or the owner's saved key behind the gateway settings. `POST /dataset-pipelines/{id}/runs` returns 202 when accepted, 403 without owner-key spend, 404 for an unknown definition, 409 when blocked or a run is unfinished (naming the run), and 503 when workflow dispatch fails. The orchestrator also refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 
