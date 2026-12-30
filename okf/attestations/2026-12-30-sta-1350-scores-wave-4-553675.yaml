@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "antigravity/sta-1350-scores-wave-4"
+  at: "2026-12-30T22:40:54.283182Z"
+  kind: reread
+  status: pass
+  method: "Read public_score_adapters.py, public_score_registry.py, benchmark_public_scores.py, and ADR-0120 in full; verified extra_eligibility, task_id_slugify transform order, three Wave 4 registry entries, pinned artifact counts, and live Dev SQL match against extracted JSONL outputs. Did not reverify storage or rollups."

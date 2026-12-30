@@ -84,8 +84,10 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
     records = json.loads(capsys.readouterr().out)
     expected = {
         "appsci-bench": "c3bb5a5c5eb90dfb1e188bee5de93a170144c62c",
+        "automationbench": "4dcfa213b64b1f73a83f25a89aac238cbe431614",
         "bigcodebench-hard": "9e2aebde419579e58d7183136184b0071faac3a3",
         "cad-silent-failure-bench": "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369",
+        "deepsearchqa": "1a01f157ada5b267cdaa50e134ac936b3ebb13de",
         "distdebug-bench": "7f33ae27797ceb40e0017c71afd32ee7af702e85",
         "humanevalfix": "9e2aebde419579e58d7183136184b0071faac3a3",
         "longtail-swe": "dfd6075c56b7841b9c254cc70a57e39c1df0076c",

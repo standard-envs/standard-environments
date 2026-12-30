@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ _SECONDS_PER_UNIT = {
     RuntimeUnit.MINUTES: 60.0,
     RuntimeUnit.HOURS: 3600.0,
 }
+_NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]+")
 
 
 def _label(value: object, field_name: str) -> str:
@@ -237,8 +239,8 @@ class PublicScoreResult:
 class PublicScoreFieldMap:
     """Map one upstream row schema to task, model, score and optional timing.
 
-    A valid string task id takes `task_id_prefix`, then `task_id_map` joined
-    with `task_id_from_col`, then `task_id_lowercase`. Absent keys pass through.
+    Valid string task IDs apply prefix, map (with `task_id_from_col`),
+    slugify, then lowercase. Absent map keys pass through.
     """
 
     task_id_col: str
@@ -250,10 +252,12 @@ class PublicScoreFieldMap:
     records_key: str | None = None
     eligibility_col: str | None = None
     eligible_values: frozenset[str] = frozenset()
+    extra_eligibility: tuple[tuple[str, frozenset[str | bool]], ...] = ()
     task_id_prefix: str | None = None
     task_id_map: Mapping[str, str] | None = None
     task_id_from_col: str | None = None
     task_id_from_sep: str | None = None
+    task_id_slugify: bool = False
     task_id_lowercase: bool = False
     file_glob: str | None = None
 
@@ -263,6 +267,12 @@ class PublicScoreFieldMap:
             raise ValueError("runtime_col and runtime_unit must be set together")
         if (self.eligibility_col is None) != (not self.eligible_values):
             raise ValueError("eligibility_col and eligible_values must be set together")
+        for col, allowed in self.extra_eligibility:
+            _label(col, "extra_eligibility column")
+            if not allowed or any(type(v) not in (str, bool) for v in allowed):
+                raise ValueError(
+                    "extra_eligibility values must be non-empty strings or booleans"
+                )
         for value in (self.task_id_col, self.model_col, self.score_col):
             _label(value, "required column")
         for optional_col in (self.runtime_col, self.records_key, self.eligibility_col):
@@ -431,7 +441,7 @@ def _resolve_mapped_paths(path: Path, mapping: PublicScoreFieldMap) -> list[Path
 
 
 def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
-    """Apply prefix, map and case fold to one valid string task id."""
+    """Apply prefix, map, slugify and case fold to one valid string task id."""
     task_id = _value(row, mapping.task_id_col)
     if not (isinstance(task_id, str) and task_id.strip() and "\0" not in task_id):
         return task_id
@@ -444,9 +454,16 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
             key = f"{task_id}{mapping.task_id_from_sep}{extra}"
     if mapping.task_id_map is not None and key in mapping.task_id_map:
         task_id = mapping.task_id_map[key]
+    if mapping.task_id_slugify:
+        task_id = _NON_ALNUM_RE.sub("-", task_id).strip("-")
     if mapping.task_id_lowercase:
         task_id = task_id.lower()
     return task_id
+
+
+def _matches_eligibility(value: object, allowed: frozenset[str | bool]) -> bool:
+    """Match a string or boolean cell without treating ints as booleans."""
+    return any(type(item) is type(value) and item == value for item in allowed)
 
 
 def _mapped_rows(
@@ -463,6 +480,12 @@ def _mapped_rows(
                 ):
                     yield None
                     continue
+            if any(
+                not _matches_eligibility(_value(row, col), allowed)
+                for col, allowed in mapping.extra_eligibility
+            ):
+                yield None
+                continue
             task_id = _transform_task_id(row, mapping)
             yield _ScoreRow(
                 task_id,

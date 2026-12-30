@@ -50,6 +50,7 @@ def test_cli_benchmark_sources_lists_pinned_general_sources(
     records = json.loads(capsys.readouterr().out)
     expected = {
         "agentvqa": "f3f353d887b1b2c5e683dd983ff2da379e3b82a7",
+        "aider-polyglot": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
         "enterprise-bench-l1-l2-v2": "caaa5e633c8c2d9dfd346a339fe7f62a949754b8",
         "facebook/BigOBench": "bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9",
         "gaia": "b8292cc23aefaee94c94fc8ebff85ed51468c459",
@@ -740,3 +741,32 @@ def test_swtbench_filters_to_verified_and_groups_model_details(tmp_path: Path) -
         {"GPT-5": 0.8065, "GPT-5-mini": 0.624}
     )
     assert json.loads(export.report_json)["excluded_rows"] == 1
+
+
+def test_aider_polyglot_scales_pass_rate_2_and_averages_duplicate_models(
+    tmp_path: Path,
+) -> None:
+    """Scale pass_rate_2 from [0, 100], average repeat models, and median runtime."""
+    artifact = tmp_path / "polyglot_leaderboard.yml"
+    artifact.write_text(
+        "- model: Alpha\n"
+        "  pass_rate_2: 50.0\n"
+        "  seconds_per_case: 40.0\n"
+        "- model: Beta\n"
+        "  pass_rate_2: 8.0\n"
+        "  seconds_per_case: 20.0\n"
+        "- model: Beta\n"
+        "  pass_rate_2: 16.0\n"
+        "  seconds_per_case: 60.0\n",
+        encoding="utf-8",
+    )
+    export = extract_benchmark_public_scores(
+        get_benchmark_public_score_source("aider-polyglot"), artifact
+    )
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.split_name == ""
+    assert record.score_unit == "pass_rate"
+    assert record.per_model_scores == pytest.approx({"Alpha": 0.5, "Beta": 0.12})
+    assert record.typical_runtime_sec == pytest.approx(40.0)
+    assert record.runtime_field_name == "seconds_per_case"
+    assert record.runtime_unit == "seconds"

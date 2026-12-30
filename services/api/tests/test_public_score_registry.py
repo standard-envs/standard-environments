@@ -373,3 +373,78 @@ def test_wildbench_combines_model_files_and_scales_wb_scores(tmp_path: Path) -> 
         {"alpha": 0, "beta": 2 / 3, "gamma": 1}
     )
     assert json.loads(export.report_json)["multi_model_task_count"] == 1
+
+
+def test_automationbench_slugifies_task_names_and_keeps_binary_pass(
+    tmp_path: Path,
+) -> None:
+    """Slugify dot/underscore task IDs, keep binary passed, and median model_time_s."""
+    artifact = tmp_path / "tasks_all.csv"
+    artifact.write_text(
+        "task_name,model,passed,score,model_time_s\n"
+        "Sales.Update_Contact_Phone,base,0,0.5,120.0\n"
+        "Sales.Update_Contact_Phone,gemma,1,1.0,240.0\n",
+        encoding="utf-8",
+    )
+    export = extract_public_scores(get_public_score_source("automationbench"), artifact)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "sales-update-contact-phone"
+    assert record["score_unit"] == "binary_pass"
+    assert record["per_model_scores"] == {"base": 0.0, "gemma": 1.0}
+    assert record["typical_runtime_sec"] == 180.0
+    assert record["runtime_field_name"] == "model_time_s"
+    assert record["runtime_unit"] == "seconds"
+
+
+def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
+    tmp_path: Path,
+) -> None:
+    """Keep completed rows, map deepsearchqa-N to dsqa-NNN, and convert ms to s."""
+    artifact = tmp_path / "results.jsonl"
+    rows = [
+        {
+            "taskId": "deepsearchqa-5",
+            "model": "minimax/minimax-m3",
+            "score": 0.75,
+            "durationMs": 4000,
+            "status": "completed",
+            "gradable": True,
+        },
+        {
+            "taskId": "deepsearchqa-5",
+            "model": "minimax/minimax-m3",
+            "score": 0.25,
+            "durationMs": 6000,
+            "status": "completed",
+            "gradable": True,
+        },
+        {
+            "taskId": "deepsearchqa-5",
+            "model": "minimax/minimax-m3",
+            "score": 0.0,
+            "durationMs": 1000,
+            "status": "completed",
+            "gradable": False,
+        },
+        {
+            "taskId": "deepsearchqa-5",
+            "model": "",
+            "score": 0.0,
+            "durationMs": 9000,
+            "status": "timed_out",
+            "gradable": True,
+        },
+    ]
+    artifact.write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
+    )
+    export = extract_public_scores(get_public_score_source("deepsearchqa"), artifact)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    report = json.loads(export.report_json)
+    assert record["task_name"] == "dsqa-005"
+    assert record["score_unit"] == "normalized_0_1"
+    assert record["per_model_scores"] == pytest.approx({"minimax/minimax-m3": 0.5})
+    assert record["typical_runtime_sec"] == 5.0
+    assert record["runtime_field_name"] == "durationMs"
+    assert record["runtime_unit"] == "milliseconds"
+    assert report["excluded_rows"] == 2
