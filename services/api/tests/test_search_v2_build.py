@@ -1370,3 +1370,79 @@ async def test_streaming_publish_releases_writer_off_loop_on_commit_error_and_ca
 
     assert [name for name, _ in cancel_events] == ["drop", "remove"]
     assert cancel_events[0][1] != loop_thread
+
+
+async def test_streaming_publish_logs_commit_ms_separately_from_benchmark_and_scan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """commit_ms covers only task_writer.commit(), not benchmark write or byte scan."""
+    clock = [100.0]
+    monkeypatch.setattr(build.time, "monotonic", lambda: clock[0])
+
+    orig_commit = build._OffLoopTaskWriter.commit
+    orig_write_bench = build._write_benchmark_index
+    orig_unpacked = build._unpacked_bytes
+    orig_store = build._store_pair_and_manifest
+
+    async def timed_commit(self: build._OffLoopTaskWriter) -> None:
+        clock[0] += 0.25
+        await orig_commit(self)
+
+    def timed_write_bench(*args: Any, **kwargs: Any) -> None:
+        clock[0] += 0.5
+        orig_write_bench(*args, **kwargs)
+
+    def timed_unpacked(target: Path) -> int:
+        clock[0] += 0.25
+        return orig_unpacked(target)
+
+    async def timed_store(
+        *args: Any, **kwargs: Any
+    ) -> tuple[build.SearchV2Manifest, str]:
+        clock[0] += 0.125
+        return await orig_store(*args, **kwargs)
+
+    monkeypatch.setattr(build._OffLoopTaskWriter, "commit", timed_commit)
+    monkeypatch.setattr(build, "_write_benchmark_index", timed_write_bench)
+    monkeypatch.setattr(build, "_unpacked_bytes", timed_unpacked)
+    monkeypatch.setattr(build, "_store_pair_and_manifest", timed_store)
+
+    session = MagicMock(spec=AsyncSession)
+    session.__aenter__.return_value = session
+    dialect = postgresql.dialect()
+
+    async def execute(statement: object) -> MagicMock | None:
+        if not isinstance(statement, sa.Select):
+            return None
+        sql = str(statement.compile(dialect=dialect))
+        if "FROM search_v2_revisions" in sql:
+            res = MagicMock()
+            res.one.return_value = (1, 1)
+            return res
+        res = MagicMock()
+        res.all.return_value = []
+        return res
+
+    session.execute.side_effect = execute
+    session.stream.return_value = _FakePartitionStream([])
+
+    with caplog.at_level("INFO", logger=build.logger.name):
+        await build.publish_search_v2_index(
+            MagicMock(return_value=session),
+            LocalFileStorage(tmp_path / "cas"),
+            tmp_path / "build",
+        )
+
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if "search v2 index published:" in record.getMessage()
+    ]
+    assert len(messages) == 1
+    msg = messages[0]
+    assert "commit_ms=250 " in msg, msg
+    assert "benchmark_ms=500 " in msg, msg
+    assert "upload_ms=125 " in msg, msg
+    assert "total_ms=1125" in msg, msg

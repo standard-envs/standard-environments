@@ -494,6 +494,10 @@ async def publish_search_v2_index(
 
                 task_stream = await session.stream(build_task_snapshot_query())
                 try:
+                    # Stream directly into Tantivy inside the read-only tx (matching
+                    # catalog_search_build.read_catalog_into): spooling 410k tasks
+                    # would re-introduce the OOM/tmpfs exhaustion, the SHARE lock is
+                    # already released, and commit/merge runs after the tx closes.
                     async for rows in task_stream.partitions(_BATCH_ROWS):
                         batch_keys = [(row.task_id, str(row.digest)) for row in rows]
                         task_metrics = await load_task_search_metrics_for_audience(
@@ -512,7 +516,9 @@ async def publish_search_v2_index(
             memberships.clear()
             commit_started = time.monotonic()
             await task_writer.commit()
+            commit_ms = _elapsed_ms(commit_started)
 
+        benchmark_started = time.monotonic()
         await shielded_thread(
             _write_benchmark_index,
             target,
@@ -520,8 +526,8 @@ async def publish_search_v2_index(
             benchmark_metrics,
             counts,
         )
+        benchmark_ms = _elapsed_ms(benchmark_started)
         unpacked_bytes = await shielded_thread(_unpacked_bytes, target)
-        commit_ms = _elapsed_ms(commit_started)
         upload_started = time.monotonic()
         manifest, digest = await _store_pair_and_manifest(
             target,
@@ -537,7 +543,7 @@ async def publish_search_v2_index(
     logger.info(
         "search v2 index published: digest=%s content_gen=%d access_gen=%d "
         "benchmarks=%d tasks=%d memberships=%d unpacked_bytes=%d "
-        "snapshot_ms=%d commit_ms=%d upload_ms=%d total_ms=%d",
+        "snapshot_ms=%d commit_ms=%d benchmark_ms=%d upload_ms=%d total_ms=%d",
         digest,
         manifest.content_generation,
         manifest.access_generation,
@@ -547,6 +553,7 @@ async def publish_search_v2_index(
         manifest.unpacked_bytes,
         snapshot_ms,
         commit_ms,
+        benchmark_ms,
         upload_ms,
         _elapsed_ms(started_at),
     )
