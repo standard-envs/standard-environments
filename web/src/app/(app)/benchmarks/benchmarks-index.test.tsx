@@ -215,13 +215,13 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByText("UNKNOWN")).not.toBeInTheDocument();
   });
 
-  it("lays the cards out one column, two from sm and three from lg (STA-290)", async () => {
+  it("wraps cards as the available space changes, keeping empty columns", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH));
 
     renderPage();
 
     const grid = (await screen.findByRole("article")).parentElement as HTMLElement;
-    expect(grid).toHaveClass("grid", "sm:grid-cols-2", "lg:grid-cols-3");
+    expect(grid).toHaveClass("grid", "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]");
   });
 
   it("keys the license and derived chips apart when a license reads \"derived\" (STA-290)", async () => {

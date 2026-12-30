@@ -287,6 +287,7 @@ covers:
   - "web/src/data/custom-benchmarks-hooks.ts"
   - "web/src/components/custom-benchmark-cards.tsx"
   - "web/src/components/benchmark-card-parts.tsx"
+  - "web/src/components/ui/tile-grid.tsx"
   - "web/src/app/(app)/benchmarks/custom/[[]id]/page.tsx"
   - "web/src/app/(app)/benchmarks/custom/[[]id]/custom-benchmark-detail.tsx"
   - "web/src/components/lazy-tabs.tsx"
@@ -452,8 +453,8 @@ The fork dialog uses `visibility` because admins can edit a published benchmark 
 `locked` is false. See [Forking](#forking).
 
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
-one domain and one capability select. The count (`N benchmarks`, `N found` under a filter) sits on a line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291). Cards sit three across from the `lg` breakpoint, two from `sm`, one below, the
-same grid the Library uses (`BENCHMARK_CARD_GRID`). A card, here and under My benchmarks, shows its task count, a
+one domain and one capability select. The count (`N benchmarks`, `N found` under a filter) sits on a line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291). Community and My benchmarks use the same `TileGrid` as the Library.
+Cards wrap to fit their container and stay within 28rem each. A card, here and under My benchmarks, shows its task count, a
 description clamped to two lines, and its primary domain and capabilities as two chips and a `+N` chip whose title names
 the rest (2026-12-02, STA-290). A chip wider than its row truncates its label and keeps the whole label in its `title`. React keys each chip by its axis and term key, since the registry may list one label on two axes. The detail header lists every domain and capability. A Library | Community switch sits beside Start A Campaign on the
 Library and on the Community page, and the same switch inside Start A Campaign picks either kind of

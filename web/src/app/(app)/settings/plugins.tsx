@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
+import { Tile, TileGrid } from "@/components/ui/tile-grid";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { PersonName } from "@/components/person-name";
 import { RefinementSessions } from "@/components/refinement-sessions";
@@ -166,12 +167,12 @@ export function Plugins() {
         <p className="text-[13px] text-muted">No plugins are open to everyone right now.</p>
       ) : null}
       {plugins.data?.length ? (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <TileGrid as="ul">
           {plugins.data.map((plugin) => (
-            <li key={plugin.plugin} className="min-w-0">
+            <Tile as="li" key={plugin.plugin} className="transition-colors hover:border-accent hover:bg-elev">
               <button
                 type="button"
-                className="surface-card flex h-full w-full flex-col gap-3 p-4 text-left transition-colors hover:border-accent hover:bg-elev"
+                className="flex h-full w-full flex-col gap-3 p-4 text-left"
                 onClick={() => router.push(pluginSettingsHref(plugin.plugin))}
               >
                 <span className="flex min-w-0 items-start gap-3">
@@ -186,9 +187,9 @@ export function Plugins() {
                   <PluginChips plugin={plugin} admin={capabilities.isAdmin} />
                 </span>
               </button>
-            </li>
+            </Tile>
           ))}
-        </ul>
+        </TileGrid>
       ) : null}
       <HarborChecksTile />
     </div>
@@ -211,11 +212,11 @@ function HarborChecksTile() {
   const launch = saved.data?.launch;
   const setUp = saved.data ? isSet(saved.data) : false;
   return (
-    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-      <li className="min-w-0">
+    <TileGrid as="ul">
+      <Tile as="li" className="transition-colors hover:border-accent hover:bg-elev">
         <Link
           href={pluginSettingsHref(HARBOR_CHECKS.plugin)}
-          className="surface-card flex h-full w-full flex-col gap-3 p-4 text-left transition-colors hover:border-accent hover:bg-elev"
+          className="flex h-full w-full flex-col gap-3 p-4 text-left"
         >
           <span className="flex min-w-0 items-start gap-3">
             <PluginBadge plugin={HARBOR_CHECKS} />
@@ -231,8 +232,8 @@ function HarborChecksTile() {
             ) : null}
           </span>
         </Link>
-      </li>
-    </ul>
+      </Tile>
+    </TileGrid>
   );
 }
 

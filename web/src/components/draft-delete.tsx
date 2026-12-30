@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { TaskLabel } from "@/components/task-label";
+import { Tile } from "@/components/ui/tile-grid";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import {
@@ -137,10 +138,10 @@ export function DraftCard({
 }) {
   const removal = useDraftDeletion(draft.draftId, onDeleted);
   return (
-    <li data-draft-row="" className="relative flex flex-col gap-1">
+    <Tile as="li" data-draft-row="" className="relative gap-1 transition-all hover:-translate-y-px hover:border-accent/45">
       <Link
         href={`/tasks/drafts/${draft.draftId}`}
-        className="block rounded-xl border border-border-soft bg-panel px-3 py-2.5 pr-10 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
+        className="block flex-1 rounded-[inherit] px-3 py-2.5 pr-10 hover:bg-elev"
       >
         <TaskLabel org={draft.org} name={draft.name} people={people} />
         <span className="ml-2 font-mono text-[10.5px] text-faint">
@@ -175,6 +176,6 @@ export function DraftCard({
           {removal.error}
         </span>
       ) : null}
-    </li>
+    </Tile>
   );
 }

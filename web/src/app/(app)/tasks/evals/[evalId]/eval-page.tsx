@@ -340,6 +340,7 @@ function Task({ userId, evalId, block, variation, retryOf, team, why }: {
   const reasonOf = (round: EvalRound, at: number) =>
     said.filter((each) => each.number === round.number)[block.rounds.slice(0, at).filter((one) => one.number === round.number).length];
   return (
+    // eslint-disable-next-line tiles/tile-card -- The rounds for one task form a row list with a linked heading.
     <section
       id={task ? taskAnchor(task.id) : undefined}
       aria-label={block.name}

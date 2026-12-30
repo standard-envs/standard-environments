@@ -1,8 +1,5 @@
 import { Chip, type ChipProps } from "@/components/ui/chip";
 
-/** The columns of every benchmark card grid: one, two from `sm`, three from `lg`. */
-export const BENCHMARK_CARD_GRID = "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
-
 /** Chips a card shows before "+N" names the rest: STA-290 (2026-12-02) asked for compact cards three across. */
 const CARD_CHIP_LIMIT = 2;
 

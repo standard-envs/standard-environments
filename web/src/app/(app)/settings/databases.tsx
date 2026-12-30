@@ -349,6 +349,7 @@ export function Databases() {
         {grouped.map(([wfId, group]) => {
           const hasWorkflowDefault = group.items.some((each) => each.lane === "");
           return (
+            // eslint-disable-next-line tiles/tile-card -- Each workflow groups its database rows under one heading.
             <section key={wfId} aria-label={group.name} className="surface-card">
               <header className="flex items-center justify-between gap-2 rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
                 <Link

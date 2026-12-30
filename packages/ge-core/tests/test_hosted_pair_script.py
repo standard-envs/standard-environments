@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 from hosted_image_test_support import _git
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -567,3 +568,31 @@ def test_public_side_treats_cloud_run_identity_as_hosted_coupled(
     assert f"{calls[1]['se_core_dir']}/packages/ge-cloud-run-identity/src" in calls[1][
         "mypypath"
     ].split(":")
+
+
+def test_hosted_lint_uses_the_checked_snapshot_and_propagates_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lint error in the pushed hosted tree stops the suite."""
+    runner = _load_runner()
+    core = tmp_path / "core"
+    hosted = tmp_path / "hosted"
+    snapshot = tmp_path / "snapshot"
+    core.mkdir()
+    hosted.mkdir()
+    (core / "revision").write_text("pushed", encoding="utf-8")
+    (snapshot / "scripts").mkdir(parents=True)
+    (snapshot / "scripts/lint_hosted_web.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "assert Path('scripts/lint_hosted_web.py').is_file()\n"
+        "revision = Path(os.environ['SE_CORE_DIR']) / 'revision'\n"
+        "assert revision.read_text() == 'pushed'\n"
+        "raise SystemExit(7)\n",
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    _write_recording_uv(bin_dir, tmp_path / "uv.jsonl")
+    monkeypatch.setenv("PATH", _runner_env(bin_dir, {})["PATH"])
+    assert runner._run_private_suite(snapshot, hosted, core) == 7

@@ -2,6 +2,8 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+import tileCard from "./eslint-rules/tile-card.mjs";
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -88,6 +90,13 @@ const eslintConfig = defineConfig([
         },
       ],
     },
+  },
+
+  {
+    files: ["src/**/*.tsx"],
+    ignores: ["src/**/*.test.tsx", "src/**/*.test-support.tsx"],
+    plugins: { tiles: { rules: { "tile-card": tileCard } } },
+    rules: { "tiles/tile-card": "error" },
   },
 
   // Committed, generated declarations: Next.js writes next-env.d.ts, and credential-patterns-types.test.ts

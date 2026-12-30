@@ -53,6 +53,15 @@ afterEach(() => {
 });
 
 describe("TaskOrgs", () => {
+  it("keeps a single organization in a capped column even when the row has room", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response({ orgs: [org()], github_organizations: [] })));
+    mount();
+
+    const tile = await screen.findByRole("article", { name: "Org general-environments" });
+    expect(tile).toHaveClass("max-w-[28rem]");
+    expect(tile.parentElement).toHaveClass("grid", "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]");
+  });
+
   it("creates an org from its name and display name", async () => {
     const fetchMock = vi
       .fn()

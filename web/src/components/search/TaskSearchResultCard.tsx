@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { Chip } from "@/components/ui/chip";
+import { Tile } from "@/components/ui/tile-grid";
 import { cn, formatSeconds } from "@/lib/utils";
 
 import { SearchMatchReasonBadge } from "./SearchMatchReasonBadge";
@@ -65,7 +66,7 @@ export function TaskSearchResultCard({
   const mcps = hit.mcps ?? [];
 
   return (
-    <article className={cn("surface-card flex flex-col gap-2 p-3.5", className)}>
+    <Tile className={cn("gap-2 p-3.5", className)}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           <h3 className="break-words text-[14px] font-semibold tracking-[-0.02em] text-text" title={heading}>
@@ -131,6 +132,6 @@ export function TaskSearchResultCard({
           ) : null}
         </div>
       ) : null}
-    </article>
+    </Tile>
   );
 }

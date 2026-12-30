@@ -118,6 +118,8 @@ Launch still requires the original usable credential. See
 
 ## What a campaign shows that other pages hide
 
+Each nonempty section on the Campaigns page uses a `TileGrid`. A campaign occupies one tile, even when it is the sole entry in its section.
+
 These are stated here under OKF rule 3.
 
 - **Names.** The board shows each contributor's display name beside their tasks, to every signed-in user, and never an email. A converted round's carried tiles name whoever ran each trial, as the round's own panel already does. A trial page and a trial read still hide `submitted_by`.
