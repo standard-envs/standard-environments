@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider, defaultScheduler, notifyManager } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { DatasetSummary } from "@/data/dataset-client";
@@ -17,15 +16,14 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
-import { IdentityProvider } from "@/lib/identity";
 import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
-import { ZeroReadProvider, zeroPackage } from "@/lib/zero-reads";
-import { connectTo, listenerOf, resetSync, sync, syncJwt, zeroModule } from "@/lib/zero-reads.test-support";
+import { connectTo, listenerOf, resetSync, sync } from "@/lib/zero-reads.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { BenchmarkLeaderboard } from "./benchmark-leaderboard";
+import { APEX_AGENTS, JUDGE, boardListener, completionProgress, keyedProgress, renderLeaderboard, renderWithZero, settledBoard, zeroCompleted } from "./benchmark-leaderboard.test-support";
 
 vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
 vi.mock("../../../services/zero/src/queries", async (importOriginal) => ({
@@ -51,32 +49,6 @@ function mockLeaderboard() {
   });
   return read;
 }
-
-/** Render one benchmark's leaderboard with an inspectable query client. */
-function renderLeaderboard() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  /** Gives the rendered leaderboard the test's query client. */
-  const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  return { ...render(<BenchmarkLeaderboard datasetId={APEX_AGENTS.id} />, { wrapper: Wrapper }), client };
-}
-
-const APEX_AGENTS: DatasetSummary = {
-  id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
-  org: "mercor",
-  name: "apex-agents",
-  version: "1.0.0",
-  taskCount: 480,
-  scoredRunCount: 3,
-  licenseExpression: "CC-BY-4.0",
-  sourceRevision: "abc1234",
-  description: "Long-horizon tasks for autonomous workplace agents.",
-  sourcePublishedAt: "2026-06-18T21:09:53Z",
-  derived: false,
-};
 
 const AGENCY_BENCH: DatasetSummary = {
   id: "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22",
@@ -642,39 +614,6 @@ describe("BenchmarkLeaderboard", () => {
   });
 
   describe("Complete this round", () => {
-    /** The progress of round 1 with 236 of 240 tasks covered and four still missing. */
-    const completionProgress = (): datasetApi.DatasetLeaderboardProgress => ({
-      configuration: {
-        digest: `sha256:${"c".repeat(64)}`,
-        modelProvider: "openai",
-        modelName: "gpt-6.1-sol",
-        modelQuantization: null,
-        harness: "codex",
-        harnessVersion: "0.159.2",
-        reasoningEffort: "high",
-        agentOptions: { reasoning_effort: "high" },
-        credentialSource: "byo_oauth" as const,
-        judges: [{
-          backend: "claude-code",
-          model: "claude-haiku-4-5-20251001",
-          effort: "provider_default",
-          modelQuantization: null,
-          credentialSource: "byo_oauth" as const,
-          credentialProvider: "anthropic",
-          trialCount: 1,
-        }],
-      },
-      contributors: [{ name: "Ada", taskCount: 236 }],
-      roundNumber: 1,
-      coveredTaskCount: 236,
-      olderVersionTaskCount: 0,
-      taskCount: 240,
-      latestCompletedAt: "2026-10-01T10:00:00Z",
-      missingTaskTotal: 4,
-      missingTaskLimit: 20,
-      missingTaskOffset: 0,
-      missingTasks: [],
-    });
     /** Opens the leaderboard with *progress* as its nearest incomplete round. */
     const showRound = async (
       progress: datasetApi.DatasetLeaderboardProgress = completionProgress(),
@@ -687,16 +626,6 @@ describe("BenchmarkLeaderboard", () => {
       });
       const { client } = renderLeaderboard();
       return { read, client };
-    };
-    // Review finding (file length) shown invalid: length alone is not a defect here, so the
-    // held-round tests stay beside the other BenchmarkLeaderboard tests for the component they cover.
-    /** Round `roundNumber` with `covered` tasks done, keyed as the API sends every round. */
-    const keyedProgress = (roundNumber: number, covered: number): datasetApi.DatasetLeaderboardProgress => {
-      const progress = completionProgress();
-      return {
-        ...progress, roundNumber, coveredTaskCount: covered, missingTaskTotal: progress.taskCount - covered,
-        roundKey: { config_digest: progress.configuration.digest, round_pool: "community", round_number: roundNumber },
-      };
     };
     /** Delivers a `leaderboard:<dataset>` wake to the page, which re-reads with the read mock's answer. */
     const deliverWake = async (client: QueryClient) => {
@@ -1919,14 +1848,6 @@ describe("BenchmarkLeaderboard", () => {
   });
 });
 
-/** A settled page of completed rounds, empty unless *over* says otherwise. */
-function settledBoard(over: Partial<datasetApi.DatasetLeaderboardPage> = {}): datasetApi.DatasetLeaderboardPage {
-  return {
-    total: 0, limit: 500, offset: 0, taskCount: 480, items: [],
-    incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null, ...over,
-  };
-}
-
 /** Open the leaderboard with its board cached and the reread failing with *status*, as a fresh page view. */
 async function openRetained(status: number, message: string): Promise<void> {
   mockLeaderboard().mockResolvedValueOnce(settledBoard()).mockRejectedValue(Object.assign(new Error(message), { status }));
@@ -1981,29 +1902,6 @@ it.each(markCases("benchmark-leaderboard"))("sends $marks page_load with $state"
 describe("BenchmarkLeaderboard Zero reads", () => {
   const ROUND_KEY_A = { config_digest: `sha256:${"a".repeat(64)}`, round_pool: "community", round_number: 1 };
   const ROUND_KEY_B = { config_digest: `sha256:${"b".repeat(64)}`, round_pool: "community", round_number: 1 };
-  const JUDGE = { backend: "openai", model: "gpt-5", effort: "high", model_quantization: null, trial_count: 4 };
-
-  /** Build a wire-shaped Zero completed row. */
-  function zeroCompleted(modelName: string, roundNumber = 1) {
-    return {
-      rowId: `c-${modelName}-${roundNumber}`,
-      roundId: null,
-      completedRound: null,
-      publicRow: {
-        configuration: {
-          digest: `sha256:${"a".repeat(64)}`, model_provider: "openai", model_name: modelName,
-          model_quantization: null, model_parameters: null, model_load_settings: null,
-          harness: "codex", harness_version: "0.100.0", reasoning_effort: "high", effective_reasoning_effort: "high",
-          agent_options: {}, judges: [JUDGE],
-        },
-        contributor_shares: [{ user_id: "user-1", attributed: true, task_count: 4 }],
-        round_number: roundNumber, score: 0.8, completed_at: "2026-12-01T01:30:00Z", task_count: 4,
-        retained_metrics: null, cost_usd: 0.4, cost_covered_tasks: 4, runtime_seconds: 12, runtime_covered_tasks: 4,
-        attempt_count: 4, imported_task_count: 0, older_version_task_count: 0,
-      },
-    };
-  }
-
   /** Build a wire-shaped Zero incomplete row with missing ordinals. */
   function zeroIncomplete(rowId: string, roundKey: typeof ROUND_KEY_A, covered: number, missingOrdinals: number[]) {
     return {
@@ -2036,30 +1934,6 @@ describe("BenchmarkLeaderboard Zero reads", () => {
     };
   }
 
-  /** Mount `BenchmarkLeaderboard` with real Zero and live providers enabled. */
-  function renderWithZero() {
-    installFakeEventSource();
-    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-    sync.userId = "dev-contributor";
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("viewer", "dev-contributor"), permissions_generation: 4 })));
-    vi.spyOn(zeroPackage, "load").mockResolvedValue(zeroModule as unknown as Awaited<ReturnType<typeof zeroPackage.load>>);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    return {
-      client,
-      ...render(
-        <LiveQueryProvider client={client}>
-          <IdentityProvider initialIdentity={{ userId: "dev-contributor", role: "contributor", displayName: "Dev", canReview: false, email: "dev@example.test" }}>
-            <ZeroReadProvider>
-              <BenchmarkLeaderboard datasetId={APEX_AGENTS.id} />
-            </ZeroReadProvider>
-          </IdentityProvider>
-        </LiveQueryProvider>,
-      ),
-    };
-  }
-
-  /** Current Zero listener for `datasets.rounds` on `APEX_AGENTS`. */
-  const boardListener = () => listenerOf({ rounds: { datasetId: APEX_AGENTS.id } });
   /** Current Zero listener for `canonicalBenchmarks.membersByOrdinals` on `APEX_AGENTS`. */
   const membersListener = (ordinals: number[]) => listenerOf({ membersByOrdinals: { datasetId: APEX_AGENTS.id, ordinals } });
   /** Current Zero listener for `people.names`. */

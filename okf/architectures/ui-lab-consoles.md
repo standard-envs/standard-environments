@@ -14,6 +14,10 @@ timestamp: "2026-10-12T00:13:34.463797+00:00"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/live_trajectory.py"
+  - resource: "web/src/components/team-analytics/team-facet-bar.tsx"
+  - resource: "web/src/components/team-analytics/team-roster-disclosure.tsx"
+  - resource: "web/src/components/team-analytics/workflow-table.tsx"
+  - resource: "web/src/lib/workflow-scope-url.ts"
 verified:
   - by: "codex/benchmark-grading-evidence"
     at: "2026-10-12T13:44:03Z"
@@ -522,6 +526,43 @@ older-page refresh and continuation loading. Returning to Tasks resumes reads wh
 retaining selection, launch settings, expanded rows and any unsaved custom task order.
 When browser history remounts either benchmark page, its first tab follows the restored URL.
 The first commit starts the reads for that view.
+
+Standard and Model groups on custom benchmarks and datasets use the same workflow controls. A team
+row uses its stored lineup label and opens a roster beside the model cell. The roster lists the
+seats' roles, labels, models, reasoning and harness versions. A mixed board exposes counts for All,
+Single, Teams and any Unresolved evidence. When unresolved rows coexist with known single-agent
+rows, the controls also offer Single. Declared multi-step workflows are shown as a capability.
+A Step selector appears on the workflow toolbar when the descriptor names steps or a step is selected.
+It remains available on single-only leaderboards when a shared link still selects a step.
+A selected step adds its score column when the descriptor includes it. Zero and REST apply
+the step in the URL until the viewer changes it. Choosing Overall leaves the other filters in place.
+A filtered Custom Standard page with zero ranked matches names completed configurations,
+and matching in-progress configurations still appear below it. Group by operates on loaded rows,
+keeps their original ranks, and uses the same available fields in the selector and table. Team boards
+include seat and label groupings, while multi-step or unresolved boards without teams offer Score band.
+Group counts use the stored lineup label or, for unlabeled teams, the launcher and configured
+seats. Library Standard fits four data rows plus their preceding group headings and names the round
+beside an incomplete team's roster. Saved Standard and Model groups remain selectable.
+
+The workflow query parameters travel across benchmark tabs. Changing a filter starts the scores at
+the first page. Model groups also returns to the first page when its owner or setup changes. A
+Standard comparison's REST placeholder retains scores while paging or sorting
+within the same comparison, partition, revision, filters and freshness boundary, subject to access
+refusals. Active filters and grouping can be cleared while Standard reports Building or when the
+comparison lacks their controls. The editor preserves shared alternatives and the remaining draft
+values when any one of several seat predicates is removed.
+Shared links ignore empty seat predicates, reject predicate lists that exceed the REST limits,
+discard unsupported grouping names, and omit step names the read cannot encode. The Library
+Standard completion action holds the current
+filters until release, then applies any change from a shared link or browser history.
+Changing viewers or losing access to a leaderboard clears the workflow selection. A custom benchmark
+detail refusal (401, 403 or 404) clears it even before the Leaderboard mounts and keeps the selected
+tab and comparison in the address. A new Zero withdrawal clears it when no replacement page
+is visible. Custom Standard and both Model groups views keep the selection when Zero disconnects
+while REST is pending. A later filter change can read REST under the same withdrawal boundary.
+Dataset Standard combines declared modes, roles, label keys, and steps from the groups read with
+those observed in its Zero snapshot. When both descriptors are present, the count comes from the snapshot. See
+[Leaderboard filters](../datasets/custom-benchmarks.md#leaderboard-filters) for predicate semantics.
 
 Task run history on both benchmark pages fits four measured rows before scrolling.
 Matching task versions and recorded configurations aggregate into one row. Details show

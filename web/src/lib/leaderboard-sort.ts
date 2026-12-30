@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { pushLeaderboardView } from "./leaderboard-group-selection";
 
 const PARAM = "leaderboard_sort";
 const EVENT = "ge-leaderboard-sort";
@@ -59,7 +60,7 @@ export function useLeaderboardSort(param = PARAM) {
   const setSort = useCallback(/** Push the new order as a history entry. */ (next: readonly string[]) => {
     const url = new URL(window.location.href);
     if (next.length) url.searchParams.set(param, next.join(",")); else url.searchParams.delete(param);
-    window.history.pushState(window.history.state, "", url);
+    pushLeaderboardView(url);
     window.dispatchEvent(new Event(EVENT));
   }, [param]);
   return { sort, setSort };

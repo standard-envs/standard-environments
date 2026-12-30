@@ -6,6 +6,7 @@ import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-s
 import { BenchmarkSession } from "@/lib/benchmark-session";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
+import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { ID, page as modelPage, settings, SETUP } from "./leaderboard-model-groups.test-support";
 
@@ -244,3 +245,70 @@ it("reads nothing for a disabled board when a refusal elsewhere purges its cache
   const list = client.getQueryCache().getAll().find((query) => query.queryKey.includes("groups-summary"))!;
   expect(list.state.error).toMatchObject({ status: 401, purged: true });
 });
+
+it.each(["Standard custom", "Model custom", "Model dataset"] as const)(
+  "keeps %s workflow choices when Zero disconnects during a REST fallback",
+  async (kind) => {
+    const replica = pageReplica(() => undefined);
+    synced.zero = replica;
+    const pendingPage = Promise.withResolvers<void>();
+    const workflows = { modes: ["team"], roles: ["builder"], label_keys: [], steps: [], counts: { team: 1 } };
+    const model = kind !== "Standard custom";
+    if (!model) localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`,
+      JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
+    const address = `?leaderboard_group=${group.group_id}&group_by=role&min_score=0.2`;
+    const ownerKind = kind === "Model dataset" ? "dataset" : "custom";
+    const route = ownerKind === "dataset" ? "/benchmarks/" : "/benchmarks/custom/";
+    window.history.replaceState(null, "", route + ID + address);
+    const page = model ? modelPage() : standardPage;
+    const summary = model ? settings() : standardGroups;
+    const { count } = serve(({ read }) => read === "page"
+      ? pendingPage.promise.then(() => json({ ...page, workflows }))
+      : json({ ...summary, workflows }));
+    mount(model ? <ModelGroupsLeaderboard benchmarkId={ID} devUserId="owner" ownerKind={ownerKind} />
+      : <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" />);
+
+    await waitFor(() => expect(count("page")).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible());
+    const before = count("page");
+    await act(async () => replica.disconnect());
+    await waitFor(() => expect(count("page")).toBeGreaterThan(before));
+    expect(window.location.search).toBe(address);
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+    await act(async () => pendingPage.resolve());
+    expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Group by" })).toHaveValue("role");
+  },
+);
+
+it.each(["Standard custom", "Model custom", "Model dataset"] as const)(
+  "keeps new %s filters after a withdrawn replica recovers through REST",
+  async (kind) => {
+    const replica = pageReplica(stored() as never);
+    synced.zero = replica;
+    const workflows = { modes: ["team"], roles: ["builder"], label_keys: [], steps: [], counts: { team: 1 } };
+    const model = kind !== "Standard custom";
+    if (!model) localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`,
+      JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
+    window.history.replaceState(null, "", `/benchmarks/custom/${ID}?leaderboard_group=${group.group_id}&group_by=role`);
+    const { count } = serve(({ read }) => {
+      if (read === "page") return json({ ...(model ? modelPage() : standardPage), workflows });
+      if (read === "summary") return json({ ...(model ? settings() : standardGroups), workflows });
+      return undefined;
+    });
+    const ownerKind = kind === "Model dataset" ? "dataset" : "custom";
+    mount(<section aria-label={ID}>{model ? <ModelGroupsLeaderboard benchmarkId={ID} devUserId="owner"
+      ownerKind={ownerKind} /> : <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" />}</section>);
+    await screen.findByRole("table", { name: "Ranked configurations" });
+    const before = count("page");
+    await act(async () => { replica.publish(() => undefined); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).has("group_by")).toBe(false));
+    await waitFor(() => expect(count("page")).toBeGreaterThan(before));
+    await screen.findByRole("table", { name: "Ranked configurations" });
+    fireEvent.change(await screen.findByLabelText("Minimum score"), { target: { value: "0.2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(new URLSearchParams(window.location.search).get("min_score")).toBe("0.2");
+    expect(await screen.findByRole("button", { name: "Clear filters" })).toBeVisible();
+  },
+);

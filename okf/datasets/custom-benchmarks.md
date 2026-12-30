@@ -2039,6 +2039,12 @@ kind, a nonempty seat filter or a score bound on a named step returns Building w
 the header lacks its workflows part or any stored round for the dataset lacks
 `workflow_enriched`, even with `include_unscored=true`.
 
+The Leaderboard puts the fields in each Seat filter into one predicate. Add seat filter appends
+another predicate up to the REST limit. Remove drops that draft predicate. The controls suggest
+values from the workflow descriptor and loaded rows and accept typed values for seats elsewhere on
+the board. Group by acts on the loaded page and shows distinct lineup counts. Step selects a named
+score without replacing the overall rank.
+
 ### Sorting and group reads
 
 Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles
@@ -2391,7 +2397,9 @@ explicit links override them, and mounted screens observe navigation and storage
 changes. A Task QA group change stages a new selection for Apply without rewriting
 the chat's retained evidence, and group saves invalidate its cached inventory.
 Back restores the previous group even when that history entry omitted its group
-parameter, and Forward restores an explicit clear to the default. A later shared
+parameter, and Forward restores an explicit clear to the default. Workflow and
+sort changes carry the current implicit group and partition into the new entry
+and save them on the entry being left. A later shared
 choice or fresh mount uses the latest preference rather than that entry marker. History
 restoration never rewrites the shared preference; unrelated storage keys and Analyze
 URL cleanup preserve the entry snapshot. Each shared group

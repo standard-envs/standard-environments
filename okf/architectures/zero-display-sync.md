@@ -509,9 +509,11 @@ scope and arguments. `retainZeroHistory` keeps an active key until its last list
 leaves. A key that supplied data then stays available for `ZERO_QUERY_TTL`. The next
 tracked subscription on that client discards expired idle keys. Returning within that
 minute and receiving a complete empty answer signals withdrawal (`zeroReadRevokedAt`
-or a positive `freshAfter`). Changing the resource key retires an unrevoked earlier
-answer for a reader without `keepWhilePending`, so returning to an earlier id waits for
-its own complete answer instead of reviving its old rows; a reader with
+or `withdrawnAt` for a leaderboard page). A leaderboard row's return clears
+`withdrawnAt`. The separate `freshAfter` boundary fences REST reads after withdrawal,
+provider replacement or disconnect without a delivered row. Changing the resource key
+retires an unrevoked earlier answer for a reader without `keepWhilePending`, so returning
+to an earlier id waits for its own complete answer instead of reviving its old rows; a reader with
 `keepWhilePending` holds the previous id's rows until the new id's first complete
 answer, and a withdrawal marker stays until a complete answer replaces it. Expiring the
 history leaves REST refusals intact.
@@ -793,6 +795,9 @@ stored page. If these are missing, REST answers.
 Both group and round reads defer nonfinite or reversed score bounds and invalid
 filter text to REST.
 [Custom benchmarks](../datasets/custom-benchmarks.md#leaderboard-filters) describes the query.
+Leaderboard controls pass the same predicates to this cut and the corresponding REST page. The
+cache keys include filters while the refusal scope stays shared across every page of a comparison.
+If a filtered row's Details panel opens offline, the REST read uses the same filters and offset.
 
 ## Stored dataset rounds
 
@@ -817,8 +822,14 @@ a nonempty seat filter or a score bound on a named step, Zero also requires that
 on every completed and incomplete public row. Older replicas use REST until refreshed.
 REST returns Building if the header lacks its workflows part or any stored round for
 that dataset lacks the marker. The browser selects matching rounds before looking up
-contributors and missing tasks. Snapshot and progress cache keys include the requested
-filters under the same viewer and dataset.
+contributors and missing tasks. Snapshot and progress cache keys include the applied filters
+under the same viewer and dataset. A settled snapshot's step list determines whether subsequent
+reads use the URL's named step or the overall score.
+On a Zero snapshot, Dataset Standard combines the groups response's declared modes with the
+snapshot's observed modes and row counts. The groups read follows the comparison-definition subjects.
+When a served header or comparison page is withdrawn and no authorized replacement is visible, the
+workflow URL clears. A comparison's withdrawal boundary is consumed once so a later filter on the
+authorized REST page can wait for its first response.
 
 A row publishes `row_id` (its key and replica identity), `dataset_id`, `complete`, `score`, `completed_at`, `covered_tasks`, `round_number`, `tie_rank`, `round_id`, `has_public_gap`, `missing_ordinals` (an `int4[]`, which arrives as a number array) and `public_row`. `public_row` is the row REST serializes, less the fields REST fills in when read (`contributors`, `round_id`, `latest_analysis_id` and the missing-task window and count), plus `contributor_shares` (a user id only on a credited share, named through `people.names`). An incomplete row's `public_row` carries the judge `credential_source`/`credential_provider` labels and the single shared `credential_source` that REST's progress shows every reader. It also keeps REST's `configuration.digest` and `round_key` (digest, pool and number) as served: the stored `config_digest` when the configuration has no `model_load_settings`, else the public digest REST substitutes, because contributors add runs to that key and REST already gives it to every reader. A complete row carries only the public digest. The `payload` (raw config, judges, credential sources, user ids) and the `config_digest` and `round_pool` columns stay unpublished, and `publication.test.ts` pins that. A rebuild upserts rows on their key and writes a row only when a value moved, so an unchanged round keeps its `row_id` and Zero sends only what changed. Two values REST reads live follow the event that changes them, each after locking the stored header `FOR NO KEY UPDATE` as a rebuild's write does. A registration that numbers a new round sets the complete rows' `round_id` in its own transaction (`refresh_round_ids`, from `_register_dataset`); the build sets it with the same statement (`_stored_round_ids`). A level newly logged for a configuration leaves the follow ask `record_observed_efforts` already writes, and the follow worker serializes that digest's stored rows again in its own transaction, so `effective_reasoning_effort` reads as REST labels it (`refresh_public_rows`, from `finish_ask`): the ingest takes no stored header lock, which its commit-time settle could otherwise take in the opposite order (STA-1019 ruling 6). A credited share's `user_id` is published so the web names it through `people.names`, which REST never sends with a round: a signed-in reader can therefore tell the same contributor apart across rounds and datasets even where REST labels it only `Contributor`, and `people.names` gives that account's role (ruling 1, kept by ruling 6). A header built before this revision has `public_rows = false`, so Zero answers no header and the web reads REST until the start pass rebuilds it. `canonicalBenchmarks.membersByOrdinals({datasetId, ordinals})` returns the members at those ordinals whose task the viewer holds a key to, for a round's missing tasks.
 

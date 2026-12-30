@@ -9,6 +9,7 @@ import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
+import type { FacetFilters } from "@/lib/leaderboard-facets";
 import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
@@ -22,7 +23,7 @@ import { pageGroupId, type BenchmarkLeaderboardPage, type ComparisonGroup, type 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], filters, completeEvidence = false, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -36,6 +37,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   enabled?: boolean;
   /** `column:asc|desc` items, first key first; empty keeps rank order. */
   sort?: readonly string[];
+  filters?: FacetFilters;
   /** Analyze derives its targets from every row's evidence. */
   completeEvidence?: boolean;
   keepComparisonFocus?: boolean;
@@ -61,18 +63,21 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const groupId = navigation.groupId ?? openedGroupId;
   const selectionKey = JSON.stringify([groupId, partitionId]);
   const sortKey = sort.join(",");
-  const [position, setPosition] = useState<{ key: string; sort: string; revision: string | null; offset: number }>({ key: selectionKey, sort: sortKey, revision: null, offset: 0 });
-  if (position.key !== selectionKey) setPosition({ key: selectionKey, sort: sortKey, revision: null, offset: 0 });
-  else if (position.sort !== sortKey) setPosition({ ...position, sort: sortKey, offset: 0 });
+  const [position, setPosition] = useState<{ key: string; order: string; revision: string | null; offset: number }>({
+    key: selectionKey, order: JSON.stringify([sortKey, filters]), revision: null, offset: 0,
+  });
   const revision = position.key === selectionKey ? position.revision : null;
-  const offset = position.key === selectionKey && position.sort === sortKey ? position.offset : 0;
+  const orderKey = JSON.stringify([sortKey, filters]);
+  if (position.key !== selectionKey) setPosition({ key: selectionKey, order: orderKey, revision: null, offset: 0 });
+  else if (position.order !== orderKey) setPosition({ ...position, order: orderKey, offset: 0 });
+  const offset = position.key === selectionKey && position.order === orderKey ? position.offset : 0;
   /** Keep historical revision and pagination inside their active comparison. */
   function setRevision(value: string | null) {
-    setPosition((current) => ({ key: selectionKey, sort: sortKey, revision: value, offset: current.key === selectionKey && current.sort === sortKey ? current.offset : 0 }));
+    setPosition((current) => ({ key: selectionKey, order: orderKey, revision: value, offset: current.key === selectionKey && current.order === orderKey ? current.offset : 0 }));
   }
-  /** A newly shared group or a new sort always starts at its first page. */
+  /** A changed group, sort, or applied filter starts at its first page. */
   function setOffset(value: number) {
-    setPosition((current) => ({ key: selectionKey, sort: sortKey, revision: current.key === selectionKey ? current.revision : null, offset: value }));
+    setPosition((current) => ({ key: selectionKey, order: orderKey, revision: current.key === selectionKey ? current.revision : null, offset: value }));
   }
   const [navigationRestored, setNavigationRestored] = useState(false);
   const [editing, setEditing] = useState<ComparisonGroup>();
@@ -95,7 +100,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     setConfirmDelete(undefined);
   }
   const zeroPage = owner.zeroPage(benchmarkId, groupId, partitionId);
-  const live = useZeroLeaderboardPage({ ...(zeroPage ?? { benchmarkId, groupId, partitionId }), revision, offset, sort }, enabled && zeroPage !== null);
+  const live = useZeroLeaderboardPage({ ...(zeroPage ?? { benchmarkId, groupId, partitionId }), revision, offset, sort, filters }, enabled && zeroPage !== null);
   const needsFullPage = completeEvidence && !!live.page?.evidence_board_id;
   // When the REST page last answered again, mirrored here as the summary below is declared before that page.
   const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
@@ -151,7 +156,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
       openEditor();
-      setPosition({ key: "", sort: "", revision: null, offset: 0 }); setNavigationRestored(true);
+      setPosition({ key: "", order: "", revision: null, offset: 0 }); setNavigationRestored(true);
     }
     restore(); window.addEventListener("popstate", restore);
     return /** Detach comparison navigation when the view closes. */ () => window.removeEventListener("popstate", restore);
@@ -281,7 +286,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
-  const fullScope = JSON.stringify([devUserId, benchmarkId, ownerKind, effectiveGroupId, partitionId, revision, offset, sortKey, live.row?.pageId]);
+  const fullScope = JSON.stringify([devUserId, benchmarkId, ownerKind, effectiveGroupId, partitionId, revision, offset, orderKey, live.row?.pageId]);
   const [boundary, setBoundary] = useState({scope: "", freshAfter: 0});
   if (needsFullPage && Number.isFinite(live.freshAfter) && (boundary.scope !== fullScope || boundary.freshAfter !== live.freshAfter)) {
     setBoundary({scope: fullScope, freshAfter: live.freshAfter});
@@ -289,7 +294,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const unsettledFullPage = needsFullPage && !Number.isFinite(live.freshAfter);
   let freshAfter = live.freshAfter;
   if (unsettledFullPage) freshAfter = boundary.scope === fullScope ? boundary.freshAfter : 0;
-  const dimensions = { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter };
+  const scoreScope = { groupId: effectiveGroupId, partitionId, revision, freshAfter, filters };
+  const dimensions = { ...scoreScope, offset, sort: sortKey };
   const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
   const [unsettledAsked, setUnsettledAsked] = useState("");
   // Only a REST read shows a refused page again, so it runs whatever Zero holds and, once its group is known, whatever the list answers.
@@ -308,7 +314,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     // An owner with no legacy group has no page to read until a group is saved.
     enabled: readRest,
     queryKey: restKey,
-    queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
+    queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort, ...(filters && { filters }) }),
     ...(needsFullPage ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
     // Review finding (public selector lost focus refresh) shown invalid: the summary already
     // opted out. Changed pages still refresh it; this branch keeps the public REST focus read.
@@ -316,10 +322,14 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
-    placeholderData: /** Retain prior scores only within the same comparison when not access-refused. */ (previous, previousQuery) => {
-      const comparisonPrefix = pageKey({ groupId: effectiveGroupId, partitionId, freshAfter });
+    placeholderData: /** Retain prior authorized scores across a change of sort or page. */ (previous, previousQuery) => {
+      const previousKey = previousQuery?.queryKey ?? [];
+      const previousDimensions = previousKey[ownerKey.length] as typeof dimensions | undefined;
+      const previousScope = { ...previousDimensions, offset: undefined, sort: undefined };
       return !needsFullPage &&
-        partialMatchKey(previousQuery?.queryKey ?? [], comparisonPrefix) &&
+        previousKey.length === restKey.length &&
+        partialMatchKey(previousKey, ownerKey) &&
+        hashKey([previousScope]) === hashKey([scoreScope]) &&
         !isQueryAccessRefused(previousQuery) &&
         !isQueryScopeAccessRefused(queryClient, { queryKey: pageScope })
         ? previous
@@ -411,7 +421,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, metricsPage, metricsGroupId: metricsPage ? splitGroupId : null, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, filters, metricsPage, metricsGroupId: metricsPage ? splitGroupId : null, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

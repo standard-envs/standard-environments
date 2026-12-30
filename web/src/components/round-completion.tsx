@@ -1,5 +1,8 @@
 "use client";
 
+import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
+import { stepScore } from "@/components/team-analytics/workflow-table";
+
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -1056,6 +1059,7 @@ export function IncompleteRoundProgress({
   onMissingOffsetChange,
   onBusyChange,
   heldGone = false,
+  step,
 }: {
   datasetId: string;
   progress: DatasetLeaderboardProgress;
@@ -1067,10 +1071,13 @@ export function IncompleteRoundProgress({
   onBusyChange?: (busy: boolean) => void;
   /** True when live updates completed or dropped the held round from the server list. */
   heldGone?: boolean;
+  step?: string;
 }) {
   const missingCount = progress.missingTaskTotal;
   const configuration = progress.configuration;
   const routes = routesText(configuration);
+  const competitor = progress.competitorKind === "unresolved"
+    ? `Unresolved · round #${progress.roundNumber}` : setupLine(configuration, progress.roundNumber);
   return (
     <section aria-label="Incomplete benchmark round">
       <h3 className="mb-2 text-faint">
@@ -1081,6 +1088,7 @@ export function IncompleteRoundProgress({
         {progress.olderVersionTaskCount > 0 ? ` · ${progress.olderVersionTaskCount} counted from an older task version` : ""}
       </p>
       {progress.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {progress.scoreSoFar.toFixed(4)}</p> : null}
+      {step && <p className="mt-1 text-muted">{step} {stepScore(progress.stepScores, step)}</p>}
       <CompleteRoundAction
         key={progressActionKey(progress, incompleteRoundOffset)}
         onBusyChange={onBusyChange}
@@ -1098,7 +1106,12 @@ export function IncompleteRoundProgress({
         convertible
       />
       <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
-      <p className="mt-1 text-faint">{setupLine(configuration, progress.roundNumber)}</p>
+      {progress.team ? <>
+        <p className="mt-1 text-faint">round #{progress.roundNumber}</p>
+        <TeamRosterDisclosure key={configuration.digest} team={progress.team} />
+      </> : <p className="mt-1 text-faint">
+        {competitor}
+      </p>}
       {routes ? <p className="mt-1 text-faint">{routes}</p> : null}
       <p className="mt-1 text-faint">
         {`Judge: ${judgesText(configuration.judges)} · Options: ${optionsText(configuration.agentOptions)}`}

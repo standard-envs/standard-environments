@@ -1,6 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+
+const SAVE_COMPARISON = "ge-save-leaderboard-comparison";
+
+/** Save a comparison that the URL leaves implicit on the current history entry. */
+function rememberComparison(key: string, groupId: string | null, partitionId: string | null) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("leaderboard_group")) return;
+  const state = window.history.state;
+  window.history.replaceState({ ...state, geLeaderboardSelection: { ...state?.geLeaderboardSelection, [key]: [groupId, partitionId] } }, "", url);
+}
+
+/** Carry the current implicit comparison when a leaderboard display control adds history. */
+export function pushLeaderboardView(url: URL) {
+  window.dispatchEvent(new Event(SAVE_COMPARISON));
+  window.history.pushState(window.history.state, "", url);
+}
 
 /** Scope active comparison navigation to the signed-in user and benchmark. */
 function storageKey(userId: string, benchmarkId: string) { return `ge.leaderboard-group:${userId}:${benchmarkId}`; }
@@ -54,13 +70,17 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
     if (!enabled || !saved || restoringHistory.current) return;
     try { localStorage.setItem(key, saved); } catch { /* Shared URLs work without browser storage. */ }
   }, [key, saved, enabled]);
+  useLayoutEffect(/** Save what this mounted comparison shows before the view pushes history. */ () => {
+    if (!enabled) return;
+    /** Record this benchmark's implicit comparison. */
+    const remember = () => rememberComparison(key, groupId, partitionId);
+    window.addEventListener(SAVE_COMPARISON, remember);
+    return /** Stop saving for this comparison after its screen changes. */ () => window.removeEventListener(SAVE_COMPARISON, remember);
+  }, [enabled, key, groupId, partitionId]);
   /** Save one active comparison without modifying its definition or any chat evidence. */
   function chooseComparison(id: string | null, partition: string | null = null) {
     const url = new URL(window.location.href);
-    if (!url.searchParams.has("leaderboard_group")) {
-      const state = window.history.state;
-      window.history.replaceState({ ...state, geLeaderboardSelection: { ...state?.geLeaderboardSelection, [key]: [groupId, partitionId] } }, "", url);
-    }
+    rememberComparison(key, groupId, partitionId);
     if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
     if (partition) url.searchParams.set("leaderboard_partition", partition); else url.searchParams.delete("leaderboard_partition");
     try { localStorage.setItem(key, id ? JSON.stringify([id, partition]) : ""); } catch { /* The URL remains the active selection. */ }

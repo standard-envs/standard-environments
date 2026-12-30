@@ -148,6 +148,10 @@ it("hosts the public benchmark page's tab strip on a benchmark page only", /** T
   expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/custom/b1")).toBe(false);
   expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/analyses/a1")).toBe(false);
   expect(docsTargetFallbackPath("benchmark-tabs", "/benchmarks")).toBe(true);
+  expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/benchmark/")).toBe(true);
+  expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/b1/history")).toBe(false);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom/b1/")).toBe(true);
+  expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom/b1/history")).toBe(false);
 });
 
 it.each(ANALYZE_KEYS)("hosts %s on the benchmark pages and the library, not on an analysis report", /** A report mounts neither the tab strip nor the board. */ (key) => {

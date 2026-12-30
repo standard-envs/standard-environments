@@ -1,0 +1,280 @@
+- note: "okf/adrs/adr-0026-leaderboard-column-visibility.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:53.026851Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against team-facet-bar.tsx, team-roster-disclosure.tsx, workflow-table.tsx, leaderboard-group-bar.tsx, leaderboard-model-groups.tsx, leaderboard-table.tsx, benchmark-leaderboard.tsx, hooks.ts and workflow-scope-url.ts. Other passages were outside the reread."
+  details: "Workflow controls share configured rosters, filtered leaderboard reads, page grouping and driver metadata across Standard and Model groups."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/adrs/adr-0117-app-search-indexing.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T10:58:55.049103Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
+  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T11:01:00.793902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow, leaderboard, zero-display-sync, comparison and publication. The campaign and comparison experiment bodies were not reread."
+  details: "These notes refer to the Zero architecture note."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T11:01:00.793902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow, leaderboard, zero-display-sync, comparison and publication. The campaign and comparison experiment bodies were not reread."
+  details: "These notes refer to the Zero architecture note."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T11:22:40.205090Z"
+  kind: reread
+  status: pass
+  method: "Read Analyze board lines 726\u2013728 against stored_dataset_rounds.py lines 831\u2013932 and _stored_snapshot_query lines 979\u20131044. Confirmed the shared predicate feeds counts and progress, and the rank window precedes filtering. Other passages were outside the reread."
+  details: "Verified the existing stored dataset page contract used by the new controls."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T12:13:05.399806Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed workflow scope sections against TeamFacetBar and FilterForm, useClearWorkflowScope, and its Standard custom, Standard dataset and Model groups callers; did not reread unrelated consoles or Zero queries."
+  details: "Shared predicate alternatives, clearing filters on single-agent comparisons, and consuming a withdrawal boundary once."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T12:13:05.399806Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed workflow scope sections against TeamFacetBar and FilterForm, useClearWorkflowScope, and its Standard custom, Standard dataset and Model groups callers; did not reread unrelated consoles or Zero queries."
+  details: "Shared predicate alternatives, clearing filters on single-agent comparisons, and consuming a withdrawal boundary once."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T12:54:05.884981Z"
+  kind: reread
+  status: pass
+  method: "Read lines 538\u2013545 against leaderboard-group-bar.tsx:294\u2013330, custom-benchmark-detail.tsx:167\u2013169 and 452\u2013454, benchmark-query.ts:4\u20135, and workflow-scope-url.ts:62\u201375 and 86\u201396. Unrelated sections were outside the reread."
+  details: "Standard comparison placeholders require the same workflow filters. A refused custom benchmark detail clears the workflow parameters while keeping the tab and comparison."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T14:20:31.199476Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow and stored dataset round passages against workflow-scope-url.ts:89\u2013123, leaderboard-group-bar.tsx:359, leaderboard-model-groups.tsx:245 and benchmark-leaderboard.tsx:131. Checked the settled and refusal conditions, score selectors, competitor controls and Custom Standard empty state. Other sections were outside the reread."
+  details: "The read descriptor determines its step or overall score. Custom Standard explains filtered empty results, and Single is available beside unresolved rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T14:20:31.199476Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow and stored dataset round passages against workflow-scope-url.ts:89\u2013123, leaderboard-group-bar.tsx:359, leaderboard-model-groups.tsx:245 and benchmark-leaderboard.tsx:131. Checked the settled and refusal conditions, score selectors, competitor controls and Custom Standard empty state. Other sections were outside the reread."
+  details: "The read descriptor determines its step or overall score. Custom Standard explains filtered empty results, and Single is available beside unresolved rows."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T22:13:07.646533Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow paragraphs against team-facet-bar.tsx, workflow-scope-url.ts, leaderboard-filters.ts, leaderboard_facets.py and benchmark-leaderboard.tsx. Other passages were outside this reread."
+  details: "The seat editor uses the REST predicate limit, shared URL parsing omits invalid predicates and groups, and a Library completion keeps its filter scope until release."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T22:13:07.646533Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow paragraphs against team-facet-bar.tsx, workflow-scope-url.ts, leaderboard-filters.ts, leaderboard_facets.py and benchmark-leaderboard.tsx. Other passages were outside this reread."
+  details: "The seat editor uses the REST predicate limit, shared URL parsing omits invalid predicates and groups, and a Library completion keeps its filter scope until release."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T22:54:28.939740Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow passage against leaderboard-model-groups.tsx, benchmark-leaderboard.tsx, custom-benchmark-leaderboard.tsx, workflow-scope-url.ts and leaderboard-filters.ts. Other passages were outside this reread."
+  details: "Model groups resets on an owner or setup change. Building Standard reads keep active filter controls. Shared step text uses the same check as the replica predicates."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T23:59:40.928717Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow section against TeamFacetBar, workflowGrouping, WorkflowTableRows, both Standard surfaces, Model groups, the placeholder query and Library round progress. Other console sections were outside the reread."
+  details: "Grouping and filters remain clearable while Standard builds. Comparator placeholders keep their score identity. Manual grouping, completion and ranked empty states reflect the rendered rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T23:59:43.050637Z"
+  kind: reread
+  status: pass
+  method: "Read the new descriptor paragraph against useRememberLeaderboardSteps, its three consumers, pageReadResult and the Library dataset overlay. Other Zero sections were outside the reread."
+  details: "Step descriptors use source-aware ordering, ignore building and placeholder reads, and reset on refusal."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T01:53:56.099915Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark tab host paragraph against docsTargetHostsPath, benchmarkDetailKind and the viewer cache cleanup caller. Other docs rendering passages were outside this reread."
+  details: "The benchmark tab hosts share detail route recognition with viewer-scope cleanup."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T01:53:58.949363Z"
+  kind: reread
+  status: pass
+  method: "Read the changed workflow paragraphs against TeamFacetBar, WorkflowTableRows and the Library, Custom and Model groups score reads. Unrelated consoles were outside this reread."
+  details: "The viewer clears or changes a step explicitly. Library scroll height includes its group headings and group counts use an unlabeled team roster when available."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T01:54:02.040782Z"
+  kind: reread
+  status: pass
+  method: "Read the removed descriptor paragraph and adjacent stored page text against pageReadResult, the dataset Zero summary consumer and the workflow scope readers. Other Zero sections were outside this reread."
+  details: "Removed the automatic step descriptor arbitration passage after narrowing that feature out of this change."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T02:42:09.766331Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-page history passage against the scoped snapshot, connection callback, replica listener and returned boundaries in zero-leaderboard-page.ts. Other Zero readers were outside this reread."
+  details: "The workflow withdrawal marker tracks complete removal of a previously delivered stored page. REST also has a freshness boundary for connection changes."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T02:42:13.452830Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow withdrawal passage against useClearWorkflowScope, Custom Standard and Model Groups. Other consoles were outside this reread."
+  details: "Custom Standard and both Model Groups views retain the workflow selection through disconnect with REST pending."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T03:55:12.948179Z"
+  kind: reread
+  status: pass
+  method: "Reread the saved-group history paragraph against rememberComparison, pushLeaderboardView, useLeaderboardGroupSelection, and the workflow and sort writers. Other benchmark features were outside this reread."
+  details: "Workflow and sort history record the current implicit group and partition on both entries. Explicit comparison URLs and later saved choices retain their precedence."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T03:55:14.643057Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow toolbar paragraph against TeamFacetBar stepControl and both toolbar branches. Other consoles were outside this reread."
+  details: "Single-only leaderboard viewers can choose Overall while keeping their other filters when a step remains selected."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T03:59:57.562167Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow toolbar paragraph against the common TeamFacetBar header and its Step value, options and change handler. Other consoles were outside this reread."
+  details: "The Step control keeps its mounted position when workflow metadata arrives and offers Overall while a step remains selected."

@@ -11,3 +11,11 @@ export const CATALOG_BENCHMARK_VIEWS: readonly BenchmarkView[] = ["tasks", "lead
 export function viewFrom(raw: string | null | undefined, views: readonly BenchmarkView[]): BenchmarkView {
   return views.find((view) => view === raw) ?? "tasks";
 }
+
+/** Identify benchmark detail routes shared by the viewer boundary and docs hosts. */
+export function benchmarkDetailKind(pathname: string): "custom" | "library" | undefined {
+  const detail = /^\/benchmarks\/(?:custom\/([^/]+)|([^/]+))\/?$/.exec(pathname);
+  if (detail?.[1]) return "custom";
+  const id = detail?.[2];
+  if (id && id !== "custom" && id !== "analyses") return "library";
+}

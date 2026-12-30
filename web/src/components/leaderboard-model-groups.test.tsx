@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
-import { modelGroupKey } from "@/data/leaderboard-model-groups";
+import { modelGroupKey, modelGroupScopes } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
-import { LeaderboardGrouping } from "./leaderboard-model-groups";
+import { LeaderboardGrouping, ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { GROUP, ID, SECOND, SETUP, groupingKey, model, modelUrl, mount, opening, page, resetOpening, row, saved, settings } from "./leaderboard-model-groups.test-support";
 
 /** Open the management panel when it is closed, then find a control inside it. */
@@ -33,6 +33,34 @@ afterEach(/** Reset mounted views, browser state and mocked requests. */ () => {
 
 /** Count requests other than the opening-view read. */
 function setupReads(fetch: ReturnType<typeof vi.fn>) { return fetch.mock.calls.filter(/** Skip the opening-view read. */ ([url]) => !String(url).endsWith("/default")); }
+
+it.each(["dataset", "custom"] as const)("filters %s Model groups across two seat predicates and counts loaded lineups", async (kind) => {
+  const workflows = { modes: ["team"], roles: ["builder", "lead"], label_keys: ["rung"], steps: [], counts: { team: 60 } };
+  const matching = row({ rank: 12, competitor_kind: "team", team: { label: "Saved lineup", seats: [
+    { name: "builder", role: "builder", model: "openai/astra", labels: { rung: "high" } },
+    { name: "lead", role: "lead", model: "anthropic/opus" },
+  ] } });
+  const { fetch } = mount((url) => url.includes("/settings") ? settings({ workflows })
+    : page({ workflows, items: [matching], total: 60 }), kind);
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).getByText("Saved lineup")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "label:rung" } });
+  expect(within(table).getByRole("rowheader", { name: "high · 1 lineup" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add seat filter" }));
+  const first = within(screen.getByRole("group", { name: "Seat filter" }));
+  const second = within(screen.getByRole("group", { name: "Second seat filter" }));
+  fireEvent.change(first.getByLabelText("Label: rung"), { target: { value: "high" } });
+  fireEvent.change(second.getByLabelText("Role"), { target: { value: "lead" } });
+  fireEvent.change(second.getByLabelText("Model"), { target: { value: "anthropic/opus" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => {
+    const request = setupReads(fetch).find(([url]) => String(url).includes("seat_filters="));
+    expect(request).toBeDefined();
+    const params = new URL(String(request![0]), "http://localhost").searchParams;
+    expect(JSON.parse(params.get("seat_filters")!)).toEqual([{ labels: { rung: ["high"] } }, { role: ["lead"], model: ["anthropic/opus"] }]);
+  });
+  expect(await screen.findByRole("cell", { name: "12" })).toBeInTheDocument();
+});
 
 it("hides and restores a model group column with its values", /** Keep headings and cells aligned when a column is hidden. */ async () => {
   mount();
@@ -260,6 +288,33 @@ it("offers a group round's Complete only to a reader who may run the benchmark, 
   mount(handler, "dataset", false, false);
   const dataset = await screen.findByRole("region", { name: "Incomplete benchmark round" });
   expect(within(dataset).getByRole("button", { name: "Complete this round (1 task)" })).toBeEnabled();
+});
+
+it("keeps the requested ascending score order within a role, including unfinished groups", async () => {
+  modelUrl();
+  window.history.replaceState(null, "", "/?group_by=role&leaderboard_models_sort=mean_score%3Adesc");
+  const workflows = { modes: ["team"], roles: ["builder"], label_keys: [], steps: [], counts: { team: 3 } };
+  const team = { label: "Builder lineup", seats: [{ name: "builder-01", role: "builder" }] };
+  const high = row({ rank: 1, mean_score: 0.8, competitor_kind: "team", team });
+  const low = row({ model_group_id: SECOND, model_group_name: "Lower score", rank: 2, mean_score: 0.4, competitor_kind: "team", team });
+  const unfinished = row({ model_group_id: ID, model_group_name: "Unfinished", rank: null, mean_score: 0.2,
+    completed_rounds: 0, covered_tasks: 1, unfinished: true, competitor_kind: "team", team });
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings")) return settings({ workflows });
+    const ascending = new URL(url, "http://localhost").searchParams.get("sort") === "mean_score:asc";
+    return page({ workflows, items: ascending ? [unfinished, low, high] : [high, low, unfinished], total: 3, incomplete: [unfinished] });
+  });
+
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  fireEvent.click(within(table).getByRole("button", { name: "Mean score, sorted descending" }));
+  await waitFor(() => {
+    const sortedTable = within(screen.getByRole("table", { name: "Ranked configurations" }));
+    const role = sortedTable.getByRole("rowheader", { name: "builder · 1 lineup" }).closest("tbody")!;
+    const names = within(role).getAllByRole("row").slice(1).map((entry) => within(entry).getAllByRole("cell")[1].textContent);
+    expect(sortedTable.getByRole("button", { name: "Mean score, sorted ascending" }).closest("th")).toHaveAttribute("aria-sort", "ascending");
+    expect(names).toEqual(["Unfinished", "Lower score", "Reliable model"]);
+  });
+  expect(setupReads(fetch).some(([url]) => new URL(String(url), "http://localhost").searchParams.get("sort") === "mean_score:asc")).toBe(true);
 });
 
 it("keeps a ranked mean at four digits when an unranked group's mean so far matches it", /** Only ranks share a displayed mean; an unfinished row holds none. */ async () => {
@@ -1023,4 +1078,87 @@ it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s r
   expect(screen.getAllByRole("table", { name: "Ranked configurations" })).toHaveLength(2);
   screen.getAllByRole("link", { name: "Trial" }).forEach(/** Retain each original evidence destination. */ (link) => expect(link).toHaveAttribute("href", `/trials/${ID}`));
   expect(screen.getAllByText("0.4200")).toHaveLength(4);
+});
+
+it.each(["dataset", "custom"] as const)("retains a %s Model groups shared step and lets the viewer clear it", async (kind) => {
+  window.history.replaceState(null, "", "/?view=leaderboard&step=retired&min_score=0.25");
+  const workflows = { modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 1 } };
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings")) return settings({ workflows: { ...workflows, steps: [] } });
+    const filters = new URL(url, "http://localhost").searchParams;
+    if (filters.get("step") === "retired") return page({ workflows, items: [], total: 0 });
+    return page({ workflows, items: [row({ competitor_kind: "single", step_scores: { review: 0.7 } })] });
+  }, kind);
+
+  expect(await screen.findByText("No rows match these filters.")).toBeVisible();
+  const step = screen.getByRole("combobox", { name: "Step" });
+  expect(step).toHaveValue("retired");
+  fireEvent.change(step, { target: { value: "" } });
+  expect(await screen.findByRole("cell", { name: "0.4200" })).toBeVisible();
+  const reads = setupReads(fetch).filter(([url]) => String(url).includes("/model-groups?"));
+  const filters = new URL(reads.at(-1)![0], "http://localhost").searchParams;
+  expect(filters.get("min_score")).toBe("0.25");
+  expect(filters.has("step")).toBe(false);
+});
+
+it.each(["dataset", "custom"] as const)("restarts %s Model groups pagination when the viewer deselects a step", async (kind) => {
+  window.history.replaceState(null, "", "/?view=leaderboard&step=review&min_score=0.25");
+  const workflows = { modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 2 } };
+  const updated = { ...workflows, steps: ["verify"] };
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings")) return settings();
+    const params = new URL(url, "http://localhost").searchParams;
+    const offset = Number(params.get("offset"));
+    if (params.get("step") === "review") {
+      if (offset) return page({ workflows: updated, offset, items: [], total: 0, limit: 1 });
+      return page({ workflows, total: 2, limit: 1, items: [row({ step_scores: { review: 0.7 } })] });
+    }
+    return page({ workflows: updated, total: 2, limit: 1, offset, items: [row({ mean_score: offset ? 0.28 : 0.42 })] });
+  }, kind);
+
+  expect(await screen.findByRole("cell", { name: "0.7000" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("No rows match these filters.")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "" } });
+  expect(await screen.findByRole("cell", { name: /0\.(2800|4200)/ })).toHaveTextContent("0.4200");
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  const reads = setupReads(fetch).filter(([url]) => String(url).includes("/model-groups?"));
+  const params = new URL(reads.at(-1)![0], "http://localhost").searchParams;
+  expect(params.get("offset")).toBe("0");
+  expect(params.has("step")).toBe(false);
+  expect(params.get("min_score")).toBe("0.25");
+});
+
+it.each(["benchmark", "owner kind", "setup"])("starts Model groups at the first page after changing the %s", async (change) => {
+  const fetch = vi.fn(async (url: string) => {
+    const { pathname, searchParams } = new URL(url, "http://localhost");
+    if (pathname.endsWith("/default")) return Response.json(opening.answer);
+    if (pathname.endsWith("/summary")) return Response.json(settings());
+    const offset = Number(searchParams.get("offset"));
+    return Response.json(page({ offset, total: 2, limit: 1 }));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Reuse the same mounted Model groups view while the selected owner changes. */
+  const view = (benchmarkId = ID, ownerKind: "custom" | "dataset" = "custom") => <QueryClientProvider client={client}>
+    <ModelGroupsLeaderboard benchmarkId={benchmarkId} devUserId="owner" ownerKind={ownerKind} />
+  </QueryClientProvider>;
+  const { rerender } = render(view());
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  expect(await screen.findByText("2–2 of 2")).toBeVisible();
+
+  if (change === "setup") {
+    act(() => client.setQueryData(modelGroupScopes.summary(modelGroupKey("custom", "owner", ID, "custom")), settings({ settings_id: SECOND })));
+  } else {
+    rerender(view(change === "benchmark" ? SECOND : ID, change === "owner kind" ? "dataset" : "custom"));
+  }
+
+  expect(await screen.findByText("1–1 of 2", {}, { timeout: 400 })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  if (change === "setup") {
+    act(() => client.setQueryData(modelGroupScopes.summary(modelGroupKey("custom", "owner", ID, "custom")), settings()));
+  } else {
+    rerender(view());
+  }
+  expect(await screen.findByText("1–1 of 2")).toBeVisible();
 });

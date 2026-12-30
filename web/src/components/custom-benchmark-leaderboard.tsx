@@ -1,11 +1,15 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { accessFailure } from "@/lib/benchmark-query";
 import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { LeaderboardTable, Evidence, modelLabel } from "@/components/leaderboard-table";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
+import { TeamFacetBar, mergeWorkflows, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
+import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
+import { comparisonCompetitor, stepScore } from "@/components/team-analytics/workflow-table";
 import { leaderboardCoveredUsageLine, leaderboardRoundUsageCells } from "@/lib/leaderboard-usage";
 
 import Link from "next/link";
@@ -15,6 +19,7 @@ import { RowRoundProgress, incompleteRowRounds } from "@/components/round-comple
 import { ScoresStatus } from "@/components/scores-status";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { useClearWorkflowScope, useWorkflowScope } from "@/lib/workflow-scope-url";
 
 /** Rank configurations by fractional mean score over complete benchmark rounds. */
 function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, canLaunch = canEdit, canConvert = false, keepComparisonFocus = false, onCreateModelGroup }: {
@@ -29,12 +34,23 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   onCreateModelGroup?: () => void;
 }) {
   const { sort, setSort } = useLeaderboardSort();
-  const { settings, query, groupsQuery, retry, refreshList, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, keepComparisonFocus, onCreateModelGroup });
+  const scope = useWorkflowScope();
+  const { groupBy } = scope;
+  const { settings, query, filters, groupsQuery, retry, refreshList, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored, live, pageRefused, summaryRefused } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, filters: scope.filters, keepComparisonFocus, onCreateModelGroup });
+  const refused = pageRefused || summaryRefused || accessFailure(query.error);
+  const withdrawn = refused || (!query.data && live.withdrawnAt > 0);
+  useClearWorkflowScope(devUserId, { refused, removedAt: live.withdrawnAt, hasReplacement: !!query.data });
+  const data = query.data;
+  const workflows = mergeWorkflows(data?.workflows, groupsQuery.data?.workflows);
+  const groupingField = workflowGrouping(workflows, groupBy).value;
+  const emptyMessage = filters ? "No completed configurations match these filters." : "No configuration has completed every task for this revision yet.";
+  const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
+  const toolbar = !withdrawn && <TeamFacetBar scope={{ ...scope, filters }} workflows={workflows} rows={data ? [...data.items, ...data.incomplete].map(comparisonCompetitor) : []} />;
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
   // A `source_unavailable` answer is the page's view, its notice and revision picker, so it marks;
   // leaving it unmarked would time the viewer's later revision pick, not the page.
   useMarkContent(navigationRestored && view === "content" && !query.data?.building);
-  if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
+  if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}{toolbar}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError && (!query.data || accessFailure(query.error))) {
     return (
       <section aria-label="Overall leaderboard" className="space-y-4 p-4">
@@ -49,14 +65,15 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
       </section>
     );
   }
-  const data = query.data!;
+  if (!data) return null;
   // A disabled button drops focus, so paging stays enabled while placeholder rows show the prior page's total.
   const settled = !query.isPlaceholderData;
-  if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p role="status">{BUILDING_PAGE}</p></section>;
+  if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}{(filters || groupBy) && toolbar}<p role="status">{BUILDING_PAGE}</p></section>;
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
       {settings}
+      {toolbar}
       <BenchmarkFreshness query={query} alsoRefresh={refreshList} />
       <ComparisonScope data={data} partitionId={partitionId} effectiveGroupId={effectiveGroupId} chooseComparison={chooseComparison} />
       {data.revisions.length > 0 && <label>
@@ -93,9 +110,10 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
       {data.source_unavailable ? (
         <p role="alert">The saved task source is unavailable. Choose a historical revision to view retained results, or select another source in Leaderboard settings if this benchmark is not archived.</p>
       ) : data.total === 0 ? (
-        <p>No configuration has completed every task for this revision yet.</p>
+        <p>{emptyMessage}</p>
       ) : (
-        <LeaderboardTable rows={data.items} benchmarkId={benchmarkId} offset={offset} sort={sort} setSort={setSort} />
+        <LeaderboardTable key={devUserId} rows={data.items} benchmarkId={benchmarkId} offset={offset} sort={sort} setSort={setSort}
+          filters={filters} groupBy={groupingField} step={step} />
       )}
       {data.total > data.limit || offset > 0 ? (
         <nav aria-label="Leaderboard pages">
@@ -107,18 +125,24 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
       {data.incomplete.length > 0 ? (
         <div>
           <h3>In progress · unranked</h3>
-          {data.incomplete.map(/** Render an incomplete configuration, its coverage and its figures so far. */ (row) => (
-            <div key={row.configuration_id} className="my-3 font-mono text-xs">
+          {data.incomplete.map(/** Render an incomplete configuration, its coverage and its figures so far. */ (row) => {
+            let competitor: ReactNode = null;
+            if (!row.team) {
+              competitor = row.competitor_kind === "unresolved" ? "Unresolved · " : <>{modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}{" · "}{effortLabel(row.configuration)} · </>;
+            }
+            return <div key={row.configuration_id} className="my-3 font-mono text-xs">
               <p className={row.unfinished ? "text-muted" : undefined}>
-                {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
-                {" · "}{effortLabel(row.configuration)} · {row.covered_tasks}/{row.task_count} tasks
+                {competitor}
+                {row.covered_tasks}/{row.task_count} tasks
                 {row.mean_score != null ? ` · mean ${row.mean_score.toFixed(4)}` : ""}
+                {step ? ` · ${step} ${stepScore(row.step_scores, step)}` : ""}
                 {row.pass_at_k["1"] != null ? ` · pass@1 ${(100 * row.pass_at_k["1"]).toFixed(2)}%` : ""}
               </p>
+              {row.team && <TeamRosterDisclosure key={devUserId} team={row.team} />}
               {leaderboardCoveredUsageLine(row, row.usage) ? <p className={row.unfinished ? "text-muted" : undefined} title={leaderboardRoundUsageCells(row, row.usage).title}>{leaderboardCoveredUsageLine(row, row.usage)}</p> : null}
-              <Evidence row={row} benchmarkId={benchmarkId} offset={offset} sort={sort} />
-            </div>
-          ))}
+              <Evidence row={row} benchmarkId={benchmarkId} offset={offset} sort={sort} filters={filters} />
+            </div>;
+          })}
         </div>
       ) : null}
       {/* Only the current revision is completed: a new run joins it, never a historical one. */}

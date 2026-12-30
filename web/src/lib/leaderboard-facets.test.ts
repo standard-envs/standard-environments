@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { buildTeamLabel, extractWorkflowFacets, filterCompetitors, groupCompetitors } from "./leaderboard-facets";
+import { buildTeamLabel, extractWorkflowFacets, filterCompetitors, groupCompetitors, type CompetitorRow } from "./leaderboard-facets";
 
 const fixture = JSON.parse(readFileSync(
   "../services/api/tests/fixtures/team_leaderboard_facets.json", "utf8"));
@@ -42,6 +42,18 @@ describe("groupCompetitors", () => {
     const high = groupCompetitors(rows, "label:rung").find((group) => group.key === "HIGH");
     expect(high?.rows.map((row) => row.id)).toEqual(["team-a", "team-b", "team-a2"]);
     expect(high?.lineups).toBe(3);
+  });
+
+  it("groups multi-seat lineups by each stored seat name", () => {
+    const lineups: CompetitorRow[] = [
+      { id: "second", rank: 2, competitor_kind: "team", team: { seats: [{ name: "lead" }, { name: "reviewer" }] } },
+      { id: "first", rank: 1, competitor_kind: "team", team: { seats: [{ name: "lead" }, { name: "builder" }] } },
+    ];
+
+    const groups = groupCompetitors(lineups, "seat");
+    expect(groups.map((group) => [group.key, group.rows.map((row) => row.id)])).toEqual([
+      ["builder", ["first"]], ["lead", ["first", "second"]], ["reviewer", ["second"]],
+    ]);
   });
 });
 

@@ -1061,12 +1061,13 @@ export function useDatasetLeaderboard(
   };
   /** Retry REST progress only while REST fallback is active and not resetting. */
   const refreshProgress: typeof progress.refetch = async (options) => (!withProgress || !restEnabled || resetting ? progress : progress.refetch(options));
-  if (zeroLive && !accessRefused) return { ...completed, refetch, refreshProgress, data: zeroData, error: null, isError: false as const, isPending: false as const, isLoading: false as const, isSuccess: true as const, status: "success" as const, isFetching: false, dataUpdatedAt: zeroHeader?.storedAt ?? 0, progressError: null, progressPending: withProgress && membersPending, progressPlaceholder: false };
-  if (zeroPending || (restEnabled && (resetting || completedGate.awaitingFreshRest))) return { ...completed, refetch, refreshProgress, data: undefined, error: null, isError: false as const, isPending: true as const, isLoading: true as const, isSuccess: false as const, status: "pending" as const, isFetching: true, progressError: null, progressPending: false, progressPlaceholder: false };
+  if (zeroLive && !accessRefused) return { ...completed, refetch, refreshProgress, data: zeroData, fromZero: true, error: null, isError: false as const, isPending: false as const, isLoading: false as const, isSuccess: true as const, status: "success" as const, isFetching: false, dataUpdatedAt: zeroHeader?.storedAt ?? 0, progressError: null, progressPending: withProgress && membersPending, progressPlaceholder: false };
+  if (zeroPending || (restEnabled && (resetting || completedGate.awaitingFreshRest))) return { ...completed, refetch, refreshProgress, withdrawnAt: rawRevokedAt, data: undefined, error: null, isError: false as const, isPending: true as const, isLoading: true as const, isSuccess: false as const, status: "pending" as const, isFetching: true, progressError: null, progressPending: false, progressPlaceholder: false };
   if (accessRefused) return { ...completed, refetch, refreshProgress, data: undefined, error: (refusalError instanceof Error ? refusalError : completed.error ?? (withProgress ? progress.error : null) ?? new Error("Access refused")) as Error, isError: true as const, isPending: false as const, isLoading: false as const, isSuccess: false as const, status: "error" as const, isFetching: completed.isFetching || (withProgress && progress.isFetching), progressError: withProgress ? progress.error : null, progressPending: false, progressPlaceholder: false };
   return {
     ...completed,
     refetch,
+    withdrawnAt: visibleCompleted ? undefined : rawRevokedAt,
     isFetching: completed.isFetching || (withProgress && progress.isFetching),
     data: mergeLeaderboardSections(visibleCompleted, maskedProgress, withProgress, completed.dataUpdatedAt, {
       completed: visibleCompleted ? readOrders.get(visibleCompleted) ?? 0 : 0,

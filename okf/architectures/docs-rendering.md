@@ -35,6 +35,7 @@ covers:
   - "web/src/lib/docs-reveal.test-support.tsx"
   - "web/src/components/view-tab.tsx"
   - "web/src/lib/docs-targets.ts"
+  - "web/src/lib/benchmark-views.ts"
   - "web/src/lib/router-transitions.ts"
   - "web/src/instrumentation-client.ts"
   - "web/src/components/account-scoped-shell.tsx"
@@ -230,7 +231,10 @@ and `trial-analyze` (the SE analyze control, drawn once the run has finished, on
 guide of its own, so a reveal elsewhere opens `/tasks` with a notice. A custom benchmark's tab strip carries
 `custom-benchmark-tabs` on `/benchmarks/custom/<id>` and not on the `/benchmarks/custom` list, where a reveal
 opens `/tasks` with a notice. A catalog benchmark's strip carries `benchmark-tabs` on `/benchmarks/<id>` and not on
-`/benchmarks`, the `/benchmarks/custom` routes or an analysis report, where a reveal opens `/benchmarks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
+`/benchmarks`, the `/benchmarks/custom` routes or an analysis report, where a reveal opens `/benchmarks` with a notice.
+The two tab hosts share `benchmarkDetailKind` with viewer-scope cleanup. It recognizes one benchmark
+ID segment under the Library or Custom collection, excluding the collection routes and analysis reports.
+`docs-context.test.tsx` checks that every row is bound in the guide its `slug`
 names, as well as the hosts of the new rows (issue #1658, first slice). It and the check that every
 binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.
 `mcp`, `mcp-library` (exact host `/mcp` only), and `mcp-source` (hosts under `/mcp`) map to `mcp-catalog` for the MCP server catalogue list and detail routes (STA-475).
