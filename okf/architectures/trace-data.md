@@ -904,11 +904,16 @@ and saved inputs. The app reads the parent round under the matching owner claim.
 An open removal of the round's lane or a source lane hides the form and blocks a start.
 The signed-in owner's POST rechecks ownership and sends the service the request
 UUID and supplied numeric limits. Omission retains a limit and null resets it.
-Retry saves no credential choices. A new job uses the usual credential selection
-order in [ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16.
+The form reads sign-ins and keys for the parent workflow and lane. The owner
+can choose one for each fixed role. An unavailable pick or an unusable default
+without a replacement blocks submission. The app reserves the explicit choices
+under the workflow and request UUID before dispatch. Changing the reserved set
+returns 409 ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16).
 
-Opening the retry form does not write a retry draft. The form saves edits
-and the submitted UUID and limits per viewer and parent when tab storage works.
+Opening the retry form does not write a retry draft. Editing a limit or a
+credential gives the draft a new UUID, so edits in a copied tab start a separate
+request. The tab saves edits and the submitted UUID, limits and picks per viewer
+and parent when tab storage works.
 If storage fails, the open form keeps the submission but a reload can lose it.
 After a lost response, **Recover retry**
 resends those inputs unchanged even when the form refuses new builds.

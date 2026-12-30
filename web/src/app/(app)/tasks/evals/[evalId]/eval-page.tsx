@@ -21,6 +21,7 @@ import {
   refinementKeys,
 } from "@/data/refinement-client";
 import { useIdentity } from "@/lib/identity";
+import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cn, formatRelative } from "@/lib/utils";
 
@@ -204,6 +205,8 @@ function CancelEval({ userId, record }: { userId: string; record: RefinementEval
 /** What the record says of the eval, under the head of its page. */
 function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
   const record = data.eval;
+  const unfinishedTeam = record.type === "mac" && (record.status === "failed" || record.status === "cancelled");
+  useFollowPlugins(unfinishedTeam);
   const why = useQuery({
     // Under the eval's key, so a new round's reasons are read with it.
     queryKey: [...refinementKeys.eval(userId, record.id), "reasons"],
@@ -255,7 +258,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
       ) : null}
       {record.cancelAsked && isGoing(record) ? <p className="text-[12.5px] text-muted">Stopping the job and its containers.</p> : null}
       {record.failure !== null ? <p className="break-words text-[12.5px] text-err"><CreditRefusalText text={record.failure} /></p> : null}
-      {record.type === "mac" && (record.status === "failed" || record.status === "cancelled") ? (
+      {unfinishedTeam ? (
         <EvalResume userId={userId} record={record} />
       ) : null}
       {/* Review note: this sentence and the mapped eval's are states from the approved state table (the ticket asks the
@@ -268,7 +271,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
       {(record.mapOnly && !isGoing(record)) || record.status === "failed" ? (
         <WorkflowMap userId={userId} evalId={record.id} canBuildFromMap={record.mapOnly && record.status === "done"} />
       ) : null}
-      {record.type === "mac" && !record.mapOnly && (record.status === "failed" || record.status === "cancelled") ? (
+      {unfinishedTeam && !record.mapOnly ? (
         <EvalRetry userId={userId} evalId={record.id} />
       ) : null}
       {why.isError ? <Failure text="Could not read the reasons." onRetry={() => void why.refetch()} /> : null}

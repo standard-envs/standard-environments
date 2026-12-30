@@ -12009,7 +12009,7 @@
       },
       "EvalRetry": {
         "additionalProperties": false,
-        "description": "A request UUID and changed limits. Null resets a limit.",
+        "description": "A UUID, local credential picks and changed limits. Null resets a limit.",
         "properties": {
           "builder_timeout_minutes": {
             "anyOf": [
@@ -12103,6 +12103,24 @@
               }
             ],
             "title": "Review Timeout Minutes"
+          },
+          "roles": {
+            "default": {},
+            "patternProperties": {
+              "^[a-z0-9_-]+$": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "title": "Roles",
+            "type": "object"
           },
           "verifier_timeout_minutes": {
             "anyOf": [
@@ -57747,7 +57765,7 @@
             "description": "Refinement is unavailable"
           }
         },
-        "summary": "Retry an unfinished team build with the saved roles and gates",
+        "summary": "Retry a team build with optional sign-ins or keys for its fixed roles",
         "tags": [
           "refinement"
         ]
@@ -57798,7 +57816,7 @@
             "description": "Refinement is unavailable"
           }
         },
-        "summary": "The owner's fixed team build settings and editable retry limits",
+        "summary": "The owner's fixed team build settings, credential scope and retry limits",
         "tags": [
           "refinement"
         ]

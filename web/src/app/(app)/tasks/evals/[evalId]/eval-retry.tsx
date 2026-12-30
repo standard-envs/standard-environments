@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { z } from "zod";
 
+import { credentialLabel } from "@/components/loop-model-combobox";
+import { useRefinementCredentials } from "@/components/workflow-credential-field";
 import { MachineCost } from "@/components/machine-cost";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -13,12 +15,16 @@ import {
 } from "@/data/refinement-client";
 
 import { evalHref } from "../../evals-list";
+import { signInOf } from "../../workflows/[workflowId]/rounds/[roundId]/eval/eval-role-field";
 import { pressFailure, pressRefused } from "../../workflows/[workflowId]/workflow-run-actions";
 
+const picksSchema = z.record(z.string(), z.uuid().nullable());
 const draftSchema = z.object({
   id: z.uuid(),
   edits: z.record(z.string(), z.string()),
+  picks: picksSchema.optional(),
   submitted: z.object({
+    roles: picksSchema.optional(),
     limits: z.partialRecord(retryLimit, z.number().nullable()),
   }).optional(),
 });
@@ -36,8 +42,8 @@ function save(slot: string, draft: Draft): Draft {
 }
 
 /** Reuse the form values for a separate request. */
-function newDraft({ edits }: Draft): Draft {
-  return { id: crypto.randomUUID(), edits };
+function newDraft({ edits, picks }: Draft): Draft {
+  return { id: crypto.randomUUID(), edits, picks };
 }
 
 /** Restore this viewer's draft for the parent eval in this tab. */
@@ -64,7 +70,7 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
     retry: false,
   });
   const start = useMutation({
-    mutationFn: ({ limits }: Submission) => retryEval(evalId, { id: draft.id, ...limits }),
+    mutationFn: ({ roles, limits }: Submission) => retryEval(evalId, { id: draft.id, roles, ...limits }),
     onMutate: (submitted) => {
       update({ ...draft, submitted });
       return draft.submitted;
@@ -123,24 +129,37 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
           </div>
         </>
       ) : action ? (
-        <RetryFields draft={draft} update={update} form={form} action={action} send={start.mutate} busy={start.isPending} />
+        <RetryFields userId={userId} draft={draft} update={update} data={read.data} action={action} send={start.mutate} busy={start.isPending} />
       ) : null}
       {start.isError ? <Failure text={pressFailure(start.error, "eval")} /> : null}
     </section>
   );
 }
 
-/** Show the saved build settings and edit the numeric limits. */
-function RetryFields({ draft, update, form, action, send, busy }: {
+/** Choose credentials for the fixed agents and edit the build limits. */
+function RetryFields({ userId, draft, update, data, action, send, busy }: {
+  userId: string;
   draft: Draft;
   update: (draft: Draft) => void;
-  form: EvalRetryForm["retry_form"];
+  data: EvalRetryForm;
   action: EvalRetryForm["retry_form"]["actions"][number];
   send: (request: Submission) => void;
   busy: boolean;
 }) {
+  const { retry_form: form, workflow_id: workflowId, workflow_name: workflowName, lane } = data;
+  const credentials = useRefinementCredentials(userId, workflowId, lane || undefined, true);
   if (!form.roles || !form.gates) return null;
-  const blocked = busy || !action.enabled;
+  if (credentials.isError) return <Failure text="Could not load sign-ins or keys." onRetry={() => void credentials.refetch()} />;
+  if (!credentials.data) return <p role="status" className="text-muted">Loading sign-ins and keys…</p>;
+
+  const roles = Object.entries(form.roles).map(([role, agent]) => {
+    const signIn = signInOf(credentials.data, { role, cli: agent.cli, cliName: agent.cli, lane: lane ?? "", workflowName });
+    const pick = draft.picks?.[role] ?? "";
+    const missing = pick && !signIn?.offered.some((key) => key.credential_id === pick);
+    const problem = missing ? "Choose an available sign-in or key." : !pick && signIn?.problem;
+    return { role, agent, signIn, pick, missing, problem };
+  });
+  const blocked = busy || !action.enabled || roles.some(({ problem }) => problem);
   /** Leave unchanged limits out and reset a cleared field with null. */
   function submit() {
     if (blocked) return;
@@ -149,21 +168,36 @@ function RetryFields({ draft, update, form, action, send, busy }: {
       const value = draft.edits[field.name];
       if (value !== undefined) limits[field.name] = value === "" ? null : Number(value);
     }
-    send({ limits });
+    const picks: Record<string, string | null> = {};
+    for (const { role, pick } of roles) {
+      if (draft.picks && role in draft.picks) picks[role] = pick || null;
+    }
+    send({ limits, roles: Object.keys(picks).length ? picks : undefined });
   }
   return (
     <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-      <div className="space-y-1">
-        <h3 className="font-medium">Saved roles</h3>
-        <dl className="grid grid-cols-[5rem_1fr] gap-1">
-          {Object.entries(form.roles).map(([role, agent]) => (
-            <div key={role} className="contents">
-              <dt className="capitalize">{role}</dt>
-              <dd className="min-w-0 break-words text-muted">{[agent.cli, agent.model, agent.effort].filter(Boolean).join(" · ")}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
+      <fieldset disabled={busy} className="min-w-0 space-y-2">
+        <legend className="font-medium">Saved roles</legend>
+        {roles.map(({ role, agent, signIn, pick, missing, problem }) => (
+          <div key={role} className="grid min-w-0 items-center gap-1 sm:grid-cols-[5rem_minmax(0,1fr)_minmax(0,40%)] sm:gap-3">
+            <span className="capitalize">{role}</span>
+            <span className="min-w-0 break-words text-muted">{[agent.cli, agent.model, agent.effort].filter(Boolean).join(" · ")}</span>
+            {signIn ? (
+              <select
+                aria-label={`${role[0].toUpperCase() + role.slice(1)} sign-in or key`}
+                className="input h-8 min-w-0 w-full"
+                value={pick}
+                onChange={(event) => update(newDraft({ ...draft, picks: { ...draft.picks, [role]: event.target.value || null } }))}
+              >
+                <option value="">{signIn.unpicked}</option>
+                {missing ? <option value={pick} disabled>Unavailable</option> : null}
+                {signIn.offered.map((key) => <option key={key.credential_id} value={key.credential_id}>{credentialLabel(key)}</option>)}
+              </select>
+            ) : null}
+            {problem ? <p className="text-warn sm:col-span-2 sm:col-start-2">{problem}</p> : null}
+          </div>
+        ))}
+      </fieldset>
       <p className="flex flex-wrap gap-3 text-muted">
         <span className="font-medium text-foreground">Saved gates</span>
         {Object.entries(form.gates).map(([gate, on]) => (
@@ -179,7 +213,7 @@ function RetryFields({ draft, update, form, action, send, busy }: {
               type="number" aria-label={field.label} min={field.minimum} max={field.maximum}
               className="input h-8 min-w-0 w-full"
               value={draft.edits[field.name] ?? field.default ?? ""}
-              onChange={(event) => update({ ...draft, edits: { ...draft.edits, [field.name]: event.target.value } })}
+              onChange={(event) => update(newDraft({ ...draft, edits: { ...draft.edits, [field.name]: event.target.value } }))}
             />
             {field.help ? <span className="text-[11px] text-muted">{field.help}</span> : null}
           </label>

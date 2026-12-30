@@ -8,6 +8,11 @@ import { EVAL, evalDocument, mapDocument, note } from "../eval-records.test-supp
 import { EvalPageView } from "./eval-page";
 
 const USER = identityStore.PRESETS.contributor.userId;
+const workflow = "38c95d32-b5a9-4927-a0bc-ab022059b126";
+const first = { credential_id: "dda3ea38-b89d-4c55-8e19-abc04c47e943", label: "Main", kind: "oauth_subscription", provider: "openai" };
+const second = { ...first, credential_id: "7ea3214a-d3d6-4b85-bef7-da708543a970", label: "Other" };
+const judge = { ...first, credential_id: "c682f04c-d2e2-4059-8a44-b8a579eb3a34", label: "Judge", provider: "anthropic" };
+const slot = `ge.eval-retry.v1:${USER}:${EVAL}`;
 const agent = { cli: "codex", model: "orders-model", effort: "high" };
 const form = {
   parent: EVAL,
@@ -44,6 +49,8 @@ function app(status = "failed") {
     offer: form as object,
     requestedRetryForm: false,
     readStatus: 200,
+    credentialStatus: 200,
+    keys: [first, second],
     sent: [] as Record<string, unknown>[],
     postFailure: null as { status: number; detail: string } | "dropped" | null,
   };
@@ -54,7 +61,17 @@ function app(status = "failed") {
     if (url.endsWith(`/evals/${EVAL}/resume-form`)) return Response.json({ detail: "Eval not found" }, { status: 404 });
     if (url.endsWith(`/evals/${EVAL}/retry-form`)) {
       state.requestedRetryForm = true;
-      return Response.json({ format: 1, retry_form: state.offer }, { status: state.readStatus });
+      return Response.json({ format: 1, workflow_id: workflow, workflow_name: "Nightly", lane: "mac", retry_form: state.offer }, { status: state.readStatus });
+    }
+    if (url.endsWith(`/workflows/${workflow}/credentials?lane=mac`)) {
+      return Response.json({
+        clis: [
+          { cli: "codex", credentials: state.keys, default_id: first.credential_id, default_problem: null },
+          { cli: "claude-code", credentials: [judge], default_id: judge.credential_id, default_problem: null },
+        ],
+        choices: [{ role: "builder", lane: "mac", cli: "codex", credential: first, problem: null }],
+        picks: [],
+      }, { status: state.credentialStatus });
     }
     if (url.endsWith(`/evals/${EVAL}/retry`) && init?.method === "POST") {
       state.sent.push(JSON.parse(String(init.body)));
@@ -127,7 +144,8 @@ it.each([
   expect(screen.getByText(/runs on a new machine/)).toBeVisible();
   expect(screen.getAllByText(/orders-model/)).toHaveLength(3);
   expect(screen.getByText(/Lint on/)).toBeVisible();
-  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.getAllByRole("combobox")).toHaveLength(3);
+  expect(screen.getByRole("combobox", { name: "Builder sign-in or key" })).toHaveDisplayValue(/Saved for mac: Main/);
   fireEvent.change(screen.getByLabelText("Build each image"), { target: { value: "" } });
   fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
   fireEvent.click(send);
@@ -170,7 +188,8 @@ it.each(rejections)("keeps limits editable after a definite $status rejection an
   fireEvent.change(limit, { target: { value: "3" } });
   fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
   expect(await screen.findByRole("link", { name: "Open retry" })).toBeVisible();
-  expect(state.sent[1]).toEqual({ id: state.sent[0].id, repair_rounds: 3 });
+  expect(state.sent[1]).toEqual({ id: expect.any(String), repair_rounds: 3 });
+  expect(state.sent[1].id).not.toBe(state.sent[0].id);
 });
 
 it.each(rejections)("preserves the original settings through a $status recovery rejection and map expiry", async (rejection) => {
@@ -212,6 +231,7 @@ it("opens a separate draft for changed limits without launching another build on
   state.postFailure = unavailable;
   const page = open();
   await screen.findByRole("button", { name: "Retry build" });
+  fireEvent.change(screen.getByLabelText("Builder sign-in or key"), { target: { value: second.credential_id } });
   fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/already be under way/);
@@ -224,13 +244,63 @@ it("opens a separate draft for changed limits without launching another build on
   expect(await screen.findByLabelText("Repair rounds per task")).toHaveValue(0);
   expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
   expect(state.sent).toHaveLength(1);
+  expect(screen.getByLabelText("Builder sign-in or key")).toHaveValue(second.credential_id);
+  expect(JSON.parse(window.sessionStorage.getItem(slot)!).id).not.toBe(state.sent[0].id);
   fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "3" } });
   fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
   expect(await screen.findByRole("link", { name: "Open retry" })).toBeVisible();
   expect(state.sent[1]).toEqual({
-    id: expect.stringMatching(/^[a-f0-9-]{36}$/), repair_rounds: 3,
+    id: expect.stringMatching(/^[a-f0-9-]{36}$/), repair_rounds: 3, roles: { builder: second.credential_id },
   });
   expect(state.sent[1].id).not.toEqual(state.sent[0].id);
+});
+
+it("separates edited copies of a draft and recovers the submitted picks without a credential read", async () => {
+  const state = app();
+  state.postFailure = "dropped";
+  const page = open();
+  const select = await screen.findByLabelText("Builder sign-in or key");
+  fireEvent.change(select, { target: { value: first.credential_id } });
+  const copy = window.sessionStorage.getItem(slot)!;
+  fireEvent.change(select, { target: { value: second.credential_id } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  await screen.findByRole("alert");
+  expect(state.sent[0]).toEqual({ id: expect.any(String), roles: { builder: second.credential_id } });
+  expect(state.sent[0].id).not.toBe(JSON.parse(copy).id);
+  page.unmount();
+
+  state.credentialStatus = 503;
+  state.postFailure = null;
+  const reopened = open();
+  fireEvent.click(await screen.findByRole("button", { name: "Recover retry" }));
+  await screen.findByRole("link", { name: "Open retry" });
+  expect(state.sent[1]).toEqual(state.sent[0]);
+  reopened.unmount();
+
+  window.sessionStorage.setItem(slot, copy);
+  state.credentialStatus = 200;
+  open();
+  expect(await screen.findByLabelText("Builder sign-in or key")).toHaveValue(first.credential_id);
+  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  await screen.findByRole("link", { name: "Open retry" });
+  expect(state.sent[2]).toEqual({ id: expect.any(String), roles: { builder: first.credential_id }, repair_rounds: 0 });
+  expect(state.sent[2].id).not.toBe(JSON.parse(copy).id);
+  expect(state.sent[2].id).not.toBe(state.sent[0].id);
+});
+
+it("keeps a withdrawn pick visible until the owner selects a replacement or clears it", async () => {
+  const state = app();
+  open();
+  fireEvent.change(await screen.findByLabelText("Solver sign-in or key"), { target: { value: second.credential_id } });
+  state.keys = [first];
+  act(() => emitChange([`credentials:${USER}`]));
+  expect(await screen.findByText("Choose an available sign-in or key.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry build" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Solver sign-in or key"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  await screen.findByRole("link", { name: "Open retry" });
+  expect(state.sent[0]).toEqual({ id: expect.any(String), roles: { solver: null } });
 });
 
 it("does not offer recovery for a rejected retry after the map expires", async () => {

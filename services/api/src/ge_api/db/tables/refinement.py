@@ -135,8 +135,8 @@ class RefinementJobRole(Base):
 
 
 class RefinementCredentialChoice(Base):
-    """The sign-in or key a workflow's owner chose for one role and CLI: for one eval,
-    for one lane, or for the whole workflow."""
+    """An owner's role and CLI choice for an eval, lane or workflow. An eval row with
+    empty role and CLI reserves its choices even when every role uses defaults."""
 
     __tablename__ = "refinement_credential_choices"
     __table_args__ = (

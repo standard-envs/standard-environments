@@ -29,7 +29,7 @@ from pydantic import (
     StringConstraints,
 )
 
-from ge_api.db.tables import RefinementRound
+from ge_api.db.tables import RefinementRound, TraceFolder
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -53,7 +53,9 @@ from ge_api.services.refinement_credentials import (
     Lane,
     SettingsRole,
     WorkflowCredentialsRead,
+    check_eval_choices,
     read_choices,
+    reserve_eval_choices,
     save_choice,
     save_eval_choices,
 )
@@ -1794,11 +1796,12 @@ async def _eval_press(
 
 
 class EvalRetry(BaseModel):
-    """A request UUID and changed limits. Null resets a limit."""
+    """A UUID, local credential picks and changed limits. Null resets a limit."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
+    roles: dict[RoleName, UUID | None] = {}
     builder_timeout_minutes: StrictInt | None = None
     plan_timeout_minutes: StrictInt | None = None
     create_timeout_minutes: StrictInt | None = None
@@ -1837,9 +1840,39 @@ async def _retry_form(
     round_id = form.get("round")
     if not isinstance(round_id, str) or not re.fullmatch(ROUND_ID, round_id):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
-    plan = await refinement.read(
-        principal.user_id, claim, f"/v1/rounds/{round_id}", missing=NO_SUCH_EVAL
+    scope = await _eval_round_scope(
+        round_id, claim, principal, session, refinement, starting=starting
     )
+    if scope is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    workflow_id, name, lane = scope
+    return {
+        **document,
+        "workflow_id": str(workflow_id),
+        "workflow_name": name,
+        "lane": lane,
+    }, workflow_id
+
+
+async def _eval_round_scope(
+    round_id: str,
+    claim: OwnedWorkflows,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+    *,
+    starting: bool,
+    optional: bool = False,
+) -> tuple[UUID, str, str | None] | None:
+    """Find the owner's round and lane, optionally tolerating an unavailable read."""
+    try:
+        plan = await refinement.read(
+            principal.user_id, claim, f"/v1/rounds/{round_id}", missing=NO_SUCH_EVAL
+        )
+    except HTTPException as exc:
+        if optional and exc.status_code in (404, 503):
+            return None
+        raise
     owned = {str(w): w for w in claim.workflow_ids}
     for record in plan.get("rounds") or []:
         if record.get("id") != round_id or record.get("workflow") not in owned:
@@ -1847,20 +1880,31 @@ async def _retry_form(
         workflow_id = owned[record["workflow"]]
         if starting:
             try:
-                await require_owned_folder(session, principal, workflow_id)
+                folder = await require_owned_folder(session, principal, workflow_id)
             except TraceNotFound as exc:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL) from exc
+            name = folder.name
+        else:
+            found = await session.scalar(
+                sa.select(TraceFolder.name).where(
+                    TraceFolder.folder_id == workflow_id,
+                    TraceFolder.owner_id == principal.user_id,
+                )
+            )
+            if found is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+            name = found
         if _round_hides_lane(record, await open_lane_removals(session, workflow_id)):
             if starting:
                 raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
             raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
-        return document, workflow_id
+        return workflow_id, name, record.get("lane")
     raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
 
 
 @router.get(
     "/evals/{eval_id}/retry-form",
-    summary="The owner's fixed team build settings and editable retry limits",
+    summary="The owner's fixed team build settings, credential scope and retry limits",
     responses=_NO_EVAL,
 )
 async def get_eval_retry_form(
@@ -1875,21 +1919,48 @@ async def get_eval_retry_form(
 
 @router.post(
     "/evals/{eval_id}/retry",
-    summary="Retry an unfinished team build with the saved roles and gates",
+    summary="Retry a team build with optional sign-ins or keys for its fixed roles",
     responses={**_REFUSED, **_NO_EVAL},
 )
 async def retry_refinement_eval(
     eval_id: EvalId,
     sent: EvalRetry,
     principal: SessionUser,
+    gateway: GatewayAvailable,
     session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
     """Let the service start the retry or return the child of a previous submission."""
-    _, workflow_id = await _retry_form(
+    document, workflow_id = await _retry_form(
         eval_id, principal, session, refinement, starting=True
     )
-    # The service can recover an existing child even when the form refuses new builds.
+    form = document["retry_form"]
+    try:
+        if form.get("refused"):
+            await check_eval_choices(
+                session,
+                workflow_id,
+                sent.id,
+                {role: (None, key) for role, key in sent.roles.items()},
+            )
+        else:
+            roles = form.get("roles")
+            if not isinstance(roles, dict):
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+            if sent.roles.keys() - roles.keys():
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown retry role"
+                )
+            await reserve_eval_choices(
+                session,
+                principal.user_id,
+                workflow_id,
+                sent.id,
+                {role: (roles[role]["cli"], key) for role, key in sent.roles.items()},
+                gateway=gateway,
+            )
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     # Review note: Release before HTTP. New jobs recheck removals under FOR SHARE.
     await session.commit()
     return await _eval_press(
@@ -1898,7 +1969,7 @@ async def retry_refinement_eval(
         refinement,
         f"/v1/evals/{eval_id}/retry",
         "evals",
-        sent.model_dump(mode="json", exclude_unset=True),
+        sent.model_dump(mode="json", exclude={"roles"}, exclude_unset=True),
         claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
     )
 
