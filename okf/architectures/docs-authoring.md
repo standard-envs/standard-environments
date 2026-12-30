@@ -535,6 +535,8 @@ The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns co
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
 Both guides describe the leaderboard GET filters, their validation limits, preserved
 ranks, group totals and when filtered reads can return Building.
+The Custom benchmarks guide's shared leaderboard paragraph covers access to stored Standard
+and Model pages and how the Standard GET selects a partition of a current saved group.
 The Custom benchmarks and repository guides describe imported grades in
 the usual trial count and say an owner's imports, ungraded ones too, sit in a
 task's graded runs and the Runs list.

@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-881-r6"
+  at: "2026-12-30T11:16:03.111373Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0056 decisions 11 and 12, the Analyze board stored-reader and telemetry passages, the Custom benchmarks Model and Standard REST passages and the Docs authoring paragraph against the Custom benchmarks seed and the Model and Standard REST service code. Compared request selection, grants, membership, extra-evidence scope, manifest generations, return flags, partition timestamps and windowing. Other sections were not reread."
+  details: "The Standard REST GET can serve a fresh saved group partition from its ordinary reader rows using the shared audience and evidence rules. The seed guide covers that read."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-881-r6"
+  at: "2026-12-30T11:16:03.111373Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0056 decisions 11 and 12, the Analyze board stored-reader and telemetry passages, the Custom benchmarks Model and Standard REST passages and the Docs authoring paragraph against the Custom benchmarks seed and the Model and Standard REST service code. Compared request selection, grants, membership, extra-evidence scope, manifest generations, return flags, partition timestamps and windowing. Other sections were not reread."
+  details: "The Standard REST GET can serve a fresh saved group partition from its ordinary reader rows using the shared audience and evidence rules. The seed guide covers that read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-881-r6"
+  at: "2026-12-30T11:16:03.111373Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0056 decisions 11 and 12, the Analyze board stored-reader and telemetry passages, the Custom benchmarks Model and Standard REST passages and the Docs authoring paragraph against the Custom benchmarks seed and the Model and Standard REST service code. Compared request selection, grants, membership, extra-evidence scope, manifest generations, return flags, partition timestamps and windowing. Other sections were not reread."
+  details: "The Standard REST GET can serve a fresh saved group partition from its ordinary reader rows using the shared audience and evidence rules. The seed guide covers that read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-881-r6"
+  at: "2026-12-30T11:16:03.111373Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0056 decisions 11 and 12, the Analyze board stored-reader and telemetry passages, the Custom benchmarks Model and Standard REST passages and the Docs authoring paragraph against the Custom benchmarks seed and the Model and Standard REST service code. Compared request selection, grants, membership, extra-evidence scope, manifest generations, return flags, partition timestamps and windowing. Other sections were not reread."
+  details: "The Standard REST GET can serve a fresh saved group partition from its ordinary reader rows using the shared audience and evidence rules. The seed guide covers that read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-881-r6"
+  at: "2026-12-30T11:16:06.674642Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for the Analyze board source, Standard leaderboard and reader page references. Read its source reference and round conversion line. The rest of the note was not reread."
+  details: "Analyze board now describes the Standard REST reader page. This change is in the page GET; the dependency describes campaign round conversion."

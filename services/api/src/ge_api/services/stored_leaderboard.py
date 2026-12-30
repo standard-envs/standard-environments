@@ -437,7 +437,7 @@ def stored_page_window[PageT: BenchmarkLeaderboardPage](
     updating: bool,
     stale: bool,
     computed_at: datetime,
-    board_computed_at: datetime,
+    board_computed_at: datetime | None,
     filters: FacetFilter | None = None,
 ) -> PageT:
     """Sort and slice an authorized page while preserving its saved descriptor."""

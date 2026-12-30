@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from leaderboard_sort_support import RECORDED
 
 from ge_api import deps
+from ge_api.db.tables import CustomBenchmark
 from ge_api.leaderboard_model_schemas import LeaderboardModelRow
 from ge_api.routers import custom_benchmarks, datasets, leaderboard_model_groups
 from ge_api.services import dataset_groups, leaderboard_sort, stored_leaderboard
@@ -71,7 +72,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     app.dependency_overrides[deps.get_api_config] = lambda: SimpleNamespace(
         max_page_size=50
     )
-    benchmark = SimpleNamespace(benchmark_id=OWNER)
+    benchmark = CustomBenchmark(benchmark_id=OWNER, owner_id="owner")
     detail = SimpleNamespace(benchmark=benchmark)
     monkeypatch.setattr(
         custom_benchmarks, "owned_detail", AsyncMock(return_value=detail)

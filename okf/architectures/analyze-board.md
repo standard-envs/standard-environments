@@ -901,7 +901,7 @@ time:
 
 | `answer` | what the reader got |
 |---|---|
-| `readers` | the page stored for a benchmark's ordinary readers (setups only) |
+| `readers` | the page stored for a benchmark's ordinary readers (custom Standard and Model groups) |
 | `stored` | the owner's stored page; after `leaderboard_reader_miss`, for a reader their own page missed |
 | `viewer` | no stored page: this reader may not see all it covers, or the read names no reader |
 | `evidence`, `schema` | no stored page: its evidence parts are damaged, or its schema is older |
@@ -1673,7 +1673,8 @@ After the reader step, `rebuild_benchmark` calls `store_reader_model_pages` and 
 `store_reader_group_pages` in the `reader_pages` phase. Each commits separately, even on a
 pass with no owner board marked. The first stores the benchmark's model setup as ordinary
 readers see it. `GET /custom-benchmarks/{id}/leaderboard/model-groups` serves that Model page
-to a covered reader (STA-880, below). The Standard read path is unchanged.
+to a covered reader (STA-880, below). The Standard endpoint serves the second page under
+the checks in the next section.
 
 - **Evidence.** `reader_folded_evidence` (`leaderboard_totals.py:285`) reads the manifest's
   `replaced_keys` in the statement that checks `reader_fresh`. With a fresh answer it folds the
@@ -1714,29 +1715,29 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   readers get no page (no saved group, or a setup their live read refuses with
   `BenchmarkRevisionNotFound`), the row keeps its stamp with no page, empty coverage and both score
   flags false: readers are then scored live, never shown an empty board.
-- **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
-  `reader_stored_page` (`ordinary_reader.py:141`) first, for a signed-in reader who is not the
+- **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py`) asks
+  `reader_stored_page` (`ordinary_reader.py`) first, for a signed-in reader who is not the
   benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the
   read's own score flags, only while all hold, each miss logging
   `leaderboard_reader_miss reason=<reason>` through `info_line` (production's root is WARNING),
   with no account or benchmark id, and leaving the owner store, live read or Building as before:
-  `operator`, the reader is not an admin (`:154`); `no_grant`, the benchmark is published and
-  live or shared with the reader (`:71-73`); `organization`, the reader is not in the
-  benchmark's organization, whatever its state (`:74-76`); `extra`, on a benchmark that is not
+  `operator`, the reader is not an admin; `no_grant`, the benchmark is published and
+  live or shared with the reader (`audience_statement`); `organization`, the reader is not in the
+  benchmark's organization, whatever its state; `extra`, on a benchmark that is not
   published and live, the reader holds no private or unapproved run group, owner-only trial,
   private-configuration job or task version of a page family the audience cannot see, each an
-  `EXISTS` from their own rows (`:84-131`); `stored`, the row has a page built on the current
-  stamp, `reader_page_stamp` returning no row unless `reader_fresh` (`:43-65`), and its evidence
-  parts restore and its page validates (`:183-200`). A page that is absent or no longer fresh
-  returns none and the read goes on as before, so this branch never answers Building or an empty
-  board itself (the table wakes no reader). A definition save makes `reader_fresh` false in its
+  `EXISTS` from their own rows (`extra_terms`); `stored`, the row has a page built on the current
+  stamp (`reader_page_stamp` returns no row unless `reader_fresh`), and its evidence
+  parts restore and its page validates (`_answer_reader_page`). An absent or stale page
+  leaves the read to its existing path, with Building supplied by the owner path (the table
+  wakes no reader). A definition save makes `reader_fresh` false in its
   own commit, so the old page is not served between the save and its rebuild; until the owner's
   page is rebuilt, the older read answers Building, as it did. On a published and live benchmark
   (`public_benchmark`, `task_access.py:60-67`) the older read counts the shared scope for every
   account (`leaderboard_groups.py:143-144`, `:233-245`, `:322-331`, `:367-381` for lineage,
   `:471-475`), the same rows the readers' answer reads there, so no reader's own rows reach the
   page and `extra` is not run. The admission read selects `public_benchmark()` as `live`
-  (`:77-81`), and the check runs only when it is false (`:165-178`). A covered read pays
+  and the check runs only when it is false. A covered read pays
   `reader_fresh` once, in the page read.
 - **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
@@ -1779,6 +1780,18 @@ step leaves the stored rows alone.
   matches its stored partition count and each stamp matches. The stamp includes both generations
   and a digest of the ordered definitions, selected legacy tasks, source run and version setting.
   The writer checks the stamp again under lock ([ADR-0056](../adrs/adr-0056-benchmark-reader-totals.md)).
+- **Served (STA-881 R6).** `read_leaderboard` asks for the reader page before the owner
+  store for a non-owner who names a saved group without naming a revision. The reader
+  selects the named partition or its own default. Operators, members of the benchmark's
+  organization and accounts without a share or live publication miss the reader page.
+  On a benchmark outside live publication, the private or unapproved groups, owner-only
+  trials, private-configuration jobs and extra task versions in the Model rules above
+  also cause a miss. The version check includes all stored partitions of the group.
+  The page must match both audience generations at a fresh manifest. Read-time score
+  flags cover its task ids. The response uses the reader row's build time, the matching
+  owner partition's build time when present, and the requested facets, sort, offset and limit.
+  A missing, stale or invalid page uses the existing owner-store then live path. A hit logs
+  `answer=readers`.
 - **Recovery.** A failed write rolls back the benchmark's Standard changes and fails the pass.
   At startup, `unbuilt_reader_groups` counts groups with their expected number of partitions
   at the manifest's generations. `ask_owed_rebuilds` asks for a pass if that count differs

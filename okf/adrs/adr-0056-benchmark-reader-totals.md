@@ -246,21 +246,21 @@ record holds the parts later PRs build on.
     readers have no stored page and are scored live; it never means an empty leaderboard.
 
 11. **A covered ordinary reader is served that page (STA-880, Model).**
-    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py:141`) before the owner's
+    `_stored_model_page` asks `reader_stored_page` (`ordinary_reader.py`) before the owner's
     stored page, for a signed-in reader on a benchmark who is not its owner. Every check below
     holds or the read goes on as before (owner store, live read or Building), logging
     `leaderboard_reader_miss reason=<reason>` through `info_line`, which production reads under
-    its WARNING root, with no account or benchmark id: `operator`, not an admin (`:154`);
-    `no_grant`, the benchmark is published and live, or shared with the reader (`:71-73`);
+    its WARNING root, with no account or benchmark id: `operator`, not an admin;
+    `no_grant`, the benchmark is published and live, or shared with the reader (`audience_statement`);
     `organization`, the reader is not a member of the benchmark's organization, in any benchmark
-    state (`:74-76`), since that audience reads more than the readers' answer; `extra`, on a
+    state, since that audience reads more than the readers' answer; `extra`, on a
     benchmark that is not published and live, no private or unapproved run group, owner-only
     trial or private-configuration job of their own in the benchmark, and no version of a family
-    on the page that they can see and the audience cannot (`:84-131`), each term an `EXISTS`
+    on the page that they can see and the audience cannot (`extra_terms`), each term an `EXISTS`
     from the reader's own rows; `stored`, the row holds a page built on the current stamp
-    (`reader_page_stamp`, so `reader_fresh`, `:43-65`) whose evidence parts restore and which
-    validates (`:183-200`). A page that is absent, moved or damaged returns none and the read
-    goes on as before, so this branch never answers Building or an empty board itself
+    (`reader_page_stamp`, so `reader_fresh`) whose evidence parts restore and which
+    validates (`_answer_reader_page`). A page that is absent, moved or damaged returns none and the
+    read goes on as before, so this branch never answers Building or an empty board itself
     (`analyze_reader_model_stats` has no notify); until the owner's own page is rebuilt after a
     definition save, that older read is Building, as it was. Since 2026-12-24 `_stored_model_page`
     also logs which stored page answered, or why none did (`leaderboard_store_read answer=`), so a
@@ -275,17 +275,15 @@ record holds the parts later PRs build on.
     `_scoped_benchmark_member` both require `~public_benchmark()`
     (`benchmark_access.py:199-221`; `task_access.py:274-286`). No reader's own rows reach the
     page, so `extra` is not run. The admission read selects `public_benchmark()` as `live`, from
-    the row that gives `granted` (`:77-81`), and the check runs only when `live` is false
-    (`:165-178`). `extra` still decides on every benchmark that is not published and live, an
-    archived one or one being deleted included. The page is cut by the read's sort, offset and
+    the row that gives `granted`. The check applies outside live publication, including an
+    archived benchmark or one being deleted. The page is cut by the read's sort, offset and
     limit and carries the read's own score flags. It also names the owner's build it follows
     (`board_computed_at`, from `owner_computed_at`, STA-1544, 2026-12-24), since its own time is
     later and Analyze compares the rows' board with the one its status names. No new table, index,
     timer or cap: the checks reuse `public_benchmark`, `benchmark_grant`, `own_organizations`,
     `visible_to` and `reader_fresh`. A definition save needs no separate mark read: capture on
     `leaderboard_model_settings` and `leaderboard_model_groups` makes `reader_fresh` false in the
-    save's own commit. This read serves Model groups. Standard pages, summaries and dataset
-    setups keep their existing read paths.
+    save's own commit. Decision 12 describes how Standard serves its reader pages.
 
 12. **Standard pages share the readers' evidence and have their own partitions (STA-879a).**
     After Model, `store_reader_group_pages` scores the current revision of each saved group,
@@ -296,13 +294,23 @@ record holds the parts later PRs build on.
     audience-specific page id and evidence parts as in decision 10.
     Zero does not publish the table. A group the scorer refuses gets a stamped
     row without a page. A group that loses its last eligible attempt can have a real empty page.
-    Summaries and dataset setups remain separate work. STA-880 owns serving and access checks.
+    Summaries and dataset setups remain separate work.
 
     A benchmark's Standard pages change in one transaction. Scoring runs first, outside it.
     The writer takes a key-share lock on the benchmark, then the owner lock. It checks
     `reader_fresh`, both manifest generations and the digest of the ordered definitions and
     legacy settings again. A changed stamp discards the build and asks for another pass.
     A missing benchmark or stale answer discards the build without a retry from this step.
+
+    STA-881 R6 serves the Standard reader page over REST when a non-owner requests a
+    saved group without naming a revision. It selects the audience's default or the
+    partition requested and checks the two manifest generations and `reader_fresh`
+    in the same statement as the grant, organization and additional-evidence checks
+    from decision 11. The version check covers every partition's task families in that
+    group. Operators skip the reader page. A miss keeps the owner-store and live paths.
+    The response uses the reader row's time and names the corresponding owner
+    partition's build when it exists. Evidence restore, filtering, sorting and paging
+    use the same read helpers as Model.
 
 ## Consequences
 
