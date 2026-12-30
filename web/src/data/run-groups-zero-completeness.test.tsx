@@ -606,7 +606,7 @@ const SCOPES = [
 /** The id of the *n*th listed group. */
 const nth = (n: number) => `5d0c1e2f-0000-4000-8000-${String(n).padStart(12, "0")}`;
 /** One listed group as `activityForSource` delivers it, its stored row left out when *active* is undefined. */
-const listed = (groupId: string, active: boolean | null | undefined, submittedBy = "peer") =>
+const listed = (groupId: string, active: boolean | null | undefined, submittedBy: string | null = "peer") =>
   ({ groupId, activity: active === undefined ? undefined : { groupId, submittedBy, active } });
 
 /** Mount the settle watcher over the real Zero provider, counting its refreshes and every group request. */
@@ -687,10 +687,10 @@ it("reads the viewer's own withheld groups by id, and refreshes as one settles",
   await waitFor(() => expect(refreshes()).toBe(1));
 });
 
-it("reads every one of 51 own withheld groups", async () => {
+it("reads every one of 51 withheld groups that are the viewer's or have no stored submitter", async () => {
   const { list, answer } = await watchSettles();
   const ids = Array.from({ length: 51 }, (_, index) => nth(index));
-  await answer(ids.map((id) => listed(id, null, "viewer")));
+  await answer([listed(nth(60), null), ...ids.map((id, index) => listed(id, null, index === 7 ? null : "viewer"))]);
   await waitFor(() => expect(list.mock.calls.flatMap(([, page]) => page?.groupIds ?? [])).toEqual(ids));
 });
 

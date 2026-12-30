@@ -890,7 +890,7 @@ function useGroupActivity(devUserId: string, source: BenchmarkSource, benchmarkI
   const rows = useZeroRunGroupActivity(benchmarkId, enabled);
   const { groups, gate, viaRest } = useRestRunGroups(devUserId, source, { limit: SETTLE_PAGE, offset: 0 }, enabled, rows, Array.isArray(rows));
   const listed = Array.isArray(rows) && !viaRest ? rows : undefined;
-  // A withheld group's stored row is one unknown for every reader (ADR-0127); no one else's is asked for.
+  // A withheld group's stored row is one unknown for every reader (ADR-0127); one stored under someone else is not asked for.
   const ownIds = (listed ?? []).filter(({ active, submittedBy }) => active === null && (submittedBy ?? devUserId) === devUserId).map(({ groupId }) => groupId);
   const ownPages = Array.from({ length: Math.ceil(ownIds.length / SETTLE_PAGE) }, (_, index) => ownIds.slice(index * SETTLE_PAGE, (index + 1) * SETTLE_PAGE));
   const ownReads = ownPages.map((ids) => ownRunGroupsQuery(devUserId, source, SETTLE_PAGE, ids));

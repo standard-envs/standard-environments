@@ -969,8 +969,9 @@ its members, rounds and scores when a group settles (`useMembersRefreshOnSettle`
 - The first answer re-reads nothing. After it, a group that stops being active, or a new one first
   seen finished, re-reads all three once, whatever its place in the list. A group that becomes
   active again counts again.
-- An unknown `active` keeps the group's last known state. The viewer's own unknown groups are read
-  over REST by id, 50 to a request; another person's are not asked for.
+- An unknown `active` keeps the group's last known state. The viewer's own unknown groups,
+  and those whose stored submitter is NULL, are read over REST by id, 50 to a request; one stored
+  under another person is not asked for.
 - A listed group with no stored row, or a replica that does not answer, sends the page to REST's
   first 50 groups, and an active group that leaves those is followed by its own read until it settles.
 - A group Zero no longer lists is forgotten. If it comes back finished it counts as new. When the

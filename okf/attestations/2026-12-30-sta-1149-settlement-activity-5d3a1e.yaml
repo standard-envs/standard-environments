@@ -47,3 +47,17 @@
   status: unknown
   method: "Dependency-only: Named because live-events.md changed. Searched it for useRunGroups, useViewerRunGroups, run-groups-hooks, useMembersRefresh, activityForSource, idsForSource and run_group_activity: no match; it names live-events.md once, as a related resource. The note was not read in full."
   details: "STA-1149: no text change needed."
+- note: "okf/adrs/adr-0127-run-group-activity-rows.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T05:22:32.123692Z"
+  kind: reread
+  status: pass
+  method: "Read the second Consequences bullet, whose last sentence changed, against the ownIds filter in useGroupActivity (custom-benchmarks-hooks.ts). The rest of the note was not read again."
+  details: "STA-1149: says that a group with no stored submitter is asked for too."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T05:22:35.224422Z"
+  kind: reread
+  status: pass
+  method: "Read the unknown-active bullet of the runGroups.activityForSource paragraph, which changed, against the ownIds filter and ownPages in useGroupActivity (custom-benchmarks-hooks.ts). The rest of the note was not read again."
+  details: "STA-1149: says that a group with no stored submitter is read by id too."

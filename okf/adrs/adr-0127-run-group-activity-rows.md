@@ -73,8 +73,8 @@ so learning them through Zero means syncing every group's whole summary.
   ownership check still reads the summaries; moving it is separate work under STA-1217.
 - The row is one answer for every reader. REST calculates a group's full numbers for its own
   submitter even when its trial data is withheld from others, so for those groups REST can say
-  "active" or "not active" where this row says unknown. The settle refresh asks REST for the
-  viewer's own unknown groups, by id, and for nobody else's.
+  "active" or "not active" where this row says unknown. The settle refresh asks REST, by
+  id, for each unknown group whose stored submitter is the viewer or is NULL, and for no other.
 - Measured on a busy test machine (2026-12-30, PostgreSQL 18.7, Zero 1.12, 255 custom
   benchmark groups). In four runs the running Zero took the new table in place with no restart
   and no refused connection. An open tab's updates were at worst 143, 172, 173 and 661 ms late.
