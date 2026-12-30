@@ -45,7 +45,7 @@ worker pulls its own copy of the job events.
 Deploy applies this root with each release, last (`infra/terraform-roots.toml`). It needs two
 secrets, `TF_VAR_REFINEMENT_REPOSITORY` and `TF_VAR_REFINEMENT_REPOSITORY_ID`; without them the
 plan fails. Terraform makes the service and the updates job with placeholder images. It then ignores
-their templates and the service's traffic, which belong to the private repository's deploy.
+their templates and the service's traffic and scaling, which belong to the private repository's deploy.
 
 `ge-refinement-updates` is a Cloud Run job that updates the database's tables. It runs as the
 service's account, and only when a release starts it.

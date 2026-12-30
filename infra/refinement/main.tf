@@ -56,7 +56,7 @@ resource "google_service_account_iam_member" "service_starts_jobs_as" {
   member             = local.members["service"]
 }
 
-# The private repository deploys the image, settings and traffic; this only makes the service exist.
+# The private repository deploys the image, settings, traffic and scaling; this only makes the service exist.
 resource "google_cloud_run_v2_service" "refinement" {
   name                = local.name
   location            = var.region
@@ -71,7 +71,7 @@ resource "google_cloud_run_v2_service" "refinement" {
   }
 
   lifecycle {
-    ignore_changes = [template, traffic, client, client_version, launch_stage]
+    ignore_changes = [template, traffic, scaling, client, client_version, launch_stage]
   }
 }
 

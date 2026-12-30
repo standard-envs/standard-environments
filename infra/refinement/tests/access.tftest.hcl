@@ -95,6 +95,37 @@ run "the_service_has_exactly_four_callers" {
   }
 }
 
+run "the_service_ignores_release_managed_fields" {
+  command = plan
+
+  assert {
+    condition = toset([
+      for token in split(
+        ",",
+        regex(
+          "(?s)lifecycle\\s*\\{[^}]*?ignore_changes\\s*=\\s*\\[([^\\]]+)\\]",
+          replace(
+            regex(
+              "(?ms)^resource \"google_cloud_run_v2_service\" \"refinement\" \\{.*?^\\}",
+              file("${path.module}/main.tf"),
+            ),
+            "/(#|//)[^\\n]*/",
+            "",
+          ),
+        )[0],
+      ) : trimspace(token) if trimspace(token) != ""
+      ]) == toset([
+      "template",
+      "traffic",
+      "scaling",
+      "client",
+      "client_version",
+      "launch_stage",
+    ])
+    error_message = "The private repository owns the service's template, traffic, scaling and deploy metadata, so Terraform must ignore them."
+  }
+}
+
 run "the_updates_job_signs_in_as_the_service" {
   command = plan
 

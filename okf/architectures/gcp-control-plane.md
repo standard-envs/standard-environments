@@ -325,7 +325,7 @@ objects without granting reads of their contents. Project-level grants still app
 ([ADR-0086](../adrs/adr-0086-refinement-service.md)): one Cloud Run service, `ge-refinement`, one
 Cloud Run job, `ge-refinement-updates`, that updates the database's tables in a release, and the
 accounts, database, bucket, image repository and job events they use. A private repository builds
-and releases the image, so Terraform ignores both templates and the service's traffic. The
+and releases the image, so Terraform ignores both templates and the service's traffic and scaling. The
 [root's README](../../infra/refinement/README.md) lists who may do what.
 
 Only the API's account, the worker's account, the job-event push account and the jobs' account are
