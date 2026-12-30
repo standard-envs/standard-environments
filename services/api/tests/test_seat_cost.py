@@ -17,11 +17,11 @@ from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 _NOW = datetime(2026, 12, 29, tzinfo=UTC)
 
 
-def _catalog_session(age: timedelta = timedelta()) -> Any:
+def _catalog_session(age: timedelta = timedelta(), model: str = "gemini-helium") -> Any:
     """The stored public OpenRouter snapshot, read *age* after its observation."""
     helium = CatalogModel(
-        "google/gemini-helium",
-        "openrouter/google/gemini-helium",
+        f"google/{model}",
+        f"openrouter/google/{model}",
         "Helium",
         price=ModelPrice(
             Decimal("0.0000015"),
@@ -47,15 +47,16 @@ async def test_an_old_price_list_still_prices_a_finished_seat() -> None:
     """Only a launch needs a fresh list: a stored row with no price is not redone."""
     from ge_api.services.seat_cost import SeatCall, seat_cost, seat_prices
 
-    prices = await seat_prices(_catalog_session(timedelta(days=2)))
-    call = SeatCall("google", "gemini-helium", 1000, 100)
+    prices = await seat_prices(_catalog_session(timedelta(days=2), "gemini-unlisted"))
+    call = SeatCall("google", "gemini-unlisted", 1000, 100)
     assert seat_cost([call], prices=prices).estimated_usd == pytest.approx(0.00225)
+    assert seat_cost([call], prices=prices).cost_source == "openrouter"
 
 
 async def test_mixed_seat_pricing_rejects_a_wrong_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Helium uses the public listing, while a long Haiku call pays its hour tier."""
+    """Helium uses published rates, while a long Haiku call pays its hour tier."""
     from ge_api.services.seat_cost import SeatCall, seat_cost, seat_prices
 
     prices = await seat_prices(_catalog_session())
@@ -72,7 +73,7 @@ async def test_mixed_seat_pricing_rejects_a_wrong_provider(
         0.002325 + 0.0004 + 0.15 + 0.003 + 0.0031
     )
     assert (result.priced_calls, result.total_calls) == (5, 5)
-    assert "openrouter" in result.cost_source
+    assert result.cost_source == "catalog"
     mismatched = SeatCall("xai", "azure_ai/grok-4.7", 1000, 100)
     partial = seat_cost([*calls, mismatched], prices=prices)
     assert partial.measured_usd is partial.estimated_usd is None
@@ -281,3 +282,78 @@ def test_request_time_and_missing_hub_row_affect_only_their_own_estimates() -> N
     assert missing.measured_usd is missing.estimated_usd is None
     assert missing.known_subtotal_usd == pytest.approx(0.000892872)
     assert (missing.priced_calls, missing.total_calls) == (2, 3)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "requests", "expected"),
+    [(272_000, 2, 2.216), (272_001, 1, 4.412016), (272_001, 2, None)],
+)
+def test_fallback_context_tiers_require_request_sizes(
+    prompt: int, requests: int, expected: float | None
+) -> None:
+    """An aggregated prompt above the fallback tier cannot identify each call's tier."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    call = SeatCall("openai", "gpt-6.3-astra", prompt, 1000, requests=requests)
+    result = seat_cost([call], prices=_listed("openai/gpt-6.3-astra"))
+    if expected is None:
+        assert result.estimated_usd is None
+        assert result.priced_calls == 0
+    else:
+        assert result.estimated_usd == pytest.approx(expected)
+        assert result.priced_calls == requests
+
+
+@pytest.mark.parametrize("bucket", ["cache_read", "cache_write"])
+@pytest.mark.parametrize(
+    "provider,model", [("openai", "gpt-6.3-astra"), ("google", "gemini-helium")]
+)
+def test_fallback_needs_missing_cache_counts(
+    provider: str, model: str, bucket: str
+) -> None:
+    """An unrecorded cache count cannot be supplied by a flat advertised price."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    call = SeatCall(provider, model, 1000, 100)
+    assert seat_cost([call]).priced_calls == 1
+    unknown = (
+        replace(call, cache_read=None)
+        if bucket == "cache_read"
+        else replace(call, cache_write=None)
+    )
+    assert seat_cost([unknown], prices=_listed(f"{provider}/{model}")).priced_calls == 0
+
+
+def test_fallback_with_unpriced_write_does_not_use_flat_catalog() -> None:
+    """A known write without a published rate cannot fall through to a flat listing."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    call = SeatCall("google", "gemini-helium", 1000, 100, cache_write=10)
+    assert seat_cost([call], prices=_listed("google/gemini-helium")).priced_calls == 0
+
+
+def test_fallback_cache_counts_use_the_selected_context_tier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing read count matters when only the long-context rate discounts it."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+    from ge_core.live import cost
+
+    monkeypatch.setitem(
+        cost._CURRENT_MODEL_PRICES,
+        "openai/gpt-6.3-astra",
+        (8e-6, 4e-5, 1e-5, None, 8e-6),
+    )
+    short = SeatCall("openai", "gpt-6.3-astra", 1000, 100, cache_read=None)
+    long = replace(short, fresh_input=272_001)
+    assert seat_cost([short]).priced_calls == 1
+    assert seat_cost([long], prices=_listed("openai/gpt-6.3-astra")).priced_calls == 0
+
+
+def test_existing_anthropic_fallback_keeps_cache_pricing() -> None:
+    """An existing fallback prices recorded cache reads and writes separately."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    call = SeatCall("anthropic", "claude-sonnet-5-6", 1000, 100, 10, 10)
+    assert seat_cost([call]).estimated_usd == pytest.approx(0.003026)
+    assert seat_cost([replace(call, cache_read=None)]).priced_calls == 0

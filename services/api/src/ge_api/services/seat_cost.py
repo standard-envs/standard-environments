@@ -22,7 +22,11 @@ from ge_core.harbor.trajectory_metrics import (
     metric_number,
     metric_sum,
 )
-from ge_core.live.cost import estimate_live_cost, litellm_module
+from ge_core.live.cost import (
+    estimate_live_cost,
+    fallback_price_metadata,
+    litellm_module,
+)
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import ModelPrice
 
@@ -143,8 +147,9 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> tuple[float | None, bool]
     module = litellm_module()
     if module is None:
         return None, False
+    fallback = fallback_price_metadata(module.model_cost, key)
     entry = module.model_cost.get(key) or module.model_cost.get(slug, {})
-    if entry.get("off_peak_pricing") and call.timestamp is None:
+    if fallback is None and entry.get("off_peak_pricing") and call.timestamp is None:
         row = MODEL_PROVIDERS.get(provider)
         rates = row.price_for_model(slug) if row else None
         if not rates or not row:
@@ -156,19 +161,32 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> tuple[float | None, bool]
 
     # As `_token_cost`: a count nobody recorded matters where it has its own rate. A
     # write rate of 0 is none: it marks a vendor that bills no writes, as DeepSeek.
-    for count, rate in (
-        (call.cache_read, entry.get("cache_read_input_token_cost")),
-        (call.cache_write, entry.get("cache_creation_input_token_cost") or None),
-    ):
-        fresh = entry.get("input_cost_per_token")
-        if count is None and (fresh is None or rate not in (None, fresh)):
-            return None, fresh is not None
+    if fallback is not None:
+        fallback_rates, tier = fallback
+        if tier is not None and prompt > tier[0]:
+            if call.requests > 1:
+                return None, True
+            fallback_rates = tier[1]
+        for count, rate in (
+            (call.cache_read, fallback_rates[4]),
+            (call.cache_write, fallback_rates[2]),
+        ):
+            if count is None and (rate is None or rate != fallback_rates[0]):
+                return None, True
+    else:
+        for count, rate in (
+            (call.cache_read, entry.get("cache_read_input_token_cost")),
+            (call.cache_write, entry.get("cache_creation_input_token_cost") or None),
+        ):
+            fresh = entry.get("input_cost_per_token")
+            if count is None and (fresh is None or rate not in (None, fresh)):
+                return None, fresh is not None
 
     # The sum of several prompts does not say which of them passed a tier. Review
     # finding (a tier of cache rates alone, with no cached token) shown invalid: each of
     # the 466 entries with tiers has one for input, and no lower one (2026-12-29).
     tiers = [int(found[1]) * 1000 for name in entry if (found := _TIER.fullmatch(name))]
-    if call.requests > 1 and tiers and prompt > min(tiers):
+    if fallback is None and call.requests > 1 and tiers and prompt > min(tiers):
         return None, True
 
     from litellm._internal_context import pinned_billing_time
@@ -185,7 +203,7 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> tuple[float | None, bool]
                 "cache_write_1h_input_tokens": call.cache_write_1h,
             },
         )
-    return amount, False
+    return amount, fallback is not None and amount is None
 
 
 def _price(

@@ -31,13 +31,20 @@ _TOKEN_FIELDS = (
 # USD per token: input, output, 5-minute write, 1-hour write, cache read.
 # The bundled list wins where it has the model, except for the Google rows
 # (`_pricing_name`); None write rates fail closed if > 0.
-_CURRENT_MODEL_PRICES: dict[
-    str, tuple[float, float, float | None, float | None, float]
-] = {
+type _TokenPrices = tuple[float, float, float | None, float | None, float]
+type _PriceTier = tuple[int, _TokenPrices]
+_CURRENT_MODEL_PRICES: dict[str, _TokenPrices] = {
     # Anthropic and LiteLLM, 2026-12-22.
     "claude-sonnet-5-6": (2e-06, 1e-05, 2.5e-06, 4e-06, 1e-07),
     "claude-opus-5-6": (4e-06, 2e-05, 5e-06, 8e-06, 2e-07),
     "claude-fable-5-2": (8e-06, 4e-05, 1e-05, 1.6e-05, 2e-07),
+    # https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json
+    # GPT-6.3-astra entry, read 2026-12-30.
+    "openai/gpt-6.3-astra": (8e-06, 4e-05, 1e-05, None, 4e-07),
+    # https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json
+    # Gemini Helium entries, read 2026-12-30.
+    "gemini/gemini-helium": (1.5e-06, 7.5e-06, None, None, 7.5e-08),
+    "vertex_ai/gemini-helium": (1.5e-06, 7.5e-06, None, None, 7.5e-08),
     # Google AI Studio and Vertex AI, 2026-12-22; implicit cache only until 2027-01-12.
     # LiteLLM's `gemini/` names use these too.
     "gemini/gemini-4-neon": (3e-06, 1.5e-05, None, None, 1.5e-07),
@@ -47,6 +54,11 @@ _CURRENT_MODEL_PRICES: dict[
     "vertex_ai/gemini-4-carbon": (4e-06, 2e-05, None, None, 2e-07),
     "vertex_ai/gemini-4-hydrogen": (1.5e-06, 7.5e-06, None, None, 7.5e-08),
 }
+# https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json
+# GPT-6.3-astra entry, read 2026-12-30.
+_CURRENT_MODEL_TIERS: dict[str, _PriceTier] = {
+    "openai/gpt-6.3-astra": (272_000, (1.6e-05, 6e-05, 2e-05, None, 8e-07)),
+}
 # Efforts `agy 1.6.2` lists on model slugs (`agy models`).
 _AGY_EFFORT_SUFFIX = re.compile(r"-(?:xhigh|high|medium|low)$")
 _GEMINI_API_SCHEME = "gemini-api://"
@@ -55,9 +67,12 @@ _GEMINI_API_SCHEME = "gemini-api://"
 _BEDROCK_REGIONS = ("us", "eu", "apac", "au", "jp", "ca", "in")
 
 
-def _current_model_price(
-    model_name: str,
-) -> tuple[float, float, float | None, float | None, float] | None:
+def _anthropic_fallback(model_name: str) -> _TokenPrices | None:
+    """Look up an unqualified Anthropic fallback without crossing providers."""
+    return _CURRENT_MODEL_PRICES.get(model_name) if "/" not in model_name else None
+
+
+def _current_model_price(model_name: str) -> _TokenPrices | None:
     """A published price for a current model the bundled list lacks, or none."""
     direct = _CURRENT_MODEL_PRICES.get(model_name)
     if direct is not None:
@@ -68,7 +83,7 @@ def _current_model_price(
         and region in (*_BEDROCK_REGIONS, "global")
         and rest.startswith("anthropic.")
     ):
-        base = _CURRENT_MODEL_PRICES.get(rest.removeprefix("anthropic."))
+        base = _anthropic_fallback(rest.removeprefix("anthropic."))
         if base is not None:
             if region in _BEDROCK_REGIONS:
                 return (
@@ -81,8 +96,9 @@ def _current_model_price(
             return base
     bare = model_name.removeprefix("anthropic.")
     if bare != model_name:
-        return _CURRENT_MODEL_PRICES.get(bare)
-    return None
+        return _anthropic_fallback(bare)
+    # Review: anthropic.gpt-6.3-astra returns above; the table has no bare Astra row.
+    return _CURRENT_MODEL_PRICES.get(f"openai/{model_name}")
 
 
 def _pricing_name(model_cost: Any, model_name: str) -> str | None:
@@ -132,6 +148,59 @@ def _row_provider(model_cost: Any, pricing_name: str | None) -> str | None:
     return None
 
 
+def _resolve_price(
+    model_cost: Any, model_name: str
+) -> tuple[str | None, _TokenPrices | None, str]:
+    """Select the bundled or published price and its fallback model name."""
+    if model_name.startswith(_GEMINI_API_SCHEME):
+        candidate = f"gemini/{model_name.removeprefix(_GEMINI_API_SCHEME)}"
+        base = _AGY_EFFORT_SUFFIX.sub("", candidate)
+        for name in (candidate, base) if base != candidate else (candidate,):
+            pricing_name = _pricing_name(model_cost, name)
+            if pricing_name is not None:
+                return pricing_name, None, name
+            published = _current_model_price(name)
+            if published is not None:
+                return None, published, name
+        return None, None, candidate
+    named = model_name.split("inference-profile/", 1)[-1]
+    pricing_name = _pricing_name(model_cost, named)
+    published = None if pricing_name else _current_model_price(named)
+    if pricing_name is None and "/" in model_name:
+        provider, bare_name = model_name.split("/", 1)
+        if published is None or provider == "openai":
+            bare_pricing = model_cost.get(bare_name)
+            if (
+                isinstance(bare_pricing, dict)
+                and bare_pricing.get("litellm_provider") == provider
+            ):
+                pricing_name, published = bare_name, None
+            elif published is None and provider in ("anthropic", "bedrock"):
+                candidate = bare_name
+                if not (
+                    candidate.startswith("anthropic.") or ".anthropic." in candidate
+                ):
+                    candidate = f"anthropic.{candidate}"
+                published = _current_model_price(candidate)
+                named = candidate
+    return pricing_name, published, named
+
+
+def _current_model_tier(model_name: str) -> _PriceTier | None:
+    """Return the fallback tier for a qualified or bare OpenAI name."""
+    return _CURRENT_MODEL_TIERS.get(model_name) or _CURRENT_MODEL_TIERS.get(
+        f"openai/{model_name}"
+    )
+
+
+def fallback_price_metadata(
+    model_cost: Any, model_name: str
+) -> tuple[_TokenPrices, _PriceTier | None] | None:
+    """Return selected fallback rates and tier, or None for a bundled price."""
+    _, published, name = _resolve_price(model_cost, model_name)
+    return (published, _current_model_tier(name)) if published is not None else None
+
+
 def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float | None:
     """Return a model-priced estimate, or ``None`` when it cannot be trusted."""
     if not isinstance(model_name, str) or not model_name.strip():
@@ -155,35 +224,13 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         return None
 
     try:
-        if model_name.startswith(_GEMINI_API_SCHEME):
-            candidate = f"gemini/{model_name.removeprefix(_GEMINI_API_SCHEME)}"
-            base = _AGY_EFFORT_SUFFIX.sub("", candidate)
-            pricing_name = None
-            published = None
-            for name in (candidate, base) if base != candidate else (candidate,):
-                pricing_name = _pricing_name(litellm.model_cost, name)
-                if pricing_name is not None:
-                    break
-                published = _current_model_price(name)
-                if published is not None:
-                    break
-        else:
-            named = model_name.split("inference-profile/", 1)[-1]
-            pricing_name = _pricing_name(litellm.model_cost, named)
-            published = None if pricing_name else _current_model_price(named)
-            if pricing_name is None and published is None and "/" in model_name:
-                provider, bare_name = model_name.split("/", 1)
-                bare_pricing = litellm.model_cost.get(bare_name)
-                if (
-                    isinstance(bare_pricing, dict)
-                    and bare_pricing.get("litellm_provider") == provider
-                ):
-                    pricing_name = bare_name
-                elif provider in ("anthropic", "bedrock"):
-                    published = _current_model_price(bare_name)
+        pricing_name, published, named = _resolve_price(litellm.model_cost, model_name)
         if pricing_name is None and published is None:
             return None
         if published is not None:
+            tier = _current_model_tier(named)
+            if tier is not None and tokens["input_tokens"] > tier[0]:
+                published = tier[1]
             hour = tokens["cache_write_1h_input_tokens"]
             five = tokens["cache_write_input_tokens"] - hour
             # The projector's prompt count already holds the cached and written tokens.

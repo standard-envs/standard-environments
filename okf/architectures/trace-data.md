@@ -2244,21 +2244,25 @@ for the current models that list lacks: Claude Sonnet 5.6, Opus 5.6 and Fable 5.
 2026-12-22 from Anthropic's pricing page and LiteLLM's published list, which agree, and
 `gemini/gemini-4-neon`, `gemini/gemini-4-carbon` and `gemini/gemini-4-hydrogen`, read
 2026-12-22 from Google AI Studio and Vertex AI, which agree (implicit caching only; cache
-write rates are `None` and fail closed if non-zero). A `gemini-api://<id>` name is looked
+write rates are `None` and fail closed if non-zero). The table also prices `gpt-6.3-astra`
+and Gemini Helium from LiteLLM's model cost map, read 2026-12-30. Astra's whole prompt and
+output use its higher tier when the prompt exceeds 272,000 tokens; its 1-hour cache write
+rate and Helium's write rates are unpriced. A `gemini-api://<id>` name is looked
 up as `gemini/<id>` in the bundled list then the table, without changing the stored or
 shown model name; only on a miss is a trailing `-xhigh`, `-high`, `-medium` or `-low`
 (from `agy 1.6.2` `agy models`) stripped and the lookup retried. A bare name is priced with its
 row's provider when `provider/name` is also in the list, since `cost_per_token` cannot infer
 one and raises; a name the list lacks stays unpriced.
 A `github_copilot` or `chatgpt` name stays unpriced, because pricing it starts a sign-in.
-The table's Google rows (Neon, Carbon and Hydrogen under `gemini/` and `vertex_ai/`) win over
-the bundled list, because LiteLLM 1.112.9 holds Carbon at the half price Google ended on
-2026-11-30 and prices Gemini 4 cache writes that have no price yet (2026-12-28).
+The table's Google rows (Neon, Carbon, Hydrogen and Helium under `gemini/` and `vertex_ai/`) win over
+the bundled list. LiteLLM 1.112.9 holds Carbon at the half price Google ended on
+2026-11-30, prices Gemini 4 cache writes that have no price yet (2026-12-28), and lacks Helium.
 The bundled list wins for every other model it has, so `gemini/gemini-4-argon` keeps
 LiteLLM 1.112.9's $2/$10/$0.10 per 1M promotional rate rather than Vertex AI's
 $4/$20/$0.20 rate starting 2026-12-01. The `us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and
 `in.` Bedrock forms are 1.1x and `global.` and the plain `anthropic.` and `anthropic/` forms are
-1x, as the bundled list prices Sonnet 5.5 and Haiku 5.5. AWS's Bedrock offer file of that day
+1x, as the bundled list prices Sonnet 5.5 and Haiku 5.5. Anthropic and Bedrock fallback
+names cannot use a different provider's qualified model key. AWS's Bedrock offer file of that day
 lists no Claude 5 model, so the Bedrock rows rest on those two sources. A user step costs
 nothing. An agent step whose built token counts are all zero costs nothing, whatever the
 model. One step whose model or usage has no price, or a total that is not finite, clears the

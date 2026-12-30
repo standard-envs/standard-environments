@@ -1,0 +1,35 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1937"
+  at: "2026-12-30T19:57:52.268421Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost and seat-cost paragraphs against cost.py pricing selection and seat_cost.py fallback predicates; remaining sections not reverified."
+  details: "Add Astra tier and Helium prices; preserve unpriced ambiguous seat calls."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1937"
+  at: "2026-12-30T19:57:52.268421Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost and seat-cost paragraphs against cost.py pricing selection and seat_cost.py fallback predicates; remaining sections not reverified."
+  details: "Add Astra tier and Helium prices; preserve unpriced ambiguous seat calls."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1937"
+  at: "2026-12-30T20:04:30.106861Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cost and seat-cost paragraphs against provider-qualified fallback selection and tier and cache predicates; remaining sections not reverified."
+  details: "Add Astra tier and Helium prices; prevent ambiguous seat estimates."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1937"
+  at: "2026-12-30T20:04:30.106861Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cost and seat-cost paragraphs against provider-qualified fallback selection and tier and cache predicates; remaining sections not reverified."
+  details: "Add Astra tier and Helium prices; prevent ambiguous seat estimates."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1937"
+  at: "2026-12-30T22:20:58.785967Z"
+  kind: reread
+  status: pass
+  method: "Read the updated cost paragraph against Anthropic and Bedrock fallback lookup and its qualified-key restriction; remaining sections not reverified."
+  details: "Prevent cross-provider fallback pricing for nested qualified names."
