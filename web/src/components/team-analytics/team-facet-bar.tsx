@@ -37,6 +37,7 @@ function unique(...lists: string[][]) { return [...new Set(lists.flat())].sort(b
 /** Give a free-text input any values already seen on this page or in the owner summary. */
 function SuggestionInput({ label, name, choices, values }: { label: string; name: string; choices: string[]; values?: string[] }) {
   const list = useId();
+  // New predicates start with one value per field. Shared predicates keep their supplied alternatives.
   return <div className="grid gap-1">
     {(values?.length ? values : [""]).map((value, index) => <label key={index} className="grid gap-1">
       {index ? `${label} alternative ${index}` : label}
