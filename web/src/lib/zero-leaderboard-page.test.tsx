@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { groupChangedAt, pageForRead, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
+import { groupChangedAt, pageForRead, useRestFollowsStoredRow, useZeroLeaderboardPage, ZeroLeaderboardPageProvider, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 import { ZERO_WAIT_DEADLINE_MS, ZeroNoClientContext, ZeroReadStartingContext } from "./zero-connection";
 import { markContent, startNavigation } from "./page-reads";
@@ -14,10 +14,12 @@ import type { LeaderboardReason } from "./zero-fallback.test-support";
 import type { SeatPredicate } from "./leaderboard-facets";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
-const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
+const synced = vi.hoisted(() => ({ zero: undefined as unknown, viewer: "alice" }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: synced.viewer } }) }));
 vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
   page: (args: unknown) => args,
+  readerPage: /** Route this query to the reader view. */ (args: object) => ({ ...args, table: "reader" }),
+  readerModelPage: /** Route this query to the reader setup. */ (args: object) => ({ ...args, table: "readerModel" }),
   datasetPage: /** Name the dataset group table the query reads. */ (args: object) => ({ ...args, table: "analyze_dataset_stats" }),
   modelPage: /** Name the benchmark model table the query reads. */ (args: object) => ({ ...args, table: "analyze_model_stats" }),
   datasetModelPage: /** Name the dataset model table the query reads. */ (args: object) => ({ ...args, table: "analyze_dataset_model_stats" }),
@@ -42,7 +44,7 @@ class HeldRead {
 function Probe({ input, enabled }: { input: ZeroPageInput; enabled?: boolean }) {
   const live = useZeroLeaderboardPage(input, enabled);
   return <output data-testid="out">{JSON.stringify({
-    ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at,
+    ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at, board: live.page?.board_computed_at,
     updating: live.page?.scores_updating, fallback: live.fallbackReady, coldNoRow: live.coldNoRow, freshAfter: live.freshAfter > 0,
     withdrawnAt: live.withdrawnAt, evidence: live.page?.items[0]?.evidence, evidenceRef: live.page?.items[0]?.evidence_ref })}</output>;
 }
@@ -50,7 +52,7 @@ function Probe({ input, enabled }: { input: ZeroPageInput; enabled?: boolean }) 
 const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
 
 beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs(); resetVisibility(); synced.zero = undefined; });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs(); resetVisibility(); synced.zero = undefined; synced.viewer = "alice"; });
 
 it("draws a ready row on first open, in rank order, with the time it was calculated", () => {
   synced.zero = pageReplica((args) => pageRow(args));
@@ -687,6 +689,121 @@ it("signals a group change by the stored row's update time, else by the REST ans
 });
 
 const SETUP = "22222222-2222-4222-8222-222222222222";
+const share = {benchmarkId: PAGE_BENCHMARK, ownerId: "owner"};
+const selection = {benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null};
+
+/** Two independently delivered page views on the same connection. */
+function pairedReplica() {
+  const owner = pageReplica(), reader = pageReplica();
+  owner.publish(() => undefined, "unknown");
+  reader.publish(() => undefined, "unknown");
+  synced.zero = {...owner, materialize: /** Match a materialization to its table. */ (args: typeof selection & {table?: string}) =>
+    (args.table?.startsWith("reader") ? reader : owner).materialize(args)};
+  return {owner, reader};
+}
+
+/** A reader page with its own version and grant, separate from the owner's calculation. */
+function shareRow(model = false, ownerComputedAt: number | null = 1000) {
+  const row = model ? modelRow() : pageRow(selection, {calculation: 2});
+  return {...row, benchmarkId: PAGE_BENCHMARK, boardId: DATASET, ownerComputedAt,
+    grants: [{benchmarkId: PAGE_BENCHMARK, boardId: DATASET, pageId: row.pageId, key: `bench:${PAGE_BENCHMARK}`, updating: true}],
+    page: {...row.page, evidence_board_id: DATASET}};
+}
+
+it.each([true, false])("prefers the reader page in either arrival order, owner first = %s", async ownerFirst => {
+  const {owner, reader} = pairedReplica();
+  render(<Probe input={share} />);
+  if (ownerFirst) {
+    await act(async () => owner.publish(pageRow));
+    expect(out().ids).toBeUndefined();
+    expect(out().fallback).toBe(false);
+  }
+  await act(async () => reader.publish(() => shareRow()));
+  expect(out().computed).toBe(new Date(2000).toISOString());
+  if (!ownerFirst) await act(async () => owner.publish(pageRow));
+  expect(out()).toMatchObject({computed: new Date(2000).toISOString(), board: new Date(1000).toISOString(), updating: true,
+    evidenceRef: {readerBenchmarkId: PAGE_BENCHMARK, page: selection, boardId: DATASET}});
+  await act(async () => reader.publish(() => undefined));
+  expect(out().ids).toBeUndefined();
+  expect(out().withdrawnAt).toBeGreaterThan(0);
+  expect(out().coldNoRow).toBe(false);
+  await act(async () => owner.publish(pageRow));
+  expect(out()).toMatchObject({computed: new Date(1000).toISOString(), withdrawnAt: 0});
+});
+
+it("waits for both empty views, and switches to an owner row delivered with the reader withdrawal", async () => {
+  const {owner, reader} = pairedReplica();
+  render(<Probe input={share} />);
+  await act(async () => owner.publish(() => undefined));
+  expect(out().fallback).toBe(false);
+  await act(async () => reader.publish(() => undefined));
+  expect(out()).toMatchObject({fallback: true, coldNoRow: true});
+  await act(async () => reader.publish(() => shareRow(false, null)));
+  expect(out().board).toBeNull();
+  await act(async () => { owner.publish(pageRow); reader.publish(() => undefined); });
+  expect(out()).toMatchObject({computed: new Date(1000).toISOString(), withdrawnAt: 0, freshAfter: false});
+  await act(async () => { reader.publish(() => shareRow()); owner.publish(() => undefined); });
+  expect(out()).toMatchObject({computed: new Date(2000).toISOString(), withdrawnAt: 0, freshAfter: false});
+});
+
+it("opens no reader view for an unknown owner or the owner, including after an account switch", async () => {
+  const {owner, reader} = pairedReplica();
+  const view = render(<Probe input={{...share, ownerId: null}} />);
+  expect(reader.requests).toHaveLength(0);
+  view.rerender(<Probe input={{...share, ownerId: "alice"}} />);
+  await act(async () => owner.publish(pageRow));
+  expect(out().computed).toBe(new Date(1000).toISOString());
+  expect(reader.requests).toHaveLength(0);
+  synced.viewer = "bob";
+  view.rerender(<Probe input={{...share, ownerId: "alice"}} />);
+  await act(async () => reader.publish(() => shareRow()));
+  expect(out().computed).toBe(new Date(2000).toISOString());
+  synced.viewer = "alice";
+  view.rerender(<Probe input={{...share, ownerId: "alice"}} />);
+  expect(out().computed).toBe(new Date(1000).toISOString());
+  expect(reader.requests).toHaveLength(1);
+});
+
+it("retains a reader through a partial reconnect and retires it on tab return and client replacement", async () => {
+  const {owner, reader} = pairedReplica();
+  const view = render(<Probe input={share} />);
+  await act(async () => { owner.publish(() => undefined); reader.publish(() => shareRow()); });
+  act(() => owner.disconnect());
+  reader.publish(() => undefined, "unknown");
+  await act(async () => owner.reconnect());
+  expect(out().computed).toBe(new Date(2000).toISOString());
+  view.rerender(<Probe input={share} enabled={false} />);
+  reader.publish(() => undefined);
+  await act(async () => view.rerender(<Probe input={share} />));
+  expect(out().withdrawnAt).toBeGreaterThan(0);
+  expect(out().ids).toBeUndefined();
+  await act(async () => reader.publish(() => shareRow()));
+  expect(out().ids).toBeDefined();
+  pairedReplica();
+  view.rerender(<Probe input={share} />);
+  expect(out().ids).toBeUndefined();
+  expect(out().freshAfter).toBe(true);
+});
+
+it("shares the Standard subscription and carries the header's owner into Model page and evidence reads", async () => {
+  const {reader} = pairedReplica();
+  /** Open both cuts under the detail page's ownership decision. */
+  function Detail({model}: {model: boolean}) {
+    const live = useZeroLeaderboardPage(share);
+    return <ZeroLeaderboardPageProvider input={share} value={live}>
+      <Probe input={model ? {settingsId: SETUP, owner: "benchmark", benchmarkId: PAGE_BENCHMARK} : selection} />
+    </ZeroLeaderboardPageProvider>;
+  }
+  const view = render(<Detail model={false} />);
+  await act(async () => reader.publish(() => shareRow()));
+  expect(out().computed).toBe(new Date(2000).toISOString());
+  expect(reader.requests).toHaveLength(1);
+  view.rerender(<Detail model />);
+  await act(async () => reader.publish(args => shareRow("settingsId" in args)));
+  expect(reader.requests[1]).toEqual({benchmarkId: PAGE_BENCHMARK, settingsId: SETUP, table: "readerModel"});
+  expect(out()).toMatchObject({computed: new Date(3000).toISOString(), board: new Date(1000).toISOString(), updating: true,
+    evidenceRef: {readerBenchmarkId: PAGE_BENCHMARK, page: {settingsId: SETUP, owner: "benchmark"}}});
+});
 it.each([
   ["a table's read to its 50-row page", {}, 50, 50, 0],
   ["a later offset to the rows left", { offset: 50 }, 50, 1, 50],

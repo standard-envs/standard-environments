@@ -641,7 +641,7 @@ async function runsAsts(asked: {name: string; args: unknown}[], keys: string[] =
   return {asts: (await response.json()).queries.map((query: {ast: RunAST}) => query.ast) as RunAST[]};
 }
 
-const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys', 'campaign_keys', 'custom_benchmark_keys'];
+const KEY_TABLES = ['run_list_keys', 'run_group_keys', 'task_keys', 'trial_keys', 'analyze_board_keys', 'analyze_page_keys', 'analyze_reader_page_grants', 'campaign_keys', 'custom_benchmark_keys'];
 /** The test on `key` inside a key table's EXISTS, beside whatever else names its row (an evidence part's page version). */
 const keyTest = (condition: Predicate): Predicate | undefined => conjuncts(condition.related?.subquery.where).find(inner => inner.left?.name === 'key');
 /** A query's EXISTS conjuncts on the stored keys whose key test is *op*: `=` narrows to one key, `IN` opens to the viewer's. */
@@ -714,6 +714,72 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
   }
 });
 
+const readerPages = [
+  {name: 'leaderboards.readerPage', args: {benchmarkId}},
+  {name: 'leaderboards.readerModelPage', args: {benchmarkId, settingsId: taskId}},
+];
+const readerVersion = ['board_id', 'page_id', 'benchmark_id'];
+const readerKey = `bench:${benchmarkId}`;
+const memberKey = `org_member:${deniedId}`;
+
+/** Transform the pages, a Standard panel and a Model batch for the same account. */
+async function readerAsts(keys: string[]) {
+  const part = JSON.stringify(['pageEvidence', pageId, 'row']);
+  const ref = {readerBenchmarkId: benchmarkId, boardId: deniedId, pageId};
+  const {asts} = await runsAsts([...readerPages,
+    {name: 'leaderboards.evidence', args: {...ref, page: {benchmarkId}, part}},
+    {name: 'leaderboards.evidenceParts', args: {...ref, page: {settingsId: taskId, owner: 'benchmark'}, parts: [part]}},
+  ], keys, {secret: SECRET, held: /** A generation captured with this permission list. */ async () => ({keys, role: 'contributor', permissionsGeneration: 17})});
+  return asts;
+}
+
+test('reader pages and evidence require a live direct share outside the shared organization', /** Check the exact version and the viewer on every path. */ async () => {
+  const asts = await readerAsts([...KEYS, readerKey, memberKey]);
+  assert.deepEqual(asts.map(/** The table for each query. */ ast => ast.table),
+    ['analyze_reader_group_stats', 'analyze_reader_model_stats', 'analyze_board_parts', 'analyze_board_parts']);
+  const partition = ['benchmark_id', 'group_id', 'partition_id'];
+  const stamp = asts[0].related?.find(/** The owner contributes its build time alone. */ relation => relation.subquery.table === 'analyze_group_stats');
+  assert.deepEqual(stamp, {correlation: {parentField: partition, childField: partition}, system: 'client',
+    subquery: {table: 'analyze_group_stats', alias: 'ownerComputedAt', where: {type: 'simple', op: 'IS NOT',
+      left: {type: 'column', name: 'page_id'}, right: {type: 'literal', value: null}}}, aggregate: {fn: 'max', field: 'computed_at'}});
+  for (const [i, ast] of asts.entries()) {
+    const join = i < 2 ? readerVersion : ['board_id'];
+    const grant = requireExists(ast, 'analyze_reader_page_grants', join, join);
+    requireScalar(grant, 'benchmark_id', '=', benchmarkId);
+    requireScalar(grant, 'key', 'IN', [readerKey]);
+    const share = requireExists(grant, 'custom_benchmark_shares', ['benchmark_id'], ['benchmark_id']);
+    requireScalar(share, 'user_id', '=', ACCOUNT);
+    requireScalar(requireExists(share, 'users', ['user_id'], ['user_id']), 'permissions_generation', '=', 17);
+    const benchmark = requireExists(grant, 'custom_benchmarks', ['benchmark_id'], ['benchmark_id']);
+    requireScalar(benchmark, 'owner_id', '!=', ACCOUNT);
+    requireScalar(benchmark, 'visibility', '!=', 'public');
+    requireScalar(benchmark, 'archived_at', 'IS', null);
+    requireScalar(benchmark, 'deletion_started_at', 'IS', null);
+    const excluded = conjuncts(benchmark.where).find(/** Only matching shared organizations close the reader path. */
+      c => c.op === 'NOT EXISTS' && c.related?.subquery.table === 'custom_benchmark_keys');
+    assert.deepEqual(excluded?.related?.correlation, {parentField: ['benchmark_id'], childField: ['benchmark_id']});
+    requireScalar(excluded!.related!.subquery, 'key', 'IN', [memberKey]);
+    if (i < 2) {
+      const related = ast.related?.find(/** The updating flag comes from the same grant. */ relation => relation.subquery.table === 'analyze_reader_page_grants');
+      assert.deepEqual(related?.subquery.where, grant.where);
+    } else {
+      requireScalar(ast, 'board_id', '=', deniedId);
+      requireScalar(grant, 'page_id', '=', pageId);
+      requireExists(grant, asts[i - 2].table, readerVersion, readerVersion);
+    }
+  }
+});
+
+test('owners, operators and unrelated sharees cannot open reader pages or evidence', /** Owner key order must never change the result. */ async () => {
+  const owner = `bench_owner:${benchmarkId}`;
+  for (const extra of [[owner, readerKey], [readerKey, owner], [readerKey, 'audience:evidence'], [`bench:${taskId}`]]) {
+    for (const ast of await readerAsts([...KEYS, ...extra])) {
+      const join = ast.table === 'analyze_board_parts' ? ['board_id'] : readerVersion;
+      requireScalar(requireExists(ast, 'analyze_reader_page_grants', join, join), 'key', 'IN', []);
+    }
+  }
+});
+
 /** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
@@ -729,7 +795,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'plugins.serviceCredentials', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
     {name: 'plugins.runs', args: {plugin: 'run-analysis'}}, {name: 'plugins.conversations', args: {plugin: 'run-analysis'}},
     {name: 'harnesses.catalog', args: {}},
-    {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
+    ...readerPages, {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
     {name: 'leaderboards.evidenceParts', args: {page: {benchmarkId}, pageId, boardId: taskId, parts: [JSON.stringify(['pageEvidence', pageId, 'row'])]}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
@@ -773,6 +839,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => {
       if (noKeys.includes(query.name)) return [];
+      if (readerPages.some(/** Reader pages narrow the list to this benchmark. */ page => page.name === query.name)) return [held.filter(/** The matching direct share. */ key => key === readerKey)];
       if (dualKeyQueries.has(query.name)) return [held, held];
       if (query.name === 'runGroups.ownForSource') return [[`user:${ACCOUNT}`]];
       if (query.name === 'customBenchmarks.authorizedRounds') return [`user:${ACCOUNT}`, `bench:${benchmarkId}`].filter(key => held.includes(key)).map(key => [key]);
@@ -780,7 +847,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     });
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
-  const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor'})};
+  const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor', permissionsGeneration: 17})};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
     (await runsAsts(asked, undefined, viewer)).asts.map((ast, index) => {
       if (asked[index]?.name === 'plugins.serviceCredentials') {

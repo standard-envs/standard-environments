@@ -25,20 +25,24 @@ const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.a
 const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: storedPageSchema, ...storedColumns });
 const datasetRowSchema = z.object({ datasetId: z.string(), groupId: z.string(), partitionId: z.string(), page: storedPageSchema, ...storedColumns });
 const modelRowSchema = z.object({ settingsId: z.string(), page: storedModelGroupPageSchema, ...storedColumns });
-type PageRow = z.infer<typeof rowSchema> | z.infer<typeof datasetRowSchema> | z.infer<typeof modelRowSchema>;
+const readerFields = z.object({ benchmarkId: z.string(), boardId: z.string(), ownerComputedAt: z.number().nullable(),
+  grants: z.array(z.object({ benchmarkId: z.string(), boardId: z.string(), pageId: z.string(), key: z.string(), updating: z.boolean() })) });
+type PageRow = (z.infer<typeof rowSchema> | z.infer<typeof datasetRowSchema> | z.infer<typeof modelRowSchema>)
+  & { readerBenchmarkId?: string; ownerComputedAt?: number | null };
 type Cut = { filters?: FacetFilters; revision?: string | null; offset?: number; limit?: number; sort?: readonly string[] };
 /** A Standard group's page; a null group or partition is the first group and its default partition. */
-type StandardInput = { benchmarkId: string; groupId?: string | null; partitionId?: string | null } & Cut;
+type StandardInput = { benchmarkId: string; ownerId?: string | null; groupId?: string | null; partitionId?: string | null } & Cut;
 /** A dataset group's page; a dataset page always names its group, and a null partition its only one. */
 type DatasetInput = { datasetId: string; groupId: string; partitionId?: string | null } & Cut;
 /** A model setup's page, read from the table its owner kind stores it in. */
-type ModelInput = { settingsId: string; owner: "benchmark" | "dataset" } & Cut;
+type ModelInput = { settingsId: string; owner: "benchmark" | "dataset"; benchmarkId?: string } & Cut;
 /** The stored page a read names, and the viewer's revision, offset, limit and sort. */
 export type ZeroPageInput = StandardInput | DatasetInput | ModelInput;
 type Selection = NonNullable<ReturnType<typeof selectionOf>>;
 
 type PageRead = ReturnType<typeof useOwnedZeroLeaderboardPage>;
-const SharedPageContext = createContext<{ zero: ReturnType<typeof useZeroReadClient>; key?: string; read: PageRead; enabled: boolean } | undefined>(undefined);
+type Client = NonNullable<ReturnType<typeof useZeroReadClient>>;
+const SharedPageContext = createContext<{ zero?: Client; key?: string; read: PageRead; enabled: boolean; benchmarkId?: string; ownerId?: string | null } | undefined>(undefined);
 
 /** The page a read names, ids lower-cased as the replica stores them; undefined when invalid. */
 function selectionOf(input: ZeroPageInput) {
@@ -56,7 +60,6 @@ function pageScope(input: ZeroPageInput, userId: string) {
 
 /** The named query holding this page: the name a fallback reports it by, and the call that opens it on a client. */
 function pageRead(args: Selection) {
-  type Client = NonNullable<ReturnType<typeof useZeroReadClient>>;
   if ("datasetId" in args) return { name: "leaderboards.datasetPage", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: ZERO_QUERY_TTL }) };
   if (!("settingsId" in args)) return { name: "leaderboards.page", open: (zero: Client) => zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: ZERO_QUERY_TTL }) };
   const { settingsId } = args;
@@ -80,6 +83,58 @@ function rowFor(args: Selection, value: unknown): PageRow | undefined {
     && (args.partitionId === null || parsed.data.partitionId === args.partitionId) ? parsed.data : undefined;
 }
 
+/** Verify the version carrying the updating flag before handing its evidence to a panel. */
+function readerRow(args: Selection, value: unknown, benchmarkId: string): PageRow | undefined {
+  const row = rowFor(args, value);
+  const fields = readerFields.safeParse(value);
+  if (!row || !fields.success || fields.data.benchmarkId !== benchmarkId) return;
+  const { boardId, grants, ownerComputedAt } = fields.data;
+  const grant = grants.find(/** Match the grant joined by the server. */ entry => entry.key === `bench:${benchmarkId}`
+    && entry.benchmarkId === benchmarkId && entry.boardId === boardId && entry.pageId === row.pageId);
+  if (!grant || (row.page.evidence_board_id && row.page.evidence_board_id !== boardId)) return;
+  return { ...row, readerBenchmarkId: benchmarkId, ownerComputedAt, scoresUpdating: row.scoresUpdating || grant.updating };
+}
+
+type PageAnswer = { row?: PageRow; empty: boolean };
+type PageListener = (answer: PageAnswer, complete: boolean, missing?: "reader" | "owner") => void;
+
+/** Coalesce the two views from one Zero delivery before deciding which page survived. */
+function listenPages(zero: Client, args: Selection, benchmarkId: string | undefined, receive: PageListener) {
+  const owner = pageRead(args).open(zero);
+  const reader = !benchmarkId || "datasetId" in args ? undefined : "settingsId" in args
+    ? zero.materialize(zeroReadQueries.leaderboards.readerModelPage({ benchmarkId, settingsId: args.settingsId }), { ttl: ZERO_QUERY_TTL })
+    : zero.materialize(zeroReadQueries.leaderboards.readerPage(args), { ttl: ZERO_QUERY_TTL });
+  let active = true, queued = false;
+  let primary: PageAnswer | undefined, secondary: PageAnswer | undefined;
+  /** Discard an older owner snapshot while the reader wins. A simultaneous replacement arrives in this same turn. */
+  const flush = () => {
+    queued = false;
+    if (!active) return;
+    if (primary?.row) {
+      if (secondary?.row) secondary = { empty: false };
+      receive(primary, true);
+    } else if (primary && secondary) {
+      receive({ row: secondary.row, empty: primary.empty && secondary.empty }, true);
+    } else if (primary || secondary?.empty) {
+      receive({ empty: false }, false, primary ? "reader" : "owner");
+    }
+  };
+  /** Paired reads wait for confirmed answers. A partial reconnect keeps the previously displayed page. */
+  const update = (source: "reader" | "owner", value: unknown, result?: string) => {
+    if (!active) return;
+    if (!reader) return receive({ row: rowFor(args, value), empty: value == null }, result === "complete");
+    if (result !== "complete") return;
+    if (source === "reader" && benchmarkId) primary = { row: readerRow(args, value, benchmarkId), empty: value == null };
+    else secondary = { row: rowFor(args, value), empty: value == null };
+    if (!queued) { queued = true; queueMicrotask(flush); }
+  };
+  const stopOwner = owner.addListener(/** Receive the owner's answer. */ (value, result) => update("owner", value, result));
+  const stopReader = reader?.addListener(/** Receive the ordinary-reader answer. */ (value, result) => update("reader", value, result));
+  return /** Detach both views and ignore any queued delivery. */ () => {
+    active = false; stopOwner(); stopReader?.(); owner.destroy(); reader?.destroy();
+  };
+}
+
 let lastLeaderboardRevocation = 0;
 
 /** Give each new revocation a fresh REST cache key even across remounts or same-millisecond clock ticks. */
@@ -89,7 +144,7 @@ function nextRevocationBoundary(previous: number) {
 }
 
 /** Filter the stored order before paging. Let REST handle revisions, unsupported sorts and missing facets. */
-export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]; workflows?: unknown; workflow_enriched?: boolean }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
+export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]; workflows?: unknown; workflow_enriched?: boolean }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number; ownerComputedAt?: number | null },
   { revision = null, offset = 0, limit = PAGE_SIZE, sort = [], filters }: Cut): P | undefined {
   if (revision !== null || sort.length > 1) return undefined;
   const order = sort.length ? row.pageOrders[sort[0]] : undefined;
@@ -108,12 +163,19 @@ export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]
     items = items.filter((_, index) => matches.has(index));
     filtered = { total: items.length, incomplete };
   }
-  // The replica publishes only the board's own row, so its page and its board share one time.
-  const computed_at = new Date(row.computedAt).toISOString();
+  const computed_at = pageTime(row.computedAt);
+  const board_computed_at = row.ownerComputedAt === undefined ? computed_at : row.ownerComputedAt === null ? null : pageTime(row.ownerComputedAt);
   const result = { ...page, ...filtered, items: items.slice(offset, offset + limit), limit, offset,
-    scores_updating: row.scoresUpdating, scores_stale: row.scoresStale, computed_at, board_computed_at: computed_at };
+    scores_updating: row.scoresUpdating, scores_stale: row.scoresStale, computed_at, board_computed_at };
   delete result.workflow_enriched;
   return result;
+}
+
+/** Preserve the fractional milliseconds Zero sends for PostgreSQL build times. */
+function pageTime(ms: number) {
+  const micros = Math.round(ms * 1000);
+  const iso = new Date(Math.floor(micros / 1000)).toISOString();
+  return micros % 1000 ? iso.slice(0, -1) + String(micros % 1000).padStart(3, "0") + "Z" : iso;
 }
 
 /** Share an existing read only with descendants using the same viewer, replica and stored page. */
@@ -122,7 +184,8 @@ export function ZeroLeaderboardPageProvider({ input, value, enabled = true, chil
 }) {
   const zero = useZeroReadClient();
   const { identity } = useIdentity();
-  return createElement(SharedPageContext.Provider, { value: { zero, key: pageScope(input, identity.userId), read: value, enabled } }, children);
+  const header = "benchmarkId" in input && !("settingsId" in input) ? { benchmarkId: input.benchmarkId, ownerId: input.ownerId } : {};
+  return createElement(SharedPageContext.Provider, { value: { zero, key: pageScope(input, identity.userId), read: value, enabled, ...header } }, children);
 }
 
 /** Reuse the page owner's subscription for the same stored page; a sort or offset never opens another. */
@@ -138,7 +201,10 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
   const { identity } = useIdentity();
   const key = pageScope(input, identity.userId);
   const shared = enabled && key !== undefined && inherited?.enabled && inherited.key === key && inherited.zero === zero;
-  const owned = useOwnedZeroLeaderboardPage(input, enabled && !shared);
+  const benchmarkId = "datasetId" in input || ("owner" in input && input.owner === "dataset") ? undefined : input.benchmarkId;
+  const ownerId = "ownerId" in input ? input.ownerId : benchmarkId && inherited?.benchmarkId === benchmarkId ? inherited.ownerId : undefined;
+  const reader = ownerId === null ? null : ownerId && ownerId !== identity.userId ? benchmarkId?.toLowerCase() : undefined;
+  const owned = useOwnedZeroLeaderboardPage(input, enabled && !shared, reader);
   const read = shared ? inherited.read : owned;
   // The inherited read was cut for its owner's sort, offset and limit; cut it again for this caller's.
   const { revision, offset, limit, filters } = input;
@@ -148,7 +214,8 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
     if (!read.row) return undefined;
     const cut = pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, limit, filters, sort: sortKey ? sortKey.split(",") : [] });
     if (!cut || !selection || !cut.evidence_board_id) return cut;
-    const evidence_ref = {page: selection, pageId: read.row.pageId, boardId: cut.evidence_board_id};
+    const { readerBenchmarkId } = read.row;
+    const evidence_ref = {page: selection, pageId: read.row.pageId, boardId: cut.evidence_board_id, ...(readerBenchmarkId && {readerBenchmarkId})};
     return {...cut, items: cut.items.map(/** Bind a ranked row to its page version. */ row => ({...row, evidence_ref})), incomplete: cut.incomplete.map(/** Bind an incomplete row to its page version. */ row => ({...row, evidence_ref}))};
   }, [read.row, revision, offset, limit, filters, sortKey, selection]);
   // A row Zero holds but cannot cut for this sort or revision is REST's to answer.
@@ -158,12 +225,13 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
 }
 
 /** Render only the current viewer's stored page; a cold, revoked or unconnected replica requires fresh REST. */
-function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
+function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean, reader: string | null | undefined) {
   const zero = useZeroReadClient();
   const { wait, hidden } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
   const { identity } = useIdentity();
-  const key = pageScope(input, identity.userId) ?? "";
+  const scope = pageScope(input, identity.userId) ?? "";
+  const key = reader === undefined ? scope : JSON.stringify([scope, reader]);
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
@@ -193,40 +261,36 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     return () => { active = false; unsubscribe?.(); };
   }, [zero]);
   useEffect(() => {
-    if (!enabled || !zero || !connected || !args) return;
-    let active = true;
-    const readSpec = pageRead(args);
-    const view = readSpec.open(zero);
-    const history = retainZeroHistory(zero, JSON.stringify(["leaderboard", readSpec.name, key]));
-    const unsubscribe = (view.addListener as (listener: (value: unknown, resultType?: string) => void) => () => void)((value, resultType) => {
-      if (!active) return;
-      const row = rowFor(args, value);
+    if (!enabled || !zero || !connected || !args || reader === null) return;
+    const history = retainZeroHistory(zero, JSON.stringify(["leaderboard", pageRead(args).name, scope]));
+    const unsubscribe = listenPages(zero, args, reader, ({ row, empty }, complete, missing) => {
       // First rows time the page view, not a view shown: the only views kept mounted behind `hidden` (Prompts, Task QA)
       // read no Zero, and a kept-mounted Zero reader would need the `ViewShown` check that `useMarkContent` makes.
       if (row) { history.entry.seen = true; markFirstRows(); }
       const seen = history.entry.seen;
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
-      if (!row && resultType === "complete") setFallbackKey(key);
+      if (!row && complete) setFallbackKey(key);
       setSnapshot((previous) => {
-        // A partial answer while the replica re-syncs is not the row going away.
-        if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
+        const prior = previous?.key === key ? previous : undefined;
+        // One complete removal can retire its own displayed row while the other view is still syncing.
+        if (missing && (!prior?.row || (prior.row.readerBenchmarkId ? "reader" : "owner") !== missing)) return previous;
+        if (!missing && !row && prior?.row && !complete) return previous;
         // A row that was shown (in this mount or earlier on this client) and is gone was revoked or deleted:
         // REST may show only a read made after this.
-        const prior = previous?.key === key ? previous : undefined;
         const wasSeen = Boolean(prior?.row) || seen;
         const withdrawnAt = prior?.withdrawnAt ?? 0;
         const freshAfter = prior?.removedAt ?? 0;
-        if (!row && resultType === "complete" && wasSeen) {
+        if (!row && (complete || missing) && wasSeen) {
           const removedAt = nextRevocationBoundary(freshAfter);
           return { key, zero, row, completeNoRow: false, removedAt, withdrawnAt: withdrawnAt || removedAt };
         }
-        return { key, zero, row, completeNoRow: value == null && resultType === "complete", removedAt: freshAfter, withdrawnAt: row ? 0 : withdrawnAt };
+        return { key, zero, row, completeNoRow: empty && complete, removedAt: freshAfter, withdrawnAt: row ? 0 : withdrawnAt };
       });
     });
     return /** Release the page after detaching the listener. */ () => {
-      active = false; unsubscribe(); view.destroy(); history.release();
+      unsubscribe(); history.release();
     };
-  }, [zero, connected, enabled, args, key]);
+  }, [zero, connected, enabled, args, key, reader, scope]);
   // Review finding (PR 1260, stale access while authorization is down) stands as decided: while Zero cannot read
   // a viewer's stored keys it keeps what that viewer was already given (PR rules box, approved 2026-10-28);
   // a revocation lands when the page's key row goes, or at the first retransform that reads the list.

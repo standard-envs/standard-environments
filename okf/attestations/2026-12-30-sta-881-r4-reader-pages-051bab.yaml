@@ -1,0 +1,66 @@
+- note: "okf/adrs/adr-0129-reader-page-grants.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:15.723048Z"
+  kind: reread
+  status: pass
+  method: "Read the reader grant decision, the rollout and decisions 10\u201313 on stored pages against reader_page_grants._admission, ordinary_reader, the publication column lists, schema reader relations, readerGrant, evidenceRows and listenPages. Checked the changed passages, not unrelated decisions."
+- note: "okf/adrs/adr-0124-every-page-reads-from-zero.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:15.723048Z"
+  kind: reread
+  status: pass
+  method: "Read the reader grant decision, the rollout and decisions 10\u201313 on stored pages against reader_page_grants._admission, ordinary_reader, the publication column lists, schema reader relations, readerGrant, evidenceRows and listenPages. Checked the changed passages, not unrelated decisions."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:15.723048Z"
+  kind: reread
+  status: pass
+  method: "Read the reader grant decision, the rollout and decisions 10\u201313 on stored pages against reader_page_grants._admission, ordinary_reader, the publication column lists, schema reader relations, readerGrant, evidenceRows and listenPages. Checked the changed passages, not unrelated decisions."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:17.308604Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed page, flag and evidence passages with _keep_page, stored_group_page_statement, Zero page queries and relationships, the shared page listener, pageForRead and openEvidence. Checked the permission lookup against permissionsReader and grant_statements. Did not reread unrelated sections."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:17.308604Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed page, flag and evidence passages with _keep_page, stored_group_page_statement, Zero page queries and relationships, the shared page listener, pageForRead and openEvidence. Checked the permission lookup against permissionsReader and grant_statements. Did not reread unrelated sections."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:17.308604Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed page, flag and evidence passages with _keep_page, stored_group_page_statement, Zero page queries and relationships, the shared page listener, pageForRead and openEvidence. Checked the permission lookup against permissionsReader and grant_statements. Did not reread unrelated sections."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:18.930625Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero query lookup paragraph against permissionsReader, publication.json users columns and readerGrant. Did not reassess unrelated threats."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:20.560178Z"
+  kind: reread
+  status: pass
+  method: "Compared the stored reader paragraph with custom-benchmarks-model-groups-stored, ScoresStatus, readerGrant and ordinary_reader. Did not reread the other guide sections."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:22.181031Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for analyze-board.md, zero-display-sync.md, ordinary readers, analyze_reader_, the leaderboard page and evidence query names, readerBenchmarkId and direct shares. The source references explain the impact. Did not reread the campaign rules or historical comparison."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:24:22.181031Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for analyze-board.md, zero-display-sync.md, ordinary readers, analyze_reader_, the leaderboard page and evidence query names, readerBenchmarkId and direct shares. The source references explain the impact. Did not reread the campaign rules or historical comparison."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:34:20.944586Z"
+  kind: reread
+  status: pass
+  method: "Compared the Model page read in Leaderboard and Analyze with usePage, listenPages, readerModelPage and readerGrant. Checked the shared editor and the Standard bar offer against ModelGroupControls, useGroupingChoice and leaderboard-group-bar."

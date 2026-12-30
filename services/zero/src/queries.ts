@@ -35,7 +35,12 @@ const PAGE_EVIDENCE = 'pageEvidence';
 const TASK_VALUES = 'task_values';
 /** The board parts a page opens from: the board-wide part, the task list and the stale mark (ADR-0089). */
 const FIRST_VIEW = ['["board"]', '["tasks"]', '["stale"]'];
-const evidencePage = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid()}).strict();
+const evidencePage = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), readerBenchmarkId: z.uuid().optional()}).strict();
+/** A reader reference belongs to the named benchmark, never a dataset. */
+function validReaderPage({readerBenchmarkId, page}: z.infer<typeof evidencePage>) {
+  return !readerBenchmarkId || ('settingsId' in page ? page.owner === 'benchmark'
+    : 'benchmarkId' in page && page.benchmarkId.toLowerCase() === readerBenchmarkId.toLowerCase());
+}
 /** A literal stored name for one row of the requested page version. */
 function isPageEvidence(pageId: string, part: string) {
   try {
@@ -44,16 +49,29 @@ function isPageEvidence(pageId: string, part: string) {
       && fields[1] === pageId.toLowerCase() && typeof fields[2] === 'string';
   } catch {return false;}
 }
-export const evidenceArgs = evidencePage.extend({part: z.string()})
+export const evidenceArgs = evidencePage.extend({part: z.string()}).refine(validReaderPage)
   .refine(({pageId, part}) => isPageEvidence(pageId, part));
-export const evidencePartsArgs = evidencePage.extend({parts: z.array(z.string())})
+export const evidencePartsArgs = evidencePage.extend({parts: z.array(z.string())}).refine(validReaderPage)
   .refine(({pageId, parts}) => parts.every(part => isPageEvidence(pageId, part)));
 
 /** A part joins keys on board alone, so the server must also match its page version and a held key. */
-function evidenceRows({boardId, pageId}: z.infer<typeof evidencePage>, {keys}: SyncContext) {
+function evidenceRows({boardId, pageId, page, readerBenchmarkId}: z.infer<typeof evidencePage>, ctx: SyncContext) {
   const rows = zql.analyzeBoardParts.where('boardId', boardId.toLowerCase());
-  return keys ? rows.whereExists('pageKeys', /** A key of that page version the viewer holds. */
-    held => held.where('pageId', pageId.toLowerCase()).where('key', 'IN', keys)) : rows;
+  const {keys} = ctx;
+  if (!keys) return rows;
+  if (readerBenchmarkId) {
+    const allowed = readerGrant(readerBenchmarkId.toLowerCase(), ctx);
+    return rows.whereExists('readerGrants', /** Bind the part to the granted version still on the selected page. */ grants => {
+      const version = allowed(grants).where('pageId', pageId.toLowerCase());
+      return 'settingsId' in page
+        ? version.whereExists('model', /** The requested setup. */ model => model.where('settingsId', page.settingsId.toLowerCase()))
+        : version.whereExists('standard', /** The requested group and partition. */ group => group
+          .where(({cmp}) => page.groupId ? cmp('groupId', page.groupId.toLowerCase()) : cmp('groupPosition', 0))
+          .where(({cmp}) => page.partitionId === null ? cmp('isDefault', true) : cmp('partitionId', page.partitionId)));
+    });
+  }
+  return rows.whereExists('pageKeys', /** A key of that page version the viewer holds. */
+    held => held.where('pageId', pageId.toLowerCase()).where('key', 'IN', keys));
 }
 type StandardSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
 type DatasetSelection = {datasetId: string; groupId: string; partitionId: string | null};
@@ -513,12 +531,31 @@ const grantRows = (args: z.infer<typeof publicBoardArgs>, {keys}: SyncContext) =
     : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
   return keys ? chosen.where('key', 'IN', keys) : chosen;
 };
-/** Keys a viewer may match on authorized Analyze or Run scores rows: owners never fall through to sharee or org-member rows. */
+/** Keys a viewer may match on authorized Analyze, leaderboard or Run scores rows: owners never fall through to sharee or org-member rows. */
 export function authorizedGrantKeys(args: Pick<z.output<typeof grantBoardArgs>, 'ownerKind' | 'ownerId'>, keys: readonly string[] | undefined): string[] | undefined {
   if (!keys) return undefined;
   if (args.ownerKind !== 'benchmark' || !keys.includes(`bench_owner:${args.ownerId}`)) return [...keys];
   const shareKey = `bench:${args.ownerId}`;
   return keys.filter(/** Drop benchmark share and org-member keys for the benchmark's owner. */ key => key !== shareKey && !key.startsWith(MEMBER_KEY));
+}
+/** Limit ordinary-reader grants to current direct sharees outside the benchmark's shared organization. */
+function readerGrant(benchmarkId: string, {keys, userId, permissionsGeneration}: SyncContext) {
+  const shareKey = `bench:${benchmarkId}`;
+  const held = authorizedGrantKeys({ownerKind: 'benchmark', ownerId: benchmarkId}, keys);
+  /** A client joins the synced grant. The server also checks the share and permissions generation. */
+  return (grants: Query<'readerPageGrants', Schema>) => {
+    const rows = grants.where('benchmarkId', benchmarkId);
+    if (!keys) return rows.where('key', shareKey);
+    if (!userId || permissionsGeneration === undefined || keys.includes('audience:evidence') || !held?.includes(shareKey)) {
+      return rows.where('key', 'IN', []);
+    }
+    return rows.where('key', 'IN', [shareKey])
+      .whereExists('viewerShare', /** A revocation or a new membership retires the old transform. */ share => share.where('userId', userId)
+        .whereExists('viewer', /** The viewer's current permissions. */ viewer => viewer.where('permissionsGeneration', permissionsGeneration)))
+      .whereExists('benchmark', /** Exclude the owner, live public pages and shared organization members. */ benchmark => benchmark
+        .where('ownerId', '!=', userId).where('archivedAt', 'IS', null).where('deletionStartedAt', 'IS', null).where('visibility', '!=', 'public')
+        .where(({not, exists}) => not(exists('keys', /** Matching membership keys. */ key => key.where('key', 'IN', memberKeys(keys))))));
+  };
 }
 /** An authorized selection's grant rows in deterministic priority order (ADR-0125). */
 const authorizedGrantRows = (args: z.output<typeof grantBoardArgs>, {keys}: SyncContext) => {
@@ -652,8 +689,24 @@ export const coreQueryDefinitions = {
     }),
   },
   leaderboards: {
-    // A stored page and its evidence are read through the keys of its page version (`page_keys.py`), whichever viewer asks;
-    // a client has no keys and keeps what the server synced. A page whose version holds none of the viewer's keys is read over REST.
+    readerPage: defineQuery(leaderboardPageArgs, /** A sharee's Standard partition and its owner's build time. */ ({args, ctx}) => {
+      const benchmarkId = args.benchmarkId.toLowerCase();
+      const allowed = readerGrant(benchmarkId, ctx);
+      return zql.readerPages.where('benchmarkId', benchmarkId)
+        .where(({cmp}) => args.groupId === null ? cmp('groupPosition', 0) : cmp('groupId', args.groupId.toLowerCase()))
+        .where(({cmp}) => args.partitionId === null ? cmp('isDefault', true) : cmp('partitionId', args.partitionId))
+        .whereExists('grants', allowed).related('grants', allowed)
+        .related('ownerComputedAt', /** Return just the timestamp of the matching stored partition. */ owner =>
+          owner.where('pageId', 'IS NOT', null).max('computedAt')).one();
+    }),
+    readerModelPage: defineQuery(modelPageArgs.extend({benchmarkId: z.uuid()}), /** A sharee's Model setup. */ ({args, ctx}) => {
+      const benchmarkId = args.benchmarkId.toLowerCase();
+      const allowed = readerGrant(benchmarkId, ctx);
+      return zql.readerModelPages.where('benchmarkId', benchmarkId).where('settingsId', args.settingsId.toLowerCase())
+        .whereExists('grants', allowed).related('grants', allowed).one();
+    }),
+    // The server checks the selected page version's reader grant or stored page keys.
+    // The client keeps the parts that the server synced.
     evidence: defineQuery(evidenceArgs, /** One expanded row. */ ({args, ctx}) =>
       evidenceRows(args, ctx).where('part', args.part)),
     evidenceParts: defineQuery(evidencePartsArgs, /** The rows requested together by Analyze. */ ({args, ctx}) =>

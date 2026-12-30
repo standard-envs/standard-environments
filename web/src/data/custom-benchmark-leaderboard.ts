@@ -30,7 +30,7 @@ export const rowSchema = competitorSchema.extend({
   evidence_count: z.number().int().nonnegative().optional(),
   evidence_part: z.string().min(1).optional(),
   evidence_digest: z.string().nullable().optional(),
-  evidence_ref: z.object({page: pageSelection, pageId: z.string().uuid(), boardId: z.string().uuid()}).optional(),
+  evidence_ref: z.object({page: pageSelection, pageId: z.string().uuid(), boardId: z.string().uuid(), readerBenchmarkId: z.string().uuid().optional()}).optional(),
 });
 
 export const partitionSchema = z.object({ partition_id: z.string(), label: z.string(), run_group_ids: z.array(z.string()), covered_tasks: z.number(), task_count: z.number(), eligible_trials: z.number() });

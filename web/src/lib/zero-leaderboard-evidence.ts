@@ -77,7 +77,8 @@ export function useZeroLeaderboardEvidence<P extends BenchmarkLeaderboardPage>(p
     const expected: Expected[] = [];
     for (const row of selected) {
       if (row.evidence_count === undefined || row.evidence_count === row.evidence.length) continue;
-      if (!row.evidence_part || row.evidence.length || !ref || row.evidence_ref?.boardId !== ref.boardId || row.evidence_ref.pageId !== ref.pageId) return;
+      if (!row.evidence_part || row.evidence.length || !ref || row.evidence_ref?.boardId !== ref.boardId
+        || row.evidence_ref.pageId !== ref.pageId || row.evidence_ref.readerBenchmarkId !== ref.readerBenchmarkId) return;
       expected.push({part: row.evidence_part, count: row.evidence_count, digest: row.evidence_digest});
     }
     const id = expected.length ? JSON.stringify({ref, expected, selection, viewer: [identity.userId, identity.role],

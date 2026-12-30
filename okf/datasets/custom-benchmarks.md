@@ -1978,13 +1978,15 @@ The rounds table, round completion, the public listing's Reasoning column and th
 runs read `default effort`. A page stored before the field parses and shows `default effort` until
 the effort backfill rebuilds it.
 
-When Zero is enabled, Leaderboard draws a saved group's stored page from the
-`leaderboards.page` row, cut in the browser for one sort key and an offset. For a split
+When Zero is enabled, Leaderboard reads a saved group's stored page through
+`leaderboards.readerPage` or `leaderboards.page`. The browser applies one sort
+key and an offset. For a split
 Zero page, row evidence arrives while its Details panel is open, under the same
 coverage-versioned page authorization. When Details opens while the replica is disconnected,
-it reads the authorized REST page once; reconnect returns it to the live part. Analyze reads
-the complete authorized REST page to derive its targets when that stored page has split
-evidence. Older pages retain their inline evidence. Standard Metrics can use
+it reads the authorized REST page once. Reconnect returns it to the live part.
+Analyze requests the selected evidence through `leaderboards.evidenceParts`
+and can use REST when those parts are unavailable. Older pages retain their
+inline evidence. Standard Metrics can use
 the group and partition on the matching split page to open the board while
 that read runs. Access to the board does not authorize the page.
 A visible cold Standard or Model group first page that Zero confirms is absent
@@ -2698,11 +2700,14 @@ STA-879a also builds the current Standard pages for ordinary readers in a separa
 `reader_folded_evidence` with no account. The builder selects runs and legacy task sources
 through the benchmark's share or publication. A private source leaves the legacy page marked
 `source_unavailable`. A saved comparison that requires a hidden run gets no page. The builder
-stores the readers' partitions and evidence privately. Since STA-881 R6, a current
+stores the readers' partitions separately from the owner's. Since STA-881 R6, a current
 saved group's Standard GET can read that audience's named or default partition and
 restore its evidence if the signed-in reader passes the grant, membership, extra-evidence
-and freshness checks. Zero does not publish reader rows. Owners, operators and readers
-the page does not cover keep the existing read paths
+and freshness checks. Zero delivers Standard and Model reader pages to
+[eligible direct sharees](../adrs/adr-0129-reader-page-grants.md#delivery-through-zero).
+Owners, operators and members of the benchmark's shared organization skip
+that grant even with a direct share. An open page that loses its grant drops
+the reader results and can request a fresh answer
 ([Analyze board](../architectures/analyze-board.md#the-readers-standard-group-pages-sta-879a)).
 
 Saved comparisons filter, partition and count

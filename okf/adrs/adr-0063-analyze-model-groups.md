@@ -5,7 +5,7 @@ description: "The selected grouping determines which editor Analyze shows, even 
 resource: "web/src/components/leaderboard-model-groups.tsx"
 tags: [adr, analyze, leaderboard]
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-30"
 sources:
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/components/leaderboard-model-groups.tsx"
@@ -28,6 +28,10 @@ determine which results appear. Metrics and custom SE Analyze pass their existin
 summary and rows to Leaderboard's model group controls. This keeps the model picker,
 permissions and save behavior consistent without loading another table. A dataset's
 SE Analyze workspace continues to list runs.
+
+On custom benchmarks, Leaderboard and Analyze pass both the benchmark ID and
+the setup ID when they request a shared reader's stored Model page. Both use
+the [same reader grant](adr-0129-reader-page-grants.md#delivery-through-zero).
 
 A Standard group bar also offers `Create model group` (2026-12-22). The bar offers it with
 Edit access on a setup that is not archived (only a custom benchmark can be), and not to a

@@ -87,6 +87,21 @@ test('analyze_page_keys replicates the three columns a stored page and its evide
   assert.deepEqual(committed.tables.find(/** The page keys table. */ (entry: {table: string}) => entry.table === 'analyze_page_keys')?.columns, ['board_id', 'key', 'page_id']);
 });
 
+test('reader pages publish display data and grants without evidence, coverage or queues', /** Pin the three allowlists. */ () => {
+  assert.deepEqual(columnsOf('analyze_reader_group_stats'), [
+    'benchmark_id', 'board_id', 'computed_at', 'group_id', 'group_position', 'is_default', 'page', 'page_id', 'page_orders',
+    'partition_id', 'scores_stale', 'scores_updating',
+  ]);
+  assert.deepEqual(columnsOf('analyze_reader_model_stats'), [
+    'benchmark_id', 'board_id', 'computed_at', 'owner_computed_at', 'page', 'page_id', 'page_orders', 'scores_stale', 'scores_updating', 'settings_id',
+  ]);
+  assert.deepEqual(columnsOf('analyze_reader_page_grants'), [
+    'benchmark_id', 'board_id', 'group_id', 'group_position', 'is_default', 'key', 'page_id', 'partition_id', 'settings_id', 'updating',
+  ]);
+  assert.equal(columnsOf('analyze_reader_page_inputs'), undefined);
+  assert.equal(columnsOf('analyze_reader_page_asks'), undefined);
+});
+
 test('analyze_board_keys replicates the two columns a board is read through', /** Pin the board key allowlist. */ () => {
   assert.deepEqual(committed.tables.find(/** The board keys table. */ (entry: {table: string}) => entry.table === 'analyze_board_keys')?.columns, ['board_id', 'key']);
 });

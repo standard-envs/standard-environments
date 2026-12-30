@@ -133,3 +133,8 @@ benchmark's public answer and `customBenchmarks.authorizedRounds` the answer sto
 the owner, operators, sharees or organization members. `GET /custom-benchmarks/{id}/rounds`
 answers the tab when neither has a page
 ([zero display sync](../architectures/zero-display-sync.md#custom-benchmark-run-scores)).
+
+STA-881 moves stored Standard and Model leaderboard pages and their evidence
+to Zero for [eligible direct shares](adr-0129-reader-page-grants.md#delivery-through-zero).
+The browser prefers the reader page to an authorized owner page. REST still
+handles unsupported selections and missing or withdrawn pages.

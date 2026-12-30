@@ -16,6 +16,10 @@ sources:
   - "services/api/src/ge_api/services/run_group_membership.py"
   - "services/api/tests/test_reader_page_grants.py"
   - "services/api/tests/test_campaign_keys.py"
+  - "services/zero/src/queries.ts"
+  - "services/zero/src/schema.ts"
+  - "services/zero/src/permissions.ts"
+  - "web/src/lib/zero-leaderboard-page.ts"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0056-benchmark-reader-totals.md"
@@ -74,8 +78,7 @@ trials or private rooted jobs. It also refuses hidden versions of the page's
 task families, including sibling Standard partitions, unless the benchmark
 owner authored the version and it has no task share, other benchmark membership,
 shared organization or public-fork visibility. A personal organization confers
-no member access. REST keeps checking the individual reader. Zero delivery
-must still check the live share and exclude owners and shared-organization members.
+no member access. REST keeps checking the individual reader.
 
 Each writer flushes the page and its evidence parts, takes the pass-five lock,
 and stores the grant for an eligible page in the same commit. The control worker registers
@@ -83,10 +86,28 @@ missing watches before reading admission again, and discards a result whose
 ask generation changed. A change routed to reader debt sets the grant's
 `updating` bit. A fresh page clears it.
 
+### Delivery through Zero
+
+`leaderboards.readerPage` and `leaderboards.readerModelPage` join a grant
+on benchmark, board and page version. The server requires the benchmark's
+`bench:<id>` key and a current share for the viewer. The user's replicated
+`permissions_generation` must match the generation read with the keys.
+The benchmark must be private, unarchived and outside deletion.
+The server excludes the owner by user ID and by `bench_owner:<id>`, operators
+by `audience:evidence` and members by a matching `org_member:` key on the
+benchmark. A direct share does not override these exclusions.
+
+For Details and Analyze, `readerBenchmarkId` selects the same grant check
+in `leaderboards.evidence` and `leaderboards.evidenceParts`. The requested
+board, version and selection must still match the reader page. Each part
+name must identify evidence for that version.
+
 ## Consequences
 
 The migration creates empty tables. The worker seeds missing grants from
 stored pages at startup, skipping deleting benchmarks and preserving pending
 asks. Reader evidence is stored as versioned board parts and kept inline for
 REST. On a surviving board a page version change drops the old evidence prefix
-and preserves the new one. Zero delivery follows worker publication separately.
+and preserves the new one. Zero publishes the grant and the display columns
+of both reader tables. Coverage arrays, inline evidence, generation stamps,
+input watches and rebuild requests stay private.

@@ -293,7 +293,7 @@ record holds the parts later PRs build on.
     chooses the default and other partitions from the readers' inputs. Each row in
     `analyze_reader_group_stats` belongs to one benchmark, group and partition. It keeps the
     audience-specific page id and evidence parts as in decision 10.
-    Zero does not publish the table. A group the scorer refuses gets a stamped
+    A group the scorer refuses gets a stamped
     row without a page. A group that loses its last eligible attempt can have a real empty page.
     Summaries and dataset setups remain separate work.
 
@@ -314,7 +314,7 @@ record holds the parts later PRs build on.
     use the same read helpers as Model.
 
 13. **Reader grants have their own withdrawal rule.** [ADR-0129](adr-0129-reader-page-grants.md)
-    records the database contract for direct shares on Standard and Model pages.
+    describes the grant and Zero queries for direct shares on Standard and Model pages.
     The read-time checks in decisions 11 and 12 still apply to REST.
 
 ## Consequences

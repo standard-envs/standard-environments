@@ -596,6 +596,16 @@ def test_benchmark_guides_explain_rest_leaderboard_filters():
             assert rule in text, (slug, rule)
 
 
+def test_custom_benchmark_guide_explains_reader_updates():
+    """Distinguish a pending score from an access change on shared leaderboards."""
+    stored = _inline(
+        _block("custom-benchmarks", "custom-benchmarks-model-groups-stored")["content"]
+    )
+    assert "Scores are still updating." in stored
+    assert "your own private run" in stored
+    assert "revokes your access" in stored
+
+
 def test_benchmarks_guide_explains_empty_standard_task_qa():
     """The evidence guide explains a Standard start without saved groups."""
     evidence = _inline(_block("benchmarks", "benchmarks-task-qa-evidence")["content"])

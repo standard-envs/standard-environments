@@ -51,7 +51,8 @@ import { useMemberTableCounts } from "@/data/custom-benchmark-member-counts";
 import {
   customBenchmarkKeys,
   useBehindForksSummary,
-  useCustomBenchmark,
+  useCustomBenchmarkDetail,
+  useCustomBenchmarkHeader,
   useCustomBenchmarkMembers,
   useMembersRefreshOnSettle,
 } from "@/data/custom-benchmarks-hooks";
@@ -143,14 +144,15 @@ function CustomBenchmarkDetailView({
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
   const { sort: leaderboardSort } = useLeaderboardSort();
   // The Leaderboard tab reads its sorted page, so sharing that read needs the same sort.
-  const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId,
+  const header = useCustomBenchmarkHeader(identity.userId, benchmarkId);
+  const comparisonInput = { benchmarkId, ownerId: header.ownerId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId,
     sort: view === "leaderboard" && leaderboardSort.length ? [...leaderboardSort] : undefined };
   const liveComparison = useZeroLeaderboardPage(comparisonInput, comparisonEnabled);
   const [authorizationBoundary, setAuthorizationBoundary] = useState({ userId: identity.userId, after: 0 });
   const previousBoundary = authorizationBoundary.userId === identity.userId ? authorizationBoundary.after : 0;
   const readEpoch = Math.max(previousBoundary, liveComparison.freshAfter);
   if (authorizationBoundary.userId !== identity.userId || Number.isFinite(readEpoch) && readEpoch > previousBoundary) setAuthorizationBoundary({ userId: identity.userId, after: Number.isFinite(readEpoch) ? readEpoch : previousBoundary });
-  const benchmark = useCustomBenchmark(identity.userId, benchmarkId, readEpoch);
+  const benchmark = useCustomBenchmarkDetail(identity.userId, benchmarkId, readEpoch, header.zeroRaw);
   // Set during render, React's pattern for state that follows a prop, so no effect pass.
   const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
