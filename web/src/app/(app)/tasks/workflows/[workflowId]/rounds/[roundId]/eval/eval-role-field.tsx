@@ -94,7 +94,7 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
           cli={agent.cli}
           credentials={signIn?.offered}
           active={active}
-          rolesToCheck={active && (picked || !signIn?.problem) ? [{ label: setting.label, active }] : undefined}
+          rolesToCheck={!gone && active && (picked || !signIn?.problem) ? [{ label: setting.label, active }] : undefined}
           models={setting.choices.find((choice) => choice.value === agent.cli)?.models ?? []}
           model={agent.model}
           effort={agent.effort}

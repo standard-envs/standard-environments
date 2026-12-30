@@ -228,8 +228,8 @@ function resolveRoles({
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      // Review note: the model combobox writes its credential into the same pick, so a manual pick and
-      // a model pick are never both kept. Falling through to the second would not reach a valid one.
+      // Review note: a model pick and a manual pick live in different fields, and a withdrawn model pick
+      // is not skipped for the manual one: that would hide the account the owner picked the model under.
       /** A pick kept in the tab, kept even when it is no longer offered, so it never falls back to a default. */
       let credential = agent.credentialId || draft.picks[key] || "";
       if (same && !credential) {
@@ -1000,8 +1000,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      // Review note: the model combobox writes its credential into the same pick, so a manual pick and
-      // a model pick are never both kept. Falling through to the second would not reach a valid one.
+      // Review note: a model pick and a manual pick live in different fields, and a withdrawn model pick
+      // is not skipped for the manual one: that would hide the account the owner picked the model under.
       /** A pick kept in the tab, kept even when it is no longer offered, so it never falls back to a default. */
       let credential = agent.credentialId || kept.picks[key] || "";
       if (same && !credential) {
