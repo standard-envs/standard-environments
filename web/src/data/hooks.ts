@@ -518,6 +518,7 @@ export function useOwnTaskRows(
   offset: number,
   limit: number,
   filters: { readonly provenance: TaskProvenance; readonly forked?: boolean },
+  enabled = true,
 ) {
   const scopeRefused = useQueryScopeAccessRefused(["tasks", devUserId, "rows"]);
   const { provenance, forked } = filters;
@@ -536,6 +537,7 @@ export function useOwnTaskRows(
         { contributorId: devUserId, provenance, forked, limit, offset },
         signal,
       ),
+    enabled,
     staleTime: 30_000,
     placeholderData: /** Retain previous page while loading unless the prior query or scope was refused. */ (previous, previousQuery) =>
       isQueryAccessRefused(previousQuery) || scopeRefused
@@ -571,6 +573,7 @@ export function useInfiniteOwnTaskRows(
   devUserId: string,
   limit: number,
   filters: { readonly provenance: TaskProvenance; readonly forked?: boolean },
+  enabled = true,
 ) {
   const { provenance, forked } = filters;
   const query = useInfiniteQuery({
@@ -584,6 +587,7 @@ export function useInfiniteOwnTaskRows(
     getNextPageParam: (page) => page.items.length > 0 && page.offset + page.limit < page.total
       ? page.offset + page.limit
       : undefined,
+    enabled,
     staleTime: 30_000,
   });
   const data = useMemo(() => {

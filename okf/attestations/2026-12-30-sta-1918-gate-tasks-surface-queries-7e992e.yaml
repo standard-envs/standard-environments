@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "agent4/sta-1918-gate-tasks-surface-queries"
+  at: "2026-12-30T00:32:28.791409Z"
+  kind: reread
+  status: pass
+  method: "Read all 79 lines of adr-0072-evaluations-sidebar-navigation.md (after rebase onto 1174abdf2) against web/src/app/(app)/tasks/tasks-surface.tsx and web/src/data/hooks.ts (useOwnTaskRows and useInfiniteOwnTaskRows enabled parameter)."
+  details: "STA-1918: Documented that useInfiniteOwnTaskRows, useOwnTaskRows, and useCustomBenchmarks are enabled only on benchmarks and tasks (plus task/fork rows while picked.size > 0), and that their sidebar counts render only while enabled, so inactive /tasks sections neither issue those REST reads on cold load nor show stale cached counts."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent4/sta-1918-gate-tasks-surface-queries"
+  at: "2026-12-30T00:32:30.795083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for useOwnTaskRows, useInfiniteOwnTaskRows, useCustomBenchmarks, and tasks-surface (0 body hits; only prior attestation lines in run-outcome-classification.md:94 and dataset-taxonomy-publication.md:81); the note bodies were not re-read."
+  details: "STA-1918: Added optional enabled = true parameter (default true) to useOwnTaskRows and useInfiniteOwnTaskRows in web/src/data/hooks.ts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent4/sta-1918-gate-tasks-surface-queries"
+  at: "2026-12-30T00:32:30.795083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for useOwnTaskRows, useInfiniteOwnTaskRows, useCustomBenchmarks, and tasks-surface (0 body hits; only prior attestation lines in run-outcome-classification.md:94 and dataset-taxonomy-publication.md:81); the note bodies were not re-read."
+  details: "STA-1918: Added optional enabled = true parameter (default true) to useOwnTaskRows and useInfiniteOwnTaskRows in web/src/data/hooks.ts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent4/sta-1918-gate-tasks-surface-queries"
+  at: "2026-12-30T00:32:30.795083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for useOwnTaskRows, useInfiniteOwnTaskRows, useCustomBenchmarks, and tasks-surface (0 body hits; only prior attestation lines in run-outcome-classification.md:94 and dataset-taxonomy-publication.md:81); the note bodies were not re-read."
+  details: "STA-1918: Added optional enabled = true parameter (default true) to useOwnTaskRows and useInfiniteOwnTaskRows in web/src/data/hooks.ts."

@@ -108,21 +108,23 @@ function IdentityTasksSurface({
   const router = useRouter();
   const builder = useChatAccess(BUILDER.name);
   const [forkOffset, setForkOffset] = useState(0);
+  // One selection across loaded Evaluations and Forks pages, in the order it was made.
+  const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
+  const [selectionHeld, setSelectionHeld] = useState(false);
+  // Gate REST reads to sections that render them or show their counts; keep task rows live while picked.
+  const needsTasks = section === "tasks" || section === "benchmarks" || picked.size > 0;
+  const needsBenchmarks = section === "benchmarks" || section === "tasks";
   /* My Tasks: the corpus lives under /benchmarks -- this page is the caller's
      own authored work (their id, contributed provenance), drafts included. */
   const tasksQuery = useInfiniteOwnTaskRows(identity.userId, 50, {
     provenance: "contributed",
-  });
+  }, needsTasks);
   /* Forks keep their parent's benchmark provenance, so they list apart. */
   const forks = useOwnTaskRows(identity.userId, forkOffset, 50, {
     provenance: "benchmark_reference",
     forked: true,
-  });
-  const benchmarks = useCustomBenchmarks(identity.userId);
-
-  // One selection across loaded Evaluations and Forks pages, in the order it was made.
-  const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
-  const [selectionHeld, setSelectionHeld] = useState(false);
+  }, needsTasks);
+  const benchmarks = useCustomBenchmarks(identity.userId, needsBenchmarks);
 
   // A pick is read from the live rows when they hold it, so one that turned unrunnable
   // since it was ticked stays ticked, to untick, but never reaches the run.
@@ -271,8 +273,8 @@ function IdentityTasksSurface({
     /** Prevent a late redirect after unmount. */ () => benchmarkController.current?.abort(), []);
 
   const sectionCounts: Record<CoreTasksSection, number | undefined> = {
-    benchmarks: benchmarks.data?.length,
-    tasks: tasksQuery.data?.total,
+    benchmarks: needsBenchmarks ? benchmarks.data?.length : undefined,
+    tasks: needsTasks ? tasksQuery.data?.total : undefined,
     evals: undefined,
     "eval-library": undefined,
     workflows: undefined,
