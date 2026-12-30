@@ -981,3 +981,41 @@ def test_session_metrics_accumulates_cleared_sessions_within_one_file(tmp_path):
         "total_cached_tokens": 20,
         "total_completion_tokens": 30,
     }
+
+
+def test_session_metrics_ignores_single_field_drop_without_full_reset(tmp_path):
+    """A single-field decrease while another counter grows does not split a session."""
+    path = tmp_path / "agent/sessions/rollout.jsonl"
+    path.parent.mkdir(parents=True)
+    events = [
+        {"type": "session_meta", "payload": {"id": "s1"}},
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 100,
+                        "output_tokens": 50,
+                    }
+                },
+            },
+        },
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 120,
+                        "output_tokens": 40,
+                    }
+                },
+            },
+        },
+    ]
+    path.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    assert results._session_metrics(tmp_path / "agent") == {
+        "total_prompt_tokens": 120,
+        "total_completion_tokens": 40,
+    }

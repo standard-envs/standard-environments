@@ -179,16 +179,32 @@ class CodexNativeTailer:
             )
             return NativeTailResult(projection, None, source_exhausted=True)
         source, descriptor, file_stat = opened
-        switched_pending = False
         prev_drain = self._drainable_previous(
             trial, source, file_stat, last_step_id, resume
         )
-        if prev_drain is not None:
-            os.close(descriptor)
-            source, descriptor, file_stat = prev_drain
-            switched_pending = True
         try:
-            result = self._tail_open_file(
+            if prev_drain is not None:
+                prev_source, prev_fd, prev_stat, prev_offset = prev_drain
+                try:
+                    drained = self._tail_open_file(
+                        trial,
+                        prev_source,
+                        prev_fd,
+                        prev_stat,
+                        last_step_id=last_step_id,
+                        final=True,
+                        resume=resume,
+                    )
+                finally:
+                    os.close(prev_fd)
+                progressed = bool(drained.projection.steps) or (
+                    drained.cursor is not None and drained.cursor.offset > prev_offset
+                )
+                if progressed:
+                    drained.has_unread_input = True
+                    drained.source_exhausted = False
+                    return drained
+            return self._tail_open_file(
                 trial,
                 source,
                 descriptor,
@@ -197,10 +213,6 @@ class CodexNativeTailer:
                 final=final,
                 resume=resume,
             )
-            if switched_pending:
-                result.has_unread_input = True
-                result.source_exhausted = False
-            return result
         except TailLimitError:
             self.evict(trial)
             raise
@@ -220,7 +232,7 @@ class CodexNativeTailer:
         newest_stat: os.stat_result,
         last_step_id: int,
         resume: TailResume | None,
-    ) -> tuple[Path, int, os.stat_result] | None:
+    ) -> tuple[Path, int, os.stat_result, int] | None:
         """Drain the previously tailed rollout while it still has unread bytes."""
         prev_source: Path | None = None
         prev_identity: tuple[int, int] | None = None
@@ -263,7 +275,7 @@ class CodexNativeTailer:
             return None
         fd, st = opened
         if (st.st_dev, st.st_ino) == prev_identity and st.st_size > prev_offset:
-            return prev_source, fd, st
+            return prev_source, fd, st, prev_offset
         os.close(fd)
         return None
 

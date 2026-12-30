@@ -65,12 +65,12 @@ def estimate_cost(
     return None
 
 
-def _clean_int(value: Any) -> int | None:
+def clean_int(value: Any) -> int | None:
     """Return a non-negative integer count, excluding bools."""
     return value if type(value) is int and value >= 0 else None
 
 
-def _clean_cost(value: Any) -> float | None:
+def clean_cost(value: Any) -> float | None:
     """Return a finite non-negative float cost, excluding bools."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -203,12 +203,12 @@ class SessionUsageAccumulator:
     ) -> None:
         """Mark an explicit session start (init, session_meta, thread.started)."""
         self._seal_anon(estimator=estimator, fallback_model=fallback_model)
+        self._seal_floor()
         if isinstance(session_id, str) and session_id:
             self.replayed_id = session_id in self.named
             self.named.setdefault(session_id, _SessionTotals())
             self.active_id = session_id
             return
-        self._seal_floor()
         self.active_id = None
         self.replayed_id = False
 
@@ -226,43 +226,51 @@ class SessionUsageAccumulator:
         """Record one cumulative usage/cost snapshot for the current or named
         session."""
         clean_usage = _clean_usage_dict(usage)
-        clean_tokens = _clean_int(total_tokens)
-        clean_cost = _clean_cost(cost_usd)
-        if clean_tokens is None and clean_cost is None and not clean_usage:
+        clean_tokens = clean_int(total_tokens)
+        clean_cost_val = clean_cost(cost_usd)
+        if clean_tokens is None and clean_cost_val is None and not clean_usage:
             return
         has_estimator = estimator is not None
         explicit_id = session_id if isinstance(session_id, str) and session_id else None
         if explicit_id is not None:
             self._seal_anon(estimator=estimator, fallback_model=fallback_model)
-            self._consume_floor(clean_tokens, clean_cost, has_estimator=has_estimator)
+            self._consume_floor(
+                clean_tokens, clean_cost_val, has_estimator=has_estimator
+            )
             self.active_id = explicit_id
             self.replayed_id = False
             entry = self.named.setdefault(explicit_id, _SessionTotals())
             self._update_monotonic(
-                entry, clean_usage, clean_tokens, clean_cost, model_name
+                entry, clean_usage, clean_tokens, clean_cost_val, model_name
             )
             return
         if self.active_id is not None:
-            self._consume_floor(clean_tokens, clean_cost, has_estimator=has_estimator)
+            self._consume_floor(
+                clean_tokens, clean_cost_val, has_estimator=has_estimator
+            )
             entry = self.named[self.active_id]
-            dropped = self._dropped(entry, clean_tokens, clean_cost)
+            dropped = self._dropped(entry, clean_tokens, clean_cost_val)
             if dropped and not self.replayed_id:
                 self.active_id = None
                 self.anon = _SessionTotals()
                 self._update_entry(
-                    self.anon, clean_usage, clean_tokens, clean_cost, model_name
+                    self.anon, clean_usage, clean_tokens, clean_cost_val, model_name
                 )
                 return
             self._update_monotonic(
-                entry, clean_usage, clean_tokens, clean_cost, model_name
+                entry, clean_usage, clean_tokens, clean_cost_val, model_name
             )
             return
-        self._consume_floor(clean_tokens, clean_cost, has_estimator=has_estimator)
-        if self.anon is not None and self._dropped(self.anon, clean_tokens, clean_cost):
+        self._consume_floor(clean_tokens, clean_cost_val, has_estimator=has_estimator)
+        if self.anon is not None and self._dropped(
+            self.anon, clean_tokens, clean_cost_val
+        ):
             self._seal_anon(estimator=estimator, fallback_model=fallback_model)
         if self.anon is None:
             self.anon = _SessionTotals()
-        self._update_entry(self.anon, clean_usage, clean_tokens, clean_cost, model_name)
+        self._update_entry(
+            self.anon, clean_usage, clean_tokens, clean_cost_val, model_name
+        )
 
     def restore(
         self,
@@ -274,16 +282,16 @@ class SessionUsageAccumulator:
         prior_cost_usd: float | None = None,
     ) -> None:
         """Seed baseline totals from a durable batch on rotation or crash recovery."""
-        clean_tokens = _clean_int(total_tokens)
-        clean_cost = _clean_cost(estimated_cost_usd)
+        clean_tokens = clean_int(total_tokens)
+        clean_cost_val = clean_cost(estimated_cost_usd)
         if rotated:
             if clean_tokens is not None:
                 self.sealed_tokens = clean_tokens
-            if clean_cost is not None:
-                self.sealed_cost_usd = clean_cost
+            if clean_cost_val is not None:
+                self.sealed_cost_usd = clean_cost_val
             return
-        clean_prior_tokens = _clean_int(prior_tokens)
-        clean_prior_cost = _clean_cost(prior_cost_usd)
+        clean_prior_tokens = clean_int(prior_tokens)
+        clean_prior_cost = clean_cost(prior_cost_usd)
         if clean_prior_tokens is not None:
             self.sealed_tokens = clean_prior_tokens
             if clean_tokens is not None and clean_tokens >= clean_prior_tokens:
@@ -294,12 +302,12 @@ class SessionUsageAccumulator:
             self.floor_tokens = clean_tokens
         if clean_prior_cost is not None:
             self.sealed_cost_usd = clean_prior_cost
-            if clean_cost is not None and clean_cost >= clean_prior_cost:
-                self.floor_cost_usd = clean_cost - clean_prior_cost
+            if clean_cost_val is not None and clean_cost_val >= clean_prior_cost:
+                self.floor_cost_usd = clean_cost_val - clean_prior_cost
             else:
                 self.floor_cost_usd = None
         else:
-            self.floor_cost_usd = clean_cost
+            self.floor_cost_usd = clean_cost_val
 
     def total_tokens(self) -> int | None:
         """Accumulated token count across sealed, restored, named, and active
@@ -540,6 +548,7 @@ class IncrementalCodexProjector:
         self._last_aggregate_usage = dict(agg) if agg is not None else None
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
+        """Return *steps* with accumulated Codex tokens and estimated USD cost."""
         if self.total_usage != self._last_aggregate_usage:
             total_tokens = None
             estimated_cost = None
@@ -572,6 +581,7 @@ class IncrementalCodexProjector:
         )
 
     def _consume_session_meta(self, payload: dict[str, Any]) -> None:
+        """Start a new Codex session and record its version and metadata."""
         session_id = payload.get("id")
         self._usage.start_session(
             session_id if isinstance(session_id, str) and session_id else None,
@@ -589,16 +599,17 @@ class IncrementalCodexProjector:
     def _consume_event_message(
         self, payload: dict[str, Any], steps: list[dict[str, Any]]
     ) -> None:
+        """Fold one Codex event_msg (token_count, task_complete, or MCP result)."""
         kind = payload.get("type")
         if kind == "token_count":
             info = payload.get("info")
             if isinstance(info, dict):
                 usage = info.get("total_token_usage")
                 if isinstance(usage, dict):
-                    raw_total = _clean_int(usage.get("total_tokens"))
+                    raw_total = clean_int(usage.get("total_tokens"))
                     if raw_total is None:
-                        inp = _clean_int(usage.get("input_tokens"))
-                        out = _clean_int(usage.get("output_tokens"))
+                        inp = clean_int(usage.get("input_tokens"))
+                        out = clean_int(usage.get("output_tokens"))
                         if inp is not None or out is not None:
                             raw_total = (inp or 0) + (out or 0)
                     self._usage.record(

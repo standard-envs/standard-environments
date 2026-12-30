@@ -410,20 +410,25 @@ def read_prior_source_totals(
 ) -> tuple[int | None, float | None]:
     """Return `(total_tokens, estimated_cost_usd)` of the last batch before
     *identity*."""
-    payload = _stream_payload(trial_dir, last=None)
-    end = payload.rfind(b"\n")
-    saw_current = False
-    while end >= 0:
-        start = payload.rfind(b"\n", 0, end) + 1
-        with suppress(ValueError):
-            record = json.loads(payload[start:end])
-            if isinstance(record, dict) and "cursor" in record:
-                batch = LiveStepBatch.model_validate(record)
-                if (batch.cursor.device, batch.cursor.inode) == identity:
-                    saw_current = True
-                elif saw_current:
-                    return batch.total_tokens, batch.estimated_cost_usd
-        end = start - 1
+    for last in (_STREAM_END_BYTES, None):
+        payload = _stream_payload(trial_dir, last=last)
+        end = payload.rfind(b"\n")
+        saw_current = False
+        while end >= 0:
+            start = payload.rfind(b"\n", 0, end) + 1
+            with suppress(ValueError):
+                record = json.loads(payload[start:end])
+                cursor = record.get("cursor") if isinstance(record, dict) else None
+                if isinstance(cursor, dict):
+                    pair = (cursor.get("device"), cursor.get("inode"))
+                    if pair == identity:
+                        saw_current = True
+                    elif saw_current:
+                        batch = LiveStepBatch.model_validate(record)
+                        return batch.total_tokens, batch.estimated_cost_usd
+            end = start - 1
+        if len(payload) < _STREAM_END_BYTES:
+            return None, None
     return None, None
 
 

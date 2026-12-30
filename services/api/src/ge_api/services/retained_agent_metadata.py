@@ -503,18 +503,24 @@ def _session_metrics(
                         else None
                     )
                     if isinstance(usage, Mapping):
-                        if latest is not None and any(
-                            (new := atif_count(usage, field)) is not None
-                            and (prev := atif_count(latest, field)) is not None
-                            and new < prev
-                            for field in (
-                                "input_tokens",
-                                "output_tokens",
-                                "total_tokens",
-                            )
-                        ):
-                            _record_session(f"{session_id}#{reset_seq}", latest)
-                            reset_seq += 1
+                        if latest is not None:
+                            paired = [
+                                (new, prev)
+                                for field in (
+                                    "input_tokens",
+                                    "output_tokens",
+                                    "total_tokens",
+                                )
+                                if (new := atif_count(usage, field)) is not None
+                                and (prev := atif_count(latest, field)) is not None
+                            ]
+                            if (
+                                paired
+                                and all(new <= prev for new, prev in paired)
+                                and any(new < prev for new, prev in paired)
+                            ):
+                                _record_session(f"{session_id}#{reset_seq}", latest)
+                                reset_seq += 1
                         latest = dict(usage)
         except (OSError, UnicodeDecodeError):
             invalid_usage = True

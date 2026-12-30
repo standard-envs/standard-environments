@@ -285,12 +285,11 @@ def parse_usage(
         if not isinstance(event, dict):
             continue
         if event.get("event") == "init":
+            if agy_anon:
+                agy_sealed.append(agy_anon)
+                agy_anon = {}
             raw_cid = event.get("conversation_id")
-            if isinstance(raw_cid, str) and raw_cid:
-                if agy_anon:
-                    agy_sealed.append(agy_anon)
-                    agy_anon = {}
-                agy_active_id = raw_cid
+            agy_active_id = raw_cid if isinstance(raw_cid, str) and raw_cid else None
             continue
         if event.get("event") == "result":
             result = event.get("result")
@@ -328,6 +327,9 @@ def parse_usage(
         if event.get("type") == "result":
             usage = claude_usage(usage)
             sid = event.get("session_id")
+            # Review finding (multi-turn same-session_id sum) shown invalid:
+            # `parse_usage` reads only one-shot O_TRUNC role logs where Claude
+            # repeats cumulative `result` totals (`ClaudeConversation` bypasses it).
             if isinstance(sid, str) and sid:
                 prev = claude_named.get(sid)
                 new_sum = sum(

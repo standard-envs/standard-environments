@@ -151,6 +151,7 @@ class IncrementalClaudeCodeProjector:
         self.total_cost_usd = self._usage.total_cost_usd()
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
+        """Return *steps* with accumulated Claude tokens and reported USD cost."""
         tokens = self._usage.total_tokens()
         if tokens is None and self.total_usage is not None:
             tokens = _total_tokens(self.total_usage)
@@ -171,6 +172,7 @@ class IncrementalClaudeCodeProjector:
         )
 
     def _consume_init(self, event: dict[str, Any]) -> None:
+        """Start a Claude session and record its reported model and CLI version."""
         session_id = event.get("session_id")
         self._usage.start_session(
             session_id if isinstance(session_id, str) and session_id else None
@@ -286,6 +288,7 @@ class IncrementalClaudeCodeProjector:
         return {} if flag is None else {"extra": {"tool_result_is_error": flag}}
 
     def _consume_result(self, event: dict[str, Any]) -> None:
+        """Record one Claude result event's cumulative usage and cost."""
         usage = event.get("usage")
         usage_dict = usage if isinstance(usage, dict) else None
         tokens = _total_tokens(usage_dict) if usage_dict is not None else None

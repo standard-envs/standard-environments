@@ -15,6 +15,8 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    clean_cost,
+    clean_int,
     estimate_cost,
     join_loose_parts,
 )
@@ -165,36 +167,16 @@ class IncrementalGrokBuildProjector:
         prior_cost_usd: float | None = None,
     ) -> None:
         """Restore durable token/cost baselines on rotation or crash recovery."""
-        clean_tokens = (
-            total_tokens if type(total_tokens) is int and total_tokens >= 0 else None
-        )
-        clean_cost = (
-            float(estimated_cost_usd)
-            if isinstance(estimated_cost_usd, (int, float))
-            and not isinstance(estimated_cost_usd, bool)
-            and math.isfinite(estimated_cost_usd)
-            and estimated_cost_usd >= 0
-            else None
-        )
+        clean_tokens = clean_int(total_tokens)
+        clean_cost_val = clean_cost(estimated_cost_usd)
         if rotated:
             self.completed_tokens = clean_tokens
-            self.completed_cost = clean_cost
+            self.completed_cost = clean_cost_val
             self.floor_tokens = None
             self.floor_cost = None
         else:
-            clean_prior_t = (
-                prior_tokens
-                if type(prior_tokens) is int and prior_tokens >= 0
-                else None
-            )
-            clean_prior_c = (
-                float(prior_cost_usd)
-                if isinstance(prior_cost_usd, (int, float))
-                and not isinstance(prior_cost_usd, bool)
-                and math.isfinite(prior_cost_usd)
-                and prior_cost_usd >= 0
-                else None
-            )
+            clean_prior_t = clean_int(prior_tokens)
+            clean_prior_c = clean_cost(prior_cost_usd)
             if clean_prior_t is not None:
                 self.completed_tokens = clean_prior_t
                 self.floor_tokens = (
@@ -207,12 +189,12 @@ class IncrementalGrokBuildProjector:
             if clean_prior_c is not None:
                 self.completed_cost = clean_prior_c
                 self.floor_cost = (
-                    clean_cost - clean_prior_c
-                    if clean_cost is not None and clean_cost >= clean_prior_c
+                    clean_cost_val - clean_prior_c
+                    if clean_cost_val is not None and clean_cost_val >= clean_prior_c
                     else None
                 )
             else:
-                self.floor_cost = clean_cost
+                self.floor_cost = clean_cost_val
         self.settled = self._accounting()
 
     def _accounting(self) -> tuple[Any, ...]:
@@ -303,6 +285,9 @@ class IncrementalGrokBuildProjector:
 
     def _seal_if_ended(self) -> None:
         """Start a fresh session when new model activity arrives after `end`/`error`."""
+        # Review finding (double-count after `end` -> text -> cumulative `end`) shown
+        # invalid: real Grok Build writes `end` once at exit, so text after `end` is a
+        # new cleared invocation whose totals must add even when larger than the first.
         if self.terminal is not None or self.reported_cost is not None:
             self._seal_active_session()
 
@@ -314,7 +299,7 @@ class IncrementalGrokBuildProjector:
             event.get("usage_is_incomplete") is True
             or event.get("cost_is_partial") is True
         )
-        raw_sid = event.get("session_id")
+        raw_sid = event.get("sessionId") or event.get("session_id")
         new_sid = raw_sid if isinstance(raw_sid, str) and raw_sid else None
         new_tokens = (
             new_usage.prompt_tokens + new_usage.completion_tokens

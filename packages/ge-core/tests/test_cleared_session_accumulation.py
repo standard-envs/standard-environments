@@ -955,3 +955,100 @@ def test_plugin_exec_parse_usage_accumulates_cleared_agy_and_dedups_claude(
         "input_tokens": 110,
         "output_tokens": 30,
     }
+
+
+def test_codex_tailer_does_not_stall_on_unflushed_pending_old_rollout(
+    tmp_path: Path,
+) -> None:
+    """An old rollout ending in an unflushed assistant message flushes and switches."""
+    trial = tmp_path / "codex__pending_switch"
+    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
+    sessions.mkdir(parents=True)
+    job_id = uuid4()
+    r1 = sessions / "rollout-1.jsonl"
+    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
+
+    pub = LiveTrialPublisher(tailer=CodexNativeTailer(estimate_cost=_per_100_cost))
+    m1 = pub.publish(trial, job_id=job_id, agent_name="codex")
+    assert m1.total_tokens == 100
+
+    # Append a pending assistant message (no token_count) to rollout-1, then rollout-2.
+    with r1.open("a") as stream:
+        stream.write(
+            _j(
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"text": "dangling"}],
+                    },
+                }
+            )
+            + "\n"
+        )
+    r2 = sessions / "rollout-2.jsonl"
+    r2.write_text("\n".join(_codex_rollout_session("t2", "s2", 15, 5)) + "\n")
+
+    drained = pub.drain(trial, job_id=job_id, agent_name="codex")
+    assert drained.total_tokens == 120
+    assert drained.estimated_cost_usd == pytest.approx(1.2)
+    assert [s["message"] for s in read_steps(trial)] == ["s1", "dangling", "s2"]
+
+
+def test_same_file_restart_seals_floor_on_new_named_session(tmp_path: Path) -> None:
+    """A new named session header after a same-file restart seals the prior floor."""
+    trial = tmp_path / "codex__same_file_restart"
+    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
+    sessions.mkdir(parents=True)
+    job_id = uuid4()
+    r1 = sessions / "rollout-1.jsonl"
+    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
+    m1 = LiveTrialPublisher(
+        tailer=CodexNativeTailer(estimate_cost=_per_100_cost)
+    ).publish(trial, job_id=job_id, agent_name="codex")
+    assert m1.total_tokens == 100
+
+    # Restart on the same file, then append session t2 with 150 tokens (> floor 100).
+    with r1.open("a") as stream:
+        stream.write("\n".join(_codex_rollout_session("t2", "s2", 120, 30)) + "\n")
+    m2 = LiveTrialPublisher(
+        tailer=CodexNativeTailer(estimate_cost=_per_100_cost)
+    ).publish(trial, job_id=job_id, agent_name="codex")
+    assert m2.total_tokens == 250
+    assert m2.estimated_cost_usd == pytest.approx(2.5)
+
+
+def test_plugin_exec_parse_usage_resets_agy_active_id_on_anonymous_init(
+    tmp_path: Path,
+) -> None:
+    """An Antigravity init without conversation_id starts a fresh anonymous session."""
+    agy = tmp_path / "agy-anon-init.jsonl"
+    agy.write_text(
+        "\n".join(
+            [
+                _j({"event": "init", "conversation_id": "A"}),
+                _j(
+                    {
+                        "event": "result",
+                        "result": {
+                            "usage": {"input_tokens": 400, "output_tokens": 100}
+                        },
+                    }
+                ),
+                _j({"event": "init"}),
+                _j(
+                    {
+                        "event": "result",
+                        "result": {"usage": {"input_tokens": 150, "output_tokens": 50}},
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    assert parse_usage(agy) == {
+        "input_tokens": 550,
+        "cached_input_tokens": 0,
+        "output_tokens": 150,
+    }

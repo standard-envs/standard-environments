@@ -4,7 +4,6 @@ path; the heuristic lift reads any JSON or prose line no row names."""
 from __future__ import annotations
 
 import json
-import math
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -14,6 +13,8 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    clean_cost,
+    clean_int,
     estimate_cost,
     join_loose_parts,
 )
@@ -573,15 +574,12 @@ class UniversalProjector:
     ) -> None:
         """Restore durable token and cost baselines across rotations and restarts."""
         del rotated, prior_tokens, prior_cost_usd
-        if type(total_tokens) is int and total_tokens >= 0:
-            self.total_tokens = total_tokens
-        if (
-            isinstance(estimated_cost_usd, (int, float))
-            and not isinstance(estimated_cost_usd, bool)
-            and math.isfinite(estimated_cost_usd)
-            and estimated_cost_usd >= 0
-        ):
-            self.carried_cost_usd = float(estimated_cost_usd)
+        cleaned_tokens = clean_int(total_tokens)
+        if cleaned_tokens is not None:
+            self.total_tokens = cleaned_tokens
+        cleaned_cost = clean_cost(estimated_cost_usd)
+        if cleaned_cost is not None:
+            self.carried_cost_usd = cleaned_cost
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         added_cost = None
