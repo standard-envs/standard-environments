@@ -11,6 +11,7 @@ import { DatasetRequestError, datasetJson, errorDetail } from "./dataset-client"
 
 const countSchema = z.number().int().nonnegative();
 const noteSchema = z
+  // `last_attempt` is the service's own field on a note (records-v1.json, STA-1934).
   .object({ summary: z.string(), code: z.string().optional(), last_attempt: z.string().nullish() })
   .nullable();
 const actionInputSchema = z.object({

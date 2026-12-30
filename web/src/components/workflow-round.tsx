@@ -66,7 +66,8 @@ function stageWords({ label, status, startedAt, endedAt }: RefinementStage): str
   return endedAt ? `${words} ${formatRelative(endedAt)}` : words;
 }
 
-/** A repository the service can't use. The five named causes, and the general one old rows still carry. */
+/** A repository the service can't use. The five named causes, and the general one old rows still carry.
+ * The service names them in trace-to-skill `page_records.SUMMARIES` (STA-1934, on its main at 5f672bf3). */
 export const REPOSITORY_CAUSES = ["no_repository", "disconnected", "no_access", "no_commit", "folder_missing", "repository"] as const;
 
 /** A reason's sentence. Rows from before the split name every repository cause `repository`. */
