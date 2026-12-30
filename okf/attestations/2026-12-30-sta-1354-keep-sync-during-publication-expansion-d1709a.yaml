@@ -110,3 +110,10 @@
   status: pass
   method: "Re-read the Additions apply in place paragraph against openShard in in-place.ts and converge and applies_in_place in zero_publication.py. The rest of the note was not re-read."
   details: "STA-1354: which list the launcher and converge compare the publication with."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:35:42.122526Z"
+  kind: reread
+  status: pass
+  method: "Read the consequence on late updates against the seven paired 100,000-row runs recorded for this ticket on 2026-12-30. The other sections are unchanged since the previous reread."
+  details: "STA-1354: the full-copy range over seven paired runs."
