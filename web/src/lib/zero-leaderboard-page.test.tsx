@@ -44,7 +44,7 @@ function Probe({ input, enabled }: { input: ZeroPageInput; enabled?: boolean }) 
   return <output data-testid="out">{JSON.stringify({
     ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at,
     updating: live.page?.scores_updating, fallback: live.fallbackReady, coldNoRow: live.coldNoRow, freshAfter: live.freshAfter > 0,
-    evidence: live.page?.items[0]?.evidence, evidenceRef: live.page?.items[0]?.evidence_ref })}</output>;
+    withdrawnAt: live.withdrawnAt, evidence: live.page?.items[0]?.evidence, evidenceRef: live.page?.items[0]?.evidence_ref })}</output>;
 }
 /** The hook state the test component renders, parsed. */
 const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
@@ -500,9 +500,16 @@ it("removes the page as its row goes, reads fresh REST and never shows the old p
   expect(out().ids).toBeUndefined();
   expect(out().freshAfter).toBe(true);
   expect(out().fallback).toBe(true);
+  const firstWithdrawal = out().withdrawnAt;
+  expect(firstWithdrawal).toBeGreaterThan(0);
+  act(() => replica.publish(() => undefined));
+  expect(out().withdrawnAt).toBe(firstWithdrawal);
   act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
   expect(out().ids).toBeDefined();
   expect(out().computed).toBe(new Date(2000).toISOString());
+  expect(out().withdrawnAt).toBe(0);
+  act(() => replica.publish(() => undefined));
+  expect(out().withdrawnAt).toBeGreaterThan(firstWithdrawal);
 });
 
 it("still owes a fresh read when the connection drops after a row left", () => {
@@ -510,9 +517,11 @@ it("still owes a fresh read when the connection drops after a row left", () => {
   synced.zero = replica;
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
   act(() => replica.publish(() => undefined));
+  const withdrawnAt = out().withdrawnAt;
   act(() => replica.disconnect());
   expect(out().ids).toBeUndefined();
   expect(out().freshAfter).toBe(true);
+  expect(out().withdrawnAt).toBe(withdrawnAt);
 });
 
 it("keeps the page it was showing through a reconnect and reads no REST meanwhile (Q1)", () => {
@@ -567,6 +576,7 @@ it("keeps the fresh-read boundary a replaced client leaves past the deadline", (
   act(() => { vi.advanceTimersByTime(ZERO_WAIT_DEADLINE_MS + 1); });
   expect(out().ids).toBeUndefined();
   expect(out().fallback).toBe(false);
+  expect(out().withdrawnAt).toBe(0);
 });
 
 it("waits through the replica's first connect attempt within the deadline and reads REST once an attempt fails", () => {

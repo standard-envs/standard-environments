@@ -240,7 +240,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useRefreshComparisonMetadata(changedAt, summaryScope, modelGroupScopes.settings(ownerKey));
   const summary = summaryRefused ? undefined : summaryQuery.data;
   const scopeUnavailable = summaryRefused || pageRefused || !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
-  useClearWorkflowScope(devUserId, { refused: scopeUnavailable, removedAt: live.freshAfter, hasReplacement: !!query.data });
+  useClearWorkflowScope(devUserId, { refused: scopeUnavailable, removedAt: live.withdrawnAt, hasReplacement: !!query.data });
   const page = query.data;
   const workflows = mergeWorkflows(page?.workflows, summary?.workflows);
   const groupingField = workflowGrouping(workflows, groupBy).value;

@@ -247,6 +247,42 @@ it("reads nothing for a disabled board when a refusal elsewhere purges its cache
 });
 
 it.each(["Standard custom", "Model custom", "Model dataset"] as const)(
+  "keeps %s workflow choices when Zero disconnects during a REST fallback",
+  async (kind) => {
+    const replica = pageReplica(() => undefined);
+    synced.zero = replica;
+    const pendingPage = Promise.withResolvers<void>();
+    const workflows = { modes: ["team"], roles: ["builder"], label_keys: [], steps: [], counts: { team: 1 } };
+    const model = kind !== "Standard custom";
+    if (!model) localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`,
+      JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
+    const address = `?leaderboard_group=${group.group_id}&group_by=role&min_score=0.2`;
+    const ownerKind = kind === "Model dataset" ? "dataset" : "custom";
+    const route = ownerKind === "dataset" ? "/benchmarks/" : "/benchmarks/custom/";
+    window.history.replaceState(null, "", route + ID + address);
+    const page = model ? modelPage() : standardPage;
+    const summary = model ? settings() : standardGroups;
+    const { count } = serve(({ read }) => read === "page"
+      ? pendingPage.promise.then(() => json({ ...page, workflows }))
+      : json({ ...summary, workflows }));
+    mount(model ? <ModelGroupsLeaderboard benchmarkId={ID} devUserId="owner" ownerKind={ownerKind} />
+      : <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" />);
+
+    await waitFor(() => expect(count("page")).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible());
+    const before = count("page");
+    await act(async () => replica.disconnect());
+    await waitFor(() => expect(count("page")).toBeGreaterThan(before));
+    expect(window.location.search).toBe(address);
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+    await act(async () => pendingPage.resolve());
+    expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Group by" })).toHaveValue("role");
+  },
+);
+
+it.each(["Standard custom", "Model custom", "Model dataset"] as const)(
   "keeps new %s filters after a withdrawn replica recovers through REST",
   async (kind) => {
     const replica = pageReplica(stored() as never);

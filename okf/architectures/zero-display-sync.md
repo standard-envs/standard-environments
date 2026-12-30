@@ -509,9 +509,11 @@ scope and arguments. `retainZeroHistory` keeps an active key until its last list
 leaves. A key that supplied data then stays available for `ZERO_QUERY_TTL`. The next
 tracked subscription on that client discards expired idle keys. Returning within that
 minute and receiving a complete empty answer signals withdrawal (`zeroReadRevokedAt`
-or a positive `freshAfter`). Changing the resource key retires an unrevoked earlier
-answer for a reader without `keepWhilePending`, so returning to an earlier id waits for
-its own complete answer instead of reviving its old rows; a reader with
+or `withdrawnAt` for a leaderboard page). A leaderboard row's return clears
+`withdrawnAt`. The separate `freshAfter` boundary fences REST reads after withdrawal,
+provider replacement or disconnect without a delivered row. Changing the resource key
+retires an unrevoked earlier answer for a reader without `keepWhilePending`, so returning
+to an earlier id waits for its own complete answer instead of reviving its old rows; a reader with
 `keepWhilePending` holds the previous id's rows until the new id's first complete
 answer, and a withdrawal marker stays until a complete answer replaces it. Expiring the
 history leaves REST refusals intact.

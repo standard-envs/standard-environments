@@ -557,7 +557,8 @@ filters until release, then applies any change from a shared link or browser his
 Changing viewers or losing access to a leaderboard clears the workflow selection. A custom benchmark
 detail refusal (401, 403 or 404) clears it even before the Leaderboard mounts and keeps the selected
 tab and comparison in the address. A new Zero withdrawal clears it when no replacement page
-is visible. A later filter change can read REST under the same withdrawal boundary.
+is visible. Custom Standard and both Model groups views keep the selection when Zero disconnects
+while REST is pending. A later filter change can read REST under the same withdrawal boundary.
 Dataset Standard combines declared modes, roles, label keys, and steps from the groups read with
 those observed in its Zero snapshot. When both descriptors are present, the count comes from the snapshot. See
 [Leaderboard filters](../datasets/custom-benchmarks.md#leaderboard-filters) for predicate semantics.

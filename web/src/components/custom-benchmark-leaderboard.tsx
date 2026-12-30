@@ -38,8 +38,8 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   const { groupBy } = scope;
   const { settings, query, filters, groupsQuery, retry, refreshList, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored, live, pageRefused, summaryRefused } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, filters: scope.filters, keepComparisonFocus, onCreateModelGroup });
   const refused = pageRefused || summaryRefused || accessFailure(query.error);
-  const withdrawn = refused || (!query.data && live.freshAfter > 0 && Number.isFinite(live.freshAfter));
-  useClearWorkflowScope(devUserId, { refused, removedAt: live.freshAfter, hasReplacement: !!query.data });
+  const withdrawn = refused || (!query.data && live.withdrawnAt > 0);
+  useClearWorkflowScope(devUserId, { refused, removedAt: live.withdrawnAt, hasReplacement: !!query.data });
   const data = query.data;
   const workflows = mergeWorkflows(data?.workflows, groupsQuery.data?.workflows);
   const groupingField = workflowGrouping(workflows, groupBy).value;

@@ -166,7 +166,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
-  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number; completeNoRow?: boolean }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number; withdrawnAt: number; completeNoRow?: boolean }>();
   const [fallbackKey, setFallbackKey] = useState("");
   if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
   if (!enabled && fallbackKey) setFallbackKey("");
@@ -211,9 +211,15 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
         // A row that was shown (in this mount or earlier on this client) and is gone was revoked or deleted:
         // REST may show only a read made after this.
-        const wasSeen = (previous?.key === key && Boolean(previous.row)) || seen;
-        if (!row && resultType === "complete" && wasSeen) return { key, zero, row: undefined, completeNoRow: false, removedAt: nextRevocationBoundary(previous?.key === key ? previous.removedAt : 0) };
-        return { key, zero, row, completeNoRow: value == null && resultType === "complete", removedAt: previous?.key === key ? previous.removedAt : 0 };
+        const prior = previous?.key === key ? previous : undefined;
+        const wasSeen = Boolean(prior?.row) || seen;
+        const withdrawnAt = prior?.withdrawnAt ?? 0;
+        const freshAfter = prior?.removedAt ?? 0;
+        if (!row && resultType === "complete" && wasSeen) {
+          const removedAt = nextRevocationBoundary(freshAfter);
+          return { key, zero, row, completeNoRow: false, removedAt, withdrawnAt: withdrawnAt || removedAt };
+        }
+        return { key, zero, row, completeNoRow: value == null && resultType === "complete", removedAt: freshAfter, withdrawnAt: row ? 0 : withdrawnAt };
       });
     });
     return /** Release the page after detaching the listener. */ () => {
@@ -254,7 +260,9 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   record(!wait && !zeroAnswered ? reason : undefined);
   useReportFallback(args ? pageRead(args).name : undefined, reason);
   const coldNoRow = reason === "no-row" && !usedFallback && connected && snapshot?.key === key && snapshot.zero === zero && snapshot.completeNoRow === true;
-  return { row, updatedAt: row?.computedAt, coldNoRow, fallbackReady, freshAfter: enabled ? freshAfter : 0 };
+  // Workflow controls react to a confirmed withdrawal of this viewer's page.
+  const withdrawnAt = enabled && snapshot?.key === key ? snapshot.withdrawnAt : 0;
+  return { row, updatedAt: row?.computedAt, coldNoRow, fallbackReady, freshAfter: enabled ? freshAfter : 0, withdrawnAt };
 }
 
 // 2026-12-13, STA-901: a second startup GET followed 13–16 s leaderboard reads.

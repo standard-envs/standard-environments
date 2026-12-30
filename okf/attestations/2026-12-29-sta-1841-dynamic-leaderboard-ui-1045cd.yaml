@@ -243,3 +243,17 @@
   status: pass
   method: "Read the removed descriptor paragraph and adjacent stored page text against pageReadResult, the dataset Zero summary consumer and the workflow scope readers. Other Zero sections were outside this reread."
   details: "Removed the automatic step descriptor arbitration passage after narrowing that feature out of this change."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T02:42:09.766331Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-page history passage against the scoped snapshot, connection callback, replica listener and returned boundaries in zero-leaderboard-page.ts. Other Zero readers were outside this reread."
+  details: "The workflow withdrawal marker tracks complete removal of a previously delivered stored page. REST also has a freshness boundary for connection changes."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T02:42:13.452830Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow withdrawal passage against useClearWorkflowScope, Custom Standard and Model Groups. Other consoles were outside this reread."
+  details: "Custom Standard and both Model Groups views retain the workflow selection through disconnect with REST pending."
