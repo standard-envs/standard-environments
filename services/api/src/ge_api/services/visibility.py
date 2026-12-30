@@ -436,7 +436,7 @@ def superseded_version(
         if public
         else []
     )
-    return sa.exists().where(
+    held = sa.exists().where(
         CustomBenchmarkTask.benchmark_id == benchmark_id,
         newer.task_id == CustomBenchmarkTask.task_id,
         newer.digest == CustomBenchmarkTask.task_digest,
@@ -445,6 +445,9 @@ def superseded_version(
         newer.version > Task.version,
         *published,
     )
+    # A column in *benchmark_id* may come from two queries out, which SQLAlchemy would
+    # otherwise list here again, matching every benchmark's row instead of that one.
+    return held.correlate_except(CustomBenchmarkTask, CustomBenchmark, newer)
 
 
 def public_history(benchmark_id: Any) -> sa.ColumnElement[bool]:

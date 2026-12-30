@@ -45,6 +45,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
+from ge_api.services.visibility import public_history
 from ge_core.ports.identity import Principal, Role
 
 #: The keys every holder of a page key is sure to hold: every active account's, an
@@ -287,10 +288,14 @@ def _granted(board_ids: Collection[UUID]) -> sa.Select[Any]:
                 RunGroup.custom_benchmark_id == page.c.benchmark_id,
             )
         ),
-        # A task that is gone hides nothing, as `viewer_sees_every_task` answers.
+        # A task that is gone hides nothing, as `viewer_sees_every_task` answers. Only
+        # `bench:open` takes its `public_history`: every close drops that key alone.
         ~some(Task).where(
             Task.task_id == sa.any_(page.c.tasks),
             ~some(TaskKey).where(TaskKey.task_id == Task.task_id, TaskKey.key == held),
+            ~sa.and_(
+                page.c.key == OPEN_BENCHMARK_KEY, public_history(page.c.benchmark_id)
+            ),
         ),
         # A changed definition takes the page from every reader until its rebuild.
         ~some(AnalyzeBoardPart).where(
@@ -380,6 +385,15 @@ async def close_benchmark_pages(session: AsyncSession, benchmark_id: UUID) -> No
     in the commit that closes it; its owner, sharees and operators keep their keys."""
     boards = await session.scalars(benchmark_page_boards([benchmark_id]))
     await drop_page_keys(session, set(boards), OPEN_BENCHMARK_KEY, benchmark_id)
+
+
+async def close_task_pages(session: AsyncSession, task_ids: Collection[UUID]) -> None:
+    """Drop `bench:open` from the pages listing tasks that leave `public_history`, in
+    the commit that changes them, and ask by task for a page stored meanwhile."""
+    boards = await session.scalars(asked_boards((), (), task_ids))
+    await drop_page_keys(session, set(boards), OPEN_BENCHMARK_KEY)
+    asks = [{"task_id": task_id} for task_id in task_ids]
+    await session.execute(sa.insert(AnalyzePageKeyAsk), asks)
 
 
 def benchmark_page_boards(benchmark_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:

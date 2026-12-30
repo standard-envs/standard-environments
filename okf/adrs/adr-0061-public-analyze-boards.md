@@ -59,8 +59,9 @@ and the live published benchmark holds a later version of its `org/name` at the 
 A board whose only aliases were such tasks is granted.
 For custom benchmarks, the REST leaderboard uses this same predicate from
 `visibility.py` for stored Standard pages, missing partition checks, group summaries
-and Model groups (STA-1292). Run scores, dataset pages and Zero page grants keep
-their own task checks.
+and Model groups (STA-1292). Since STA-881 (2026-12-30) the `bench:open` key of a
+stored Standard or Model page uses it too, so Zero serves such a page to the readers
+REST serves. A page's other keys, Run scores and dataset pages keep their own task checks.
 Keep the private input list and the queue out of Zero.
 
 The worker uses the existing contributor stand-in with a new identity and no

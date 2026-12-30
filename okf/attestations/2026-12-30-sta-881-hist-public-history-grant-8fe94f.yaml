@@ -1,0 +1,47 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-881-hist-public-history-grant"
+  at: "2026-12-30T11:17:29.967952Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Stored page keys' paragraph's STA-881 sentences, the narrowing-writes paragraph and the two new late-arrival bullets against page_keys._granted (OPEN_BENCHMARK_KEY with public_history of page.c.benchmark_id), page_keys.close_task_pages and drop_page_keys, the caller in task_runtime_backfill.backfill_task_runtime, the analyze_page_keys_narrow SQL, board_keys.drain_page_key_asks, task_access.unapproved_origin and guard_skill2env_task in 20261123_stamp_generated_origin. The rest of the note was not re-read."
+  details: "bench:open accepts a live published benchmark's history on Standard and model setup pages; the runtime backfill is a fourth narrowing write; the hand-edit boundary for the approval mark is stated."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-881-hist-public-history-grant"
+  at: "2026-12-30T11:17:31.870294Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Reading a board' paragraph's page-key sentence and the 'A live published benchmark names its own history' bullet against page_keys._granted, visibility.public_history, visibility.superseded_version (correlate_except) and stored_leaderboard's include_history callers. The rest of the note was not re-read."
+  details: "Only bench:open takes public_history; superseded_version compares with an outer query's own row."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-881-hist-public-history-grant"
+  at: "2026-12-30T11:17:33.873062Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision paragraph on public_history against visibility.public_history, page_keys._granted and leaderboard_model_groups.reads_stored_setup. The rest of the ADR was not re-read."
+  details: "Decision text: the bench:open key of stored Standard and Model pages uses public_history."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-881-hist-public-history-grant"
+  at: "2026-12-30T11:17:35.939088Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Running jobs' bullet's Community sentence against visibility.carried_trial_clause, visibility.superseded_version and campaign_cells.lost_carries. The rest of the note was not re-read."
+  details: "A carried tile's older version is asked of its own campaign's benchmark."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-881-hist-public-history-grant"
+  at: "2026-12-30T11:17:38.174315Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on stored leaderboard page keys, with its new sentence on older versions, against page_keys._granted, page_keys.close_benchmark_pages and visibility.public_history. The rest of the note was not re-read."
+  details: "A page covering an older version of a member keeps bench:open while public_history holds."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-881-hist-public-history-grant"
+  at: "2026-12-30T11:17:40.433600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task_runtime_backfill.py changed. Searched the note for 'backfill', 'case_key', 'visibility.py' and 'public_history' and read the matching lines: they cover where the backfill runs and what it indexes, which did not change. The rest was not read."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "claude/sta-881-hist-public-history-grant"
+  at: "2026-12-30T11:17:42.393729Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because visibility.py changed. Searched the ADR for 'visibility.py', 'public_history', 'case_key' and 'task_runtime_backfill' and read lines 78-86 on fork_lineage_publishable, which this change does not touch. The rest was not read."

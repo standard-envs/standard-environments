@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
 from ge_api.services.bundles import lock_and_tag_teams, metadata_case_key
+from ge_api.services.page_keys import close_task_pages
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
     TaskRuntimeRequirements,
@@ -130,6 +131,7 @@ async def backfill_task_runtime(
     if repairs:
         await lock_and_tag_teams(session, repairs, tasks=[t.task_id for t in tasks])
     updated_task_ids: list[UUID] = []
+    cased: list[UUID] = []
     for task, result in zip(tasks, results, strict=True):
         if isinstance(result, str):
             report.failures.append(result)
@@ -141,10 +143,15 @@ async def backfill_task_runtime(
         task.runtime_image_policy = runtime.image_policy
         task.runtime_index_revision = RUNTIME_INDEX_REVISION
         runtime.declared_limits.retain(task)
+        # `public_history` reads caseless versions alone, and no trigger watches a case.
+        if task.case_key is None and case_key is not None:
+            cased.append(task.task_id)
         task.case_key = case_key
         updated_task_ids.append(task.task_id)
         report.updated += 1
     await session.flush()
+    if cased:
+        await close_task_pages(session, cased)
     if updated_task_ids:
         from ge_api.services.canonical_task_counts import (
             refresh_canonical_member_readiness,

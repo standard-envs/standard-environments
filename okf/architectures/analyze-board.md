@@ -2270,7 +2270,8 @@ instead falls back to the live computation, and also falls back when the viewer 
 see a task in `task_ids` and the board would alias it. Since STA-1292 the REST reads of
 Standard pages (including missing partition checks), group summaries and Model groups
 accept the same `public_history` as Analyze. Run scores checks counted versions separately.
-Dataset pages and Zero page keys keep their existing task checks. `boards_viewer_reads` asks
+Dataset pages keep their existing task check. Of a Zero page's keys, `bench:open` alone takes
+`public_history` (STA-881, [Stored page keys](zero-display-sync.md)). `boards_viewer_reads` asks
 the trial and run rules of several boards at once (STA-1240). `viewer_may_read_stored_page` asks all
 of it together, for the REST reader and the groups summary: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
@@ -4444,6 +4445,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `public_benchmark()` (published, not archived, not deleting), whose held task has
   `digest = task_digest`, the same `org` and `name`, a higher `version`, and no
   `unapproved_origin`.
+  - The benchmark may be a column of an outer query. `superseded_version` then compares with that
+    row and never lists its table again, which would match any benchmark's row (STA-881, 2026-12-30).
   - The id is passed by `read_group_stats` (through `_served`), by `zero_readable_boards` for
     rows with a benchmark, and by `board_keys.public_answers`. `read_dataset_stats` and dataset
     rows pass none, so dataset boards keep the rule above.

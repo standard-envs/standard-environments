@@ -391,7 +391,9 @@ page a build stored after the close read the pages. A member task that stops bei
 public tries, in its own commit, to drop each page key that rested on it and stores an ask naming
 the task (`analyze_page_keys_narrow`). That drop skips a key row another transaction holds, and a
 key write in flight can land a stale key after it, so the worker's pass under the lock finishes the
-removal for every page listing that task. A revoked share narrows the
+removal for every page listing that task. A page that covers an older version of a member keeps
+`bench:open` while `public_history` holds for this benchmark (STA-881, 2026-12-30), as REST does. A
+revoked share narrows the
 sharee's stored list, and that change deletes the sharee's own `user:` key from every page and
 board of theirs in the revoke's commit and stores an ask naming the account
 (`analyze_page_keys_account`, revisions `f4b8d2e6a371` and `a5c9e1f3b7d2`). The revoke takes the

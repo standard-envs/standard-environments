@@ -287,3 +287,39 @@ async def test_default_backfill_selects_pre_team_revision():
         )
     )
     assert "runtime_index_revision IS DISTINCT FROM 3" in sql
+
+
+async def test_a_version_that_gains_a_case_closes_its_open_pages(monkeypatch):
+    """Only a caseless version that gains a case leaves `public_history`, so only its
+    pages lose their open key; one that keeps, changes or clears its case does not."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_api.services import canonical_task_counts
+    from ge_api.services.task_runtime import TaskRuntimeRequirements
+
+    before = {"gains": None, "stays": None, "changes": "old", "clears": "old"}
+    after = {"gains": "new", "stays": None, "changes": "new", "clears": None}
+    versions = {
+        name: Task(task_id=uuid4(), archive_digest=name, case_key=case, tags=[])
+        for name, case in before.items()
+    }
+    session = AsyncMock()
+    session.scalars.return_value = list(versions.values())
+    runtime = TaskRuntimeRequirements("shared", False, ())
+
+    async def facts(_storage, digest):
+        """The stored bundle's runtime facts beside the case it now names."""
+        return runtime, after[digest]
+
+    monkeypatch.setattr(task_runtime_backfill, "facts_from_storage", facts)
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_member_readiness", AsyncMock()
+    )
+    close = AsyncMock()
+    monkeypatch.setattr(task_runtime_backfill, "close_task_pages", close)
+    report = await task_runtime_backfill.backfill_task_runtime(session, AsyncMock())
+    assert report.updated == len(versions)
+    assert {name: task.case_key for name, task in versions.items()} == after
+    close.assert_awaited_once_with(session, [versions["gains"].task_id])
