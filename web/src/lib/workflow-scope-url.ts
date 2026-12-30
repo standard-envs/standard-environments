@@ -1,14 +1,14 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
+import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, normalizeSeatPredicates } from "@/data/leaderboard-filters";
 import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
+import { benchmarkDetailKind } from "@/lib/benchmark-views";
 import { replaceUrl } from "@/lib/url-view";
 
 const EVENT = "ge-leaderboard-workflow";
 const PARAMS = ["kind", "step", "group_by", "seat_filter", "min_score", "max_score", "include_unscored"];
-const BENCHMARK_DETAIL = /^\/benchmarks\/(?:custom\/[^/]+|(?!(?:custom|analyses)\/?$)[^/]+)\/?$/;
 const values = z.array(z.string()).optional();
 const predicates = z.array(z.strictObject({ seat: values, role: values, model: values, reasoning: values,
   harness: values, labels: z.record(z.string(), z.array(z.string())).optional() }));
@@ -98,50 +98,6 @@ export function useWorkflowScope() {
   return { ...scope, setScope: writeScope };
 }
 
-/** Keep a shared step until the results identify the available steps. */
-export function useLeaderboardStepFilters(requested: FacetFilters | undefined, scope: string) {
-  const [seen, setSeen] = useState<{ scope: string; steps: readonly string[]; restAt: number; zeroAt: number }>();
-  const known = seen?.scope === scope ? seen : undefined;
-  const filters = useMemo(() => {
-    if (!requested?.step || !known?.steps || known.steps.includes(requested.step)) return requested;
-    const overall = { ...requested, step: undefined };
-    return hasFacetFilters(overall) ? overall : undefined;
-  }, [requested, known?.steps]);
-
-  const remember = useCallback(/** Accept a settled descriptor for this comparison. */ (answer?: {
-    steps: readonly string[]; updatedAt: number; fromZero?: boolean;
-  }) => {
-    const receivedAt = Date.now();
-    setSeen(/** Keep the server and browser watermarks in their own clock domains. */ (previous) => {
-      const current = previous?.scope === scope ? previous : undefined;
-      if (!answer) return current ? undefined : previous;
-      const { steps, updatedAt, fromZero } = answer;
-      const { restAt = 0, zeroAt = 0 } = current ?? {};
-      if (current && updatedAt <= (fromZero ? zeroAt : restAt)) return previous;
-      // A REST entry cached before the replica was displayed cannot replace its descriptor.
-      if (fromZero) return { scope, steps, zeroAt: updatedAt, restAt: Math.max(receivedAt, restAt) };
-      return { scope, steps, zeroAt, restAt: updatedAt };
-    });
-  }, [scope]);
-
-  return [filters, remember] as const;
-}
-
-/** Observe only committed, authorized results after their read settles. */
-export function useRememberLeaderboardSteps(
-  remember: ReturnType<typeof useLeaderboardStepFilters>[1],
-  read: { data?: { building?: boolean; workflows?: Workflows } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
-  refused: boolean,
-) {
-  const settled = !!read.data && !read.data.building && !read.isPlaceholderData;
-  const steps = read.data?.workflows?.steps;
-  const { dataUpdatedAt: updatedAt, fromZero } = read;
-  useLayoutEffect(/** Apply the descriptor before another user action starts a read. */ () => {
-    if (refused) remember();
-    else if (settled && steps) remember({ steps, updatedAt, fromZero });
-  }, [refused, remember, settled, steps, updatedAt, fromZero]);
-}
-
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */
 export function useClearWorkflowScope(viewerId: string, { refused = false, removedAt = 0, hasReplacement = false }: {
   refused?: boolean; removedAt?: number; hasReplacement?: boolean;
@@ -151,7 +107,7 @@ export function useClearWorkflowScope(viewerId: string, { refused = false, remov
     const changedViewer = previous.current.viewerId !== viewerId;
     const last = changedViewer ? 0 : previous.current.removedAt;
     const removed = Number.isFinite(removedAt) && removedAt > last;
-    if (refused || (removed && !hasReplacement) || (changedViewer && BENCHMARK_DETAIL.test(window.location.pathname))) {
+    if (refused || (removed && !hasReplacement) || (changedViewer && benchmarkDetailKind(window.location.pathname))) {
       writeScope(undefined, "", true);
     }
     previous.current = { viewerId, removedAt: removed ? removedAt : last };

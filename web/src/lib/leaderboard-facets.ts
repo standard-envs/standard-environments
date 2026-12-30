@@ -89,6 +89,12 @@ function seatTuple(seat: Seat): SeatTuple {
     text(seat.role) ?? "", text(seat.reasoning) ?? "", text(seat.harness_version) ?? ""];
 }
 
+/** Identify an unlabeled lineup by its launcher and configured seats, regardless of seat order. */
+export function rosterIdentity(team: NonNullable<CompetitorRow["team"]>): string {
+  const seats = team.seats.map((seat) => JSON.stringify(seatTuple(seat))).sort(byCodePoint);
+  return JSON.stringify([text(team.launcher) ?? "", seats]);
+}
+
 /** Join the model and role for the compact label. */
 function pair(seat: SeatTuple): string {
   return seat.slice(2, 4).filter(Boolean).join("/");

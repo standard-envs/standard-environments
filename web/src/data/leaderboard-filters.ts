@@ -59,7 +59,7 @@ export function replicaCompetitors(values: unknown[], requireEnriched = false): 
 // Match the REST limit. On 2026-12-29 about 9 KB of filters produced 1,000 EXISTS clauses.
 export const MAX_SEAT_FILTERS = 16;
 // Match the REST limits. On 2026-12-29 one predicate could still carry unlimited label lists and choices.
-export const MAX_SEAT_FILTERS_BYTES = 4096;
+const MAX_SEAT_FILTERS_BYTES = 4096;
 const MAX_SEAT_LABEL_KEYS = 64;
 const MAX_SEAT_CHOICES = 128;
 

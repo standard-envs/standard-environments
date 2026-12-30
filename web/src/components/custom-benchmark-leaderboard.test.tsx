@@ -64,7 +64,8 @@ const ASTRA = "openai/gpt-6-astra";
 
 /** A configured package lineup using the public roster fields. */
 function teamRow(label: string, rank: number, builderModel = ASTRA) {
-  return row({
+  return {
+    ...row(),
     configuration_id: rank === 7 ? CURRENT : OLD,
     configuration: { ...row().configuration, model_name: CURRENT },
     rank, competitor_kind: "team", mean_score: rank === 7 ? 0.4 : 0.6,
@@ -72,7 +73,7 @@ function teamRow(label: string, rank: number, builderModel = ASTRA) {
       { name: "builder-01", role: "builder", labels: { rung: "high" }, model: builderModel, cli: "codex", harness_version: "0.200", effective_reasoning: "high" },
       ...Array.from({ length: 10 }, (_, index) => ({ name: `lead-${index + 1}`, role: "lead", model: ASTRA, cli: "codex" })),
     ] },
-  });
+  };
 }
 
 it("opens the configured team view and expands all 11 seats using the keyboard", async () => {
@@ -116,6 +117,19 @@ it("sends role and model in the same seat predicate and returns to page one with
   expect(sent.get("offset")).toBe("0");
   expect(JSON.parse(sent.get("seat_filters")!)).toEqual([{ role: ["builder"], model: [ASTRA] }]);
   expect(within(screen.getByRole("row", { name: /Astra builders/ })).getByRole("cell", { name: "7" })).toBeInTheDocument();
+});
+
+it("counts repeated unlabeled rosters once and distinct runtimes separately", async () => {
+  const first = teamRow("", 7);
+  const second = teamRow("", 8);
+  const third = teamRow("", 9, "anthropic/claude-opus");
+  mount(() => page({ workflows: TEAM_WORKFLOWS, total: 3,
+    items: [first, { ...second, team: { ...second.team, seats: [...second.team.seats].reverse() } },
+      { ...third, configuration_id: `sha256:${"d".repeat(64)}` }] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  fireEvent.change(screen.getByRole("combobox", { name: "Group by" }), { target: { value: "role" } });
+  const group = within(table).getByRole("rowheader", { name: "builder · 2 lineups" }).closest("tbody")!;
+  expect(within(group).getAllByRole("row")).toHaveLength(4);
 });
 
 it("keeps the existing table and controls on single-agent boards", async () => {
@@ -1411,7 +1425,7 @@ it("hides a previous filter's rows while applying or narrowing a workflow filter
   await act(async () => narrowed.resolve(page({ workflows, items: [], total: 0 })));
 });
 
-it.each(["retired", "review"])("uses the completed comparison descriptor for a shared %s step with a score bound", async (requested) => {
+it.each(["retired", "review"])("applies a shared %s step with its score bound until the viewer selects Overall", async (requested) => {
   const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
   window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&step=${requested}&min_score=0.1`);
   const fetch = mount((url) => {
@@ -1421,15 +1435,19 @@ it.each(["retired", "review"])("uses the completed comparison descriptor for a s
     return page({ workflows, items: [row({ competitor_kind: "single", step_scores: { review: 0.625 } })] });
   });
 
-  const table = await screen.findByRole("table", { name: "Ranked configurations" });
-  expect(table).toHaveTextContent("0.1400");
+  const step = await screen.findByRole("combobox", { name: "Step" });
+  expect(step).toHaveValue(requested);
+  if (requested === "retired") expect(await screen.findByText("No completed configurations match these filters.")).toBeVisible();
+  else expect(await screen.findByText("0.6250")).toBeVisible();
+  expect(lastPageRead(fetch)).toContain(`step=${requested}`);
+  fireEvent.change(step, { target: { value: "" } });
+  expect(await screen.findByText("0.1400")).toBeVisible();
   const filters = new URL(lastPageRead(fetch)!, "http://localhost").searchParams;
   expect(filters.get("min_score")).toBe("0.1");
-  expect(filters.get("step")).toBe(requested === "review" ? "review" : null);
-  if (requested === "review") expect(table).toHaveTextContent("0.6250");
+  expect(filters.has("step")).toBe(false);
 });
 
-it("restarts Custom Standard pagination when the selected step is retired", async () => {
+it("restarts Custom Standard pagination when the viewer deselects a step", async () => {
   window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&step=review&min_score=0.1`);
   const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 2 } };
   const updated = { ...workflows, steps: ["verify"] };
@@ -1446,6 +1464,8 @@ it("restarts Custom Standard pagination when the selected step is retired", asyn
 
   expect(await screen.findByText("0.6250")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("No completed configurations match these filters.")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "" } });
   expect(await screen.findByText(/0\.(2800|4200)/)).toHaveTextContent("0.4200");
   expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
   const params = new URL(lastPageRead(fetch)!, "http://localhost").searchParams;

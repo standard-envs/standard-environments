@@ -96,13 +96,6 @@
   status: unknown
   method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
   details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
-- note: "okf/architectures/docs-rendering.md"
-  by: "codex/sta-1841-dynamic-leaderboard-ui"
-  at: "2026-12-29T10:58:55.049103Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for llms.txt, docs_public, viewer cache, comparison notices, filters, and leaderboard behavior. Read the relevant headings and matching passages. The remaining bodies were not reread."
-  details: "Existing comparison, guide rendering and authentication contracts referenced the changed files."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "codex/sta-1841-dynamic-leaderboard-ui"
   at: "2026-12-29T10:58:55.049103Z"
@@ -229,3 +222,24 @@
   status: pass
   method: "Read the new descriptor paragraph against useRememberLeaderboardSteps, its three consumers, pageReadResult and the Library dataset overlay. Other Zero sections were outside the reread."
   details: "Step descriptors use source-aware ordering, ignore building and placeholder reads, and reset on refusal."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T01:53:56.099915Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark tab host paragraph against docsTargetHostsPath, benchmarkDetailKind and the viewer cache cleanup caller. Other docs rendering passages were outside this reread."
+  details: "The benchmark tab hosts share detail route recognition with viewer-scope cleanup."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T01:53:58.949363Z"
+  kind: reread
+  status: pass
+  method: "Read the changed workflow paragraphs against TeamFacetBar, WorkflowTableRows and the Library, Custom and Model groups score reads. Unrelated consoles were outside this reread."
+  details: "The viewer clears or changes a step explicitly. Library scroll height includes its group headings and group counts use an unlabeled team roster when available."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T01:54:02.040782Z"
+  kind: reread
+  status: pass
+  method: "Read the removed descriptor paragraph and adjacent stored page text against pageReadResult, the dataset Zero summary consumer and the workflow scope readers. Other Zero sections were outside this reread."
+  details: "Removed the automatic step descriptor arbitration passage after narrowing that feature out of this change."

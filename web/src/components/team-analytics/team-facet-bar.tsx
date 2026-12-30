@@ -127,6 +127,7 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   const multiStep = workflows?.modes.includes("multi_step") ?? false;
   const steps = workflows?.steps ?? [];
   const counts = workflows?.counts ?? {};
+  const selectedStep = scope.filters?.step ?? "";
   const unresolved = counts.unresolved ?? 0;
   const showSingle = mixed || (unresolved > 0 && (counts.single ?? 0) > 0);
   const { filters, groupBy, setScope } = scope;
@@ -152,9 +153,11 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
           {label} ({kind === "all" ? KINDS.slice(1).reduce((total, [kind]) => total + (counts[kind] ?? 0), 0) : counts[kind] ?? 0})
         </Button>)}
       </div>}
-      {steps.length > 0 && <label className="flex items-center gap-2">Step
-        <select aria-label="Step" className="input" value={filters?.step ?? ""} onChange={(event) => setScope({ ...filters, step: event.target.value || undefined }, groupBy)}>
-          <option value="">Overall</option>{steps.map((step) => <option key={step}>{step}</option>)}
+      {(steps.length > 0 || selectedStep) && <label className="flex items-center gap-2">Step
+        <select aria-label="Step" className="input" value={selectedStep} onChange={(event) => setScope({ ...filters, step: event.target.value || undefined }, groupBy)}>
+          <option value="">Overall</option>
+          {selectedStep && !steps.includes(selectedStep) && <option value={selectedStep}>{selectedStep}</option>}
+          {steps.map((step) => <option key={step}>{step}</option>)}
         </select>
       </label>}
       <label className="flex items-center gap-2">Group by

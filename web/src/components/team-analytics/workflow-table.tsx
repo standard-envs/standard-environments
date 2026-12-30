@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 import type { DatasetLeaderboardRow } from "@/data/dataset-client";
-import { groupCompetitors, type CompetitorRow } from "@/lib/leaderboard-facets";
+import { groupCompetitors, rosterIdentity, type CompetitorRow } from "@/lib/leaderboard-facets";
 
 /** Point shared workflow controls at the existing ranked comparison DTO. */
 export function comparisonCompetitor(row: BenchmarkLeaderboardRow): CompetitorRow {
@@ -19,6 +19,22 @@ export function stepScore(scores: CompetitorRow["step_scores"], step: string) {
   return (scores && Object.hasOwn(scores, step) ? scores[step] : null)?.toFixed(4) ?? "—";
 }
 
+/** Measure a data row together with an immediately preceding table group heading. */
+export function heightWithGroupHeading(row: HTMLElement): number {
+  const heading = row.previousElementSibling;
+  const height = row.getBoundingClientRect().height;
+  return heading?.firstElementChild?.getAttribute("scope") === "rowgroup"
+    ? height + heading.getBoundingClientRect().height
+    : height;
+}
+
+/** Count stored labels, equivalent unlabeled rosters, or rows without a roster. */
+function lineupIdentity(row: CompetitorRow): string {
+  if (row.team?.label) return JSON.stringify(["label", row.team.label]);
+  if (row.team?.seats.length) return rosterIdentity(row.team);
+  return JSON.stringify(["row", row.id]);
+}
+
 /** Render group headers for loaded rows while retaining their displayed order and original rank. */
 export function WorkflowTableRows<T>({ rows, competitor, render, groupBy, step, columnCount }: {
   rows: readonly T[]; competitor: (row: T) => CompetitorRow; render: (row: T, index: number) => ReactNode;
@@ -31,7 +47,7 @@ export function WorkflowTableRows<T>({ rows, competitor, render, groupBy, step, 
   const remaining = candidates.filter((row) => !covered.has(row.index));
   return <>
     {groups.map((group) => {
-      const lineups = new Set(group.rows.map((row) => row.team?.label || row.id)).size;
+      const lineups = new Set(group.rows.map(lineupIdentity)).size;
       return <tbody key={group.key}>
         <tr className="border-t border-border-soft bg-elev text-muted"><th scope="rowgroup" colSpan={columnCount} className="p-2">
           {group.key === "unscored" && groupBy === "score_bucket" ? "Unscored" : group.key}

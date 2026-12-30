@@ -88,7 +88,7 @@ describe("Library Standard workflow controls", () => {
     expect(progress.mock.lastCall?.[2]?.filters?.competitor_kind).toBe("team");
   });
 
-  it.each(["retired", "review"])("normalizes the shared Library %s step after its snapshot declares step names", async (requested) => {
+  it.each(["retired", "review"])("reads a shared Library %s step and lets the viewer return to Overall", async (requested) => {
     window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=${requested}&min_score=0.25`);
     onTestFinished(() => window.history.replaceState(null, "", "/"));
     const workflows: datasetApi.DatasetLeaderboardPage["workflows"] = {
@@ -98,28 +98,27 @@ describe("Library Standard workflow controls", () => {
     const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
     renderLeaderboard();
 
-    await screen.findByRole("combobox", { name: "Step" });
-    const expectedStep = requested === "review" ? "review" : undefined;
+    const step = await screen.findByRole("combobox", { name: "Step" });
+    expect(step).toHaveValue(requested);
+    await waitFor(() => expect(progress.mock.lastCall?.[2]?.filters).toMatchObject({ step: requested, min_score: 0.25 }));
+    expect(snapshot.mock.lastCall?.[2]).toMatchObject({ step: requested, min_score: 0.25 });
+    fireEvent.change(step, { target: { value: "" } });
     await waitFor(() => {
-      const completedFilters = snapshot.mock.lastCall?.[2];
-      const progressFilters = progress.mock.lastCall?.[2]?.filters;
-      expect(completedFilters?.step).toBe(expectedStep);
-      expect(completedFilters?.min_score).toBe(0.25);
-      expect(progressFilters?.step).toBe(expectedStep);
-      expect(progressFilters?.min_score).toBe(0.25);
+      expect(progress.mock.lastCall?.[2]?.filters).toMatchObject({ step: undefined, min_score: 0.25 });
+      expect(snapshot.mock.lastCall?.[2]).toMatchObject({ step: undefined, min_score: 0.25 });
     });
   });
 
   it.each([
     { button: "Next incomplete round", pagedTask: "Review task 2:0" },
     { button: "Next missing tasks", pagedTask: "Review task 1:20" },
-  ])("restarts Library Standard pagination after $button when the selected step is retired", async ({ button, pagedTask }) => {
+  ])("restarts Library Standard pagination after $button when the viewer selects Overall", async ({ button, pagedTask }) => {
     window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=review&min_score=0.25`);
     onTestFinished(() => window.history.replaceState(null, "", "/"));
     const workflows: datasetApi.DatasetLeaderboardPage["workflows"] = {
       modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 2 },
     };
-    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
     const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async (_id, _signal, query) => {
       const incompleteRoundOffset = query?.incompleteOffset ?? 0;
       const missingTaskOffset = query?.missingOffset ?? 0;
@@ -140,7 +139,7 @@ describe("Library Standard workflow controls", () => {
         },
       });
     });
-    const { client } = renderLeaderboard();
+    renderLeaderboard();
 
     const missing = await screen.findByText("21 missing tasks", { selector: "summary" });
     missing.closest("details")!.open = true;
@@ -148,8 +147,7 @@ describe("Library Standard workflow controls", () => {
     const paged = await screen.findByRole("link", { name: pagedTask });
     paged.closest("details")!.open = true;
     expect(paged).toBeVisible();
-    snapshot.mockResolvedValue(settledBoard({ workflows: { ...workflows, steps: ["verify"] } }));
-    await act(async () => { await client.invalidateQueries({ predicate: ({ queryKey }) => queryKey.includes("snapshot") }); });
+    fireEvent.change(screen.getByLabelText("Step"), { target: { value: "" } });
 
     const overall = await screen.findByRole("link", { name: /^Overall task/ });
     overall.closest("details")!.open = true;
@@ -176,6 +174,31 @@ describe("Library Standard workflow replica", () => {
     expect(within(workflow).queryByLabelText("Step")).not.toBeInTheDocument();
   });
 
+  it("combines observed Library counts with declared team and multi-step facets", async () => {
+    vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [], workflows: {
+      modes: ["team", "multi_step"], roles: ["reviewer"], label_keys: ["rung"], steps: ["verify"], counts: { team: 5 },
+    } });
+    renderWithZero();
+    await waitFor(() => expect(sync.views.some((view) => JSON.stringify(view.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    const row = zeroCompleted("gpt-5");
+    act(() => boardListener()({
+      datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000,
+      taskCount: 4, completeRoundCount: 1, scoresUpdating: false, scoresStale: false, incompleteRows: [],
+      completedRows: [{ ...row, publicRow: { ...row.publicRow, competitor_kind: "single", step_scores: { review: 0.8 }, workflow_enriched: true } }],
+    }, "complete"));
+
+    const controls = within(await screen.findByRole("region", { name: "Workflow leaderboard" }));
+    expect(await controls.findByRole("button", { name: "Single (1)" })).toBeVisible();
+    expect(controls.getByRole("button", { name: "Teams (0)" })).toBeVisible();
+    expect(controls.getByRole("button", { name: "All (1)" })).toBeVisible();
+    expect(controls.getByRole("option", { name: "review" })).toBeVisible();
+    expect(controls.getByRole("option", { name: "verify" })).toBeVisible();
+    expect(controls.getByRole("option", { name: "Label: rung" })).toBeVisible();
+    expect(controls.getByLabelText("Label: rung")).toBeVisible();
+    const roleSuggestions = document.getElementById(controls.getByLabelText("Role").getAttribute("list")!);
+    expect(roleSuggestions?.querySelector('option[value="reviewer"]')).toBeInTheDocument();
+  });
+
   it("shows a completed Library team's stored rank and roster", async () => {
     vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [] });
     renderWithZero();
@@ -197,14 +220,17 @@ describe("Library Standard workflow replica", () => {
     expect(roster.getByRole("cell", { name: /^medium \(planned high\)$/ })).toBeVisible();
   });
 
-  it("fits four direct rows across the grouped Library table bodies", async () => {
+  it.each([
+    { roles: ["builder", "reviewer", "reviewer", "reviewer"], height: "140px" },
+    { roles: ["builder", "lead", "observer", "reviewer", "writer"], height: "180px" },
+  ])("fits four Library results plus their group headers ($height)", async ({ roles, height }) => {
     window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&group_by=role`);
     onTestFinished(() => window.history.replaceState(null, "", "/"));
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 20 } as DOMRect);
     vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [] });
     renderWithZero();
     await waitFor(() => expect(sync.views.some((view) => JSON.stringify(view.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
-    const rows = ["builder", "reviewer", "reviewer", "reviewer"].map((role, index) => {
+    const rows = roles.map((role, index) => {
       const row = zeroCompleted("gpt-5", index + 1);
       const team = { label: `Team ${index + 1}`, launcher: "package", seats: [{ name: `${role}-01`, role }] };
       return { ...row, rank: index + 1, publicRow: { ...row.publicRow, competitor_kind: "team", team, workflow_enriched: true } };
@@ -216,10 +242,10 @@ describe("Library Standard workflow replica", () => {
 
     const table = await screen.findByRole("table", { name: "Benchmark leaderboard" });
     expect(within(table).getByRole("rowheader", { name: "builder · 1 lineup" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "Benchmark leaderboard rounds" })).toHaveStyle({ maxHeight: "100px" });
+    expect(screen.getByRole("region", { name: "Benchmark leaderboard rounds" })).toHaveStyle({ maxHeight: height });
   });
 
-  it("uses the overall score for an unsupported step on a stored Library leaderboard", async () => {
+  it("clears a shared missing step on a stored Library leaderboard when the viewer selects Overall", async () => {
     window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=retired&min_score=0.5`);
     onTestFinished(() => window.history.replaceState(null, "", "/"));
     const rest = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard");
@@ -233,8 +259,11 @@ describe("Library Standard workflow replica", () => {
       completedRows: [{ ...row, publicRow: { ...row.publicRow, competitor_kind: "single", step_scores: { review: 0.8 }, workflow_enriched: true } }],
     }, "complete"));
 
+    expect(await screen.findByText("No completed rounds match these filters.")).toBeVisible();
+    const step = screen.getByRole("combobox", { name: "Step" });
+    expect(step).toHaveValue("retired");
+    fireEvent.change(step, { target: { value: "" } });
     expect(await screen.findByRole("cell", { name: "0.800" })).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Step" })).toHaveValue("");
     expect(rest).not.toHaveBeenCalled();
   });
 

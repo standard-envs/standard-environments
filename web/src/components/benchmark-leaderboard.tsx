@@ -5,14 +5,14 @@ import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderbo
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
 import { TeamFacetBar, mergeWorkflows, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
 import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
-import { roundCompetitor, stepScore, WorkflowTableRows } from "@/components/team-analytics/workflow-table";
+import { heightWithGroupHeading, roundCompetitor, stepScore, WorkflowTableRows } from "@/components/team-analytics/workflow-table";
 import { effortLabel } from "@/lib/effort-label";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { GROUP_OWNERS, groupScopes } from "@/data/leaderboard-group-owners";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
+import { useClearWorkflowScope, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import type { FacetFilters } from "@/lib/leaderboard-facets";
 
@@ -95,7 +95,6 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const scope = useWorkflowScope();
   const { groupBy } = scope;
   const ownerScope = JSON.stringify([identity.userId, datasetId]);
-  const [requestedFilters, rememberSteps] = useLeaderboardStepFilters(scope.filters, ownerScope);
   const { hidden, toggle } = useLeaderboardColumns<(typeof COLUMNS)[number]>();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
@@ -104,7 +103,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   // The round a Complete-round action holds; reads send its key, so a reorder still finds it.
   const [heldCopy, hold] = useState<HeldRound | null>(null);
   const activeHold = heldCopy?.scope === ownerScope ? heldCopy : null;
-  const filters = activeHold ? activeHold.filters : requestedFilters;
+  const filters = activeHold ? activeHold.filters : scope.filters;
   const filterKey = JSON.stringify([ownerScope, filters]);
   const [priorFilter, setPriorFilter] = useState(filterKey);
   if (priorFilter !== filterKey) {
@@ -138,7 +137,6 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const removedAt = "withdrawnAt" in leaderboard ? leaderboard.withdrawnAt : undefined;
   const withdrawn = refused || removedAt !== undefined;
   useClearWorkflowScope(identity.userId, { refused, removedAt, hasReplacement: !!page });
-  useRememberLeaderboardSteps(rememberSteps, leaderboard, withdrawn);
   if (withdrawn && activeHold) hold(null);
   const workflows = mergeWorkflows(page?.workflows, fromZero && !summaryRefused ? summary.data?.workflows : undefined);
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
@@ -228,7 +226,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
             </p>
           ) : null}
           <LeaderboardColumns labels={COLUMNS} hidden={hidden} toggle={toggle} />
-          <FourRowScroll label="Benchmark leaderboard rounds" rowSelector=":scope > table > tbody > tr">
+          <FourRowScroll label="Benchmark leaderboard rounds" rowSelector=":scope > table > tbody > tr:not(:has(> th[scope=rowgroup]))" rowHeight={heightWithGroupHeading}>
           <table aria-label="Benchmark leaderboard" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left">
             <thead className="sticky top-0 z-10 bg-[color:color-mix(in_oklab,var(--panel),gray_20%)] text-muted">
               <tr>

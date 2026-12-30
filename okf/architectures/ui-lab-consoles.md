@@ -532,15 +532,16 @@ row uses its stored lineup label and opens a roster beside the model cell. The r
 seats' roles, labels, models, reasoning and harness versions. A mixed board exposes counts for All,
 Single, Teams and any Unresolved evidence. When unresolved rows coexist with known single-agent
 rows, the controls also offer Single. Declared multi-step workflows are shown as a capability.
-A Step selector appears when the descriptor names steps. Selecting one adds its score column.
-When a complete results page identifies its steps, Standard and Model groups omit an unknown URL
-step from subsequent Zero and REST reads for that comparison. The score range then uses the overall
-score. A filtered Custom Standard page with zero ranked matches names completed configurations,
+A Step selector appears on the workflow toolbar when the descriptor names steps or a step is selected.
+A selected step adds its score column when the descriptor includes it. Zero and REST apply
+the step in the URL until the viewer changes it. Choosing Overall leaves the other filters in place.
+A filtered Custom Standard page with zero ranked matches names completed configurations,
 and matching in-progress configurations still appear below it. Group by operates on loaded rows,
 keeps their original ranks, and uses the same available fields in the selector and table. Team boards
 include seat and label groupings, while multi-step or unresolved boards without teams offer Score band.
-Library Standard measures direct rows across the grouped table bodies and names the round beside
-an incomplete team's roster. Saved Standard and Model groups remain selectable.
+Group counts use the stored lineup label or, for unlabeled teams, the launcher and configured
+seats. Library Standard fits four data rows plus their preceding group headings and names the round
+beside an incomplete team's roster. Saved Standard and Model groups remain selectable.
 
 The workflow query parameters travel across benchmark tabs. Changing a filter starts the scores at
 the first page. Model groups also returns to the first page when its owner or setup changes. A
@@ -557,8 +558,8 @@ Changing viewers or losing access to a leaderboard clears the workflow selection
 detail refusal (401, 403 or 404) clears it even before the Leaderboard mounts and keeps the selected
 tab and comparison in the address. A new Zero withdrawal clears it when no replacement page
 is visible. A later filter change can read REST under the same withdrawal boundary.
-Dataset Standard combines declared modes from the groups read with observed modes
-from a Zero snapshot, so an empty declared team bench still shows workflow controls. See
+Dataset Standard combines declared modes, roles, label keys, and steps from the groups read with
+those observed in its Zero snapshot. When both descriptors are present, the count comes from the snapshot. See
 [Leaderboard filters](../datasets/custom-benchmarks.md#leaderboard-filters) for predicate semantics.
 
 Task run history on both benchmark pages fits four measured rows before scrolling.

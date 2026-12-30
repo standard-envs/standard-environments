@@ -7,13 +7,12 @@ import {
   tasksSectionFrom,
   tasksTabFrom,
 } from "@/app/(app)/tasks/tasks-sections";
+import { benchmarkDetailKind } from "./benchmark-views";
 
 const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this control.";
 const TASK_SECTION_NOTICE = "Choose a task to see this section.";
 const TRIAL_NOTICE = "Open a trial from a run to see this section.";
-const CUSTOM_TABS_EXCLUDED = [/^\/benchmarks\/custom\/?$/];
 const ANALYSIS_REPORT_EXCLUDED = [/^\/benchmarks\/analyses(?:\/|$)/];
-const BENCHMARK_TABS_EXCLUDED = [/^\/benchmarks\/?$/, /^\/benchmarks\/custom(?:\/|$)/, ...ANALYSIS_REPORT_EXCLUDED];
 const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 
 /** The shared destinations documentation may reveal, never operational actions. A row's `view` is the
@@ -104,8 +103,8 @@ const TARGETS = [
   { key: "analyze-behaviour", label: "Analyze: Behaviour", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Behaviour section." },
   { key: "analyze-judge", label: "Analyze: Grader agreement", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Grader agreement section." },
   { key: "analyze-tasks", label: "Analyze: Tasks", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: ANALYSIS_REPORT_EXCLUDED, view: "analyze", slug: "analyze", contextNotice: "Open a benchmark's Analyze tab to see its Tasks section." },
-  { key: "custom-benchmark-tabs", label: "Custom benchmark: Tabs", href: "/tasks", hostPaths: ["/benchmarks/custom"], excludedPathPatterns: CUSTOM_TABS_EXCLUDED, slug: "custom-benchmarks", contextNotice: "Open one of your benchmarks under Hub to see its tabs." },
-  { key: "benchmark-tabs", label: "Benchmark: Tabs", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: BENCHMARK_TABS_EXCLUDED, slug: "benchmarks", contextNotice: "Open a benchmark to see its tabs." },
+  { key: "custom-benchmark-tabs", label: "Custom benchmark: Tabs", href: "/tasks", benchmarkDetail: "custom", slug: "custom-benchmarks", contextNotice: "Open one of your benchmarks under Hub to see its tabs." },
+  { key: "benchmark-tabs", label: "Benchmark: Tabs", href: "/benchmarks", benchmarkDetail: "library", slug: "benchmarks", contextNotice: "Open a benchmark to see its tabs." },
   { key: "trial-transcript", label: "Trial: Transcript and files", href: "/tasks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
   { key: "trial-grades", label: "Trial: Grades", href: "/tasks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
   { key: "trial-analyze", label: "Trial: SE analyze", href: "/tasks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: "Open a finished trial from a run to see its SE analyze control." },
@@ -198,6 +197,7 @@ export function docsRouteTarget(pathname: string) {
 export function docsTargetHostsPath(key: string, pathname: string): boolean {
   const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
   if (!target) return false;
+  if ("benchmarkDetail" in target) return benchmarkDetailKind(pathname) === target.benchmarkDetail;
   const excluded: readonly string[] = "excludedPaths" in target ? target.excludedPaths : [];
   if (excluded.some(/** Reject paths outside this target’s host family. */ (path) => pathname === path || pathname.startsWith(`${path}/`))) return false;
   const patterns: readonly RegExp[] = "excludedPathPatterns" in target ? target.excludedPathPatterns : [];
