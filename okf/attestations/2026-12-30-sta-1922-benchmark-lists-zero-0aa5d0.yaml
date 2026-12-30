@@ -49,3 +49,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for links to zero-display-sync.md and custom-benchmarks.md, the own and shared query and hook names, and both Hub tab names. The notes were not re-read in full."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T13:26:26.920787Z"
+  kind: reread
+  status: pass
+  method: "Read the Hub list paragraph and verified the takeover condition and exact-key cancellation in useBenchmarkList against the refusal branch in useZeroRestQuery and both fallback regression cases. Other sections were not re-read."
+  details: "An authoritative Hub list answer cancels an in-flight REST request for that viewer and list."

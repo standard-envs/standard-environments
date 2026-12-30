@@ -139,3 +139,37 @@ it("masks both old REST lists after a disconnect and uses fresh replica rows aft
   expect(result.current.mine.data?.[0]?.name).toBe("Reconnected");
   expect(result.current.shared.data).toEqual([]);
 });
+
+it.each(["mine", "shared"] as const)("discards the in-flight %s fallback after Zero answers", async (list) => {
+  const view = mountLists();
+  const initial = Promise.withResolvers<api.CustomBenchmark[]>();
+  const replacement = Promise.withResolvers<api.CustomBenchmark[]>();
+  const fetchList = view[list];
+  const key = list === "mine" ? customBenchmarkKeys.list(sync.userId) : customBenchmarkKeys.shared(sync.userId);
+  fetchList.mockReturnValueOnce(initial.promise).mockReturnValue(replacement.promise);
+
+  const deliver = (await benchmarkListeners())[list];
+  act(/** An incomplete snapshot lets the initial REST read start. */ () => deliver([], "incomplete"));
+  await waitFor(/** Wait for the request that started before Zero answered. */ () => {
+    expect(view.result.current[list].fetchStatus).toBe("fetching");
+  }, { timeout: 500 });
+  act(/** Zero now answers with no matching benchmarks. */ () => deliver([], "complete"));
+  expect(view.result.current[list].data).toEqual([]);
+  act(/** Lose the replica before the first request settles. */ () => connectTo("disconnected"));
+
+  await act(/** Settle the original response even if the client canceled it. */ async () => {
+    initial.resolve([customBenchmark({ name: "Old REST benchmark" })]);
+    await initial.promise;
+  });
+  expect(view.client.getQueryData(key)).toBeUndefined();
+  expect(view.result.current[list].data).toBeUndefined();
+
+  const fresh = customBenchmark({ name: "Fresh REST benchmark" });
+  await act(/** A new authorized REST answer can populate the list. */ async () => {
+    replacement.resolve([fresh]);
+    await replacement.promise;
+  });
+  await waitFor(/** Confirm fallback now displays the replacement. */ () => {
+    expect(view.result.current[list].data).toEqual([fresh]);
+  }, { timeout: 500 });
+});

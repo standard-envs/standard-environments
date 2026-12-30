@@ -169,6 +169,7 @@ export function useCustomBenchmarks(devUserId: string, enabled = true) {
 /** Read a viewer's benchmark list live, clearing out-of-date REST data before falling back. */
 function useBenchmarkList(list: "own" | "shared", userId: string, enabled = true) {
   const { identity } = useIdentity();
+  const client = useQueryClient();
   const active = enabled && identity.userId === userId;
   const zero = useZeroBenchmarkList(list, active);
   const rows = active && Array.isArray(zero) ? zero : undefined;
@@ -177,7 +178,8 @@ function useBenchmarkList(list: "own" | "shared", userId: string, enabled = true
   const names = usePersonNames(ownerIds);
   const fromZero = rows !== undefined;
   const fallback = active && !fromZero && zero !== ZERO_PENDING;
-  const queryKey = list === "own" ? customBenchmarkKeys.list(userId) : customBenchmarkKeys.shared(userId);
+  const queryKey = useMemo(/** Scope REST cancellation to this viewer and list. */ () =>
+    list === "own" ? customBenchmarkKeys.list(userId) : customBenchmarkKeys.shared(userId), [list, userId]);
   const lost = useZeroFallbackBoundary(queryKey, fromZero, fallback);
   const revokedAt = isZeroRevoked(zero) ? Math.max(zero.zeroReadRevokedAt, lost ?? 0) : lost;
   const fetchList = list === "own" ? fetchCustomBenchmarks : fetchSharedCustomBenchmarks;
@@ -186,6 +188,9 @@ function useBenchmarkList(list: "own" | "shared", userId: string, enabled = true
     queryFn: /** Request the matching REST list. */ ({ signal }) => fetchList(signal),
     ...(list === "own" ? { refetchOnWindowFocus: true } : {}),
   }, { enabled: active, fromZero, fallback, revokedAt });
+  useEffect(/** Abort an obsolete fallback after Zero answers. */ () => {
+    if (fromZero && !viaRest && rest.isFetching) void client.cancelQueries({ queryKey, exact: true });
+  }, [client, fromZero, queryKey, rest.isFetching, viaRest]);
   const data = useMemo(/** Build cards from the current replica rows and owner names. */ () =>
     rows?.map(/** Map one card with its owner name. */ row => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null)),
   [rows, userId, identity.role, names.data]);
