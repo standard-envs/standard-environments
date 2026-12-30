@@ -28,3 +28,9 @@
   kind: reread
   status: pass
   method: "Compared the changed Retry passages and tasks-evals-retry-p with the retry router, choice storage and admission, generated inventory, typed client, draft and picker. Other sections were not rechecked."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "codex/sta-1895-creds"
+  at: "2026-12-30T06:51:42.296257Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the sources in ADR-0128 with the refinement-client.ts diff and searched for team and Retry symbols. The client edits affect retryFormSchema and EvalRetryRequest. I did not recheck team preview or mapping behavior."
