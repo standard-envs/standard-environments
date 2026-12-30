@@ -109,7 +109,8 @@ A Command trigger launch is an explicit exception to normal setup prompt opt-in:
 overrides `[sandbox.start]` with the trigger's saved `command` (preserving the saved
 lane name in `{name}` and `SE_NAME` even when a physical sandbox name collision adds a
 numbered suffix such as `-2`), composes the first message literally from optional
-`starting_command` and the press prompt without event placeholders or `event-data`
+`starting_command` and the press text (the saved prompt, or an explicit one-run edit,
+with any extra text for that run joined by one space) without event placeholders or `event-data`
 tags, and sets `SE_PROMPT` explicitly even when `command` omits `{prompt}`. Normal
 setup prompt opt-in and `[sandbox.finish]` behavior remain unchanged.
 

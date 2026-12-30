@@ -1083,9 +1083,9 @@ def test_sandboxes_guide_documents_command_triggers_and_webhook_label():
     for phrase in (
         "Name",
         "Setup",
-        "Command",
+        "Sandbox command",
         "Starting command",
-        "Prompt",
+        "Saved prompt",
         "default",
         "start.command",
         "lane-start {name}",

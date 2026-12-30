@@ -98,15 +98,30 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
     example = _inline(_block("sandboxes", "sandboxes-trig-command-example")["content"])
     for phrase in (
         "Name review",
-        "Command lane-start {name}",
+        "Sandbox command lane-start {name}",
         "Starting command Review",
-        "Prompt the changes",
+        "Saved prompt the changes",
         "Review the changes",
+        "Check 42",
+        "Review the changes Check 42",
         "SE_PROMPT",
         "text prepended once to the first message",
-        "Clearing Prompt leaves just Review",
+        "Clear",
+        "Extra text for this run",
     ):
         assert phrase in example, phrase
+    after = _inline(
+        _block("sandboxes", "sandboxes-trig-command-example-after")["content"]
+    )
+    for phrase in (
+        "Open",
+        "Connect",
+        "se sandbox setup ssh",
+        "se sandbox ssh review",
+        "review.sandbox",
+        "SSH and terminals",
+    ):
+        assert phrase in after, phrase
     braces = _inline(_block("sandboxes", "sandboxes-trig-command-braces")["content"])
     for phrase in (
         "{name}",
@@ -123,14 +138,16 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
 
     message = _inline(_block("sandboxes", "sandboxes-trig-command-message")["content"])
     for phrase in (
-        "typed locally on the card first",
-        "last press's text",
-        "saved Prompt",
-        "editing the saved default can leave a previous press's prompt",
+        "Saved prompt",
+        "one-run edit",
+        "never the previous press",
+        "Extra text for this run",
+        "one space",
+        "stay literal",
         "Clear",
-        "Done",
     ):
         assert phrase in message, phrase
+    assert "last press" not in message
     authority = _inline(
         _block("sandboxes", "sandboxes-trig-command-authority")["content"]
     )
@@ -228,6 +245,8 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
         "not Play",
         "Command trigger card",
         "Runs as",
+        "Saved prompt",
+        "Extra text for this run",
     ):
         assert phrase in prompt, phrase
     new_ids = {
