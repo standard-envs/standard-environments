@@ -124,3 +124,57 @@
   status: pass
   method: "Checked the edited package scoring passages and Runs and Analyze blocks against _package_bindings, package_scoring, the worker launch and proxy grant, both ingest paths and backfill. Did not review unrelated guide sections or live credentials."
   details: "Either job's launcher proxy key rules out package team scoring. The address part still counts for judge login overlap."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:45.301715Z"
+  kind: reread
+  status: pass
+  method: "Compared the aggregate and lineup passages of ADR-0063 and the Analyze score drain, task totals and team rewards passages with reward_rules, compute_family, mark_family_boards calls and analyze_queries. Did not review the planner or unrelated metrics."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:45.301715Z"
+  kind: reread
+  status: pass
+  method: "Compared the aggregate and lineup passages of ADR-0063 and the Analyze score drain, task totals and team rewards passages with reward_rules, compute_family, mark_family_boards calls and analyze_queries. Did not review the planner or unrelated metrics."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:51.483907Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0113 decisions 1 and 2 and the team guide passages with the llms.txt handler, renderLlmsTxt and the scoring blocks in Runs, Analyze and Read a trial. Did not review the editor or run a site build."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:51.483907Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0113 decisions 1 and 2 and the team guide passages with the llms.txt handler, renderLlmsTxt and the scoring blocks in Runs, Analyze and Read a trial. Did not review the editor or run a site build."

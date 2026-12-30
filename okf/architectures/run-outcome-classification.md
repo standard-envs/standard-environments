@@ -1069,9 +1069,8 @@ evidence null. Malformed historical payloads are isolated to their row instead o
 aborting a page. It locks each affected job row before reading judge selectors and
 keeps that lock through the conditional trial update; its compare-and-update guard
 also skips a row if live ingestion changed the retained payload after the page
-read. This identity is the strict grouping key for suite leaderboards: a funding
-source, resolved model, harness-version, or reasoning-effort change always
-separates results. A runner-bound Codex or Antigravity OAuth file remains
+read. A round groups trials by setup, including model, harness version and
+reasoning effort. It leaves out the judge and funding source (`ROUND_EXCLUDED_PATHS`). A runner-bound Codex or Antigravity OAuth file remains
 comparable when Harbor retains a masked path or its unexpanded `${NAME}` template,
 unless the job's agent credential names another provider; a job whose binding was
 deleted is read as the harness's one sign-in provider. The path itself is never
@@ -1092,12 +1091,12 @@ in run-submission) and leaves the record and round as they were before the fill;
 env fallback also leaves out that fill. Any
 other judge selector the job never named leaves the trial unrecorded as
 `agent_option_not_accepted`, on the local Docker lane and the GCP Batch lane alike.
-On ordinary runs, distinct agent and judge credentials remain comparable because the runner delivers
+On single-agent runs, distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
 contributed agent container. Historical GCP runs submitted before 2026-09-22 remain
 unresolved because they predate the metadata and Compose host-control guards. A fresh run remains intentionally unresolved when one
 gateway key exposes a distinct judge model. A grader-only replacement gives no agent that
-gateway key. Package teams still undergo the launcher checks below.
+gateway key. Teams follow the [scoring rules below](#team-scoring).
 
 Why a trial has no record (issue 1777, 2026-11-13). `evaluate_configuration` in
 `evaluation_config.py` returns the record and digest, or the `UnrecordedReason` label of the
@@ -2899,14 +2898,13 @@ on every request (the round statement, which includes `completed_graded_run` and
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 task's score dimension when scored (the reward map's `score`, `reward` by default);
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
-the runs table shows `display_reward`. For `team-harness` it shows the rubric's
+the runs table shows `display_reward`. For a [team](#team-scoring) it shows the rubric's
 `reward`. An absent or errored aggregate leaves the scalar empty even when the
 table reports available dimension scores. The leaderboard and pass verdict use the same aggregate. The team
 detail reads the verdict from the same reward rows as the displayed score,
 even while saved outcomes await projection. A missing
 aggregate moves a ranked team trial to ungraded. The dataset's sentinel still
-applies to the aggregate. Other harnesses
-use `pick_reward`. A reward map
+applies to the aggregate. Solo trials use `pick_reward`. A reward map
 row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
 or its fork original's) names the dimensions. A score equal to the row's sentinel
 (sldbench, repo2rlenv-scaler: -1) never enters a mean as -1. After agent output
@@ -3227,7 +3225,11 @@ with members. It uses `display_solved` for `team-harness` and `TrialOutcome.solv
 `"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
 (`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
 
+### Team scoring
+
 A trial or step that declares seats enters team scoring even under a different harness (STA-1837).
+The lineup earns one net `reward`. With no scored aggregate the team has no score, even if
+a dataset maps a different dimension. The dataset's sentinel rule still applies.
 Ingest records `harbor_payload.lineup_digest` for a lineup that normalizes, even if ranking fails.
 The roster check in `evaluate_configuration` returns `no_model_info` for a missing or empty roster. For a hosted
 operator, ingest and configuration repair require frozen seats because an upload can name its own classes.
@@ -3243,28 +3245,31 @@ Without member rows, ingest and configuration repair read explicit custom seats 
 retained result. A bare `team-harness` result cannot supply a plan. Ingest checks the run's team
 evidence before deciding whether a regrade or replay has a complete cost.
 
-For a GCP Batch package team, `package_scoring` reads the agent job's saved `start_sh` launch.
-A regrade follows `source_agent_job_id`. A launch copied into an external import cannot prove
-a package setup. Ingest, `evaluation-config-backfill` and the worker's
-`package_credential_sources` share the submitter's binding and route checks in
-`_package_bindings`. Unknown agent funding leaves the trial unrecorded as
-`credential_source_unknown`, even if its old job or trial tier is known.
+For a platform-run team, `team_scoring` checks that both the agent and grading jobs use
+Temporal. A regrade follows `source_agent_job_id`. An imported `start_sh` cannot prove
+a platform launch. Ingest, `evaluation-config-backfill` and the worker use `_package_bindings`
+for package funding. The grading job's selectors take precedence over launcher defaults.
 
-With funding established, a match between either judge credential and a login in either job's
-`start_sh.env` or `start_sh.gateway_seats` causes `judge_exposed_to_agent`. The launcher stores
-gateway seat grants separately from its environment. Addresses count for this match.
-Any `JUDGE_ENV_*` binding to a credential or a nonempty literal also rules out the setup.
+On a private custom benchmark, a verified launch keeps its setup with any login, unknown
+funding, a shared judge login or an in-place grade. The roster, agent, environment,
+verifier and judge settings must still pass their usual checks.
 
-For other saved logins in either job's `start_sh.env`, the key part (also the default)
-must resolve to a credential of that job's submitter. An unresolved key or an API proxy
-key fails isolation even if neither judge uses that login. A launcher proxy key permits
-any model its proxy serves. The current job's judge rows take precedence over its reviewed
-launcher selectors. The existing judge checks still apply.
+Dataset boards (including creator views), live published benchmarks and campaigns require
+`judge.team_public` to be true for a team. The grade must run separately. The agent job
+must have a grant for each non-scripted seat, at least one such seat and no extra grants.
+Seat names and models must match exactly. The server checks saved gateway bindings for
+package seats and frozen grants for platform seats, including validated single-model
+proxy routes. A raw model login, unrestricted proxy key or unverified saved key in either
+launcher's environment disqualifies the grade. An address alone supplies no model key.
 
-A package team needs a separate grader. After the funding and exposure checks above, ingest
-and backfill leave a grade unrecorded as `package_graded_in_place` when the grading job has
-`sandbox_graded_in_place` set. A separate regrade can qualify even if the original launcher
-graded its own run.
+Neither launcher's environment nor its gateway seats may use either judge's login,
+even for an address. A saved credential or nonempty literal under `JUDGE_ENV_*` also
+disqualifies the grade. The judge checks must establish isolation and any required judge
+funding. A separate replacement can qualify after an in-place grade if those checks pass.
+
+The flag belongs to the grade. Round identity, judge grouping and API output omit it.
+Backfill revisits team setups missing the flag and preserves their lineup. If the retained
+evidence cannot prove the same setup eligible, the flag is false.
 
 The package agent must name a Python `module:Class` in `import_path` or, when absent, `name`.
 It takes no model override or nonempty agent kwargs. A custom environment must also name

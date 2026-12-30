@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import PurePath
-from typing import Any, Literal, NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from ge_cli_core.models.job_env import (
@@ -176,7 +176,21 @@ _GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
 _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
 
 
-type PackageGrading = Literal["in_place", "separate"]
+class TeamScoring(NamedTuple):
+    """Server evidence from a platform launch and its current grading job."""
+
+    package_source: CredentialSource | None
+    selectors: dict[str, str]
+    public_models: dict[str, str]
+
+    def covers(self, seats: Mapping[str, Mapping[str, object]]) -> bool:
+        """Require one exact model grant per non-scripted seat and no extra keys."""
+        models = {
+            name: seat.get("model")
+            for name, seat in seats.items()
+            if not seat.get("is_scripted")
+        }
+        return bool(models) and models == self.public_models
 
 
 class TeamClasses(NamedTuple):
@@ -247,7 +261,6 @@ class UnrecordedReason(StrEnum):
 
     CREDENTIAL_SOURCE_UNKNOWN = "credential_source_unknown"
     JUDGE_EXPOSED_TO_AGENT = "judge_exposed_to_agent"
-    PACKAGE_GRADED_IN_PLACE = "package_graded_in_place"
     NO_MODEL_INFO = "no_model_info"
     CLI_VERSION_MISSING = "cli_version_missing"
     MODEL_IDENTITY_UNPROVEN = "model_identity_unproven"
@@ -267,9 +280,6 @@ UNRECORDED_REASON_TEXT: dict[str, str] = {
     ),
     UnrecordedReason.JUDGE_EXPOSED_TO_AGENT: (
         "The agent could reach the judge's credential or model."
-    ),
-    UnrecordedReason.PACKAGE_GRADED_IN_PLACE: (
-        "The package graded its own run. Ranking requires a separate grader."
     ),
     UnrecordedReason.NO_MODEL_INFO: "Harbor recorded no model information.",
     UnrecordedReason.CLI_VERSION_MISSING: "The CLI or its version was not recorded.",
@@ -1624,16 +1634,24 @@ def evaluate_configuration(
     judge_isolation_unproven: bool = False,
     team_seats: Mapping[str, Mapping[str, Any]] | None = None,
     team_operator: TeamClasses | None = None,
-    package_grading: PackageGrading | None = None,
+    team_scoring: TeamScoring | None = None,
 ) -> tuple[dict[str, object], str] | UnrecordedReason:
     """Return comparable configuration identity, else the check that stopped it. A
     routed run passes what its job froze; a regrade names its agent job's route."""
     if not isinstance(trial_payload, Mapping):
         return UnrecordedReason.RECORD_UNREADABLE
-    if credential_source is CredentialSource.UNKNOWN:
-        return UnrecordedReason.CREDENTIAL_SOURCE_UNKNOWN
-    if judge_credential_exposed or judge_model_exposed:
-        return UnrecordedReason.JUDGE_EXPOSED_TO_AGENT
+    is_team = team_seats is not None or is_team_trial_payload(trial_payload)
+    launch = team_scoring if is_team else None
+    exposed = judge_credential_exposed or judge_model_exposed
+    if launch is None:
+        if credential_source is CredentialSource.UNKNOWN:
+            return UnrecordedReason.CREDENTIAL_SOURCE_UNKNOWN
+        if exposed:
+            return UnrecordedReason.JUDGE_EXPOSED_TO_AGENT
+    package = launch is not None and launch.package_source is not None
+    if launch is not None and launch.package_source is not None:
+        credential_source = launch.package_source
+        judge_env = launch.selectors | dict(judge_env or {})
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
         return UnrecordedReason.NO_MODEL_INFO
@@ -1645,10 +1663,6 @@ def evaluate_configuration(
     if harness_version is not None:
         harness_version = bare_version(harness_version)
     hosted = harness == TEAM_HARNESS
-    is_team = team_seats is not None or is_team_trial_payload(trial_payload)
-    package = package_grading is not None and is_team
-    if package and package_grading == "in_place":
-        return UnrecordedReason.PACKAGE_GRADED_IN_PLACE
     model_info = agent_info.get("model_info")
     if not is_team and not isinstance(model_info, Mapping):
         return UnrecordedReason.NO_MODEL_INFO
@@ -1806,22 +1820,32 @@ def evaluate_configuration(
         # Its one sign-in kind is what it ran on, though the job's binding is gone.
         judge_credential_source = CredentialSource.BYO_OAUTH
         judge_credential_provider = judge_provider.credential_provider
-    if judge_provider is None and judge_credential_source is CredentialSource.UNKNOWN:
-        return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
-    if (
-        judge_backend == TASK_DEFAULT
-        and judge_credential_source not in (None, CredentialSource.UNKNOWN)
-        and judge_credential_provider is None
-    ):
-        return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
-    if direct_judge and judge_credential_source in (
-        None,
-        CredentialSource.UNKNOWN,
-    ):
-        return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
+    judge_unknown = (
+        (judge_provider is None and judge_credential_source is CredentialSource.UNKNOWN)
+        or (
+            judge_backend == TASK_DEFAULT
+            and judge_credential_source not in (None, CredentialSource.UNKNOWN)
+            and judge_credential_provider is None
+        )
+        or (
+            direct_judge and judge_credential_source in (None, CredentialSource.UNKNOWN)
+        )
+    )
+    if judge_unknown:
+        if launch is None:
+            return UnrecordedReason.JUDGE_CREDENTIAL_SOURCE_UNKNOWN
+        judge_credential_source = CredentialSource.UNKNOWN
     model_quantization = _text(model_quantization)
     judge_model_quantization = _text(judge_model_quantization)
     judge: dict[str, object] = {**judge_identity(env)}
+    if team_seat_doc is not None:
+        judge["team_public"] = (
+            launch is not None
+            and not exposed
+            and not judge_isolation_unproven
+            and not judge_unknown
+            and launch.covers(team_seat_doc)
+        )
     if (
         judge_credential_source is not None
         and judge_credential_source is not CredentialSource.UNKNOWN

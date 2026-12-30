@@ -287,23 +287,18 @@ Such a job has no `job_team_seats` rows, since only the changed agents are in it
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
 `task.toml` with `start_sh.members` laid on top, so each agent's role, harness, model and effort
 are stored as they started. A grading takes the plan of the run it grades. A job that names no one
-stored version, or whose version cannot be read, gets no plan and shows none. Ingest can retain a
-[lineup digest](adr-0063-team-evaluations.md) even when unknown credentials leave the run unranked.
+stored version, or whose version cannot be read, gets no plan and shows none.
 
-A package team needs a separate grader to rank. The launcher controls the agent VM, so
-a grade produced there cannot count. A separate regrade can qualify.
+[STA-1946](https://linear.app/standard-environments/issue/STA-1946) sets the same scoring rule
+for package and platform teams. A private custom benchmark counts one net reward per eligible
+lineup trial with any login, even when the launcher grades the run or shares the judge's login.
+This lets the owner compare runs made with their own credentials.
 
-Keep the judge's login separate from agent logins. A team cannot rank if either
-launcher's `.env` or gateway seats use a saved credential bound to the original or replacement
-judge, even for a proxy address. A saved login or nonempty value under any `JUDGE_ENV_*`
-name also rules out the setup.
-
-Either launcher's `.env` rules out ranking if it supplies an API proxy key or a saved
-key the server cannot verify for the submitter. A launcher proxy key lets the package choose
-any model the proxy serves. A different judge login or a later catalog change cannot prove
-which models were available to the launcher.
-[Run outcome classification](../architectures/run-outcome-classification.md) covers funding,
-class names and retention settings for [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
+On a dataset or live published benchmark the launcher must have a separate grade and a grant
+locked to each model seat's exact model. A raw login lets package code choose another model.
+A replacement grade can supply the separate grader, but both judges' credentials must have
+stayed out of the launcher's reach. See [team scoring](../architectures/run-outcome-classification.md#team-scoring)
+for the grant and setup checks from [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
 
 What the launcher leaves behind is what any team run leaves: the same files, in the same
 places, read by the same code (`team_evidence.py`). Only the writer differs, since the

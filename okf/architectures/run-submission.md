@@ -3698,9 +3698,9 @@ a leaderboard when the digest differs.
 
 For GCP Batch package teams, ingest and `evaluation-config-backfill` derive setup funding
 from the agent's saved launch bindings and routes. A regrade uses the original agent job
-for funding and the grading job to check that a separate grader ran.
-[Run outcome classification](run-outcome-classification.md) describes which teams qualify
-and how a judge credential exposed to the launcher rules out a setup.
+for funding. Private custom benchmarks accept shared logins and in-place grades.
+[Team scoring](run-outcome-classification.md#team-scoring) describes how dataset and live
+published boards check the original launch and the current grade.
 
 ## Where run files live (2026-10-05, #710)
 

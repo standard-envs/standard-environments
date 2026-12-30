@@ -178,6 +178,7 @@ async def test_ttft_percentiles_are_stored_without_projecting_them_again(
 
     async def no_traces(_statement: Any) -> AsyncIterator[object]:
         """Return an empty stream of trace projections."""
+        row: object
         for row in ():
             yield row
 
@@ -265,7 +266,7 @@ async def test_missing_ttft_marks_one_scope_for_placed_trials(
         yield session
 
     session.begin.side_effect = transaction
-    assert await score_projection.queue_missing_ttft(sessions) == 1
+    assert await score_projection.queue_missing_ttft(Mock(side_effect=sessions)) == 1
     reader.assert_awaited_once_with(session, {C, D})
     [row] = session.add_all.call_args.args[0]
     assert (row.task_org, row.task_name, row.job_id) == ("org", "one", C)
@@ -323,7 +324,7 @@ async def test_missing_ttft_leaves_its_families_for_the_start_up_family_loop(
         yield session
 
     session.begin.side_effect = transaction
-    assert await score_projection.queue_missing_ttft(sessions) == 2
+    assert await score_projection.queue_missing_ttft(Mock(side_effect=sessions)) == 2
     assert [row.task_name for row in queued] == ["one", "two"]
     drain.assert_not_awaited()
 
@@ -955,9 +956,10 @@ async def test_metrics_are_read_by_trial_rewards_and_merged_with_the_board_input
     )
 
 
+@pytest.mark.parametrize("agent", ["team-harness", "codex"])
 @pytest.mark.parametrize("aggregate", [0.0, None])
 async def test_team_family_aggregate_outranks_dataset_dimensions(
-    monkeypatch, aggregate
+    monkeypatch, aggregate, agent
 ):
     """The leaderboard and display agree even when the mapped dimension scores one."""
     rewards = [reward_row("f2p", 1.0, trial_id=A)]
@@ -965,7 +967,27 @@ async def test_team_family_aggregate_outranks_dataset_dimensions(
         rewards.append(reward_row(value=aggregate, trial_id=A))
     run = await _compute(
         monkeypatch,
-        [_loaded(A, agent_name="team-harness")],
+        [
+            _loaded(
+                A,
+                agent_name=agent,
+                harbor_payload={
+                    "agent_info": {"name": agent, "version": "0.1.0"},
+                    "agent_result": {
+                        "metadata": {
+                            "team": {
+                                "seats": {
+                                    "lead": {
+                                        "cli": "claude",
+                                        "model": "claude-haiku-5-5",
+                                    }
+                                }
+                            }
+                        }
+                    },
+                },
+            )
+        ],
         eligible={A: _ranked(A)},
         rewards=rewards,
         rule=RewardMapRow(score="f2p", passed="f2p"),

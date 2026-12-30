@@ -4889,6 +4889,7 @@ class EvaluationJudgeConfigurationRead(BaseModel):
     model_quantization: str | None = None
     credential_source: CredentialSource | None = None
     credential_provider: CredentialProvider | None = Field(default=None, exclude=True)
+    team_public: bool | None = Field(default=None, exclude=True)
 
 
 class EvaluationConfigurationRead(BaseModel):

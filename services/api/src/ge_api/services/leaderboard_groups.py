@@ -61,6 +61,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
     eligible_round_trials,
+    public_team_score,
 )
 from ge_api.services.effective_effort import (
     effective_effort,
@@ -443,6 +444,9 @@ def _group_round_scope(
             ),
         )
         lineage_ok = shared_ok if live is None else sa.or_(~live, shared_ok)
+        admission = public_team_score()
+        if principal is not None or granted:
+            admission = sa.or_(~is_public_benchmark(benchmark_id), admission)
         return (
             statement.join(launched, launched.c.job_id == root_agent_job.job_id)
             .join(
@@ -460,7 +464,11 @@ def _group_round_scope(
                     member.task_id == launched.c.task_id,
                 ),
             )
-            .where(sa.or_(ran_in_slot(group.group_id, member), regraded), lineage_ok)
+            .where(
+                sa.or_(ran_in_slot(group.group_id, member), regraded),
+                lineage_ok,
+                admission,
+            )
         )
 
     return RoundScope(

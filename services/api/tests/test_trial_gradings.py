@@ -377,3 +377,33 @@ async def test_a_task_sentinel_reads_as_zero_after_agent_work_and_as_unscored_wi
         None,
     )
     assert asked == [{task_id}]
+
+
+async def test_grading_uses_team_reward_under_an_outer_agent(
+    root_of: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dataset's preferred quality dimension cannot override the lineup's reward."""
+    task = uuid4()
+    trial = _trial(
+        task_id=task,
+        harbor_payload={
+            "agent_result": {
+                "metadata": {"team": {"seats": {"lead": {"cli": "claude"}}}}
+            }
+        },
+    )
+    root_of(trial)
+    monkeypatch.setattr(
+        gradings,
+        "reward_rows",
+        AsyncMock(return_value={task: RewardMapRow(score="quality")}),
+    )
+    session = _session(
+        [(trial, _job(trial.job_id, "replace", 1), True)],
+        rewards=[
+            scored_reward(trial.trial_id, "quality", 1.0),
+            scored_reward(trial.trial_id, "reward", 0.25),
+        ],
+    )
+    [grade] = await gradings.trial_gradings(session, VIEWER, trial)
+    assert (grade.reward_dimension, grade.reward) == ("reward", 0.25)

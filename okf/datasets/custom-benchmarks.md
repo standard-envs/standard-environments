@@ -2740,6 +2740,12 @@ coverage. Known one-sided token counts remain in partial totals.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.
+A team contributes one net `reward` per qualifying trial. On a private benchmark the owner
+and readers with access can compare teams across CLI, API, OAuth and proxy logins, including
+a shared judge login or an in-place grade. Publishing applies the
+[public team checks](../architectures/run-outcome-classification.md#team-scoring) before
+round numbering, including for the owner, while the benchmark is live.
+
 A configuration qualifies when each selected task has one eligible grade. Its nth eligible
 sample per task forms round n, in the shared eligible-trial ordering; a re-run from a later
 or subset run group is simply a further sample. The mean counts complete rounds only (an

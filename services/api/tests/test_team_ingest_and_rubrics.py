@@ -1557,6 +1557,8 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
                             "roll-call",
                             TEAM_HARNESS,
                             "errored",
+                            True,
+                            None,
                         ),
                         (
                             B,
@@ -1567,6 +1569,8 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
                             "roll-call",
                             TEAM_HARNESS,
                             "complete",
+                            True,
+                            None,
                         ),
                     ],
                     Rows(
@@ -3114,3 +3118,18 @@ async def test_team_ingest_persists_scrubbed_labels_without_changing_eval_config
         "note": "token=[REDACTED]",
     }
     assert stored["agent1"]["labels"] == {"rung": "HIGH"}
+
+
+async def test_run_grade_read_identifies_teams_outside_team_harness() -> None:
+    """Read roster evidence in the batch so the outer name cannot hide a team."""
+    session = AsyncMock()
+    session.execute.side_effect = [Rows([]), Rows([])]
+    await runs.trial_grade_summaries(session, [A])
+    sql = str(
+        session.execute.await_args_list[0]
+        .args[0]
+        .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "'seats'" in sql and "'lineup_digest'" in sql
+    assert "@.agent_result.metadata.team.seats" in sql
+    assert "@.step_results[*].agent_result.metadata.team.seats" in sql

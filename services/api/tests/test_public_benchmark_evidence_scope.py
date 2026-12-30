@@ -14,13 +14,14 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql.base import PGCompiler
 
-from ge_api.db.tables import AnalyzeGroupStats
+from ge_api.db.tables import AnalyzeGroupStats, JobSubmission, Trial
 from ge_api.schemas import LeaderboardComparisonGroup
 from ge_api.services import (
     analyze_stats,
     canonical_task_counts,
     custom_benchmark_leaderboard,
     custom_benchmark_run_scores,
+    dataset_leaderboard,
     leaderboard_groups,
     leaderboard_model_groups,
     leaderboard_sources,
@@ -145,6 +146,35 @@ def test_private_source_group_access_preserves_admin_bypass() -> None:
         _benchmark(visibility="private"), ADMIN
     )
     assert isinstance(clause, sa.sql.elements.True_)
+
+
+@pytest.mark.parametrize(
+    "audience", ["community", "creator", "campaign", "owner", "reader"]
+)
+def test_team_grant_filters_rounds_without_dropping_regrade_roots(
+    audience: str,
+) -> None:
+    """Datasets and campaigns require proof. Private benchmarks bypass it."""
+    scope = {
+        "community": dataset_leaderboard.community_scope(BENCHMARK_ID),
+        "creator": dataset_leaderboard.creator_scope(BENCHMARK_ID, OWNER.user_id),
+        "campaign": leaderboard_groups.shared_group_scope(BENCHMARK_ID),
+        "owner": leaderboard_groups.private_group_scope(
+            BENCHMARK_ID, OWNER.user_id, OWNER
+        ),
+        "reader": leaderboard_groups.reader_group_scope(BENCHMARK_ID),
+    }[audience]
+    trials = sa.select(Trial.trial_id).join(
+        JobSubmission, JobSubmission.job_id == Trial.job_id
+    )
+    assert "team_public" not in _compile(scope.restrict_lineage(trials))
+    root = sa.orm.aliased(JobSubmission)
+    rounds = scope.restrict_rounds(trials.join(root, root.job_id == Trial.job_id), root)
+    assert rounds.whereclause is not None
+    clause = _compile(rounds.whereclause)
+    assert "'seats'] IS NULL" in clause and "'team_public'" in clause
+    if audience in ("owner", "reader"):
+        assert "custom_benchmarks.visibility = 'public'" in clause
 
 
 def test_shared_and_private_scopes_enforce_public_lineage_and_keep_3b() -> None:

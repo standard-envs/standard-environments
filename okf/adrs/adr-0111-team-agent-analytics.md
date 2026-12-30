@@ -79,8 +79,9 @@ they were.
    else keeps its planned identity and is shown as drifted. Teams started by a task's own `start.sh`
    carry `launcher: "package"` in `agent_options`. The package agent class and, for a package
    environment, its class and container retention settings distinguish setups with the same seats.
-   Ingest and backfill check the original launch's funding and the [judge isolation rules](adr-0098-launch-from-a-packages-start-sh.md)
-   even when a replacement grade names a new judge. Package teams need a separate grader to rank.
+   The lineup scores the trial's net `reward`. Private custom benchmarks accept any login.
+   Dataset and live published boards apply the [model and judge checks](adr-0098-launch-from-a-packages-start-sh.md)
+   before numbering rounds.
 3. **Labels are open.** A member may declare any flat map of text labels, such as `rung = "HIGH"`. Labels
    group and filter; they are no part of a lineup's identity, as `role` is not.
 4. **Seat and step metrics are extracted off the ingest path.** The event-driven `display_preparation`

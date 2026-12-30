@@ -48,6 +48,7 @@ from ge_api.services.regrade import resolve_regrade_roots
 from ge_api.services.reward_rules import (
     display_reward,
     display_solved,
+    reward_agent,
     reward_rows,
     row_of,
 )
@@ -500,18 +501,19 @@ def _project_trial(
     detail = TrialDetail.model_validate(trial_read(trial, principal, scored=scored))
     detail.rewards = rewards
     detail.criterion_results = criteria
+    agent = reward_agent(trial)
     worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
     detail.reward_dimension, detail.reward = display_reward(
         ((r.dimension, r.value) for r in detail.rewards),
         rule,
-        agent_name=trial.agent_name,
+        agent_name=agent,
         worked=worked,
     )
     detail.solved = display_solved(
         ((r.dimension, r.value) for r in detail.rewards),
         rule,
         worked=worked,
-        agent_name=trial.agent_name,
+        agent_name=agent,
     )
     # Review finding (the board calls more trials failed than `attempt_outcome` does)
     # does not hold: `failed_attempt` in `trial_policy.py` tests the same payload key,

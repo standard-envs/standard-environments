@@ -116,6 +116,7 @@ _JUDGE_KEYS = (
     "model_quantization",
     "credential_source",
     "credential_provider",
+    "team_public",
 )
 _CREDENTIAL_SOURCES = tuple(source.value for source in CredentialSource)
 _CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
@@ -275,6 +276,25 @@ def _member_trials(
     )
 
 
+def has_seats(config: Any) -> sa.ColumnElement[bool]:
+    """Team identity comes from the recorded seats, including under other harnesses."""
+    return sa.type_coerce(config, JSONB)["agent_options"]["seats"].is_not(None)
+
+
+def public_team_score() -> sa.ColumnElement[bool]:
+    """Public rounds need affirmative evidence on the grade of a team run."""
+    config = Trial.evaluation_config
+    return sa.or_(
+        ~has_seats(config),
+        config["judge"]["team_public"] == sa.func.to_jsonb(sa.true()),
+    )
+
+
+def _round_judge() -> sa.ColumnElement[Any]:
+    """Group grades by their judge independently of team admission."""
+    return Trial.evaluation_config["judge"].op("-")(sa.literal("team_public", sa.Text))
+
+
 def community_scope(dataset_id: UUID) -> RoundScope:
     """The public scope: the dataset's public tasks, in one communal pool, each filled
     by a run of any indexed version of that task, or of its returned forks, up to the
@@ -290,7 +310,7 @@ def community_scope(dataset_id: UUID) -> RoundScope:
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
         """*statement*'s member trials that are public."""
-        return members(statement).where(public_task_trial_clause())
+        return members(statement).where(public_task_trial_clause(), public_team_score())
 
     return RoundScope(
         restrict_lineage=members,
@@ -320,6 +340,7 @@ def _datasets_counting(*only: sa.ColumnElement[bool]) -> sa.Select[tuple[UUID]]:
         JobSubmission.kind == HARBOR_RUN_KIND,
         JobSubmission.purged_at.is_(None),
         public_task_trial_clause(),
+        public_team_score(),
         *only,
     )
 
@@ -366,7 +387,7 @@ def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
         """*statement*'s member trials that are public or the creator's own run's."""
         own = sa.exists().where(launched.c.job_id == root_agent_job.job_id)
         return community.restrict_lineage(statement).where(
-            sa.or_(public_task_trial_clause(), own)
+            sa.or_(public_task_trial_clause(), own), public_team_score()
         )
 
     return replace(community, restrict_rounds=rounds)
@@ -405,6 +426,7 @@ def creator_private_families(
         JobSubmission.purged_at.is_(None),
         JobSubmission.kind == HARBOR_RUN_KIND,
         ~public_task_trial_clause(),
+        public_team_score(),
     )
     if families is not None:
         statement = statement.where(
@@ -678,7 +700,7 @@ def _round_statement(
                 # The model half is the same for every trial of a digest; the judge may
                 # differ per task, so it travels beside it.
                 _round_document(),
-                Trial.evaluation_config["judge"].label("judge"),
+                _round_judge().label("judge"),
                 round_pool.label("round_pool"),
                 root_agent_job.submitted_by.label("contributor_user_id"),
                 scope.slot_task_id.label("task_id"),
@@ -922,7 +944,7 @@ def numbered_stored_trials(
             ),
             Trial.evaluation_config_digest.label("config_digest"),
             _round_document(),
-            Trial.evaluation_config["judge"].label("judge"),
+            _round_judge().label("judge"),
             Trial.evaluation_config["credential_source"].astext.label(
                 "credential_source"
             ),
@@ -1299,10 +1321,6 @@ async def read_round_page(
     session: AsyncSession, query: sa.Select[Any], offered: sa.Subquery
 ) -> tuple[list[Mapping[Any, Any]], dict[RoundIdentity, dict[str, Any]]]:
     """Label live rounds with their peers. Only legacy stored rows need peer labels."""
-
-    def has_seats(config: Any) -> sa.ColumnElement[bool]:
-        """A team roster can require a label shared with an off-page peer."""
-        return sa.type_coerce(config, JSONB)["agent_options"]["seats"].is_not(None)
 
     page = query.cte("round_window")
     stored = "workflows" in page.c

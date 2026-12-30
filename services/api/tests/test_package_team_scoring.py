@@ -16,9 +16,14 @@ from test_team_ingest_and_rubrics import (
     _team_payload,
 )
 
-from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables import JobSeatCredential, JobSubmission, JobTeamSeat, Trial
+from ge_api.schemas import EvaluationConfigurationRead
 from ge_api.services import results
-from ge_api.services.evaluation_config import UnrecordedReason, evaluate_configuration
+from ge_api.services.evaluation_config import (
+    TeamScoring,
+    UnrecordedReason,
+    evaluate_configuration,
+)
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.evaluation_config_lineage import SourceAgentQuantization
 from ge_core.harbor.team_evidence import PlannedSeatSpec
@@ -56,6 +61,22 @@ async def _project(
     regrade = case.startswith("regrade")
     source_id = uuid4() if regrade else job_id
     payload = _payload(trial_id, model)
+    if case == "regrade-source-docker":
+        payload["config"]["environment"] = {
+            "type": "docker",
+            "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+            "kwargs": {
+                "enable_ssh": False,
+                "requested_docker_stream": False,
+                "auto_mounting": True,
+                "source_build_state": f"/var/lib/ge/.image-builds/{job_id}",
+                "source_build_images": {"base": "registry.example/base@sha256:abc"},
+                "source_build_registry_hosts": ["registry.example"],
+                "source_build_gcp_registry_host": None,
+                "source_build_registry_token_path": "/var/lib/ge/token",
+            },
+        }
+        payload.pop("agent_result")
     kind = (
         CredentialKind.API_PROXY
         if case.endswith("proxy") or case == "address"
@@ -81,23 +102,29 @@ async def _project(
         env["JUDGE_ENV_SETTING"] = {"value": "" if case == "empty" else "setting"}
     if case in ("judge-address", "regrade-judge-address"):
         env["JUDGE_ENV_URL"] = {"credential": str(uuid4()), "part": "address"}
-    if case == "unfunded":
+    if case in ("unfunded", "regrade-source-docker"):
         env = {}
     launch: dict[str, Any] = {"start_sh": {"args": [], "env": env}}
-    in_place = case in ("in-place", "regrade-in-place-source")
+    in_place = "in-place" in case
     if in_place:
         launch["start_sh"]["literal_args"] = True
     if "gateway" in case:
         provider = CredentialProvider.OPENROUTER
         seat_key = {
             "gateway-clean": agent_key,
+            "gateway-mismatch": agent_key,
+            "gateway-in-place": agent_key,
+            "gateway-raw": agent_key,
+            "gateway-judge-env": agent_key,
+            "regrade-gateway-in-place-source": agent_key,
             "gateway": judge,
             "regrade-gateway-original": judge,
             "regrade-gateway-new": replacement,
         }[case]
         launch["start_sh"] = {
             "args": [],
-            "env": {},
+            "env": env if case == "gateway-raw" else {},
+            "literal_args": in_place,
             "gateway_seats": {
                 "lead": {
                     "credential_id": str(seat_key),
@@ -108,12 +135,48 @@ async def _project(
                         "protocol": "messages",
                         "harness": "claude-code",
                         "version": "2.1.0",
-                        "model": model,
+                        "model": "other" if case == "gateway-mismatch" else model,
                         "effort": None,
                     },
                 }
             },
         }
+    if case == "gateway-judge-env":
+        launch["start_sh"]["env"]["JUDGE_ENV_SETTING"] = {"value": "setting"}
+    frozen = []
+    if case.startswith("platform"):
+        payload = _team_payload(
+            trial_id=trial_id, seats={"lead": {"cli": "claude", "model": model}}
+        )
+        launch = {}
+        grant = JobSeatCredential(
+            job_id=source_id,
+            seat_name="lead",
+            credential_id=judge if case == "platform-shared" else agent_key,
+            binding={
+                "provider": "anthropic",
+                "kind": "api_proxy",
+                "route": "proxy",
+                "protocol": "messages",
+                "harness": "claude-code",
+                "version": "2.1.0",
+                "model": model,
+                "effort": None,
+            },
+        )
+        frozen.append(
+            JobTeamSeat(
+                job_id=source_id,
+                seat_name="lead",
+                role="worker",
+                cli="claude",
+                model=model,
+                options={},
+                is_scripted=False,
+                is_override=False,
+                grant=None if case == "platform-missing" else grant,
+            )
+        )
     current = {"source_jobs": [str(source_id)]} if regrade else launch
     orchestration = "external" if case == "external" else "temporal"
     job = JobSubmission(
@@ -142,7 +205,7 @@ async def _project(
         credential_source=CredentialSource.BYO_API_KEY,
         harbor_payload=payload,
     )
-    stored = _MockIngestSession(job_submission=job)
+    stored = _MockIngestSession(job_submission=job, job_seats=frozen)
     _stub_ingest(monkeypatch, stored, None)
     fallback = stored.execute
     read_scalar = stored.scalar
@@ -177,7 +240,14 @@ async def _project(
             return Rows([row[1:] for row in credentials if row[0] == job_id])
         if "user_credentials.kind" in sql:
             logins = [
-                (source_id, agent_key, CredentialKind.OAUTH_SUBSCRIPTION, provider),
+                (
+                    source_id,
+                    agent_key,
+                    CredentialKind.API_KEY
+                    if case == "api"
+                    else CredentialKind.OAUTH_SUBSCRIPTION,
+                    provider,
+                ),
                 (source_id, judge, kind, provider),
                 (source_id, replacement, kind, provider),
             ]
@@ -242,7 +312,7 @@ async def _project(
 
     if path == "backfill":
         session = AsyncMock()
-        session.scalars.side_effect = [[trial], []]
+        session.scalars.side_effect = [[trial], frozen]
         session.execute.side_effect = read
         session.scalar.return_value = trial_id
         await backfill_evaluation_configs(session)
@@ -285,60 +355,6 @@ async def _project(
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
-@pytest.mark.parametrize("regrade", [False, True])
-@pytest.mark.parametrize("binding", ["distinct-key", "distinct-address", "missing-key"])
-async def test_package_launcher_proxy_scope(
-    monkeypatch: pytest.MonkeyPatch, path: str, regrade: bool, binding: str
-) -> None:
-    """A different login cannot prove isolation for an unrestricted launcher key."""
-    case = ("regrade-" if regrade else "") + binding
-    row = await _project(monkeypatch, path, case)
-    if binding == "distinct-address":
-        assert row.get("evaluation_config_digest")
-        assert row["evaluation_config"]["credential_source"] == "byo_oauth"
-    else:
-        assert row.get("evaluation_config_digest") is None
-        assert row.get("evaluation_config_unrecorded") == (
-            "credential_source_unknown"
-            if binding == "missing-key"
-            else "judge_exposed_to_agent"
-        )
-
-
-@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
-@pytest.mark.parametrize("case", ["in-place", "regrade-in-place-source"])
-async def test_package_requires_an_independent_grade(
-    monkeypatch: pytest.MonkeyPatch, path: str, case: str
-) -> None:
-    """A script's own grade cannot rank even with no judge login to expose."""
-    row = await _project(monkeypatch, path, case)
-    if case == "in-place":
-        assert row.get("evaluation_config_digest") is None
-        assert row.get("evaluation_config_unrecorded") == "package_graded_in_place"
-    else:
-        assert row.get("evaluation_config_digest")
-        assert row["evaluation_config"]["agent_options"]["launcher"] == "package"
-
-
-@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
-@pytest.mark.parametrize(
-    "case",
-    ["gateway", "regrade-gateway-original", "regrade-gateway-new", "gateway-clean"],
-)
-async def test_package_gateway_seat_judge_isolation(
-    monkeypatch: pytest.MonkeyPatch, path: str, case: str
-) -> None:
-    """A gateway seat needs its own login even when the launcher env is empty."""
-    row = await _project(monkeypatch, path, case, model="anthropic/claude-haiku-5-5")
-    if case == "gateway-clean":
-        assert row.get("evaluation_config_digest")
-        assert row["evaluation_config"]["credential_source"] == "byo_api_key"
-    else:
-        assert row.get("evaluation_config_unrecorded") == "judge_exposed_to_agent"
-        assert row.get("evaluation_config_digest") is None
-
-
-@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
 @pytest.mark.parametrize(
     "case",
     [
@@ -347,26 +363,90 @@ async def test_package_gateway_seat_judge_isolation(
         "regrade-literal",
         "regrade-proxy",
         "regrade-judge-address",
+        "proxy",
+        "address",
+        "literal",
+        "judge-address",
+        "in-place",
+        "regrade-in-place-source",
+        "clean",
+        "api",
+        "unfunded",
+        "distinct-key",
+        "distinct-address",
+        "missing-key",
+        "regrade-distinct-key",
+        "regrade-distinct-address",
+        "regrade-missing-key",
     ],
 )
-async def test_replacement_checks_both_judges(
+async def test_unrestricted_launch_keeps_private_team_score(
     monkeypatch: pytest.MonkeyPatch, path: str, case: str
 ) -> None:
-    """Changing judges cannot make the original launcher evidence disappear."""
+    """Neither an unrestricted login nor a shared judge removes the private setup."""
     row = await _project(monkeypatch, path, case)
-    assert row.get("evaluation_config_unrecorded") == "judge_exposed_to_agent"
-    assert row.get("evaluation_config_digest") is None
+    assert row.get("evaluation_config_digest")
+    assert row.get("evaluation_config_unrecorded") is None
+    config = row["evaluation_config"]
+    assert config["agent_options"]["launcher"] == "package"
+    assert config["judge"].get("team_public") is False
+    if case in ("unfunded", "missing-key", "regrade-missing-key"):
+        assert config["credential_source"] == "unknown"
+    if case in ("clean", "distinct-address", "regrade-distinct-address"):
+        assert config["credential_source"] == "byo_oauth"
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
-@pytest.mark.parametrize("case", ["proxy", "address", "literal", "judge-address"])
-async def test_package_judge_exposure(
-    monkeypatch: pytest.MonkeyPatch, path: str, case: str
+@pytest.mark.parametrize(
+    ("case", "public"),
+    [
+        ("gateway-clean", True),
+        ("gateway", False),
+        ("regrade-gateway-original", False),
+        ("regrade-gateway-new", False),
+        ("gateway-mismatch", False),
+        ("gateway-in-place", False),
+        ("regrade-gateway-in-place-source", True),
+        ("gateway-raw", False),
+        ("gateway-judge-env", False),
+        ("platform-proxy", True),
+        ("platform-shared", False),
+        ("platform-missing", False),
+    ],
+)
+async def test_public_team_requires_exact_grants_and_independent_grade(
+    monkeypatch: pytest.MonkeyPatch, path: str, case: str, public: bool
 ) -> None:
-    """Launcher proxy grants include every model, and address parts also count."""
-    row = await _project(monkeypatch, path, case)
-    assert row.get("evaluation_config_unrecorded") == "judge_exposed_to_agent"
-    assert row.get("evaluation_config_digest") is None
+    """The agent job must isolate both judges, including for a replacement grade."""
+    model = (
+        "claude-haiku-5-5"
+        if case.startswith("platform")
+        else "anthropic/claude-haiku-5-5"
+    )
+    row = await _project(monkeypatch, path, case, model=model)
+    digest = row.get("evaluation_config_digest")
+    assert digest and row.get("evaluation_config_unrecorded") is None
+    config = row["evaluation_config"]
+    assert config["judge"].get("team_public") is public
+    if case == "gateway-clean":
+        assert config["credential_source"] == "byo_api_key"
+        native = await _project(monkeypatch, path, "clean", model=model)
+        assert digest == native["evaluation_config_digest"]
+    view = EvaluationConfigurationRead.model_validate({"digest": digest, **config})
+    assert "team_public" not in view.model_dump()["judge"]
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+async def test_source_build_replacement_uses_original_roster(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """The replacement has no seat metadata and the original has no saved key."""
+    row = await _project(monkeypatch, path, "regrade-source-docker")
+    assert row.get("evaluation_config_digest")
+    config = row["evaluation_config"]
+    assert config["judge"]["team_public"] is False
+    assert config["environment"] == {"type": "docker", "source_build": True}
+    assert config["agent_options"]["seats"]["lead"]["model"] == "claude-haiku-5-5"
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
@@ -390,19 +470,12 @@ async def test_funded_package_projects_distinct_setups(
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
-@pytest.mark.parametrize(
-    ("case", "reason"),
-    [
-        ("external", "agent_option_not_accepted"),
-        ("unfunded", "credential_source_unknown"),
-    ],
-)
-async def test_import_or_missing_funding_cannot_prove_package(
-    monkeypatch: pytest.MonkeyPatch, path: str, case: str, reason: str
+async def test_import_cannot_prove_package(
+    monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
-    """An imported config or an ordinary job tier cannot prove launch funding."""
-    row = await _project(monkeypatch, path, case)
-    assert row.get("evaluation_config_unrecorded") == reason
+    """An imported config cannot prove that the platform launched the package."""
+    row = await _project(monkeypatch, path, "external")
+    assert row.get("evaluation_config_unrecorded") == "agent_option_not_accepted"
     assert row.get("evaluation_config_digest") is None
 
 
@@ -426,7 +499,9 @@ def _evaluate(
         payload,
         credential_source=CredentialSource.BYO_OAUTH,
         team_seats={"lead": {"cli": "claude", "model": "claude-haiku-5-5"}},
-        package_grading="separate" if package else None,
+        team_scoring=TeamScoring(CredentialSource.BYO_OAUTH, {}, {})
+        if package
+        else None,
     )
 
 

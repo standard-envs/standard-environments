@@ -48,7 +48,7 @@ from ge_api.services.board_inputs import (
     input_rows,
     misclassed_families,
 )
-from ge_api.services.dataset_leaderboard import RoundScope, family_round_rows
+from ge_api.services.dataset_leaderboard import RoundScope, family_round_rows, has_seats
 from ge_api.services.gateway_ttft import trial_ttft
 from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.lock_order import (
@@ -81,6 +81,7 @@ from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.reward_rules import (
     display_reward,
     project_trial_reward,
+    reward_agent_name,
     reward_rows,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -367,6 +368,7 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
             Trial.cost_usd,
             Trial.harbor_payload,
             Trial.evaluation_config_digest,
+            has_seats(Trial.evaluation_config).label("has_team_seats"),
             Trial.agent_name,
             Trial.n_input_tokens,
             Trial.n_cache_tokens,
@@ -594,6 +596,11 @@ async def compute_family(
         rule = rules[trial.task_id]
         worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
         grade_status = getattr(trial, "grade_status", None)
+        agent = reward_agent_name(
+            trial.agent_name,
+            trial.harbor_payload,
+            recorded_team=bool(trial.has_team_seats),
+        )
         projected = project_trial_reward(
             {
                 r.dimension: r.value
@@ -602,12 +609,12 @@ async def compute_family(
             },
             rule,
             worked=worked,
-            agent_name=trial.agent_name,
+            agent_name=agent,
         )
         shown_reward = display_reward(
             ((r.dimension, r.value) for r in trial_rewards),
             rule,
-            agent_name=trial.agent_name,
+            agent_name=agent,
             worked=worked,
         )[1]
         if grade_status_unscored(grade_status):

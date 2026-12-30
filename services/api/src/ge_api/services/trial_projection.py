@@ -102,6 +102,7 @@ from ge_api.services.regrade import (
 from ge_api.services.reward_rules import (
     display_reward,
     display_solved,
+    reward_agent,
     reward_rows,
     row_of,
 )
@@ -413,14 +414,13 @@ async def load_trial_detail(
     # Detail and list summaries use the same reward selection policy.
     rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
     values = [(reward.dimension, reward.value) for reward in detail.rewards]
+    agent = reward_agent(trial)
     worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
     reward_dimension, reward = display_reward(
-        values, rule, agent_name=trial.agent_name, worked=worked
+        values, rule, agent_name=agent, worked=worked
     )
-    if trial.agent_name == TEAM_HARNESS:
-        solved = display_solved(
-            values, rule, agent_name=trial.agent_name, worked=worked
-        )
+    if agent == TEAM_HARNESS:
+        solved = display_solved(values, rule, agent_name=agent, worked=worked)
     else:
         solved = await session.scalar(
             sa.select(TrialOutcome.solved).where(

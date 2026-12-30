@@ -1027,9 +1027,16 @@ async def test_a_trial_whose_job_row_is_gone_has_no_analysis_but_keeps_its_judge
     assert detail.harbor_payload == trial.harbor_payload
 
 
-async def test_team_detail_recomputes_pass_with_current_reward() -> None:
+@pytest.mark.parametrize("agent", ["team-harness", "codex"])
+async def test_team_detail_recomputes_pass_with_current_reward(agent: str) -> None:
     """A stale projected pass must not override the visible aggregate."""
-    trial = _trial(agent_name="team-harness")
+    trial = _trial(agent_name=agent)
+    if agent == "codex":
+        trial.harbor_payload = {
+            "agent_result": {
+                "metadata": {"team": {"seats": {"lead": {"cli": "claude"}}}}
+            }
+        }
     session = _detail_session(
         trial,
         job=JobSubmission(job_id=trial.job_id),

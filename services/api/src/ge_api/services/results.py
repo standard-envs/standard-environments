@@ -93,6 +93,7 @@ from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
     TeamClasses,
+    TeamScoring,
     UnrecordedReason,
     configuration_columns,
     configuration_credential_source,
@@ -107,17 +108,16 @@ from ge_api.services.evaluation_config_lineage import (
     MEMBER_FACTS,
     FrozenCompaction,
     ModelParameters,
-    PackageScoring,
     load_job_team_seat_rows,
     load_run_teams,
     member_seat_config_map,
-    package_scoring,
     route_frozen_compaction,
     route_model_parameters,
     scoring_seats,
     self_hosted_route_facts,
     source_agent_quantization,
     team_operator_classes,
+    team_scoring,
     team_seat_config_map,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
@@ -2000,11 +2000,6 @@ async def ingest_job_result(
     ingestion_context = _TrialIngestionContext(
         model_catalogs, catalog_cache, harbor_replay_costs
     )
-    if (
-        START_SH_KEY not in locked_job.harbor_job_config
-        and locked_job.source_agent_job_id is None
-    ):
-        ingestion_context.packages = {}
     for candidate in trial_candidates:
         trial_result = candidate.result
         trial_id = (
@@ -2159,7 +2154,7 @@ class _TrialIngestionContext:
     labelled: set[str] = field(default_factory=set)
     team_run: bool = False
     #: A regrade can first reveal a team through its source trial's stored seats.
-    packages: dict[UUID, PackageScoring] | None = None
+    team_scoring: dict[UUID, TeamScoring] | None = None
 
 
 async def _route_default_efforts(
@@ -3397,17 +3392,14 @@ async def ingest_trial_result(
         if is_team
         else None
     )
-    package = None
+    launch = None
     if is_team and job_id is not None:
-        if context.packages is None:
-            context.packages = await package_scoring(
-                session, {job_id: source_agent_job_id or job_id}
+        if context.team_scoring is None:
+            agent_job_id = source_agent_job_id or job_id
+            context.team_scoring = await team_scoring(
+                session, {job_id: agent_job_id}, {agent_job_id: team_seat_rows}
             )
-        package = context.packages.get(job_id)
-    if package is not None:
-        configuration_source = package.funding
-        judge_credential_exposed |= package.exposed
-        judge_env = package.selectors | judge_env
+        launch = context.team_scoring.get(job_id)
     evaluated = (
         evaluate_configuration(
             scrubbed_trial,
@@ -3431,7 +3423,7 @@ async def ingest_trial_result(
             agent_uses_gateway_route=agent_routed,
             team_seats=team_seats_config,
             team_operator=_team_operator,
-            package_grading=package.grading if package else None,
+            team_scoring=launch,
         )
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
@@ -3715,10 +3707,8 @@ async def ingest_trial_result(
     )
     if persisted_source is None:  # pragma: no cover -- NOT NULL + RETURNING
         raise RuntimeError("trial credential provenance was not persisted")
-    persisted_configuration_source = (
-        package.funding
-        if package is not None
-        else configuration_credential_source(persisted_source, source_agent_source)
+    persisted_configuration_source = configuration_credential_source(
+        persisted_source, source_agent_source
     )
     if persisted_configuration_source != configuration_source:
         evaluated = (
@@ -3744,7 +3734,7 @@ async def ingest_trial_result(
                 agent_uses_gateway_route=agent_routed,
                 team_seats=team_seats_config,
                 team_operator=_team_operator,
-                package_grading=package.grading if package else None,
+                team_scoring=launch,
             )
             if source_quantization_proven
             else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
