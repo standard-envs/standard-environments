@@ -80,7 +80,7 @@ It also explains when comparison verdicts update in an open Runs tab or Analyze 
 Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and when the Runs list reads the submitter's own values (STA-1516).
 The `runs-organization-purged` paragraph describes shared totals, surviving regrades and history after deletion (STA-1525).
 Its `runs-p` paragraph says a task page's run rows appear and take a regrade with no reload, and what shows only after one: gate runs, and others' runs where live updates are unavailable (STA-1539).
-Evaluations' `tasks-agent-traces-workflow-page-status-p` says an ended run the service has no record of shows "End report missing." and that the owner sends it with Send end report, which asks for confirmation and records the run-ended event once (STA-1864).
+Evaluations' `tasks-agent-traces-workflow-page-status-p` says an ended run the service has no record of shows "End report missing." and that the owner sends it with Send end report, which asks for confirmation and records the run-ended event once (STA-1864). The same paragraph says a refusal of the linked repository replaces the Next to refine and Waiting chips, that the row says when the attempt was refused, and that the owner gets a Target link to the lane's settings (STA-1938).
 Review and Retry and rerun direct readers to those scoped surfaces.
 Getting started links to the public guide index and explains which pages the app
 asks search engines to skip ([ADR-0117](../adrs/adr-0117-app-search-indexing.md)).
