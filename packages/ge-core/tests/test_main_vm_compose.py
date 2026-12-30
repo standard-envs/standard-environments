@@ -415,6 +415,9 @@ def test_web_restart_requires_successful_boot(tmp_path: Path, fault: str) -> Non
         conf = (tmp_path / "etc/ge/release.conf").read_text().splitlines()
         assert "GE_RELEASE_BUCKET=ge-release-bucket" in conf
         assert "GE_PLUGIN_RUN_JOB=" in conf
+        assert "GE_SEARCH_V2_BUILD_PROJECT=project-id" in conf
+        assert "GE_SEARCH_V2_BUILD_JOB=ge-search-v2-build-job" in conf
+        assert "GE_SEARCH_V2_BUILD_REGION=ge-search-v2-build-region" in conf
         assert not [line for line in conf if line.startswith("GE_SANDBOX_")]
         for client in ("main-api", "main-worker"):
             directory = tmp_path / "etc/ge/temporal" / client
@@ -651,6 +654,18 @@ def test_the_data_dir_is_the_scratch_folder() -> None:
     template = (COMPOSE.parent / "env.example").read_text().splitlines()
 
     assert [line for line in template if line.startswith("GE_DATA_DIR=")] == []
+
+
+def test_search_job_coordinates_reach_the_api_and_control_worker() -> None:
+    """The two processes share optional coordinates and leave opt-in to the secret."""
+    keys = {f"GE_SEARCH_V2_BUILD_{name}" for name in ("PROJECT", "REGION", "JOB")}
+    for service, config in _services().items():
+        env = config.get("environment", {})
+        assert "GE_SEARCH_V2_BUILD_ENABLED" not in env
+        assert keys.intersection(env) == (
+            keys if service in ("api", "worker") else set()
+        )
+        assert all(env[key] is None for key in keys.intersection(env))
 
 
 def test_the_worker_is_told_the_plugin_run_job_from_terraform() -> None:

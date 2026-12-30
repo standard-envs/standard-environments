@@ -114,8 +114,14 @@ resource "google_service_account_iam_member" "deployer_acts_as_plugin_run" {
   member             = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
-# Execution end of ge-plugin-run (plugin runs and Task QA alike) is a Cloud Audit system_event
-# entry; the sink routes it to a topic each deployment pulls. Other jobs' entries never match a row.
+# Each deployment receives execution-end hints for the plugin job and any Search builder.
+locals {
+  run_event_jobs = concat(
+    [google_cloud_run_v2_job.plugin_run.name],
+    [for builder in google_cloud_run_v2_job.search_v2_build : builder.name],
+  )
+}
+
 resource "google_pubsub_topic" "run_events" {
   name       = "ge-run-events"
   depends_on = [google_project_service.required]
@@ -140,7 +146,7 @@ resource "google_logging_project_sink" "run_events" {
   filter = join(" AND ", [
     "logName=\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fsystem_event\"",
     "resource.type=\"cloud_run_job\"",
-    "resource.labels.job_name=\"${google_cloud_run_v2_job.plugin_run.name}\"",
+    format("(%s)", join(" OR ", formatlist("resource.labels.job_name=\"%s\"", local.run_event_jobs))),
     "protoPayload.methodName=\"/Jobs.RunJob\"",
   ])
 }
@@ -151,7 +157,7 @@ resource "google_pubsub_topic_iam_member" "sink_publishes_run_events" {
   member = google_logging_project_sink.run_events.writer_identity
 }
 
-# The worker process builds every Google client as this account (gcp_batch/credentials.py).
+# The Pub/Sub client uses the Batch worker account (gcp_batch/credentials.py).
 resource "google_pubsub_subscription_iam_member" "worker_consumes_run_events" {
   for_each     = google_pubsub_subscription.run_events
   subscription = each.value.name

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -419,6 +420,57 @@ async def test_launched_stops_at_the_last_page_when_no_execution_carries_the_key
 
     assert await _jobs(session).launched(KEY) is None
     assert len(session.calls) == 1
+
+
+async def test_ambient_credentials_resolve_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even the first GET after a waiter restart must leave the loop free."""
+    session = _Session("get-short-final")
+    jobs = _jobs(session)
+    threads: list[int] = []
+
+    def authorize() -> _Session:
+        """Record the thread that resolves the session on first use."""
+        threads.append(threading.get_ident())
+        return session
+
+    monkeypatch.setattr(jobs, "_authorized", authorize)
+    await jobs.get(EXECUTION)
+    assert threads and threading.get_ident() not in threads
+
+
+async def test_template_launch_uses_invoker_and_requires_its_own_execution() -> None:
+    """A single unmodified launch must identify the job that later GETs will read."""
+    for completed in (False, True):
+        session = _Session("run-short")
+        body = session.responses[0]._body
+        if completed:
+            body["done"] = True
+            body["response"] = body.pop("metadata")
+        name = await _jobs(session).run_template()
+        assert session.calls == [
+            ("POST", f"https://run.googleapis.com/v2/{JOB}:run", {})
+        ]
+        assert name == EXECUTION
+
+    for invalid in (
+        {},
+        {"metadata": {"name": EXECUTION + "/other"}},
+        {"metadata": {"name": EXECUTION.replace("us-east1", "us-west1")}},
+        {"response": {"name": EXECUTION}},
+        {"metadata": {"name": EXECUTION}, "done": True, "error": {"code": 13}},
+        {
+            "metadata": {"name": EXECUTION},
+            "done": True,
+            "response": {"name": EXECUTION + "-other"},
+        },
+    ):
+        session = _Session("run-short")
+        session.responses[0]._body = invalid
+        with pytest.raises((ValueError, CloudRunJobError)):
+            await _jobs(session).run_template()
+        assert len(session.calls) == 1
 
 
 async def test_run_uses_another_project_and_region() -> None:

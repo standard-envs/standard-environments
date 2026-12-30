@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Compute usage metering"
-description: "Append-only books that record every platform-paid compute attempt: who it ran for, on what machine, for how long, how it ended and who pays."
+description: "Append-only books that record who a metered attempt ran for, on what machine, for how long, how it ended and who pays."
 resource: "packages/ge-core/src/ge_core/metering/payer.py"
 status: draft
 tags: [architecture, billing, compute-usage, gcp-batch, cloud-run]
@@ -71,8 +71,10 @@ covers:
 # Compute usage metering
 
 Users bring their own model keys, so the platform's own cost is compute. These books
-record every compute attempt the platform pays for: who it ran for, on what machine, for
-how long, how it ended and who pays.
+record who a metered attempt ran for, on what machine, for how long, how
+it ended and who pays. The [Search v2 builder](gcp-control-plane.md#search-v2-build-job)
+runs as deployment maintenance. Its `run_template` call sends `{}` without
+recording a usage attempt or passing an attempt key.
 
 This repository records use and prices nothing. Prices, the bill import, the month close and
 what accounts are charged belong to the build that takes payments (STA-1062), which plugs in
@@ -107,7 +109,7 @@ Autogenerate leaves a table with no class here alone
   and trace conversion recorders also pass the organization their row was admitted under;
   the migration backfilled historical attempts by disabling and re-enabling
   `trg_compute_usage_attempts_append_only` inside the same transaction.
-- `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`); Cloud Run jobs and Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` from their `poll` activities (`plugin_runs.poll`, `task_qa.poll`, `trace_conversions.poll`) once `ExecutionState.RUNNING` carries `view.start_time`. To heal Cloud Run cold starts (initial `poll` before `start_time`), transient DB errors, and pre-migration running jobs without new timers or provider API calls, both `mark_cloud_run_looks` and `mark_batch_looks` in `reconcile_remote_lanes` pass still-running views to batched fail-open `record_missing_starts()` (joining `compute_usage_active WHERE running_at IS NULL`).
+- `compute_usage_starts` (since 2026-12-13, STA-931, [ADR-0044](../adrs/adr-0044-live-in-flight-charges.md)), written once (`ON CONFLICT DO NOTHING`) when an open attempt enters its billable running state (`running_at`). Batch trial phases emit starts from `GcpBatchRunner._write_handle` (`_phase_starts` -> `LaunchMeter.started` -> `JobUsageMeter.started` / `record_start`). Metered Cloud Run jobs and Batch plugin runs (`BatchPluginJobs`) call `record_cloud_run_start` from their `poll` activities (`plugin_runs.poll`, `task_qa.poll`, `trace_conversions.poll`) once `ExecutionState.RUNNING` carries `view.start_time`. To heal Cloud Run cold starts (initial `poll` before `start_time`), transient DB errors, and pre-migration running jobs without new timers or provider API calls, both `mark_cloud_run_looks` and `mark_batch_looks` in `reconcile_remote_lanes` pass still-running views to batched fail-open `record_missing_starts()` (joining `compute_usage_active WHERE running_at IS NULL`).
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
   the payer and the payer rule's version. Its time runs from `running_at` to `ended_at`; see
   [When a Batch machine's time starts](#when-a-batch-machines-time-starts).
@@ -156,9 +158,9 @@ VM runners implement the record-only `RunnerLaunchMetering` port
 it, so the next lane is a registry row, not a forgotten hook. The Batch runner closes a
 succeeded phase or a replaced placement attempt itself; every other open attempt is
 closed at the worker's terminal ack from the runner's phase report, or as never
-started. Cloud Run executions record the job template's shape (read with `jobs.get`)
-before `:run` and close from the execution's own start and completion. Each `:run` also
-carries its attempt key, and only the key, in the env var `GE_USAGE_ATTEMPT` (`ATTEMPT_ENV`),
+started. Metered Cloud Run executions record the job template's shape (read with
+`jobs.get`) before `:run` and close from the execution's own start and completion.
+When the recorder returns a key, `:run` carries it in `GE_USAGE_ATTEMPT` (`ATTEMPT_ENV`),
 so an execution whose worker died after `:run` but before the lane wrote its handle can still
 be named. The launch recorder (`cloud_run_recorder`) answers its key even when the
 usage write raises (STA-505), because a commit whose reply was lost may still have

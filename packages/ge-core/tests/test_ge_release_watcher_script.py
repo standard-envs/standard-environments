@@ -667,6 +667,9 @@ def test_sandbox_settings_in_release_conf_pass_only_nonempty_keys(
     conf = Path(watcher.env["GE_RELEASE_CONF"])
     conf.write_text(
         conf.read_text()
+        + "GE_SEARCH_V2_BUILD_PROJECT=project-id\n"
+        + "GE_SEARCH_V2_BUILD_JOB=ge-search-v2-build\n"
+        + "GE_SEARCH_V2_BUILD_REGION=us-east1\n"
         + "GE_SANDBOX_PROJECT=sandboxes-test\n"
         + "GE_SANDBOX_ENVIRONMENT=poc\n"
         + "GE_SANDBOX_GATEWAY_DOMAIN=\n"
@@ -679,6 +682,9 @@ def test_sandbox_settings_in_release_conf_pass_only_nonempty_keys(
 
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
     written = watcher.deploy_env()
+    assert written["GE_SEARCH_V2_BUILD_PROJECT"] == "project-id"
+    assert written["GE_SEARCH_V2_BUILD_JOB"] == "ge-search-v2-build"
+    assert written["GE_SEARCH_V2_BUILD_REGION"] == "us-east1"
     assert written["GE_SANDBOX_PROJECT"] == "sandboxes-test"
     assert written["GE_SANDBOX_ENVIRONMENT"] == "poc"
     assert "GE_SANDBOX_GATEWAY_DOMAIN" not in written

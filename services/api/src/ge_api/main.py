@@ -353,6 +353,7 @@ async def _ports_lifespan(
                 core_settings.job_temporal
             ).start_search_v2_build,
             lambda: live_wakes.notify(SEARCH_V2_SUBJECT),
+            build_enabled=core_settings.search_v2_build_target is not None,
         )
 
         def resync_upload_alerts() -> None:

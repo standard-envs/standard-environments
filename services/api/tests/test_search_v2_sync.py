@@ -483,6 +483,31 @@ async def test_changed_notice_does_not_request_build(
         await coordinator.close()
 
 
+@pytest.mark.timeout(2, func_only=True)
+async def test_enabled_builds_ask_on_missing_pair_and_content_only() -> None:
+    """A reconnect recovers missed changes while access and ready stay independent."""
+    ask, invalidate = AsyncMock(), Mock()
+    holder = Mock(spec=SearchV2Holder)
+    session = _session([])
+    coordinator = sync.SearchV2Coordinator(
+        MagicMock(return_value=session), holder, ask, invalidate, build_enabled=True
+    )
+    try:
+        coordinator.resync()
+        await _settle(coordinator)
+        assert ask.await_count == 1
+        coordinator.receive_access(None, 1, "search_v2_access_changed", "")
+        coordinator.receive_ready(None, 1, sync.READY_CHANNEL, "out-of-order")
+        await _settle(coordinator)
+        assert ask.await_count == 1
+        invalidate.assert_called_once_with()
+        coordinator.receive_changed(None, 1, "search_v2_content_changed", "")
+        await _settle(coordinator)
+        assert ask.await_count == 2
+    finally:
+        await coordinator.close()
+
+
 async def test_build_signal_is_isolated_from_v1_and_other_deployments() -> None:
     """A second deployment in this namespace must never signal the first or v1."""
     for deployment in ("prod", "dev"):

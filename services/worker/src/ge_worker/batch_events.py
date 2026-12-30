@@ -10,7 +10,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
@@ -36,6 +36,7 @@ from ge_api.services.identity import tombstoned
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL
 from ge_cli_core.scrubber import scrub
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as PLUGIN_JOB_PREFIX
+from ge_core.adapters.cloud_run_jobs import CloudRunJobs
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.live_relay import job_notice, relay_notice, relay_subject
@@ -53,6 +54,7 @@ from ge_worker.gateway_key_runs import (
     run_summary_id,
 )
 from ge_worker.refinement_ends import RefinementEnds
+from ge_worker.search_v2 import execution_subject
 
 logger = logging.getLogger(__name__)
 
@@ -500,6 +502,28 @@ RUN_EVENTS = Route(
     ),
 )
 
+
+def run_events(search: CloudRunJobs | None) -> Route:
+    """Attach the configured Search job to the existing Cloud Run subscription."""
+    if search is None:
+        return RUN_EVENTS
+
+    async def notify(session: AsyncSession, names: set[str]) -> None:
+        """Notify exact Search waiters in the transaction that records plugin looks."""
+        for name in names:
+            try:
+                execution = search.execution_name(name)
+            except ValueError:
+                continue
+            await session.execute(
+                sa.select(
+                    sa.func.pg_notify(QUEUE_CHANNEL, execution_subject(execution))
+                )
+            )
+
+    return replace(RUN_EVENTS, store=notify)
+
+
 PLUGIN_BATCH_EVENTS = Route(
     "plugin-batch",
     plugin_batch_job,
@@ -645,12 +669,14 @@ async def build_event_consumer(
     sessionmaker: async_sessionmaker[AsyncSession],
     wake: Wake,
     ends: RefinementEnds | None = None,
+    *,
+    search: CloudRunJobs | None = None,
 ) -> EventConsumer | None:
     """The consumer of the subscriptions *worker* names, pulling as the Batch worker
     account; None when it names none. *ends* books the refinement jobs."""
     paths = (
         (BATCH_EVENTS, worker.batch_events_subscription),
-        (RUN_EVENTS, worker.run_events_subscription),
+        (run_events(search), worker.run_events_subscription),
         (PLUGIN_BATCH_EVENTS, worker.plugin_batch_events_subscription),
         (RELAY_EVENTS, worker.relay_events_subscription),
         (GATEWAY_CALL_EVENTS, worker.gateway_calls_subscription),

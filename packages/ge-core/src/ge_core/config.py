@@ -8,6 +8,7 @@ import re
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
@@ -946,6 +947,14 @@ class RunnerPublicationSettings(BaseModel):
     build_work_dir: Path | None = None
 
 
+class SearchBuildCoordinates(TypedDict):
+    """The configured Cloud Run job, including its full parent."""
+
+    project: str
+    region: str
+    job: str
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -994,6 +1003,34 @@ class Settings(BaseSettings):
     #: Enable listings on the main VM; isolated dev uses its own worker without
     #: this switch, while other local workers read the shared rows.
     cli_model_listing_enabled: bool = False
+
+    search_v2_build_enabled: bool = False
+    search_v2_build_project: str = ""
+    search_v2_build_region: str = ""
+    search_v2_build_job: str = ""
+
+    @field_validator("search_v2_build_enabled", mode="before")
+    @classmethod
+    def blank_build_switch(cls, value: object) -> object:
+        """An empty opt-in keeps builds off."""
+        return False if isinstance(value, str) and not value.strip() else value
+
+    @property
+    def search_v2_build_coordinates(self) -> SearchBuildCoordinates | None:
+        """Keep the job available for outstanding waits and cleanup after opt-out."""
+        target = SearchBuildCoordinates(
+            project=self.search_v2_build_project.strip(),
+            region=self.search_v2_build_region.strip(),
+            job=self.search_v2_build_job.strip(),
+        )
+        return target if all(target.values()) else None
+
+    @property
+    def search_v2_build_target(self) -> SearchBuildCoordinates | None:
+        """The job allowed to receive new build requests."""
+        return (
+            self.search_v2_build_coordinates if self.search_v2_build_enabled else None
+        )
 
     @field_validator("openrouter_base_url")
     @classmethod

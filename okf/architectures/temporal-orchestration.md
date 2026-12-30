@@ -225,17 +225,19 @@ Each build gets one attempt (`ONE_ATTEMPT`), and the workflow runs a failed one 
 a 2 min gap, as that note describes.
 
 The same queue runs `SearchV2IndexWorkflow` under a separate ID, by default
-`search-v2/catalog-search-index.<deployment>`. Matching
-`CatalogSearchIndexWorkflow` (behind `workflow.patched("search-v2-batched-backoff-v1")`
-so pre-patch histories replay cleanly), it waits 60 s (`BUILD_GAP`) before each
-pass so a burst of changes shares one snapshot, and an `ask` during the activity
-requests one more pass. Each `search_v2_build` activity gets one attempt
-(`ONE_ATTEMPT`) and on failure waits `wait_after_failure` plus a 2 min
-`FAILED_BUILD_GAP` while carrying its failure count across continue-as-new when
-Temporal suggests it. `SearchV2Activities.build()` remains registered so
-existing histories replay, and currently returns immediately without checking
-or building so in-flight workflows drain cleanly pending Cloud Run Job offload
-([Search v2](catalog-search-index.md#publishing-and-refreshing-search-v2)).
+`search-v2/catalog-search-index.<deployment>`. The `search-v2-batched-backoff-v1`
+patch batches asks for 60 s before a normal pass. After a failure the workflow
+waits for an ask or exponential backoff, then waits a 2 min `FAILED_BUILD_GAP`.
+It carries the failure count across continue-as-new when Temporal suggests it.
+
+The `search-v2-cloud-run-v1` patch gives `search_v2_build` one launch attempt
+(`ONE_ATTEMPT`). Older calls without a launch argument drain. Temporal records
+the execution name and target generation so `search_v2_wait` can retry
+(`RESTART_SAFE`) with the [original deadline](../runbooks/worker-loop.md#search-v2-builds).
+If the launch result is lost, the workflow waits out that deadline before
+failure recovery. A duplicate execution is still possible if Cloud Run accepted
+the request. The [next pass](catalog-search-index.md#publishing-and-refreshing-search-v2)
+checks publication before launching again.
 
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so

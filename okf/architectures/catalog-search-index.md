@@ -48,6 +48,7 @@ covers:
   - "services/api/src/ge_api/services/search_v2_sync.py"
   - "services/api/tests/test_search_v2_sync.py"
   - "services/worker/src/ge_worker/search_v2.py"
+  - "services/worker/tests/test_search_v2_activities.py"
   - "services/worker/src/ge_worker/search_v2_build_job.py"
   - "services/worker/tests/test_search_v2_build_job.py"
   - "services/worker/src/ge_worker/workflows/search_v2.py"
@@ -167,16 +168,18 @@ permission checks.
 
 ## Publishing and refreshing Search v2
 
-After both CAS writes, the worker inserts the manifest fields and digest into
+After both CAS writes, the Cloud Run task inserts the manifest fields and digest into
 `search_v2_index_versions` and sends the digest on `search_v2_index_ready`
 in the same transaction. Repeating the digest leaves its row unchanged.
 Migration `e7c153e1bd42` creates the table and its lookup index. The v1
 worker prunes rows in its own table, `catalog_search_indexes`.
 
 Each API process subscribes before checking for a stored pair. On the
-first connection and each reconnect, `resync()` starts a load in the
-background without waking the build checker. Startup can proceed without a
-pair. Both reads match schema, normalizer and taxonomy versions. They choose
+first connection and each reconnect, `resync()` starts a background load.
+When [automatic builds](../runbooks/main-vm.md#search-v2-build-job) are
+enabled, it also checks for a missing or outdated pair and requests a build
+if needed. Startup can proceed without a pair. Both reads match schema,
+normalizer and taxonomy versions. They choose
 the highest content generation, breaking ties by latest build time and then
 greatest manifest digest. A late build of an older snapshot cannot win
 by finishing last.
@@ -186,16 +189,16 @@ The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) runs
 `publish_and_announce`. The command exits on failure. Its `--selftest`
 checks imports without publishing.
 
-Search v2 build requests and in-process worker execution remain paused
-(after the 2026-12-29 outage at `publish_search_v2_index`) pending Cloud
-Run Job offload. `SearchV2Coordinator.receive_changed()` returns without
-waking the asker, and `SearchV2Activities.build()` returns immediately so
-in-flight [control workflows](temporal-orchestration.md) drain cleanly.
-When signaled, `SearchV2IndexWorkflow` waits 60 s (`BUILD_GAP`) so a burst
-of changes shares one pass, runs one attempt (`ONE_ATTEMPT`) per pass, and
-backs off via `wait_after_failure` plus a 2 min `FAILED_BUILD_GAP` on
-failure. The v1 `CatalogSearchHolder` and `CatalogSearchIndexWorkflow`
-remain active. A ready notice still prompts a fresh lookup, so its payload
+The API and control worker require `GE_SEARCH_V2_BUILD_ENABLED=true`
+and a nonblank project, job and region for new work. With builds enabled,
+content changes signal the [deployment workflow](temporal-orchestration.md).
+Before launch the worker checks whether a build is still due. After Cloud Run
+reports success, the latest compatible manifest must cover the prelaunch
+content generation. A newer revision still awaiting publication or an
+`ask` during the pass schedules another check.
+
+The v1 `CatalogSearchHolder` and `CatalogSearchIndexWorkflow` remain active.
+A ready notice prompts a fresh lookup even with builds off, so its payload
 cannot choose the pair. Failed loads retry with backoff.
 See [live events](live-events.md) for access changes and subscriber wakes.
 

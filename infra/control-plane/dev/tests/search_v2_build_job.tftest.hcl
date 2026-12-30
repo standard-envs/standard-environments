@@ -49,6 +49,12 @@ override_resource {
   values          = { id = "projects/test/roles/geSearchV2Cas" }
 }
 
+override_resource {
+  target          = google_project_iam_custom_role.search_v2_execution
+  override_during = plan
+  values          = { id = "projects/test/roles/geSearchV2Execution" }
+}
+
 run "build_job" {
   command = plan
 
@@ -135,6 +141,11 @@ run "build_job" {
       && google_cloud_run_v2_job_iam_member.runtime_runs_search_v2["ge-dev-main"].name == "ge-search-v2-build"
       && google_cloud_run_v2_job_iam_member.runtime_runs_search_v2["ge-dev-main"].role == "roles/run.invoker"
       && google_cloud_run_v2_job_iam_member.runtime_runs_search_v2["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
+      && google_project_iam_custom_role.search_v2_execution["ge-dev-main"].permissions == toset(["run.executions.get", "run.executions.cancel"])
+      && google_cloud_run_v2_job_iam_member.runtime_follows_search_v2["ge-dev-main"].name == "ge-search-v2-build"
+      && google_cloud_run_v2_job_iam_member.runtime_follows_search_v2["ge-dev-main"].location == "us-east1"
+      && google_cloud_run_v2_job_iam_member.runtime_follows_search_v2["ge-dev-main"].role == "projects/test/roles/geSearchV2Execution"
+      && google_cloud_run_v2_job_iam_member.runtime_follows_search_v2["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
       && google_cloud_run_v2_job_iam_member.deployer_updates_search_v2["ge-dev-main"].name == "ge-search-v2-build"
       && google_cloud_run_v2_job_iam_member.deployer_updates_search_v2["ge-dev-main"].role == "roles/run.developer"
       && google_cloud_run_v2_job_iam_member.deployer_updates_search_v2["ge-dev-main"].member == "serviceAccount:ge-dev-deployer@test.iam.gserviceaccount.com"
@@ -161,6 +172,8 @@ run "no_job_without_main" {
       && length(google_storage_bucket_iam_member.search_v2_builder) == 0
       && length(google_project_iam_custom_role.search_v2_cas) == 0
       && length(google_cloud_run_v2_job_iam_member.runtime_runs_search_v2) == 0
+      && length(google_project_iam_custom_role.search_v2_execution) == 0
+      && length(google_cloud_run_v2_job_iam_member.runtime_follows_search_v2) == 0
       && length(google_cloud_run_v2_job_iam_member.deployer_updates_search_v2) == 0
       && length(google_service_account_iam_member.deployer_acts_as_search_v2_builder) == 0
       && output.search_v2_builder_database_user == null

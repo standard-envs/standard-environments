@@ -189,6 +189,10 @@ Isolate the build from the control worker in a one-shot Cloud Run job
 after the worker stall on 2026-12-29. Provision the job and release its
 image separately from enabling automatic builds
 ([STA-1347](https://linear.app/standard-environments/issue/STA-1347)).
+Keep builds off by default. Give Temporal one launch attempt per pass
+and retain the execution name so a replacement worker can resume waiting.
+Require both successful execution and a compatible publication covering
+the requested generation. An audit event prompts a read of the execution.
 
 Open and check the compatible pair before swapping one reader reference.
 A failed load must never expose half a generation or replace a newer one

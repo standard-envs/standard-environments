@@ -277,8 +277,11 @@ stop() {
 apply() {
   local release="$1" commit registry image repository ref sql temporal sidecar refs=()
   local plugin_project plugin_account plugin_job plugin_region
-  local sandbox_key sandbox_value
-  local sandbox_keys=(
+  local optional_key optional_value
+  local optional_keys=(
+    GE_SEARCH_V2_BUILD_PROJECT
+    GE_SEARCH_V2_BUILD_JOB
+    GE_SEARCH_V2_BUILD_REGION
     GE_SANDBOX_PROJECT
     GE_SANDBOX_SUBNETWORK
     GE_SANDBOX_LAUNCHER_ACCOUNT
@@ -338,9 +341,9 @@ apply() {
       "GE_PLUGIN_RUN_REGION=${plugin_region}"
     )
     [[ -z "${sidecar}" ]] || lines+=("GE_GCPBATCH__EGRESS_SIDECAR_IMAGE=${sidecar}")
-    for sandbox_key in "${sandbox_keys[@]}"; do
-      sandbox_value="$(conf "${sandbox_key}")"
-      [[ -z "${sandbox_value}" ]] || lines+=("${sandbox_key}=${sandbox_value}")
+    for optional_key in "${optional_keys[@]}"; do
+      optional_value="$(conf "${optional_key}")"
+      [[ -z "${optional_value}" ]] || lines+=("${optional_key}=${optional_value}")
     done
     printf '%s\n' "${lines[@]}" >"${ROOT}/deploy.env.new"
   )

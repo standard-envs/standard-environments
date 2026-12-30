@@ -63,6 +63,7 @@ from ge_api.services.worker_wakes import (
 )
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
+from ge_core.adapters.cloud_run_jobs import CloudRunJobs
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import IdentityBackend, TemporalSettings, get_settings
@@ -651,10 +652,11 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             services.storage,
             services.settings.data_dir / "catalog-search-build",
         )
+        coordinates = services.settings.search_v2_build_coordinates
         search_v2 = SearchV2Activities(
             sessionmaker,
-            services.storage,
-            services.settings.data_dir / "search-v2-build",
+            CloudRunJobs(**coordinates) if coordinates else None,
+            enabled=services.settings.search_v2_build_target is not None,
         )
         analyze_rebuild = AnalyzeRebuildActivities(sessionmaker)
         task_qa = TaskQaActivities(
@@ -699,6 +701,8 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     *analyze_rebuild.all(),
                     *catalog_search.all(),
                     search_v2.build,
+                    search_v2.wait,
+                    search_v2.cancel,
                     *gateway_cleanup.all(),
                 ],
                 registration.queues.get(scope, _EMPTY_QUEUE),
@@ -934,8 +938,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 if "control" in queues and service.cli_model_listing_enabled
                 else None
             )
-            # Provider events set a row's look and wake its workflow; with no
-            # subscription configured the provider reconcile finds every change.
+            # Provider events mark row looks or wake the exact Search execution.
             events = (
                 await build_event_consumer(
                     settings,
@@ -943,6 +946,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     sessionmaker,
                     activities.wake,
                     service.refinement_ends,
+                    search=search_v2.jobs,
                 )
                 if "control" in queues
                 else None

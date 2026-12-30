@@ -15,7 +15,10 @@ from ge_api.db.tables import SearchV2IndexVersion
 from ge_api.services import search_v2_build as build
 from ge_api.services.catalog_search import _OnePass
 from ge_api.services.search_v2_reader import SearchV2Holder, SearchV2Unavailable
-from ge_api.services.search_v2_revisions import read_search_v2_revisions
+from ge_api.services.search_v2_revisions import (
+    SearchV2Revisions,
+    read_search_v2_revisions,
+)
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -43,16 +46,21 @@ async def latest_compatible_search_v2_manifest(
     )
 
 
-async def search_v2_build_owed(session: AsyncSession) -> bool:
-    """Check for a missing compatible pair or changes beyond its snapshot."""
-    row = await latest_compatible_search_v2_manifest(session)
+async def search_v2_build_owed(
+    session: AsyncSession,
+    *,
+    revisions: SearchV2Revisions | None = None,
+    row: SearchV2IndexVersion | None = None,
+) -> bool:
+    """Reuse the launch revisions or the compatible row selected during verification."""
+    if row is None:
+        row = await latest_compatible_search_v2_manifest(session)
     if row is None:
         return True
     manifest = build.SearchV2Manifest.model_validate(row, from_attributes=True)
-    return (
-        build.needs_rebuild(manifest, await read_search_v2_revisions(session))
-        is not None
-    )
+    if revisions is None:
+        revisions = await read_search_v2_revisions(session)
+    return build.needs_rebuild(manifest, revisions) is not None
 
 
 async def publish_and_announce(
@@ -85,19 +93,23 @@ class SearchV2Coordinator:
         holder: SearchV2Holder,
         ask_for_build: Callable[[], Awaitable[None]],
         invalidate: Callable[[], None],
+        *,
+        build_enabled: bool = False,
     ) -> None:
         """Keep revision checks independent of slow or failed loads."""
         self._sessions = sessions
         self._holder = holder
         self._invalidate = invalidate
+        self._build_enabled = build_enabled
         self._loader = _OnePass(self._load, "loading Search v2")
         self._checker = _OnePass(self._check, "checking Search v2 revisions")
         self._asker = _OnePass(ask_for_build, "requesting a Search v2 build")
 
     def resync(self) -> None:
-        """Reload any published pair after LISTEN subscribes; builds stay paused."""
+        """Reload after LISTEN subscribes and recover missed build requests."""
         self._loader.wake()
-        # Paused after 2026-12-29 outage (search_v2_build.py:288), pending chunking.
+        if self._build_enabled:
+            self._checker.wake()
 
     async def _check(self) -> None:
         """Release the session before asking Temporal to start work."""
@@ -123,9 +135,9 @@ class SearchV2Coordinator:
     def receive_changed(
         self, _connection: object, _pid: int, _channel: str, _payload: str
     ) -> None:
-        """Ignore content notices while Search v2 builds stay paused."""
-        # Paused after 2026-12-29 outage (search_v2_build.py:288), pending chunking.
-        return
+        """Ask the deployment workflow to batch committed content changes."""
+        if self._build_enabled:
+            self._asker.wake()
 
     def receive_ready(
         self, _connection: object, _pid: int, _channel: str, _payload: str

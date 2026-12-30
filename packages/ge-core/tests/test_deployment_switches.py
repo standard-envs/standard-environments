@@ -229,7 +229,7 @@ def test_env_names_derive_from_scope_and_field() -> None:
 
 def hidden_controls(model: type[BaseModel], prefix: str) -> list[str]:
     """Env names of every bool field defaulting False, nested models included."""
-    names = []
+    names: list[str] = []
     for name, field in model.model_fields.items():
         env = f"{prefix}{name.upper()}"
         annotation = field.annotation
@@ -253,3 +253,31 @@ def undeclared(names: list[str]) -> list[str]:
 def test_every_hidden_core_control_declares_where_it_is_on() -> None:
     """Every core bool defaulting off has a row, so the next switch costs one."""
     assert undeclared(hidden_controls(Settings, "GE_")) == []
+
+
+def test_search_build_requires_opt_in_and_complete_coordinates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """VM metadata alone cannot authorize builds, even after a rollback."""
+    monkeypatch.chdir(tmp_path)
+    target = {"project": "test", "region": "us-east1", "job": "ge-search-v2-build"}
+    for name, value in target.items():
+        monkeypatch.setenv(f"GE_SEARCH_V2_BUILD_{name.upper()}", value)
+    switch = "GE_SEARCH_V2_BUILD_ENABLED"
+    monkeypatch.setenv(switch, "true")
+    assert Settings().search_v2_build_target == target
+    for name in target:
+        with monkeypatch.context() as env:
+            key = f"GE_SEARCH_V2_BUILD_{name.upper()}"
+            env.delenv(key)
+            assert Settings().search_v2_build_target is None
+            env.setenv(key, "  ")
+            assert Settings().search_v2_build_target is None
+    monkeypatch.delenv(switch)
+    assert Settings().search_v2_build_target is None
+    for value in ("false", "", "  "):
+        monkeypatch.setenv(switch, value)
+        settings = Settings()
+        assert settings.search_v2_build_target is None
+        assert settings.search_v2_build_coordinates == target
