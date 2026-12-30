@@ -30,6 +30,13 @@ const form = {
 };
 const expired = { ...form, roles: null, mapped: null, gates: null, fields: [], actions: [], refused: note("Map the workflow again.") };
 
+const unavailable = { status: 503, detail: "Refinement is unavailable. Try again later." };
+const conflict = { status: 409, detail: "Build unavailable." };
+const rejections = [
+  conflict,
+  { status: 503, detail: "Refinement is unavailable, so nothing was sent. Try again later." },
+];
+
 /** The eval page with a retry offer and a child on success. */
 function app(status = "failed") {
   const state = {
@@ -38,7 +45,7 @@ function app(status = "failed") {
     requestedRetryForm: false,
     readStatus: 200,
     sent: [] as Record<string, unknown>[],
-    postStatus: 200 as number | "dropped",
+    postFailure: null as { status: number; detail: string } | "dropped" | null,
   };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -50,9 +57,9 @@ function app(status = "failed") {
     }
     if (url.endsWith(`/evals/${EVAL}/retry`) && init?.method === "POST") {
       state.sent.push(JSON.parse(String(init.body)));
-      if (state.postStatus === "dropped") throw new TypeError("Failed to fetch");
-      if (state.postStatus === 503) return Response.json({}, { status: 503 });
-      if (state.postStatus === 409) return Response.json({ detail: "Build unavailable." }, { status: 409 });
+      const failure = state.postFailure;
+      if (failure === "dropped") throw new TypeError("Failed to fetch");
+      if (failure) return Response.json({ detail: failure.detail }, { status: failure.status });
       return Response.json(evalDocument({ id: "eval-child", retry_of: EVAL }));
     }
     throw new Error(`Unexpected URL ${url}`);
@@ -89,9 +96,12 @@ it.each([
   expect(screen.queryByRole("region", { name: "Retry team build" })).toBeNull();
 });
 
-it.each([503, "dropped"] as const)("recovers the same request after a %s response and reload, linking the child", async (status) => {
+it.each([
+  ["an ambiguous 503", unavailable],
+  ["a dropped connection", "dropped"],
+] as const)("recovers the same request after %s and reload, linking the child", async (_, failure) => {
   const state = app();
-  state.postStatus = status;
+  state.postFailure = failure;
   const page = open();
   expect(page.container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
   const send = await screen.findByRole("button", { name: "Retry build" });
@@ -108,7 +118,7 @@ it.each([503, "dropped"] as const)("recovers the same request after a %s respons
     id: expect.stringMatching(/^[a-f0-9-]{36}$/), image_timeout_minutes: null, repair_rounds: 0,
   });
   page.unmount();
-  state.postStatus = 200;
+  state.postFailure = null;
   open();
   const recover = await screen.findByRole("button", { name: "Recover retry" });
   expect(screen.queryByLabelText("Repair rounds per task")).toBeNull();
@@ -119,22 +129,50 @@ it.each([503, "dropped"] as const)("recovers the same request after a %s respons
   expect(state.sent[1]).toEqual(state.sent[0]);
 });
 
-it("preserves the original settings through a rejected recovery and subsequent map expiry", async () => {
+it.each(rejections)("keeps limits editable after a definite $status rejection and reload", async (rejection) => {
   const state = app();
-  state.postStatus = 503;
+  state.postFailure = rejection;
+  const page = open();
+  const send = await screen.findByRole("button", { name: "Retry build" });
+  fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
+  fireEvent.click(send);
+  const alert = await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry build" })).toBeEnabled();
+  expect(screen.getByLabelText("Repair rounds per task")).toBeEnabled();
+  expect(screen.getByLabelText("Repair rounds per task")).toHaveValue(0);
+  expect(alert).toHaveTextContent(rejection.detail);
+  page.unmount();
+
+  state.postFailure = null;
+  open();
+  const limit = await screen.findByLabelText("Repair rounds per task");
+  expect(limit).toHaveValue(0);
+  expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
+  fireEvent.change(limit, { target: { value: "3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  expect(await screen.findByRole("link", { name: "Open retry" })).toBeVisible();
+  expect(state.sent[1]).toEqual({ id: state.sent[0].id, repair_rounds: 3 });
+});
+
+it.each(rejections)("preserves the original settings through a $status recovery rejection and map expiry", async (rejection) => {
+  const state = app();
+  state.postFailure = unavailable;
   const page = open();
   await screen.findByRole("button", { name: "Retry build" });
   fireEvent.change(screen.getByLabelText("Build each image"), { target: { value: "" } });
   fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(/already be under way/);
-  state.postStatus = 409;
+  state.postFailure = rejection;
   fireEvent.click(screen.getByRole("button", { name: "Recover retry" }));
-  expect(await screen.findByText("Build unavailable.")).toBeVisible();
+  expect(await screen.findByText(rejection.detail)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Recover retry" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull();
   expect(state.sent[1]).toEqual(state.sent[0]);
   page.unmount();
 
-  state.postStatus = 200;
+  state.postFailure = null;
   state.offer = expired;
   const reopened = open();
   expect(await screen.findByRole("alert")).toHaveTextContent("Map the workflow again.");
@@ -153,7 +191,7 @@ it("preserves the original settings through a rejected recovery and subsequent m
 
 it("opens a separate draft for changed limits without launching another build on Start over", async () => {
   const state = app();
-  state.postStatus = 503;
+  state.postFailure = unavailable;
   const page = open();
   await screen.findByRole("button", { name: "Retry build" });
   fireEvent.change(screen.getByLabelText("Repair rounds per task"), { target: { value: "0" } });
@@ -162,7 +200,7 @@ it("opens a separate draft for changed limits without launching another build on
   expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull();
   page.unmount();
 
-  state.postStatus = 200;
+  state.postFailure = null;
   open();
   fireEvent.click(await screen.findByRole("button", { name: "Start over" }));
   expect(await screen.findByLabelText("Repair rounds per task")).toHaveValue(0);
@@ -179,7 +217,7 @@ it("opens a separate draft for changed limits without launching another build on
 
 it("does not offer recovery for a rejected retry after the map expires", async () => {
   const state = app();
-  state.postStatus = 409;
+  state.postFailure = conflict;
   const page = open();
   fireEvent.click(await screen.findByRole("button", { name: "Retry build" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Build unavailable.");
