@@ -1071,7 +1071,7 @@ A Codex reader asked to finalize a turn waits until it has read through the end 
 When a newer Codex rollout file appears while the previously tailed rollout still has unread
 bytes at the same `(device, inode)`, `CodexNativeTailer` drains the previous rollout first
 with `flush_pending=True` (flushing complete pending turns while leaving unterminated partial
-EOF bytes buffered, and falling through to the newer file if no progress is made) and marks
+EOF bytes buffered, and falling through to the newer file if no progress is made or draining fails) and marks
 unread input so the next poll switches cleanly. Across rollout switches, file rotations, and
 durable restarts, both `CodexNativeTailer` and `RawTextNativeTailer` carry prior token and cost
 baselines into projectors that support `restore_totals` (`UniversalProjector`, which prices

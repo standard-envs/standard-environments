@@ -184,6 +184,7 @@ class CodexNativeTailer:
         try:
             if prev_drain is not None:
                 prev_source, prev_fd, prev_stat, prev_offset = prev_drain
+                drained: NativeTailResult | None = None
                 try:
                     drained = self._tail_open_file(
                         trial,
@@ -195,12 +196,18 @@ class CodexNativeTailer:
                         flush_pending=True,
                         resume=resume,
                     )
+                except (TailLimitError, OSError):
+                    drained = None
                 finally:
                     os.close(prev_fd)
-                progressed = bool(drained.projection.steps) or (
-                    drained.cursor is not None and drained.cursor.offset > prev_offset
+                progressed = drained is not None and (
+                    bool(drained.projection.steps)
+                    or (
+                        drained.cursor is not None
+                        and drained.cursor.offset > prev_offset
+                    )
                 )
-                if progressed:
+                if drained is not None and progressed:
                     drained.has_unread_input = True
                     drained.source_exhausted = False
                     return drained

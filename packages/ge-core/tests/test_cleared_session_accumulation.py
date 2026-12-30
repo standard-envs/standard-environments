@@ -431,3 +431,28 @@ def test_codex_rollout_switch_does_not_degrade_on_unterminated_partial_line(
     drained = pub.drain(trial, job_id=job_id, agent_name="codex")
     assert drained.state is LiveStreamState.RUNNING
     assert [s["message"] for s in read_steps(trial)] == ["s1", "s2"]
+
+
+def test_codex_rollout_switch_falls_through_when_old_rollout_tail_is_corrupt(
+    tmp_path: Path,
+) -> None:
+    """A corrupt unread tail in an old rollout falls through to the newer rollout."""
+    trial = tmp_path / "codex__corrupt_old"
+    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
+    sessions.mkdir(parents=True)
+    job_id = uuid4()
+    r1 = sessions / "rollout-1.jsonl"
+    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
+
+    pub = LiveTrialPublisher(tailer=CodexNativeTailer(estimate_cost=_per_100_cost))
+    pub.publish(trial, job_id=job_id, agent_name="codex")
+
+    # Append corrupt JSON to the superseded rollout while rollout-2 starts cleanly.
+    with r1.open("a") as stream:
+        stream.write("{corrupt-json\n")
+    r2 = sessions / "rollout-2.jsonl"
+    r2.write_text("\n".join(_codex_rollout_session("t2", "s2", 15, 5)) + "\n")
+
+    drained = pub.drain(trial, job_id=job_id, agent_name="codex")
+    assert drained.state is LiveStreamState.RUNNING
+    assert [s["message"] for s in read_steps(trial)] == ["s1", "s2"]
