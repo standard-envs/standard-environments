@@ -489,3 +489,85 @@ def test_cost_disarms_litellm_dotenv_before_litellm_imports(
             sys.modules["litellm"] = saved
 
     assert fake.modes == [expected]
+
+
+@pytest.mark.parametrize("model", ["gpt-6.3-astra", "openai/gpt-6.3-astra"])
+@pytest.mark.parametrize(
+    ("prompt", "expected"), [(272_000, 2.244), (272_001, 4.388016)]
+)
+def test_astra_published_context_tier(model: str, prompt: int, expected: float) -> None:
+    """The whole prompt pays its context tier, including cached and written tokens."""
+    usage = {
+        "input_tokens": prompt,
+        "output_tokens": 5_000,
+        "cached_input_tokens": 20_000,
+        "cache_write_input_tokens": 10_000,
+    }
+    assert live_cost.estimate_live_cost(model, usage) == pytest.approx(expected)
+    assert (
+        live_cost.estimate_live_cost(model, {**usage, "cache_write_1h_input_tokens": 1})
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "gemini/gemini-helium",
+        "vertex_ai/gemini-helium",
+        "gemini-api://gemini-helium-high",
+    ],
+)
+def test_helium_published_rates(model: str) -> None:
+    """Helium prices fresh, cached and output tokens but not cache writes."""
+    usage = {
+        "input_tokens": 1_000_000,
+        "cached_input_tokens": 200_000,
+        "output_tokens": 100_000,
+    }
+    assert live_cost.estimate_live_cost(model, usage) == pytest.approx(1.965)
+    assert (
+        live_cost.estimate_live_cost(model, {**usage, "cache_write_input_tokens": 1})
+        is None
+    )
+
+
+def test_astra_fallback_does_not_override_bundled_or_other_providers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bundled OpenAI row wins, and unrelated providers cannot borrow its fallback."""
+    usage = {"input_tokens": 1000, "output_tokens": 100}
+    assert live_cost.estimate_live_cost("other/gpt-6.3-astra", usage) is None
+    monkeypatch.setitem(
+        live_cost.litellm.model_cost,
+        "gpt-6.3-astra",
+        {
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 2e-6,
+            "litellm_provider": "openai",
+            "mode": "chat",
+        },
+    )
+    assert live_cost._resolve_price(
+        live_cost.litellm.model_cost, "openai/gpt-6.3-astra"
+    )[:2] == ("gpt-6.3-astra", None)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "anthropic.gpt-6.3-astra",
+        "anthropic/gpt-6.3-astra",
+        "bedrock/gpt-6.3-astra",
+        "us.anthropic.gpt-6.3-astra",
+        "bedrock/us.anthropic.gpt-6.3-astra",
+    ],
+)
+def test_astra_does_not_borrow_anthropic_or_bedrock_fallback(model: str) -> None:
+    """Anthropic and Bedrock identities cannot borrow an OpenAI fallback price."""
+    assert (
+        live_cost.estimate_live_cost(
+            model, {"input_tokens": 1000, "output_tokens": 100}
+        )
+        is None
+    )
