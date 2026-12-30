@@ -249,8 +249,16 @@ def test_measured_cost_and_coverage_handle_estimates_and_unmeasured_calls() -> N
         "total_calls": 4,
         "unmeasured_call_trials": 1,
     }
+    priced_calls_row = {
+        **estimated_only,
+        "seat_name": "qa",
+        "priced_calls": 3,
+        "total_calls": 5,
+        "unmeasured_call_trials": 0,
+    }
     seats = {
-        s["seat_name"]: s for s in format_team_seats([estimated_only, mixed_calls])
+        s["seat_name"]: s
+        for s in format_team_seats([estimated_only, mixed_calls, priced_calls_row])
     }
     assert "cost_usd_mean" not in seats["lead"]
     assert "priced_calls" not in seats["lead"]
@@ -258,6 +266,7 @@ def test_measured_cost_and_coverage_handle_estimates_and_unmeasured_calls() -> N
     assert seats["lead"]["cost_priced_trials"] == 0
     assert seats["lead"]["cost_coverage"] == 1.0
     assert "cost_coverage" not in seats["dev"]
+    assert seats["qa"]["cost_coverage"] == 0.6
 
 
 def test_build_config_team_meta_distinguishes_absent_vs_conflicting_plans() -> None:
@@ -534,3 +543,73 @@ def test_team_parts_strip_forbidden_fields_private_paths_and_secrets() -> None:
         "team",
         "mixed",
     ]
+
+
+def test_planned_roster_metadata_bounded_and_unknown_drift() -> None:
+    """Planned `agent_options.seats` and `lineup_label` are capped per-config and
+    board-wide, and SQL `drifted=None` stays None (not False or True)."""
+    from types import SimpleNamespace
+
+    from ge_api.services.analyze_queries import MAX_CONFIG_SEATS, TEAM_SEATS
+    from ge_api.services.analyze_team import (
+        MAX_BOARD_META_SEATS,
+        MAX_LINEUP_LABEL_CHARS,
+    )
+
+    configs_meta = [{"key": f"cfg_{i:02d}"} for i in range(32)]
+    team_options: dict[str, dict[str, Any]] = {}
+    for i in range(32):
+        raw_seats = {
+            f"seat_{j:04d}": {
+                "cli": "claude-code",
+                "model": "anthropic/claude-opus-4-6",
+                "reasoning": "high",
+                "extra_blob": "x" * 2048,
+            }
+            for j in range(1024)
+        }
+        row = SimpleNamespace(
+            configuration=SimpleNamespace(
+                harness="team-harness",
+                model_provider="team-harness",
+                model_name=f"sha256:{i:064x}",
+                agent_options={"launcher": "hosted", "seats": raw_seats},
+            ),
+            original_configurations=[],
+        )
+        opt = extract_team_option(row)
+        assert opt is not None
+        assert len(opt["seats"]) == MAX_CONFIG_SEATS
+        assert all("extra_blob" not in s for s in opt["seats"].values())
+        team_options[f"cfg_{i:02d}"] = opt
+
+    meta = build_config_team_meta(configs_meta, team_options, [])
+    assert len(meta) == 32
+    total_seats = sum(len(entry["seats"]) for entry in meta.values())
+    assert total_seats == MAX_BOARD_META_SEATS
+    assert all(entry["n_seats"] == len(entry["seats"]) > 0 for entry in meta.values())
+    assert all(
+        len(entry["lineup_label"]) <= MAX_LINEUP_LABEL_CHARS for entry in meta.values()
+    )
+    assert len(json.dumps(meta)) < 300_000
+
+    unknown_row: dict[str, Any] = {
+        "config": "c1",
+        "seat_name": "big",
+        "role": "builder",
+        "labels": {},
+        "drifted": None,
+        "seat_trials": 1,
+        "scored_trials": 1,
+        "completed": 1,
+        "assigned_trials": 1,
+    }
+    assert format_team_seats([unknown_row])[0]["drifted"] is None
+    unknown_meta = build_config_team_meta(
+        [{"key": "c1"}], {"c1": {"seats": {"planned_only": {}}}}, [unknown_row]
+    )
+    assert unknown_meta["c1"]["seats"]["big"]["drifted"] is None
+    assert unknown_meta["c1"]["seats"]["planned_only"]["drifted"] is False
+    assert "WHERE tm.trial_id = ANY(ct.trial_ids)" in TEAM_SEATS
+    assert "ORDER BY tm.trial_id, tm.seat_name" in TEAM_SEATS
+    assert "WHEN bool_or(" in TEAM_SEATS and "THEN NULL" in TEAM_SEATS

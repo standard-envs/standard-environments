@@ -77,8 +77,8 @@
   details: "Round 16: added board-wide MAX_BOARD_SEAT_ROWS (160,000) cumulative cfg_trials final-join budget in TEAM_SEATS plus streaming ORDER BY root_trial_id subquery in config_seat_sample, verified on PG 18.7 (32x500x100: 320 seats, 160,000 joined rows, 1,843 ms, 0 disk spill; Limit stopped at 4,000 rows in 9.87 ms)"
 - note: "okf/architectures/analyze-board.md"
   by: "agy/sta-1840-analyze-team-parts"
-  at: "2026-12-30T01:44:37.178817Z"
+  at: "2026-12-30T02:33:28.551918Z"
   kind: reread
   status: pass
-  method: "read edited lines in analyze-board.md (L2064-2106) against analyze_stats.py (L1055-1080, L5800-5880), analyze_queries.py (L545-585), and docs_seed/analyze.json (L19); did not re-read unrelated sections"
-  details: "Round 16 local review: record per-task has_steps on multi-step tasks, strip has_steps on hidden tasks in _tasks_aliased, keep multi_step in workflow_modes when any visible task has_steps"
+  method: "read edited lines in analyze-board.md (L2064-2112) against analyze_queries.py (L485-585, L740-785), analyze_team.py (L1-538), and docs_seed/analyze.json (L18-20); did not re-read unrelated sections"
+  details: "Round 17: deterministic ANY(ct.trial_ids) ORDER BY tm.trial_id, tm.seat_name in config_seat_sample; tri-state drifted=NULL on oversized/compressed pairs without proven drift; board-wide MAX_BOARD_META_SEATS=1,000 and MAX_LINEUP_LABEL_CHARS=256 in configurations[*].team"

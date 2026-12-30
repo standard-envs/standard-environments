@@ -8,7 +8,12 @@ from decimal import Decimal
 from typing import Any
 
 from ge_api.schemas import WorkflowMode
-from ge_api.services.analyze_queries import MAX_BOARD_SEAT_TASK_SEATS
+from ge_api.services.analyze_queries import (
+    MAX_BOARD_SEAT_TASK_SEATS,
+    MAX_CONFIG_SEATS,
+    MAX_ROLE_LABEL_BYTES,
+    MAX_TEAM_TEXT_BYTES,
+)
 from ge_api.services.leaderboard_facets import lineup_labels
 from ge_api.services.leaderboard_workflows import safe_team_labels, safe_team_text
 from ge_api.services.trace_tool_metrics import TOOL_CLASS_NAMES
@@ -16,6 +21,12 @@ from ge_cli_core.team import TEAM_HARNESS
 
 #: Private seat fields that must never enter any Analyze board part (ADR-0111).
 FORBIDDEN_SEAT_FIELDS = frozenset({"startup_error", "trajectory_path", "trace_digest"})
+#: Board-wide seat-metadata cap in `["board"]` (2026-12-30: 32x1,024 planned seats
+#: serialized 8.36 MB; 1,000 covers 20x11 boards 4.5x over while staying ~180 KiB).
+MAX_BOARD_META_SEATS = 1_000
+#: Max characters per `configurations[*].team.lineup_label` (2026-12-30: bounds
+#: full-roster labels in `["board"]` across multi-config launches).
+MAX_LINEUP_LABEL_CHARS = 256
 #: Core per-task seat measures stored in compact `["team_seat_tasks"]` parts.
 SEAT_TASK_MEASURES: tuple[tuple[str, int], ...] = (
     ("cost_usd", 6),
@@ -31,11 +42,13 @@ SEAT_TASK_MEASURES: tuple[tuple[str, int], ...] = (
 
 def _num(value: Any, digits: int | None = None) -> float | int | None:
     """Convert numeric/Decimal values to finite JSON numbers, optionally rounded."""
-    if value is None or isinstance(value, bool):
-        return None
     if isinstance(value, Decimal):
         value = float(value)
-    if not isinstance(value, (int, float)) or not math.isfinite(value):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
         return None
     if digits is None:
         return value
@@ -47,8 +60,25 @@ def _int(value: Any) -> int:
     return 0 if value is None else int(value)
 
 
-_clean_labels = safe_team_labels
-_text = safe_team_text
+def _text(value: object) -> str | None:
+    """Public-safe stripped text bounded to `MAX_TEAM_TEXT_BYTES` UTF-8 bytes."""
+    cleaned = safe_team_text(value)
+    if cleaned is None or len(cleaned.encode("utf-8")) > MAX_TEAM_TEXT_BYTES:
+        return None
+    return cleaned
+
+
+def _clean_labels(value: object) -> dict[str, str]:
+    """Flat string labels bounded to `MAX_ROLE_LABEL_BYTES` JSON bytes."""
+    out: dict[str, str] = {}
+    used = 2
+    for key, text in safe_team_labels(value).items():
+        piece = len(key.encode("utf-8")) + len(text.encode("utf-8")) + 6
+        if used + piece > MAX_ROLE_LABEL_BYTES:
+            break
+        out[key] = text
+        used += piece
+    return out
 
 
 def _is_team_config_dict(entry: Mapping[str, Any]) -> bool:
@@ -69,6 +99,24 @@ def _is_team_config_dict(entry: Mapping[str, Any]) -> bool:
     return False
 
 
+def _bounded_planned_seats(raw_seats: Any) -> dict[str, dict[str, str | None]]:
+    """Copy at most `MAX_CONFIG_SEATS` sanitized planned seat hints, sorted."""
+    if not isinstance(raw_seats, Mapping):
+        return {}
+    by_safe: dict[str, Any] = {}
+    for raw_key, raw_val in raw_seats.items():
+        if (safe := _text(raw_key)) is not None:
+            by_safe.setdefault(safe, raw_val)
+    fields = ("cli", "model", "reasoning", "harness_version")
+    return {
+        safe: (
+            {f: _text(val.get(f)) for f in fields} if isinstance(val, Mapping) else {}
+        )
+        for safe in sorted(by_safe)[:MAX_CONFIG_SEATS]
+        for val in (by_safe[safe],)
+    }
+
+
 def extract_team_option(
     row: Any, included_digests: Collection[str] | None = None
 ) -> dict[str, Any] | None:
@@ -84,44 +132,40 @@ def extract_team_option(
             included_digests is None or item.get("configuration_id") in included_digests
         )
     ]
-    cfg_dict = {
-        "harness": cfg.harness,
-        "model_provider": cfg.model_provider,
-        "agent_options": options,
-    }
-    if raw_originals and included_digests is not None:
-        is_team = any(_is_team_config_dict(item) for item in originals)
-    else:
-        is_team = _is_team_config_dict(cfg_dict) or any(
-            _is_team_config_dict(item) for item in originals
+    is_team = any(_is_team_config_dict(item) for item in originals)
+    if not (raw_originals and included_digests is not None):
+        is_team = is_team or _is_team_config_dict(
+            {
+                "harness": cfg.harness,
+                "model_provider": cfg.model_provider,
+                "agent_options": options,
+            }
         )
     if not is_team:
         return None
     raw_seats = options.get("seats")
     launcher = _text(options.get("launcher"))
-    outer_harness = _text(options.get("outer_harness"))
-    lineup_digest = _text(options.get("lineup_digest"))
+    outer = _text(options.get("outer_harness"))
+    digest = _text(options.get("lineup_digest"))
     if (
-        lineup_digest is None
+        digest is None
         and isinstance(cfg.model_name, str)
         and cfg.model_name.startswith("sha256:")
     ):
-        lineup_digest = cfg.model_name
+        digest = cfg.model_name
     if launcher is None:
         if cfg.harness == TEAM_HARNESS:
             launcher = "hosted"
         elif raw_seats == "Mixed":
             launcher = "mixed"
-        elif outer_harness is not None or (
-            isinstance(raw_seats, Mapping) and raw_seats
-        ):
+        elif outer is not None or (isinstance(raw_seats, Mapping) and raw_seats):
             launcher = "package"
     return {
-        "lineup_digest": None if raw_seats == "Mixed" else lineup_digest,
+        "lineup_digest": None if raw_seats == "Mixed" else digest,
         "launcher": launcher,
-        "outer_harness": outer_harness,
+        "outer_harness": outer,
         "mixed_lineups": raw_seats == "Mixed",
-        "seats": dict(raw_seats) if isinstance(raw_seats, Mapping) else {},
+        "seats": _bounded_planned_seats(raw_seats),
     }
 
 
@@ -153,90 +197,103 @@ def _tool_mix(row: Mapping[str, Any]) -> dict[str, float] | None:
     return mix or None
 
 
-#: Numeric metric specs formatted on seat rollups.
-_SEAT_NUM_SPECS: tuple[tuple[str, int], ...] = (
-    ("turns_mean", 2),
-    ("llm_calls_mean", 2),
-    ("truncated_turns_mean", 3),
-    ("input_tokens_mean", 0),
-    ("cached_tokens_mean", 0),
-    ("cache_write_tokens_mean", 0),
-    ("output_tokens_mean", 0),
-    ("reasoning_tokens_mean", 0),
-    ("cost_usd_mean", 6),
-    ("cost_usd_total", 6),
-    ("estimated_cost_usd_mean", 6),
-    ("estimated_cost_usd_total", 6),
-    ("known_cost_usd_total", 6),
-    ("wall_seconds_mean", 3),
-    ("wall_seconds_median", 3),
-    ("agent_seconds_mean", 3),
-    ("agent_seconds_median", 3),
-    ("output_tokens_per_second_mean", 2),
-    ("ttft_p50_ms_median", 2),
-    ("ttft_p50_ms_mean", 2),
-    ("ttft_p90_ms_median", 2),
-    ("ttft_p90_ms_mean", 2),
-    ("tool_calls_mean", 2),
-    ("tool_errors_mean", 3),
-    ("tool_error_rate", 4),
-    ("read_edit_ratio", 3),
-    ("commands_mean", 2),
-    ("skill_calls_mean", 3),
-    ("mcp_calls_mean", 3),
-    ("priced_calls", 0),
-    ("total_calls", 0),
-    ("tool_errors_total", 0),
-    ("assignment_count_mean", 3),
-    ("n_steps_mean", 2),
-    ("uncached_input_tokens_mean", 0),
-    ("cache_hit_rate", 4),
-    ("thinking_share", 4),
-    ("effective_cost_usd_mean", 6),
-    ("effective_cost_usd_total", 6),
-    ("skills_used_mean", 3),
-    ("mcp_servers_used_mean", 3),
-    ("team_reward_mean", 6),
-    ("unpriced_requests_total", 0),
+#: Numeric metric specs formatted on seat rollups, grouped by decimal precision.
+_SEAT_NUM_SPECS: tuple[tuple[str, int], ...] = tuple(
+    (k, d)
+    for d, keys in (
+        (
+            0,
+            "input_tokens_mean cached_tokens_mean cache_write_tokens_mean"
+            " output_tokens_mean reasoning_tokens_mean priced_calls total_calls"
+            " tool_errors_total uncached_input_tokens_mean unpriced_requests_total",
+        ),
+        (
+            2,
+            "turns_mean llm_calls_mean output_tokens_per_second_mean"
+            " ttft_p50_ms_median ttft_p50_ms_mean ttft_p90_ms_median"
+            " ttft_p90_ms_mean tool_calls_mean commands_mean n_steps_mean",
+        ),
+        (
+            3,
+            "truncated_turns_mean wall_seconds_mean wall_seconds_median"
+            " agent_seconds_mean agent_seconds_median tool_errors_mean"
+            " read_edit_ratio skill_calls_mean mcp_calls_mean"
+            " assignment_count_mean skills_used_mean mcp_servers_used_mean",
+        ),
+        (4, "tool_error_rate cache_hit_rate thinking_share"),
+        (
+            6,
+            "cost_usd_mean cost_usd_total estimated_cost_usd_mean"
+            " estimated_cost_usd_total known_cost_usd_total"
+            " effective_cost_usd_mean effective_cost_usd_total team_reward_mean",
+        ),
+    )
+    for k in keys.split()
 )
 _SEAT_INT_KEYS = ("ttft_trials", "estimated_cost_trials")
+
+
+def _plan_field(
+    opt: Mapping[str, Any], row: Mapping[str, Any], name: str
+) -> str | None:
+    """Prefer planned metadata, falling back to observed only when no plan existed."""
+    planned = _text(opt.get(name)) or _text(row.get(f"planned_{name}"))
+    if planned is not None or row.get(f"has_planned_{name}"):
+        return planned
+    return _text(row.get(f"observed_{name}"))
+
+
+def _drifted_flag(row: Mapping[str, Any]) -> bool | None:
+    """Preserve tri-state SQL `drifted` (None when oversized comparison is unknown)."""
+    return (
+        None
+        if "drifted" in row and row["drifted"] is None
+        else bool(row.get("drifted"))
+    )
+
+
+_LIFECYCLE = (
+    "completed",
+    "unassigned",
+    "startup_failed",
+    "errored",
+    "timed_out",
+    "unknown",
+)
+_SEAT_ID_FIELDS = (
+    "role",
+    "planned_cli",
+    "planned_model",
+    "planned_reasoning",
+    "observed_cli",
+    "observed_model",
+    "observed_reasoning",
+)
 
 
 def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
     """Format direct seat metrics for `team_seats`."""
     seat_trials = _int(row.get("seat_trials"))
-    scored_trials = _int(row.get("scored_trials"))
-    assigned_trials = _int(row.get("assigned_trials"))
-    cost_priced_trials = _int(row.get("cost_priced_trials"))
-    known_cost_trials = (
+    scored = _int(row.get("scored_trials"))
+    assigned = _int(row.get("assigned_trials"))
+    priced = _int(row.get("cost_priced_trials"))
+    known = (
         _int(row["known_cost_trials"])
         if "known_cost_trials" in row
-        else max(cost_priced_trials, _int(row.get("estimated_cost_trials")))
+        else max(priced, _int(row.get("estimated_cost_trials")))
     )
     return {
         "seat_trials": seat_trials,
-        "scored_trials": scored_trials,
-        "lifecycle": {
-            status: _int(row.get(status))
-            for status in (
-                "completed",
-                "unassigned",
-                "startup_failed",
-                "errored",
-                "timed_out",
-                "unknown",
-            )
-        },
-        "assigned_trials": assigned_trials,
-        "assignment_rate": (
-            round(assigned_trials / seat_trials, 4) if seat_trials else None
-        ),
-        "cost_priced_trials": cost_priced_trials,
+        "scored_trials": scored,
+        "lifecycle": {s: _int(row.get(s)) for s in _LIFECYCLE},
+        "assigned_trials": assigned,
+        "assignment_rate": round(assigned / seat_trials, 4) if seat_trials else None,
+        "cost_priced_trials": priced,
         "cost_coverage": _coverage(
             row.get("priced_calls"),
             row.get("total_calls"),
-            known_cost_trials,
-            scored_trials,
+            known,
+            scored,
             _int(row.get("unmeasured_call_trials")),
         ),
         "tool_mix": _tool_mix(row),
@@ -266,95 +323,69 @@ def build_config_team_meta(
     for row in seat_rows:
         rows_by_config.setdefault(str(row["config"]), []).append(row)
 
-    drafts: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    prepared: list[Any] = []
     for cfg in configs_meta:
         key = str(cfg["key"])
-        opt = team_options.get(key)
-        own_rows = rows_by_config.get(key, [])
+        opt, own_rows = team_options.get(key), rows_by_config.get(key, [])
         if opt is None and not own_rows:
             continue
         opt = opt or {}
-        raw_opt_seats: Mapping[str, Any] = opt.get("seats") or {}
         opt_seats = {
-            safe_name: val
-            for raw_name, val in raw_opt_seats.items()
-            if (safe_name := _text(raw_name)) is not None
+            s: v
+            for k, v in (opt.get("seats") or {}).items()
+            if (s := _text(k)) is not None
         }
         by_seat = {
-            safe_name: r
-            for r in own_rows
-            if (safe_name := _text(r.get("seat_name"))) is not None
+            s: r for r in own_rows if (s := _text(r.get("seat_name"))) is not None
         }
-        seat_names = sorted({*opt_seats.keys(), *by_seat.keys()})
+        candidates = sorted({*opt_seats.keys(), *by_seat.keys()})[:MAX_CONFIG_SEATS]
+        prepared.append((key, opt, opt_seats, by_seat, candidates))
+
+    ranked = sorted(
+        (rn, key, seat_name)
+        for key, _, _, _, candidates in prepared
+        for rn, seat_name in enumerate(candidates)
+    )
+    allowed: dict[str, set[str]] = {}
+    for _, key, seat_name in ranked[:MAX_BOARD_META_SEATS]:
+        allowed.setdefault(key, set()).add(seat_name)
+
+    drafts: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    for key, opt, opt_seats, by_seat, candidates in prepared:
         seats: dict[str, dict[str, Any]] = {}
         label_seats: list[dict[str, Any]] = []
-        for seat_name in seat_names:
-            raw_opt = opt_seats.get(seat_name)
-            opt_map = raw_opt if isinstance(raw_opt, Mapping) else {}
+        for seat_name in (s for s in candidates if s in allowed.get(key, ())):
+            opt_map = (
+                raw if isinstance(raw := opt_seats.get(seat_name), Mapping) else {}
+            )
             row = by_seat.get(seat_name, {})
-            cli = (
-                _text(opt_map.get("cli"))
-                or _text(row.get("planned_cli"))
-                or (
-                    None
-                    if row.get("has_planned_cli")
-                    else _text(row.get("observed_cli"))
-                )
+            cli, model, reasoning = (
+                _plan_field(opt_map, row, f) for f in ("cli", "model", "reasoning")
             )
-            model = (
-                _text(opt_map.get("model"))
-                or _text(row.get("planned_model"))
-                or (
-                    None
-                    if row.get("has_planned_model")
-                    else _text(row.get("observed_model"))
-                )
-            )
-            reasoning = (
-                _text(opt_map.get("reasoning"))
-                or _text(row.get("planned_reasoning"))
-                or (
-                    None
-                    if row.get("has_planned_reasoning")
-                    else _text(row.get("observed_reasoning"))
-                )
-            )
-            role = _text(row.get("role"))
-            labels = _clean_labels(row.get("labels"))
-            harness_version = _text(opt_map.get("harness_version")) or _text(
+            role, labels = _text(row.get("role")), _clean_labels(row.get("labels"))
+            hv = _text(opt_map.get("harness_version")) or _text(
                 row.get("observed_version")
             )
-            drifted = bool(row.get("drifted"))
-            seats[seat_name] = {
+            seat_info = {
                 "role": role,
-                "labels": labels,
                 "cli": cli,
                 "model": model,
                 "reasoning": reasoning,
-                **(
-                    {"harness_version": harness_version}
-                    if harness_version is not None
-                    else {}
-                ),
-                "drifted": drifted,
             }
-            label_seats.append(
-                {
-                    "name": seat_name,
-                    "cli": cli,
-                    "model": model,
-                    "role": role,
-                    "reasoning": reasoning,
-                    "harness_version": harness_version,
-                }
-            )
+            seats[seat_name] = {
+                **seat_info,
+                "labels": labels,
+                **({"harness_version": hv} if hv is not None else {}),
+                "drifted": _drifted_flag(row),
+            }
+            label_seats.append({"name": seat_name, **seat_info, "harness_version": hv})
         launcher = _text(opt.get("launcher"))
-        outer_harness = _text(opt.get("outer_harness"))
+        outer = _text(opt.get("outer_harness"))
         entry: dict[str, Any] = {
             "lineup_digest": _text(opt.get("lineup_digest")),
             "lineup_label": "",
             "launcher": launcher,
-            **({"outer_harness": outer_harness} if outer_harness else {}),
+            **({"outer_harness": outer} if outer else {}),
             **({"mixed_lineups": True} if opt.get("mixed_lineups") else {}),
             "n_seats": len(seats),
             "seats": seats,
@@ -364,7 +395,12 @@ def build_config_team_meta(
     computed = lineup_labels([team_input for _, _, team_input in drafts])
     result: dict[str, dict[str, Any]] = {}
     for (key, entry, _), label in zip(drafts, computed, strict=True):
-        entry["lineup_label"] = label or entry.get("lineup_digest") or key
+        full = label or entry.get("lineup_digest") or key
+        entry["lineup_label"] = (
+            full[: MAX_LINEUP_LABEL_CHARS - 3] + "..."
+            if len(full) > MAX_LINEUP_LABEL_CHARS
+            else full
+        )
         result[key] = entry
     return result
 
@@ -379,16 +415,13 @@ def workflow_modes(
     if not has_team and not has_multi_step:
         return None
     has_single = any(str(cfg["key"]) not in team_configs for cfg in configs_meta)
-    modes: list[WorkflowMode] = []
-    if has_single:
-        modes.append("single")
-    if has_team:
-        modes.append("team")
-    if has_multi_step:
-        modes.append("multi_step")
-    if has_team and has_single:
-        modes.append("mixed")
-    return modes
+    pairs: tuple[tuple[WorkflowMode, bool], ...] = (
+        ("single", has_single),
+        ("team", has_team),
+        ("multi_step", has_multi_step),
+        ("mixed", has_team and has_single),
+    )
+    return [mode for mode, active in pairs if active]
 
 
 def format_team_seats(
@@ -396,39 +429,29 @@ def format_team_seats(
 ) -> list[dict[str, Any]]:
     """Format per-config seat rollups with cost share."""
     safe_rows = [
-        (str(row["config"]), seat_name, row)
-        for row in seat_rows
-        if (seat_name := _text(row.get("seat_name"))) is not None
+        (str(r["config"]), name, r)
+        for r in seat_rows
+        if (name := _text(r.get("seat_name"))) is not None
     ]
-    config_cost_totals: dict[str, float] = {}
+    cfg_totals: dict[str, float] = {}
     for cfg, _, row in safe_rows:
-        eff = _num(row.get("effective_cost_usd_total"))
-        if eff is not None and eff > 0:
-            config_cost_totals[cfg] = config_cost_totals.get(cfg, 0.0) + float(eff)
+        if (eff := _num(row.get("effective_cost_usd_total"))) is not None and eff > 0:
+            cfg_totals[cfg] = cfg_totals.get(cfg, 0.0) + float(eff)
 
+    keep = frozenset({"config", "seat_name", "role", "labels", "drifted"})
     formatted: list[dict[str, Any]] = []
     for cfg, seat_name, row in safe_rows:
-        eff_total = _num(row.get("effective_cost_usd_total"))
-        cfg_total = config_cost_totals.get(cfg, 0.0)
-        cost_share = (
-            round(float(eff_total) / cfg_total, 4)
-            if eff_total is not None and cfg_total > 0
-            else None
-        )
+        eff, total = _num(row.get("effective_cost_usd_total")), cfg_totals.get(cfg, 0.0)
         entry: dict[str, Any] = {
             "config": cfg,
             "seat_name": seat_name,
-            "role": _text(row.get("role")),
+            **{f: _text(row.get(f)) for f in _SEAT_ID_FIELDS},
             "labels": _clean_labels(row.get("labels")),
-            "planned_cli": _text(row.get("planned_cli")),
-            "planned_model": _text(row.get("planned_model")),
-            "planned_reasoning": _text(row.get("planned_reasoning")),
-            "observed_cli": _text(row.get("observed_cli")),
-            "observed_model": _text(row.get("observed_model")),
-            "observed_reasoning": _text(row.get("observed_reasoning")),
-            "drifted": bool(row.get("drifted")),
+            "drifted": _drifted_flag(row),
             **_shared_metrics(row),
-            "cost_share": cost_share,
+            "cost_share": round(float(eff) / total, 4)
+            if eff is not None and total > 0
+            else None,
             "team_reward_when_assigned": _num(row.get("team_reward_when_assigned"), 6),
             "assigned_scored_trials": _int(row.get("assigned_scored_trials")),
             "team_reward_when_unassigned": _num(
@@ -436,12 +459,7 @@ def format_team_seats(
             ),
             "unassigned_scored_trials": _int(row.get("unassigned_scored_trials")),
         }
-        formatted.append(
-            _strip_none(
-                entry,
-                keep=frozenset({"config", "seat_name", "role", "labels", "drifted"}),
-            )
-        )
+        formatted.append(_strip_none(entry, keep=keep))
     return formatted
 
 
@@ -451,17 +469,19 @@ def select_seat_task_budget(
     """Select up to `MAX_BOARD_SEAT_TASK_SEATS` `(config, seat)` pairs round-robin."""
     by_config: dict[str, list[tuple[int, int, str]]] = {}
     for row in seat_rows:
-        if (seat_name := _text(row.get("seat_name"))) is None:
-            continue
-        by_config.setdefault(str(row["config"]), []).append(
-            (-_int(row.get("scored_trials")), -_int(row.get("seat_trials")), seat_name)
-        )
-    ranked: list[tuple[int, str, str]] = []
-    for cfg, items in by_config.items():
-        for rn, (_, _, seat_name) in enumerate(sorted(items)):
-            ranked.append((rn, cfg, seat_name))
-    ranked.sort()
-    chosen = ranked[:MAX_BOARD_SEAT_TASK_SEATS]
+        if (seat_name := _text(row.get("seat_name"))) is not None:
+            by_config.setdefault(str(row["config"]), []).append(
+                (
+                    -_int(row.get("scored_trials")),
+                    -_int(row.get("seat_trials")),
+                    seat_name,
+                )
+            )
+    chosen = sorted(
+        (rn, cfg, seat_name)
+        for cfg, items in by_config.items()
+        for rn, (_, _, seat_name) in enumerate(sorted(items))
+    )[:MAX_BOARD_SEAT_TASK_SEATS]
     return [cfg for _, cfg, _ in chosen], [seat for _, _, seat in chosen]
 
 
@@ -480,20 +500,22 @@ def build_team_seat_tasks(
         tasks = sorted(
             {str(t) for _, r in rows for t in (r.get("tasks") or ()) if t is not None}
         )
-        pos_by_task = {task: idx for idx, task in enumerate(tasks)}
+        pos = {task: idx for idx, task in enumerate(tasks)}
         seats_out: dict[str, dict[str, Any]] = {}
         for seat, row in sorted(rows, key=lambda item: item[0]):
-            seat_tasks = [str(t) for t in (row.get("tasks") or ())]
-            indices = [pos_by_task[t] for t in seat_tasks]
-            raw_n = row.get("n_arr") or ()
-            counts = [count if (count := _int(v)) > 0 else None for v in raw_n]
-            means: dict[str, list[float | int | None]] = {}
-            for measure, digits in SEAT_TASK_MEASURES:
-                raw_vals = row.get(f"{measure}_arr") or ()
-                vals = [_num(v, digits) for v in raw_vals]
-                if any(v is not None for v in vals):
-                    means[measure] = vals
-            seats_out[seat] = {"task_indices": indices, "mean": means, "n": counts}
+            means = {
+                m: vals
+                for m, d in SEAT_TASK_MEASURES
+                for vals in ([_num(x, d) for x in (row.get(f"{m}_arr") or ())],)
+                if any(v is not None for v in vals)
+            }
+            seats_out[seat] = {
+                "task_indices": [pos[str(t)] for t in (row.get("tasks") or ())],
+                "mean": means,
+                "n": [
+                    c if (c := _int(v)) > 0 else None for v in (row.get("n_arr") or ())
+                ],
+            }
         parts.append({"config": cfg, "tasks": tasks, "seats": seats_out})
     return parts
 
@@ -508,12 +530,9 @@ def build_team_sections(
 ) -> dict[str, Any]:
     """Assemble team roster, seat, and seat-task board sections off the event loop."""
     team_meta = build_config_team_meta(configs_meta, team_options, seat_rows)
-    team_seats = format_team_seats(seat_rows)
-    team_seat_tasks = build_team_seat_tasks(task_rows)
-    modes = workflow_modes(configs_meta, team_meta, has_steps)
     return {
         "team_meta": team_meta,
-        "workflow_modes": modes,
-        "team_seats": team_seats,
-        "team_seat_tasks": team_seat_tasks,
+        "workflow_modes": workflow_modes(configs_meta, team_meta, has_steps),
+        "team_seats": format_team_seats(seat_rows),
+        "team_seat_tasks": build_team_seat_tasks(task_rows),
     }

@@ -2072,17 +2072,21 @@ reads it yet.
   (`["workflow_steps", <config>]` and `team_seats[*].steps`) in `STA-1840-C`. Each seat inside
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
   unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
-  rows per config before `GROUP BY` (`CROSS JOIN LATERAL` streaming `ORDER BY root_trial_id`
-  with unconditional `LEAST(4_000, 64_000 / config_count)` scan budget), keeps up to
+  rows per config before `GROUP BY` (`CROSS JOIN LATERAL` over `tm.trial_id = ANY(ct.trial_ids)`
+  with deterministic `ORDER BY tm.trial_id, tm.seat_name` and unconditional
+  `LEAST(4_000, 64_000 / config_count)` scan budget), keeps up to
   `MAX_CONFIG_SEATS` (100) seats per config within a board-wide `MAX_BOARD_SEAT_ROWS` (160,000)
   cumulative `cfg_trials` final-join budget (`ORDER BY rn, config COLLATE "C", seat_name COLLATE "C"`,
-  rejecting TOAST-compressed or `> 256`-byte `seat_name` in O(1)), and `TEAM_SEAT_TASKS` enforces an
+  rejecting TOAST-compressed or `> 256`-byte `seat_name` in O(1)), bounds `configurations[*].team`
+  metadata to `MAX_BOARD_META_SEATS` (1,000) seats board-wide and `MAX_LINEUP_LABEL_CHARS` (256),
+  and `TEAM_SEAT_TASKS` enforces an
   unconditional board-wide round-robin budget (`MAX_BOARD_SEAT_TASK_SEATS = 256`,
   `MAX_BOARD_SEAT_TASK_CELLS = 32,000`, 0 seats if tasks exceed 32,000) before joining
   `trial_team_members` / `trial_actor_metric_projections` on PK. `TEAM_SEATS` bounds all 8
   singular text identity columns (`role`, `planned_*`, `observed_*`) to uncompressed `<= 256` B
   in O(1) via strictly-ordered `CASE` checks, preserves canonical `seat_drifted` equivalence
-  (plus O(1) non-detoasting drift when either or both non-empty sides exceed 256 B), computes
+  (preserving `drifted = null` when both non-empty sides include an oversized/compressed value
+  without proven bounded drift), computes
   singular identity and bounded `labels` (`<= 1,024` B uncompressed) with O(1) streaming
   `min = max` consensus (zero `count(DISTINCT ...)` state), tracks `has_planned_*`, reads strict
   `trial_actor_metric_projections.cost_usd` only, computes unclamped `cost_coverage` using
