@@ -2259,6 +2259,29 @@ def test_missing_analyzer_ref_keeps_the_source_job_ref(tmp_path: Path) -> None:
     assert issue.artifact_ref == source_ref
 
 
+def test_repeated_analyze_jobs_entry_names_the_repeated_entry(
+    tmp_path: Path,
+) -> None:
+    """A repeated analyze_jobs entry is named, not the source job."""
+    catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    repeated = "jobs/example/analyze/run-1"
+    run.pop("analyze_job")
+    run["analyze_jobs"] = [repeated, repeated]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analyzer job references must be unique"
+    assert issue.artifact_ref == repeated
+    assert issue.artifact_ref != source_ref
+
+
 def test_non_string_analyze_jobs_entry_keeps_the_source_job_ref(
     tmp_path: Path,
 ) -> None:

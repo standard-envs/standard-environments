@@ -832,9 +832,15 @@ def _analysis_indexes(
             singular_ref,
         )
     if len(values) != len(set(cast(list[str], values))):
+        seen: set[str] = set()
+        repeated = next(
+            value
+            for value in cast(list[str], values)
+            if value in seen or seen.add(value)
+        )
         raise _ArtifactRefError(
             "analyzer job references must be unique",
-            singular_ref,
+            repeated,
         )
     trial_ids: set[UUID] = set()
     indexes: list[_AnalysisIndex] = []
