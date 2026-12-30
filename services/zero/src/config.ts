@@ -33,6 +33,9 @@ export function replicaDirectory(environment: NodeJS.ProcessEnv = process.env): 
   return dirname(environment.ZERO_REPLICA_FILE);
 }
 
+/** The app id zero-cache runs as, which names its schemas in Postgres. */
+export const ZERO_APP_ID = 'ge_display';
+
 /** The path the query server answers and zero-cache is told to call. */
 export const QUERY_PATH = '/query';
 
@@ -80,16 +83,16 @@ export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirector
   // Review finding (a tab that ignores the event keeps its rows up to 300 s, where the timer took 5 s) stands as
   // planned (STA-69, Revocation): the timers were the polling this work removes (Code rule 10); REST refuses at once.
   const inherited = Object.fromEntries(Object.entries(environment).filter(([name]) => !AUTH_INTERVALS.includes(name)));
-  return {...inherited, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
+  return {...inherited, ZERO_APP_ID, ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(environment),
     ...swapEnvironment(environment), ZERO_ENABLE_CRUD_MUTATIONS: 'false',
     ZERO_NUM_SYNC_WORKERS: environment.ZERO_NUM_SYNC_WORKERS ?? '1',
     ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`};
 }
 
-/** Run Zero on the generation of the launcher's publication state, so replicas copied before a change are never restored. */
-export function epochEnvironment(published: string): NodeJS.ProcessEnv {
-  return {ZERO_UPSTREAM_PG_REPLICATION_EPOCH: published.slice(published.lastIndexOf(':') + 1)};
+/** Run Zero on the publication's generation, so replicas copied before a change are never restored. */
+export function epochEnvironment(generation: string): NodeJS.ProcessEnv {
+  return {ZERO_UPSTREAM_PG_REPLICATION_EPOCH: generation};
 }
 
 /** Keep SQLite spill files and operator databases on the replica disk. */

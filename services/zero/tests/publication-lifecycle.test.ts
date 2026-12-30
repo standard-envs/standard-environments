@@ -89,26 +89,26 @@ test('listener rejection stops the sequence and stays rejected', /** Preserve th
 });
 
 test('matching replica marker plans no reset', /** An unchanged publication keeps the replica. */ () => {
-  assert.equal(planReplica('/data/replica.db', 'hash:7', 'hash:7'), undefined);
+  assert.equal(planReplica('/data/replica.db', '7', '7'), undefined);
 });
 
-for (const recorded of [undefined, 'old:1'] as const) {
+for (const recorded of [undefined, '1'] as const) {
   test(`different marker ${recorded ?? 'missing'} plans the exact reset`, /** Specify all paths and marker bytes independently. */ () => {
-    assert.deepEqual(planReplica('/data/replica.db', recorded, 'new:2'), {
+    assert.deepEqual(planReplica('/data/replica.db', recorded, '2'), {
       remove: ['/data/replica.db', '/data/replica.db-wal', '/data/replica.db-shm'],
-      directory: '/data', marker: '/data/published.fingerprint', contents: 'new:2\n',
+      directory: '/data', marker: '/data/published.fingerprint', contents: '2\n',
     });
   });
 }
 
 test('replica reset waits for all removals before the marker write', /** Preserve parallel deletes and write order. */ async () => {
-  const plan = planReplica('/data/replica.db', 'old:1', 'new:2');
+  const plan = planReplica('/data/replica.db', '1', '2');
   assert.ok(plan);
   const released = event<void>();
   const trace: string[] = [];
-  const reset = reconcileReplica('/data/replica.db', 'new:2', {
+  const reset = reconcileReplica('/data/replica.db', '2', {
     /** Return the prior marker without reading a file. */
-    async read() {return 'old:1';},
+    async read() {return '1';},
     /** Begin each file deletion with the old force option. */
     async remove(path) {trace.push(`remove:${path}`); await released.promise;},
     /** Create the marker directory after deleting files. */
@@ -120,7 +120,7 @@ test('replica reset waits for all removals before the marker write', /** Preserv
   assert.deepEqual(trace, ['remove:/data/replica.db', 'remove:/data/replica.db-wal', 'remove:/data/replica.db-shm']);
   released.resolve();
   assert.equal(await reset, 'reset');
-  assert.deepEqual(trace, ['remove:/data/replica.db', 'remove:/data/replica.db-wal', 'remove:/data/replica.db-shm', 'mkdir:/data', 'write:/data/published.fingerprint:"new:2\\n"']);
+  assert.deepEqual(trace, ['remove:/data/replica.db', 'remove:/data/replica.db-wal', 'remove:/data/replica.db-shm', 'mkdir:/data', 'write:/data/published.fingerprint:"2\\n"']);
 });
 
 test('startup waits for reconciliation before it spawns', /** Hold the real marker write while ensuring no child starts. */ async () => {
@@ -129,9 +129,9 @@ test('startup waits for reconciliation before it spawns', /** Hold the real mark
   /** The launcher has not begun stopping. */
   function isStopping() {return false;}
   /** Exercise the actual reconciliation with mocked file operations. */
-  function reconcile() {return reconcileReplica('/data/replica.db', 'new:2', {
+  function reconcile() {return reconcileReplica('/data/replica.db', '2', {
     /** Return the old publication marker. */
-    async read() {return 'old:1';},
+    async read() {return '1';},
     /** Remove one file without touching disk. */
     async remove() {},
     /** Create no actual directory. */
@@ -186,9 +186,9 @@ test('a stop during reconciliation prevents spawn', /** Preserve the second star
 
 test('a matching saved marker keeps all replica files', /** The production caller trims the existing marker before deciding. */ async () => {
   const writes: string[] = [];
-  const result = await reconcileReplica('/data/replica.db', 'hash:7', {
+  const result = await reconcileReplica('/data/replica.db', '7', {
     /** Return the existing marker with its trailing newline. */
-    async read() {return 'hash:7\n';},
+    async read() {return '7\n';},
     /** Record an unexpected removal. */
     async remove(path) {writes.push(`remove:${path}`);},
     /** Record an unexpected directory write. */
@@ -202,7 +202,7 @@ test('a matching saved marker keeps all replica files', /** The production calle
 
 test('an unreadable marker resets the replica', /** Preserve the existing read-error fallback. */ async () => {
   const writes: string[] = [];
-  const result = await reconcileReplica('/data/replica.db', 'hash:7', {
+  const result = await reconcileReplica('/data/replica.db', '7', {
     /** Simulate a marker read error. */
     async read() {throw Error('unreadable');},
     /** Record each stale replica removal. */
@@ -213,5 +213,5 @@ test('an unreadable marker resets the replica', /** Preserve the existing read-e
     async write(path, contents) {writes.push(`write:${path}:${JSON.stringify(contents)}`);},
   });
   assert.equal(result, 'reset');
-  assert.deepEqual(writes, ['remove:/data/replica.db', 'remove:/data/replica.db-wal', 'remove:/data/replica.db-shm', 'mkdir:/data', 'write:/data/published.fingerprint:"hash:7\\n"']);
+  assert.deepEqual(writes, ['remove:/data/replica.db', 'remove:/data/replica.db-wal', 'remove:/data/replica.db-shm', 'mkdir:/data', 'write:/data/published.fingerprint:"7\\n"']);
 });

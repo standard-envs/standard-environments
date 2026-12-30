@@ -1,0 +1,119 @@
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:26.685769Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision and Consequences sections against converge, additions, applies_in_place, announce, copy_grants and revoke_statements in zero_publication.py, openShard in in-place.ts, publicationGeneration and reconcileReplica in publication-fingerprint.ts, and update_schemas in the installed Zero 1.12 ddl.js."
+  details: "STA-1354: new ADR for adding tables and columns to live sync without a restart."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:29.895115Z"
+  kind: reread
+  status: pass
+  method: "Read the schema-change paragraph's converge and launcher sentences, the Additions apply in place paragraph, the generation and marker paragraph, the replication epoch paragraph and the proof paragraph's launcher sentence against zero_publication.py, in-place.ts, publication-fingerprint.ts, config.ts and launcher.ts. The rest of the note was not re-read."
+  details: "STA-1354: additions are applied by the running Zero; the replica marker is the generation alone; privileges follow the ALTER."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:33.130460Z"
+  kind: reread
+  status: pass
+  method: "Read item 15 of the timer list against watchPublication in publication-fingerprint.ts and launcher.ts. The rest of the note was not re-read."
+  details: "STA-1354: the launcher reads the publication's generation, no table fingerprint."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:35.943849Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-dev-zero paragraph's new sentence against copy_grants and revoke_statements in zero_publication.py, openShard in in-place.ts and update_schemas in the installed Zero 1.12 ddl.js. The rest of the note was not re-read."
+  details: "STA-1354: names the two temporary table permissions and the migrator's read of Zero's event secret."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:38.569081Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on converge's notification against converge in zero_publication.py. The rest of the note was not re-read."
+  details: "STA-1354: converge sends no notice for an addition applied in place, and its log line says so."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:41.108963Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on migrations that stop Zero against converge and applies_in_place in zero_publication.py and openShard in in-place.ts. The rest of the note was not re-read."
+  details: "STA-1354: which publication changes stop a local Zero."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:45.117508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for publication, resync, converge, fingerprint, generation, ctid, MAINTAIN and the two changed notes' names: none describes how a publication change reaches Zero. The bodies were not read."
+  details: "STA-1354 changed only zero-display-sync.md and live-events.md, which these depend on."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:45.117508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for publication, resync, converge, fingerprint, generation, ctid, MAINTAIN and the two changed notes' names: none describes how a publication change reaches Zero. The bodies were not read."
+  details: "STA-1354 changed only zero-display-sync.md and live-events.md, which these depend on."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:22:45.117508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for publication, resync, converge, fingerprint, generation, ctid, MAINTAIN and the two changed notes' names: none describes how a publication change reaches Zero. The bodies were not read."
+  details: "STA-1354 changed only zero-display-sync.md and live-events.md, which these depend on."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:45:53.019192Z"
+  kind: reread
+  status: pass
+  method: "Read the whole Decision, Alternatives and Consequences text against converge, record_list, announce, copy_grants and revoke_statements in zero_publication.py, openShard in in-place.ts, publication-fingerprint.ts, and Zero 1.12's schema/ddl.js, change-source.js and change-streamer/schema/tables.js; the measured figures against this ticket's scratch PG 18.7 runs."
+  details: "STA-1354: an unannounced change sets Zero's resetRequired flag; two limits and their recovery."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:45:55.127986Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Additions apply in place paragraph against openShard in in-place.ts and converge in zero_publication.py. The rest of the note was not re-read."
+  details: "STA-1354: the launcher tells Zero to copy afresh after a change nobody announced."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:45:57.307211Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on an in-place change and a copy that lost its permissions against converge and revoke_statements in zero_publication.py and the back-to-back converge run. The rest of the note was not re-read."
+  details: "STA-1354: how to repair added data that never copied."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:01:00.917047Z"
+  kind: reread
+  status: pass
+  method: "Read the new consequence on late updates against the four paired runs and the 51 s copy run recorded for this ticket on 2026-12-30. The other sections are unchanged since the previous reread."
+  details: "STA-1354: updates can arrive late while Zero copies."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:07:41.904796Z"
+  kind: reread
+  status: pass
+  method: "Read the consequence on late updates against every 100,000-row run recorded for this ticket on 2026-12-30, five of them beside a full copy. The other sections are unchanged since the previous reread."
+  details: "STA-1354: the measured delay range while Zero copies."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:20:36.368855Z"
+  kind: reread
+  status: pass
+  method: "Read the whole Decision, Alternatives and Consequences text against converge, applies_in_place and announce in zero_publication.py and openShard in in-place.ts; the change-back limits against six scratch PG 18.7 runs of this design."
+  details: "STA-1354: one list says what Zero holds; converge compares it before an addition; two limits after a removal by hand."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:20:38.259036Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Additions apply in place paragraph against openShard in in-place.ts and converge and applies_in_place in zero_publication.py. The rest of the note was not re-read."
+  details: "STA-1354: which list the launcher and converge compare the publication with."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:35:42.122526Z"
+  kind: reread
+  status: pass
+  method: "Read the consequence on late updates against the seven paired 100,000-row runs recorded for this ticket on 2026-12-30. The other sections are unchanged since the previous reread."
+  details: "STA-1354: the full-copy range over seven paired runs."

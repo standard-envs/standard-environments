@@ -59,7 +59,7 @@ test('launcher reconciles the selected marker before starting either child', /**
   const env: NodeJS.ProcessEnv = {};
   const context = {
     startReconciled, epochEnvironment, dirname, join, fileURLToPath, URL,
-    replicaFile: '/data/replica.db', published: 'hash:2', children: [], env, process: {execPath: 'node'},
+    replicaFile: '/data/replica.db', published: '2', children: [], env, process: {execPath: 'node'},
     /** The launcher has not started stopping. */
     isStopping() {return false;},
     /** Record the launcher's actual arguments. */
@@ -71,10 +71,10 @@ test('launcher reconciles the selected marker before starting either child', /**
     console: {/** Record the reset report. */ log() {trace.push('reset-reported');}},
   };
   const scope = evaluate(`globalThis.running = ${callSource('startReconciled')};`, context);
-  assert.deepEqual(trace, ['reconcile:/data/replica.db:hash:2:2']);
+  assert.deepEqual(trace, ['reconcile:/data/replica.db:2:2']);
   release('reset');
   await scope.running;
-  assert.deepEqual(trace, ['reconcile:/data/replica.db:hash:2:2', 'reset-reported', 'spawn:2', 'spawn:2']);
+  assert.deepEqual(trace, ['reconcile:/data/replica.db:2:2', 'reset-reported', 'spawn:2', 'spawn:2']);
 });
 
 test('launcher maps publication and signal events to the existing exit codes', /** Exercise the launcher's own event callbacks. */ () => {

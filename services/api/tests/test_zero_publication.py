@@ -2,7 +2,11 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from ge_api.db import zero_publication
 
@@ -256,3 +260,183 @@ def test_a_type_only_change_moves_the_generation_at_the_next_real_commit(
         listeners["commit"](connection)
         assert notified == [PUBLICATION]
     assert listeners == {}
+
+
+#: The list a release starts from; each test converges to a changed copy of it.
+HELD = {"runs": ["run_id", "score"], "tasks": ["task_id"]}
+
+
+class Catalog:
+    """Postgres as converge meets it: what the publication and the login hold, and
+    every statement that changed something, in order."""
+
+    def __init__(self, *, ready: bool = True, detection: bool = True) -> None:
+        """A bootstrapped publication, Zero's schema open to the migrator or not."""
+        self.ready = ready
+        self.detection = detection
+        self.told = HELD
+        self.selects: list[tuple[str, str | None]] = []
+        self.maintained: list[str] = []
+        self.changes: list[str] = []
+
+    def execute(self, statement, parameters=None):
+        """Answer converge's reads from the state above; record anything else."""
+        sql = str(statement)
+        if statement is zero_publication.GRANTED_SELECTS:
+            return list(self.selects)
+        if statement is zero_publication.MAINTAINED_TABLES:
+            return [(table,) for table in self.maintained]
+        if "FROM pg_publication_tables" in sql:
+            return [(table, list(columns)) for table, columns in HELD.items()]
+        if sql.startswith("SELECT 1 FROM"):
+            return SimpleNamespace(first=lambda: (1,))
+        if '"ddlDetection"' in sql:
+            assert self.ready, "read a schema the migrator cannot use"
+            return SimpleNamespace(one=lambda: (self.detection, zero_list(self.told)))
+        self.changes.append(sql)
+        return None
+
+    def scalar(self, statement, parameters=None):
+        """Whether Zero's schema is open, and the revision table's existence."""
+        if statement is zero_publication.SHARD_OPEN:
+            return self.ready
+        return "zero_publication_revisions"
+
+    def index(self, part: str) -> int:
+        """Where the one change naming *part* sits."""
+        (position,) = [i for i, sql in enumerate(self.changes) if part in sql]
+        return position
+
+    def restarts_zero(self) -> bool:
+        """Whether the launcher would be told to copy everything again."""
+        return any(
+            "generation + 1" in sql or "pg_notify" in sql for sql in self.changes
+        )
+
+
+def zero_list(tables: dict[str, list[str]]) -> dict:
+    """The list Zero stores for *tables*, its own metadata table among them."""
+    return {
+        "indexes": [],
+        "tables": [
+            {"schema": "ge_display_0", "name": "clients", "columns": {"clientID": {}}},
+            *(
+                {"schema": "public", "name": t, "columns": {c: {"pos": 1} for c in cs}}
+                for t, cs in tables.items()
+            ),
+        ],
+    }
+
+
+def listing(tables: dict[str, list[str]]) -> dict:
+    """A publication document over *tables* for the stand-in login."""
+    return {
+        "publication": PUBLICATION,
+        "zero_server_db_login": GRANTEE,
+        "tables": [{"table": t, "columns": c} for t, c in tables.items()],
+    }
+
+
+def test_an_added_table_and_column_reach_zero_without_a_restart() -> None:
+    """Zero hears of the change in the same transaction, and may lock and locate rows
+    in the two changed tables only."""
+    catalog = Catalog()
+    wanted = {**HELD, "runs": ["run_id", "score", "cost"], "new": ["id"]}
+    done = zero_publication.converge(catalog, listing(wanted))
+    assert not catalog.restarts_zero()
+    assert "in place" in done and "new, runs" in done
+    grants = [sql for sql in catalog.changes if "MAINTAIN" in sql]
+    assert grants == [
+        f'GRANT MAINTAIN, SELECT (ctid) ON "{table}" TO "{GRANTEE}"'
+        for table in ("new", "runs")
+    ]
+    alter = catalog.index("ALTER PUBLICATION")
+    # The baseline must be the list the replica holds, so it is read before the ALTER.
+    assert catalog.index("schema_specs()") < alter < catalog.index("update_schemas()")
+
+
+@pytest.mark.parametrize(
+    "wanted",
+    [
+        {"runs": ["run_id", "score"]},
+        {"runs": ["run_id"], "tasks": ["task_id"]},
+        {"runs": ["run_id", "cost"], "tasks": ["task_id"], "new": ["id"]},
+    ],
+    ids=["table removed", "column removed", "column swapped beside a new table"],
+)
+def test_a_removal_still_makes_zero_copy_afresh(wanted) -> None:
+    """Only a pure addition is applied in place, whatever else the release adds."""
+    catalog = Catalog()
+    zero_publication.converge(catalog, listing(wanted))
+    assert catalog.restarts_zero()
+    assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
+    assert not [sql for sql in catalog.changes if "update_schemas" in sql]
+    # The launcher stores the list at its next start; until then nothing is in place.
+    assert not [sql for sql in catalog.changes if "publishedSchema" in sql]
+
+
+@pytest.mark.parametrize(
+    "state", [{"ready": False}, {"detection": False}], ids=["closed", "detection off"]
+)
+def test_an_addition_restarts_a_zero_that_cannot_apply_it(state) -> None:
+    """Before the launcher opens Zero's schema, or while it keeps detection off, an
+    addition takes the full copy it always took."""
+    catalog = Catalog(**state)
+    zero_publication.converge(catalog, listing({**HELD, "new": ["id"]}))
+    assert catalog.restarts_zero()
+    assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
+    assert not [sql for sql in catalog.changes if "publishedSchema" in sql]
+
+
+@pytest.mark.parametrize(
+    "told",
+    [{**HELD, "new": ["id"]}, {**HELD, "runs": ["run_id"]}, {"runs": HELD["runs"]}],
+    ids=["table taken away by hand", "column added by hand", "table added by hand"],
+)
+def test_an_addition_after_a_change_nobody_announced_copies_afresh(told) -> None:
+    """Zero holds the list it was told of last: adding to any other one crashed it at
+    every start on a column it already had (2026-12-30)."""
+    catalog = Catalog()
+    catalog.told = told
+    zero_publication.converge(catalog, listing({**HELD, "new": ["id"]}))
+    assert catalog.restarts_zero()
+    assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
+    assert not [sql for sql in catalog.changes if "publishedSchema" in sql]
+
+
+def test_the_next_migration_takes_both_permissions_back() -> None:
+    """A run that changes nothing still revokes what the last addition granted."""
+    catalog = Catalog()
+    catalog.maintained = ["runs"]
+    catalog.selects = [("runs", "run_id"), ("runs", "score"), ("runs", "ctid")]
+    done = zero_publication.converge(catalog, listing(HELD))
+    assert "already lists" in done
+    assert [sql for sql in catalog.changes if sql.startswith("REVOKE")] == [
+        f'REVOKE MAINTAIN ON "runs" FROM "{GRANTEE}"',
+        f'REVOKE SELECT ("ctid") ON "runs" FROM "{GRANTEE}"',
+    ]
+
+
+@pytest.mark.parametrize("wanted", [{**HELD, "new": ["id"]}, {"runs": ["run_id"]}])
+def test_permissions_change_only_once_the_publication_holds_its_table_locks(
+    wanted,
+) -> None:
+    """A MAINTAIN written before the ALTER deadlocks with an autovacuum of that table,
+    which holds the lock the ALTER needs and waits on the written row (2026-12-30)."""
+    catalog = Catalog()
+    catalog.maintained = ["runs"]
+    zero_publication.converge(catalog, listing(wanted))
+    alter = catalog.index("ALTER PUBLICATION")
+    permissions = [
+        i
+        for i, sql in enumerate(catalog.changes)
+        if sql.startswith(("GRANT", "REVOKE"))
+    ]
+    assert permissions and min(permissions) > alter
+
+
+def test_converge_names_the_schema_the_launcher_starts_zero_with() -> None:
+    """Zero names its schema for the app id in config.ts and shard 0."""
+    config = zero_publication.REPO_ROOT / "services" / "zero" / "src" / "config.ts"
+    (app_id,) = re.findall(r"ZERO_APP_ID = '(\w+)'", config.read_text())
+    assert f"{app_id}_0" == zero_publication.SHARD_SCHEMA

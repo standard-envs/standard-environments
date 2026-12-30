@@ -199,7 +199,11 @@ oid) and compares it before each real transaction commit (STA-583). A changed fi
 `zero_publication_revisions` and queues `pg_notify('ge_zero_publication_changed', 'ge_zero_display')` with the DDL, including
 the commit before an autocommit block; its callback runs before
 `guard_replay_after_partial_commit` marks COMMIT started. Converge and first-time bootstrap also notify with their
-publication DDL. Publication-affecting DDL must use a transaction under this hook;
+publication DDL, except when converge only adds tables or columns that the running Zero applies
+in place ([ADR-0123](../adrs/adr-0123-add-to-live-sync-in-place.md)); its log line then says
+`changed in place: <tables>`. If the next migrate run comes before Zero has started copying those
+tables, or while it retries, the copy stops on `permission denied` in Zero's log and the added
+data stays missing. The statements below then make Zero copy everything afresh. Publication-affecting DDL must use a transaction under this hook;
 out-of-band DDL must increment the matching `zero_publication_revisions.generation`
 and notify in the same transaction. The Zero login can read the table's name and generation columns;
 if the marker or grant is missing, the launcher fails rather than reusing the replica. This

@@ -1682,10 +1682,10 @@ authorization and durable evidence rules.
     calls go in a later change once no execution carrying them is open. The dispatcher's
     pre-`reconcile-wake-v1` wait (`_until_next_pass`) stays until its live run has
     continued as new.
-15. `services/zero/src/launcher.ts` subscribes before its first publication fingerprint
-    and rereads on committed publication notifications and listener reconnect, with no
-    periodic publication read. External publication DDL must advance its durable
-    generation and notify in the DDL transaction.
+15. `services/zero/src/launcher.ts` subscribes before its first read of the
+    publication's generation and rereads on committed publication notifications and
+    listener reconnect, with no periodic publication read. External publication DDL must
+    advance that generation and notify in the DDL transaction.
 16. `cli/src/ge_cli/_gateway_smoke.py` checks runner status every 1 s and repeats
     cancellation every 250 ms inside a bounded smoke run. Preserve its cancellation
     acknowledgement and timeout result.

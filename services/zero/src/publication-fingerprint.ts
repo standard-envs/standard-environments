@@ -1,4 +1,3 @@
-import {createHash} from 'node:crypto';
 import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import postgres from 'postgres';
@@ -13,12 +12,6 @@ export type PublicationOptions = postgres.Options<{}> & {url?: string};
 export function publicationConnection(options: PublicationOptions): postgres.Sql {
   const {url, ...rest} = options;
   return url ? postgres(url, rest) : postgres(rest);
-}
-
-/** A stable digest of which tables and columns a publication holds, whatever order Postgres lists them. */
-export function fingerprint(rows: PublicationRow[]): string {
-  const sorted = rows.map(row => [row.tablename, [...row.attnames].sort()] as const).sort((a, b) => a[0].localeCompare(b[0]));
-  return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
 }
 
 /** The publication's tables and columns, read through the given connection options. */
@@ -37,16 +30,12 @@ async function publicationRows(name: string, sql: postgres.Sql): Promise<Publica
   return rows.map(/** Copy the publication table and column names. */ row => ({tablename: row.tablename, attnames: [...row.attnames]}));
 }
 
-/** Read publication content and its durable generation in one database snapshot. */
-async function publicationState(name: string, sql: postgres.Sql): Promise<string> {
-  const rows = await sql<{generation: string; tablename: string | null; attnames: string[] | null}[]>`
-    SELECT r.generation::text AS generation, p.tablename, p.attnames
-    FROM public.zero_publication_revisions r
-    LEFT JOIN pg_publication_tables p ON p.pubname = r.name AND p.schemaname = 'public'
-    WHERE r.name = ${name}`;
+/** Read the publication's durable generation, which every change but one Zero applies in place moves. */
+async function publicationGeneration(name: string, sql: postgres.Sql): Promise<string> {
+  const rows = await sql<{generation: string}[]>`
+    SELECT generation::text AS generation FROM public.zero_publication_revisions WHERE name = ${name}`;
   if (!rows.length) throw new Error(`missing publication generation: ${name}`);
-  const tables = rows.flatMap(/** Exclude an empty publication row or copy its table. */ row => row.tablename === null ? [] : [{tablename: row.tablename, attnames: [...row.attnames!]}]);
-  return `${fingerprint(tables)}:${rows[0].generation}`;
+  return rows[0].generation;
 }
 
 /** Subscribe before reading; reconnects and commits coalesce into serialized snapshots. */
@@ -65,7 +54,7 @@ export function watchPublication(name: string, sql: postgres.Sql, changed: () =>
     try {
       while (dirty && !closed) {
         dirty = false;
-        const next = await publicationState(name, sql);
+        const next = await publicationGeneration(name, sql);
         if (closed) return;
         if (ready && next !== current) changed();
         current = next;
@@ -87,7 +76,7 @@ export function watchPublication(name: string, sql: postgres.Sql, changed: () =>
   }
 
   return {
-    /** Finish LISTEN and every startup wake before choosing the replica fingerprint. */
+    /** Finish LISTEN and every startup wake before choosing the replica marker. */
     async start(): Promise<string> {
       await sql.listen(PUBLICATION_CHANNEL, /** Wake only for the watched publication. */ payload => { if (payload === name) wake(); }, wake);
       while (running) await running;
@@ -111,7 +100,7 @@ export type ReplicaOperations = {
 };
 
 const replicaOperations: ReplicaOperations = {
-  /** Read the existing fingerprint marker. */
+  /** Read the existing generation marker. */
   read: path => readFile(path, 'utf8'),
   /** Remove a stale replica file if it exists. */
   remove: path => rm(path, {force: true}),
@@ -121,11 +110,11 @@ const replicaOperations: ReplicaOperations = {
   write: (path, contents) => writeFile(path, contents),
 };
 
-/** Delete the replica when the published tables changed since it was built. Every writer moves the generation with them,
- *  and that new epoch makes zero-cache copy afresh. */
+/** Delete the replica when the publication's generation moved since it was built; that new epoch makes zero-cache copy afresh.
+ *  A marker from before 2026-12-30 is `<table digest>:<generation>`, of which only the generation counts. */
 export async function reconcileReplica(replicaFile: string, current: string, ops: ReplicaOperations = replicaOperations): Promise<'kept' | 'reset'> {
   const marker = join(dirname(replicaFile), FINGERPRINT_FILE);
-  const recorded = await ops.read(marker).then(/** Trim the saved marker. */ text => text.trim(), /** Treat any read error as an absent marker. */ () => undefined);
+  const recorded = await ops.read(marker).then(/** Take the saved generation. */ text => text.trim().split(':').at(-1), /** Treat any read error as an absent marker. */ () => undefined);
   const plan = planReplica(replicaFile, recorded, current);
   if (!plan) return 'kept';
   await Promise.all(plan.remove.map(/** Remove one stale replica file. */ file => ops.remove(file)));

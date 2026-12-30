@@ -49,7 +49,7 @@ async function verifyWatcherTimerScope(t: TestContext) {
   /** Return a publication snapshot through the tagged-query interface. */
   async function query(_strings: TemplateStringsArray, ..._values: unknown[]) {
     reads++;
-    return [{generation, tablename: 'tasks', attnames: ['task_id']}];
+    return [{generation}];
   }
   /** Register the listener before the first snapshot. */
   async function listen(channel: string, notify: (payload: string) => void, connected: () => void) {

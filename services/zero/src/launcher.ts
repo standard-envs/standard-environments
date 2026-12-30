@@ -10,6 +10,7 @@ import {serveConnector, type CloudSqlProxy} from './cloud-sql-proxy.ts';
 import {PUBLICATION_NAME} from './publication.ts';
 import {publicationConnection, reconcileReplica, watchPublication, type PublicationOptions} from './publication-fingerprint.ts';
 import {createStopper, startReconciled} from './publication-lifecycle.ts';
+import {openShard} from './in-place.ts';
 
 /** Start Zero with its Cloud SQL connector and query server under one lifecycle. */
 async function main(): Promise<void> {
@@ -65,11 +66,13 @@ async function main(): Promise<void> {
   });
   process.on('SIGTERM', () => stop(0));
   process.on('SIGINT', () => stop(0));
-  // Zero compares publication names only; a changed table/column set needs a fresh replica.
+  // Zero compares publication names only; a change it did not apply in place needs a fresh replica.
   const replicaFile = process.env.ZERO_REPLICA_FILE!;
   let published: string;
   try {
     published = await publication.start();
+    const shard = publicationConnection(upstream);
+    try {await openShard(shard);} finally {await shard.end({timeout: 5});}
   } catch (error) {
     if (isStopping()) return;
     await stop(1);
