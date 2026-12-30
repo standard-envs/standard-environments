@@ -79,7 +79,7 @@ async def _project(
         payload.pop("agent_result")
     kind = (
         CredentialKind.API_PROXY
-        if case.endswith("proxy") or case == "address"
+        if case.endswith("proxy") or case in ("address", "platform-shared")
         else CredentialKind.API_KEY
     )
     provider = CredentialProvider.ANTHROPIC
@@ -114,7 +114,7 @@ async def _project(
             "gateway-clean": agent_key,
             "gateway-mismatch": agent_key,
             "gateway-in-place": agent_key,
-            "gateway-raw": agent_key,
+            "gateway-raw": uuid4(),
             "gateway-judge-env": agent_key,
             "regrade-gateway-in-place-source": agent_key,
             "gateway": judge,
@@ -246,7 +246,7 @@ async def _project(
                     CredentialKind.API_KEY
                     if case == "api"
                     else CredentialKind.OAUTH_SUBSCRIPTION,
-                    provider,
+                    CredentialProvider.ANTHROPIC,
                 ),
                 (source_id, judge, kind, provider),
                 (source_id, replacement, kind, provider),
