@@ -1,0 +1,21 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent3/sta-1945-refinement-tf-ignore-scaling"
+  at: "2026-12-30T20:00:45.202975Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section (lines 320-340) against infra/refinement/main.tf (lines 55-85), infra/refinement/README.md (lines 42-60) and infra/refinement/tests/access.tftest.hcl (lines 90-135); terraform validate and terraform test passed (16 passed, 0 failed). The other sections were not re-read."
+  details: "STA-1945: Refinement service section notes Terraform ignores the service's scaling alongside its templates and traffic."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent3/sta-1945-refinement-tf-ignore-scaling"
+  at: "2026-12-30T20:00:47.393739Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because okf/architectures/gcp-control-plane.md changed. Searched for refinement, ignore_changes, scaling, min_instance, cloud_run and terraform, and read lines 175-195: the refinement paragraph discusses only the 4-instance / 8-request connection budget and does not describe Terraform lifecycle.ignore_changes. The rest of the note was not read."
+  details: "STA-1945: infra/refinement/main.tf adds scaling to lifecycle.ignore_changes; connection budget is unchanged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent3/sta-1945-refinement-tf-ignore-scaling"
+  at: "2026-12-30T20:00:49.744835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because okf/architectures/gcp-control-plane.md changed. Searched for refinement, ignore_changes, scaling, min_instance, cloud_run and terraform: hits cover Batch refinement job metering (lines 186-194, 324, 365) and billing job Terraform (lines 422, 451), not infra/refinement lifecycle.ignore_changes. The rest of the note was not read."
+  details: "STA-1945: infra/refinement/main.tf adds scaling to lifecycle.ignore_changes; metering is unchanged."
