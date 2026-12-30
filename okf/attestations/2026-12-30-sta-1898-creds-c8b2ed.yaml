@@ -1,0 +1,36 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1898-creds"
+  at: "2026-12-30T07:23:45.666363Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Resume passages with the resume routes, _team_form, _eval_round_scope, _reserve_picks, check_eval_choices and reserve_eval_choices, the typed client and eval-resume.tsx. Other sections were not rechecked."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1898-creds"
+  at: "2026-12-30T07:23:45.666363Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Resume passages with the resume routes, _team_form, _eval_round_scope, _reserve_picks, check_eval_choices and reserve_eval_choices, the typed client and eval-resume.tsx. Other sections were not rechecked."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1898-creds"
+  at: "2026-12-30T07:23:45.666363Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Resume passages with the resume routes, _team_form, _eval_round_scope, _reserve_picks, check_eval_choices and reserve_eval_choices, the typed client and eval-resume.tsx. Other sections were not rechecked."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1898-creds"
+  at: "2026-12-30T07:23:45.666363Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Resume passages with the resume routes, _team_form, _eval_round_scope, _reserve_picks, check_eval_choices and reserve_eval_choices, the typed client and eval-resume.tsx. Other sections were not rechecked."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1898-creds"
+  at: "2026-12-30T07:23:45.666363Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Resume passages with the resume routes, _team_form, _eval_round_scope, _reserve_picks, check_eval_choices and reserve_eval_choices, the typed client and eval-resume.tsx. Other sections were not rechecked."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "claude/sta-1898-creds"
+  at: "2026-12-30T07:23:50.012828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: compared the ADR's five listed sources with the diff. refinement-client.ts changes the resume form and request alone; refinement.py changes the retry and resume routes and their helpers, and no changed line names team_overrides or team-check. eval-form.tsx, team-editor.tsx and refinement_service.py are unchanged. Team preview and mapping were not re-read."
