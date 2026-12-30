@@ -37,6 +37,7 @@ from ge_api.services.benchmark_access import shared_group
 from ge_api.services.dataset_leaderboard import (
     _scoped_stored_trials,
     community_scope,
+    public_team_score,
     unbuilt_boards_showing,
 )
 from ge_api.services.leaderboard_groups import private_group_scope
@@ -298,11 +299,19 @@ KEPT = [
     "job_submissions.kind = 'harbor_run'",
     "job_submissions.purged_at IS NULL",
 ]
-DATASET_KEPT = [
-    *KEPT,
-    "(trials.evaluation_config['agent_options']['seats'] IS NULL OR "
-    "trials.evaluation_config['judge']['team_public'] = to_jsonb(true))",
-]
+
+
+def _dataset_kept() -> list[str]:
+    """The full public admission clause must precede dataset round numbering."""
+    proof = _alone(Trial, public_team_score())
+    assert proof.startswith(
+        "trials.evaluation_config['agent_options']['seats'] IS NULL AND "
+    )
+    assert proof.endswith(
+        " OR (trials.evaluation_config['judge']['team_public'] ="
+        " to_jsonb(true)) IS true"
+    )
+    return [*KEPT, f"({proof})"]
 
 
 def _asks_only(sql: str, conditions: list[str]) -> None:
@@ -381,12 +390,15 @@ def test_an_attempt_the_backfill_looks_for_is_one_the_full_read_counts():
     asked = {
         "dataset": [
             f"({public})",
-            *DATASET_KEPT,
+            *_dataset_kept(),
             f"canonical_dataset_tasks.dataset_id = ANY (ARRAY['{owner_id}'])",
         ],
         "benchmark": [f"(NOT ({live}) AND {allowed} OR {shared})", *KEPT],
     }
-    counted = {"dataset": [*DATASET_KEPT, public], "benchmark": [*KEPT, live, shared]}
+    counted = {
+        "dataset": [*_dataset_kept(), public],
+        "benchmark": [*KEPT, live, shared],
+    }
     for kind, scope in scopes.items():
         check = _line(attempted[kind]([owner_id]))
         _asks_only(check, asked[kind])
@@ -407,7 +419,7 @@ def test_a_page_not_built_is_woken_for_the_attempts_it_counts():
     by the same attempts as the backfill's check, and by nothing else."""
     conditions = [
         f"({_alone(Trial, public_task_trial_clause())})",
-        *DATASET_KEPT,
+        *_dataset_kept(),
         "(trial_outcomes.contributor_user_id = ANY (ARRAY['u1'])"
         " OR trials.evaluation_config_digest = ANY (ARRAY['c1']))",
         "NOT (EXISTS (SELECT * FROM stored_dataset_rounds"

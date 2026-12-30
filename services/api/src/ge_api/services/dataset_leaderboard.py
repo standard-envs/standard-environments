@@ -9,7 +9,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, JSONPATH, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -87,7 +87,11 @@ from ge_api.services.visibility import (
     public_task_trial_clause,
     visible_to,
 )
-from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.attempt_outcome import (
+    EXCEPTION_MESSAGE_WHITESPACE,
+    TIMEOUT_ZERO_KEY,
+)
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -281,12 +285,90 @@ def has_seats(config: Any) -> sa.ColumnElement[bool]:
     return sa.type_coerce(config, JSONB)["agent_options"]["seats"].is_not(None)
 
 
+def _result_roster(record: Any) -> sa.ColumnElement[bool]:
+    """Match result_team_seats: a nonblank seat name mapped to an object."""
+    seats = record["agent_result"]["metadata"]["team"]["seats"]
+    entries = sa.func.jsonb_each(
+        sa.case((sa.func.jsonb_typeof(seats) == "object", seats))
+    ).table_valued(
+        sa.column("key", sa.Text), sa.column("value", JSONB), name="team_entry"
+    )
+    return sa.exists(
+        sa.select(1)
+        .select_from(entries)
+        .where(
+            sa.func.btrim(entries.c.key, EXCEPTION_MESSAGE_WHITESPACE) != "",
+            sa.func.jsonb_typeof(entries.c.value) == "object",
+        )
+        .correlate_except(entries)
+    )
+
+
+def _step_roster(payload: Any) -> sa.ColumnElement[bool]:
+    """Match step_records: keep the last record for each valid step name."""
+    steps = payload["step_results"]
+    items = sa.func.jsonb_array_elements(
+        sa.case((sa.func.jsonb_typeof(steps) == "array", steps))
+    ).table_valued(
+        sa.column("value", JSONB), with_ordinality="ordinality", name="team_step"
+    )
+    item = items.c.value
+    name = item["step_name"].astext
+    # ge_cli_core.task_layout.is_step_name accepts one path component up to 255 bytes.
+    latest = (
+        sa.select(item)
+        .where(
+            sa.func.jsonb_typeof(item["step_name"]) == "string",
+            name.not_in(("", ".", "..")),
+            ~name.contains("/"),
+            sa.func.octet_length(name) <= 255,
+        )
+        .distinct(name)
+        .order_by(name, items.c.ordinality.desc())
+        .correlate(Trial)
+        .subquery("latest_team_step")
+    )
+    return sa.exists(
+        sa.select(1).select_from(latest).where(_result_roster(latest.c.value))
+    )
+
+
+def team_evidence() -> tuple[sa.ColumnElement[bool], ...]:
+    """SQL counterpart of reward_agent_name, including older solo-shaped setups."""
+    payload = Trial.harbor_payload
+    possible = sa.func.jsonb_path_exists(
+        payload,
+        sa.cast(
+            "$ ? (exists(@.agent_result.metadata.team.seats)"
+            " || exists(@.step_results[*].agent_result.metadata.team.seats))",
+            JSONPATH,
+        ),
+    )
+    # JSON text would turn false and zero into nonempty strings.
+    empty = [
+        sa.cast(sa.literal(value), JSONB)
+        for value in ("null", "false", "0", '""', "[]", "{}")
+    ]
+    return (
+        has_seats(Trial.evaluation_config),
+        Trial.agent_name == TEAM_HARNESS,
+        (payload["agent_info"]["name"].astext == TEAM_HARNESS).is_(True),
+        payload["lineup_digest"].not_in(empty).is_(True),
+        sa.case(
+            (possible, sa.or_(_result_roster(payload), _step_roster(payload))),
+            else_=False,
+        ),
+    )
+
+
 def public_team_score() -> sa.ColumnElement[bool]:
-    """Public rounds need affirmative evidence on the grade of a team run."""
-    config = Trial.evaluation_config
+    """Keep solo trials and teams with affirmative proof on this grade."""
     return sa.or_(
-        ~has_seats(config),
-        config["judge"]["team_public"] == sa.func.to_jsonb(sa.true()),
+        sa.and_(*(~fact for fact in team_evidence())),
+        (
+            Trial.evaluation_config["judge"]["team_public"]
+            == sa.func.to_jsonb(sa.true())
+        ).is_(True),
     )
 
 

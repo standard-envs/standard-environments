@@ -402,6 +402,15 @@ async def test_fingerprint_changes_when_a_lender_publication_changes() -> None:
     assert published[1] == hidden[1]
 
 
+async def test_rebuild_old_run_chunks_even_when_grades_are_unchanged() -> None:
+    """The previous listing format pooled teams without public proof."""
+    current, _calls = await _prints([], [])
+    for number, chunk in _chunks().items():
+        places = [f"{row.membership.ordinal}:{row.task.task_id}" for row in chunk]
+        previous = subject._digest(sorted([places, ["labels", "2"]]))
+        assert current[number] != previous
+
+
 async def test_fingerprint_moves_every_chunk_when_the_cell_wording_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -515,6 +524,96 @@ def test_public_run_without_trials_keeps_the_run_grade() -> None:
     assert row.cost == "$1.00"
 
 
+@pytest.mark.parametrize("stored", [True, False])
+def test_unproven_trials_stay_individual_even_in_a_mixed_run(stored: bool) -> None:
+    """The raw 1.0 stays in history without winning the pooled grade or pass@k."""
+    from typing import Any
+
+    from ge_api.schemas import RunRead
+
+    runs = [
+        RunRead.model_construct(
+            **vars(
+                _grade(
+                    trial_ids=[FIRST, SECOND],
+                    trial_rewards={FIRST: 1.0, SECOND: 0.4},
+                    best_reward=1.0,
+                )
+            )
+        ),
+        RunRead.model_construct(
+            **vars(
+                _grade(
+                    job_id=THIRD,
+                    trial_ids=[THIRD],
+                    trial_rewards={THIRD: 0.7},
+                    best_reward=0.7,
+                )
+            )
+        ),
+    ]
+    total = _total()
+    total.trial_count, total.best_reward, total.pass_at_k = 2, 0.7, {"1": 0.0}
+    totals: Any = SimpleNamespace(
+        configurations=[total] if stored else [], individual_trials={FIRST}
+    )
+    groups = subject._groups(runs, totals)
+    rows = [subject._public_run(group, 1, {}) for group in groups]
+    assert sorted((r.trials, r.best_grade, r.grouped, r.pass_at_k) for r in rows) == [
+        (1, 1.0, False, {}),
+        (2, 0.7, True, {"1": 0.0} if stored else {}),
+    ]
+    assert {subject._best(group)[0] for group in groups} == {FIRST, THIRD}
+
+
+async def test_public_run_chunk_requires_proof_before_tallying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unqualified pair without a trusted total remains two individual grades."""
+    from typing import cast
+    from unittest.mock import AsyncMock
+
+    from ge_api.schemas import RunRead
+    from ge_api.services import run_totals
+    from ge_api.services.custom_benchmarks import MemberRow
+
+    session = AsyncMock()
+    session.execute.return_value = []
+    session.scalars.return_value = [FIRST, SECOND]
+    monkeypatch.setattr(run_totals, "family_states", AsyncMock(return_value={}))
+    monkeypatch.setattr(run_totals, "_grade_counts", AsyncMock(return_value={}))
+    reads = [
+        RunRead.model_construct(
+            **vars(
+                _grade(
+                    job_id=key,
+                    trial_ids=[key],
+                    trial_rewards={key: reward},
+                    best_reward=reward,
+                    task_org="acme",
+                    task_name="one",
+                )
+            )
+        )
+        for key, reward in [(FIRST, 1.0), (SECOND, 0.4)]
+    ]
+    monkeypatch.setattr(subject, "_graded_runs", AsyncMock(return_value={TASK: reads}))
+    monkeypatch.setattr(subject, "run_read", lambda row, _principal: row)
+    monkeypatch.setattr(subject, "read_trial_summaries", AsyncMock(return_value={}))
+    member = cast(MemberRow, _member("acme", "one", 1, TASK))
+    chunk = await subject._run_chunk(session, [member])
+    assert [(r.trials, r.best_grade, r.pass_at_k) for r in chunk.runs] == [
+        (1, 1.0, {}),
+        (1, 0.4, {}),
+    ]
+    aggregate = session.execute.await_args.args[0]
+    assert "team_public" in _params(aggregate.whereclause).values()
+    assert (
+        "team_public"
+        in _params(session.scalars.await_args.args[0].whereclause).values()
+    )
+
+
 async def test_run_chunk_asks_evidence_only_for_a_best_trial(
     monkeypatch: object,
 ) -> None:
@@ -540,13 +639,26 @@ async def test_run_chunk_asks_evidence_only_for_a_best_trial(
         return {task_id: catalog[task_id] for task_id in task_ids if task_id in catalog}
 
     async def totals(
-        _session: object, principal: object, reads: dict[UUID, list[object]]
+        _session: object,
+        principal: object,
+        reads: dict[UUID, list[object]],
+        *,
+        public_listing: bool,
     ) -> dict[UUID, SimpleNamespace]:
         """A total for each asked task, or none for another reader."""
+        assert public_listing
         if principal is not subject.STRANGER:
-            return {task_id: SimpleNamespace(configurations=[]) for task_id in reads}
+            return {
+                task_id: SimpleNamespace(
+                    configurations=[], individual_trials=frozenset()
+                )
+                for task_id in reads
+            }
         return {
-            task_id: SimpleNamespace(configurations=[_total()]) for task_id in reads
+            task_id: SimpleNamespace(
+                configurations=[_total()], individual_trials=frozenset()
+            )
+            for task_id in reads
         }
 
     async def evidence(

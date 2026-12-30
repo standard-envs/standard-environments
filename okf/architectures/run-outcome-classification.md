@@ -3268,8 +3268,15 @@ disqualifies the grade. The judge checks must establish isolation and any requir
 funding. A separate replacement can qualify after an in-place grade if those checks pass.
 
 The flag belongs to the grade. Round identity, judge grouping and API output omit it.
-Backfill revisits team setups missing the flag and preserves their lineup. If the retained
-evidence cannot prove the same setup eligible, the flag is false.
+The public scoring query, Runs grade summaries and backfill recognize recorded seats,
+`team-harness` on the trial or in the result's agent info, a truthy lineup digest or
+explicit seats in the result or a step. A result seat needs a nonblank name and an object
+value. For a repeated valid step name the last record wins.
+
+Backfill revisits team setups missing the flag. It keeps an existing lineup and requires
+proof for the same digest. It can replace an old single-agent setup when the retained
+evidence establishes a lineup. If reconstruction fails, including a regrade missing its
+source job, it keeps the stored team trial's setup and writes false.
 
 The package agent must name a Python `module:Class` in `import_path` or, when absent, `name`.
 It takes no model override or nonempty agent kwargs. A custom environment must also name

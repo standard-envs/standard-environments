@@ -2959,6 +2959,11 @@ that share one public digest. The response also returns `grade_counts` (trials w
 has more than one grade the viewer may see) and `scores_updating` / `scores_stale` (the
 family's projection is queued, or its last attempt failed).
 
+The [public Benchmarks page](../datasets/custom-benchmarks.md) applies the public
+team scoring rule to its configuration totals on every lane. A visible team grade
+without proof stays separate even when its job also has qualifying trials.
+The signed-in task history keeps the per-viewer totals above.
+
 When that strict identity is unresolved, the table still shows
 the configured model, harness, and registry-validated configured reasoning effort;
 it does not relabel those independently known agent fields as unresolved.

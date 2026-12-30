@@ -105,7 +105,6 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.reward_rules import (
     display_reward,
     display_solved,
-    reward_agent_name,
     reward_rows,
     row_of,
 )
@@ -314,7 +313,7 @@ async def trial_grade_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> dict[UUID, TrialGradeSummary]:
     """Resolve display grades and dimension-only team results in the same batch."""
-    from ge_api.services.dataset_leaderboard import has_seats
+    from ge_api.services.dataset_leaderboard import team_evidence
 
     if not trial_ids:
         return {}
@@ -325,18 +324,6 @@ async def trial_grade_summaries(
     families: dict[UUID, tuple[str, str] | None] = {}
     agents: dict[UUID, str] = {}
     grade_statuses: dict[UUID, str | None] = {}
-    payload = Trial.harbor_payload
-    lineup = payload["lineup_digest"].astext
-    # Older trials can retain seats in the result alone. Fetch their payload only
-    # when it could contain a roster, for the same seat validation detail uses.
-    roster = sa.func.jsonb_path_exists(
-        payload,
-        sa.cast(
-            "$ ? (exists(@.agent_result.metadata.team.seats)"
-            " || exists(@.step_results[*].agent_result.metadata.team.seats))",
-            JSONPATH,
-        ),
-    )
     for (
         trial_id,
         task_id,
@@ -347,7 +334,6 @@ async def trial_grade_summaries(
         agent,
         grade_status,
         team,
-        retained,
     ) in await session.execute(
         sa.select(
             Trial.trial_id,
@@ -358,18 +344,12 @@ async def trial_grade_summaries(
             Task.name,
             Trial.agent_name,
             Trial.grade_status,
-            sa.or_(has_seats(Trial.evaluation_config), lineup.is_not(None)),
-            sa.case(
-                (
-                    sa.and_(Trial.agent_name != TEAM_HARNESS, lineup.is_(None), roster),
-                    payload,
-                )
-            ),
+            sa.or_(*team_evidence()),
         )
         .outerjoin(Task, Task.task_id == Trial.task_id)
         .where(Trial.trial_id == ids)
     ):
-        agents[trial_id] = reward_agent_name(agent, retained, recorded_team=team)
+        agents[trial_id] = TEAM_HARNESS if team else agent
         grade_statuses[trial_id] = grade_status
         tasks[trial_id] = task_id
         worked[trial_id] = bool(did_work)

@@ -1558,7 +1558,6 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
                             TEAM_HARNESS,
                             "errored",
                             True,
-                            None,
                         ),
                         (
                             B,
@@ -1570,7 +1569,6 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
                             TEAM_HARNESS,
                             "complete",
                             True,
-                            None,
                         ),
                     ],
                     Rows(

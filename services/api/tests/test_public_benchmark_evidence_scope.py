@@ -173,8 +173,32 @@ def test_team_grant_filters_rounds_without_dropping_regrade_roots(
     assert rounds.whereclause is not None
     clause = _compile(rounds.whereclause)
     assert "'seats'] IS NULL" in clause and "'team_public'" in clause
+    assert "trials.agent_name" in clause and "'team-harness'" in clause
+    assert "'lineup_digest'" in clause and "'agent_info'" in clause
+    assert "@.agent_result.metadata.team.seats" in clause
+    assert "@.step_results[*].agent_result.metadata.team.seats" in clause
     if audience in ("owner", "reader"):
         assert "custom_benchmarks.visibility = 'public'" in clause
+
+
+def test_empty_lineup_and_blank_seat_names_do_not_establish_a_team() -> None:
+    """SQL must respect Python's JSON truth values and Unicode whitespace."""
+    from ge_api.services.reward_rules import reward_agent_name
+
+    clause = _compile(dataset_leaderboard.public_team_score())
+    empty_values: tuple[object, ...] = (None, False, 0, "", [], {})
+    for empty in empty_values:
+        result = {"lineup_digest": empty}
+        assert reward_agent_name("codex", result, recorded_team=False) == "codex"
+        assert f"CAST('{json.dumps(empty)}' AS JSONB)" in clause
+    blank: dict[str, object] = {"metadata": {"team": {"seats": {"\u00a0": {}}}}}
+    for retained in (
+        {"agent_result": blank},
+        {"step_results": [{"step_name": "build", "agent_result": blank}]},
+    ):
+        assert reward_agent_name("codex", retained, recorded_team=False) == "codex"
+    assert clause.count("btrim(team_entry.key,") == 2
+    assert "\u00a0" in clause
 
 
 def test_shared_and_private_scopes_enforce_public_lineage_and_keep_3b() -> None:

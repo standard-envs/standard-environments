@@ -451,23 +451,39 @@ def _group_key(run: RunRead) -> Any:
 
 
 def _groups(reads: Sequence[RunRead], totals: TaskRunTotals) -> list[_RunGroup]:
-    """Rows as the app's table groups them, each with the server's total if any."""
+    """Keep unproven trials separate from groups and their fallback grades."""
     by_digest = {
         (total.task_id, total.configuration_digest): total
         for total in totals.configurations
     }
-    groups: dict[Any, list[RunRead]] = {}
+    groups: dict[Any, _RunGroup] = {}
     for read in reads:
-        groups.setdefault(_group_key(read), []).append(read)
-    rows = []
-    for members in groups.values():
-        first = members[0]
-        total = None
-        if _one_configuration(first):
-            digest = first.evaluation_configurations[0].digest
-            total = by_digest.get((first.task_id, digest))  # type: ignore[arg-type]
-        rows.append(_RunGroup(members, total))
-    return rows
+        individual = totals.individual_trials.intersection(read.trial_ids)
+        if individual:
+            remaining = []
+            for trial in read.trial_ids:
+                if trial in individual:
+                    single = read.model_copy(
+                        update={
+                            "trial_ids": [trial],
+                            "best_reward": read.trial_rewards.get(trial),
+                        }
+                    )
+                    groups[("trial", trial)] = _RunGroup([single], None)
+                else:
+                    remaining.append(trial)
+            if not remaining:
+                continue
+            read = read.model_copy(update={"trial_ids": remaining, "best_reward": None})
+        key = _group_key(read)
+        if key not in groups:
+            total = None
+            if read.task_id is not None and _one_configuration(read):
+                digest = read.evaluation_configurations[0].digest
+                total = by_digest.get((read.task_id, digest))
+            groups[key] = _RunGroup([], total)
+        groups[key].members.append(read)
+    return list(groups.values())
 
 
 def _best(group: _RunGroup) -> tuple[UUID | None, float | None]:
@@ -543,7 +559,7 @@ async def _run_chunk(
         task_id: [run_read(row, STRANGER) for row in page]
         for task_id, page in pages.items()
     }
-    totals = await task_run_totals(session, STRANGER, reads)
+    totals = await task_run_totals(session, STRANGER, reads, public_listing=True)
     rows = [
         (
             member,

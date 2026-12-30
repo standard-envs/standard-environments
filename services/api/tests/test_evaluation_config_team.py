@@ -278,6 +278,72 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
     }
 
 
+async def test_backfill_revisits_solo_setups_with_retained_team_results() -> None:
+    """Before #5056 an outer CLI could record its own setup for a team."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    session = AsyncMock()
+    session.scalars.return_value = []
+    await backfill_evaluation_configs(session, dry_run=True)
+    selection = session.scalars.await_args_list[0].args[0].whereclause
+    sql = str(
+        selection.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "team_public" in sql
+    assert "trials.agent_name" in sql and "'team-harness'" in sql
+    assert "'lineup_digest'" in sql
+    assert "@.agent_result.metadata.team.seats" in sql
+    assert "@.step_results[*].agent_result.metadata.team.seats" in sql
+
+
+@pytest.mark.parametrize("missing_source", [False, True])
+async def test_backfill_marks_a_lost_lineup_private(
+    missing_source: bool,
+) -> None:
+    """A retained lineup digest without its seat plan cannot prove an old solo stamp."""
+    from session_reads_support import Rows
+    from test_team_ingest_and_rubrics import FINISHED
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    prior = evaluate_configuration(
+        _codex(), credential_source=CredentialSource.BYO_API_KEY
+    )
+    assert isinstance(prior, tuple)
+    config, digest = prior
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        agent_name="codex",
+        credential_source=CredentialSource.BYO_API_KEY,
+        harbor_payload={**_codex(), "lineup_digest": "sha256:" + "c" * 64},
+        evaluation_config=config,
+        evaluation_config_digest=digest,
+    )
+    session = AsyncMock()
+    session.scalars.side_effect = [[trial], []]
+
+    async def read(statement: Any) -> Rows:
+        """A regrade can retain the trial reference but lack the original job."""
+        if "job_submissions.environment" in str(statement):
+            retry = uuid4() if missing_source else None
+            return Rows([(trial.job_id, retry, None, "gcpbatch", FINISHED, {})])
+        return Rows([])
+
+    session.execute.side_effect = read
+    session.scalar.return_value = trial.trial_id
+    report = await backfill_evaluation_configs(session)
+    assert report.projected_trial_ids == [trial.trial_id]
+    written = session.scalar.await_args.args[0].compile().params
+    assert written["evaluation_config_digest"] == digest
+    assert written["evaluation_config"]["judge"].get("team_public") is False
+
+
 async def test_backfill_preserves_historical_setup_after_loss_of_seat_rows() -> None:
     """No retained plan can prove the old score public or change its stored lineup."""
     from session_reads_support import Rows

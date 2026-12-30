@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import RunConfigurationTotalRead, RunRead
+from ge_api.services.dataset_leaderboard import public_team_score
 from ge_api.services.imported_runs import import_comparison, scored_import
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_visibility import job_visible_to
@@ -36,6 +37,7 @@ class TaskRunTotals:
     grade_counts: dict[UUID, int]
     scores_updating: bool
     scores_stale: bool
+    individual_trials: frozenset[UUID] = frozenset()
 
 
 @dataclass
@@ -73,6 +75,8 @@ async def _configuration_totals(
     principal: Principal,
     task_ids: Sequence[UUID],
     families: Sequence[tuple[str, str]],
+    *,
+    public_listing: bool = False,
 ) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
     """Totals per task version and public digest over eligible visible outcomes."""
     best = sa.func.array_agg(
@@ -97,6 +101,7 @@ async def _configuration_totals(
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .where(
             TrialOutcome.eligible,
+            public_team_score() if public_listing else sa.true(),
             # The family names the indexed rows; the version narrows within them.
             sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(families),
             TrialOutcome.task_id == sa.any_(uuid_array(task_ids)),
@@ -222,6 +227,8 @@ async def task_run_totals(
     session: AsyncSession,
     principal: Principal,
     pages: Mapping[UUID, Sequence[RunRead]],
+    *,
+    public_listing: bool = False,
 ) -> dict[UUID, TaskRunTotals]:
     """Totals, grade counts and projection state for each requested task's page."""
     rows = [row for page in pages.values() for row in page]
@@ -241,7 +248,20 @@ async def task_run_totals(
     states = await family_states(
         session, [task_id for task_id in pages if pages[task_id]]
     )
-    totals = await _configuration_totals(session, principal, versions, families)
+    totals = await _configuration_totals(
+        session, principal, versions, families, public_listing=public_listing
+    )
+    individual: frozenset[UUID] = frozenset()
+    if public_listing and trial_ids:
+        # Keep visible history separate even when no eligible total exists.
+        individual = frozenset(
+            await session.scalars(
+                sa.select(Trial.trial_id).where(
+                    Trial.trial_id == sa.any_(uuid_array(trial_ids)),
+                    ~public_team_score(),
+                )
+            )
+        )
     compared = {
         row.task_id
         for row in rows
@@ -271,5 +291,6 @@ async def task_run_totals(
             },
             scores_updating=queued,
             scores_stale=stale,
+            individual_trials=individual,
         )
     return result
