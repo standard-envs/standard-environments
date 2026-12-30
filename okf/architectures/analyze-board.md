@@ -457,9 +457,10 @@ the commit (see "Marks and the rebuild"). The writers:
   `reading()` ([ADR-0111](../adrs/adr-0111-team-agent-analytics.md)).
 - **A seat grade or its report is written.** `trial_seat_grade_reports` and
   `trial_seat_grades` queue the grading trial's family and job on insert, delete or
-  a change to watched fields. These are drain-only rows; the score drain expands job lineages when it
-  selects affected boards. Changes to `activity_state` or `activity_provenance` on
-  a root seat join the existing member refresh trigger.
+  a change to watched fields when that trial joins a task. These are drain-only rows;
+  the score drain expands job lineages when it selects affected boards. Changes to
+  `activity_state` or `activity_provenance` on a root seat join the existing member
+  refresh trigger.
 - **A seat's metrics are written, or a seat's gateway call arrives.** Since STA-1839 (2026-12-29) a
   write to `trial_actor_metric_projections` queues the same kind of row, except an update of its first-token
   columns alone. A successful call on a `seat/<name>` route that is timed or names a session queues the job that

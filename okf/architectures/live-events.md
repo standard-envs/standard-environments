@@ -421,8 +421,8 @@ slot's included. A trial with no job sends only its own subject. The three colum
 the notice names the trial and never the value. When a trial is deleted its seats go after it, so they can
 name only `trial:<id>`, and the trigger on `trials` names the job and the group.
 Changes to a seat's `activity_state` or `activity_provenance` use the same member
-notices. Seat-grade reports and their seat rows queue score refreshes; they do not
-publish raw evidence to Zero.
+notices. Seat-grade reports and their seat rows queue score refreshes when the
+grading trial joins a task; they do not publish raw evidence to Zero.
 
 A campaign comparison (STA-134) marks one pending generation per campaign when its
 score pool, start, pinned tasks, carried trials, source publication, or observed levels change.

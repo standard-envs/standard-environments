@@ -129,13 +129,13 @@ they were.
 
 ## Why the queue row looks as it does
 
-Seat-grade storage keeps one `trial_seat_grade_reports` row per grading trial and
+Seat-grade storage permits at most one `trial_seat_grade_reports` row per grading trial and
 zero or more `trial_seat_grades` rows for its named seats. Reports carry the contract
 version and its status; seat rows can hold a finite score or an explicit not-used marker.
 Nullable `activity_state` and `activity_provenance` columns on `trial_team_members`
-hold root-seat activity evidence. Writes to either grade table and changes to these
-member columns queue a drain-only refresh when watched values change; the member
-changes also notify open pages.
+can hold root-seat activity evidence. Writes to either grade table and changes to these
+member columns queue a drain-only refresh when watched values change and the trial
+joins a task; the member changes also notify open pages.
 The raw grade tables are not published to Zero. Ingest and display follow in later slices.
 
 - **It names the job.** A `drain_only` row with a job is a metric re-read: it ends no run, and while the run
