@@ -52,3 +52,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for benchmark index, Settings and header references. The diff leaves benchmark detail navigation and Settings panel selection intact. Did not review grading or Task QA behavior."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:53:20.878763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing build tests, consent, the CLI reference and llms.txt. Compared the added assertions with the built consent card. Did not review packaging, index generation or VM operations."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:53:20.878763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing build tests, consent, the CLI reference and llms.txt. Compared the added assertions with the built consent card. Did not review packaging, index generation or VM operations."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:53:20.878763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing build tests, consent, the CLI reference and llms.txt. Compared the added assertions with the built consent card. Did not review packaging, index generation or VM operations."
