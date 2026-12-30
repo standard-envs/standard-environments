@@ -166,8 +166,7 @@ class AnalyzeReaderGroupStats(ReaderPage, StoredPage, Base):
 # this PR only stores the readers' page (ADR-0056 decision 10); STA-880-M, stacked on
 # it, serves the page, and a pass whose stamp still matches skips the build.
 class AnalyzeReaderModelStats(ReaderPage, StoredModelPage, Base):
-    """A benchmark model setup's page as its ordinary readers see it (ADR-0056); Zero
-    does not publish it, so its evidence parts stay in the row, not in board parts."""
+    """A benchmark model setup's page as its ordinary readers see it (ADR-0056)."""
 
     __tablename__ = "analyze_reader_model_stats"
     benchmark_id: Mapped[UUID] = mapped_column(

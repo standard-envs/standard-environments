@@ -81,6 +81,14 @@ CONSUMERS: dict[str, tuple[ModuleType, Any, str, str, list[float], str]] = {
         [],
         board_keys.PAGE_KEY_SUBJECT,
     ),
+    "reader page asks": (
+        board_keys,
+        board_keys._reader_page_asks,
+        "seed_reader_page_asks",
+        "drain_reader_page_asks",
+        [],
+        board_keys.PAGE_KEY_SUBJECT,
+    ),
     "page key asks": (
         board_keys,
         board_keys._page_key_asks,
@@ -254,10 +262,10 @@ async def test_follow_notice_runs_while_a_campaign_comparison_build_is_held(
     assert passes == 2
 
 
-async def test_page_key_wake_serves_rounds_alongside_keys_and_analyze(
+async def test_page_key_wake_serves_each_independent_queue(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The control worker drains all three independent queues on a page-key wake."""
+    """The control worker drains each independent queue on a page-key wake."""
     drained: set[str] = set()
 
     async def serve(queue: ask_consumer.AskQueue, stop: asyncio.Event) -> None:
@@ -276,7 +284,7 @@ async def test_page_key_wake_serves_rounds_alongside_keys_and_analyze(
         return drain
 
     monkeypatch.setattr(board_keys, "serve_asks", serve)
-    for name in ("page_key", "public", "public_round"):
+    for name in ("page_key", "public", "public_round", "reader_page"):
         monkeypatch.setattr(
             board_keys, f"drain_{name}_asks", record(name), raising=False
         )
@@ -284,4 +292,4 @@ async def test_page_key_wake_serves_rounds_alongside_keys_and_analyze(
         board_keys.page_key_asks(async_sessionmaker(), asyncio.Event()),
         WAKE_DEADLINE_SECONDS,
     )
-    assert drained == {"page_key", "public", "public_round"}
+    assert drained == {"page_key", "public", "public_round", "reader_page"}

@@ -1,6 +1,6 @@
 """Stored Model and Standard pages for authorized ordinary readers (ADR-0056)."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -102,7 +102,21 @@ def _extra_terms(
     principal: Principal, benchmark_id: UUID, covered: sa.Select[Any]
 ) -> list[sa.ColumnElement[bool]]:
     """Find extra evidence from the reader's own runs, trials, jobs or task access."""
-    uid = principal.user_id
+
+    def own(column: Any) -> sa.ColumnElement[bool]:
+        """Select evidence submitted by this reader."""
+        return column == principal.user_id
+
+    return [
+        *extra_run_terms(benchmark_id, own),
+        extra_task_version(benchmark_id, covered, visible_to(principal)),
+    ]
+
+
+def extra_run_terms(
+    benchmark_id: UUID, submitter: Callable[[Any], sa.ColumnElement[bool]]
+) -> list[sa.ColumnElement[bool]]:
+    """Find private groups, trials and jobs attributed to the selected submitters."""
     launched = group_job_membership(
         group_ids=sa.select(RunGroup.group_id).where(
             RunGroup.custom_benchmark_id == benchmark_id
@@ -111,22 +125,29 @@ def _extra_terms(
     rooted_here = TrialOutcome.root_agent_job_id.in_(sa.select(launched.c.job_id))
     own_group = sa.exists().where(
         RunGroup.custom_benchmark_id == benchmark_id,
-        RunGroup.submitted_by == uid,
+        submitter(RunGroup.submitted_by),
         sa.or_(private_group(RunGroup), unapproved_group(RunGroup)),
     )
     own_trial = sa.exists().where(
-        Trial.submitted_by == uid,
+        submitter(Trial.submitted_by),
         Trial.owner_only.is_(True),
         TrialOutcome.trial_id == Trial.trial_id,
         rooted_here,
     )
     own_job = sa.exists().where(
-        JobSubmission.submitted_by == uid,
+        submitter(JobSubmission.submitted_by),
         ~job_evidence_allowed(None),
         Trial.job_id == JobSubmission.job_id,
         TrialOutcome.trial_id == Trial.trial_id,
         rooted_here,
     )
+    return [own_group, own_trial, own_job]
+
+
+def extra_task_version(
+    benchmark_id: UUID, covered: sa.Select[Any], readable: sa.ColumnElement[bool]
+) -> sa.Exists:
+    """Find a family version a reader can see outside the identity-free scope."""
     page_task = aliased(Task)
     families = (
         sa.select(page_task.org, page_task.name)
@@ -134,14 +155,12 @@ def _extra_terms(
         .distinct()
         .subquery("page_families")
     )
-    # Exact by construction: the two live task rules, over every version of a family.
-    other_version = sa.exists().where(
+    return sa.exists().where(
         Task.org == families.c.org,
         Task.name == families.c.name,
         ~visible_to(None, benchmark_id=benchmark_id),
-        visible_to(principal),
+        readable,
     )
-    return [own_group, own_trial, own_job, other_version]
 
 
 def no_extra_statement(
@@ -359,8 +378,6 @@ async def _answer_reader_page[PageT: BenchmarkLeaderboardPage](
     if row is None or page is None:
         _miss("stored")
         return None
-    # Review (add the board's marks to `updating`) shown invalid: a reader page keeps
-    # no board parts (ADR-0056), so its board holds no mark to add.
     updating, stale = flags
     return stored_page_window(
         page,

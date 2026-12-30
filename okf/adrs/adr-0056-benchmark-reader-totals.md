@@ -226,9 +226,9 @@ record holds the parts later PRs build on.
     benchmark's one model setup with no principal, from `reader_folded_evidence`: the owner's
     rows outside the manifest's replaced keys plus the readers' rows, read only while
     `reader_fresh` holds. Tasks and runs use the terms `reader_group_scope` counts with. The page
-    goes to `analyze_reader_model_stats`, which Zero does not publish, so its evidence parts stay
-    in the row. Its page id is derived with audience `audience:ordinary`; owner page ids are
-    unchanged. The row is stamped with the manifest generation, base generation and owner page
+    goes to `analyze_reader_model_stats`. [ADR-0129](adr-0129-reader-page-grants.md) describes
+    its reader grant and mirrored evidence. Its page id is derived with audience
+    `audience:ordinary`. The row is stamped with the manifest generation, base generation and owner page
     build it used; its write transaction takes `_share_benchmark`, `lock_owners`, then `lock_setup`
     in that order (exiting cleanly with `RebuildPass()` when `_share_benchmark` finds the benchmark
     gone), serializing against both reader-totals writers (`lock_owners`) and external setup builds

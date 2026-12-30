@@ -1645,13 +1645,12 @@ async def _keep_page(
             row.page["task_keys"] = page.task_keys
         parts = split_evidence(row.page, row.page_id)
         if isinstance(row, ReaderPage):
-            # Zero publishes board parts, so a reader page's stay in its row (ADR-0056).
+            # Keep the inline REST copy while also storing the versioned board parts.
             row.evidence_parts = {
                 part.part: {"digest": part.digest, "content": part.content}
                 for part in parts
             }
-        else:
-            await store_evidence(session, row.board_id, parts)
+        await store_evidence(session, row.board_id, parts)
         row.page_orders = page_orders(page.items)
         updating, row.scores_stale = await scores_state(session, tasks)
         # A mark that outlives this rebuild (set while it ran) keeps the page updating.
@@ -4195,6 +4194,7 @@ async def store_reader_model_pages(
     the current answer and owner build; a failure fails the pass."""
     from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
     from ge_api.services.leaderboard_model_groups import build_reader_model_page
+    from ge_api.services.reader_page_grants import store_reader_page_grants
 
     built_on = (
         AnalyzeReaderModelStats.reader_generation,
@@ -4269,6 +4269,10 @@ async def store_reader_model_pages(
                 )
             row.reader_generation, row.base_generation, row.owner_computed_at = stamp
             row.computed_at = sa.func.now()
+            if row.page_id is not None:
+                await store_reader_page_grants(
+                    session, benchmark_id, AnalyzeReaderModelStats
+                )
     except Exception as exc:
         logger.warning(
             "reader model page failed benchmark=%s setup=%s type=%s error=%s",

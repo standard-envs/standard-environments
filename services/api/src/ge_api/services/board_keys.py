@@ -62,6 +62,11 @@ from ge_api.services.public_benchmark_rounds import (
     drain_public_round_asks,
     seed_missing_round_asks,
 )
+from ge_api.services.reader_page_grants import (
+    drain_reader_page_asks,
+    lock_analyze_grants,
+    seed_reader_page_asks,
+)
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
@@ -348,7 +353,7 @@ async def drain_public_asks(
         }
 
     async with factory.begin() as writer:
-        await writer.execute(sa.select(sa.func.pg_advisory_xact_lock(1034, 1)))
+        await lock_analyze_grants(writer)
         rows = await writer.execute(
             sa.select(ask.board_id, ask.generation, moves.access)
             .outerjoin(moves, moves.board_id == ask.board_id)
@@ -646,11 +651,30 @@ async def _public_round_asks(
 async def page_key_asks(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Run the page key, Analyze and Run scores consumers independently."""
+    """Serve page keys, Analyze, Run scores and reader grants independently."""
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(_page_key_asks(factory, stop))
         tasks.create_task(_public_asks(factory, stop))
         tasks.create_task(_public_round_asks(factory, stop))
+        tasks.create_task(_reader_page_asks(factory, stop))
+
+
+async def _reader_page_asks(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Recover and serve stored reader grants on the existing page-key wake."""
+
+    async def start() -> None:
+        """Recover previously stored reader pages that have no grant."""
+        await seed_reader_page_asks(factory)
+
+    async def drain() -> tuple[bool, bool]:
+        """Answer the reader asks waiting on this wake."""
+        return await drain_reader_page_asks(factory)
+
+    await serve_asks(
+        AskQueue("reader page grants", PAGE_KEY_SUBJECT, start, drain), stop
+    )
 
 
 async def store_run_page_keys(

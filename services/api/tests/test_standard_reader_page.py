@@ -51,6 +51,7 @@ async def test_standard_rest_page_uses_the_reader_partition_when_covered(
         analyze_stats, "scores_state", AsyncMock(return_value=(False, False))
     )
     monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
     await analyze_stats._keep_page(
         Mock(),
         row,

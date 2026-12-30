@@ -28,6 +28,7 @@ from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.services.reader_changes import reader_fresh
+from ge_api.services.reader_page_grants import store_reader_page_grants
 from ge_api.services.run_groups import canonical_run_group_digest
 
 logger = logging.getLogger(__name__)
@@ -289,6 +290,10 @@ async def store_reader_group_pages(
             if current[0] != stamp:
                 return RebuildPass(again=True)
             await _replace(writer, benchmark_id, stamp, built)
+            if any(part.page is not None for part in built):
+                await store_reader_page_grants(
+                    writer, benchmark_id, AnalyzeReaderGroupStats
+                )
     except Exception as exc:
         logger.warning(
             "reader group pages failed benchmark=%s type=%s error=%s",

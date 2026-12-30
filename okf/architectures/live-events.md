@@ -612,8 +612,11 @@ sequence and wakes another pass
 ([ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)).
 
 An insert or update of `analyze_reader_page_asks` sends the same
-`queue:analyze-page-keys` wake. The migration adds no consumer for these
-requests ([ADR-0129](../adrs/adr-0129-reader-page-grants.md)).
+`queue:analyze-page-keys` wake. The independent reader grant consumer seeds
+missing grants at startup and drains on startup, reconnect and notices. A new
+watch advances the ask before the next admission snapshot. The publisher
+acknowledges each board's generation in its own commit
+([ADR-0129](../adrs/adr-0129-reader-page-grants.md)).
 
 A custom benchmark's ordinary readers' stored answer is asked for the same way (revision
 `0f5f56b23476`, 2026-12-16, STA-878c, `services/reader_changes.py`). Each table the readers'
