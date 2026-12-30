@@ -144,6 +144,55 @@ def _grant_state_row(
     )
 
 
+def benchmark_sharing() -> tuple[sa.Exists, sa.Exists]:
+    """Whether the benchmark has a direct share and belongs to a shared organization."""
+    has_share = sa.exists().where(
+        CustomBenchmarkShare.benchmark_id == CustomBenchmark.benchmark_id
+    )
+    shared_org = shared_organization(CustomBenchmark.organization_id)
+    return has_share, shared_org
+
+
+def benchmark_audiences(
+    benchmark: CustomBenchmark,
+    owner: Principal | None,
+    admin_viewer: Principal,
+    *,
+    shared: bool,
+    team: bool,
+) -> list[tuple[int, str, Principal]]:
+    """Reader candidates for a non-deleting benchmark's Analyze and Run scores pages."""
+    audiences: list[tuple[int, str, Principal]] = []
+    if owner is not None:
+        audiences.append((GRANT_PRIORITY_OWNER, f"user:{owner.user_id}", owner))
+    audiences.append((GRANT_PRIORITY_ADMIN, EVIDENCE_KEY, admin_viewer))
+    if shared:
+        audiences.append(
+            (
+                GRANT_PRIORITY_SHARE,
+                f"bench:{benchmark.benchmark_id}",
+                AudiencePrincipal(
+                    user_id=f"stand-in:{uuid4()}",
+                    role=Role.CONTRIBUTOR,
+                    granted_benchmark_id=benchmark.benchmark_id,
+                ),
+            )
+        )
+    if team and benchmark.archived_at is None:
+        audiences.append(
+            (
+                GRANT_PRIORITY_MEMBER,
+                f"{MEMBER_KEY}{benchmark.organization_id}",
+                AudiencePrincipal(
+                    user_id=f"stand-in:{uuid4()}",
+                    role=Role.CONTRIBUTOR,
+                    member_organization_id=benchmark.organization_id,
+                ),
+            )
+        )
+    return audiences
+
+
 async def authorized_answers(
     session: AsyncSession,
     board_ids: Collection[UUID],
@@ -158,10 +207,7 @@ async def authorized_answers(
     grants: list[AnalyzeBoardGrant] = []
     states: list[AnalyzeBoardState] = []
     defaults: dict[tuple[UUID, UUID], UUID | None] = {}
-    has_share = sa.exists().where(
-        CustomBenchmarkShare.benchmark_id == CustomBenchmark.benchmark_id
-    )
-    shared_org = shared_organization(CustomBenchmark.organization_id)
+    has_share, shared_org = benchmark_sharing()
     for table in (AnalyzeGroupStats, AnalyzeModelStats):
         query = (
             sa.select(table, CustomBenchmark, User, has_share, shared_org)
@@ -180,40 +226,15 @@ async def authorized_answers(
                 if group
                 else False
             )
-            audiences: list[tuple[int, str, Principal]] = []
-            if owner is not None and owner.is_active:
-                audiences.append(
-                    (
-                        GRANT_PRIORITY_OWNER,
-                        f"user:{owner.user_id}",
-                        Principal(user_id=owner.user_id, role=owner.role),
-                    )
-                )
-            audiences.append((GRANT_PRIORITY_ADMIN, EVIDENCE_KEY, admin_viewer))
-            if shared:
-                audiences.append(
-                    (
-                        GRANT_PRIORITY_SHARE,
-                        f"bench:{benchmark.benchmark_id}",
-                        AudiencePrincipal(
-                            user_id=f"stand-in:{uuid4()}",
-                            role=Role.CONTRIBUTOR,
-                            granted_benchmark_id=benchmark.benchmark_id,
-                        ),
-                    )
-                )
-            if team and benchmark.archived_at is None:
-                audiences.append(
-                    (
-                        GRANT_PRIORITY_MEMBER,
-                        f"{MEMBER_KEY}{benchmark.organization_id}",
-                        AudiencePrincipal(
-                            user_id=f"stand-in:{uuid4()}",
-                            role=Role.CONTRIBUTOR,
-                            member_organization_id=benchmark.organization_id,
-                        ),
-                    )
-                )
+            audiences = benchmark_audiences(
+                benchmark,
+                Principal(user_id=owner.user_id, role=owner.role)
+                if owner is not None and owner.is_active
+                else None,
+                admin_viewer,
+                shared=shared,
+                team=team,
+            )
             try:
                 resolved = await analyze_stats._resolve_benchmark_board(
                     session,

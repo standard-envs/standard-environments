@@ -58,7 +58,10 @@ from ge_api.services.page_keys import (
     store_page_keys,
 )
 from ge_api.services.public_analyze_inputs import board_inputs
-from ge_api.services.public_benchmark_rounds import drain_public_round_asks
+from ge_api.services.public_benchmark_rounds import (
+    drain_public_round_asks,
+    seed_missing_round_asks,
+)
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
@@ -627,15 +630,17 @@ async def _public_asks(
 async def _public_round_asks(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Serve public Run scores independently on the same page-key wake."""
+    """Serve Run scores independently on the same page-key wake."""
+
+    async def start() -> None:
+        """Recover stored pages left without a grant by the previous worker."""
+        await seed_missing_round_asks(factory)
 
     async def drain() -> tuple[bool, bool]:
         """Handle the outstanding rounds requests."""
         return await drain_public_round_asks(factory)
 
-    await serve_asks(
-        AskQueue("public rounds", PAGE_KEY_SUBJECT, _nothing_stale, drain), stop
-    )
+    await serve_asks(AskQueue("public rounds", PAGE_KEY_SUBJECT, start, drain), stop)
 
 
 async def page_key_asks(

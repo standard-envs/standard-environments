@@ -60,7 +60,7 @@ from ge_api.services.run_group_freshness import (
 )
 from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.run_group_visibility import (
-    BoundViewer,
+    bind_viewer,
     bound_ids,
     viewer_statement,
 )
@@ -865,13 +865,14 @@ async def _finished_trial_missing(
         return False
     # list_benchmark_rounds loads the benchmark inside the GET's repeatable snapshot.
     shared = repeatable and candidates is not None and is_live_public(benchmark)
-    viewer = None if shared else BoundViewer(is_admin=principal.is_admin)
+    viewer = None
     values: dict[str, Any] = {
         "benchmark_id": header.benchmark_id,
         "held_ids": list(held_ids),
     }
     if not shared:
-        values["viewer_id"] = principal.user_id
+        viewer, bindings = bind_viewer(principal)
+        values.update(bindings)
     if candidates is not None:
         values["candidate_ids"] = candidates
     if group_id is not None:
