@@ -21,6 +21,28 @@ def queries(request: pytest.FixtureRequest) -> dict[str, exp.Expression]:
     return {cte.alias: cte.this for cte in statement.find_all(exp.CTE)}
 
 
+def test_reward_and_verifier_reads_are_scoped_to_one_grade(
+    queries: dict[str, exp.Expression],
+) -> None:
+    """A board-wide join compared 9,000 reward rows with 9,000 verifier rows."""
+    scopes = []
+    for lateral in queries["rewards"].find_all(exp.Lateral):
+        reads = set()
+        for table in lateral.find_all(exp.Table):
+            if table.name not in {"trial_rewards", "trials"}:
+                continue
+            source = table.find_ancestor(exp.Select)
+            assert source is not None
+            where = source.args.get("where")
+            if where is None or not isinstance(where.this, exp.And):
+                continue
+            trial_id = exp.column("trial_id", table=table.alias_or_name)
+            if trial_id.eq(exp.column("trial_id", table="o")) in where.this.flatten():
+                reads.add(table.name)
+        scopes.append(reads)
+    assert {"trial_rewards", "trials"} in scopes
+
+
 def test_replacement_contributes_its_own_step_names(
     queries: dict[str, exp.Expression],
 ) -> None:

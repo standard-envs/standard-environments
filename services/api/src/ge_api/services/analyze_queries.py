@@ -1006,35 +1006,44 @@ MAX_WORKFLOW_STEPS = 50
 #: An oversized name cannot safely be split, so count such records per configuration.
 WORKFLOW_STEP_REWARDS = f"""
 rewards AS MATERIALIZED (
-  SELECT o.config, o.trial_id, d.name, r.value
-    FROM o JOIN trial_rewards r ON r.trial_id = o.trial_id
-   CROSS JOIN LATERAL (VALUES ({_bounded_text("r.dimension")})) d(name)
-   WHERE o.outcome_class = 'scored' AND r.status = 'scored'
-     AND (d.name IS NULL OR strpos(d.name, '/') > 1)
+  SELECT o.config, o.trial_id, graded.*
+    FROM o
+   CROSS JOIN LATERAL (
+     WITH names AS MATERIALIZED (
+       SELECT d.name, r.value
+         FROM trial_rewards r
+        CROSS JOIN LATERAL (VALUES ({_bounded_text("r.dimension")})) d(name)
+        WHERE r.trial_id = o.trial_id AND r.status = 'scored'
+          AND (d.name IS NULL OR strpos(d.name, '/') > 1)
+     ),
+     verifiers AS (
+       SELECT s->>'step_name' AS phase, s->'verifier_result'->'rewards' AS dimensions,
+              count(*) OVER (PARTITION BY s->>'step_name') AS occurrences
+         FROM trials t
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(t.harbor_payload->'step_results') = 'array'
+                 THEN t.harbor_payload->'step_results' ELSE '[]'::jsonb END
+        ) s
+        WHERE t.trial_id = o.trial_id
+          AND octet_length(s->>'step_name') <= {MAX_TEAM_TEXT_BYTES}
+          AND EXISTS (SELECT FROM names WHERE name IS NOT NULL)
+     )
+     SELECT n.name, n.value, v.phase
+       FROM names n
+       LEFT JOIN verifiers v ON v.phase = split_part(n.name, '/', 1)
+        AND v.occurrences = 1 AND jsonb_typeof(v.dimensions) = 'object'
+        AND v.dimensions ? substr(n.name, strpos(n.name, '/') + 1)
+   ) graded
+   WHERE o.outcome_class = 'scored'
 ),
 oversized AS (
   SELECT config, '' AS actor, count(*) AS oversized_reward_records FROM rewards
    WHERE name IS NULL GROUP BY config
 ),
-verifiers AS (
-  SELECT t.trial_id, s->>'step_name' AS phase,
-         s->'verifier_result'->'rewards' AS dimensions,
-         count(*) OVER (PARTITION BY t.trial_id, s->>'step_name') AS occurrences
-    FROM (SELECT DISTINCT trial_id FROM rewards WHERE name IS NOT NULL) g
-    JOIN trials t USING (trial_id)
-   CROSS JOIN LATERAL jsonb_array_elements(
-       CASE WHEN jsonb_typeof(t.harbor_payload->'step_results') = 'array'
-            THEN t.harbor_payload->'step_results' ELSE '[]'::jsonb END
-   ) s
-   WHERE octet_length(s->>'step_name') <= {MAX_TEAM_TEXT_BYTES}
-),
 verified_rewards AS MATERIALIZED (
-  SELECT r.config, r.trial_id, v.phase,
-         substr(r.name, strpos(r.name, '/') + 1) AS dimension, r.value
-    FROM rewards r
-    JOIN verifiers v ON v.trial_id = r.trial_id AND v.phase = split_part(r.name, '/', 1)
-   WHERE v.occurrences = 1 AND jsonb_typeof(v.dimensions) = 'object'
-     AND v.dimensions ? substr(r.name, strpos(r.name, '/') + 1)
+  SELECT config, trial_id, phase,
+         substr(name, strpos(name, '/') + 1) AS dimension, value
+    FROM rewards WHERE phase IS NOT NULL
 )"""
 
 
