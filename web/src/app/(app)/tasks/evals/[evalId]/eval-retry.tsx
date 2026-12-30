@@ -76,6 +76,8 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
       return draft.submitted;
     },
     onError: (error, _, previous) => {
+      // The live reads stop while a request is out, so a key withdrawn meanwhile may still be listed.
+      void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, read.data?.workflow_id ?? "") });
       if (!pressRefused(error)) return;
       // A rejected second press cannot rule out a lost answer to the first.
       const current = restore(slot, draft);
@@ -103,10 +105,10 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
   const { submitted } = draft;
   const action = form.refused ? undefined : form.actions.find((item) => item.id === "start");
   if (!submitted && !action) return form.refused ? <Failure text={form.refused.summary} /> : null;
-  /** Leave the outstanding request alone and open a separate draft without submitting it. */
-  function startOver() {
+  /** Open a separate draft: neither an outstanding request nor a refusal shown is about it. */
+  function renew(next: Draft) {
     start.reset();
-    update(newDraft(draft));
+    update(newDraft(next));
   }
   return (
     <section aria-label="Retry team build" className="surface-card space-y-3 px-4 py-3 text-[12px]">
@@ -124,12 +126,12 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
               {start.isPending ? "Sending…" : "Recover retry"}
             </button>
             {action ? (
-              <button className="button-secondary w-full sm:w-auto" disabled={start.isPending} onClick={startOver}>Start over</button>
+              <button className="button-secondary w-full sm:w-auto" disabled={start.isPending} onClick={() => renew(draft)}>Start over</button>
             ) : null}
           </div>
         </>
       ) : action ? (
-        <RetryFields userId={userId} draft={draft} update={update} data={read.data} action={action} send={start.mutate} busy={start.isPending} />
+        <RetryFields userId={userId} draft={draft} renew={renew} data={read.data} action={action} send={start.mutate} busy={start.isPending} />
       ) : null}
       {start.isError ? <Failure text={pressFailure(start.error, "eval")} /> : null}
     </section>
@@ -137,10 +139,10 @@ export function EvalRetry({ userId, evalId }: { userId: string; evalId: string }
 }
 
 /** Choose credentials for the fixed agents and edit the build limits. */
-function RetryFields({ userId, draft, update, data, action, send, busy }: {
+function RetryFields({ userId, draft, renew, data, action, send, busy }: {
   userId: string;
   draft: Draft;
-  update: (draft: Draft) => void;
+  renew: (draft: Draft) => void;
   data: EvalRetryForm;
   action: EvalRetryForm["retry_form"]["actions"][number];
   send: (request: Submission) => void;
@@ -187,7 +189,7 @@ function RetryFields({ userId, draft, update, data, action, send, busy }: {
                 aria-label={`${role[0].toUpperCase() + role.slice(1)} sign-in or key`}
                 className="input h-8 min-w-0 w-full"
                 value={pick}
-                onChange={(event) => update(newDraft({ ...draft, picks: { ...draft.picks, [role]: event.target.value || null } }))}
+                onChange={(event) => renew({ ...draft, picks: { ...draft.picks, [role]: event.target.value || null } })}
               >
                 <option value="">{signIn.unpicked}</option>
                 {missing ? <option value={pick} disabled>Unavailable</option> : null}
@@ -213,7 +215,7 @@ function RetryFields({ userId, draft, update, data, action, send, busy }: {
               type="number" aria-label={field.label} min={field.minimum} max={field.maximum}
               className="input h-8 min-w-0 w-full"
               value={draft.edits[field.name] ?? field.default ?? ""}
-              onChange={(event) => update(newDraft({ ...draft, edits: { ...draft.edits, [field.name]: event.target.value } }))}
+              onChange={(event) => renew({ ...draft, edits: { ...draft.edits, [field.name]: event.target.value } })}
             />
             {field.help ? <span className="text-[11px] text-muted">{field.help}</span> : null}
           </label>

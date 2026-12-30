@@ -1813,6 +1813,48 @@ class EvalRetry(BaseModel):
     repair_rounds: StrictInt | None = None
 
 
+async def _team_form(
+    eval_id: str,
+    kind: Literal["retry", "resume"],
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> tuple[dict[str, Any], OwnedWorkflows]:
+    """The service's form for the parent, and the claim that found it."""
+
+    async def read(part: OwnedWorkflows) -> tuple[dict[str, Any], OwnedWorkflows]:
+        """Keep the matching claim for the round read."""
+        document = await refinement.read(
+            principal.user_id,
+            part,
+            f"/v1/evals/{eval_id}/{kind}-form",
+            missing=NO_SUCH_EVAL,
+        )
+        return document, part
+
+    document, claim = await _ask_as_owner(principal, session, read)
+    form = document.get(f"{kind}_form")
+    if not isinstance(form, dict) or form.get("parent") != eval_id:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    round_id = form.get("round")
+    if not isinstance(round_id, str) or not re.fullmatch(ROUND_ID, round_id):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    return document, claim
+
+
+def _with_scope(
+    document: dict[str, Any], scope: tuple[UUID, str, str | None] | None
+) -> dict[str, Any]:
+    """*document* with the workflow and lane whose sign-ins its form offers."""
+    workflow_id, name, lane = scope or (None, None, None)
+    return {
+        **document,
+        "workflow_id": workflow_id and str(workflow_id),
+        "workflow_name": name,
+        "lane": lane,
+    }
+
+
 async def _retry_form(
     eval_id: str,
     principal: CurrentUser,
@@ -1822,36 +1864,18 @@ async def _retry_form(
     starting: bool,
 ) -> tuple[dict[str, Any], UUID]:
     """Check the parent round and return its retry form and owning workflow."""
-
-    async def read(part: OwnedWorkflows) -> tuple[dict[str, Any], OwnedWorkflows]:
-        """Keep the matching claim for the round read."""
-        document = await refinement.read(
-            principal.user_id,
-            part,
-            f"/v1/evals/{eval_id}/retry-form",
-            missing=NO_SUCH_EVAL,
-        )
-        return document, part
-
-    document, claim = await _ask_as_owner(principal, session, read)
-    form = document.get("retry_form")
-    if not isinstance(form, dict) or form.get("parent") != eval_id:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
-    round_id = form.get("round")
-    if not isinstance(round_id, str) or not re.fullmatch(ROUND_ID, round_id):
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    document, claim = await _team_form(eval_id, "retry", principal, session, refinement)
     scope = await _eval_round_scope(
-        round_id, claim, principal, session, refinement, starting=starting
+        document["retry_form"]["round"],
+        claim,
+        principal,
+        session,
+        refinement,
+        starting=starting,
     )
     if scope is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
-    workflow_id, name, lane = scope
-    return {
-        **document,
-        "workflow_id": str(workflow_id),
-        "workflow_name": name,
-        "lane": lane,
-    }, workflow_id
+    return _with_scope(document, scope), scope[0]
 
 
 async def _eval_round_scope(
@@ -1902,6 +1926,35 @@ async def _eval_round_scope(
     raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
 
 
+async def _reserve_picks(
+    session: DbSession,
+    owner: str,
+    workflow_id: UUID,
+    sent: EvalRetry | EvalResume,
+    form: dict[str, Any],
+    *,
+    gateway: bool,
+) -> None:
+    """Keep the picks of an offered form, each on the CLI its role is fixed to."""
+    roles = form.get("roles")
+    if not isinstance(roles, dict):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    if sent.roles.keys() - roles.keys():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown role")
+    # Review note: the service names a CLI for every role of an offered form.
+    try:
+        await reserve_eval_choices(
+            session,
+            owner,
+            workflow_id,
+            sent.id,
+            {role: (roles[role]["cli"], key) for role, key in sent.roles.items()},
+            gateway=gateway,
+        )
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
 @router.get(
     "/evals/{eval_id}/retry-form",
     summary="The owner's fixed team build settings, credential scope and retry limits",
@@ -1935,32 +1988,20 @@ async def retry_refinement_eval(
         eval_id, principal, session, refinement, starting=True
     )
     form = document["retry_form"]
-    try:
-        if form.get("refused"):
+    if form.get("refused"):
+        try:
             await check_eval_choices(
                 session,
                 workflow_id,
                 sent.id,
                 {role: (None, key) for role, key in sent.roles.items()},
             )
-        else:
-            roles = form.get("roles")
-            if not isinstance(roles, dict):
-                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
-            if sent.roles.keys() - roles.keys():
-                raise HTTPException(
-                    status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown retry role"
-                )
-            await reserve_eval_choices(
-                session,
-                principal.user_id,
-                workflow_id,
-                sent.id,
-                {role: (roles[role]["cli"], key) for role, key in sent.roles.items()},
-                gateway=gateway,
-            )
-    except RefinementRefused as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        except RefinementRefused as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    else:
+        await _reserve_picks(
+            session, principal.user_id, workflow_id, sent, form, gateway=gateway
+        )
     # Review note: Release before HTTP. New jobs recheck removals under FOR SHARE.
     await session.commit()
     return await _eval_press(
@@ -2033,11 +2074,12 @@ async def cancel_refinement_eval(
 
 
 class EvalResume(BaseModel):
-    """A request UUID and changed limits. Null clears a limit."""
+    """A UUID, local credential picks and changed limits. Null clears a limit."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
+    roles: dict[RoleName, UUID | None] = {}
     builder_timeout_minutes: Annotated[StrictInt, Field(ge=1)] | None = None
     map_timeout_minutes: Annotated[StrictInt, Field(ge=0)] | None = None
 
@@ -2054,17 +2096,21 @@ async def get_refinement_eval_resume_form(
     session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
-    """The service's resume offer or refusal for this owner."""
-    return await _ask_as_owner(
+    """The service's resume offer or refusal, with its round's workflow and lane."""
+    document, claim = await _team_form(
+        eval_id, "resume", principal, session, refinement
+    )
+    form = document["resume_form"]
+    scope = await _eval_round_scope(
+        form["round"],
+        claim,
         principal,
         session,
-        lambda part: refinement.read(
-            principal.user_id,
-            part,
-            f"/v1/evals/{eval_id}/resume-form",
-            missing=NO_SUCH_EVAL,
-        ),
+        refinement,
+        starting=False,
+        optional=bool(form.get("refused")),
     )
+    return _with_scope(document, scope)
 
 
 @router.post(
@@ -2077,24 +2123,37 @@ async def resume_refinement_eval(
     eval_id: EvalId,
     sent: EvalResume,
     principal: SessionUser,
+    gateway: GatewayAvailable,
     session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The resumed eval's records, the same ones when the request is sent again."""
-    # Review note: nothing is read first, so a refused form can't block a lost answer.
-    # The service refuses a wrong claim before writing; admission, a deleting lane.
-    return await _ask_as_owner(
-        principal,
+    document, claim = await _team_form(
+        eval_id, "resume", principal, session, refinement
+    )
+    form = document["resume_form"]
+    # Review note: a refused form starts nothing, so only a lost answer can come of it,
+    # and neither the round nor a pick may stand in its way. An offered form checks both
+    # for a repeat too: the page keeps the request, so it can go again once they pass.
+    if not form.get("refused"):
+        scope = await _eval_round_scope(
+            form["round"], claim, principal, session, refinement, starting=True
+        )
+        if scope is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+        claim = OwnedWorkflows(principal.user_id, (scope[0],))
+        await _reserve_picks(
+            session, principal.user_id, scope[0], sent, form, gateway=gateway
+        )
+        await session.commit()
+    return await _eval_press(
+        principal.user_id,
         session,
-        lambda part: _eval_press(
-            principal.user_id,
-            session,
-            refinement,
-            f"/v1/evals/{eval_id}/resume",
-            "resume",
-            sent.model_dump(mode="json", exclude_unset=True),
-            claim=part,
-        ),
+        refinement,
+        f"/v1/evals/{eval_id}/resume",
+        "resume",
+        sent.model_dump(mode="json", exclude={"roles"}, exclude_unset=True),
+        claim=claim,
     )
 
 

@@ -422,6 +422,11 @@ another: every job's machine runs as the same Google account.
     A refused form gives no CLIs. The app checks any reservation by role and
     credential ID without writing, so the service can still return an existing child.
 
+    Resume mapping and Resume map and build (STA-1898) keep the picks for the resume form's
+    roles the same way when the form offers Resume. When it refuses, the app neither checks
+    nor writes a choice: it passes the request on, and an existing child keeps the choices
+    saved with it.
+
     A choice is for one CLI, so a lane that is switched to another CLI does not use it. If the
     chosen credential was removed, the job is refused (`choice_removed`), and so it is when it
     expired or can't run the CLI (`choice_unusable`). The search does not go on to the next

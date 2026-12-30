@@ -981,24 +981,38 @@ after Evals.
 `GET /refinement/evals/{eval_id}/resume-form` and `POST /refinement/evals/{eval_id}/resume`
 (STA-1898) pass on the service's owner-only resume routes (`STA-1894`). Both name the caller's
 own workflows, without shared ones, one claim's worth at a time until the service finds the
-eval, and answer 404 `Eval not found` when no claim does. `GET` returns the service's document
-unchanged. `POST` requires a browser session, accepts
-`{id, builder_timeout_minutes?, map_timeout_minutes?}` with `extra="forbid"`, and sends on only
-the fields it was given: `null` clears a limit and an omitted one keeps its saved value. It reads
-nothing first, so a request sent again after a lost answer reaches the service even when the
-form refuses or cannot be read. `resume` has no time limit of the app's own (`_starts_work`) and
-emits the caller's `refinement_evals` notice.
+eval, and answer 404 `Eval not found` when no claim does. Both read the form first, then the
+eval's round (`GET /v1/rounds/{round_id}`) for its workflow and lane, except a `POST` whose form
+refuses:
 
-Resume saves no credential choices, so a new job uses the usual credential selection order in
-[ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16. The two routes do not
-check for a lane being deleted: the panel still shows there, and job admission refuses the new
-eval's machine (`lane_deleting`).
+| The form | The round | `GET` | `POST` |
+| -- | -- | -- | -- |
+| offers Resume | read | the document with `workflow_id`, `workflow_name` and `lane` beside `resume_form` | saves the picks, then asks the service |
+| offers Resume | missing | 404 | 404 |
+| offers Resume | cannot be read | 503 | 503 |
+| offers Resume | its lane is being deleted | 404, so the page hides the panel | 409 `LANE_DELETING` |
+| refuses | read | as in the first row | asks the service; the round is not read |
+| refuses | missing or cannot be read | those three fields are null | the same |
+| refuses | its lane is being deleted | 404 | the same |
+
+`POST` requires a browser session and accepts
+`{id, roles?, builder_timeout_minutes?, map_timeout_minutes?}` with `extra="forbid"`. `roles` maps
+a role of the form to one of the owner's credentials; another role answers 422, and the CLI
+comes from the form. The picks are kept under `id` before the service is asked, by the rules of
+[ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16, and a role without one
+follows the usual order there. The service is sent only `id` and the limits it was given: `null`
+clears a limit and an omitted one keeps its saved value. `resume` has no time limit of the app's
+own (`_starts_work`) and emits the caller's `refinement_evals` notice.
 
 The tab keeps the draft, the exact request sent and the started child for each viewer and eval,
 and checks each saved field on reload. A damaged field falls back to its empty value; a draft
-without a readable request ID starts afresh. A kept request or child shows even while the form
-cannot be read; a 404 hides the panel. After a child has started, **Resume again** offers the
-form again with a new request ID.
+without a readable request ID starts afresh. Editing a pick or a limit gives the draft a new
+request ID, and so does a refused first press. An edit also clears the refusal shown. A pick that
+is no longer offered shows as Unavailable and blocks submission until the owner chooses again.
+A request without an answer stays until it gets one or the user presses **Start over**, also
+when repeating it is refused. A kept request or child shows even while the form cannot be read;
+a 404 hides the panel. After a child has started, **Resume again** offers the form again with a
+new request ID.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the

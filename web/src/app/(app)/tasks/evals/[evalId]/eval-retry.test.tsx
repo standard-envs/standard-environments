@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { createQueryClient } from "@/lib/query-client";
 
 import { EVAL, evalDocument, mapDocument, note } from "../eval-records.test-support";
 import { EvalPageView } from "./eval-page";
@@ -86,8 +87,8 @@ function app(status = "failed") {
 }
 
 /** Open the same eval in this tab with a fresh query cache. */
-function open() {
-  return render(<EvalPageView evalId={EVAL} />, { wrapper: liveWrapper().Wrapper });
+function open(client?: ReturnType<typeof createQueryClient>) {
+  return render(<EvalPageView evalId={EVAL} />, { wrapper: liveWrapper(client).Wrapper });
 }
 
 beforeEach(() => {
@@ -301,6 +302,45 @@ it("keeps a withdrawn pick visible until the owner selects a replacement or clea
   fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
   await screen.findByRole("link", { name: "Open retry" });
   expect(state.sent[0]).toEqual({ id: expect.any(String), roles: { solver: null } });
+});
+
+it("shows a pick withdrawn during a refused press, though the sign-ins were just read and no live event comes", async () => {
+  const state = app();
+  state.postFailure = conflict;
+  open(createQueryClient());
+  fireEvent.change(await screen.findByLabelText("Solver sign-in or key"), { target: { value: second.credential_id } });
+  state.keys = [first];
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  expect(await screen.findByText(conflict.detail)).toBeVisible();
+  expect(await screen.findByText("Choose an available sign-in or key.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry build" })).toBeDisabled();
+});
+
+it("reads the sign-ins again on Start over after a lost answer, though they were just read", async () => {
+  const state = app();
+  state.postFailure = "dropped";
+  open(createQueryClient());
+  expect(await screen.findAllByRole("option", { name: /^Other/ })).toHaveLength(2);
+  state.keys = [first];
+  fireEvent.click(screen.getByRole("button", { name: "Retry build" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Start over" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+  await screen.findByLabelText("Solver sign-in or key");
+  await waitFor(() => expect(screen.queryByRole("option", { name: /^Other/ })).toBeNull());
+});
+
+it.each([
+  ["pick", "Solver sign-in or key", second.credential_id],
+  ["limit", "Repair rounds per task", "3"],
+])("takes a refusal away once a %s is edited, since it was about the earlier request", async (_, label, value) => {
+  const state = app();
+  state.postFailure = conflict;
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry build" }));
+  expect(await screen.findByText(conflict.detail)).toBeVisible();
+  fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+  expect(screen.queryByText(conflict.detail)).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry build" })).toBeEnabled();
 });
 
 it("does not offer recovery for a rejected retry after the map expires", async () => {

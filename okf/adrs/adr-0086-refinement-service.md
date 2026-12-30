@@ -97,10 +97,13 @@ Evaluations → Eval library (STA-1872) reads the list route with search, projec
 [STA-1898](https://linear.app/standard-environments/issue/STA-1898) adds the owner-only
 `GET /refinement/evals/{eval_id}/resume-form` and `POST /refinement/evals/{eval_id}/resume`
 routes. Both find the eval as the target read does, by naming the caller's own workflows one
-claim's worth at a time, and pass on what the service answers. The `POST` sends only the
-request `id` and the time limits the caller supplied, and reads nothing first, so a request
-sent again after a lost answer reaches the service whatever the form says (decisions 2–3).
-Resume saves no credential choices.
+claim's worth at a time. The `GET` adds the workflow and lane of the eval's round, which the
+page needs to list the owner's sign-ins and keys. The `POST` keeps the credential picked for
+each role under the request `id`
+([ADR-0092](adr-0092-refinement-job-admission.md), decision 16) and sends the service only that
+`id` and the time limits the caller supplied (decisions 2–3). When the form refuses, the `POST`
+reads no round and keeps no pick, so a request sent again after a lost answer still reaches the
+service.
 
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.

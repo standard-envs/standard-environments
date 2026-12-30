@@ -2630,13 +2630,19 @@ const evalResumeFormSchema = z.object({
     actions: z.array(z.object({ id: z.string(), label: z.string() })),
     refused: formNoteSchema,
   }),
+  /** The round's own workflow and lane; none when a refused form's round can't be read. */
+  workflow_id: z.string().nullish(),
+  workflow_name: z.string().nullish(),
+  lane: z.string().nullish(),
 });
 
-export type EvalResumeForm = z.infer<typeof evalResumeFormSchema>["resume_form"];
+export type EvalResumeForm = z.infer<typeof evalResumeFormSchema>;
 
 /** What resuming a failed or cancelled team eval sends; unset limits stay saved, null clears. */
 export const evalResumeRequestSchema = z.object({
   id: z.uuid(),
+  /** The sign-in or key picked for a role, for the resumed eval alone. */
+  roles: z.record(z.string(), z.uuid()).optional(),
   builder_timeout_minutes: z.number().int().nullable().optional(),
   map_timeout_minutes: z.number().int().nullable().optional(),
 });
@@ -2645,7 +2651,7 @@ export type EvalResumeRequest = Readonly<z.infer<typeof evalResumeRequestSchema>
 /** Read whether *evalId* can resume from its saved discovery draft. */
 export async function fetchEvalResumeForm(evalId: string, signal?: AbortSignal): Promise<EvalResumeForm> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/resume-form`;
-  return evalResumeFormSchema.parse(await datasetJson(path, signal)).resume_form;
+  return evalResumeFormSchema.parse(await datasetJson(path, signal));
 }
 
 /** Resume *evalId* under an idempotent request UUID and return the started child eval id. */
