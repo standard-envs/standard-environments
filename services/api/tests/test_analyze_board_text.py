@@ -9,6 +9,8 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import pytest
+
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -608,3 +610,51 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     by_task = {t["task"]: t for t in vis_board["tasks"]}
     assert by_task[SEEN]["has_steps"] is True
     assert "has_steps" not in by_task["hidden task 1"]
+
+
+@pytest.mark.parametrize("visible_steps", [False, True])
+async def test_hidden_step_task_withholds_pooled_rollups(
+    monkeypatch: Any, visible_steps: bool
+) -> None:
+    """Aliasing a task with steps removes its pooled step data in either part order."""
+    seat = {"config": "c1", "seat_name": "lead", "seat_trials": 2}
+    step = {"step": "review", "trials": 1}
+    doc = _document() | {
+        "configurations": [{"key": "c1", "oversized_reward_records": 1}, {"key": "c2"}],
+        "workflow_modes": ["team", "multi_step"],
+        "step_rollups": True,
+        "workflow_steps": [
+            step | {"config": "c1", "dimensions": {"quality": {"mean": 0.5, "n": 1}}}
+        ],
+        "team_seats": [seat | {"steps": [step | {"cost_usd_total": 1.0}]}],
+    }
+    for task in doc["tasks"]:
+        if task["task"] == HIDDEN or visible_steps:
+            task["has_steps"] = True
+    names = {HIDDEN: "hidden task 1"}
+    parts = _texts(doc)
+    for ordered in (parts, parts[::-1]):
+        body, _ = await _serve(monkeypatch, names, {CASE: "hidden case 1"}, ordered)
+        board = _loads(body)["board"]
+        assert "workflow_steps" not in board
+        assert "step_rollups" not in board
+        assert board["team_seats"] == [seat]
+        assert board["configurations"] == [{"key": "c1"}, {"key": "c2"}]
+        assert board["workflow_modes"] == (
+            doc["workflow_modes"] if visible_steps else ["team"]
+        )
+        assert len(board["cells"]) == 4
+
+    body, _ = await _serve(monkeypatch, {}, {}, parts)
+    board = _loads(body)["board"]
+    for key in ("workflow_steps", "step_rollups", "team_seats", "configurations"):
+        assert board[key] == doc[key]
+
+    if visible_steps:
+        for task in doc["tasks"]:
+            if task["task"] == HIDDEN:
+                task.pop("has_steps")
+        body, _ = await _serve(monkeypatch, names, {CASE: "hidden case 1"}, _texts(doc))
+        board = _loads(body)["board"]
+        for key in ("workflow_steps", "step_rollups", "team_seats", "configurations"):
+            assert board[key] == doc[key]
