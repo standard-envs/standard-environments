@@ -4,7 +4,7 @@ import csv
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -364,6 +364,46 @@ def test_field_map_rejects_invalid_task_id_prefix(prefix: str) -> None:
     """Reject empty, whitespace-only or NUL-containing task ID prefixes."""
     with pytest.raises(ValueError, match="task_id_prefix"):
         replace(_MAPPING, task_id_prefix=prefix)
+
+
+def test_mapped_source_applies_task_id_transforms_in_order(tmp_path: Path) -> None:
+    """Prefix, then map by a second column, then lowercase the task id."""
+    path = tmp_path / "scores.csv"
+    path.write_text(
+        "task,level,model,score\nT1,L3,m,0.5\nT1,L1,m,0.2\n",
+        encoding="utf-8",
+    )
+    mapping = replace(
+        _MAPPING,
+        task_id_prefix="x-",
+        task_id_from_col="level",
+        task_id_from_sep="|",
+        task_id_map={"x-T1|L3": "x-Stem"},
+        task_id_lowercase=True,
+    )
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=mapping
+    )
+    names = {record.task_name for record in result.records}
+    assert names == {"x-stem", "x-t1"}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"task_id_map": {"": "stem"}},
+        {"task_id_map": {"T1": ""}},
+        {"task_id_map": {"T1\x00": "stem"}},
+        {"task_id_map": {"a": "stem", "b": "stem"}},
+        {"task_id_from_col": "level"},
+        {"task_id_from_sep": "|"},
+        {"task_id_from_col": "", "task_id_from_sep": "|", "task_id_map": {"a": "b"}},
+    ],
+)
+def test_field_map_rejects_invalid_task_id_transform(kwargs: dict[str, object]) -> None:
+    """Reject blank, NUL, ambiguous or unpaired task id transform settings."""
+    with pytest.raises(ValueError, match="task_id"):
+        replace(_MAPPING, **cast(Any, kwargs))
 
 
 def test_mapped_source_still_rejects_invalid_task_id_with_prefix(

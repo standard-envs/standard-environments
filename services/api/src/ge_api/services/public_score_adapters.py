@@ -233,7 +233,12 @@ class PublicScoreResult:
 
 @dataclass(frozen=True)
 class PublicScoreFieldMap:
-    """Map one upstream row schema to task, model, score and optional timing."""
+    """Map one upstream row schema to task, model, score and optional timing.
+
+    A valid string task id is transformed in order: `task_id_prefix` is
+    prepended, `task_id_map` replaces the id joined with `task_id_from_col`,
+    then `task_id_lowercase` folds it. Missing map keys pass through.
+    """
 
     task_id_col: str
     model_col: str
@@ -245,6 +250,10 @@ class PublicScoreFieldMap:
     eligibility_col: str | None = None
     eligible_values: frozenset[str] = frozenset()
     task_id_prefix: str | None = None
+    task_id_map: Mapping[str, str] | None = None
+    task_id_from_col: str | None = None
+    task_id_from_sep: str | None = None
+    task_id_lowercase: bool = False
     file_glob: str | None = None
 
     def __post_init__(self) -> None:
@@ -260,6 +269,7 @@ class PublicScoreFieldMap:
                 _label(optional_col, "optional column")
         if self.task_id_prefix is not None:
             _label(self.task_id_prefix, "task_id_prefix")
+        self._validate_task_id_map()
         if self.file_glob is not None:
             pattern = _label(self.file_glob, "file_glob")
             posix = PurePosixPath(pattern)
@@ -275,6 +285,28 @@ class PublicScoreFieldMap:
                 )
         if self.runtime_unit is not None:
             object.__setattr__(self, "runtime_unit", RuntimeUnit(self.runtime_unit))
+
+    def _validate_task_id_map(self) -> None:
+        """Require unambiguous task id keys and a paired source column."""
+        if (self.task_id_from_col is None) != (self.task_id_from_sep is None):
+            raise ValueError(
+                "task_id_from_col and task_id_from_sep must be set together"
+            )
+        if self.task_id_from_col is not None:
+            _label(self.task_id_from_col, "task_id_from_col")
+            _label(self.task_id_from_sep, "task_id_from_sep")
+            if not self.task_id_map:
+                raise ValueError("task_id_from_col requires task_id_map")
+        if self.task_id_map is None:
+            return
+        seen: dict[str, str] = {}
+        for key, value in self.task_id_map.items():
+            label = _label(key, "task_id_map key")
+            mapped = _label(value, "task_id_map value")
+            if mapped in seen.values():
+                raise ValueError(f"task_id_map values must be unique: {mapped}")
+            seen[label] = mapped
+        object.__setattr__(self, "task_id_map", dict(seen))
 
 
 @dataclass(frozen=True)
@@ -397,6 +429,25 @@ def _resolve_mapped_paths(path: Path, mapping: PublicScoreFieldMap) -> list[Path
     return files
 
 
+def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
+    """Apply prefix, map and case fold to one valid string task id."""
+    task_id = _value(row, mapping.task_id_col)
+    if not (isinstance(task_id, str) and task_id.strip() and "\0" not in task_id):
+        return task_id
+    if mapping.task_id_prefix is not None:
+        task_id = f"{mapping.task_id_prefix}{task_id}"
+    key = task_id
+    if mapping.task_id_from_col is not None:
+        extra = _value(row, mapping.task_id_from_col)
+        if isinstance(extra, str) and extra.strip() and "\0" not in extra:
+            key = f"{task_id}{mapping.task_id_from_sep}{extra}"
+    if mapping.task_id_map is not None and key in mapping.task_id_map:
+        task_id = mapping.task_id_map[key]
+    if mapping.task_id_lowercase:
+        task_id = task_id.lower()
+    return task_id
+
+
 def _mapped_rows(
     path: Path, mapping: PublicScoreFieldMap
 ) -> Iterator[_ScoreRow | None]:
@@ -411,14 +462,7 @@ def _mapped_rows(
                 ):
                     yield None
                     continue
-            task_id = _value(row, mapping.task_id_col)
-            if (
-                mapping.task_id_prefix is not None
-                and isinstance(task_id, str)
-                and task_id.strip()
-                and "\0" not in task_id
-            ):
-                task_id = f"{mapping.task_id_prefix}{task_id}"
+            task_id = _transform_task_id(row, mapping)
             yield _ScoreRow(
                 task_id,
                 _value(row, mapping.model_col),

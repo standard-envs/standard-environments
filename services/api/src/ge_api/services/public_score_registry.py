@@ -101,6 +101,39 @@ _DISTDEBUG_RESULTS = "data/attempts.parquet"
 _LONGTAIL_SWE_RESULTS = "data"
 _OTEL_RESULTS = "benchmark-results/otel/results.json"
 _ROBOCODE_RESULTS = "data/runs"
+_APPSCI_L3_TASKS = {
+    "Airline|L3": "airline_rebooking-l3",
+    "Banking|L3": "banking_support-l3",
+    "CRM Insights|L3": "crm_insights-l3",
+    "Compliance|L3": "compliance_review-l3",
+    "Customer-Call Insights|L3": "customer_call_insights-l3",
+    "O2C|L3": "order_to_cash-l3",
+    "Slides|L3": "slides_generator-l3",
+}
+_ROBOCODE_VARIABLE_ENVS = (
+    "clutteredretrieval2d",
+    "clutteredstorage2d",
+    "constrainedcupboard3d",
+    "dynamicshelf3d",
+    "dynamo3d",
+    "dynobstruction2d",
+    "dynpushpullhook2d",
+    "dynscooppour2d",
+    "motion2d",
+    "obstruction2d",
+    "obstruction3d",
+    "packing3d",
+    "pr2blocked",
+    "pr2packed",
+    "rovers",
+    "scooppour3d",
+    "sortclutteredblocks3d",
+    "stickbutton2d",
+    "sweepsimple3d",
+    "table3d",
+    "tossing3d",
+    "transport3d",
+)
 _WEBARENA_PRO_RESULTS = "metadata/selected.jsonl"
 _BIGCODEBENCH_HARD_TASKS = {
     "bigcodebench_1003__mhTpGxY": "bigcodebench_1003",
@@ -281,6 +314,9 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 score_col="Task Accuracy",
                 eligibility_col="Valid/Invalid",
                 eligible_values=frozenset({"VALID", "VALID*"}),
+                task_id_from_col="User",
+                task_id_from_sep="|",
+                task_id_map=_APPSCI_L3_TASKS,
             ),
         ),
         PublicScoreSourceSpec(
@@ -325,6 +361,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 score_col="passed",
                 eligibility_col="condition",
                 eligible_values=frozenset({"tool_use"}),
+                task_id_lowercase=True,
             ),
         ),
         PublicScoreSourceSpec(
@@ -432,6 +469,9 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 eligibility_col="method_id",
                 eligible_values=frozenset({"astra", "opus5", "opus55", "sol"}),
                 file_glob="*.parquet",
+                task_id_map={
+                    env: f"{env}_generalized" for env in _ROBOCODE_VARIABLE_ENVS
+                },
             ),
         ),
         PublicScoreSourceSpec(
