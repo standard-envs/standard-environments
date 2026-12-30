@@ -663,6 +663,8 @@ them no longer fill the limit), and a source graded from its trial still takes a
 refusal did not spend.
 The guide's `retry-and-rerun-package` item explains why a newer version needs
 a fresh package launch.
+The Retry and rerun and Campaigns guides explain why a purged failure can
+qualify for Use latest version without appearing in the campaign count.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
 `test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).

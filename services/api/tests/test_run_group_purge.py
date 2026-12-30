@@ -19,6 +19,7 @@ from test_run_group_skill_overlay_visibility import (
 )
 
 from ge_api.db.tables import (
+    CampaignTask,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -26,6 +27,7 @@ from ge_api.db.tables import (
     RunGroupAttemptSlot,
     RunGroupJob,
     RunGroupSummary,
+    Task,
     Trial,
     TrialReward,
 )
@@ -550,3 +552,59 @@ async def test_external_grade_counts_without_its_deleted_execution(
         [read] = await run_groups._calculated_reads(session, (group,), principal=None)
         assert read.attempts.scored_count == scored
         assert read.cost_usd is None and read.children == []
+
+
+@pytest.mark.parametrize("viewer", [OWNER, OPERATOR])
+@pytest.mark.parametrize("purged", [True, False])
+async def test_newer_version_rerun_keeps_the_failure_out_of_shared_storage(
+    monkeypatch: pytest.MonkeyPatch, jobs: Jobs, viewer: Principal, purged: bool
+) -> None:
+    """A purge removes a failed task from the campaign notice but keeps its rerun."""
+    group, failed, _ = jobs
+    group.campaign_id = uuid4()
+    group.launch_request = {
+        "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}}
+    }
+    if not purged:
+        failed.purged_at = None
+    [execution] = _executions(group, failed)
+    current = RunGroupAttemptCurrentExecution(
+        slot_id=execution.slot_id, job_id=failed.job_id, attempt_number=0
+    )
+    newer = Task(task_id=uuid4(), org="org", name="task", version=2)
+
+    def settled(element: Any, **kw: Any) -> Any:
+        """No pending retry or group cancellation for this failed slot."""
+        if isinstance(element, sa.Function) and element.name == "coalesce":
+            return sa.literal(False)
+        return None
+
+    def eligible(query: Any) -> _Result:
+        """Apply the slot filter to a version-one failure with no regrade."""
+        where = visitors.replacement_traverse(query.whereclause, {}, settled)
+        if passes((failed, execution, current), sa.select(JobSubmission).where(where)):
+            return _Result([(execution.slot_id, False, "org", "task", 1)])
+        return _Result([])
+
+    session = AsyncMock()
+    session.execute.side_effect = eligible
+    session.scalars.side_effect = lambda query: (
+        [newer.task_id]
+        if query.column_descriptions[0]["entity"] is CampaignTask
+        else []
+    )
+    monkeypatch.setattr(
+        run_group_retries, "_void_rerun_pairs", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(run_group_retries, "_regrade_holds_slot", sa.false)
+    monkeypatch.setattr(run_group_retries, "load_launchable", AsyncMock())
+    monkeypatch.setattr(
+        run_group_retries,
+        "_runnable_newest_members",
+        AsyncMock(return_value=([newer], {("org", "task"): newer})),
+    )
+    monkeypatch.setattr(summaries, "owner_principal", AsyncMock(return_value=OWNER))
+    notice = await summaries._newer_versions(session, group)
+    assert notice == ([] if purged else [newer.task_id])
+    offered = await run_group_retries.newer_version_task_ids(session, group, viewer)
+    assert offered == [newer.task_id]

@@ -61,12 +61,6 @@
   status: pass
   method: "Read the benchmark reader scope and change notice passages against shared_group, public_benchmark, benchmark_access and live_changes. The group purge filter is in open_group. Other sections were not rechecked."
   details: "No change to benchmark publication or subscription decisions."
-- note: "okf/architectures/campaigns.md"
-  by: "codex/sta-1525"
-  at: "2026-12-30T00:40:49.408968Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched for purge, run_group_summaries, group deletion and benchmark_access.py. Checked the worker summary consumer paragraph. Did not read these dependencies in full."
 - note: "okf/architectures/human-review-artifacts.md"
   by: "codex/sta-1525"
   at: "2026-12-30T00:40:49.408968Z"
@@ -150,3 +144,31 @@
   status: pass
   method: "Checked affected group deletion, regrade and verdict passages and the Runs guide against group_runs, surviving_regrades, _contributing_trials, _all_purged, _calculated_reads, history filtering, open_groups, measure_comparison and _readable. Other sections were not rechecked."
   details: "Documented retained replacement scores and withholding of shared verdicts after a purge."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."

@@ -4676,13 +4676,13 @@ and account-role changes do not ask for a new row; task visibility, task state, 
 visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
 groups.
 
-A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
-its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,
-`CALCULATION_VERSION` 4), as an empty list until a slot settles failed or void. Both writers
-(`store_run_group`) compute it through `_newer_versions`, which reads nothing for any other
-group. It finds the slots a newer version would replace with `settled_failed_or_void_tasks`,
-the same selection `newer_version_task_ids` uses, and not from the summary's counts, because
-a task's status can read queued over a failed slot. A pass over a quiet campaign group costs
+For a campaign group on a custom benchmark outside a comparison, `store_run_group`
+stores `newer_version_task_ids` when the shared row can show trial data. On Docker,
+GKE and GCP Batch, `_newer_versions` checks the submitter's access for surviving
+failed or void slots. It asks `settled_failed_or_void_tasks` for those slots because
+a task's status can read queued over a failed slot. With no such slots it stores
+an empty list. The shared summary skips failures from purged jobs. The retry state and Use latest version keep the failed slot under
+the usual rerun rules. A pass over a quiet campaign group costs
 2 added statements (14 to 16), and a pass over a failed group costs 7 (14 to 21,
 measured by `test_campaign_newer_versions_stored.py` before STA-107 deleted it). An ask row holds only its group, not what
 moved, so every pass over a campaign group recomputes the list, at most once per

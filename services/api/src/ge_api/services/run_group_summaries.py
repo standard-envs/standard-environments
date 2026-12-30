@@ -162,13 +162,13 @@ def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 async def _newer_versions(session: AsyncSession, group: RunGroup) -> list[UUID] | None:
-    """A Community campaign group's newer task versions as its submitter's retry state
-    lists them: empty when no slot settled failed or void, and None for other groups."""
+    """Newer versions for surviving campaign tasks under the submitter's access.
+    Return None outside standalone Community campaign groups."""
     if None in (group.campaign_id, group.custom_benchmark_id) or group.comparison_id:
         return None
     # Migration `e9cb8dc66a24` asks for exactly the groups this gate passes, matched on
     # the same three fields, whether or not their row holds the list yet.
-    ran = await settled_failed_or_void_tasks(session, group)
+    ran = await settled_failed_or_void_tasks(session, group, for_summary=True)
     if not ran:
         return []
     # Review finding shown invalid (role and shares ask nothing): on a live campaign's

@@ -534,10 +534,14 @@ def require_newer_version_launch(run: RunGroupLaunchRequest) -> None:
 
 
 async def settled_failed_or_void_tasks(
-    session: AsyncSession, group: RunGroup, void_pairs: dict[UUID, UUID] | None = None
+    session: AsyncSession,
+    group: RunGroup,
+    void_pairs: dict[UUID, UUID] | None = None,
+    *,
+    for_summary: bool,
 ) -> list[tuple[str, str, int]]:
-    """Return the task (org, name, version) of each current slot settled failed or
-    void; only these can have a newer version, so with none the list is empty."""
+    """Return settled failed or void tasks for Use latest version.
+    The shared campaign summary omits failures from purged jobs."""
     pending = (
         awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
@@ -585,7 +589,7 @@ async def settled_failed_or_void_tasks(
             .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
             .where(
                 RunGroupAttemptExecution.group_id == group.group_id,
-                JobSubmission.purged_at.is_(None),
+                JobSubmission.purged_at.is_(None) if for_summary else sa.true(),
                 sa.or_(
                     failed,
                     RunGroupAttemptCurrentExecution.slot_id
@@ -698,7 +702,9 @@ async def newer_version_task_ids(
     except (RunGroupRefused, RunGroupForbidden):
         return []
     if ran is None:
-        ran = await settled_failed_or_void_tasks(session, group, void_pairs)
+        ran = await settled_failed_or_void_tasks(
+            session, group, void_pairs, for_summary=False
+        )
     if not ran:
         return []
     try:
