@@ -168,7 +168,7 @@ or steps loses its rows when it is next prepared from a new source.
 `extract_playback` shows each seat's and step's document to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
 written. After the last trajectory, `actor_rows` builds the rows in one more projection slot, with no
-database connection held. It lists the trial once (`list_agent_files`), then reads the hub's call logs and the CLIs'
+database connection held. It lists the trial once (`list_agent_files`), then reads the hubs' logs and the CLIs'
 session files. The rows are saved in one transaction, 500 to a statement, if the trial's source and queue
 generation have not moved.
 
@@ -179,15 +179,36 @@ generation have not moved.
 | `step_seat` | step | seat | one seat in one step |
 
 A trial has one `seat` row for each seat in `trial_team_members`, and one for each other seat that its files or step
-results show. It has one `phase` row for each step, and a `step_seat` row for each seat of the trial with a trace, a
-session file or a logged call in that step.
+results show. It has one `phase` row for each step, and a `step_seat` row for each seat of the trial that worked, or
+may have worked, in that step.
 
-**Until STA-1839-D, a seat that was idle in one step of a team run has no total on any lane.** Whether a seat with
-nothing else in a step was idle or failed there is in the hub's `lifecycle.json`, `usage.json` and `messages.json`,
-which are not read yet. In a step that left hub logs each such seat of `trial_team_members` gets a `step_seat` row with no
-figures, and in any step so does one that the step's result names. Its total is then unknown, and so are the turns and tool counts summed for that step;
-what Harbor recorded for the step stays. These logs also hold a seat's wall time and the calls that its trace or the
-call log missed, so `wall_seconds` is empty for a seat. A trial with more than 1,024 seats in that table, or more than 1,024 steps in its result, gets
+One rule says whether a seat worked in a step, `StepRecords.activity` in `ge_core.harbor.team_evidence`, described in
+[run outcome classification](run-outcome-classification.md). Its `counts` is true for a seat with a readable trace, or
+with requests or tokens in `usage.json`; for one whose lifecycle or result record lets it have called a model; and for
+one with no such record that a message names. A seat that `model_calls.json` shows a call of also worked. A script, a
+seat with no task and a failed start get no `step_seat` row, unless one of these logs shows a call or the table below applies.
+
+A log that is missing or cannot be read hides a seat's work, so on every lane these seats count as having worked. One
+that left nothing else in the step has a `step_seat` row with no figures there, and no total:
+
+| In the step | Seats that count as having worked |
+| -- | -- |
+| `lifecycle.json` or `usage.json` is there and cannot be read, also when the budget below is spent | every seat of `trial_team_members` |
+| Hub logs are there, but not both of those two | each seat of `trial_team_members` that neither they nor the step's result name |
+| A seat left a trace, readable or not, or a session file | that seat |
+| `messages.json` is there and cannot be read, also for want of budget | each seat whose answer it can change |
+
+`messages.json` is read only in a step where it can change the answer for a seat, with the nearest one before it, whose
+messages it repeats (`PartReader._idle`). `hub_seats` finds these seats: it asks the rule as if no message named the
+seat, as if it had got one, and as if it had sent one. When the earlier log cannot be read, a repeated message counts as
+new.
+
+A seat's total in `trial_team_members` can differ from the one here in two ways. Ingest takes a hub log that is missing
+or that it cannot read as saying nothing, so a seat can have a total there and none here. And ingest leaves out of a sum
+only the steps where the seat's state is `unassigned` or `startup_failed`, so one that is a script in a step, or whose
+launcher never started it there (`not_started`, `not_installed`, `assigned` false), can have a total here and none there.
+
+A trial with more than 1,024 seats in that table, or more than 1,024 steps in its result, gets
 no row on any lane, the limit that the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an
 earlier import of it left are deleted. When only folders bring its seats past 1,024, the `seat` rows are those of the
 table alone. When only folders bring its steps past it, the steps of the result keep their `phase` rows, no `step_seat`
@@ -224,17 +245,25 @@ row is stored, and each seat's row has no figures. The same holds when the listi
   steps before the percentiles are taken, also when the trace beside a session has no call. One session that
   cannot be read leaves the pair empty. A team step has none, since its seats can run several models. Pi saves no
   first-token event.
-- A seat's tokens come from its own trace, and its cost too when the trace recorded one. Otherwise each call that the
-  hub logged for the seat in `model_calls.json` is priced, else each turn of its trace at its own time. Last comes the
-  estimate that its CLI sealed, which stays in `estimated_cost_usd`. A log that is not whole is left out. A call
-  that the hub refused, or that names no model, costs nothing and is not counted.
-- One preparation reads at most 128 MiB of call logs and session files (`READ_BYTES`), every call log before any
-  session, and a step's files in the order of their names. The listing counts too (`agent_paths`): 16 bytes for each name
+- A seat's tokens and cost come from its own trace, and from its hub's `usage.json` where the trace lacks them, by
+  the rules that fill `trial_team_members` (`seat_tokens`, `seat_recorded_cost`). When neither recorded the whole
+  cost, each call that the hub logged for the seat in `model_calls.json` is priced, else each turn of its trace at
+  its own time. With no call to price, the hub's sum over the calls that it priced is kept as a part. Last comes the estimate that the seat's CLI
+  sealed, which stays in `estimated_cost_usd`. A log that is not whole is left out.
+- A call that the hub refused (a status of 400 or more), or that names no model, has a row in `model_calls.json` and
+  costs nothing, so it takes no price from the others. When the hub counted more requests than the log has rows, the
+  missing calls have no price, and the seat has no whole cost. When the hub recorded a whole cost and no number of
+  requests, `priced_calls` and `total_calls` are those of the log or of the seat's trace, whichever has more.
+- A seat's `wall_seconds` is the time from its launch to its exit in `lifecycle.json`, added up over the steps that it
+  worked in. One of these without both times leaves the total empty. In a trial without steps it is that of its one launch.
+- One preparation reads at most 128 MiB of hub logs and session files (`READ_BYTES`): the `usage.json`,
+  `lifecycle.json` and `model_calls.json` of each step, then the message logs, then the sessions, a step's in the order of their names. The listing counts too (`agent_paths`): 16 bytes for each name
   under `agent/` and `steps/`, charged before the next one is read, and on a local disk 512 more for a folder. There it
   follows no link and stops 16 folders deep, as the run folder does. A listing also counts as one that
   spends the budget when it finds more than 65,536 hub logs and session files (`MAX_LISTED_FILES`), on any lane. A file
   counts as at least 64 KiB, and pricing a logged call as 1 KiB. Past the budget, a session or log counts as one that
-  cannot be read. One file may have 64 MiB (`MAX_METRIC_FOLD_BYTES`).
+  cannot be read. One file may have 64 MiB (`MAX_METRIC_FOLD_BYTES`), and the lifecycle, usage and message logs also
+  have the limit on a trajectory's structure (`MAX_TRAJECTORY_STRUCTURE`).
 - LiteLLM's bundled list prices a call before OpenRouter's flat one does. No list prices a call of a model that
   the first one knows when the call lacks what its rates need: a cached or written count that has its own rate,
   the prompt of each request when their sum passes a long-context limit, or the time of an off-peak price where

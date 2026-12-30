@@ -1,4 +1,4 @@
-"""Rows of a trial's seats and steps, from its traces, call logs and sessions."""
+"""Rows of a trial's seats and steps, from its traces, hub logs and sessions."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ge_api.services.actor_metrics import (
@@ -19,13 +19,14 @@ from ge_api.services.actor_metrics import (
     _or_harness,
     _own_cost,
     _Part,
+    _Trace,
 )
 from ge_api.services.agent_files import list_agent_files, read_agent_files
 from ge_api.services.metric_registry import _seconds
 from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.seat_cost import Route, SeatCall, SeatCostSummary, seat_cost
 from ge_api.services.session_ttft import SESSION_FILE, pool_calls, seat_session_calls
-from ge_api.services.team_hub import logged_calls
+from ge_api.services.team_hub import HubSeat, hub_seats, hub_usage, logged_calls
 from ge_api.services.trace_metrics import (
     _COUNT_MAPS,
     MAX_METRIC_FOLD_BYTES,
@@ -34,9 +35,21 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.trace_outline import mapping
 from ge_api.services.trace_tool_metrics import TraceProjectionLimitExceeded
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
+from ge_api.services.trial_artifacts import (
+    MAX_TRAJECTORY_STRUCTURE,
+    ResolvedTrialArtifacts,
+    trajectory_structure_budget,
+)
 from ge_core.harbor.provider_support import seat_harnesses
-from ge_core.harbor.team_evidence import result_team_seats
+from ge_core.harbor.team_evidence import (
+    MessageLog,
+    StepRecords,
+    first_launch,
+    parse_messages,
+    result_team_seats,
+    seat_recorded_cost,
+    seat_tokens,
+)
 from ge_core.harbor.trajectory_metrics import (
     harness_estimate_total,
     metric_number,
@@ -44,16 +57,26 @@ from ge_core.harbor.trajectory_metrics import (
 )
 from ge_core.storage_stream import TooLarge
 
-#: The files listed: a hub's logs, of which the calls alone are read, and the sessions
-#: of a seat's folder, or of a lone agent's.
+#: The hub logs and session files read of a seat's folder, or of a lone agent's.
 _FILES = re.compile(
-    rf"hub/(?:lifecycle|usage|model_calls)\.json|(?:[^/]+/)?(?:{SESSION_FILE})"
+    rf"hub/(?:lifecycle|usage|messages|model_calls)\.json|(?:[^/]+/)?(?:{SESSION_FILE})"
 )
 #: What pricing a logged call counts as: 87 us with the bundled list, where 1 KiB of a
 #: session takes 76 us (2026-12-29).
 READ_CALL_BYTES = 1024
 #: Every map of counts that a document keeps.
 _MERGED_MAPS = (*_COUNT_MAPS, "tool_classes")
+
+
+@dataclass(slots=True)
+class _Hub:
+    """One hub's logs, by seat."""
+
+    seats: dict[str, HubSeat] = field(default_factory=dict)
+    #: The rows logged for a seat, refused ones too, and what the others cost.
+    calls: dict[str, tuple[int, SeatCostSummary]] = field(default_factory=dict)
+    #: When its first seat started.
+    began: str = ""
 
 
 def _hub_call(row: Mapping[str, Any], route: Route | None) -> SeatCall | None:
@@ -116,7 +139,9 @@ def _add_costs(costs: Sequence[SeatCostSummary]) -> SeatCostSummary:
 
 
 def _total(parts: Collection[_Part]) -> _Part:
-    """A seat over its steps, or a step over its seats: each figure needs every part."""
+    """A seat over its steps, or a step over its seats: each figure needs every part
+    that worked, and has nothing of one where a seat did not."""
+    parts = [part for part in parts if part.worked]
     figures: dict[str, Any] = {}
     for column in dict.fromkeys(name for part in parts for name in part.figures):
         values = [part.figures.get(column) for part in parts]
@@ -196,75 +221,170 @@ class PartReader:
     files: Mapping[tuple[str, str], list[str]]
 
     def parts(self, steps: Iterable[str]) -> dict[str, dict[str, _Part]]:
-        """Each seat's part in each of *steps*. Every call log is read before any
-        session, as it holds costs for the least reading."""
-        logs = {step: self._calls(step) for step in steps}
-        left = defaultdict(set)
-        for step, folder in self.files:
-            left[step].add(folder)
-        parts = {}
-        for step, calls in logs.items():
-            seats = {*self.run.traces.get(step, {}), *left[step] - {"hub"}}
-            # No log read here tells an idle seat from one that failed and left nothing,
-            # so each is held unknown: STA-1839-D reads the hub's record of its seats.
-            named = result_team_seats(self.run.steps.get(step))
-            seats.update(
-                m for m in self.run.members if "hub" in left[step] or m in named
-            )
-            parts[step] = {
-                seat: self._seat(step, seat, calls) for seat in sorted(seats - {""})
+        """Each seat's part in each of *steps*. Every hub is read before any session, as
+        it holds times and costs for the least reading."""
+        hubs = {step: self._hub(step) for step in steps}
+        idle = self._idle(hubs)
+        return {
+            step: {
+                seat: self._seat(
+                    step, seat, hub, any(told.counts) and seat not in idle[step]
+                )
+                for seat, told in sorted(hub.seats.items())
             }
-        return parts
+            for step, hub in hubs.items()
+        }
 
-    def _calls(self, step: str) -> dict[str, SeatCostSummary]:
-        """What the calls logged by one step's hub, or the trial's own, cost each seat
-        whose trace recorded no amount; none for a log that is not whole."""
+    def _body(self, step: str, log: str) -> bytes | None:
+        """The bytes of one of a hub's logs; None when it cannot be read."""
+        size, budget = MAX_METRIC_FOLD_BYTES, self.run.budget
+        read = read_agent_files(
+            self.resolved, step, [f"hub/{log}.json"], ("",), size, budget
+        )
+        try:
+            return next(read)[0]
+        except (OSError, ValueError):
+            return None
+
+    def _log(self, step: str, log: str) -> Any:
+        """One of a hub's logs decoded, under the limit of a trajectory's structure;
+        None when it cannot be."""
+        text = self._body(step, log)
+        if text is None or (
+            trajectory_structure_budget(text, MAX_TRAJECTORY_STRUCTURE) < 0
+        ):
+            return None
+        try:
+            return json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+
+    def _hub(self, step: str) -> _Hub:
+        """The logs of one step's hub, or of the trial's own, each cut to the numbers of
+        the run's seats before the next is read: 63 MB in one string peaked at 252."""
         traces = self.run.traces.get(step, {})
+        wanted = {*self.run.members, *traces} - {""}
+        listed = self.files.get((step, "hub"), ())
+        usage = self._log(step, "usage") if "hub/usage.json" in listed else {}
+        read = [isinstance(usage, dict)]
+        counted, written = hub_usage(usage if read[0] else {}, wanted)
+        # Both decoded side by side took 783 MB, and one 543 (2026-12-30).
+        del usage
+        life = self._log(step, "lifecycle") if "hub/lifecycle.json" in listed else {}
+        read.append(isinstance(life, dict))
+        records = StepRecords(
+            life if read[1] else {},
+            counted,
+            self.run.steps.get(step),
+            {seat: None for seat, trace in traces.items() if seat and trace},
+            MessageLog(),
+        )
+        seats = hub_seats(records, written, wanted, "hub/messages.json" in listed)
+        hub = _Hub(seats, began=first_launch(life))
+        # Each log names seats that the other can lack, so a missing one hides them. One
+        # that cannot be read can also show a call of a seat that the other calls idle.
+        both = {"hub/lifecycle.json", "hub/usage.json"} <= {*listed}
+        for seat in wanted:
+            left = seat in traces or (step, seat) in self.files
+            hidden = bool(listed) and not both and not records.holds(seat)
+            if left or not all(read) or hidden:
+                seats[seat] = replace(
+                    seats.get(seat, HubSeat()), counts=(True, True, True)
+                )
+        del life, records
+        # A recorded amount needs no price for each call, but can lack their count.
         asked = {
             seat
-            for seat in {*self.run.members, *traces} - {""}
-            if (trace := traces.get(seat)) is None
-            or trace.usage.get("total_cost_usd") is None
+            for seat in wanted
+            if self._recorded(step, seat, hub) is None
+            or (
+                (used := hub.seats.get(seat, HubSeat()).usage).cost_usd is not None
+                and used.requests is None
+            )
         }
-        log = "hub/model_calls.json"
-        if not asked or log not in self.files.get((step, "hub"), ()):
-            return {}
-        size, budget = MAX_METRIC_FOLD_BYTES, self.run.budget
-        read = read_agent_files(self.resolved, step, [log], ("",), size, budget)
-        # Review finding (keep the calls read before the budget ran out) shown invalid:
-        # a part of the calls would pass for all of them.
-        try:
-            return self._logged(next(read)[0], asked)
-        except (OSError, ValueError, RecursionError):
-            return {}
+        if asked and "hub/model_calls.json" in listed:
+            # Review finding (keep the calls read before the budget ran out) shown
+            # invalid: a part of the calls would pass for all of them.
+            try:
+                calls = self._body(step, "model_calls") or b""
+                hub.calls = self._logged(calls, asked)
+            except (ValueError, RecursionError):
+                hub.calls = {}
+        for seat, (_, cost) in hub.calls.items():
+            if cost.total_calls:
+                told = seats.get(seat, HubSeat())
+                seats[seat] = replace(told, counts=(True, True, True))
+        return hub
 
-    def _logged(self, log: bytes, asked: Collection[str]) -> dict[str, SeatCostSummary]:
+    def _idle(self, hubs: Mapping[str, _Hub]) -> dict[str, set[str]]:
+        """The seats of each step that its message log shows idle, past the messages of
+        the step before. It is read only where it can; one that cannot be shows none."""
+        steps = [step for step in self.run.steps if step in hubs]
+        # As `parse_team_evidence` orders the steps that no result names.
+        extra = sorted(step for step in hubs if step and step not in self.run.steps)
+        steps += sorted(extra, key=lambda step: hubs[step].began)
+        logs = [
+            s for s in steps if "hub/messages.json" in self.files.get((s, "hub"), ())
+        ]
+        found: dict[str, set[str]] = {step: set() for step in hubs}
+        seen, last = None, -1
+        for at, step in enumerate(logs):
+            seats = hubs[step].seats
+            if all(len({*told.counts}) == 1 for told in seats.values()):
+                continue
+            if at - 1 > last:
+                _, seen = parse_messages(self._log(logs[at - 1], "messages"), seen)
+            log, seen = parse_messages(self._log(step, "messages"), seen)
+            last = at
+            if log.present:
+                found[step] = {
+                    s for s, told in seats.items() if not told.worked(s, log)
+                }
+        return found
+
+    def _logged(
+        self, log: bytes, asked: Collection[str]
+    ) -> dict[str, tuple[int, SeatCostSummary]]:
         """What the calls of the *asked* seats cost, added up as each is read: a list of
         a million took 420 MB (2026-12-29)."""
-        found: dict[str, SeatCostSummary] = {}
+        found: dict[str, tuple[int, SeatCostSummary]] = {}
         for row in logged_calls(log):
             seat = row.get("agent")
             if not isinstance(seat, str) or seat not in asked:
                 continue
             route = self.run.routes.get(seat)
-            cost = found.setdefault(seat, seat_cost([]))
+            rows, cost = found.get(seat, (0, seat_cost([])))
             if (call := _hub_call(row, route)) is not None:
                 self.run.budget.take(READ_CALL_BYTES)
                 one = seat_cost([call], prices=self.run.prices, route=route)
-                found[seat] = _add_costs([cost, one]) if cost.total_calls else one
+                cost = _add_costs([cost, one]) if cost.total_calls else one
+            found[seat] = rows + 1, cost
         return found
 
-    def _seat(
-        self, step: str, seat: str, calls: Mapping[str, SeatCostSummary]
-    ) -> _Part:
-        """One seat in one step, or in the trial's own folder, by its trace, its logged
-        *calls* and its sessions."""
+    def _recorded(self, step: str, seat: str, hub: _Hub) -> float | None:
+        """The amount that a seat's trace, else its hub, recorded for all its work."""
         trace = self.run.traces.get(step, {}).get(seat)
+        sealed = {"usd": trace.usage.get("total_cost_usd") if trace else None}
+        usage = hub.seats.get(seat, HubSeat()).usage
+        return seat_recorded_cost(sealed, usage)[0]
+
+    def _seat(self, step: str, seat: str, hub: _Hub, worked: bool) -> _Part:
+        """One seat in one step, or in the trial's own folder: its trace's figures, and
+        its hub's where that has none."""
+        trace = self.run.traces.get(step, {}).get(seat)
+        told = hub.seats.get(seat, HubSeat())
         document, usage = (trace.document, trace.usage) if trace else (None, {})
-        cost = trace.cost if trace else seat_cost([])
-        if seat in calls:
-            # The log can miss a call that the seat's trace counted.
-            cost = _of_calls(calls[seat], trace.answered if trace else 0)
+        own = {
+            short: usage.get(key)
+            for short, key in zip(("in", "cache", "out"), _TOKENS.values(), strict=True)
+        }
+        tokens = seat_tokens(own, told.usage)
+        written = _cache_writes(usage) if tokens == tuple(own.values()) else None
+        if written is None and (told.written or 0) + (tokens[1] or 0) <= (
+            tokens[0] or 0
+        ):
+            written = told.written
+        cost, counted = self._cost(step, seat, trace, hub)
         # Review finding (a trace that names no CLI hides the roster's) shown invalid:
         # Harbor's trajectory format requires `agent.name`.
         meta = mapping((document or {}).get("trace_metadata"))
@@ -273,12 +393,14 @@ class PartReader:
         return _Part(
             {
                 **_document_figures(document),
-                **{column: usage.get(key) for column, key in _TOKENS.items()},
-                "n_cache_write_tokens": _cache_writes(usage),
+                **dict(zip(_TOKENS, tokens, strict=True)),
+                "n_cache_write_tokens": written,
+                "wall_seconds": told.wall_seconds,
             },
             document,
-            _or_harness(cost, usage),
-            trace is not None or seat in calls,
+            cost,
+            counted,
+            worked,
             seat_session_calls(
                 self.resolved,
                 step,
@@ -289,6 +411,45 @@ class PartReader:
                 self.run.budget,
             ),
         )
+
+    def _cost(
+        self, step: str, seat: str, trace: _Trace | None, hub: _Hub
+    ) -> tuple[SeatCostSummary, bool]:
+        """What one seat's calls cost, and whether their count is known: the amount that
+        its `trial_team_members` row has, else a price for each logged or traced one."""
+        summary = hub.seats.get(seat, HubSeat()).usage
+        usage = trace.usage if trace else {}
+        asked, amount = summary.requests or 0, self._recorded(step, seat, hub)
+        counted = trace is not None or summary.requests is not None
+        if trace and usage.get("total_cost_usd") is not None:
+            return trace.cost, counted
+        if amount is not None:
+            if summary.requests is None:
+                _, logged = hub.calls.get(seat, (0, seat_cost([])))
+                turns = trace.cost.total_calls if trace else 0
+                asked = max(logged.total_calls, turns)
+            return _own_cost(amount, asked), counted or seat in hub.calls
+        if seat in hub.calls:
+            rows, cost = hub.calls[seat]
+            # The log can miss a call, which its hub or the seat's trace counted.
+            made = cost.total_calls + max(asked - rows, 0)
+            cost = _of_calls(cost, max(made, trace.answered if trace else 0))
+            return _or_harness(cost, usage), True
+        if trace and trace.cost.total_calls:
+            # The hub counts refused calls too, so its count stands only with no trace.
+            return _or_harness(trace.cost, usage), True
+        cost = _of_calls(seat_cost([]), asked)
+        unpriced = summary.unpriced_requests
+        unpriced = asked if unpriced is None else unpriced
+        if summary.cost_usd is not None and asked > unpriced:
+            # No call to price: the hub's own sum over those it priced.
+            cost = replace(
+                cost,
+                known_subtotal_usd=summary.cost_usd,
+                priced_calls=asked - unpriced,
+                cost_source="measured",
+            )
+        return _or_harness(cost, usage), counted
 
     def phase(self, step: str, seats: Mapping[str, _Part]) -> _Part:
         """One step: its seats added up, or its lone agent's trace, under Harbor's own
@@ -356,7 +517,7 @@ class PartReader:
 def actor_rows(
     actors: ActorPass, resolved: ResolvedTrialArtifacts
 ) -> list[dict[str, Any]]:
-    """Every row of the trial, from its traces and one listing of its call logs and
+    """Every row of the trial, from its traces and one listing of its hub logs and
     sessions. Blocking."""
     # As the retained metrics do: 300,000 names in one import took 332 MB
     # (2026-12-29). The save then clears the rows of an earlier import.
@@ -395,6 +556,7 @@ def actor_rows(
         actors.row(step, seat, part)
         for step, seats in parts.items()
         for seat, part in seats.items()
+        if part.worked
     ]
     for step in steps:
         rows.append(actors.row(step, "", reader.phase(step, parts.get(step, {}))))

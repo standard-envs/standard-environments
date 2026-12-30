@@ -10,8 +10,11 @@ from typing import Any
 import pytest
 
 from ge_core.harbor.team_evidence import (
+    MessageLog,
     PlannedSeatSpec,
+    StepRecords,
     TeamMemberEvidence,
+    TeamUsageSummary,
     merge_team_member_evidence,
     parse_team_evidence,
     planned_roster,
@@ -1201,6 +1204,44 @@ def test_a_worked_seat_without_a_trace_is_missing_in_each_step(tmp_path: Path) -
     usage = parse_team_evidence(tmp_path, result).usage
     assert usage is not None
     assert (usage.untraced_seats, usage.covers_trial) == (2, False)
+
+
+def test_a_planned_seat_that_only_a_message_names_is_no_missing_trace(
+    tmp_path: Path,
+) -> None:
+    """No record says that it ran, so the trial's own cost stays whole, while its state
+    is unknown and not idle."""
+    result = _two_steps(tmp_path)
+    for step in ("plan", "build"):
+        hub = tmp_path / "steps" / step / "agent" / "hub"
+        messages = [{"n": 1, "from": "lead", "to": ["guest"], "text": "hi"}]
+        _write_json(hub / "messages.json", messages)
+    plan = {"guest": _PLAN, "quiet": _PLAN}
+    found = parse_team_evidence(tmp_path, result, planned_seats=plan)
+    states = {m.seat_name: (m.lifecycle_status, m.assigned) for m in found.members}
+    assert states["guest"] == ("unknown", True)
+    assert states["quiet"] == ("unassigned", False)
+    assert found.usage is not None and found.usage.untraced_seats == 0
+
+
+@pytest.mark.parametrize(
+    ("usage", "traced", "counts"),
+    [
+        ({"dev": TeamUsageSummary(n_input_tokens=5)}, {}, True),
+        ({}, {"dev": None}, True),
+        ({"dev": None}, {}, False),
+    ],
+    ids=["tokens and no request", "a trace with no turns", "neither"],
+)
+def test_a_step_counts_for_a_seat_whose_calls_show_whatever_its_record_says(
+    usage: dict[str, TeamUsageSummary | None],
+    traced: dict[str, int | None],
+    counts: bool,
+) -> None:
+    """The launcher writes a seat's record, and can miss that it ran."""
+    life = {"seats": {"dev": {"status": "unassigned"}}}
+    records = StepRecords(life, usage, None, traced, MessageLog())
+    assert records.activity("dev").counts == counts
 
 
 @pytest.mark.parametrize("key", ["reasoning", "effort", "reasoning_effort"])

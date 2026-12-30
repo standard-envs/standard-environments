@@ -67,7 +67,7 @@ from ge_core.run_plugins import SEAT_ROLE_PREFIX
 from ge_core.storage_stream import ReadBudget
 
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
-ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 3
+ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 4
 #: What a trial's pass may read of call logs and sessions: it took about 12 s, and 2 GiB
 #: took 67 to 156. The most seen in one of 96 trials was 28 MB (2026-12-29).
 READ_BYTES = 128 * 1024 * 1024
@@ -134,6 +134,8 @@ class _Part:
     cost: SeatCostSummary
     #: Whether `cost` knows how many calls there were.
     counted: bool = False
+    #: Whether a total needs it: what a seat did nothing in hides no other figure.
+    worked: bool = True
     timed: TimedCalls | None = None
 
 

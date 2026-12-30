@@ -1,0 +1,63 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:33:40.088975Z"
+  kind: reread
+  status: pass
+  method: "Read the diff of the section on seat and step metrics after its last edit, against PartReader (_hub, _idle, _logged, _seat, _cost) and actor_rows in actor_parts.py, hub_seats in team_hub.py and StepRecords.activity in team_evidence.py. The section's bullets that this change leaves alone were not checked against the code again, nor was the rest of the note."
+  details: "STA-1839-D: the hub's lifecycle, usage and message logs are read, and an idle seat keeps its total."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:33:42.872887Z"
+  kind: reread
+  status: pass
+  method: "Read the section on hosted team-harness evidence up to trial_policy.complete_grade, and its edited lines after the edit, against StepRecords, seat_tokens, seat_recorded_cost and _parse_agent_folder in team_evidence.py. Its statements on retained metadata, history import and pages were not checked, nor was the rest of the note."
+  details: "STA-1839-D: one shared rule says what a seat did in a step; two helpers are renamed."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:33:45.023773Z"
+  kind: reread
+  status: pass
+  method: "Read the diff of row 4 and decision 4 after the edit, against PartReader in actor_parts.py and StepRecords in team_evidence.py. The times in decision 4 are those of earlier recorded runs. The other rows and decisions were not checked."
+  details: "STA-1839-D: the hub's record of its seats is built."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:33:47.281071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for actor_metrics, seat_session, EXTRACTOR, PartReader and _Part: it names actor_metrics.py as a source and the trace extractor's version, neither of which this change touches. The note was not read."
+  details: "STA-1839-D: actor_metrics.py has a new version and a flag on a part."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:33:50.083634Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for team_evidence, parse_team_evidence, _merge_steps, lifecycle and messages: it names team_evidence.py as a resource, and one other match is about network policy. The note was not read."
+  details: "STA-1839-D: team_evidence.py moves its rule on seats into StepRecords; the roster's results do not change."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:33:51.953918Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for team_evidence, seat_tokens, seat_cost, SEAT_FIGURES and one source: no match. The note was not read."
+  details: "STA-1839-D: one comment in task_history.py names two renamed helpers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:35:05.876902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for team_seats, wall time, wall_seconds and analyze-metrics: it names other paragraphs of the Analyze guide, not analyze-metrics-team-api. The note was not read."
+  details: "STA-1839-D: one clause in the Analyze guide says what a seat's wall time is."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:47:14.579331Z"
+  kind: reread
+  status: pass
+  method: "Read the section on seat and step metrics from its rows to the limit on seats after the last edit, against PartReader (_hub, _idle) and actor_rows in actor_parts.py, hub_seats in team_hub.py, and StepRecords.activity and _total in team_evidence.py, whose totals for an idle, script, unstarted and unassigned seat were printed on this branch and on main and are the same. The bullets below it that this change edits were read at the earlier stamp of this file. The rest of the note was not re-read."
+  details: "STA-1839-D: the hub's lifecycle, usage and message logs are read, an idle seat keeps its total, and the two ways its total can differ from trial_team_members are named."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T08:41:26.541194Z"
+  kind: reread
+  status: pass
+  method: "Read the lines that review round 1 changed after their last edit: which logs show that a seat worked, wall time, the calls beside a recorded cost, and the order of the budget, against _total, PartReader._hub and PartReader._cost in actor_parts.py and hub_usage in team_hub.py. The rest was read at the earlier stamps of this file or not at all, as they say."
+  details: "STA-1839-D, review round 1: a step that a seat did not work in adds no figure, a logged call shows work, and a recorded cost takes its calls from the log."

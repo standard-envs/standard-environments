@@ -27,6 +27,7 @@ from actor_metrics_support import (
     TABLE,
     SavedRun,
     _extract,
+    _hub_usage,
     _limit,
     _one_seat,
     _picked,
@@ -108,9 +109,9 @@ async def test_actor_metrics_extracts_all_seat_metrics_in_one_pass_off_db_sessio
     assert (classes["read"], classes["edit"]) == (1, 1)
     tokens = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
     assert _picked(lead, *tokens) == (3000, 1400, 100)
-    # Its trace recorded no amount, and the hub's log one for every call.
+    # Its trace recorded no amount, and the hub one for every call.
     assert _picked(lead, *COST) == (0.03, None, 2, 2)
-    assert _picked(lead, "wall_seconds", "agent_seconds") == (None, 60)
+    assert _picked(lead, "wall_seconds", "agent_seconds") == (70, 60)
 
     dev = rows[("", "dev")]
     assert _picked(dev, "status", *tokens, "turns") == ("available", 400, 0, 40, 2)
@@ -121,8 +122,7 @@ async def test_actor_metrics_extracts_all_seat_metrics_in_one_pass_off_db_sessio
     assert (timed["value"], timed["covered"], timed["eligible"]) == (220, 2, 2)
     assert _picked(dev, "wall_seconds", "agent_seconds") == (None, 30)
 
-    unread = {"agent/hub/lifecycle.json", "agent/hub/usage.json"}
-    assert set(read) == set(_team_files()) - unread
+    assert set(read) == set(_team_files())
     assert max(read.values()) == 1
 
 
@@ -224,6 +224,14 @@ def _unknown_cache(**fields: Any) -> dict[str, Any]:
     [
         _one_seat("dev", DEV_BUILD),
         _one_seat("dev", DEV_CHECK),
+        _hub_usage(),
+        _hub_usage(unpriced=1),
+        {**_one_seat("dev", DEV_BUILD), **_hub_usage()},
+        {**_one_seat("dev", DEV_CHECK), **_hub_usage()},
+        {
+            **{f"steps/a/{k}": v for k, v in _one_seat("dev", DEV_BUILD).items()},
+            **_hub_usage(home="steps/b/agent"),
+        },
         {
             f"steps/{step}/agent/dev/trajectory.json": trace
             for step, trace in (("a", DEV_BUILD), ("b", DEV_BUILD))
@@ -233,7 +241,17 @@ def _unknown_cache(**fields: Any) -> dict[str, Any]:
             for step, trace in (("a", DEV_BUILD), ("b", DEV_CHECK))
         },
     ],
-    ids=["priced", "unpriced", "two steps", "one step unpriced"],
+    ids=[
+        "priced",
+        "unpriced",
+        "hub",
+        "hub, part priced",
+        "both",
+        "both, trace unpriced",
+        "a step each",
+        "two steps",
+        "one step unpriced",
+    ],
 )
 def test_a_seats_recorded_figures_are_those_of_its_member_row(
     tmp_path: Path, files: dict[str, Any]

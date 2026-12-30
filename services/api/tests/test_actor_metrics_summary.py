@@ -45,7 +45,7 @@ def test_actor_metrics_persists_registry_scalar_map_counts(tmp_path: Path) -> No
     """Available actor rows store registry-derived commands_total, skills_used, and
     mcp_servers_used scalar counts (None when CLI omits skills/MCP)."""
     assert actor_metrics.ACTOR_EXTRACTOR_VERSION == (
-        actor_metrics.EXTRACTOR_VERSION * 1000 + 3
+        actor_metrics.EXTRACTOR_VERSION * 1000 + 4
     )
     usage = {
         "prompt_tokens": 1000,

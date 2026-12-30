@@ -163,6 +163,12 @@ def _tokens(fresh: int, output: int, read: int = 0) -> dict[str, int]:
     }
 
 
+def _hub_usage(seat: str = "dev", home: str = "agent", **entry: Any) -> dict[str, Any]:
+    """A hub's totals of one seat's calls: 3, all priced, unless *entry* differs."""
+    totals = {"requests": 3, "unpriced": 0, "usd": 0.2, "tokens": _tokens(500, 30, 90)}
+    return {f"{home}/hub/usage.json": {"agents": {seat: {**totals, **entry}}}}
+
+
 def _write(root: Path, files: dict[str, Any]) -> None:
     """Save *files* under a trial, JSON unless already bytes."""
     for name, body in files.items():
@@ -174,16 +180,22 @@ def _write(root: Path, files: dict[str, Any]) -> None:
 def _team_files() -> dict[str, Any]:
     """A lead and a developer, each with its own trace, and their hub's logs and a
     session."""
+    launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
     return {
         "agent/lead/trajectory.json": LEAD,
         "agent/dev/trajectory.json": DEV_BUILD,
         f"agent/dev/{CODEX}": _codex(100, 300),
-        "agent/hub/lifecycle.json": {"seats": {"lead": {"launch_utc": _clock(0)}}},
-        "agent/hub/usage.json": {"agents": {"lead": {"requests": 2, "usd": 0.03}}},
-        "agent/hub/model_calls.json": [
-            _hub_call("lead", "claude-haiku-5-5", _tokens(800, 50, 700), 0.015),
-            _hub_call("lead", "claude-haiku-5-5", _tokens(800, 50, 700), 0.015),
-        ],
+        "agent/hub/lifecycle.json": {"seats": {"lead": launched}},
+        "agent/hub/usage.json": {
+            "agents": {
+                "lead": {
+                    "requests": 2,
+                    "unpriced": 0,
+                    "usd": 0.03,
+                    "tokens": {"input": 1600, "output": 100, "cache_read": 1400},
+                }
+            }
+        },
     }
 
 
