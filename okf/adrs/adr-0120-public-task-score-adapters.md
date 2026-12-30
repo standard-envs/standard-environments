@@ -44,7 +44,7 @@ TSV and Parquet. A mapping can select a JSON array, include rows with named
 eligibility values, and transform a valid string task id in a fixed order:
 prepend a literal `task_id_prefix`, replace it through `task_id_map` (keyed by
 the id joined with `task_id_from_col` when that column is set, passing an
-absent key through unchanged), then fold it with `task_id_lowercase`.
+absent key through unchanged), then fold it with `task_id_lowercase`. It can
 match files inside a directory with a relative POSIX `file_glob`,
 and identify a measured duration column and unit.
 `harbor_parity` also reads Harbor trial results and job directories. It uses
@@ -94,7 +94,8 @@ HumanEvalFix supplies one native Harbor trial with measured agent execution.
 AppSci scores use the published valid-trial status and leave task runtime
 unknown. Its `Task` display label joined with the `User` column maps the 7
 `L3` rows to canonical slugs (`Airline|L3` to `airline_rebooking-l3` and the
-6 others); a row at another level keeps its display label. Robo-SWE uses the complete-cycle resolved outcomes and measured
+6 others); a row at another level keeps its display label.
+Robo-SWE uses the complete-cycle resolved outcomes and measured
 `trial_seconds`. The same model ID groups that model's effort profiles.
 
 Five more general single-file sources are registered from full pinned

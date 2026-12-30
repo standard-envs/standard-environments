@@ -235,9 +235,8 @@ class PublicScoreResult:
 class PublicScoreFieldMap:
     """Map one upstream row schema to task, model, score and optional timing.
 
-    A valid string task id is transformed in order: `task_id_prefix` is
-    prepended, `task_id_map` replaces the id joined with `task_id_from_col`,
-    then `task_id_lowercase` folds it. Missing map keys pass through.
+    A valid string task id takes `task_id_prefix`, then `task_id_map` joined
+    with `task_id_from_col`, then `task_id_lowercase`. Absent keys pass through.
     """
 
     task_id_col: str

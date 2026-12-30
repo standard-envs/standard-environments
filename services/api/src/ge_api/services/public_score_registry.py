@@ -353,7 +353,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             artifact_path_hint=_CAD_RESULTS,
             notes=(
                 "tool_use condition matching cad-measure feedback; "
-                "passed outcomes, source_task_id casing, no runtime."
+                "passed outcomes, task id folded to lowercase, no runtime."
             ),
             field_map=PublicScoreFieldMap(
                 task_id_col="task_id",
