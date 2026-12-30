@@ -1,4 +1,6 @@
 ---
+import { CONSENT_BODY, CONSENT_HEADING } from "../../../web/src/lib/analytics-consent.ts";
+
 /** The landing site's consent choices, initialized by the browser when eligible. */
 interface Props {
   gtmId: string;
@@ -31,9 +33,8 @@ const { gtmId } = Astro.props;
     <circle cx="88" cy="62" r="3.5" fill="var(--robot-body)" />
   </svg>
   <div class="consentPanel">
-    <h2 id="analytics-consent-title">We watch AI agents for a living</h2>
-    {/* STA-1809 uses STA-1808's wording for the shared choice. Details names each tracker's pages. */}
-    <p>May we watch you a little too? If you say yes, Google Analytics and PostHog track how you found us, what you click and where you get stuck. We use it to fix things and see which ads work.</p>
+    <h2 id="analytics-consent-title">{CONSENT_HEADING}</h2>
+    <p>{CONSENT_BODY}</p>
     <div class="consentActions">
       <a href="/privacy/#site-analytics">Details</a>
       <div class="consentButtons">

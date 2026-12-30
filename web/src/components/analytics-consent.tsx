@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 
 import { ConsentRobot } from "@/components/consent-robot";
 import { Button } from "@/components/ui/button";
-import { clearTrackerCookies, onConsentChange, readConsent, rememberSource, trackingAllowed, writeConsent, type ConsentChoice } from "@/lib/analytics-consent";
+import { clearTrackerCookies, CONSENT_BODY, CONSENT_HEADING, onConsentChange, readConsent, rememberSource, trackingAllowed, writeConsent, type ConsentChoice } from "@/lib/analytics-consent";
 import type { AnalyticsSettings } from "@/lib/analytics-settings";
 import { SITE_ANALYTICS_URL } from "@/lib/site";
 import { fullLoadHref, isPublicGuide, loadTagManager, PUBLIC_GUIDE, stopTagManager, tagManagerLoaded } from "@/lib/tag-manager";
@@ -183,10 +183,8 @@ function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice
       style={ROBOT_COLORS}
     >
       <ConsentRobot className="pointer-events-none absolute bottom-full right-5" />
-      <h2 className="text-[15px] font-semibold">Optional analytics</h2>
-      <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-        With your permission, Google Analytics measures how you find our public pages. PostHog records clicks and sessions on selected app pages. We use this information to fix problems and see which ads work.
-      </p>
+      <h2 className="text-[15px] font-semibold">{CONSENT_HEADING}</h2>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{CONSENT_BODY}</p>
       <div className="mt-3 flex items-center gap-2">
         <a href={SITE_ANALYTICS_URL} target="_blank" rel="noopener" className="mr-auto text-[13px] text-accent underline-offset-2 hover:underline">Details</a>
         <Button type="button" className="h-9 w-32" onClick={refuse}>No thanks</Button>
