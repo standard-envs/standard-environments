@@ -445,3 +445,53 @@ def test_selection_ignores_excluded_team_originals_for_single_model_group() -> N
     )
     chosen = analyze_stats._selection([item], None)
     assert chosen["team_options"] == {}
+
+
+@pytest.mark.asyncio
+async def test_team_options_preserve_roster_when_team_seats_query_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Configured team rosters keep `configurations[*].team` and `workflow_modes`
+    even when `TEAM_SEATS` returns no rows."""
+    _patch_document_deps(monkeypatch)
+    cfg = "sha256:" + "9" * 64
+    item = _leaderboard_row(
+        config_id=cfg,
+        harness="team-harness",
+        model_name=cfg,
+        provider="team-harness",
+        trial_id=uuid4(),
+        agent_options={
+            "lineup_digest": cfg,
+            "seats": {"lead": {"cli": "claude-code", "model": "opus"}},
+        },
+    )
+    session = _RecordingSession(
+        {
+            "bool_or(COALESCE(t.runtime_has_explicit_steps": [
+                ("acme/t1", "acme", "t1", None, False, False)
+            ],
+            "AS team_reward_when_assigned": [],
+        }
+    )
+    source = analyze_stats.BoardSource(
+        scope=cast(Any, None), runs=False, counted=sa.true()
+    )
+    _, _, doc, _ = await analyze_stats._document(
+        cast(Any, session),
+        source,
+        [item],
+        {
+            "id": "g-empty-seats",
+            "name": "Empty seats",
+            "partition_id": "",
+            "revision": None,
+        },
+    )
+    assert doc is not None
+    assert doc["workflow_modes"] == ["team"]
+    team_meta = doc["configurations"][0]["team"]
+    assert team_meta["n_seats"] == 1
+    assert team_meta["seats"]["lead"]["model"] == "opus"
+    assert "team_seats" not in doc
+    assert "team_seat_tasks" not in doc

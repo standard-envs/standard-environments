@@ -211,7 +211,16 @@ def _own_cost(amount: float, calls: int) -> SeatCostSummary:
 #: Max estimated binary jsonb bytes for persisted actor `document` summary so
 #: full tuple stays under Postgres ~1,996 B TOAST threshold (2026-12-29: PG 18.7).
 MAX_ACTOR_SUMMARY_BYTES = 1400
-_SUMMARY_BASE_KEYS = ("trace_status", "skill_reads", "metrics", "tool_classes")
+_SUMMARY_BASE_KEYS = ("trace_status", "skill_reads", "tool_classes")
+_BOARD_METRIC_KEYS = frozenset(
+    {
+        "known_cost_usd",
+        "tool_errors",
+        "commands_total",
+        "skills_used",
+        "mcp_servers_used",
+    }
+)
 _SCALAR_DOCUMENT_METRICS: tuple[tuple[str, str], ...] = (
     ("commands_total", "commands"),
     ("skills_used", "skills_used"),
@@ -232,23 +241,46 @@ def _jsonb_size_bound(value: Any) -> int:
     return 12
 
 
+def _bounded_metrics(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy metric entries with `source` strings bounded to 64 chars."""
+    out: dict[str, Any] = {}
+    for key, entry in raw.items():
+        if isinstance(entry, Mapping):
+            out[key] = {
+                k: v[:64] if k == "source" and isinstance(v, str) else v
+                for k, v in entry.items()
+            }
+        else:
+            out[key] = entry
+    return out
+
+
 def _compact_actor_document(document: dict[str, Any]) -> dict[str, Any]:
-    """Keep only inline-bounded summary fields so Postgres never TOASTs `document`."""
+    """Guarantee persisted actor `document` fits within `MAX_ACTOR_SUMMARY_BYTES`."""
     summary: dict[str, Any] = {
         key: document[key] for key in _SUMMARY_BASE_KEYS if key in document
     }
+    raw_metrics = document.get("metrics")
+    if isinstance(raw_metrics, Mapping):
+        metrics = _bounded_metrics(raw_metrics)
+        summary["metrics"] = metrics
+        if _jsonb_size_bound(summary) > MAX_ACTOR_SUMMARY_BYTES:
+            summary["metrics"] = {
+                k: v for k, v in metrics.items() if k in _BOARD_METRIC_KEYS
+            }
     meta = document.get("trace_metadata")
     if isinstance(meta, Mapping):
-        summary["trace_metadata"] = {
+        bounded_meta = {
             k: v[:128] if isinstance(v, str) else v for k, v in meta.items()
         }
+        candidate = {**summary, "trace_metadata": bounded_meta}
+        if _jsonb_size_bound(candidate) <= MAX_ACTOR_SUMMARY_BYTES:
+            summary = candidate
     for optional in ("skills", "mcp_servers"):
         if optional in document:
             candidate = {**summary, optional: document[optional]}
             if _jsonb_size_bound(candidate) <= MAX_ACTOR_SUMMARY_BYTES:
                 summary = candidate
-    if _jsonb_size_bound(summary) > MAX_ACTOR_SUMMARY_BYTES:
-        summary.pop("trace_metadata", None)
     return summary
 
 

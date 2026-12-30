@@ -77,8 +77,8 @@
   details: "Round 14: strictly-ordered CASE in _nonempty_o1; unconditional <=64,000 config_seat_budget; O(1) min=max streaming consensus replacing count(DISTINCT); <=2,048 B inline actor document guard in TEAM_SEATS"
 - note: "okf/architectures/prepared-display-reads.md"
   by: "agy/sta-1840-analyze-team-parts"
-  at: "2026-12-30T00:08:40.382015Z"
+  at: "2026-12-30T00:52:29.487146Z"
   kind: reread
   status: pass
-  method: "read edited lines in prepared-display-reads.md (L188-210) against actor_metrics.py (L210-255); did not re-read unrelated sections"
-  details: "Round 14: _jsonb_size_bound <= 1,400 B (MAX_ACTOR_SUMMARY_BYTES) guarantees full trial_actor_metric_projections rows stay under Postgres ~1,996 B TOAST threshold and document remains inline uncompressed"
+  method: "read edited lines in prepared-display-reads.md (L190-210) against actor_metrics.py (L210-280); did not re-read unrelated sections"
+  details: "Round 15 Class 149 redesign: _compact_actor_document enforces MAX_ACTOR_SUMMARY_BYTES (1,400 B) unconditionally by bounding metric source strings to 64 chars, trimming metrics to the 5 board-read keys when over budget, and greedily adding trace_metadata/skills/mcp_servers only if within budget"

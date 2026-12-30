@@ -194,8 +194,9 @@ or fills `score`, until STA-1839-C.
   `document.metrics` (`commands_total`, `skills_used`, and `mcp_servers_used`, extracted via `extract_metrics` in
   `_document_figures`; `None` when a CLI omits skills/MCP), bumping `ACTOR_EXTRACTOR_VERSION` so existing stored
   rows regenerate on preparation/backfill. `_row()` compacts persisted `document` summaries within a
-  conservative `<= 1,400` B binary JSONB size bound (`MAX_ACTOR_SUMMARY_BYTES`, dropping `trace_steps`/`commands`/
-  `tools` and oversized `skills`/`mcp_servers` maps) so full rows stay under PostgreSQL's ~1,996 B TOAST threshold.
+  `<= 1,400` B binary JSONB size bound (`MAX_ACTOR_SUMMARY_BYTES`, trimming `metrics` to the 5 board-read keys
+  when needed and dropping `trace_steps`/`commands`/`tools` and oversized `trace_metadata`/`skills`/`mcp_servers`)
+  so full rows stay under PostgreSQL's ~1,996 B TOAST threshold.
 - A seat's session files are not read until STA-1839-C, so until then its first-token times are the gateway's or
   empty. A seat whose calls do not pass GE's gateway has none.
 - A seat's tokens and cost come from its own trace. The cost is the trace's own total. Else its calls are priced,
