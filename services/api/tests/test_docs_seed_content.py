@@ -2481,6 +2481,17 @@ def test_billing_guide_is_a_customer_faq_without_internal_rates():
     assert guide["title"] == "Billing"
     blocks = list(walk_blocks(guide["blocks"]))
     text = " ".join(_text(block) for block in blocks)
+    add_credit = next(
+        block for block in blocks if block.get("id") == "billing-add-credit-p"
+    )
+    assert "When payments are available" in _text(add_credit)
+    checkout = next(
+        block for block in blocks if block.get("id") == "billing-checkout-p"
+    )
+    assert _text(checkout).startswith("When payments are available,")
+    assert "When payments are available, select Manage payment methods" in _text(
+        checkout
+    )
     links = [
         item["href"]
         for block in blocks
@@ -2498,9 +2509,11 @@ def test_billing_guide_is_a_customer_faq_without_internal_rates():
         "in flight",
         "accrues",
         "no prepaid credit left",
-        "Stripe Checkout",
         "whole-dollar amount of at least $5",
-        "Add credit",
+        "Pay with a credit card",
+        "popup",
+        "Stripe Checkout",
+        "Manage payment methods",
         "Settings → Usage",
         "paid downloads",
     ):
