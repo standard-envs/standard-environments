@@ -92,8 +92,8 @@ Trial with `se trace trial`. Its Next links are workflow-setup and task-format;
 Billing (STA-1799) is the public customer FAQ registered last (30 non-admin core guides): it
 covers model calls versus platform compute and outbound sandbox data, Personal versus shared
 payer, in-flight charges and accrued usage, the prepaid refusal with no amount and its link to
-Settings → Usage (STA-1856), owner-only Stripe
-Checkout top-up with the $5 minimum, and sandbox and paid-download credit (linking to
+Settings → Usage (STA-1856), owner-only card top-up with the $5 minimum, popup and Stripe
+Checkout fallback, and sandbox and paid-download credit (linking to
 `/docs/sandboxes?docsBlock=sandboxes-sizes-table` for the `Sizes` table anchor). It carries no
 unpublished rates or private hosted owner guides, and `run-setup.json` is the only other
 guide linking it.

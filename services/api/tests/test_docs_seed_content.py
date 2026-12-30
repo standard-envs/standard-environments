@@ -2498,9 +2498,11 @@ def test_billing_guide_is_a_customer_faq_without_internal_rates():
         "in flight",
         "accrues",
         "no prepaid credit left",
-        "Stripe Checkout",
         "whole-dollar amount of at least $5",
-        "Add credit",
+        "Pay with a credit card",
+        "popup",
+        "Stripe Checkout",
+        "Manage payment methods",
         "Settings → Usage",
         "paid downloads",
     ):

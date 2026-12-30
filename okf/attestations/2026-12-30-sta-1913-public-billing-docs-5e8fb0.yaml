@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1913-public-billing-docs"
+  at: "2026-12-30T03:14:28.265408Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the changed billing guide and llms summary and the notes excerpts on their guide link and generated summary; did not recheck the remaining notes or their other sources."
+  details: "Updated the billing copy for card top-ups and the hosted Checkout fallback."
+- note: "okf/adrs/adr-0122-in-app-docs-table-extensions.md"
+  by: "codex/sta-1913-public-billing-docs"
+  at: "2026-12-30T03:14:28.265408Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the changed billing guide and llms summary and the notes excerpts on their guide link and generated summary; did not recheck the remaining notes or their other sources."
+  details: "Updated the billing copy for card top-ups and the hosted Checkout fallback."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1913-public-billing-docs"
+  at: "2026-12-30T03:14:28.265408Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the changed billing guide and llms summary and the notes excerpts on their guide link and generated summary; did not recheck the remaining notes or their other sources."
+  details: "Updated the billing copy for card top-ups and the hosted Checkout fallback."
