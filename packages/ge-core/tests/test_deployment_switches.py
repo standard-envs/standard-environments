@@ -253,3 +253,29 @@ def undeclared(names: list[str]) -> list[str]:
 def test_every_hidden_core_control_declares_where_it_is_on() -> None:
     """Every core bool defaulting off has a row, so the next switch costs one."""
     assert undeclared(hidden_controls(Settings, "GE_")) == []
+
+
+def test_search_build_requires_opt_in_and_complete_coordinates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """VM metadata alone cannot authorize builds, even after a rollback."""
+    target = {"project": "test", "region": "us-east1", "job": "ge-search-v2-build"}
+    for name, value in target.items():
+        monkeypatch.setenv(f"GE_SEARCH_V2_BUILD_{name.upper()}", value)
+    switch = "GE_SEARCH_V2_BUILD_ENABLED"
+    monkeypatch.setenv(switch, "true")
+    assert getattr(Settings(_env_file=None), "search_v2_build_target", None) == target
+    for name in target:
+        with monkeypatch.context() as env:
+            key = f"GE_SEARCH_V2_BUILD_{name.upper()}"
+            env.delenv(key)
+            assert Settings(_env_file=None).search_v2_build_target is None
+            env.setenv(key, "  ")
+            assert Settings(_env_file=None).search_v2_build_target is None
+    monkeypatch.delenv(switch)
+    assert Settings(_env_file=None).search_v2_build_target is None
+    for value in ("false", "", "  "):
+        monkeypatch.setenv(switch, value)
+        settings = Settings(_env_file=None)
+        assert settings.search_v2_build_target is None
+        assert settings.search_v2_build_coordinates == target

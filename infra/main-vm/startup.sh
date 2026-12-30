@@ -255,13 +255,16 @@ printf '%s\n' "GE_REGISTRY=${registry_host}/${project:?missing project-id}/ge" \
   "GE_CLOUD_SQL_INSTANCE=${sql:?missing ge-cloud-sql-instance}" \
   "GE_TEMPORAL_ENDPOINT=${temporal:?missing ge-temporal-endpoint}" \
   "GE_RELEASE_BUCKET=${bucket:?missing ge-release-bucket}" \
+  "GE_SEARCH_V2_BUILD_PROJECT=${project}" \
   "GE_PLUGIN_RUN_PROJECT=${project}" \
   "GE_PLUGIN_RUN_SERVICE_ACCOUNT=$(metadata ge-plugin-run-service-account)" \
   "GE_PLUGIN_RUN_JOB=$(metadata ge-plugin-run-job)" \
   "GE_PLUGIN_RUN_REGION=$(metadata ge-plugin-run-region)" \
   >/etc/ge/release.conf.new
-# Write only non-empty sandbox settings; unset keys stay absent through deploy.env.
+# Write only non-empty optional metadata; unset keys stay absent through deploy.env.
 for pair in \
+  "GE_SEARCH_V2_BUILD_JOB:ge-search-v2-build-job" \
+  "GE_SEARCH_V2_BUILD_REGION:ge-search-v2-build-region" \
   "GE_SANDBOX_PROJECT:ge-sandbox-project" \
   "GE_SANDBOX_SUBNETWORK:ge-sandbox-subnetwork" \
   "GE_SANDBOX_LAUNCHER_ACCOUNT:ge-sandbox-launcher-account" \

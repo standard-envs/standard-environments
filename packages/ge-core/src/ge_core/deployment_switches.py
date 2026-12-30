@@ -176,10 +176,10 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     DeploymentSwitch(
         "worker",
         "run_events_subscription",
-        "waking plugin runs and Task QA from their Cloud Run job ends",
+        "waking plugins, Task QA, trace conversions and Search v2 on Cloud Run ends",
         SwitchIntent.PROD_ONLY,
         reason="a laptop pulling production's subscription would take its "
-        "messages; unset, the reconcile lists every execution",
+        "messages. Search v2 has a final deadline read, others reconcile",
     ),
     DeploymentSwitch(
         "worker",
@@ -266,6 +266,13 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         SwitchIntent.DEV_ONLY,
         reason="names a laptop's own job rows; prod's deployment is its environment",
         on=None,
+    ),
+    DeploymentSwitch(
+        "core",
+        "search_v2_build_enabled",
+        "requesting Search v2 index builds on Cloud Run",
+        SwitchIntent.OFF,
+        reason="off until the builder grants and reconciled release image are verified",
     ),
     DeploymentSwitch(
         "core",
