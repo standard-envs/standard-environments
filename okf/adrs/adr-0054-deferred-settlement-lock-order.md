@@ -16,8 +16,10 @@ sources:
   - "services/api/migrations/versions/20261216_ordered_wave1_keys_before_flags.py"
   - "services/api/src/ge_api/services/stored_dataset_round_withdrawal.py"
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
+  - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
 related:
   - "okf/adrs/adr-0061-public-analyze-boards.md"
+  - "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
   - "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
   - "okf/architectures/zero-display-sync.md"
   - "okf/architectures/analyze-board.md"
@@ -78,14 +80,17 @@ later locks and writes, breaking the commit-end lock order.
      distinct transaction advisory locks for affected `(campaign_id, user_id)` pairs in numeric
      order within an independent namespace, recomputes from the three participant sources in a
      separate fresh `READ COMMITTED` statement after waiting, and updates FK-free `campaign_viewers`.
-   - **Pass 5 (public Analyze boards, STA-1034)** takes a separate transaction advisory
-     lock `(1034, 1)` after four marker hops. In a fresh READ COMMITTED statement
-     `settle_public_analyze` withdraws changed grants, deletes the asked boards'
-     denied outcomes (revision `1e2ab0933b2e`), swaps the grant of a board only a rebuild
-     changed for a waiting outcome (revision `5b0e71c4da92`) and records requests. The
-     worker takes this lock only for registration and publication after its source
-     reads. Neither path writes earlier sources or locks their rows. See
-     [ADR-0061](adr-0061-public-analyze-boards.md).
+   - **Pass 5 (public and authorized Analyze boards, STA-1034)** takes a separate transaction
+     advisory lock `(1034, 1)` after four marker hops. In a fresh READ COMMITTED statement
+     `settle_public_analyze` withdraws changed grants from `public_analyze_boards` and
+     `analyze_board_grants`, deletes asked boards' denied outcomes (revision `1e2ab0933b2e`),
+     swaps grants changed only by a rebuild for `waiting=true` outcomes (revision `5b0e71c4da92`),
+     applies selective archive withdrawal through `public_analyze_archives` while skipping
+     `deletion_started_at IS NOT NULL` discovery (revision `1034a9c2e4f1`), and records requests.
+     The worker takes this lock only for registration and publication after its source reads.
+     Neither path writes earlier sources or locks their rows. See
+     [ADR-0061](adr-0061-public-analyze-boards.md) and
+     [ADR-0125](adr-0125-authorized-analyze-board-grants.md).
 2. **No runtime `SET CONSTRAINTS ALL IMMEDIATE`.** Early integrity checks name only their own
    deferrable constraints, matching `gate.py` (`trg_gate_history_complete`,
    `trg_gate_rungs_complete`, `trg_gate_trials_complete`):

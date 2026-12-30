@@ -1,0 +1,91 @@
+---
+type: adr
+title: "ADR-0125: Authorized Analyze board grants for non-public and proof-failed benchmarks"
+description: "Store per-audience Analyze board grants and non-grant outcomes in additive composite-key tables (analyze_board_grants, analyze_board_states) settled in ADR-0054 pass five, starting with owner (user:<owner_id>) and admin (audience:evidence) writers without altering public_analyze_boards or Zero's publication."
+resource: "services/api/src/ge_api/services/board_keys.py"
+tags: [adr, database, postgres, triggers, locking, analyze, zero]
+status: stable
+timestamp: "2026-12-30"
+sources:
+  - "services/api/src/ge_api/db/tables/analyze_stats.py"
+  - "services/api/src/ge_api/services/board_keys.py"
+  - "services/api/src/ge_api/services/public_analyze_inputs.py"
+  - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
+  - "services/api/tests/test_public_analyze_boards.py"
+related:
+  - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  - "okf/adrs/adr-0061-public-analyze-boards.md"
+  - "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  - "okf/architectures/analyze-board.md"
+  - "okf/architectures/zero-display-sync.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1034"
+---
+
+# ADR-0125: Authorized Analyze board grants for non-public and proof-failed benchmarks
+
+## Context
+
+[ADR-0061](adr-0061-public-analyze-boards.md) serves live public custom benchmarks that pass
+shared-reader proof through `public_analyze_boards` and `public_analyze_states` under
+`audience:signed_in`. Private, shared, organization, archived, and public-proof-failed custom
+benchmarks still compute `/analyze/status` on REST, and non-owner readers also fetch `/analyze`
+over REST because `analyze_board_keys` holds keys only for the benchmark owner. Altering the
+primary key of `public_analyze_boards` in place would break in-flight tabs and force a full Zero
+resync even after `STA-1354`.
+
+## Decision
+
+1. **Additive composite-key tables with zero foreign keys.** Revision `1034a9c2e4f1` adds
+   `analyze_board_grants` and `analyze_board_states` with primary key `(board_id, key)`, no
+   foreign keys, `priority smallint`, `owner_kind text`, `owner_id uuid`, the selection columns
+   (`settings_id`, `group_id`, `partition_id`, `is_default`), and composite selection indexes
+   (`ix_analyze_board_grants_selection`, `ix_analyze_board_states_selection`). `owner_kind` and
+   `owner_id` allow later dataset Analyze grants without another schema or publication change.
+   `public_analyze_boards` and `public_analyze_states` stay unchanged for healthy live public
+   boards.
+2. **Bounded audience keys and priority order.** PR 1 (`STA-1034-G1`) writes priority `1`
+   (`user:<owner_id>`, skipped when `users.is_active` is false) and priority `2`
+   (`audience:evidence`, using a fresh admin stand-in) for every live (`deletion_started_at IS
+   NULL`) custom benchmark board not granted in `public_analyze_boards`. Later slices add
+   priority `3` (`bench:<benchmark_id>`) and priority `4` (`member:<org_id>`), with `bench_owner:`
+   exclusion in Zero queries so an owner never falls through to a sharee or member row.
+3. **Shared intrinsic status computation.** `analyze_stats._intrinsic_status` computes the
+   viewer-independent score flags, marks, and build state once per `(stored.board_id,
+   judge.board_id, pending)` pair, and `analyze_stats._status_with_intrinsic` adds per-viewer
+   `visible_grades`, `board_judging`, and `board_invented_claims`. `analyze_stats._status` and
+   `board_keys.authorized_answers` call the same two helpers so stored and REST statuses match.
+4. **Pass-five settlement and selective archive withdrawal.** Revision `1034a9c2e4f1` extends six
+   existing `pa_*` functions (`custom_benchmarks`, `tasks`, `run_groups`, `trials`,
+   `job_submissions`, `analyses`) to compare ownership and organization columns, installs
+   `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE` triggers on five remaining access tables
+   (`task_shares`, `custom_benchmark_shares`, `organization_members`, `organizations`, `users`),
+   and adds a lock-free `public_analyze_archives(txid, source_id)` table parallel to
+   `public_analyze_rebuilds`. In `settle_public_analyze()` under `pg_advisory_xact_lock(1034, 1)`:
+   - Full withdrawals (`t.withdraw`, including `deletion_started_at`, `owner_id`, `organization_id`,
+     and `visibility`) delete matching rows from `public_analyze_boards`, `public_analyze_states`,
+     `analyze_board_grants`, and `analyze_board_states`.
+   - `archived_at`-only updates (`t.archived`) withdraw `public_analyze_boards` and
+     `public_analyze_states`, withdraw `member:*` rows on the archived benchmark's own boards
+     (`owner_kind = 'benchmark' AND owner_id = ANY(archived_ids)`), withdraw all rows on other
+     benchmarks' boards watching the archived benchmark, and keep `user:*`, `bench:*`, and
+     `audience:evidence` rows on the archived benchmark's own boards.
+   - Rebuilds without withdrawal swap deleted `analyze_board_grants` rows into
+     `analyze_board_states(waiting=true)` per `(board_id, key)`.
+   - `public_analyze_access` bumps on `t.withdraw OR t.rebuilt OR t.archived OR a.added`, and
+     board discovery skips `custom_benchmarks.deletion_started_at IS NOT NULL`.
+5. **Scoped owner and organization watches.** `public_analyze_inputs.board_inputs` covers all
+   `deletion_started_at IS NULL` custom boards and watches `md5('user/' || owner_id)::uuid` plus
+   `organization_id` (from `custom_benchmarks`, `tasks`, `run_groups`, and `job_submissions`) only
+   for boards in `grant_boards` (non-public benchmarks, or live public boards holding
+   `public_analyze_states(waiting=false)` or rows in `analyze_board_grants`/`analyze_board_states`).
+   When a live public board first fails public proof without those watches, `drain_public_asks`
+   stores `public_analyze_states(waiting=false)` and keeps its ask so the next pass registers the
+   watches before granting `analyze_board_grants`.
+
+## Rollout boundary
+
+PR 1 (`STA-1034-G1`) ships the database schema, triggers, and worker writer without modifying
+`services/zero/src/schema.ts`, `services/zero/publication.json`, or browser reads, so it deploys
+independently of `STA-1354`. Zero publication and REST/web delivery follow in `STA-1034-G2`.

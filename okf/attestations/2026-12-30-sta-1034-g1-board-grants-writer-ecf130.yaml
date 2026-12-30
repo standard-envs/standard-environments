@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/run-submission.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/task-qa.md"
+  by: "agent3/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."

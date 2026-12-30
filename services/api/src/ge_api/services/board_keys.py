@@ -15,8 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
+    AnalyzeBoardGrant,
     AnalyzeBoardKey,
     AnalyzeBoardPart,
+    AnalyzeBoardState,
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
@@ -46,7 +48,7 @@ from ge_api.services.page_keys import (
     run_benchmarks,
     store_page_keys,
 )
-from ge_api.services.public_analyze_inputs import public_inputs
+from ge_api.services.public_analyze_inputs import board_inputs
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
@@ -65,6 +67,9 @@ _PAGES = tuple(table for table in _BOARDS if hasattr(table, "page_trial_ids"))
 _LOCK = "analyze-board-keys"
 #: The worker wake a new page key ask sends, on the channel every live change uses.
 PAGE_KEY_SUBJECT = "queue:analyze-page-keys"
+#: Deterministic audience priorities in `analyze_board_grants` / `analyze_board_states`.
+GRANT_PRIORITY_OWNER = 1
+GRANT_PRIORITY_ADMIN = 2
 
 
 def _stand_ins() -> tuple[tuple[Principal, str], ...]:
@@ -284,6 +289,163 @@ async def public_answers(
     return answers, outcomes
 
 
+def _grant_state_row(
+    row: AnalyzeGroupStats | AnalyzeModelStats,
+    benchmark_id: UUID,
+    *,
+    key: str,
+    priority: int,
+    is_default: bool,
+    waiting: bool,
+) -> AnalyzeBoardState:
+    """Build one non-grant outcome row for an authorized custom benchmark audience."""
+    group = row if isinstance(row, AnalyzeGroupStats) else None
+    setup = row.settings_id if isinstance(row, AnalyzeModelStats) else None
+    return AnalyzeBoardState(
+        board_id=row.board_id,
+        key=key,
+        priority=priority,
+        owner_kind="benchmark",
+        owner_id=benchmark_id,
+        settings_id=setup,
+        group_id=group.group_id if group else None,
+        partition_id=group.partition_id if group else None,
+        is_default=is_default,
+        waiting=waiting,
+    )
+
+
+async def authorized_answers(
+    session: AsyncSession,
+    board_ids: Collection[UUID],
+    *,
+    skip_boards: Collection[UUID] = (),
+) -> tuple[list[AnalyzeBoardGrant], list[AnalyzeBoardState]]:
+    """Compute owner (`user:<owner>`) and admin (`audience:evidence`) grants for custom
+    boards outside `public_analyze_boards`, sharing intrinsic status reads."""
+    skipped = set(skip_boards)
+    targets = [board_id for board_id in board_ids if board_id not in skipped]
+    if not targets:
+        return [], []
+    admin_viewer = next(p for p, key in _stand_ins() if key == EVIDENCE_KEY)
+    grants: list[AnalyzeBoardGrant] = []
+    states: list[AnalyzeBoardState] = []
+    defaults: dict[tuple[UUID, UUID], UUID | None] = {}
+    for table in (AnalyzeGroupStats, AnalyzeModelStats):
+        query = (
+            sa.select(table, CustomBenchmark, User)
+            .join(CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id)
+            .outerjoin(User, User.user_id == CustomBenchmark.owner_id)
+            .where(
+                table.board_id == sa.any_(uuid_array(targets)),
+                CustomBenchmark.deletion_started_at.is_(None),
+            )
+        )
+        for row, benchmark, owner in await session.execute(query):
+            group = row if isinstance(row, AnalyzeGroupStats) else None
+            setup = row.settings_id if isinstance(row, AnalyzeModelStats) else None
+            default = (
+                await _is_default_group(session, benchmark, group, defaults)
+                if group
+                else False
+            )
+            audiences: list[tuple[int, str, Principal]] = []
+            if owner is not None and owner.is_active:
+                audiences.append(
+                    (
+                        GRANT_PRIORITY_OWNER,
+                        f"user:{owner.user_id}",
+                        Principal(user_id=owner.user_id, role=owner.role),
+                    )
+                )
+            audiences.append((GRANT_PRIORITY_ADMIN, EVIDENCE_KEY, admin_viewer))
+            intrinsics: dict[
+                tuple[UUID, UUID | None, bool], analyze_stats.IntrinsicStatus
+            ] = {}
+            for priority, key, viewer in audiences:
+                try:
+                    checked = await analyze_stats._checked_benchmark_board(
+                        session,
+                        viewer,
+                        benchmark,
+                        group.group_id if group else None,
+                        group.partition_id if group else None,
+                        setup,
+                    )
+                except analyze_stats.AnalyzeStatsUnavailable:
+                    states.append(
+                        _grant_state_row(
+                            row,
+                            benchmark.benchmark_id,
+                            key=key,
+                            priority=priority,
+                            is_default=default,
+                            waiting=False,
+                        )
+                    )
+                    continue
+                main, judge, compared, pending = checked
+                if main.board_id != row.board_id:
+                    states.append(
+                        _grant_state_row(
+                            row,
+                            benchmark.benchmark_id,
+                            key=key,
+                            priority=priority,
+                            is_default=default,
+                            waiting=pending,
+                        )
+                    )
+                    continue
+                trials = {*main.trial_ids, *(judge.trial_ids if judge else ())}
+                hidden, _ = await analyze_stats._hidden_tasks(
+                    session, viewer, trials, benchmark.benchmark_id
+                )
+                if hidden:
+                    states.append(
+                        _grant_state_row(
+                            row,
+                            benchmark.benchmark_id,
+                            key=key,
+                            priority=priority,
+                            is_default=default,
+                            waiting=False,
+                        )
+                    )
+                    continue
+                pair_key = (
+                    main.board_id,
+                    judge.board_id if judge else None,
+                    pending,
+                )
+                intrinsic = intrinsics.get(pair_key)
+                if intrinsic is None:
+                    intrinsic = await analyze_stats._intrinsic_status(
+                        session, main, judge, compared, pending
+                    )
+                    intrinsics[pair_key] = intrinsic
+                grants.append(
+                    AnalyzeBoardGrant(
+                        board_id=main.board_id,
+                        key=key,
+                        priority=priority,
+                        owner_kind="benchmark",
+                        owner_id=benchmark.benchmark_id,
+                        settings_id=setup,
+                        group_id=group.group_id if group else None,
+                        partition_id=group.partition_id if group else None,
+                        is_default=default,
+                        computed_at=main.computed_at,
+                        judge_board_id=judge.board_id if judge else None,
+                        judge_computed_at=judge.computed_at if judge else None,
+                        status=await analyze_stats._status_with_intrinsic(
+                            session, viewer, main, judge, intrinsic
+                        ),
+                    )
+                )
+    return grants, states
+
+
 def _versions(board_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:
     """The document versions that may be served for each current main board: a group's
     with its judge, and each board's alone, as a judge not every reader may read is."""
@@ -324,6 +486,28 @@ async def _replace_public(
     )
 
 
+async def _replace_pairs(
+    session: AsyncSession, table: Any, rows: list[dict[str, Any]]
+) -> None:
+    """Write only changed authorized grant or state rows, keyed by `(board_id, key)`."""
+    if not rows:
+        return
+    put = insert(table.__table__)
+    changed = {
+        name: put.excluded[name] for name in rows[0] if name not in {"board_id", "key"}
+    }
+    await session.execute(
+        put.on_conflict_do_update(
+            index_elements=[table.board_id, table.key],
+            set_=changed,
+            where=sa.or_(
+                *(getattr(table, k).is_distinct_from(v) for k, v in changed.items())
+            ),
+        ),
+        rows,
+    )
+
+
 async def drain_public_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
@@ -355,7 +539,7 @@ async def drain_public_asks(
             generations[b], accesses[b] = generation, access
         if not seen:
             return False, False
-        inputs = await public_inputs(session, seen.keys())
+        inputs, grant_watched = await board_inputs(session, seen.keys())
         # A newly linked input could have changed before we knew to watch it.
         # Register it first and let the resulting ask read a fresh snapshot.
         expand = {b for b, ids in inputs.items() if ids - seen[b]}
@@ -363,6 +547,21 @@ async def drain_public_asks(
         answers, outcomes = (
             await public_answers(session, eligible) if eligible else ([], [])
         )
+        public_granted = {answer.board_id for answer in answers}
+        grant_eligible = (eligible & grant_watched) - public_granted
+        grants, grant_states = (
+            await authorized_answers(
+                session, grant_eligible, skip_boards=public_granted
+            )
+            if grant_eligible
+            else ([], [])
+        )
+        # A live public board whose proof just failed registers owner/org watches next.
+        needs_grant_watches = {
+            item.board_id
+            for item in outcomes
+            if not item.waiting and item.board_id not in grant_watched
+        }
 
     async with factory.begin() as writer:
         await writer.execute(sa.select(sa.func.pg_advisory_xact_lock(1034, 1)))
@@ -376,7 +575,9 @@ async def drain_public_asks(
         # A newer change that left access alone keeps its ask, worked on the next pass.
         latest = {b for b in valid if current[b][0] == generations[b]}
         moved = current.keys() - valid
-        dropped = sum(answer.board_id in moved for answer in answers)
+        dropped = sum(answer.board_id in moved for answer in answers) + len(
+            {grant.board_id for grant in grants if grant.board_id in moved}
+        )
         # Review finding (a board put off that also lost access is not `dropped`) shown
         # invalid: its answer was never worked out, and `dropped` counts answers.
         put_off = len(expand)
@@ -384,7 +585,7 @@ async def drain_public_asks(
             _log_pass(started, 0, dropped, put_off)
             return False, False
         versions = set(await writer.execute(_versions(valid)))
-        wanted = {}
+        wanted: dict[UUID, dict[str, Any]] = {}
         for answer in answers:
             b = answer.board_id
             if (
@@ -399,8 +600,28 @@ async def drain_public_asks(
                     c.name: getattr(answer, c.name)
                     for c in PublicAnalyzeBoard.__table__.columns
                 }
+        for grant in grants:
+            b = grant.board_id
+            if (
+                b,
+                grant.computed_at,
+                grant.judge_board_id,
+                grant.judge_computed_at,
+            ) not in versions:
+                valid.discard(b)
+        wanted = {b: row for b, row in wanted.items() if b in valid}
         expand &= valid
         done = valid - expand
+        reask_grants = needs_grant_watches & done
+        grant_done = done - reask_grants
+        wanted_grants: dict[tuple[UUID, str], dict[str, Any]] = {
+            (grant.board_id, grant.key): {
+                c.name: getattr(grant, c.name)
+                for c in AnalyzeBoardGrant.__table__.columns
+            }
+            for grant in grants
+            if grant.board_id in grant_done and grant.board_id not in wanted
+        }
         wanted_states = {
             item.board_id: {
                 c.name: getattr(item, c.name)
@@ -408,6 +629,16 @@ async def drain_public_asks(
             }
             for item in outcomes
             if item.board_id in done and item.board_id not in wanted
+        }
+        wanted_grant_states: dict[tuple[UUID, str], dict[str, Any]] = {
+            (item.board_id, item.key): {
+                c.name: getattr(item, c.name)
+                for c in AnalyzeBoardState.__table__.columns
+            }
+            for item in grant_states
+            if item.board_id in grant_done
+            and item.board_id not in wanted
+            and (item.board_id, item.key) not in wanted_grants
         }
         # Lost access takes the grant and any waiting outcome. A page keeps its charts
         # through a wait, so a board left with neither is refused, not left waiting.
@@ -424,13 +655,42 @@ async def drain_public_asks(
             waits &= {b for (b,) in await writer.execute(standing)}
             for b, row in wanted_states.items():
                 row["waiting"] = b in waits
+        grant_waits: set[tuple[UUID, str]] = {
+            wait_pair
+            for wait_pair, row in wanted_grant_states.items()
+            if row["waiting"]
+        }
+        if grant_waits:
+            wait_boards = uuid_array(b for b, _ in grant_waits)
+            wait_keys = text_array(k for _, k in grant_waits)
+            standing_grants = sa.union_all(
+                sa.select(AnalyzeBoardGrant.board_id, AnalyzeBoardGrant.key).where(
+                    in_arrays(
+                        (AnalyzeBoardGrant.board_id, AnalyzeBoardGrant.key),
+                        wait_boards,
+                        wait_keys,
+                    )
+                ),
+                sa.select(AnalyzeBoardState.board_id, AnalyzeBoardState.key).where(
+                    in_arrays(
+                        (AnalyzeBoardState.board_id, AnalyzeBoardState.key),
+                        wait_boards,
+                        wait_keys,
+                    ),
+                    AnalyzeBoardState.waiting,
+                ),
+            )
+            grant_waits &= {(b, k) for b, k in await writer.execute(standing_grants)}
+            for wait_pair, row in wanted_grant_states.items():
+                row["waiting"] = wait_pair in grant_waits
         if removed := (done & latest) - inputs.keys():
             await writer.execute(
                 sa.delete(watch).where(watch.board_id == sa.any_(uuid_array(removed)))
             )
         # What an answer covered stays watched while a page may keep its charts through
         # a wait, or a slower worker may still hold it for an ask that stays.
-        keep = expand | waits | (valid - latest)
+        grant_wait_boards = {b for b, _ in grant_waits}
+        keep = expand | waits | grant_wait_boards | reask_grants | (valid - latest)
         added: list[tuple[UUID, UUID]] = []
         unwatched: list[tuple[UUID, UUID]] = []
         for b in valid & inputs.keys():
@@ -456,10 +716,10 @@ async def drain_public_asks(
                 .from_select(["source_id", "board_id"], pairs)
                 .on_conflict_do_nothing()
             )
-        if expand:
+        if reasked := expand | reask_grants:
             await writer.execute(
                 sa.update(ask)
-                .where(ask.board_id == sa.any_(uuid_array(expand)))
+                .where(ask.board_id == sa.any_(uuid_array(reasked)))
                 .values(generation=sa.text("DEFAULT"))
             )
         if gone := done - wanted.keys():
@@ -480,13 +740,61 @@ async def drain_public_asks(
                 )
             )
         await _replace_public(writer, state, list(wanted_states.values()))
-        if served := done & latest:
+        kept_grant_boards: set[UUID] = set()
+        if grant_done:
+            existing_grants = {
+                (b, k)
+                for b, k in await writer.execute(
+                    sa.select(AnalyzeBoardGrant.board_id, AnalyzeBoardGrant.key).where(
+                        AnalyzeBoardGrant.board_id == sa.any_(uuid_array(grant_done))
+                    )
+                )
+            }
+            kept_grant_boards = {b for b, _ in existing_grants & wanted_grants.keys()}
+            if gone_grants := sorted(existing_grants - wanted_grants.keys()):
+                await writer.execute(
+                    sa.delete(AnalyzeBoardGrant).where(
+                        in_arrays(
+                            (AnalyzeBoardGrant.board_id, AnalyzeBoardGrant.key),
+                            uuid_array(b for b, _ in gone_grants),
+                            text_array(k for _, k in gone_grants),
+                        )
+                    )
+                )
+            await _replace_pairs(
+                writer, AnalyzeBoardGrant, list(wanted_grants.values())
+            )
+            existing_grant_states = {
+                (b, k)
+                for b, k in await writer.execute(
+                    sa.select(AnalyzeBoardState.board_id, AnalyzeBoardState.key).where(
+                        AnalyzeBoardState.board_id == sa.any_(uuid_array(grant_done))
+                    )
+                )
+            }
+            if gone_grant_states := sorted(
+                existing_grant_states - wanted_grant_states.keys()
+            ):
+                await writer.execute(
+                    sa.delete(AnalyzeBoardState).where(
+                        in_arrays(
+                            (AnalyzeBoardState.board_id, AnalyzeBoardState.key),
+                            uuid_array(b for b, _ in gone_grant_states),
+                            text_array(k for _, k in gone_grant_states),
+                        )
+                    )
+                )
+            await _replace_pairs(
+                writer, AnalyzeBoardState, list(wanted_grant_states.values())
+            )
+        if served := grant_done & latest:
             await writer.execute(
                 sa.delete(ask).where(ask.board_id == sa.any_(uuid_array(served)))
             )
-    if opened := wanted.keys() - kept:
+    wanted_grant_boards = {b for b, _ in wanted_grants}
+    if opened := (wanted.keys() - kept) | (wanted_grant_boards - kept_grant_boards):
         _grant_line.info("public Analyze grants added boards=%d", len(opened))
-    _log_pass(started, len(wanted), dropped, put_off)
+    _log_pass(started, len(wanted) + len(wanted_grant_boards), dropped, put_off)
     return bool(valid), False
 
 

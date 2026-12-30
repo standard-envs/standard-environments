@@ -5660,16 +5660,24 @@ async def _built_new_trials(
 _VIEWER_STATS = ("regrades", "judging", "invented_claims")
 
 
-async def _status(
+@dataclass(frozen=True)
+class IntrinsicStatus:
+    """Board-intrinsic status fields shared across every authorized audience."""
+
+    scores_updating: bool
+    scores_stale: bool
+    run_in_progress: bool
+    building: bool
+
+
+async def _intrinsic_status(
     session: AsyncSession,
-    principal: Principal,
     stored: StoredBoard,
     judge: StoredBoard | None,
     compared: sa.Select[Any],
     pending: bool,
-) -> dict[str, Any]:
-    """A checked board's ids, when it was calculated, the score flags over its covered
-    trials' tasks and `compared`, and this viewer's `_VIEWER_STATS`."""
+) -> IntrinsicStatus:
+    """Compute viewer-independent score flags, marks and build state once per pair."""
     covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     task_ids = await session.scalars(
         sa.select(Trial.task_id)
@@ -5681,18 +5689,11 @@ async def _status(
     )
     boards = [stored.board_id, *([judge.board_id] if judge else [])]
     marks = await marks_of(session, boards)
-    marked = bool(marks)
     # Check for a placeholder before the grade read, as a build can finish during it.
     building = await _building(session, stored, pending)
-    # One snapshot of the runs' roots, grades and this viewer's access; the board's
-    # trial ids are from its own earlier read, a window this read does not close.
-    grades = await visible_grades(session, principal, stored.trial_ids)
-    return {
-        "board_id": str(stored.board_id),
-        "judge_board_id": str(judge.board_id) if judge else None,
-        "computed_at": stored.computed_at.isoformat(),
-        "scores_updating": updating or marked,
-        "scores_stale": stale,
+    return IntrinsicStatus(
+        scores_updating=updating or bool(marks),
+        scores_stale=stale,
         # Review (CWE-200, a REST-only reader learns of another owner's run) does not
         # hold: this says only that a run on a board task is unsettled, naming no run,
         # owner or task, and `scores_updating` already told that reader a score landed.
@@ -5700,8 +5701,30 @@ async def _status(
         # hold on the normal path: a run's end sets a data mark in its own projection,
         # so only a lost run end leaves one, and a run-activity check to cover that
         # adds a query to every status read.
-        "run_in_progress": marks.get(stored.board_id, ("", ""))[1] == SCORE,
-        "building": building,
+        run_in_progress=marks.get(stored.board_id, ("", ""))[1] == SCORE,
+        building=building,
+    )
+
+
+async def _status_with_intrinsic(
+    session: AsyncSession,
+    principal: Principal,
+    stored: StoredBoard,
+    judge: StoredBoard | None,
+    intrinsic: IntrinsicStatus,
+) -> dict[str, Any]:
+    """Combine shared intrinsic flags with this viewer's grades and claim counts."""
+    # One snapshot of the runs' roots, grades and this viewer's access; the board's
+    # trial ids are from its own earlier read, a window this read does not close.
+    grades = await visible_grades(session, principal, stored.trial_ids)
+    return {
+        "board_id": str(stored.board_id),
+        "judge_board_id": str(judge.board_id) if judge else None,
+        "computed_at": stored.computed_at.isoformat(),
+        "scores_updating": intrinsic.scores_updating,
+        "scores_stale": intrinsic.scores_stale,
+        "run_in_progress": intrinsic.run_in_progress,
+        "building": intrinsic.building,
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
         "regrades": _regrades(grades),
         # Per viewer like the regrades, so the shared document cannot hold it; the page
@@ -5712,6 +5735,20 @@ async def _status(
             session, principal, stored.board_id, stored.trial_ids
         ),
     }
+
+
+async def _status(
+    session: AsyncSession,
+    principal: Principal,
+    stored: StoredBoard,
+    judge: StoredBoard | None,
+    compared: sa.Select[Any],
+    pending: bool,
+) -> dict[str, Any]:
+    """A checked board's ids, when it was calculated, the score flags over its covered
+    trials' tasks and `compared`, and this viewer's `_VIEWER_STATS`."""
+    intrinsic = await _intrinsic_status(session, stored, judge, compared, pending)
+    return await _status_with_intrinsic(session, principal, stored, judge, intrinsic)
 
 
 #: A JSON string literal holding a `/` or an escape, as every `org/name` key does

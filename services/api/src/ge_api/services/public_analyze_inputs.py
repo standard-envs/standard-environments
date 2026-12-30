@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import AnalyzeGroupStats, AnalyzeModelStats, CustomBenchmark
 from ge_api.services.run_group_membership import MEMBERSHIP_TABLES
-from ge_api.services.task_access import public_benchmark
 
 #: Every membership can supply shared evidence to a descendant of its job.
 _MEMBERSHIPS = " UNION ALL ".join(
@@ -108,6 +107,28 @@ origins(board_id, task_id) AS (
 datasets AS (
     SELECT board_id, dataset_id FROM origins JOIN canonical_dataset_tasks USING(task_id)
 ),
+grant_boards AS (
+    SELECT b.board_id, cb.owner_id, cb.organization_id
+    FROM boards b
+    JOIN custom_benchmarks cb USING (benchmark_id)
+    WHERE NOT (
+        cb.visibility = 'public'
+        AND cb.archived_at IS NULL
+        AND cb.deletion_started_at IS NULL
+    )
+    OR EXISTS (
+        SELECT 1 FROM public_analyze_states s
+        WHERE s.board_id = b.board_id AND NOT s.waiting
+    )
+    OR EXISTS (
+        SELECT 1 FROM analyze_board_grants g
+        WHERE g.board_id = b.board_id
+    )
+    OR EXISTS (
+        SELECT 1 FROM analyze_board_states g
+        WHERE g.board_id = b.board_id
+    )
+),
 inputs(board_id, id) AS (
     SELECT board_id, unnest(ARRAY[board_id, benchmark_id, judge_id, settings_id])
     FROM boards
@@ -135,30 +156,64 @@ inputs(board_id, id) AS (
         ON publication_dataset_id = dataset_id
     UNION ALL SELECT board_id, md5(t.forked_from_digest)::uuid FROM origins
         JOIN tasks t USING(task_id)
+    UNION ALL SELECT board_id, md5('user/' || owner_id)::uuid FROM grant_boards
+    UNION ALL SELECT board_id, organization_id FROM grant_boards
+    UNION ALL SELECT o.board_id, t.organization_id
+        FROM origins o JOIN grant_boards g USING (board_id)
+        JOIN tasks t USING (task_id)
+    UNION ALL SELECT r.board_id, rg.organization_id
+        FROM runs r JOIN grant_boards g USING (board_id)
+        JOIN run_groups rg USING (group_id)
+    UNION ALL SELECT j.board_id, js.organization_id
+        FROM jobs j JOIN grant_boards g USING (board_id)
+        JOIN job_submissions js USING (job_id)
 )
-SELECT board_id, array_agg(DISTINCT id) FROM inputs
-WHERE id IS NOT NULL GROUP BY board_id
+SELECT i.board_id, array_agg(DISTINCT i.id),
+       EXISTS (SELECT 1 FROM grant_boards g WHERE g.board_id = i.board_id)
+FROM inputs i
+WHERE i.id IS NOT NULL GROUP BY i.board_id
 """
+
+
+async def board_inputs(
+    session: AsyncSession, board_ids: Collection[UUID]
+) -> tuple[dict[UUID, set[UUID]], set[UUID]]:
+    """List watched inputs for live custom boards and which watch owner/org ids."""
+    named = sa.any_(uuid_array(board_ids))
+    live = list(
+        await session.scalars(
+            sa.union_all(
+                *(
+                    sa.select(table.board_id)
+                    .join(
+                        CustomBenchmark,
+                        CustomBenchmark.benchmark_id == table.benchmark_id,
+                    )
+                    .where(
+                        table.board_id == named,
+                        CustomBenchmark.deletion_started_at.is_(None),
+                    )
+                    for table in (AnalyzeGroupStats, AnalyzeModelStats)
+                )
+            )
+        )
+    )
+    if not live:
+        return {}, set()
+    query = sa.text(_INPUTS).bindparams(
+        sa.bindparam("boards", live, type_=sa.ARRAY(sa.Uuid))
+    )
+    inputs: dict[UUID, set[UUID]] = {}
+    grant_watched: set[UUID] = set()
+    for board, ids, watched in await session.execute(query):
+        inputs[board] = set(ids)
+        if watched:
+            grant_watched.add(board)
+    return inputs, grant_watched
 
 
 async def public_inputs(
     session: AsyncSession, board_ids: Collection[UUID]
 ) -> dict[UUID, set[UUID]]:
     """List the inputs used by coverage, access, grades, reports and score flags."""
-    named = sa.any_(uuid_array(board_ids))
-    live = await session.scalars(
-        sa.union_all(
-            *(
-                sa.select(table.board_id)
-                .join(
-                    CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id
-                )
-                .where(table.board_id == named, public_benchmark())
-                for table in (AnalyzeGroupStats, AnalyzeModelStats)
-            )
-        )
-    )
-    query = sa.text(_INPUTS).bindparams(
-        sa.bindparam("boards", list(live), type_=sa.ARRAY(sa.Uuid))
-    )
-    return {board: set(ids) for board, ids in await session.execute(query)}
+    return (await board_inputs(session, board_ids))[0]

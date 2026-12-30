@@ -14,6 +14,7 @@ sources:
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261221_public_analyze_stale_states.py"
   - "services/api/migrations/versions/20261224_public_analyze_rebuild_waits.py"
+  - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
   - "services/api/tests/test_public_analyze_boards.py"
   - "services/api/tests/test_public_analyze_read.py"
   - "services/zero/src/queries.ts"
@@ -21,6 +22,7 @@ sources:
   - "web/src/components/analyze-board/analyze-board.tsx"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  - "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
   - "okf/adrs/adr-0089-analyze-first-view-parts.md"
   - "okf/architectures/analyze-board.md"
   - "okf/architectures/live-events.md"
@@ -69,7 +71,10 @@ passing grants that board with null judge ids. Any other failure leaves no share
 grant. The same stand-in supplies the score flags,
 build state, run progress, regrades, judging and invented-claim counts. An owner's
 private assessments cannot change the common counts. The existing account keys,
-dataset rules and REST refusals remain in force.
+dataset rules and REST refusals remain in force. Non-public and public-proof-failed
+custom benchmark boards extend this pass-five pipeline with per-audience rows in
+`analyze_board_grants` and `analyze_board_states`
+([ADR-0125](adr-0125-authorized-analyze-board-grants.md)).
 
 ## Why a separate table and lock
 
