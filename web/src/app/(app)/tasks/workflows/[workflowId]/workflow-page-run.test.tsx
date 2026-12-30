@@ -300,6 +300,22 @@ describe("normal producer-shaped fixtures", () => {
     expect(link).toHaveAttribute("href", `/tasks/workflows/${WF}/settings?lane=control-plane`);
   });
 
+  it("keeps the refusal's reason when the lane is off and the chip says so", async () => {
+    const when = new Date(Date.now() - 3_600_000).toISOString();
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { on: false })],
+      runs: [runRecord("nightly", {
+        waiting: { code: "disconnected", summary: "The linked repository was disconnected. Link it again, then retry.", last_attempt: when },
+      })],
+    }));
+    mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Lane off")).toBeInTheDocument();
+    expect(within(row).getByText("The linked repository was disconnected. Link it again, then retry.")).toBeInTheDocument();
+    expect(within(row).getByText("1h ago")).toBeInTheDocument();
+  });
+
   it("keeps a repository refusal from a shared reader, with no Target link", async () => {
     stubRefinement(detailDoc({
       lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],

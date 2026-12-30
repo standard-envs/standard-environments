@@ -10,7 +10,7 @@ import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
 import { BatchChip, reasonText, repositoryRefusal, RoundChip, WorkflowRound } from "@/components/workflow-round";
 import { EndRun } from "@/components/workflow-runs";
-import { refinementKeys, type RefinementOutcomes, type RefinementRound, type RefinementRun, type WorkflowRecords } from "@/data/refinement-client";
+import { refinementKeys, type Reason, type RefinementOutcomes, type RefinementRound, type RefinementRun, type WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import {
   formatWorkflowGatewayCost,
@@ -139,10 +139,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
         </p>
       ) : null}
       {record?.waiting && repositoryRefusal(record.waiting) ? (
-        <p className="flex flex-wrap items-center gap-2 text-[11px] text-warn">
-          {record.waiting.lastAttempt ? <span className="font-mono text-[10.5px]">{formatRelative(record.waiting.lastAttempt)}</span> : null}
-          {owned ? <Link className="underline" href={workflowSettingsHref(run.workflow_id, run.lane)}>Target</Link> : null}
-        </p>
+        <RefusalLine reason={record.waiting} linked={linked} owned={owned} workflowId={run.workflow_id} lane={run.lane} said={refusalStands(record) && lane?.on !== false} />
       ) : null}
       {record?.waiting && !repositoryRefusal(record.waiting) ? (
         <p className="text-[11px] text-muted"><CreditRefusalText text={reasonText(record.waiting, linked)} /></p>
@@ -218,8 +215,37 @@ function RunStatus({
   if (!record.finished) return <Chip>{LANE_CHIPS.saving[0]}</Chip>;
   if (laneOff) return <Chip>Lane off</Chip>;
   // A refusal stands in for the chip, so the row says why nothing starts.
-  if (record.waiting && repositoryRefusal(record.waiting)) return <Chip tone="warn">{reasonText(record.waiting, linked)}</Chip>;
+  if (refusalStands(record)) return <Chip tone="warn">{reasonText(record.waiting as Reason, linked)}</Chip>;
   return <Chip>{isNext ? "Next to refine" : LANE_CHIPS.waiting[0]}</Chip>;
+}
+
+/** Whether the refusal takes the status chip's place: the chip's own last branch. */
+function refusalStands(record: RefinementRun): boolean {
+  return Boolean(
+    record.waiting && repositoryRefusal(record.waiting) && record.finished
+    && !record.importingSince && !record.round && record.refinedBy !== "start" && record.refinedBy !== "user",
+  );
+}
+
+/** A repository refusal under the row: its reason where the chip does not say it, then its attempt and the owner's Target link. */
+function RefusalLine({ reason, linked, owned, workflowId, lane, said }: {
+  reason: Reason;
+  linked: boolean;
+  owned: boolean;
+  workflowId: string;
+  lane: string;
+  /** The status chip already shows the reason. */
+  said: boolean;
+}) {
+  const when = reason.lastAttempt;
+  if (said && !when && !owned) return null;
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-[11px] text-warn">
+      {said ? null : <CreditRefusalText text={reasonText(reason, linked)} />}
+      {when ? <span className="font-mono text-[10.5px]">{formatRelative(when)}</span> : null}
+      {owned ? <Link className="underline" href={workflowSettingsHref(workflowId, lane)}>Target</Link> : null}
+    </p>
+  );
 }
 
 /** A run's graded events in one line, opening to a table by seat (including an all-zero read). */
