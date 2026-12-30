@@ -769,13 +769,13 @@ not found. `workflow_repositories` keeps one row per workflow and cascades from 
 (STA-1635, [ADR-0088](../adrs/adr-0088-workflow-repository-link.md)) with `lane <> ''`,
 the same `folder_inside_repository` check, and cascades from both `trace_folders` and
 `repo_sources`, leaving `workflow_repositories` unchanged through rollout.
-`link_workflow_repository`, `unlink_workflow_repository` and `linked_repository` take an
-optional `lane` (`""` for `workflow_repositories`; any other string is validated by
-`clean_lane` before selecting a table and targets `workflow_lane_repositories` alone),
-and `read_lane_repository` and `read_workflow_lane_repositories` apply the same
-owner-only `source_id` visibility. A lane with no row in `workflow_lane_repositories`
-(absent, unlinked or disconnected) has no repository and never falls back to
-`workflow_repositories`; existing `RefinementRound` pins stay independent.
+`link_workflow_repository` and `unlink_workflow_repository` change the workflow
+link for an empty lane or the named override after `clean_lane` validates it.
+`linked_repository` and `read_lane_repository` use `repository_target` (STA-1930).
+An override wins. An absent, cleared or cascade-deleted override leaves the lane
+using the workflow link if present. Clearing that default leaves overrides intact.
+`read_workflow_lane_repositories` lists explicit overrides. Readers other than
+the owner get a null `source_id`. Existing `RefinementRound` pins stay independent.
 
 `workflow_databases` keeps a workflow's team database (STA-1431,
 [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): one row for the workflow, whose
@@ -1122,15 +1122,14 @@ one's id, the older ones a page at a time. The app adds each run's own name, in 
 to the same address is a press under the rule above, with no limit of the app's on its call.
 The browser sends an id for this opening of the form, the lane, the run's folder and the typed
 `goal`, `wrong` and `notes`. The app adds the run's id and times and its lane's linked
-GitHub repository ID and folder. A missing lane link answers 409 even when the workflow-wide
-link exists. The app stores none of the text. The workflow's header holds `Start a refinement` for owners
+GitHub repository ID and folder. The app answers 409 if neither the lane nor the workflow has a link. The app stores none of the text. The workflow's header holds `Start a refinement` for owners
 with workflow refinement enabled, and `CustomRefinements` renders its card only while loading,
 on error, or when rows or earlier refinements exist, with one shared `MachineCost` line at the
 foot when any visible row offers `Try again` (STA-1753). `/tasks/workflows/{id}/refine` is the form,
 whose header renders `Workflows` and the workflow name (`WorkflowCrumbs`) in `refine-form.tsx` (STA-1750).
 The page keeps what was typed in the tab. The form
-looks up the selected run's exact lane in `lane_repositories` from the current folder
-read, including when a restored selection is outside the loaded runs. Start needs that
+uses the selected lane's override or the workflow link from the current folder
+read, including for restored selections outside the loaded runs. Start needs that
 link, a selected run and either a goal or what went wrong. The repository row shows the
 link's name and folder, or `None linked` when there is no link for the selected lane.
 Repository reasons in workflow lane rows, opened lane runs and custom requests use the
@@ -1143,8 +1142,8 @@ the UI offers `Start again` (STA-1690). On the form, repeated `Start` clicks kee
 sending the original request ID; `Start again` sends nothing, keeps the current run
 and typed text (including edits made after the 409), writes a fresh UUID through
 `keepDraft` (not relying on browser `sessionStorage` reset across inherited tabs),
-and clears the error via `start.reset()`. It remains available even if the lane link
-is cleared (`None linked`, `Start` disabled, no workflow fallback). On a saved row,
+and clears the error via `start.reset()`. It remains available even if neither link
+remains (`None linked`, `Start` disabled). On a saved row,
 repeated `Try again` clicks keep sending `row.id`; `Start again` reuses `again()`,
 stays enabled even if refetch disables `Try again`, suppresses a duplicate button on
 `plan_failed` rows, asks `window.confirm` before replacing different unsaved form
@@ -1279,11 +1278,12 @@ through `SettingFailure` in `loop-settings-alert.tsx`. They appear inline when o
 The embedded picker offers Retry for repository list and tree read failures, including
 a failed refresh with a cached list. Each setting draws from its record's type, label, help,
 placeholder and choices, so a new setting of a known type needs no change here; shared readers
-get no control and make zero writes. Target uses app-owned repository links at the requested scope only. Both workflow and lane cards embed
-`WorkflowRepository` for owner link, change and unlink controls and read-only shared display. On the
-workflow control only, the owner also sees "Each lane needs its own repository link. A workflow link does not cover a lane."; a lane control and a shared reader show no such line (STA-1864). Lane
-scopes read `repositoryForLane`, show `"None linked for this lane."` when absent, and do not fall
-back to the workflow link (STA-1639). `linkWorkflowRepository` and `unlinkWorkflowRepository`
+get no control and make zero writes. The workflow Target sets the default (STA-1930).
+Both cards embed `WorkflowRepository`. A lane shows `Inherited from workflow` with
+an owner-only Override button or `Lane override` with owner-only Change and Unlink.
+An explicit entry counts as an override even when both targets match.
+With neither link the lane shows `None linked for this lane.` and the owner can link one.
+`linkWorkflowRepository` and `unlinkWorkflowRepository`
 (`web/src/data/workflow-runs-client.ts`) accept an optional `lane`, trim it with `trimLane`, refuse blank
 values locally before calling `fetch`, and percent-encode non-blank values as `?lane=` while leaving
 server `clean_lane` validation to the API. `WorkflowRepository` serializes writes per

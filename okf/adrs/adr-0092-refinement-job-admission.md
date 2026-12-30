@@ -106,8 +106,8 @@ another: every job's machine runs as the same Google account.
    can use (decision 10). A refusal records nothing. The lane belongs to the round, so a
    job with another lane cannot join it.
 2. **The app chooses the repository and commit.** A round's first job fixes the
-   repository and folder explicitly linked to its lane, or to the workflow when the lane
-   is empty, and the default branch's newest commit. Its other jobs use the pin.
+   repository and folder from the lane override or workflow default
+   ([ADR-0088](adr-0088-workflow-repository-link.md)) and the default branch's newest commit. Its other jobs use the pin.
    Changing or clearing a link changes the next round only. Every new job asks GitHub again
    whether the App is installed and the person may read the round's repository. If not, or
    once the repository is disconnected, the job is refused before a machine starts.
@@ -145,7 +145,7 @@ another: every job's machine runs as the same Google account.
    get tokens for the repository they linked. That access is on trust; no approval by the
    owner is asked for here. The app does not start when both settings name one account.
    The workflow token route takes an optional JSON body with `lane` and
-   `expected_repository`. An omitted or empty lane selects the workflow-wide link.
+   `expected_repository`. A named lane uses its override if present. Otherwise the workflow link applies.
    The result includes the numeric GitHub `repository_id`.
 6. **Tokens are for one repository and never stored.** A job says whether it will read or
    write, and gets no more than that. A job admitted only to read never gets a token that
@@ -560,7 +560,7 @@ another: every job's machine runs as the same Google account.
     The caller must be a planner without push permission or a builder with it,
     each as the job's sole role. The workflow must still belong to the active
     owner and Workflow refinement must allow that owner. For this operation
-    the current explicit lane link, or workflow link for an empty lane, must
+    the current lane override or workflow default must
     still match the connected source, repository ID and folder.
     The app checks these facts and the [selected key](adr-0103-plugin-service-credential-choices.md)
     before vault access, before provider calls and before returning results.

@@ -142,7 +142,7 @@ function Form({ userId, workflowId, draftWorkflowId, refinement }: {
   const ready = repository !== null && picked !== null && asked;
   let hint = null;
   if (picked && repository === null) {
-    hint = <p className="text-[11.5px] text-warn">Link a repository to this lane first.</p>;
+    hint = <p className="text-[11.5px] text-warn">Link a repository to the workflow or this lane first.</p>;
   } else if (!asked) {
     hint = (
       <p className={interacted ? "text-[11.5px] text-warn" : "text-[11.5px] text-muted"}>

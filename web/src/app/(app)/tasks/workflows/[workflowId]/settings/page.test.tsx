@@ -372,7 +372,7 @@ it.each([
   expect(made.saves).toEqual([]);
 });
 
-it("resolves lane repository links strictly at the canonical trimmed lane without workflow fallback", async () => {
+it("uses the trimmed lane override or inherits the workflow repository", async () => {
   const refinement: tracesApi.TraceFolderDetail["refinement"] = {
     repository: {
       full_name: "org/wf-repo",
@@ -410,8 +410,9 @@ it("resolves lane repository links strictly at the canonical trimmed lane withou
   await renderRoute({ lane: "  other lane  " });
 
   expect(await screen.findByRole("region", { name: "Loop settings for other lane" })).toBeInTheDocument();
-  expect(screen.getByText("None linked for this lane.")).toBeInTheDocument();
-  expect(screen.queryByText(/org\/wf-repo/)).toBeNull();
+  expect(screen.getByText("org/wf-repo · wf")).toBeInTheDocument();
+  expect(screen.getByText("Inherited from workflow")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
   expect(screen.queryByText(/org\/lane-repo/)).toBeNull();
   expect(unlinked.reads).toEqual([`${SAVE}?lane=other%20lane`]);
 });

@@ -9,7 +9,7 @@ tags:
   - repo-sources
   - refinement
 status: stable
-timestamp: "2026-12-26"
+timestamp: "2026-12-30"
 sources:
   - "services/api/src/ge_api/services/workflow_repositories.py"
   - "services/api/src/ge_api/services/refinement_jobs.py"
@@ -22,6 +22,8 @@ related:
   - "okf/architectures/trace-data.md"
   - "okf/architectures/repo-sources.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-1928"
+  - "https://linear.app/standard-environments/issue/STA-1930"
   - "https://linear.app/standard-environments/issue/STA-1419"
   - "https://linear.app/standard-environments/issue/STA-1619"
   - "https://linear.app/standard-environments/issue/STA-1635"
@@ -42,6 +44,9 @@ per-lane link storage (`workflow_lane_repositories`) and exact-scope lookup behi
 existing services. STA-1637 wires the API, admission, custom-start form and repository
 status messages. STA-1638 carries the scope through the hosted adapter. STA-1639 adds
 owner lane link, change and clear controls and read-only viewer display in Loop settings.
+On 2026-12-30 [STA-1928](https://linear.app/standard-environments/issue/STA-1928)
+replaced the per-lane link requirement with inheritance
+([STA-1930](https://linear.app/standard-environments/issue/STA-1930)).
 
 ## Context
 
@@ -53,18 +58,17 @@ files a workflow's rounds are about.
 
 ## Decision
 
-1. **Explicit link per target, with no fallback.** `workflow_repositories` holds one
+1. **Lanes inherit the workflow link unless they have an override.** `workflow_repositories` holds one
    workflow-wide link per workflow (`PRIMARY KEY (workflow_id)`) so existing upserts
    (`ON CONFLICT (workflow_id)`), default unlinks and reads stay compatible through
    rolling deployment. `workflow_lane_repositories` holds one explicit link per
    `(workflow_id, lane)` (`lane <> ''`), with the same `folder_inside_repository` check
    and cascade foreign keys from `trace_folders` and `repo_sources`. An empty folder is
-   the whole repository. Linking again replaces that scope's link. An omitted or empty
-   lane targets `workflow_repositories`; any other lane string is validated with
-   `clean_lane` (rejecting whitespace-only values and invalid names before selecting a
-   table) and targets `workflow_lane_repositories` alone. A lane with no row in
-   `workflow_lane_repositories` — absent, unlinked or disconnected — has no repository
-   and never falls back to `workflow_repositories` or any other source. Sending data
+   the whole repository. An omitted or empty lane selects the workflow link.
+   For a named lane, `clean_lane` validates the name before lookup or mutation.
+   Writes affect just that lane. Reads use its repository and folder together if
+   an override exists, even if GitHub later denies access. Without an override,
+   the lane uses the workflow link. Sending data
    through `se` stays independent of GitHub App repository linking.
 2. **Both ends belong to the same person.** Only the workflow's owner sets or removes
    a workflow or lane link, and only to a repository they connected themselves. GitHub
@@ -83,17 +87,17 @@ files a workflow's rounds are about.
 4. **Saving does not ask GitHub.** It checks the owner and the folder's form: every
    part has a name, and none is `.` or `..`. The branch moves after saving anyway, so
    whether the folder exists is a question for the round.
-5. **No page shows a link without the refinement service**
+5. **Loop settings can show links before refinement is on**
    ([ADR-0086](adr-0086-refinement-service.md)). `GE_API_REFINEMENT_SERVICE_URL` is
-   empty by default. Then a workflow's `refinement` is null, and its page names no
-   repository and shows `"—"` for Target in Loop settings (STA-1632). Since STA-1775
+   empty by default. Then a workflow's `refinement` is null, and the workflow list omits its
+   repository control. Since STA-1775
    ([ADR-0110](adr-0110-staged-loop-settings.md)) the link's routes work without the
    service, and the folder detail has the links in `repository_links`, by the rules of
    decision 3. The route that lists a repository's files stays on: it reads only the
    caller's own connection.
 6. **A round picks its commit once.** The link stores no commit. When a round starts,
    the app reads the newest commit of the default branch, and every job of that round
-   uses it. The app selects the repository and folder from the exact scope. A service
+   uses it. The app selects the repository and folder as in decision 1. A service
    request can state which target it expects, and the app checks it against its own
    rows. A push between two rounds changes what the next one starts from.
 
@@ -101,8 +105,9 @@ files a workflow's rounds are about.
 
 | Event | Link | Next round |
 | -- | -- | -- |
-| The owner unlinks a workflow or lane | that scope's row is removed; other scopes stay | stops for that scope: no repository linked (no fallback) |
-| The repository is removed in Settings | matching workflow and lane rows cascade-delete, and each affected workflow is notified once | stops for each affected scope: no repository linked (no fallback); pinned rounds report disconnected |
+| The owner unlinks a lane | its override is removed | uses the workflow link if present, otherwise waits for a link |
+| The owner unlinks the workflow | lane overrides stay | only lanes with overrides have a target |
+| The repository is removed in Settings | matching rows cascade-delete and each affected workflow is notified once | uses any remaining link under decision 1. Rounds pinned to the removed source report disconnected |
 | The App is uninstalled, or loses the repository | kept | stops until it is connected again |
 | The repository is renamed | kept, by GitHub's id | runs |
 | The owner loses access on GitHub | kept | stops: no access |

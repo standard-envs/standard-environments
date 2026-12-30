@@ -563,7 +563,7 @@ it("turns a lane on and groups it from the workflow's own page", async () => {
   ]));
 });
 
-it.each([true, false])("keeps the workflow and lane repository reasons separate (workflow linked: %s)", async (workflowLinked) => {
+it.each([true, false])("uses the workflow repository for lanes but never a lane override for the master (workflow linked: %s)", async (workflowLinked) => {
   const waiting = { code: "repository", summary: "The linked repository can't be reached." };
   const missing = "No repository is linked.";
   const repository = { full_name: "acme/skills", folder: "", linked_at: ago(60), source_id: null };
@@ -596,7 +596,7 @@ it.each([true, false])("keeps the workflow and lane repository reasons separate 
   const mac = within(screen.getByRole("listitem", { name: "mac lane" }));
   made.answer = doc({ ...held, lanes: [lane] });
   await userEvent.click(mac.getByRole("checkbox", { name: "On" }));
-  expect(await mac.findByText(workflowLinked ? missing : waiting.summary)).toBeVisible();
+  expect(await mac.findByText(waiting.summary)).toBeVisible();
 });
 
 it("hides off lanes with all runs ended, while keeping older-running and newest-running lanes visible", async () => {
