@@ -1819,6 +1819,7 @@ def test_dataset_migration_triggers_discovery_seed_and_downgrade_roundtrip(
     settle_fn = next(s for s in up_sql if "FUNCTION settle_public_analyze()" in s)
     assert "FROM analyze_dataset_stats d" in settle_fn
     assert "FROM analyze_dataset_model_stats dm" in settle_fn
+    assert "md5(" not in settle_fn
     assert settle_fn.count("'org_member:%'") == 3
     assert "'member:%'" not in settle_fn
     seed_sql = up_sql[-1]

@@ -49180,6 +49180,16 @@
               "title": "Include Refusal",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_pending",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Pending",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -49193,6 +49203,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/AnalyzeSetupRefusalRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyzeBoardPendingRead"
                     }
                   ],
                   "title": "Response Readdatasetanalyzestatus"
