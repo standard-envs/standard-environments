@@ -193,8 +193,6 @@ async def open_session(
         jobs = {scrub(ref.path.split("/")[1]) for ref in body.files}
         historical = await _history_files(session, storage, principal, target, jobs)
     task = body.task
-    org_error: str | None = None
-    org = name = ""
     if not is_trace and task and body.history_task_id is None:
         try:
             task = upload_task_name(task, principal.user_id)
@@ -203,17 +201,18 @@ async def open_session(
             task = None
         else:
             org, _, name = task.partition("/")
-            org_error = await org_refusal(
-                session, principal.user_id, org, name, claim=False
-            )
+            if (
+                refusal := await org_refusal(
+                    session, principal.user_id, org, name, claim=False
+                )
+            ) is not None and not await _is_owned_reupload(
+                session, principal.user_id, org, name, body.files
+            ):
+                raise TaskOrgRefused(refusal)
     now = datetime.now(UTC)
     owned = (
         set() if is_trace else await _owned_digests(session, storage, principal, task)
     )
-    if org_error is not None and not await _is_owned_reupload(
-        session, principal.user_id, org, name, body.files, owned
-    ):
-        raise TaskOrgRefused(org_error)
     # One caller's opens run one at a time, in every API process, so the cap holds.
     # Reviewed: `key_share=True` without `read` is FOR NO KEY UPDATE, not FOR KEY
     # SHARE: it conflicts with itself, so a second open waits (tested), and it leaves
@@ -365,12 +364,11 @@ async def _is_owned_reupload(
     org: str,
     name: str,
     files: Sequence[UploadFileRef],
-    owned: set[str],
 ) -> bool:
-    """Whether *files* can be an identical-byte re-upload of a version of `org/name`
-    the caller already uploaded (0 files needed or exact manifest match)."""
-    if files and all(file.digest in owned for file in files):
-        return True
+    """Whether *files* match an exact stored manifest (`Task.archive_digest`) of a
+    version of `org/name` the caller already uploaded."""
+    if not files:
+        return False
     manifest = digest_bytes(encode_layer_manifest(_layer_entries(files)))
     return (
         await session.scalar(

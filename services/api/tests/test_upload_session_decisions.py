@@ -509,14 +509,17 @@ async def test_open_session_refuses_unknown_org_before_creating_session(
     org_check.assert_awaited_once_with(
         db, actor.user_id, "missing", "demo", claim=False
     )
+    owned.assert_not_awaited()
     assert not db.added and not store.log
 
 
 @pytest.mark.parametrize(
     ("case", "allowed"),
     [
-        ("owned-digests", True),
-        ("older-owned-archive", True),
+        ("exact-owned-archive", True),
+        ("reshaped-renamed", False),
+        ("reshaped-deleted", False),
+        ("reshaped-mode", False),
         ("other-users-archive", False),
         ("modified-bytes", False),
     ],
@@ -524,35 +527,43 @@ async def test_open_session_refuses_unknown_org_before_creating_session(
 async def test_open_session_preserves_deduplicated_reupload_after_membership_loss(
     monkeypatch, frozen, case, allowed
 ):
-    """Identical re-uploads of the caller's own existing version still reach finalize
-    after losing org membership; modified bytes and other users' archives still 409."""
+    """Exact-manifest re-uploads of the caller's own existing version still reach
+    finalize after membership loss; reshaped, modified, or foreign manifests 409."""
     from ge_api.services.bundles import TaskOrgRefused
 
-    file_ref = ref("task.toml", b'[task]\nname = "acme/demo"\n')
-    manifest = digest_bytes(encode_layer_manifest(uploads._layer_entries([file_ref])))
-    rows: list[object] = [User(user_id=OWNER.user_id)]
-    if case == "older-owned-archive":
-        rows.append(
-            task(
-                "demo",
-                org="acme",
-                contributor_id=OWNER.user_id,
-                archive_digest=manifest,
-            )
-        )
+    toml = ref("task.toml", b'[task]\nname = "acme/demo"\n')
+    extra = ref("notes.txt", b"hello\n")
+    original_manifest = digest_bytes(
+        encode_layer_manifest(uploads._layer_entries([toml, extra]))
+    )
+    rows: list[object] = [
+        User(user_id=OWNER.user_id),
+        task(
+            "demo",
+            org="acme",
+            contributor_id=(
+                "another-user" if case == "other-users-archive" else OWNER.user_id
+            ),
+            archive_digest=original_manifest,
+        ),
+    ]
+    if case == "exact-owned-archive":
+        files = [toml, extra]
+    elif case == "reshaped-renamed":
+        files = [toml, ref("other.txt", b"hello\n")]
+    elif case == "reshaped-deleted":
+        files = [toml]
+    elif case == "reshaped-mode":
+        files = [toml, ref("notes.txt", b"hello\n", executable=True)]
     elif case == "other-users-archive":
-        rows.append(
-            task(
-                "demo",
-                org="acme",
-                contributor_id="another-user",
-                archive_digest=manifest,
-            )
-        )
+        files = [toml, extra]
+    else:
+        files = [toml, ref("notes.txt", b"changed\n")]
+
     db = UploadRows(*rows)
     store = MemoryUploads(db.log)
-    owned_set = {file_ref.digest} if case == "owned-digests" else set()
-    monkeypatch.setattr(uploads, "_owned_digests", AsyncMock(return_value=owned_set))
+    owned = AsyncMock(return_value={toml.digest, extra.digest})
+    monkeypatch.setattr(uploads, "_owned_digests", owned)
     monkeypatch.setattr(
         uploads,
         "org_refusal",
@@ -564,14 +575,16 @@ async def test_open_session_preserves_deduplicated_reupload_after_membership_los
         ),
     )
 
-    request = UploadSessionCreate(task="acme/demo", files=[file_ref])
+    request = UploadSessionCreate(task="acme/demo", files=files)
     if allowed:
         opened = await uploads.open_session(db, store, OWNER, request)
-        assert opened.file_count == 1
-        assert opened.needed_count == (0 if case == "owned-digests" else 1)
+        assert opened.file_count == 2
+        assert opened.needed_count == 0
+        owned.assert_awaited_once_with(db, store, OWNER, "acme/demo")
     else:
         with pytest.raises(TaskOrgRefused, match="belongs to another author"):
             await uploads.open_session(db, store, OWNER, request)
+        owned.assert_not_awaited()
         assert not db.added and not store.log
 
 
@@ -659,6 +672,7 @@ async def test_open_session_uses_real_org_refusal_for_admin_and_missing_orgs(
     else:
         with pytest.raises(TaskOrgRefused, match="Org 'acme' does not exist"):
             await uploads.open_session(db, store, actor, request)
+        owned.assert_not_awaited()
         assert not db.added
 
 
