@@ -342,9 +342,9 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     // The answer is owed and being prepared; the replica's own outcome says so when it is `served`.
     pending, served,
     grant, epoch,
-    // A grant just taken away with no rebuild waiting, or the API's first answer after the replica answered: nothing kept is
-    // drawn until it arrives. The database leaves a waiting outcome only where no reader lost access (ADR-0061, ADR-0125).
-    masked: (withdrawn && answering !== "waiting" && (answering === "zero" || read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
+    // A grant just taken away with no live replacement or rebuild waiting, or the API's first answer after the replica answered:
+    // nothing kept is drawn until it arrives. The database leaves a waiting outcome only where no reader lost access (ADR-0061, ADR-0125).
+    masked: (withdrawn && answering !== "grant" && answering !== "waiting" && (answering === "zero" || read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
   };
 }
 

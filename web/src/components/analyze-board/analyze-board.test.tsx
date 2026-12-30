@@ -11,6 +11,7 @@ import { analyzeBoardKey, BOARD_MARK, boardSourceKey } from "@/data/analyze-boar
 import { viewPartsDigest, wholePartsDigest, type BoardPart } from "@/data/board-parts";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { appears } from "@/test/events";
 import { AnalyzeBoard, useAnalyzeBoardStatus } from "./analyze-board";
@@ -1884,6 +1885,25 @@ it("draws a private custom benchmark's authorized grant with zero REST calls, ke
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
   expect((await screen.findByRole("alert")).textContent).toBe("no statistics stored for this group yet");
   expect(urls(fetchMock)).toEqual([SHARED_STATUS]);
+});
+
+it("hides a withdrawn public grant while authorized grant syncs, then draws the replacement authorized grant with zero REST calls", async () => {
+  const fetchMock = serve({}, 404);
+  zero.shared = { grant: { ...grant(), channel: "public" }, state: undefined, withdrawn: false };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+  // Public grant withdrawn while authorized channel is syncing -> board is masked immediately.
+  zero.shared = { grant: ZERO_PENDING, state: { waiting: false }, withdrawn: true };
+  rerender(sharedBoard(client));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+  // Replacement authorized grant arrives (even if a caller still carries withdrawn: true) -> draws immediately without REST.
+  zero.shared = { grant: { ...grant(), channel: "authorized" }, state: undefined, withdrawn: true };
+  rerender(sharedBoard(client));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("draws a shared selection's grant from the replica with no status or board read", async () => {

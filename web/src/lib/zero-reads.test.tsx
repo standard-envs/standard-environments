@@ -417,6 +417,49 @@ it("reads authorized grants directly for private benchmarks and falls through on
   expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
 });
 
+it("clears an obsolete public withdrawal once an authorized replacement grant arrives, while keeping withdrawn true while pending or unreplaced", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
+  const benchmark = "c01beb85-f6c3-41d8-969c-cd36a344ef8e", group = "aaaaaaaa-0000-4000-8000-000000000000";
+  /** Format one grant or state answer for assertion. */
+  const said = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest"
+    : typeof answer === "object" && answer && "zeroReadRevokedAt" in answer ? "revoked" : JSON.stringify(answer));
+  /** Probe `useZeroAnalyzeGrant` for a live public source transitioning to authorized. */
+  function Probe() {
+    const { grant, state, withdrawn } = useZeroAnalyzeGrant({ kind: "custom", id: benchmark, groupId: group, partitionId: "", shared: true }, true);
+    return <><span data-testid="grant">{said(grant)}</span><span data-testid="state">{said(state)}</span><span data-testid="withdrawn">{String(Boolean(withdrawn))}</span></>;
+  }
+  const part = { boardId: "b1", part: '["board"]', digest: "d", content: { cells: [], first_view: {} } };
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  // 1. Live public grant is active.
+  act(() => {
+    sync.listeners[0]({ boardId: "b1", status: { board_id: "b1", judge_board_id: null }, parts: [part], judgeParts: [] }, "complete");
+    sync.listeners[1](undefined, "complete");
+  });
+  expect(screen.getByTestId("grant")).toHaveTextContent('"channel":"public"');
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("false");
+  // 2. Public grant is withdrawn after failing public proof; while authorized channel is still pending, withdrawn stays true.
+  act(() => {
+    sync.listeners[0](undefined, "complete");
+    sync.listeners[1]({ boardId: "b1", waiting: false }, "complete");
+  });
+  await waitFor(() => expect(sync.listeners).toHaveLength(4));
+  expect(screen.getByTestId("grant")).toHaveTextContent("pending");
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
+  // 3. Replacement authorized grant arrives -> clears obsolete public withdrawal.
+  act(() => {
+    sync.listeners[2]({ boardId: "b1", key: "user:alice", priority: 1, status: { board_id: "b1", judge_board_id: null }, parts: [part], judgeParts: [] }, "complete");
+    sync.listeners[3](undefined, "complete");
+  });
+  expect(screen.getByTestId("grant")).toHaveTextContent('"channel":"authorized"');
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("false");
+  // 4. Subsequent withdrawal of the authorized grant restores withdrawn=true.
+  act(() => { sync.listeners[2](undefined, "complete"); });
+  expect(screen.getByTestId("grant")).toHaveTextContent("revoked");
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
+});
+
 it("returns a campaign's tiles once they arrive complete, and a revocation when they go", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));

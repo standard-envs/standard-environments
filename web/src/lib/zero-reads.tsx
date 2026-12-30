@@ -1669,10 +1669,11 @@ export function useZeroAnalyzeGrant(source: BoardSource, enabled: boolean): {
   // Healthy live public boards stay on `public_*` alone; non-public and proof-failed boards read `grant*`.
   const authEnabled = custom && (!source.shared || (!pubPending && !pubHasGrant && !pubWaiting));
   const auth = useZeroAuthorizedAnalyze(source, authEnabled);
-  const withdrawn = isGrantWithdrawal(pub.grant) || isGrantWithdrawal(auth.grant);
-  if (!authEnabled) return { grant: pub.grant, state: pub.state, withdrawn };
+  if (!authEnabled) return { grant: pub.grant, state: pub.state, withdrawn: isGrantWithdrawal(pub.grant) };
   const grant = isGrantRow(auth.grant) || auth.grant === ZERO_PENDING || isGrantWithdrawal(auth.grant) ? auth.grant : pub.grant;
   const state = isGrantRow(auth.state) || auth.state === ZERO_PENDING || isGrantWithdrawal(auth.state) ? auth.state : pub.state;
+  // A live replacement grant supersedes an obsolete public-channel withdrawal; keep withdrawn while pending or unreplaced.
+  const withdrawn = !isGrantRow(grant) && (isGrantWithdrawal(pub.grant) || isGrantWithdrawal(auth.grant));
   return { grant, state, withdrawn };
 }
 
