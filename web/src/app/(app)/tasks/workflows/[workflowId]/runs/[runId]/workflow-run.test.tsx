@@ -1332,8 +1332,8 @@ it("separates a seat and a seatless CLI with the same label and handles zero vs 
   const agentsRegion = await screen.findByRole("region", { name: "Agents" });
   const rows = within(agentsRegion).getAllByRole("row");
   expect(rows).toHaveLength(3);
-  expect(rows[1]).toHaveTextContent("codex1100ms$0.00");
-  expect(rows[2]).toHaveTextContent("codex10———");
+  expect(rows[1]).toHaveTextContent("codex110————0ms$0.00");
+  expect(rows[2]).toHaveTextContent("codex10———————");
 
   const user = userEvent.setup();
   const toggles = within(agentsRegion).getAllByRole("button", { name: /codex/ });
@@ -1382,4 +1382,115 @@ it("keeps the mobile run layout scrollable so the transcript and session nav sta
   expect(split?.className.split(/\s+/)).not.toContain("flex-1");
   expect(sessionsNav).toHaveClass("max-h-[24dvh]", "lg:max-h-none");
   expect(sessionPane).toHaveClass("min-h-0", "min-w-0", "overflow-clip", "max-lg:h-[65dvh]", "max-lg:shrink-0");
+});
+
+it("renders live session metrics in the run header and per-agent table with split-reply, unknown-error, and partial coverage", async () => {
+  const claudeMetrics = {
+    measured_sessions: 1,
+    total_sessions: 1,
+    measures: {
+      model_calls: { value: 3, source: "live session steps", covered: 3, eligible: 3 },
+      net_tokens: { value: 3500, source: "live session steps", covered: 2, eligible: 3 },
+      cache_hit_rate: { value: 0.7, source: "live session steps", covered: 2, eligible: 3 },
+      tool_calls: { value: 4, source: "live session steps", covered: 4, eligible: 4 },
+      tool_errors: { value: 1, source: "live session steps", covered: 4, eligible: 4 },
+    },
+  };
+  const codexMetrics = {
+    measured_sessions: 1,
+    total_sessions: 2,
+    measures: {
+      model_calls: { value: 5, source: "live session steps", covered: 5, eligible: 5 },
+      net_tokens: { value: 12000, source: "live session steps", covered: 5, eligible: 5 },
+      cache_hit_rate: { value: 0.5, source: "live session steps", covered: 5, eligible: 5 },
+      tool_calls: { value: 15, source: "live session steps", covered: 15, eligible: 15 },
+      tool_errors: { value: null, source: "live session steps", covered: 0, eligible: 15 },
+    },
+  };
+  const runMetrics = {
+    measured_sessions: 2,
+    total_sessions: 3,
+    measures: {
+      model_calls: { value: 8, source: "live session steps", covered: 8, eligible: 8 },
+      net_tokens: { value: 15500, source: "live session steps", covered: 7, eligible: 8 },
+      cache_hit_rate: { value: 0.625, source: "live session steps", covered: 7, eligible: 8 },
+      tool_calls: { value: 19, source: "live session steps", covered: 19, eligible: 19 },
+      tool_errors: { value: 1, source: "live session steps", covered: 4, eligible: 19 },
+    },
+  };
+  const s1 = makeSession({ session_id: LEAD_SESSION_ID, seat: "builder", cli: "claude-code" });
+  const s2 = makeSession({ session_id: OTHER_SESSION_ID, seat: "reviewer", cli: "codex" });
+  const s3 = makeSession({ session_id: SUB_SESSION_ID, seat: "legacy", cli: "pi" });
+  const fixture = makeRun({
+    session_count: 3,
+    total_sessions: 3,
+    priced_sessions: 3,
+    metrics: runMetrics,
+    sessions: [s1, s2, s3],
+    agents: [
+      makeAgent({
+        label: "builder",
+        seat: "builder",
+        session_ids: [LEAD_SESSION_ID],
+        total_sessions: 1,
+        priced_sessions: 1,
+        metrics: claudeMetrics,
+      }),
+      makeAgent({
+        label: "reviewer",
+        seat: "reviewer",
+        session_ids: [OTHER_SESSION_ID],
+        total_sessions: 2,
+        priced_sessions: 2,
+        metrics: codexMetrics,
+      }),
+      makeAgent({
+        label: "legacy",
+        seat: "legacy",
+        session_ids: [SUB_SESSION_ID],
+        total_sessions: 1,
+        priced_sessions: 1,
+      }),
+    ],
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return openableSse().response;
+      return Response.json(fixture);
+    }),
+  );
+
+  renderRun(LEAD_SESSION_ID);
+
+  const header = await screen.findByText(/^2026-12-2[12] · 3 sessions/);
+  expect(header).toHaveTextContent("15,500 net tokens");
+  expect(header).toHaveTextContent("62.5% cache hit");
+  expect(header).toHaveTextContent("8 model calls");
+  expect(header).toHaveTextContent("19 tools (1 error, 4/19 checked)");
+  expect(header).toHaveTextContent("2 of 3 sessions measured");
+
+  const agentsRegion = screen.getByRole("region", { name: "Agents" });
+  const rows = within(agentsRegion).getAllByRole("row");
+  expect(rows[0]).toHaveTextContent("Net tokens");
+  expect(rows[0]).toHaveTextContent("Cache hit");
+  expect(rows[0]).toHaveTextContent("Model calls");
+  expect(rows[0]).toHaveTextContent("Tools / errors");
+
+  // Claude Code split reply: clean values with neutral title and no error wording.
+  expect(rows[1]).toHaveTextContent("3,500");
+  expect(rows[1]).toHaveTextContent("70%");
+  expect(rows[1]).toHaveTextContent("4 / 1");
+  expect(rows[1]).not.toHaveTextContent(/missing|incomplete/i);
+  const netCell = within(rows[1]!).getByText("3,500");
+  expect(netCell).toHaveAttribute("title", "Based on 2 usage records across 3 model calls");
+
+  // Codex with unknown tool errors and partial session coverage.
+  expect(rows[2]).toHaveTextContent("2 (1 measured)");
+  expect(rows[2]).toHaveTextContent("12,000");
+  expect(rows[2]).toHaveTextContent("50%");
+  expect(rows[2]).toHaveTextContent("15 / —");
+
+  // Legacy agent without metrics renders dashes cleanly.
+  expect(within(rows[3]!).getAllByText("—")).toHaveLength(4);
 });

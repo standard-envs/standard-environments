@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { WorkflowMetrics } from "@/data/workflow-runs-client";
 import { formatDuration, formatUsd } from "@/lib/utils";
 import type { GatewayCostSummary, RetainedMetrics } from "@/contracts";
 
@@ -113,6 +114,125 @@ export function formatWorkflowRunDuration(run: {
   readonly last_event_at: string;
 }): string | null {
   return formatWorkflowTimeSpan(run.started_at, run.ended_at ?? run.last_event_at);
+}
+
+const WORKFLOW_PERCENT = new Intl.NumberFormat("en-US", {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+
+/** Format a nonnegative workflow metric count using a fixed US locale. */
+function formatWorkflowCount(value: number): string {
+  return value.toLocaleString("en-US");
+}
+
+/** Format summed net tokens from live session metrics, or null when unavailable. */
+export function formatWorkflowNetTokens(
+  metrics: WorkflowMetrics | null | undefined,
+): string | null {
+  const value = metrics?.measures.net_tokens?.value;
+  return value == null ? null : formatWorkflowCount(value);
+}
+
+/** Format cache hit rate from live session metrics, or null when unavailable. */
+export function formatWorkflowCacheHitRate(
+  metrics: WorkflowMetrics | null | undefined,
+): string | null {
+  const value = metrics?.measures.cache_hit_rate?.value;
+  return value == null ? null : WORKFLOW_PERCENT.format(value);
+}
+
+/** Format model call count from live session metrics, or null when unavailable. */
+export function formatWorkflowModelCalls(
+  metrics: WorkflowMetrics | null | undefined,
+): string | null {
+  const value = metrics?.measures.model_calls?.value;
+  return value == null ? null : formatWorkflowCount(value);
+}
+
+/** Format table-cell tool calls and errors, preserving unknown and partial coverage. */
+export function formatWorkflowToolsSummary(
+  metrics: WorkflowMetrics | null | undefined,
+): string | null {
+  const calls = metrics?.measures.tool_calls?.value;
+  if (calls == null) return null;
+  if (calls === 0) return "0";
+  const errors = metrics?.measures.tool_errors;
+  if (!errors || errors.value == null) return `${formatWorkflowCount(calls)} / —`;
+  const base = `${formatWorkflowCount(calls)} / ${formatWorkflowCount(errors.value)}`;
+  if (errors.covered < errors.eligible) {
+    return `${base} (${formatWorkflowCount(errors.covered)}/${formatWorkflowCount(errors.eligible)})`;
+  }
+  return base;
+}
+
+/** Neutral hover detail when usage records are fewer than model calls (e.g. split Claude replies). */
+export function formatWorkflowUsageCoverageTitle(
+  metrics: WorkflowMetrics | null | undefined,
+  key: "net_tokens" | "cache_hit_rate",
+): string | undefined {
+  const measure = metrics?.measures[key];
+  if (!measure || measure.value == null || measure.covered <= 0 || measure.covered >= measure.eligible) {
+    return undefined;
+  }
+  const records = measure.covered === 1 ? "usage record" : "usage records";
+  const calls = measure.eligible === 1 ? "model call" : "model calls";
+  return `Based on ${formatWorkflowCount(measure.covered)} ${records} across ${formatWorkflowCount(measure.eligible)} ${calls}`;
+}
+
+/** Hover detail when only a subset of tool calls reported error status. */
+export function formatWorkflowToolErrorCoverageTitle(
+  metrics: WorkflowMetrics | null | undefined,
+): string | undefined {
+  const errors = metrics?.measures.tool_errors;
+  if (!errors || errors.value == null || errors.covered <= 0 || errors.covered >= errors.eligible) {
+    return undefined;
+  }
+  const calls = errors.eligible === 1 ? "tool call" : "tool calls";
+  return `${formatWorkflowCount(errors.covered)} of ${formatWorkflowCount(errors.eligible)} ${calls} reported error status`;
+}
+
+/** Build the inline run-header metric segments from stored live session metrics. */
+export function formatWorkflowRunMetricParts(
+  metrics: WorkflowMetrics | null | undefined,
+): string[] {
+  if (!metrics) return [];
+  const parts: string[] = [];
+  const net = formatWorkflowNetTokens(metrics);
+  if (net !== null) parts.push(`${net} net tokens`);
+  const hit = formatWorkflowCacheHitRate(metrics);
+  if (hit !== null) parts.push(`${hit} cache hit`);
+  const modelCalls = metrics.measures.model_calls?.value;
+  if (modelCalls != null) {
+    parts.push(`${formatWorkflowCount(modelCalls)} ${modelCalls === 1 ? "model call" : "model calls"}`);
+  }
+  const toolCalls = metrics.measures.tool_calls?.value;
+  if (toolCalls != null) {
+    const label = `${formatWorkflowCount(toolCalls)} ${toolCalls === 1 ? "tool" : "tools"}`;
+    if (toolCalls === 0) {
+      parts.push(label);
+    } else {
+      const errors = metrics.measures.tool_errors;
+      if (!errors || errors.value == null) {
+        parts.push(`${label} (errors —)`);
+      } else {
+        const errLabel = `${formatWorkflowCount(errors.value)} ${errors.value === 1 ? "error" : "errors"}`;
+        if (errors.covered < errors.eligible) {
+          parts.push(
+            `${label} (${errLabel}, ${formatWorkflowCount(errors.covered)}/${formatWorkflowCount(errors.eligible)} checked)`,
+          );
+        } else {
+          parts.push(`${label} (${errLabel})`);
+        }
+      }
+    }
+  }
+  if (metrics.measured_sessions > 0 && metrics.measured_sessions < metrics.total_sessions) {
+    parts.push(
+      `${formatWorkflowCount(metrics.measured_sessions)} of ${formatWorkflowCount(metrics.total_sessions)} sessions measured`,
+    );
+  }
+  return parts;
 }
 
 /** Format a retained cost: an estimate prints bare like a recorded total, with optional coverage. */

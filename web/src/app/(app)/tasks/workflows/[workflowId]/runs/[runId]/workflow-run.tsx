@@ -32,6 +32,7 @@ import {
   formatWorkflowGatewayCost,
   formatWorkflowRunCostParts,
   formatWorkflowRunDuration,
+  formatWorkflowRunMetricParts,
 } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
@@ -313,6 +314,7 @@ function WorkflowRunBody({
               ? ` · ${run.data.total_tokens.toLocaleString()} tokens`
               : ""}
             {formatWorkflowRunCostParts(run.data).map((part) => ` · ${part}`).join("")}
+            {formatWorkflowRunMetricParts(run.data.metrics).map((part) => ` · ${part}`).join("")}
             {duration !== null ? ` · ${duration}` : ""}
             {" · "}
             {run.data.ended_at

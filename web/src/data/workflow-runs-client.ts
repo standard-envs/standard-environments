@@ -15,6 +15,22 @@ import {
 import { retryableStatus } from "@/lib/stream-backoff";
 
 const finiteNonnegative = z.number().finite().nonnegative();
+const nonnegativeInteger = finiteNonnegative.refine(Number.isInteger, "Expected integer");
+
+/** One live metric figure with its observed versus eligible coverage. */
+export const workflowMetricSchema = z.object({
+  value: finiteNonnegative.nullable(),
+  source: z.string(),
+  covered: nonnegativeInteger,
+  eligible: nonnegativeInteger,
+});
+
+/** Summed live session metrics and how many sessions contributed. */
+export const workflowMetricsSchema = z.object({
+  measured_sessions: z.number().int().nonnegative(),
+  total_sessions: z.number().int().nonnegative(),
+  measures: z.record(z.string(), workflowMetricSchema),
+});
 
 /** Owner-only recorded gateway spend and priced call counts for a session or run. */
 export const gatewayCostSchema = z.object({
@@ -61,6 +77,7 @@ export const workflowAgentSchema = z.object({
   step_count: z.number().int().nonnegative(),
   total_tokens: z.number().int().nonnegative().nullable(),
   estimated_cost_usd: finiteNonnegative.nullable().default(null),
+  metrics: workflowMetricsSchema.nullable().optional(),
   started_at: z.string(),
   last_activity_at: z.string(),
 });
@@ -90,6 +107,7 @@ export const workflowSessionSchema = z.object({
 export const workflowRunDetailSchema = workflowRunSchema.extend({
   sessions: z.array(workflowSessionSchema),
   agents: z.array(workflowAgentSchema).optional(),
+  metrics: workflowMetricsSchema.nullable().optional(),
 });
 
 /** Response body of `GET /workflows/{workflow_id}/runs`. */
@@ -115,6 +133,8 @@ export const workflowEndSchema = z.object({
   ended_at: z.string(),
 });
 
+export type WorkflowMetric = z.infer<typeof workflowMetricSchema>;
+export type WorkflowMetrics = z.infer<typeof workflowMetricsSchema>;
 export type WorkflowGatewayCost = z.infer<typeof gatewayCostSchema>;
 export type WorkflowRunGatewayCost = z.infer<typeof runGatewayCostSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
