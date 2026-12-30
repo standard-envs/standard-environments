@@ -76,7 +76,7 @@ export function reasonText(reason: Reason, linked: boolean): string {
 
 /** Whether a waiting note is the service refusing the linked repository. */
 export function repositoryRefusal(reason: Reason): boolean {
-  return reason.code !== undefined && REPOSITORY_CAUSES.includes(reason.code);
+  return reason.code !== undefined && (REPOSITORY_CAUSES as readonly string[]).includes(reason.code);
 }
 
 /** A round's three steps in words. */
