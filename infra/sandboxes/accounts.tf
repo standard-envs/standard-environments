@@ -351,26 +351,10 @@ resource "google_project_iam_custom_role" "bake_deployer" {
   depends_on  = [google_project_service.apis]
 }
 
-resource "google_project_iam_member" "deployer_bake_reads" {
-  project = var.sandbox_project_id
-  role    = google_project_iam_custom_role.bake_deployer["read"].id
-  member  = local.deployer_member
-}
-
 resource "google_project_iam_member" "baker_reads" {
   project = var.sandbox_project_id
   role    = google_project_iam_custom_role.bake_deployer["read"].id
   member  = local.baker_member
-}
-
-resource "google_project_iam_member" "deployer_bake_named" {
-  project = var.sandbox_project_id
-  role    = google_project_iam_custom_role.bake_deployer["named"].id
-  member  = local.deployer_member
-  condition {
-    title      = "sandbox-host-bake-names-only"
-    expression = local.bake_names
-  }
 }
 
 resource "google_project_iam_member" "baker_named" {
@@ -381,13 +365,6 @@ resource "google_project_iam_member" "baker_named" {
     title      = "sandbox-host-bake-names-only"
     expression = local.bake_names
   }
-}
-
-resource "google_compute_subnetwork_iam_member" "deployer_bake_network" {
-  region     = var.region
-  subnetwork = google_compute_subnetwork.vms.name
-  role       = google_project_iam_custom_role.launcher["network"].id
-  member     = local.deployer_member
 }
 
 resource "google_compute_subnetwork_iam_member" "baker_network" {
@@ -403,12 +380,6 @@ resource "google_project_iam_custom_role" "bake_sign_urls" {
   title       = "Sandbox host bake: sign recipe URLs"
   permissions = ["iam.serviceAccounts.signBlob"]
   depends_on  = [google_project_service.apis]
-}
-
-resource "google_service_account_iam_member" "deployer_bake_signs_urls" {
-  service_account_id = "projects/${var.project_id}/serviceAccounts/${var.deployer_account}"
-  role               = google_project_iam_custom_role.bake_sign_urls.id
-  member             = local.deployer_member
 }
 
 resource "google_service_account_iam_member" "baker_signs_urls" {

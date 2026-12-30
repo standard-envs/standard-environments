@@ -28,16 +28,6 @@ resource "google_project_iam_custom_role" "bake_recipes" {
   depends_on  = [google_project_service.apis]
 }
 
-resource "google_storage_bucket_iam_member" "deployer_bake_recipes" {
-  bucket = google_storage_bucket.outputs.name
-  role   = google_project_iam_custom_role.bake_recipes.id
-  member = local.deployer_member
-  condition {
-    title      = "sandbox-host-bake-recipes-only"
-    expression = "resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.outputs.name}/objects/bake/\")"
-  }
-}
-
 resource "google_storage_bucket_iam_member" "baker_recipes" {
   bucket = google_storage_bucket.outputs.name
   role   = google_project_iam_custom_role.bake_recipes.id

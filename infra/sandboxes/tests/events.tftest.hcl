@@ -68,14 +68,11 @@ run "the_host_bake_has_its_own_pull_subscription_on_the_sandbox_topic" {
       && google_pubsub_subscription.bake_events.message_retention_duration == "604800s"
       && google_pubsub_subscription.bake_events.expiration_policy[0].ttl == ""
       && output.sandbox_bake_events_subscription == "projects/sandboxes-test/subscriptions/se-sandbox-host-bake-events"
-      && google_pubsub_subscription_iam_member.deployer_reads_bake_events.subscription == "se-sandbox-host-bake-events"
-      && google_pubsub_subscription_iam_member.deployer_reads_bake_events.role == "roles/pubsub.subscriber"
-      && google_pubsub_subscription_iam_member.deployer_reads_bake_events.member == "serviceAccount:deployer@app-test.iam.gserviceaccount.com"
       && google_pubsub_subscription_iam_member.baker_reads_bake_events.subscription == "se-sandbox-host-bake-events"
       && google_pubsub_subscription_iam_member.baker_reads_bake_events.role == "roles/pubsub.subscriber"
       && google_pubsub_subscription_iam_member.baker_reads_bake_events.member == "serviceAccount:sandbox-baker@app-test.iam.gserviceaccount.com"
     )
-    error_message = "Deploy and the baker receive the full name of a permanent pull subscription on the sandbox topic, separate from application deployment subscriptions."
+    error_message = "The baker pulls, and the output gives the full name, of a permanent pull subscription on the sandbox topic, separate from application deployment subscriptions."
   }
 }
 
