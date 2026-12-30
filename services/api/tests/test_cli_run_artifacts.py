@@ -2226,6 +2226,44 @@ def test_escaping_analyze_jobs_entry_reports_that_entry(tmp_path: Path) -> None:
     assert issue.artifact_ref == escaped
 
 
+def test_missing_analyzer_ref_keeps_the_source_job_ref(tmp_path: Path) -> None:
+    """A run with no analyzer reference stays anchored to its source job."""
+    catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    verification["runs"][0].pop("analyze_job")
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "accepted run has no exact analyzer job reference"
+    assert issue.artifact_ref == source_ref
+
+
+def test_non_string_analyze_jobs_entry_keeps_the_source_job_ref(
+    tmp_path: Path,
+) -> None:
+    """A non-string analyze_jobs entry has no ref of its own to report."""
+    catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run.pop("analyze_job")
+    run["analyze_jobs"] = ["jobs/example/analyze/run-1", 5]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analyzer job references must be strings"
+    assert issue.artifact_ref == source_ref
+
+
 def test_unknown_analyzer_target_invalidates_selected_evidence(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     verification_path = catalog_root / "example/verification.json"

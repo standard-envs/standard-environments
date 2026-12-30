@@ -1149,7 +1149,7 @@ def _inventory_dataset(
         )
     except (OSError, ValueError) as exc:
         artifact_ref = job_ref if "job_ref" in locals() else None
-        if isinstance(exc, _ArtifactRefError):
+        if isinstance(exc, _ArtifactRefError) and exc.artifact_ref is not None:
             artifact_ref = exc.artifact_ref
         return None, [
             InventoryIssue(
