@@ -550,6 +550,14 @@ def test_tau_long_telecom_id_keeps_its_hash_and_a_missing_domain_is_dropped(
             "model_path": "org/model-a",
             "eval_result": {"score": 0.0},
         },
+        {
+            "meta": {
+                "task_id": "[mms_issue]airplane_mode_on|data_mode_off",
+                "duration_seconds": 2.0,
+            },
+            "model_path": "org/model-a",
+            "eval_result": {"score": 1.0},
+        },
     ]
     (artifact / "a.jsonl").write_text(
         "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
@@ -566,8 +574,11 @@ def test_tau_long_telecom_id_keeps_its_hash_and_a_missing_domain_is_dropped(
         ]["per_model_scores"]["org/model-a"]
         == 1.0
     )
-    assert "9999" not in records
-    assert json.loads(export.report_json)["excluded_rows"] == 1
+    assert set(records) == {
+        "telecom-mms-issue-airplane-mode-on-bad-network-preference-bad-wifi-"
+        "calling-break-apn-m-c80b3b90"
+    }
+    assert json.loads(export.report_json)["excluded_rows"] == 2
 
 
 def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:
@@ -600,6 +611,9 @@ def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
     repeat.mkdir()
     (repeat / "result.json").write_text(
         _harbor_trial("paper_task_1", "openai/gpt-4.1-mini", 0.0), encoding="utf-8"
+    )
+    (tmp_path / "harbor_parity" / "job-a" / "result.json").write_text(
+        json.dumps({"stats": {}}), encoding="utf-8"
     )
     export = extract_public_scores(
         get_public_score_source("research-code-bench"), tmp_path / "harbor_parity"

@@ -152,8 +152,7 @@ _ROBOCODE_VARIABLE_ENVS = (
 )
 _WEBARENA_PRO_RESULTS = "metadata/selected.jsonl"
 _WHATWORKED_RESULTS = "results/agent_results.json"
-
-
+_WILDBENCH_RESULTS = "eval_results/v2.0625/score.v2/eval=gpt-4o-2024-05-13"
 _SIMPLEQA_TASKS = MappingProxyType(
     {f"simpleqa-{number}": f"simpleqa-{number:04d}" for number in range(50)}
 )
@@ -172,7 +171,6 @@ _TAU_FIELD_MAP = PublicScoreFieldMap(
 _FINANCE_TASKS = MappingProxyType(
     {f"financeagent-{number}": str(number) for number in range(50)}
 )
-_WILDBENCH_RESULTS = "eval_results/v2.0625/score.v2/eval=gpt-4o-2024-05-13"
 # Eligibility uses strings, so select the eight-measurement budget by job ID.
 _WHATWORKED_JOBS = frozenset(
     job

@@ -13,7 +13,7 @@ _HASH_LENGTH = 8
 def tau_task_id(joined: str) -> str | None:
     """Spell one joined task id and domain the way Dev names the task."""
     task_id, separator, domain = joined.rpartition("|")
-    if not separator:
+    if not separator or domain not in {"airline", "retail", "telecom"}:
         return None
     slug = re.sub(r"[^a-z0-9]+", "-", f"{domain}-{task_id}".lower()).strip("-")
     if len(slug) > _SLUG_LIMIT:
