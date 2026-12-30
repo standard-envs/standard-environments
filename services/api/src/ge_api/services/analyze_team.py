@@ -439,13 +439,15 @@ def format_team_seats(
     for item in map_rows:
         bucket = maps[item["config"], item["seat_name"]]
         field = "skill_names" if item["kind"] == "skill" else "mcp_servers"
-        if item["name"] is None:
-            bucket[field + "_other"] = {
-                "other_count": int(item["names"]),
-                "other_calls": int(item["calls"]),
-            }
+        name = item["name"]
+        if name is None or _text(name) != name:
+            other = bucket.setdefault(
+                field + "_other", {"other_count": 0, "other_calls": 0}
+            )
+            other["other_count"] += int(item["names"])
+            other["other_calls"] += int(item["calls"])
         else:
-            bucket.setdefault(field, {})[item["name"]] = int(item["calls"])
+            bucket.setdefault(field, {})[name] = int(item["calls"])
     safe_rows = [
         (str(r["config"]), name, r)
         for r in seat_rows
@@ -559,7 +561,7 @@ def _matched_substitutions(
             if seats[a].keys() != seats[b].keys():
                 continue
             changed = [name for name in seats[a] if seats[a][name] != seats[b][name]]
-            if len(changed) != 1:
+            if len(changed) != 1 or _text(changed[0]) is None:
                 continue
             metrics = {}
             for measure in measures:

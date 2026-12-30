@@ -936,3 +936,16 @@ def test_pairing_checks_public_and_private_configuration_and_every_seat() -> Non
     for settings in (right["agent_options"], public["agent_options"]):
         settings["seats"]["reviewer"] = settings["seats"].pop("lead")
     assert not _matched_substitutions(options, rows, values)
+
+
+@pytest.mark.asyncio
+async def test_substitutions_do_not_reveal_a_hidden_seat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A changed seat hidden from the roster stays out of the public comparisons."""
+    records = [_trial_team("one"), _trial_team("two")]
+    for record in records:
+        seats = record["agent_options"]["seats"]
+        seats["/private/data/worker"] = seats.pop("worker")
+    doc = await _comparison_board(monkeypatch, records)
+    assert doc["team_roles"]["matched_substitutions"] == []

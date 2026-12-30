@@ -99,8 +99,8 @@ they were.
    - A substitution compares team results when one seat changes and the remaining setup
      and scored task versions agree. The build checks the scored records privately because
      the public configuration omits the environment.
-   - PostgreSQL selects up to 15 skill names and 15 MCP servers per trace, then per
-     seat and configuration. It recounts the selected names across traces and totals
+   - For retained seats, PostgreSQL selects up to 15 skill names and 15 MCP servers
+     per eligible summary, then per seat and configuration. It recounts them and totals
      the rest. The [board rules](../architectures/analyze-board.md#stored-as-parts)
      describe how the build pairs lineups and ranks names.
 6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
@@ -176,9 +176,9 @@ read. The table sizes and row widths were chosen for the test and are not produc
   `MAX_BOARD_SEAT_SCAN = 64,000`): `LATERAL ... LIMIT` stopped at 4,000 rows in 9.87 ms, 100
   seats returned, 373.2 ms warm median, 0 disk spill. Adversarial 32-config × 500-task × 100-seat
   `TEAM_SEATS` board-wide final-join budget (`MAX_BOARD_SEAT_ROWS = 160,000`): 320 seats across
-  32 configs, 160,000 joined rows (<=160,000), 1,843.1 ms warm median, 0 disk spill. These measurements predate
-  PR 06b. `workflow_steps` and
-  `team_seats[*].steps` in `STA-1840-C`.
+  32 configs, 160,000 joined rows (<=160,000), 1,843.1 ms warm median, 0 disk spill.
+  These measurements predate PR 06b. `workflow_steps` and `team_seats[*].steps`
+  follow in `STA-1840-C`.
 - On PostgreSQL 18.7 with 4 MB `work_mem`, 500 tasks × 8 attempts each had one seat
   with 256 KiB repeated strings in the role, planned model and label value. The bounded
   role query produced one 565-byte compact part. Neither automatic nor forced generic

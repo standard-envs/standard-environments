@@ -823,3 +823,50 @@ def test_planned_roster_metadata_bounded_and_unknown_drift() -> None:
     assert "WHERE tm.trial_id = ANY(ct.trial_ids)" in TEAM_SEATS
     assert "ORDER BY tm.trial_id, tm.seat_name" in TEAM_SEATS
     assert "WHEN bool_or(" in TEAM_SEATS and "THEN NULL" in TEAM_SEATS
+
+
+def test_seat_maps_apply_storage_guard_before_expanding_names() -> None:
+    """Compressed and oversized actor documents cannot supply a map."""
+    query = sqlglot.parse_one(q.TEAM_SEAT_MAPS, read="postgres")
+    (document,) = (
+        field
+        for cte in query.find_all(exp.CTE)
+        for field in cte.this.expressions
+        if field.alias_or_name == "document"
+    )
+    projection = sqlglot.select(document).from_("am")
+    for func in projection.find_all(exp.Anonymous):
+        func.replace(exp.column(func.name, table="am"))
+    rows = [
+        {"document": "inline", "pg_column_size": 2048, "pg_column_compression": None},
+        {"document": "large", "pg_column_size": 2049, "pg_column_compression": None},
+        {"document": "packed", "pg_column_size": 120, "pg_column_compression": "pglz"},
+    ]
+    assert execute(projection, tables={"am": rows}).rows == [
+        ("inline",),
+        (None,),
+        (None,),
+    ]
+
+
+def test_seat_maps_use_displayed_seats_before_name_expansion() -> None:
+    """Join the sampled display seats on both configuration and seat name."""
+    sql = " ".join(q.TEAM_SEAT_MAPS.split())
+    assert "LIMIT cb.max_scan" in sql
+    assert "WHERE r.rn <= 100" in sql
+    assert "WHERE cum_rows <= 160000" in sql
+    assert "JOIN top_seats ts ON ts.config = o.config" in sql
+    assert "tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name" in sql
+
+
+def test_seat_maps_keep_private_names_in_overflow() -> None:
+    """A private path contributes counts without exposing the path on a board."""
+    key = {"config": "a", "seat_name": "worker", "kind": "server"}
+    maps: list[dict[str, Any]] = [
+        {**key, "name": None, "calls": 4, "names": 2},
+        {**key, "name": "/private/data/helper", "calls": 2, "names": 1},
+        {**key, "name": "docs", "calls": 3, "names": 1},
+    ]
+    (seat,) = format_team_seats([key], maps)
+    assert seat["mcp_servers"] == {"docs": 3}
+    assert seat["mcp_servers_other"] == {"other_calls": 6, "other_count": 3}

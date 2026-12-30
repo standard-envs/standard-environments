@@ -793,26 +793,34 @@ SELECT o.config,
 _SEAT_NAMES = 15
 TEAM_SEAT_MAPS = f"""
 WITH {_TEAM_OUTCOMES},
-maps AS NOT MATERIALIZED (
-  -- Defer extracting each map so the join can keep the stored document reference.
-  SELECT o.config, tm.seat_name, d.kind, am.document, d.field
+{_top_config_seats(for_roles=False)},
+actors AS MATERIALIZED (
+  SELECT o.config, ts.seat_name, am.skill_calls, am.mcp_calls,
+         {_doc_field("am.document")} AS document
     FROM o
-    JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
+    JOIN top_seats ts ON ts.config = o.config
+    JOIN trial_team_members tm
+      ON tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name
     JOIN trial_actor_metric_projections am
       ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
-   CROSS JOIN LATERAL (VALUES
-     ('skill', am.skill_calls, 'skills'),
-     ('server', am.mcp_calls, 'mcp_servers')
-   ) AS d(kind, calls, field)
    WHERE o.outcome_class = 'scored' AND am.status = 'available'
-     AND d.calls IS NOT NULL AND jsonb_typeof(am.document->d.field) = 'object'
+     AND (am.skill_calls IS NOT NULL OR am.mcp_calls IS NOT NULL)
+),
+maps AS NOT MATERIALIZED (
+  SELECT a.config, a.seat_name, d.kind, d.entries
+    FROM actors a
+   CROSS JOIN LATERAL (VALUES
+     ('skill', a.skill_calls, a.document->'skills'),
+     ('server', a.mcp_calls, a.document->'mcp_servers')
+   ) AS d(kind, calls, entries)
+   WHERE d.calls IS NOT NULL AND jsonb_typeof(d.entries) = 'object'
 ),
 totals AS (
   SELECT config, seat_name, kind, pick.name, sum(pick.calls) AS calls
     FROM maps
    CROSS JOIN LATERAL (
      SELECT e.name COLLATE "C" AS name, e.n::bigint AS calls
-       FROM jsonb_each_text(maps.document->maps.field) AS e(name, n)
+       FROM jsonb_each_text(maps.entries) AS e(name, n)
       ORDER BY calls DESC, name
       LIMIT {_SEAT_NAMES}
    ) pick
@@ -835,7 +843,7 @@ recounted AS (
    CROSS JOIN LATERAL (
      SELECT CASE WHEN e.name COLLATE "C" = ANY(shortlist.names) THEN e.name END AS name,
             sum(e.n::bigint) AS calls, count(*) AS names
-       FROM jsonb_each_text(maps.document->maps.field) AS e(name, n)
+       FROM jsonb_each_text(maps.entries) AS e(name, n)
       GROUP BY 1
    ) bucket
 )

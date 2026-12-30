@@ -2118,7 +2118,8 @@ reads it yet.
   seats. Role and seat rollups use the same rules for `drifted`, cost coverage and TTFT.
   The `["team_roles"]` part holds these appearances and contributes to `first_view.team_later`.
   For Standard and Model groups on benchmarks and datasets, the startup pass requests
-  a rebuild when a board has a `["team_seats"]` part but lacks `["team_roles"]`.
+  a rebuild when a board has a `["team_seats"]` part and lacks either the `["team_roles"]`
+  part or the `team_comparisons` marker in `["board"]`.
 
 On Standard and Model boards for benchmarks and datasets, `["team_roles"]` keeps
 `appearances` separate from `matched_substitutions` (STA-1840-B). For a match, both
@@ -2129,7 +2130,8 @@ pair. The build compares the public configurations and, separately, the scored t
 `evaluation_config` records, including environment and judge. Public judge settings must
 match regardless of sample counts or display order. The build sets aside the derived
 public `digest`, the lineup's `model_name`, and `seats` and `lineup_digest` in `agent_options`.
-It keeps the private records out of the parts.
+It keeps the private records out of the parts and skips pairs whose changed seat
+fails the seat name checks above.
 
 For each of `reward`, `cost_usd` and `wall_seconds`, a task counts if both configurations
 have the same nonempty set of scored versions and at least one finite value for each
@@ -2139,18 +2141,21 @@ seats and gives each measure's shared task count,
 mean for A, mean for B and delta (B minus A). A measure with no such task drops out,
 and a pair with no measures drops out.
 
-`TEAM_SEAT_MAPS` counts available whole-seat projections on the runs behind scored
-outcomes once per configuration and root trial. For each skill or MCP server map
-with a recorded call count, it takes up to 15 names by call count. It sums those retained
+`TEAM_SEAT_MAPS` uses the same sample, seat limit and board-wide join budget as
+`TEAM_SEATS`. It counts available whole-seat projections on scored runs once per
+configuration and root trial. It skips compressed documents and those over 2,048
+stored bytes. A compact summary may omit a map even when the seat has a scalar
+call count. For each stored skill or MCP server map with a recorded call count,
+the query takes up to 15 names by call count. It sums those retained
 calls by configuration, seat and kind and keeps up to 15 names again. Both rankings
 break ties by name in C collation. A name outside every trace's top 15 can miss the
 list even if it was frequent overall.
 
-`skill_names` and `mcp_servers` count calls to each selected name across the original
-maps, including traces where the name missed the cutoff. `skill_names_other` or
-`mcp_servers_other` gives the remaining calls (`other_calls`) and omitted map entries
-(`other_count`). A name omitted in two traces counts twice. The start pass marks
-boards with `team_seats` but no `team_comparisons` for a rebuild.
+`skill_names` and `mcp_servers` count calls to each selected name across the eligible
+maps, including traces where the name missed the cutoff. Names that fail the seat
+text checks or change when stripped go into the totals for omitted entries.
+`skill_names_other` and `mcp_servers_other` give the remaining calls (`other_calls`)
+and omitted map entries (`other_count`). A name omitted in two traces counts twice.
 
 The document includes the team parts. `document_parts` leaves the values parts out of every
 document read, and `assemble` and `assemble_text` omit the values and `first_view`.
