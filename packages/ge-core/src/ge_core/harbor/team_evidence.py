@@ -237,7 +237,7 @@ def _discover_trajectories(agent: TaskPath, root: TaskPath) -> dict[str, TaskPat
     return out
 
 
-def _parse_usage(entry: object) -> TeamUsageSummary | None:
+def parse_usage(entry: object) -> TeamUsageSummary | None:
     """Convert one `usage.json` total or agent entry into Harbor token semantics."""
     if not isinstance(entry, Mapping):
         return None
@@ -259,14 +259,22 @@ def _parse_usage(entry: object) -> TeamUsageSummary | None:
     return None if all(v is None for v in vals) else TeamUsageSummary(*vals)
 
 
-def _parse_messages(
-    raw: object, seen: int | None
-) -> tuple[dict[str, int], set[str], bool, int | None]:
-    """Return `(direct_inbound_counts, senders, present, last)` from `messages.json`,
-    past the message number *seen*: each step's file repeats the steps before it."""
+@dataclass(frozen=True, slots=True)
+class MessageLog:
+    """Whom one step's `messages.json` names, when there is one."""
+
+    #: How many messages each seat got from another.
+    inbound: Mapping[str, int] = field(default_factory=dict)
+    senders: Collection[str] = ()
+    present: bool = False
+
+
+def parse_messages(raw: object, seen: int | None) -> tuple[MessageLog, int | None]:
+    """A `messages.json` past the message number *seen*, and its last number: each
+    step's file repeats the steps before it."""
     items = raw.get("messages") if isinstance(raw, Mapping) else raw
     if not isinstance(items, list):
-        return {}, set(), False, seen
+        return MessageLog(), seen
     inbound: dict[str, int] = {}
     senders: set[str] = set()
     last = seen
@@ -283,7 +291,7 @@ def _parse_messages(
             for rec in to:
                 if (seat := _text(rec)) and seat != sender:
                     inbound[seat] = inbound.get(seat, 0) + 1
-    return inbound, senders, True, last
+    return MessageLog(inbound, senders, present=True), last
 
 
 def _classify(
@@ -391,7 +399,7 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
     }
 
 
-def _seat_tokens(
+def seat_tokens(
     trace: Mapping[str, Any], hub: TeamUsageSummary
 ) -> tuple[int | None, int | None, int | None]:
     """A seat's input, cached and output tokens from one source: its own trace, as for
@@ -409,7 +417,7 @@ def _seat_tokens(
     return counted if hub_whole or own == (None, None, None) else own
 
 
-def _seat_cost(
+def seat_recorded_cost(
     trace: Mapping[str, Any], hub: TeamUsageSummary
 ) -> tuple[float | None, int | None]:
     """A seat's cost and its calls without a price: its own trace's cost, else the hub's
@@ -486,10 +494,82 @@ def is_team_trial_payload(payload: object, *, agent_name: str | None = None) -> 
     return has_explicit_team_metadata(payload)
 
 
+@dataclass(frozen=True, slots=True)
+class SeatActivity:
+    """What one step's records say that a seat did in it."""
+
+    status: LifecycleStatus
+    active: bool
+    assignment_count: int | None
+    n_steps: int | None
+    startup_error: str | None
+    #: Whether its own lifecycle or result record lets it have called a model.
+    worked: bool
+    #: Whether its total needs this step: it worked, its calls show it, or it has no
+    #: record and something else names it.
+    counts: bool
+
+
+@dataclass(slots=True)
+class StepRecords:
+    """One step's hub logs, result and readable traces, by seat: the one place that
+    says what a seat did in it."""
+
+    lifecycle: Mapping[str, Any]
+    usage: Mapping[str, Any]
+    result: Mapping[str, Any] | None
+    #: The turns of each seat's trace, None where it does not say.
+    traced: Mapping[str, int | None]
+    #: No default: without it a seat that only wrote or was written to passes for idle.
+    messages: MessageLog
+    lives: dict[str, Mapping[str, Any]] = field(init=False)
+    agents: dict[str, Mapping[str, Any]] = field(init=False)
+    used: dict[str, TeamUsageSummary] = field(init=False)
+    named: dict[str, Mapping[str, Any]] = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Sort each document by seat."""
+        self.lives = _seat_map(self.lifecycle.get("seats"))
+        self.agents = _seat_map(self.usage.get("agents"))
+        self.used = {s: u for s, e in self.agents.items() if (u := parse_usage(e))}
+        self.named = result_team_seats(self.result)
+
+    def holds(self, seat: str) -> bool:
+        """Whether a hub log or the result has a record of *seat*."""
+        return seat in self.lives or seat in self.agents or seat in self.named
+
+    def activity(self, seat: str) -> SeatActivity:
+        """What *seat* did in this step."""
+        life, res = self.lives.get(seat, {}), self.named.get(seat, {})
+        used, log = self.used.get(seat) or TeamUsageSummary(), self.messages
+        cnt = _int32(life.get("assignment_count"))
+        cnt = _int32(res.get("assignment_count")) if cnt is None else cnt
+        cnt = _int32(log.inbound.get(seat, 0)) if cnt is None and log.present else cnt
+        n_steps = self.traced.get(seat)
+        n_steps = _int32(res.get("steps")) if n_steps is None else n_steps
+        called = seat in self.traced or bool(used.requests)
+        active = bool(cnt or seat in log.senders or n_steps or called)
+        startup_err = _text(life.get("startup_error"), res.get("startup_error"))
+        ended = _text(self.lifecycle.get("ended"))
+        has_hub = bool(self.lifecycle or log.present or self.traced)
+        status = _classify(life, res, startup_err, ended, active, has_hub)
+        recorded = bool(life or res)
+        worked = recorded and _worked(life, res, status)
+        # The hub can count tokens and no request.
+        called = called or bool(used.n_input_tokens or used.n_output_tokens)
+        counts = called or worked or (active and not recorded)
+        return SeatActivity(status, active, cnt, n_steps, startup_err, worked, counts)
+
+
 def _first_launch(step: TaskPath, root: TaskPath) -> str:
-    """When a step's first seat started, which orders steps no result names."""
+    """`first_launch` of a step's folder."""
     read = _read_json(step / "agent" / "hub" / "lifecycle.json", root)
-    document = read[0] if read and isinstance(read[0], Mapping) else {}
+    return first_launch(read[0] if read else None)
+
+
+def first_launch(lifecycle: object) -> str:
+    """When a step's first seat started, which orders steps no result names."""
+    document = lifecycle if isinstance(lifecycle, Mapping) else {}
     seats = _seat_map(document.get("seats")).values()
     return min(
         (at for seat in seats if (at := _text(seat.get("launch_utc")))), default=""
@@ -690,9 +770,7 @@ def _parse_agent_folder(
     its own result metadata, and return the last message number read."""
     life_doc: Mapping[str, Any] = {}
     usage_doc: Mapping[str, Any] = {}
-    inbound: dict[str, int] = {}
-    senders: set[str] = set()
-    msg_present = False
+    messages = MessageLog()
     trajs: dict[str, TaskPath] = {}
     if trial_dir is not None and not _is_linked(trial_dir, trial_dir):
         agent = trial_dir / folder
@@ -702,18 +780,16 @@ def _parse_agent_folder(
         life_doc = ld[0] if ld and isinstance(ld[0], Mapping) else {}
         usage_doc = ud[0] if ud and isinstance(ud[0], Mapping) else {}
         if md := _read_json(hub / "messages.json", trial_dir):
-            inbound, senders, msg_present, seen = _parse_messages(md[0], seen)
+            messages, seen = parse_messages(md[0], seen)
         trajs = _discover_trajectories(agent, trial_dir)
-    ended, life_seats = _text(life_doc.get("ended")), _seat_map(life_doc.get("seats"))
     traj_facts = {
         seat: facts
         for seat, path in trajs.items()
         if trial_dir is not None and (facts := _trajectory_facts(path, trial_dir))
     }
-    has_hub = bool(life_doc or msg_present or traj_facts)
-    agents = _seat_map(usage_doc.get("agents"))
-    usage_map = {s: u for s, e in agents.items() if (u := _parse_usage(e))}
-    res_seats = result_team_seats(result_payload)
+    turns = {seat: facts["steps"] for seat, facts in traj_facts.items()}
+    records = StepRecords(life_doc, usage_doc, result_payload, turns, messages)
+    life_seats, usage_map, res_seats = records.lives, records.used, records.named
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
     members: list[TeamMemberEvidence] = []
     worked: set[str] = set()
@@ -723,27 +799,20 @@ def _parse_agent_folder(
         res = res_seats.get(seat, {})
         us = usage_map.get(seat) or TeamUsageSummary()
         t = traj_facts.get(seat)
-        startup_err = _text(life.get("startup_error"), res.get("startup_error"))
         raw_asgn = life.get("assigned", res.get("assigned"))
-        cnt = _int32(life.get("assignment_count"))
-        cnt = _int32(res.get("assignment_count")) if cnt is None else cnt
-        cnt = _int32(inbound.get(seat, 0)) if cnt is None and msg_present else cnt
-        n_steps = (
-            t["steps"] if t and t["steps"] is not None else _int32(res.get("steps"))
-        )
-        active = bool(cnt or seat in senders or n_steps or us.requests or t)
-        status = _classify(life, res, startup_err, ended, active, has_hub)
-        if (life or res) and _worked(life, res, status):
+        did = records.activity(seat)
+        status, active, cnt = did.status, did.active, did.assignment_count
+        if did.worked:
             worked.add(seat)
         if isinstance(raw_asgn, bool):
             assigned: bool | None = raw_asgn
         elif status == "unassigned" or (status == "startup_failed" and not active):
             assigned = False
         else:
-            assigned = True if active else (False if msg_present else None)
+            assigned = True if active else (False if messages.present else None)
         cnt = 0 if status == "unassigned" and cnt is None else cnt
         tf = t or {}
-        cost, unpriced = _seat_cost(tf, us)
+        cost, unpriced = seat_recorded_cost(tf, us)
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
         # The CLI's own word, then what its launcher passed on. A log needs its trace,
@@ -770,17 +839,17 @@ def _parse_agent_folder(
                 status,
                 assigned,
                 cnt,
-                startup_err,
+                did.startup_error,
                 f"{folder}/{seat}/trajectory.json" if t else None,
-                n_steps,
-                *_seat_tokens(tf, us),
+                did.n_steps,
+                *seat_tokens(tf, us),
                 cost,
                 unpriced,
                 tf.get("digest"),
                 labels,
             )
         )
-    total_usage = _parse_usage(usage_doc.get("total"))
+    total_usage = parse_usage(usage_doc.get("total"))
     # The hub counts a call it refused for want of a seat's token under `(unknown)`.
     called = {
         seat
@@ -820,7 +889,9 @@ def _parse_agent_folder(
             and all(row.n_cache_tokens is not None for row in rows),
             untraced_seats=len(untraced),
         )
-    has_artifact_evidence = bool(life_seats or usage_map or msg_present or traj_facts)
+    has_artifact_evidence = bool(
+        life_seats or usage_map or messages.present or traj_facts
+    )
     return TeamEvidence(
         members=tuple(members),
         usage=total_usage,
