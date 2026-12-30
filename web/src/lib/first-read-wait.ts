@@ -79,6 +79,8 @@ export function useFirstReadsEnabled(reads: readonly FirstReadEntry[]): readonly
   const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
   const budgets = useRef<Map<string, number>>(new Map());
   const present = new Set(reads.map(({ key }) => key));
+  // Review finding (prune removed keys in an effect) shown invalid: adjusting state during render retries
+  // before commit (matching useLeaderboardRestEnabled above), avoiding an extra commit and effect pass.
   if (settled.size > 0 && [...settled].some((key) => !present.has(key))) {
     setSettled(new Set([...settled].filter((key) => present.has(key))));
   }
