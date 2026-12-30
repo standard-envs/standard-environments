@@ -22,10 +22,14 @@ links:
 An authenticated contributor can upload a task whose `[task].name` is a single name.
 An upload session or packed upload uses the caller's user ID as the org.
 A GitHub import uses the connected repository source's owner ID.
-The uploader's own user-ID org is created automatically on first publish so a bare name
-works with no prior setup. An explicit `org/name` for any other org requires an existing
-task org created under Settings, Task orgs (`POST /orgs`); an org with no row is refused,
-for admins too, and upload sessions (`POST /uploads`) check this before any file is sent.
+The uploader's own user-ID org is created automatically on first publish (whether the
+name is bare or explicitly written as `<user_id>/name`), so a first upload works with no
+prior setup. Publishing a new, non-fork task under any other explicit `org/name` requires
+an existing task org created under Settings, Task orgs (`POST /orgs`); an org with no row
+is refused, for admins too, and upload sessions (`POST /uploads`) check this before any
+file is sent (while allowing identical-byte re-uploads of the caller's own existing
+versions to reach finalize). New versions of an existing task (even in an older unclaimed
+org) and forks kept in an unclaimed parent org continue to work without an `orgs` row.
 
 Apply the prefix to the captured `task.toml` before parsing the stored version and
 computing its Harbor digest. The resulting CAS manifest supplies the declaration for

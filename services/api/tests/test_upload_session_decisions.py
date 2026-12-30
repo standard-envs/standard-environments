@@ -17,6 +17,7 @@ from selected_reads_support import passes
 from sqlalchemy.sql import operators
 
 from ge_api.db.tables import (
+    Task,
     UploadSession,
     UploadSessionFile,
     User,
@@ -508,8 +509,70 @@ async def test_open_session_refuses_unknown_org_before_creating_session(
     org_check.assert_awaited_once_with(
         db, actor.user_id, "missing", "demo", claim=False
     )
-    owned.assert_not_awaited()
     assert not db.added and not store.log
+
+
+@pytest.mark.parametrize(
+    ("case", "allowed"),
+    [
+        ("owned-digests", True),
+        ("older-owned-archive", True),
+        ("other-users-archive", False),
+        ("modified-bytes", False),
+    ],
+)
+async def test_open_session_preserves_deduplicated_reupload_after_membership_loss(
+    monkeypatch, frozen, case, allowed
+):
+    """Identical re-uploads of the caller's own existing version still reach finalize
+    after losing org membership; modified bytes and other users' archives still 409."""
+    from ge_api.services.bundles import TaskOrgRefused
+
+    file_ref = ref("task.toml", b'[task]\nname = "acme/demo"\n')
+    manifest = digest_bytes(encode_layer_manifest(uploads._layer_entries([file_ref])))
+    rows: list[object] = [User(user_id=OWNER.user_id)]
+    if case == "older-owned-archive":
+        rows.append(
+            task(
+                "demo",
+                org="acme",
+                contributor_id=OWNER.user_id,
+                archive_digest=manifest,
+            )
+        )
+    elif case == "other-users-archive":
+        rows.append(
+            task(
+                "demo",
+                org="acme",
+                contributor_id="another-user",
+                archive_digest=manifest,
+            )
+        )
+    db = UploadRows(*rows)
+    store = MemoryUploads(db.log)
+    owned_set = {file_ref.digest} if case == "owned-digests" else set()
+    monkeypatch.setattr(uploads, "_owned_digests", AsyncMock(return_value=owned_set))
+    monkeypatch.setattr(
+        uploads,
+        "org_refusal",
+        AsyncMock(
+            return_value=(
+                "acme/demo belongs to another author: publish under an org of yours, "
+                "or ask an owner of 'acme' to add you"
+            )
+        ),
+    )
+
+    request = UploadSessionCreate(task="acme/demo", files=[file_ref])
+    if allowed:
+        opened = await uploads.open_session(db, store, OWNER, request)
+        assert opened.file_count == 1
+        assert opened.needed_count == (0 if case == "owned-digests" else 1)
+    else:
+        with pytest.raises(TaskOrgRefused, match="belongs to another author"):
+            await uploads.open_session(db, store, OWNER, request)
+        assert not db.added and not store.log
 
 
 async def test_open_session_qualifies_bare_name_and_checks_own_org_read_only(
@@ -565,16 +628,19 @@ async def test_open_session_uses_real_org_refusal_for_admin_and_missing_orgs(
 
         async def scalars(self, statement):
             """Answer org existence and membership queries beside upload rows."""
-            sql = str(statement)
-            if "orgs.name" in sql and "UNION" not in sql:
-                return Scalars(["acme"] if has_org else [])
-            if "UNION" in sql:
+            if "UNION" in str(statement):
                 return Scalars([])
+            if any(
+                table.compare(Org.__table__) for table in statement.get_final_froms()
+            ):
+                return Scalars(["acme"] if has_org else [])
             return await super().scalars(statement)
 
         async def execute(self, statement):
             """Answer task-version queries empty and delegate session writes."""
-            if isinstance(statement, sa.Select) and "tasks.org" in str(statement):
+            if isinstance(statement, sa.Select) and any(
+                table.compare(Task.__table__) for table in statement.get_final_froms()
+            ):
                 return SimpleNamespace(tuples=lambda: iter(()))
             return await super().execute(statement)
 
@@ -594,7 +660,6 @@ async def test_open_session_uses_real_org_refusal_for_admin_and_missing_orgs(
         with pytest.raises(TaskOrgRefused, match="Org 'acme' does not exist"):
             await uploads.open_session(db, store, actor, request)
         assert not db.added
-        owned.assert_not_awaited()
 
 
 @pytest.mark.parametrize("failure", [False, True], ids=["clear-all", "partial-failure"])

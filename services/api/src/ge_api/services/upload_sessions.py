@@ -28,6 +28,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.uploads import UploadSessionKind
 from ge_api.schemas import (
     HistoryImportRead,
+    UploadFileRef,
     UploadSessionCreate,
     UploadSessionRead,
     UploadTargetPage,
@@ -192,6 +193,8 @@ async def open_session(
         jobs = {scrub(ref.path.split("/")[1]) for ref in body.files}
         historical = await _history_files(session, storage, principal, target, jobs)
     task = body.task
+    org_error: str | None = None
+    org = name = ""
     if not is_trace and task and body.history_task_id is None:
         try:
             task = upload_task_name(task, principal.user_id)
@@ -200,16 +203,17 @@ async def open_session(
             task = None
         else:
             org, _, name = task.partition("/")
-            if (
-                refusal := await org_refusal(
-                    session, principal.user_id, org, name, claim=False
-                )
-            ) is not None:
-                raise TaskOrgRefused(refusal)
+            org_error = await org_refusal(
+                session, principal.user_id, org, name, claim=False
+            )
     now = datetime.now(UTC)
     owned = (
         set() if is_trace else await _owned_digests(session, storage, principal, task)
     )
+    if org_error is not None and not await _is_owned_reupload(
+        session, principal.user_id, org, name, body.files, owned
+    ):
+        raise TaskOrgRefused(org_error)
     # One caller's opens run one at a time, in every API process, so the cap holds.
     # Reviewed: `key_share=True` without `read` is FOR NO KEY UPDATE, not FOR KEY
     # SHARE: it conflicts with itself, so a second open waits (tested), and it leaves
@@ -353,6 +357,34 @@ def _check_files(body: UploadSessionCreate) -> None:
         raise UploadRefused("bundle has no task.toml at its root")
     if refusal := task_toml_refusal(toml.size):
         raise UploadRefused(refusal)
+
+
+async def _is_owned_reupload(
+    session: AsyncSession,
+    user_id: str,
+    org: str,
+    name: str,
+    files: Sequence[UploadFileRef],
+    owned: set[str],
+) -> bool:
+    """Whether *files* can be an identical-byte re-upload of a version of `org/name`
+    the caller already uploaded (0 files needed or exact manifest match)."""
+    if files and all(file.digest in owned for file in files):
+        return True
+    manifest = digest_bytes(encode_layer_manifest(_layer_entries(files)))
+    return (
+        await session.scalar(
+            sa.select(Task.task_id)
+            .where(
+                Task.contributor_id == user_id,
+                Task.org == org,
+                Task.name == name,
+                Task.archive_digest == manifest,
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 async def _owned_digests(
@@ -1033,7 +1065,9 @@ async def _publish(
         published_digests.add(file.digest)
 
 
-def _layer_entries(files: list[UploadSessionFile]) -> tuple[LayerEntry, ...]:
+def _layer_entries(
+    files: Sequence[UploadSessionFile | UploadFileRef],
+) -> tuple[LayerEntry, ...]:
     """The task's layer manifest entries, its folders listed as the tree lists them."""
     entries: dict[str, LayerEntry] = {}
     for file in files:

@@ -2494,7 +2494,7 @@ the "timeless language" line is a plugin checklist, not a repo rule. -->
 crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
 (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
 executable and optional hints for the task name and allowed globs), checks it against the bundle caps and
-path rules, checks task-org permission read-only (`orgs.org_refusal(..., claim=False)`, 409) when a valid task name is given so an unknown or unauthorized org is refused before any file is sent, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
+path rules, checks task-org permission read-only (`orgs.org_refusal(..., claim=False)`, 409) when a valid task name is given (letting identical-byte re-uploads of the caller's own existing versions reach finalize) so an unknown or unauthorized org is refused before any file is sent, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
 open per user. At the cap a further open replaces a session with no activity for ten
 minutes, longest idle first, so an interrupted push never locks its owner out; activity is
 the client reading targets or sending a file through the API (`last_active_at`). Bytes

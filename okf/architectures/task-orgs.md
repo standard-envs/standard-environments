@@ -70,7 +70,7 @@ continues directly to the same publication rules.
 
 | Caller | When it asks | Refusal |
 | --- | --- | --- |
-| `open_session` (`POST /uploads`, the route `se push` starts with) | Before any file is sent, when `body.task` is a valid task name (read-only, `claim=False`) | `TaskOrgRefused` (409) with the refusal message; no session or org row is created |
+| `open_session` (`POST /uploads`, the route `se push` starts with) | Before any file is sent, when `body.task` is a valid task name (read-only, `claim=False`), unless every listed file is already in the caller's own versions or the manifest matches one of the caller's existing `archive_digest` rows so identical-byte retries reach finalize | `TaskOrgRefused` (409) with the refusal message; no session or org row is created |
 | `index_prepared_bundle`, the one-bundle call of `index_prepared_bundles` (`POST /bundles` and an upload session's `POST /uploads/{id}/finalize`, the two routes `se push` uses; repository imports, forks, fork updates, Harbor dataset publish, CLI ingest) | Only when a new version would be minted; identical bytes return the existing row as before | `TaskOrgRefused`, a `TaskIdentityInAuthoring`, so every caller's existing 409 or folder failure applies; `POST /bundles` and the upload finalize show its message, and Harbor dataset publish raises `PublicationRefused("task_identity_conflict", kind="task", detail=...)` |
 | `create_or_resume_fork_draft` | When creating a named fork draft | `AuthoringConflict` (409) |
 | `mint_task_from_revision`, new-task branch | When a new-task, fork or Skill2Env draft is sealed | `IllegalTransition` |

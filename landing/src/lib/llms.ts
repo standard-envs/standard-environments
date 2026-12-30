@@ -101,7 +101,7 @@ export function renderLlmsTxt({
     "- **Built-in plugins:** Run SE Analyze, Task QA, Benchmark builder, Skill refinement, Workflow refinement, and Eval creator with your chosen harness, model, and credential.",
     "- **MCP server catalog:** Browse vendored Model Context Protocol servers and attach them to evaluation containers.",
     "- **Agent control plane:** Launch, attach, snapshot, schedule, and trigger hosted agent sandboxes from the CLI, browser terminal, SSH, webhooks, GitHub, or Linear.",
-    "- **Organizations and task orgs:** Collaborate inside a shared organization while publishing and versioning evaluations under shared task org namespaces; create an explicit task org under Settings → Task orgs before uploading under `org/name`, or omit the org to publish under your own user ID.",
+    "- **Organizations and task orgs:** Collaborate inside a shared organization while publishing and versioning evaluations under shared task org namespaces; create an explicit task org under Settings → Task orgs before uploading a new task under another `org/name`, or omit the org to publish under your own user ID.",
     "",
     "## Billing",
     "",
