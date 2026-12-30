@@ -103,6 +103,7 @@ from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
     TaskIdentityInAuthoring,
+    TaskOrgRefused,
     index_prepared_bundles,
     lock_task_identities,
     prepare_bundle,
@@ -1485,15 +1486,13 @@ class PostgresDatasetPublisher:
                 persist_taxonomy=True,
                 member_families=all_member_families | fork_families | run_families,
             )
+        except TaskOrgRefused as exc:
+            # Admins are also refused for a missing task org; keep the reason.
+            raise PublicationRefused(
+                "task_identity_conflict", kind="task", detail=str(exc)
+            ) from exc
         except TaskIdentityInAuthoring as exc:
-            # Review note (task orgs): `TaskOrgRefused` never lands here. Only an
-            # admin publishes (the CLI and the dataset worker check first), and
-            # `org_refusal` refuses no admin, so this stays the open-draft case.
-            # Another writer holds an open new-task draft on this Harbor
-            # identity. Only reachable here -- the preflight cannot see a
-            # reservation the ingest path owns -- so it is a terminal
-            # state discovered late, not a crash. The scope rolls the
-            # transaction back on the way out.
+            # Another writer holds an open new-task draft on this Harbor identity.
             raise PublicationRefused("task_identity_conflict", kind="task") from exc
         taxonomy_changed: set[tuple[str, str]] = set()
         if self._taxonomy_report is not None:

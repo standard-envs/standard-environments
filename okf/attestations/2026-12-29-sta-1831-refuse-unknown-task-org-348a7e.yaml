@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:09.289265Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0113-generated-short-llms-txt.md lines 1-61 in full against landing/src/lib/llms.ts line 104 and landing/tests/llms-txt.test.mjs line 44."
+  details: "STA-1831 updated one Main features bullet in landing/src/lib/llms.ts and its assertion in landing/tests/llms-txt.test.mjs to state task org creation rules; generation, routing, docs_public.json loading, and benchmark-count parsing are unchanged."
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:13.682038Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/trace-data.md lines 1540-1600 (Trace uploads) against upload_sessions.py and routers/uploads.py; rest of trace-data.md not re-read."
+  details: "STA-1831 adds a read-only task-org preflight (409) in upload_sessions.open_session and routers/uploads.py create_upload gated on not is_trace and history_task_id is None; trace_group upload paths are untouched."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:17.226816Z"
+  kind: reread
+  status: pass
+  method: "Searched okf/architectures/docs-authoring.md for upload-requirements, import-from-github, settings-organizations, task org, and org_refusal (lines 107, 769); rest of note not re-read."
+  details: "STA-1831 updated prose and source_refs inside docs_seed/upload-requirements.json, import-from-github.json, and settings-organizations.json without changing guide slugs, positions, targets, or seeding rules."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:20.920029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/runbooks/main-vm.md for upload-requirements, import-from-github, settings-organizations, task org, and org_refusal (0 matches); note not re-read in full."
+  details: "STA-1831 updated one Main features bullet in landing/src/lib/llms.ts and its assertion in landing/tests/llms-txt.test.mjs."
+- note: "okf/architectures/campaigns.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:24.354374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched all five notes for task org and org_refusal (0 body matches); notes not re-read."
+  details: "STA-1831 added one clause in run-submission.md for the read-only task-org check at POST /uploads; no campaign, human-review, task-qa, workflow, or worker-loop contract changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:24.354374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched all five notes for task org and org_refusal (0 body matches); notes not re-read."
+  details: "STA-1831 added one clause in run-submission.md for the read-only task-org check at POST /uploads; no campaign, human-review, task-qa, workflow, or worker-loop contract changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:24.354374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched all five notes for task org and org_refusal (0 body matches); notes not re-read."
+  details: "STA-1831 added one clause in run-submission.md for the read-only task-org check at POST /uploads; no campaign, human-review, task-qa, workflow, or worker-loop contract changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:24.354374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched all five notes for task org and org_refusal (0 body matches); notes not re-read."
+  details: "STA-1831 added one clause in run-submission.md for the read-only task-org check at POST /uploads; no campaign, human-review, task-qa, workflow, or worker-loop contract changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent3/sta-1831-refuse-unknown-task-org"
+  at: "2026-12-29T23:47:24.354374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched all five notes for task org and org_refusal (0 body matches); notes not re-read."
+  details: "STA-1831 added one clause in run-submission.md for the read-only task-org check at POST /uploads; no campaign, human-review, task-qa, workflow, or worker-loop contract changed."

@@ -1972,3 +1972,41 @@ def test_refusal_names_the_field_after_its_source(loc, msg, expected) -> None:
 def test_plain_and_bodyless_refusals_are_unchanged(response, expected) -> None:
     """A string detail, no body, and a list without messages read as before."""
     assert _push._detail(response) == expected
+
+
+def test_push_refuses_unknown_org_before_sending_any_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, login: _push.Login
+) -> None:
+    """A 409 from POST /uploads stops `se push` before any target or file upload."""
+    task = make_task(tmp_path / "widget", name="ghost-org/widget")
+    detail = (
+        "Org 'ghost-org' does not exist. Create it under Settings, Task orgs, "
+        "or leave the org out to publish under your own."
+    )
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record every request; refuse POST /uploads with 409."""
+        requests.append(request)
+        if request.url.path.endswith("/identity/current"):
+            return httpx.Response(200, json={"user_id": "dev-contributor"})
+        if request.method == "POST" and request.url.path.endswith("/uploads"):
+            payload = json.loads(request.read())
+            assert payload["task"] == "ghost-org/widget"
+            return httpx.Response(409, json={"detail": detail})
+        raise AssertionError(
+            f"unexpected request after refusal: {request.method} {request.url}"
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+
+    result = runner.invoke(app, ["push", str(task)])
+
+    assert result.exit_code == 1
+    assert detail in result.output
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("GET", "/api/ge/identity/current"),
+        ("POST", "/api/ge/uploads"),
+    ]

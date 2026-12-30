@@ -154,11 +154,19 @@ def org_name_problem(org: str) -> str | None:
     )
 
 
-async def _claim(
+def _missing_org_refusal(org: str) -> str:
+    """Why publishing a new task under an org with no `orgs` row is refused."""
+    return (
+        f"Org {org!r} does not exist. Create it under Settings, Task orgs, "
+        "or leave the org out to publish under your own."
+    )
+
+
+async def _claim_refusal(
     session: AsyncSession, user_id: str, org: str, admin: bool
 ) -> str | None:
-    """Create *org* owned by the user unless another author's non-fork task uses it,
-    since an owner may version every task in the org and forks never supersede."""
+    """Why *user_id* may not claim *org*, or None: checks name shape, another user's
+    id, and whether another author already holds non-fork tasks or drafts there."""
     if (problem := org_name_problem(org)) is not None:
         return problem
     if org != user_id and await session.get(User, org) is not None:
@@ -195,6 +203,16 @@ async def _claim(
                 f"org {org!r} already holds other authors' tasks: "
                 "publish under an org of yours"
             )
+    return None
+
+
+async def _claim(
+    session: AsyncSession, user_id: str, org: str, admin: bool
+) -> str | None:
+    """Create *org* owned by the user unless another author's non-fork task uses it,
+    since an owner may version every task in the org and forks never supersede."""
+    if (refusal := await _claim_refusal(session, user_id, org, admin)) is not None:
+        return refusal
     session.add(Org(name=org, created_by=user_id))
     await session.flush()
     session.add(OrgMember(org=org, user_id=user_id, role="owner", added_by=user_id))
@@ -203,11 +221,17 @@ async def _claim(
 
 
 async def org_refusal(
-    session: AsyncSession, user_id: str, org: str, name: str, *, fork: bool = False
+    session: AsyncSession,
+    user_id: str,
+    org: str,
+    name: str,
+    *,
+    fork: bool = False,
+    claim: bool = True,
 ) -> str | None:
-    """Why the user may not add a version of `org/name`, or None; a new name in an
-    unclaimed org claims it, and a fork kept in its parent's org is never refused."""
-    (refusal,) = await org_refusals(session, user_id, [(org, name, fork)])
+    """Why the user may not add a version of `org/name`, or None; `claim=False` checks
+    new names without locking or writing, deferring existing tasks to finalize."""
+    (refusal,) = await org_refusals(session, user_id, [(org, name, fork)], claim=claim)
     return refusal
 
 
@@ -252,16 +276,25 @@ async def _versions(
 
 
 async def org_refusals(
-    session: AsyncSession, user_id: str, names: Sequence[tuple[str, str, bool]]
+    session: AsyncSession,
+    user_id: str,
+    names: Sequence[tuple[str, str, bool]],
+    *,
+    claim: bool = True,
 ) -> list[str | None]:
     """`org_refusal` for each `(org, name, fork)` in order, reading each fact once for
     the list; names after the first refusal are not decided and answer None."""
     if not names:
         return []
     admin = await _is_admin(session, user_id)
-    await lock_orgs(session, (org for org, _, _ in names))
+    if claim:
+        await lock_orgs(session, (org for org, _, _ in names))
     newest = await _versions(session, [(o, n) for o, n, _ in names], newest=True)
-    first = {} if admin else await _versions(session, list(newest), newest=False)
+    first = (
+        {}
+        if admin or not claim
+        else await _versions(session, list(newest), newest=False)
+    )
     # One statement reads which asked orgs exist and one which hold the user, for any
     # number of orgs.
     unversioned = sorted({org for org, name, _ in names if (org, name) not in newest})
@@ -285,7 +318,7 @@ async def org_refusals(
         refusal: str | None = None
         latest = newest.get((org, name))
         if latest is not None:
-            if admin:
+            if admin or not claim:
                 continue
             # Provenance is fixed at publication, unlike the publisher's role; forks
             # copy their parent's provenance, so a fork is never canonical.
@@ -312,10 +345,17 @@ async def org_refusals(
                 # A fork kept in its parent's org lands without claiming it.
                 if fork:
                     continue
-                refusal = await _claim(session, user_id, org, admin)
-                if refusal is None:
-                    claimed.add(org)
-                    members.add(org)
+                if org == user_id:
+                    refusal = (
+                        await _claim(session, user_id, org, admin)
+                        if claim
+                        else await _claim_refusal(session, user_id, org, admin)
+                    )
+                    if refusal is None:
+                        claimed.add(org)
+                        members.add(org)
+                else:
+                    refusal = _missing_org_refusal(org)
             elif not admin and org not in members:
                 refusal = (
                     f"{org!r} is an organization you are not a member of: publish "
@@ -488,7 +528,7 @@ async def _owned(session: AsyncSession, user_id: str, org: str) -> Org:
 async def create_org(
     session: AsyncSession, user_id: str, name: str, display_name: str | None
 ) -> OrgView:
-    """Claim an unused org name for the user, as a first push would."""
+    """Claim an unused org name for the user under Settings or `POST /orgs`."""
     await _lock_org(session, name)
     if await session.get(Org, name) is not None:
         raise OrgRefused(f"org {name!r} is already taken")

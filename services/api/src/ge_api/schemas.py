@@ -1220,7 +1220,7 @@ class OrgsRead(BaseModel):
 
 
 class OrgCreate(BaseModel):
-    """Claim an unused org name, as a first push under it would."""
+    """Claim an unused org name under Settings, Task orgs or `POST /orgs`."""
 
     name: str
     display_name: str | None = Field(default=None, max_length=200)

@@ -102,7 +102,7 @@ def _session_errors() -> Iterator[None]:
     response_model=UploadSessionRead,
     status_code=status.HTTP_201_CREATED,
     summary="Open a task or trace-group upload from its file list",
-    responses=_refusals(403, 404, 429),
+    responses=_refusals(403, 404, 409, 429),
 )
 async def create_upload(
     body: UploadSessionCreate,

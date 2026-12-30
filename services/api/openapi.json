@@ -19568,7 +19568,7 @@
         "type": "string"
       },
       "OrgCreate": {
-        "description": "Claim an unused org name, as a first push under it would.",
+        "description": "Claim an unused org name under Settings, Task orgs or `POST /orgs`.",
         "properties": {
           "display_name": {
             "anyOf": [
@@ -72266,6 +72266,24 @@
               }
             },
             "description": "No open upload or owned trace folder of the caller's has this id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The task's org or its open draft refuses the push"
           },
           "422": {
             "content": {

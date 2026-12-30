@@ -312,43 +312,77 @@ async def test_a_stranger_cannot_add_a_version_to_another_authors_task(
     assert result[0].startswith("acme/t belongs to another author")
 
 
-async def test_a_new_name_in_an_unclaimed_org_claims_it_for_the_user(
+@pytest.mark.parametrize("role", ["contributor", "admin", "dev"])
+async def test_a_new_name_in_a_missing_org_is_refused_for_contributors_and_admins(
+    locks: AsyncMock, role: str
+) -> None:
+    """An org with no row is refused for everyone and never auto-created."""
+    result, session = await _decide(locks, [("mine", "t", False)], role=role)
+
+    assert result == [
+        "Org 'mine' does not exist. Create it under Settings, Task orgs, "
+        "or leave the org out to publish under your own."
+    ]
+    assert _added(session) == []
+
+
+async def test_a_new_name_in_the_users_own_id_org_claims_it(
     locks: AsyncMock,
 ) -> None:
-    """The claim adds the org and its owner row, and the name is allowed."""
-    result, session = await _decide(locks, [("mine", "t", False)])
+    """The uploader's own user-id org is claimed on first publish with no setup."""
+    result, session = await _decide(locks, [(USER, "t", False)])
 
     assert result == [None]
     assert _added(session) == ["Org", "OrgMember"]
     org = session.add.call_args_list[0].args[0]
-    assert (org.name, org.created_by) == ("mine", USER)
+    assert (org.name, org.created_by) == (USER, USER)
 
 
-async def test_a_busy_org_is_not_claimed_by_a_non_admin_but_is_by_an_admin(
+async def test_a_busy_own_org_is_not_claimed_by_a_non_admin_but_is_by_an_admin(
     locks: AsyncMock,
 ) -> None:
-    """Other authors' tasks stop a non-admin's claim; an admin claims regardless."""
-    refused, ordinary = await _decide(locks, [("busy", "t", False)], busy=True)
-    allowed, admin = await _decide(
-        locks, [("busy", "t", False)], role="admin", busy=True
-    )
+    """Other authors' tasks stop a non-admin's own-org claim; an admin claims it."""
+    refused, ordinary = await _decide(locks, [(USER, "t", False)], busy=True)
+    allowed, admin = await _decide(locks, [(USER, "t", False)], role="admin", busy=True)
 
     assert refused == [
-        "org 'busy' already holds other authors' tasks: publish under an org of yours"
+        f"org {USER!r} already holds other authors' tasks: "
+        "publish under an org of yours"
     ]
     assert _added(ordinary) == []
     assert allowed == [None]
     assert _added(admin) == ["Org", "OrgMember"]
 
 
-async def test_one_claim_covers_every_new_name_in_that_org(locks: AsyncMock) -> None:
-    """After a good claim the org is claimed and the user a member for later names."""
-    names = [("mine", "one", False), ("mine", "two", False)]
+async def test_one_claim_covers_every_new_name_in_the_users_own_org(
+    locks: AsyncMock,
+) -> None:
+    """After claiming the user's own org, later names in that batch reuse it."""
+    names = [(USER, "one", False), (USER, "two", False)]
 
     result, session = await _decide(locks, names)
 
     assert result == [None, None]
     assert _added(session) == ["Org", "OrgMember"]
+
+
+async def test_an_existing_task_in_an_unclaimed_org_keeps_accepting_new_versions(
+    locks: AsyncMock,
+) -> None:
+    """Existing tasks in older unclaimed orgs still version without creating the org."""
+    rows = {("legacy", "t"): _version(contributor=USER)}
+
+    author_result, author_session = await _decide(
+        locks, [("legacy", "t", False)], newest=rows
+    )
+    admin_result, admin_session = await _decide(
+        locks, [("legacy", "t", False)], role="admin", newest=rows
+    )
+
+    assert author_result == [None]
+    assert _added(author_session) == []
+    assert admin_result == [None]
+    assert _added(admin_session) == []
 
 
 async def test_the_asked_orgs_are_locked_once_in_name_order_before_any_read(
@@ -376,12 +410,12 @@ async def test_the_asked_orgs_are_locked_once_in_name_order_before_any_read(
 async def test_a_mixed_batch_reads_each_fact_once_whatever_its_length(
     locks: AsyncMock,
 ) -> None:
-    """Existing, new-in-claimed, fork and new-in-unclaimed names share their reads."""
+    """Existing, new-in-claimed, fork and own-org names share their reads."""
     names: Names = [
         ("acme", "old", False),
         ("acme", "new", False),
         ("parent", "t", True),
-        ("fresh", "t", False),
+        (USER, "t", False),
     ]
 
     result, session = await _decide(
@@ -434,7 +468,7 @@ async def test_an_admin_adds_a_new_name_to_a_claimed_org_without_membership(
 async def test_names_after_the_first_refusal_are_not_decided(locks: AsyncMock) -> None:
     """The first refusal ends the pass: later names answer None and claim nothing."""
     rows = {("acme", "a"): _version(contributor="bob")}
-    names = [("acme", "a", False), ("other", "b", False)]
+    names = [("acme", "a", False), (USER, "b", False)]
 
     result, session = await _decide(locks, names, newest=rows)
 
@@ -442,17 +476,83 @@ async def test_names_after_the_first_refusal_are_not_decided(locks: AsyncMock) -
     assert _added(session) == []
 
 
-@pytest.mark.parametrize(("fork", "added"), [(True, []), (False, ["Org", "OrgMember"])])
+@pytest.mark.parametrize(
+    ("org", "fork", "refused", "added"),
+    [
+        ("parent", True, False, []),
+        ("mine", False, True, []),
+        (USER, False, False, ["Org", "OrgMember"]),
+    ],
+)
 async def test_the_single_refusal_decides_one_name_with_its_fork_flag(
-    locks: AsyncMock, fork: bool, added: list[str]
+    locks: AsyncMock, org: str, fork: bool, refused: bool, added: list[str]
 ) -> None:
-    """A fork in an unclaimed org claims nothing; the same name as a non-fork does."""
+    """A fork in an unclaimed org passes, missing other org refuses, own org claims."""
     session = _world()
 
-    refusal = await orgs.org_refusal(session, USER, "mine", "t", fork=fork)
+    refusal = await orgs.org_refusal(session, USER, org, "t", fork=fork)
 
-    assert refusal is None
+    assert (refusal is not None) is refused
     assert _added(session) == added
+
+
+@pytest.mark.parametrize("role", ["contributor", "admin"])
+async def test_preflight_claim_false_checks_without_locking_or_inserting_rows(
+    locks: AsyncMock, role: str
+) -> None:
+    """Preflight (`claim=False`) refuses missing orgs and checks own org read-only."""
+    missing_session = _world(role=role)
+    missing = await orgs.org_refusal(missing_session, USER, "missing", "t", claim=False)
+    own_session = _world(role=role)
+    own = await orgs.org_refusal(own_session, USER, USER, "t", claim=False)
+    existing_session = _world(role=role, claimed=("acme",), members=("acme",))
+    existing = await orgs.org_refusal(existing_session, USER, "acme", "t", claim=False)
+
+    assert missing == (
+        "Org 'missing' does not exist. Create it under Settings, Task orgs, "
+        "or leave the org out to publish under your own."
+    )
+    assert own is None
+    assert existing is None
+    assert _added(missing_session) == []
+    assert _added(own_session) == []
+    locks.assert_not_awaited()
+
+
+async def test_preflight_claim_false_allows_admin_into_existing_org_without_membership(
+    locks: AsyncMock,
+) -> None:
+    """Preflight keeps admins allowed in existing orgs even without a member row."""
+    admin_session = _world(role="admin", claimed=("acme",))
+    stranger_session = _world(role="contributor", claimed=("acme",))
+
+    assert await orgs.org_refusal(admin_session, USER, "acme", "t", claim=False) is None
+    assert (
+        await orgs.org_refusal(stranger_session, USER, "acme", "t", claim=False)
+        == "'acme' is an organization you are not a member of: publish under one "
+        "of yours, or ask an owner to add you"
+    )
+    locks.assert_not_awaited()
+
+
+async def test_preflight_claim_false_defers_existing_task_checks_to_finalize(
+    locks: AsyncMock,
+) -> None:
+    """Preflight (`claim=False`) defers existing-task checks so identical-byte retries
+    reach finalize; `claim=True` still refuses."""
+    rows = {("acme", "t"): _version(contributor="bob")}
+    preflight_session = _world(newest=rows)
+    finalize_session = _world(newest=rows)
+
+    assert (
+        await orgs.org_refusal(preflight_session, USER, "acme", "t", claim=False)
+        is None
+    )
+    assert preflight_session.execute.await_count == 1
+    assert (
+        await orgs.org_refusal(finalize_session, USER, "acme", "t", claim=True)
+        is not None
+    )
 
 
 async def test_no_name_asked_reads_no_versions() -> None:
