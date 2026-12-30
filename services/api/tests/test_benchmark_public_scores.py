@@ -51,6 +51,7 @@ def test_cli_benchmark_sources_lists_pinned_general_sources(
     expected = {
         "agentvqa": "f3f353d887b1b2c5e683dd983ff2da379e3b82a7",
         "enterprise-bench-l1-l2-v2": "caaa5e633c8c2d9dfd346a339fe7f62a949754b8",
+        "facebook/BigOBench": "bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9",
         "gaia": "b8292cc23aefaee94c94fc8ebff85ed51468c459",
     }
     assert [record["benchmark"] for record in records] == list(expected)
@@ -269,6 +270,40 @@ def test_agentvqa_csv_scales_percent_overall_and_category_splits(
     assert parsed[0].per_model_scores == pytest.approx({"Alpha": 0.4, "Beta": 0.6})
     assert parsed[0].mean_score == pytest.approx(0.5)
     assert parsed[-1].per_model_scores == pytest.approx({"Alpha": 0.4, "Beta": 0.8})
+
+
+def test_bigobench_reads_model_keyed_object_and_scales_pass_at_1(
+    tmp_path: Path,
+) -> None:
+    """Read a model-keyed JSON object into one scaled total split."""
+    artifact = tmp_path / "model_results_for_leaderboard.json"
+    artifact.write_text(
+        json.dumps(
+            {
+                "Model A": {
+                    "time": {"generation": {"pass@1": 46.5}},
+                    "space": {"generation": {"pass@1": 36.6}},
+                },
+                "Model B": {
+                    "time": {"generation": {"pass@1": 5.2}},
+                    "space": {"generation": {"pass@1": 30.4}},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    export = extract_benchmark_public_scores(
+        get_benchmark_public_score_source("facebook/BigOBench"), artifact
+    )
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.split_name == ""
+    assert record.per_model_scores == pytest.approx(
+        {"Model A": 0.465, "Model B": 0.052}
+    )
+    assert record.typical_runtime_sec is None
+    report = json.loads(export.report_json)
+    assert report["model_count"] == 2
+    assert report["total_model_count"] == 2
 
 
 def test_missing_total_score_still_extracts_present_split_scores(

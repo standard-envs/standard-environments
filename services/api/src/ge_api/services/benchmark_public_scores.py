@@ -152,6 +152,7 @@ class BenchmarkPublicScoreFieldMap:
     eligibility_col: str | None = None
     eligible_values: frozenset[str] = frozenset()
     skip_blank_models: bool = False
+    model_key_is_row_key: bool = False
     file_glob: str = "*.yaml"
 
     def __post_init__(self) -> None:
@@ -160,6 +161,8 @@ class BenchmarkPublicScoreFieldMap:
             raise ValueError("runtime_col and runtime_unit must be set together")
         if (self.eligibility_col is None) != (not self.eligible_values):
             raise ValueError("eligibility_col and eligible_values must be set together")
+        if self.model_key_is_row_key and self.records_key is not None:
+            raise ValueError("model_key_is_row_key reads the whole document")
         _label(self.model_col, "model_col")
         _label(self.score_col, "score_col")
         for optional_col in (self.runtime_col, self.records_key, self.eligibility_col):
@@ -376,11 +379,15 @@ _UniqueKeySafeLoader.add_constructor(
 
 
 def _unpack_document(
-    payload: object, records_key: str | None, label: str
+    payload: object, records_key: str | None, label: str, model_key_is_row_key: bool
 ) -> Iterator[_Row]:
     """Yield row mappings from a decoded JSON or YAML document."""
     if records_key is not None:
         payload = _array(_value(_object(payload, label), records_key), records_key)
+    if model_key_is_row_key:
+        for model, row in _object(payload, label).items():
+            yield {**_object(row, f"{label} entry"), "model": _model_label(model)}
+        return
     if isinstance(payload, list):
         for row in payload:
             yield _object(row, f"{label} row")
@@ -388,9 +395,13 @@ def _unpack_document(
         yield _object(payload, f"{label} row")
 
 
-def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
+def _single_file_rows(
+    path: Path, records_key: str | None, model_key_is_row_key: bool
+) -> Iterator[_Row]:
     """Decode one local Parquet, CSV, TSV, JSON, JSONL, or YAML file."""
     suffix = path.suffix.lower()
+    if model_key_is_row_key and suffix not in (".json", ".yaml", ".yml"):
+        raise ValueError("model_key_is_row_key requires a JSON or YAML file")
     if records_key is not None and suffix not in (".json", ".yaml", ".yml"):
         raise ValueError("records_key requires a JSON or YAML file")
     if suffix == ".parquet":
@@ -434,7 +445,9 @@ def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
                 payload = json.load(file, object_pairs_hook=_unique_object_pairs)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"invalid JSON leaderboard file: {exc}") from exc
-        yield from _unpack_document(payload, records_key, "JSON document")
+        yield from _unpack_document(
+            payload, records_key, "JSON document", model_key_is_row_key
+        )
         return
     if suffix in (".yaml", ".yml"):
         with path.open(encoding="utf-8-sig") as file:
@@ -442,7 +455,9 @@ def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
                 payload = yaml.load(file, Loader=_UniqueKeySafeLoader)
             except yaml.YAMLError as exc:
                 raise ValueError(f"invalid YAML leaderboard file: {exc}") from exc
-        yield from _unpack_document(payload, records_key, "YAML document")
+        yield from _unpack_document(
+            payload, records_key, "YAML document", model_key_is_row_key
+        )
         return
     raise ValueError(f"unsupported benchmark leaderboard input format: {suffix!r}")
 
@@ -465,9 +480,13 @@ def _input_rows(path: Path, mapping: BenchmarkPublicScoreFieldMap) -> Iterator[_
         if not files:
             raise ValueError(f"no matching files in directory: {path}")
         for file_path in files:
-            yield from _single_file_rows(file_path, mapping.records_key)
+            yield from _single_file_rows(
+                file_path, mapping.records_key, mapping.model_key_is_row_key
+            )
         return
-    yield from _single_file_rows(path, mapping.records_key)
+    yield from _single_file_rows(
+        path, mapping.records_key, mapping.model_key_is_row_key
+    )
 
 
 def _json_line(payload: object) -> str:
@@ -596,6 +615,8 @@ _ENTERPRISE_BENCH_REVISION = "caaa5e633c8c2d9dfd346a339fe7f62a949754b8"
 _ENTERPRISE_BENCH_ENTRIES = "leaderboard/entries"
 _AGENTVQA_REVISION = "f3f353d887b1b2c5e683dd983ff2da379e3b82a7"
 _AGENTVQA_RESULTS = "docs/assets/results.csv"
+_BIGOBENCH_REVISION = "bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9"
+_BIGOBENCH_RESULTS = "docs/data/model_results_for_leaderboard.json"
 
 BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
     (
@@ -650,6 +671,27 @@ BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
                 eligibility_col="status",
                 eligible_values=frozenset({"display"}),
                 file_glob="*.yaml",
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="facebook/BigOBench",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://raw.githubusercontent.com/facebookresearch/BigOBench/"
+                f"{_BIGOBENCH_REVISION}/{_BIGOBENCH_RESULTS}"
+            ),
+            source_revision=_BIGOBENCH_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_BIGOBENCH_RESULTS,
+            notes=(
+                "20 models keyed by name; time.generation.pass@1 on [0, 100] "
+                "scaled /100, other score groups unread, no runtime column."
+            ),
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="model",
+                score_col="time.generation.pass@1",
+                score_scale=ScoreScale(0.0, 100.0),
+                model_key_is_row_key=True,
             ),
         ),
         BenchmarkPublicScoreSourceSpec(
