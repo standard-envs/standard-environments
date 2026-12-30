@@ -4,6 +4,23 @@ title: "ADR-0124: Every page reads from Zero, the API keeps the writes"
 description: "Page display reads come from authorized Zero projections. The API keeps writes, session and token exchange, file bytes, live discovery, ranked search, event transports and programmatic clients."
 tags: [adr, zero, display]
 timestamp: "2026-12-30"
+sources:
+  - "web/src/app/(app)/layout.tsx"
+  - "web/src/lib/early-mint.ts"
+  - "web/src/lib/live-events.tsx"
+  - "web/src/data/trial-stream.ts"
+  - "services/api/src/ge_api/routers/identity.py"
+  - "services/api/src/ge_api/routers/sync_reads.py"
+  - "services/api/src/ge_api/routers/trials.py"
+  - "services/api/src/ge_api/routers/agents.py"
+  - "services/api/src/ge_api/routers/judges.py"
+  - "services/api/src/ge_api/routers/tasks.py"
+  - "services/api/src/ge_api/routers/task_qa_sessions.py"
+  - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "services/api/src/ge_api/services/dataset_filters.py"
+  - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
+  - "cli/src/ge_cli/_task_io.py"
+  - "packages/plugins/run-analysis/src/scripts/ra_fetch.py"
 status: stable
 related:
   - "okf/adrs/adr-0027-harness-catalog-through-zero.md"
@@ -21,7 +38,17 @@ links:
 
 # ADR-0124: Every page reads from Zero, the API keeps the writes
 
+## Context
+
+Page reads of stored data grew up route by route, some through Zero and some
+still through the API, and the research audit behind
+[STA-1916](https://linear.app/standard-environments/issue/STA-1916) found no
+written rule for which is which. The ruling this records settles it.
+
 ## Decision
+
+The decision is accepted and its rollout is open: a reader sees `stable` here
+for the rule, and the Rollout section for the reads that still move.
 
 Recorded from the principal's ruling on
 [STA-1867](https://linear.app/standard-environments/issue/STA-1867)
