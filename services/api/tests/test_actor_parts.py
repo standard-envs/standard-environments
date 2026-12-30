@@ -56,6 +56,7 @@ from ge_api.services.actor_parts import actor_rows
 from ge_api.services.retained_metrics import estimate_retained_cost
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, StoredTree
 from ge_core.harbor.team_evidence import step_records
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 
 
 def _span(start: int, end: int) -> dict[str, str]:
@@ -508,6 +509,24 @@ def test_a_step_that_a_seat_left_a_session_alone_in_counts_as_its_work(
     assert _picked(rows[("a", "dev")], *names) == ("available", 1, 0.1, 1, 100)
     assert _picked(rows[("b", "dev")], *names) == ("unavailable", *[None] * 3, 300)
     assert _picked(rows[("", "dev")], *names) == ("unavailable", *[None] * 3, 200)
+
+
+def test_a_trace_that_says_it_covers_a_part_of_its_run_is_unread(
+    tmp_path: Path,
+) -> None:
+    """As `combine_trajectories` marks one when it lacks a source. Added up with a whole
+    trace it failed the trial's save, or passed for the rest."""
+    covers = {"observed_trajectories": 1, "total_trajectories": 2}
+    part = {**DEV_BUILD, "extra": {RETAINED_METRICS_KEY: covers}}
+    traces = {"a": DEV_BUILD, "b": part}
+    _write(
+        tmp_path, {f"steps/{s}/agent/dev/trajectory.json": t for s, t in traces.items()}
+    )
+    rows = _extract(tmp_path, _steps("a", "b"))
+    names = ("status", "turns", "tool_calls")
+    assert _picked(rows[("a", "dev")], *names) == ("available", 2, 1)
+    for key in (("b", "dev"), ("b", ""), ("", "dev")):
+        assert _picked(rows[key], *names) == ("unavailable", None, None)
 
 
 def test_a_trial_with_too_much_to_list_keeps_its_steps_and_no_seats_figures(

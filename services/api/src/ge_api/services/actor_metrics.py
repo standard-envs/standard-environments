@@ -466,7 +466,8 @@ class ActorPass:
         if step and seat:
             # Its counts are kept again in its step's document and in its seat's.
             size += 2 * (size - len(json.dumps(compact.get("trace_steps"))))
-        if size <= self.room:
+        # One that says it covers a part of its run is unread: no sum may take it whole.
+        if compact["trace_status"] == "available" and size <= self.room:
             self.room -= size
             trace.document = compact
 

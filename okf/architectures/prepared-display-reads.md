@@ -240,8 +240,9 @@ row is stored, and each seat's row has no figures. The same holds when the listi
   `MAX_TRIAL_BYTES` (128 MiB), of which each seat of each step takes 4 KiB first (`PAIR_BYTES`). When these do not
   fit, no `step_seat` row is stored, a seat's row has no figures and a step's row has Harbor's.
   Each trajectory is priced as it is read, so none of its calls stay in memory.
-- `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of
-  `trace_metrics.check_projection_limits`, still gives its tokens and cost. Such a row never replaces an `available`
+- `status` is `unavailable` for a row with no kept document. A trajectory past that limit, past the limits of
+  `trace_metrics.check_projection_limits`, or that says it covers a part of its run (`_ge_retained_metrics`), still gives
+  its tokens and cost. Such a row never replaces an `available`
   one, so a `seat` or `phase` row that a trace filled outlives its files. A `step_seat` row is deleted once its step's
   files and result no longer show the seat.
 - The score drain owns the three first-token columns

@@ -14,11 +14,11 @@
   details: "STA-1839-C: the session's pair is stored and shown while a seat has no gateway pair."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-c-step-seat-metrics"
-  at: "2026-12-30T03:21:16.859074Z"
+  at: "2026-12-30T03:29:50.433526Z"
   kind: reread
   status: pass
-  method: "Read the section on seat and step metrics, except its last paragraphs on revisions and backfill, after merging it with STA-1840's text, against _document_figures, _compact_actor_document and ActorPass.row in actor_metrics.py and _merged_document in actor_parts.py. actor_rows, PartReader, agent_paths and list_agent_files, unchanged by the rebase, were read before it. The rest of the note was not re-read."
-  details: "STA-1839-C on top of STA-1840: rows for each step and each seat of a step; the stored summary also keeps the session's first-token pair, and a skill or server used in several steps counts once."
+  method: "Read the section on seat and step metrics, except its last paragraphs on revisions and backfill, after merging it with STA-1840's text, against _document_figures, _compact_actor_document and ActorPass.row in actor_metrics.py and _merged_document in actor_parts.py; then its bullet on status after its last edit, against ActorPass.observe. actor_rows, PartReader, agent_paths and list_agent_files were read before the rebase, which did not change them. The rest of the note was not re-read."
+  details: "STA-1839-C on top of STA-1840: rows for each step and each seat of a step; the stored summary also keeps the session's first-token pair; a skill or server used in several steps counts once; a trace that says it covers a part of its run is unread."
 - note: "okf/adrs/adr-0111-team-agent-analytics.md"
   by: "claude/sta-1839-c-step-seat-metrics"
   at: "2026-12-30T03:21:20.052368Z"

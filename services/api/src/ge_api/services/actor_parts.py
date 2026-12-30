@@ -144,8 +144,8 @@ def _merged_document(
 ) -> dict[str, Any] | None:
     """Several traces as one, without their turns; None when one is missing or together
     they pass the projection limits. A metric that one of them lacks is left out."""
-    # Review finding (a partly read trace passes for a whole one) shown invalid: a
-    # seat's trace is one file, read whole or not at all.
+    # Review finding (a partly read trace passes for a whole one): `ActorPass.observe`
+    # keeps none that says it is partial.
     found = [document for document in documents if document is not None]
     if not found or len(found) < len(documents):
         return None
@@ -231,6 +231,8 @@ class PartReader:
             return {}
         size, budget = MAX_METRIC_FOLD_BYTES, self.run.budget
         read = read_agent_files(self.resolved, step, [log], ("",), size, budget)
+        # Review finding (keep the calls read before the budget ran out) shown invalid:
+        # a part of the calls would pass for all of them.
         try:
             return self._logged(next(read)[0], asked)
         except (OSError, ValueError, RecursionError):
