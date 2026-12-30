@@ -1,0 +1,48 @@
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:29:14.366851Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores passages against revisions 870a4f16be37 and 870b4f16be38, the grant model, round_inputs and the public worker. Compared pass three with the PostgreSQL trigger definitions. Other sections were not reverified."
+- note: "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:29:14.366851Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores passages against revisions 870a4f16be37 and 870b4f16be38, the grant model, round_inputs and the public worker. Compared pass three with the PostgreSQL trigger definitions. Other sections were not reverified."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:29:14.366851Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores passages against revisions 870a4f16be37 and 870b4f16be38, the grant model, round_inputs and the public worker. Compared pass three with the PostgreSQL trigger definitions. Other sections were not reverified."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:30:23.781223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for authorized_benchmark_rounds, AuthorizedBenchmarkRounds, public_benchmark_round, STA-870, ADR-0126, analyze-board.md and db/tables/__init__.py. Compared references with the rounds export and pass-three note changes. Did not reread these notes in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:30:23.781223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for authorized_benchmark_rounds, AuthorizedBenchmarkRounds, public_benchmark_round, STA-870, ADR-0126, analyze-board.md and db/tables/__init__.py. Compared references with the rounds export and pass-three note changes. Did not reread these notes in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:30:23.781223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for authorized_benchmark_rounds, AuthorizedBenchmarkRounds, public_benchmark_round, STA-870, ADR-0126, analyze-board.md and db/tables/__init__.py. Compared references with the rounds export and pass-three note changes. Did not reread these notes in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:30:23.781223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for authorized_benchmark_rounds, AuthorizedBenchmarkRounds, public_benchmark_round, STA-870, ADR-0126, analyze-board.md and db/tables/__init__.py. Compared references with the rounds export and pass-three note changes. Did not reread these notes in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-870-p3a"
+  at: "2026-12-30T10:30:23.781223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for authorized_benchmark_rounds, AuthorizedBenchmarkRounds, public_benchmark_round, STA-870, ADR-0126, analyze-board.md and db/tables/__init__.py. Compared references with the rounds export and pass-three note changes. Did not reread these notes in full."

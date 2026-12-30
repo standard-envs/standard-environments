@@ -1,12 +1,14 @@
 ---
 type: adr
-title: "ADR-0126: Withdraw public custom benchmark rounds at commit"
-description: "Give the signed-in Run scores answer a separate grant and revoke it in pass 3 when its inputs change."
+title: "ADR-0126: Withdraw custom benchmark rounds at commit"
+description: "Revoke public and audience-specific Run scores grants together in pass 3 when their inputs change."
 resource: "services/api/migrations/versions/20261230_public_benchmark_rounds.py"
 tags: [adr, database, postgres, triggers, leaderboard, custom-benchmarks]
 status: stable
 timestamp: "2026-12-30"
 sources:
+  - "services/api/migrations/versions/20261230_authorized_benchmark_rounds.py"
+  - "services/api/tests/test_authorized_benchmark_rounds.py"
   - "services/api/migrations/versions/20261230_public_benchmark_rounds.py"
   - "services/api/src/ge_api/db/tables/stored_rounds.py"
   - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
@@ -28,7 +30,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-870"
 ---
 
-# ADR-0126: Withdraw public custom benchmark rounds at commit
+# ADR-0126: Withdraw custom benchmark rounds at commit
 
 A held ungraded trial can become owner-only while the benchmark stays public,
 the scores stay the same and the group revision stands still. A grant to read
@@ -50,6 +52,12 @@ failure payload, or incomplete result leaves no answer. A complete empty page
 has total zero and limit one. REST keeps its caller, window, group filter and
 live fallback.
 
+Revision `870b4f16be38` adds `authorized_benchmark_rounds` alongside the
+public answer. Each benchmark and audience key can hold one complete answer
+with its own priority, page version and proof fields. Priority 4 requires an
+organization ID. Other priorities leave it null. The migration creates the
+table empty. The worker and Zero still publish the public answer alone.
+
 ## Withdrawal
 
 Revision `870a4f16be37` seeds requests for existing live public headers. Its
@@ -68,12 +76,22 @@ arms so a new execution, grade or permission can change a denied answer.
 A truncate loses the old IDs, so it targets the benchmarks known through
 grants, requests or watches.
 
+Revision `870b4f16be38` captures benchmark and task share changes by resource
+and recipient. Changing `can_edit` alone leaves the read grant intact.
+A benchmark share targets the benchmark and other pages that watch it.
+Organization membership changes target the organization and the user's
+pages. Organization kind, account role, task contributor, group, job and
+trial submitters, and organization assignments on benchmarks, tasks, groups
+and jobs also enter the comparisons.
+
 After the revision upsert in [pass 3](adr-0054-deferred-settlement-lock-order.md),
 pending work takes transaction advisory lock `(870, 1)`. The following READ
-COMMITTED statement matches targets, deletes their grants and replaces each
+COMMITTED statement matches targets, deletes grants from both tables and replaces each
 outstanding request in `public_benchmark_round_asks` with a fresh sequence,
-including when the grant was already absent. The four tables have no foreign
-keys to lock earlier sources. Request writes wake the page-key consumer at commit.
+including when the grant was already absent. Archiving withdraws both
+kinds of grant because the set of runs the reader can see may change.
+The rounds projection has no foreign keys to lock earlier sources.
+Request writes wake the page-key consumer at commit.
 
 ## Register before answering
 
@@ -82,6 +100,11 @@ benchmark with a stored header, it lists dependencies in a read-only
 repeatable snapshot. It watches the held tasks' families even when the
 score queue is empty. A new queue entry can change the answer's flags
 without changing the header.
+
+Include groups outside the stored page when checking for extra runs.
+Watch the organizations of the benchmark, related groups, jobs and task
+versions even without a current membership. Include regrades and their
+source jobs so a task change or a new draft binding can revoke the answer.
 
 If any dependency lacks a watch, the worker adds the missing watches,
 keeps the existing ones and advances `request_seq`. That update wakes a

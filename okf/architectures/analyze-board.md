@@ -13,6 +13,8 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/migrations/versions/20261230_public_benchmark_rounds.py"
+  - "services/api/migrations/versions/20261230_authorized_benchmark_rounds.py"
+  - "services/api/tests/test_authorized_benchmark_rounds.py"
   - "services/api/tests/test_public_benchmark_rounds.py"
   - "services/api/src/ge_api/routers/analyze_status_http.py"
   - "services/api/src/ge_api/services/analyze_statistics.py"
@@ -195,8 +197,9 @@ coverage columns (`coverage_group_ids`, `coverage_group_revisions`, `coverage_om
 captured in one statement (`run_group_freshness.capture_rounds_coverage`) from private
 FK-free `run_group_revisions` counters maintained in [ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md)
 pass 3. After that upsert, the same marker step withdraws affected public
-rounds grants and requests fresh answers. The control worker checks each
-request against the stored header before it publishes a replacement
+and audience-specific rounds grants and requests fresh answers. The control
+worker checks each request against the stored header before it publishes
+a replacement public answer
 ([ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)).
 Since STA-868B the Run scores GET checks access, rows and flags in one
 read-only repeatable snapshot. On a live published benchmark, Run scores checks
