@@ -2630,7 +2630,8 @@ within 1,300 px of the screen asks for the later parts (`useZeroLaterParts`); on
 a closed fold does not ask until the fold opens. They are joined (`withLater`) only when the SHA-256 of
 their part names and digests is the board's `first_view.later` (`laterDigest`). Opening By Role /
 Seat Viability, a breakdown or the comparison picker also asks for those parts when the board
-declares `first_view.team_later`. That digest covers the stored `team_seats`, `team_roles`,
+declares `first_view.team_later`. Returning to a selected role or breakdown panel requests the
+parts if another group has since become the target of the later request. That digest covers the stored `team_seats`, `team_roles`,
 `team_seat_tasks` and `workflow_steps` parts. The client checks both digests against the same delivery.
 A result counts only for the parts it was taken of. Until they match, a page that has already drawn
 this board's values keeps that board whole; any other page keeps the loading lines.
@@ -2746,7 +2747,8 @@ building or error state.
 
 Metrics opens Team Comparison when `workflow_modes` includes team. It uses the usual cards,
 including configuration TTFT, and draws roster labels from `configurations[*].team`. The selected
-lineup opens its roster. The paired-gap tooltips show both runtimes and name changed seats.
+lineup opens its roster. The paired-gap tooltips show both runtimes and name the stored match's
+changed seat when the pair matches. Other pairs compare their displayed seat runtimes.
 The comparison picker offers a pair for each stored matched substitution whose lineups are on the board.
 
 By Role / Seat Viability filters the stored `team_roles.appearances` rows without regrouping
@@ -2754,7 +2756,9 @@ their statistics. With filters set, a matched pair appears when the changed seat
 matches every filter. Matched Substitutions shows the server's per-measure shared task counts,
 both team values and their delta. Role and seat team rewards are labeled as team outcomes.
 Seat failure rate is startup failures, errors and timeouts divided by stored seat trial count.
-Compared role rows with different harnesses omit the shell-derived mix and read-to-edit ratio.
+Role rows with different harnesses, including a mix of known and unknown harnesses, omit the
+read, search and run shares and read-to-edit ratio. Team Comparison uses the same harness
+comparison for its shell-derived rankings and keeps the lineup ordering in Tool mix when harnesses differ.
 
 Member Breakdown draws seat rollups, optional named tool-call summaries for skills and MCP,
 and per-task means from `team_seat_tasks`. Sparse task indices select the task keys for each

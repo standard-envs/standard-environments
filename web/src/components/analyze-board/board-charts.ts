@@ -597,9 +597,11 @@ export function headToHead(v: View): Built {
   const kind = (r: { ci_low: number | null; p_holm?: number | null }) => (bad(r.ci_low) ? "Paired t" : isMatched(v.m) && pHolm(r.p_holm) !== undefined ? "Adjusted paired t" : "95% paired t");
   /** A lineup's seats with the lineup's label to distinguish the two sides of a pair. */
   const roster = (id: string): [string, string][] => rosterLines(v.m.cfg[id].team).map(([seat, runtime]) => [`${v.m.label[id]} · ${seat}`, runtime]);
-  /** The declared seats that differ for the pair represented by this mark. */
+  /** Use the stored match's seat, or compare the pair's displayed runtimes. */
   const changes = (a: string, b: string): [string, string][] => {
-    const changed = changedSeats(v.m.cfg[a].team, v.m.cfg[b].team);
+    const match = v.m.d.team_roles?.matched_substitutions?.find(({ config_a, config_b }) =>
+      (config_a === a && config_b === b) || (config_a === b && config_b === a));
+    const changed = match ? [match.seat_name] : changedSeats(v.m.cfg[a].team, v.m.cfg[b].team);
     return changed.length ? [["Changed seats", changed.join(", ")]] : [];
   };
   if (one(v)) {
@@ -615,6 +617,7 @@ export function headToHead(v: View): Built {
       yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${gapN(r)}  ${pHolm(r.p_holm) !== undefined ? `${pIs(r.p_holm)} Holm` : `${rawP(r)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
       tooltip: tooltip(v, { formatter: (p: Params) => {
         const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], w = wtl(r);
+        // tip adds the named lineup's roster after the baseline roster supplied here.
         return tip(v, r.b, [...changes(r.a, r.b), ["Gap", gapN(r)], [`${kind(r)} interval`, interval(r)], ["Paired t p", rawP(r, fp)],
           ["Holm-adjusted p", pHolm(r.p_holm) !== undefined ? fp(r.p_holm) : "not in the family"], ["Smallest detectable gap", fmt("p", r.mde)],
           ["Shared tasks", String(r.n)], ["Won · tied · lost", w ? `${w.a_wins} · ${w.ties} · ${w.b_wins}` : "–"], ...roster(r.a)], "gap");

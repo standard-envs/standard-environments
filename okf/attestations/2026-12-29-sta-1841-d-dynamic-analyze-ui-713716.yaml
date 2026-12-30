@@ -96,3 +96,17 @@
   status: pass
   method: "Read the ADR-0089 deferred-parts decision, Analyze board workflow and REST redaction passages, and the docs-authoring Analyze guide entry. Checked zero-reads.tsx:1514\u20131545, analyze_stats.py:6235\u20136273, analyze_team.py:710\u2013726, analyze-team.ts:98\u2013105, and team-member-breakdown.tsx:55\u201396,125\u2013136. Other sections were outside this reread."
   details: "Preserves the authorized grant reader and documents pooled step labels and the selector when the stored step lists are withheld."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-30T10:45:51.730113Z"
+  kind: reread
+  status: pass
+  method: "Read Analyze board deferred and workflow sections, and the docs-authoring guide entry. Checked AnalyzeBoard restored scope and requested key at analyze-board.tsx:430\u2013436,554\u2013564, the harness comparison at board-model.ts:22\u201332, board-cards.tsx:91\u201394,275\u2013277 and team-role-viability.tsx:42\u201344, the shell column registry at team-actor-metrics.tsx:29\u201346, and the pair display at board-charts.ts:595\u2013624,656\u2013660. Other sections were outside this reread."
+  details: "Records restored workflow demand, known and unknown harness comparability, and use of the producer match when naming changed seats."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-30T10:45:51.730113Z"
+  kind: reread
+  status: pass
+  method: "Read Analyze board deferred and workflow sections, and the docs-authoring guide entry. Checked AnalyzeBoard restored scope and requested key at analyze-board.tsx:430\u2013436,554\u2013564, the harness comparison at board-model.ts:22\u201332, board-cards.tsx:91\u201394,275\u2013277 and team-role-viability.tsx:42\u201344, the shell column registry at team-actor-metrics.tsx:29\u201346, and the pair display at board-charts.ts:595\u2013624,656\u2013660. Other sections were outside this reread."
+  details: "Records restored workflow demand, known and unknown harness comparability, and use of the producer match when naming changed seats."

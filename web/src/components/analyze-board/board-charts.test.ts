@@ -2231,5 +2231,40 @@ it.each(["matrix", "forest"])("names changed seats and both runtimes in a team g
   expect(body.textContent).toMatch(/Changed seats:?\s*reviewer/);
   expect(body.textContent).toContain("gpt-review");
   expect(body.textContent).toContain("claude-review");
-  expect(body.textContent).toContain("gpt-builder");
+  expect(body.textContent?.match(/gpt-builder/g)).toHaveLength(2);
+});
+
+it.each(["b-rank", "b-task"])("a team with an unknown seat CLI omits shell measures from %s", (id) => {
+  const { m: { d } } = readers(["team-harness", "codex"]);
+  const [team, solo] = d.configurations;
+  const card = CARDS.find((entry) => entry.id === id)!;
+  /** Give the team one known CLI and vary the other seat's recorded runtime. */
+  const offered = (cli: string | null) => {
+    const configurations = [{ ...team, team: { lineup_label: "Team", n_seats: 2,
+      seats: { reviewer: { cli: "codex" }, builder: { cli } } } }, solo];
+    const v = patched({ ...d, configurations });
+    return [...card.list!(v, null), ...card.flat!(v)].sort();
+  };
+  expect(offered("codex")).toEqual([...SHELL_READS, ...COUNTED].sort());
+  expect(offered("claude-code")).toEqual([...COUNTED].sort());
+  expect(offered(null)).toEqual([...COUNTED].sort());
+});
+
+it.each(["c0", "c1"])("names the matched changed seat for gap direction %s with equal displayed runtimes", (baseline) => {
+  const configurations = stored.configurations.map((config, index) => ({
+    ...config,
+    team: { lineup_label: index ? "Second team" : "First team", n_seats: 2, seats: {
+      reviewer: { cli: "codex", model: "openai/gpt-review" },
+      builder: { cli: "codex", model: "openai/gpt-builder" },
+    } },
+  }));
+  const v = patched({ configurations, team_roles: { appearances: [], matched_substitutions: [
+    { config_a: "c0", config_b: "c1", seat_name: "reviewer", fixed_seats: 1,
+      metrics: { reward: { shared_tasks: 3, mean_a: 0.3, mean_b: 0.5, delta: 0.2 } } },
+  ] } });
+  const html = tooltipHtml(headToHead({ ...v, lineup: [baseline] }).opt);
+  const body = new DOMParser().parseFromString(html, "text/html").body;
+  expect(body.textContent).toMatch(/Changed seats:?\s*reviewer/);
+  expect(body.textContent?.match(/gpt-review/g)).toHaveLength(2);
+  expect(body.textContent?.match(/gpt-builder/g)).toHaveLength(2);
 });

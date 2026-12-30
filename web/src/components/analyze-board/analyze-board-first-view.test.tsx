@@ -808,3 +808,56 @@ it("displays the verified team figures from a private authorized grant", async (
   expect(await screen.findByText("271 ms")).toBeVisible();
   expect(paths).toEqual([]);
 });
+
+it("requests the deferred member breakdown again when returning to its group", async () => {
+  const paths = serve();
+  const client = fresh();
+  const another = { ...SHARED, groupId: "22222222-2222-4222-8222-222222222222" };
+  const otherSelection = { ...SELECTION, groupId: another.groupId };
+  const ownValues = { publicValues: SELECTION };
+  const { rerender } = render(page(client, SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", teamFirst());
+  await screen.findByRole("tab", { name: "Member Breakdown" });
+  fireEvent.click(screen.getByRole("tab", { name: "Member Breakdown" }));
+  const former = await opens(ownValues);
+  expect(screen.getByText("Loading workflow measures…")).toBeVisible();
+
+  rerender(page(client, another));
+  await opens({ publicView: otherSelection });
+  await act(async () => {
+    listenerOf({ publicView: otherSelection })({ status: STATUS, parts: VIEW, judgeParts: [] }, "complete");
+  });
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  near(byTask());
+  await opens({ publicValues: otherSelection });
+
+  rerender(page(client, SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", teamFirst());
+  expect(await screen.findByRole("tab", { name: "Member Breakdown", selected: true })).toBeVisible();
+  expect(listenerOf(ownValues)).not.toBe(former);
+  await grants("publicValues", [...LATER, TEAM_PART]);
+  expect(await screen.findByLabelText("Seat")).toHaveValue("reviewer");
+  expect(paths).toEqual([]);
+});
+
+it("omits shell measures when role appearances mix known and unknown CLIs", async () => {
+  const answer = teamRest();
+  const [known, other] = answer.board.team_roles.appearances;
+  const appearances = [
+    { ...known, read_edit_ratio: 2, tool_mix: { read: 0.6, edit: 0.4 } },
+    { ...other, cli: null, read_edit_ratio: 1, tool_mix: { read: 0.5, edit: 0.5 } },
+  ];
+  const board = { ...answer.board, team_roles: { ...answer.board.team_roles, appearances } };
+  await openTeamRest({ ...answer, board });
+  openRoles();
+  fireEvent.change(screen.getByLabelText("Measures"), { target: { value: "Behaviour" } });
+  const table = screen.getByRole("table", { name: "All Appearances" });
+  expect(within(table).getByRole("columnheader", { name: "Tool mix · edit" })).toBeVisible();
+  expect(within(table).queryByRole("columnheader", { name: "Read-to-edit ratio" })).toBeNull();
+  expect(within(table).queryByRole("columnheader", { name: "Tool mix · read" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Harness"), { target: { value: "codex" } });
+  expect(within(table).getByRole("columnheader", { name: "Read-to-edit ratio" })).toBeVisible();
+  expect(within(table).getByRole("columnheader", { name: "Tool mix · read" })).toBeVisible();
+});

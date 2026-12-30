@@ -559,11 +559,9 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const [workflowChoice, setWorkflowChoice] = useState<{ scope: string; view: WorkflowView }>();
   if (masked && workflowChoice) setWorkflowChoice(undefined);
   const workflowView = workflow && workflowChoice?.scope === workflowScope ? workflowChoice.view : "comparison";
-  /** Select a workflow panel and request its existing deferred data. */
-  const chooseWorkflow = (view: WorkflowView) => {
-    setWorkflowChoice({ scope: workflowScope, view });
-    if (view !== "comparison" && stored?.first_view?.team_later) ask();
-  };
+  if (workflowView !== "comparison" && stored?.first_view?.team_later && asked !== keptKey) ask();
+  /** Select a workflow panel for the current board and access scope. */
+  const chooseWorkflow = (view: WorkflowView) => setWorkflowChoice({ scope: workflowScope, view });
   const earlyModel = useMemo(() => (early ? buildModel(early.board) : null), [early]);
   const m = useMemo(() => (stored && stored !== early?.board ? buildModel(stored) : earlyModel), [stored, early, earlyModel]);
   const laterValues = useMemo(() => ({ ask, error: laterError, values: m?.hasValues ? m : undefined }), [ask, laterError, m]);

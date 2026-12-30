@@ -2,7 +2,7 @@ import { useState } from "react";
 import { MATCH_MEASURES, type ActorMeasureGroup, type TeamAppearance, type TeamMatch } from "@/data/analyze-team";
 import { displayModelName } from "@/lib/self-hosted";
 import { ChoiceCard, useCardChoice } from "./card-choices";
-import type { Model } from "./board-model";
+import { harnessesDiffer, type Model } from "./board-model";
 import { MetricGroup, measureColumns, workflowSelect, workflowValue } from "./team-actor-metrics";
 
 const FACETS = { role: "Role", cli: "Harness", model: "Model", reasoning: "Reasoning" } as const;
@@ -41,7 +41,7 @@ function MatchedSubstitutions({ rows, model }: { rows: TeamMatch[]; model: Model
 /** The role bucket retains its shipped dimensions when filters hide other buckets. */
 function Appearances({ rows }: { rows: TeamAppearance[] }) {
   const [group, choose] = useCardChoice<ActorMeasureGroup>("metrics", "Time and speed");
-  const columns = measureColumns(rows, group, new Set(rows.map((row) => row.cli).filter(Boolean)).size > 1);
+  const columns = measureColumns(rows, group, harnessesDiffer(rows.map((row) => row.cli)));
   return <div className="space-y-3">
     <MetricGroup group={group} choose={choose} />
     {rows.length ? <div className="overflow-auto">

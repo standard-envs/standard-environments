@@ -19,13 +19,17 @@ export const isMatched = (m: Model): boolean => m.d.matched_intervals === true;
     on 2026-12-22 (STA-1218) RandomBench drew 0.67 precision for all 16 groups from 3 of their 362 tasks. */
 export const coversHalf = (n: number, of: number): boolean => of > 0 && 2 * n >= of;
 
-/** Whether *m*'s run groups run more than one harness, or one of them merges several (the API labels it `Mixed (…)`), so a measure
-    each harness records its own way ranks none of them. */
+/** Compare harness identities, keeping an unknown runtime distinct from a known one. */
+export function harnessesDiffer(harnesses: readonly (string | null | undefined)[]): boolean {
+  return new Set(harnesses.map((harness) => harness || null)).size > 1;
+}
+
+/** Whether run groups or their seats differ in harness, including groups labeled `Mixed (…)`. */
 export const mixesHarnesses = (m: Model): boolean =>
-  new Set(m.ids.flatMap((id) => {
-    const c = m.cfg[id], clis = Object.values(c.team?.seats ?? {}).flatMap((seat) => seat.cli ?? []);
+  harnessesDiffer(m.ids.flatMap((id) => {
+    const c = m.cfg[id], clis = Object.values(c.team?.seats ?? {}).map((seat) => seat.cli);
     return clis.length ? clis : [c.harness];
-  })).size > 1 || m.ids.some((id) => m.cfg[id].harness.startsWith("Mixed ("));
+  })) || m.ids.some((id) => m.cfg[id].harness.startsWith("Mixed ("));
 
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's reward dimensions carry no entry: they show under the grader's names. */
