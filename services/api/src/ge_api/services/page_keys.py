@@ -301,7 +301,7 @@ def _granted(board_ids: Collection[UUID]) -> sa.Select[Any]:
             )
         ),
         # A task that is gone hides nothing, as `viewer_sees_every_task` answers. Only
-        # `bench:open` takes its `public_history`: every close drops that key alone.
+        # `bench:open` takes its `public_history` exemption.
         ~some(Task).where(
             Task.task_id == sa.any_(page.c.tasks),
             ~some(TaskKey).where(TaskKey.task_id == Task.task_id, TaskKey.key == held),

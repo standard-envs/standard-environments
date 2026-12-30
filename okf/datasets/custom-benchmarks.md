@@ -379,14 +379,16 @@ but its owner, editors and admins while it stays published; Unpublish still reac
 start of a delete reach every open trial stream as a `benchmark:<id>` authorization hint, as publish and
 unpublish do: the `custom_benchmarks` trigger watches `archived_at` and `deletion_started_at`.
 Zero reads the benchmark's stored leaderboard pages through stored keys (2026-11-30, STA-74;
-`okf/architectures/zero-display-sync.md`, Stored page keys), on every lane. An unpublish, and the
-archive of a published benchmark, drop `bench:open` from those pages in their own commit
-(`close_benchmark_pages`), except a row another transaction holds at that moment, so an account that
-read them only because the benchmark was public stops receiving them at that write; the owner, sharees
-and operators keep their keys. The same commit stores one ask naming the benchmark
+`okf/architectures/zero-display-sync.md`, Stored page keys), on every lane. Members of a shared organization
+can read the owner's stored Standard and Model pages through the organization key when the
+benchmark is live and the whole page passes the checks in Stored page keys (STA-881).
+On a private archive with an organization id, `close_benchmark_pages` drops that organization's
+key and leaves the owner, sharee and operator keys in place. On unpublish or published archive,
+it drops `bench:open` and the definition mark then withdraws the marked pages from every reader
+until rebuild. Both drops skip locked rows. Each close stores one ask naming the benchmark
 (`analyze_page_key_asks`), and the control worker answers it under the board key lock
 (`drain_page_key_asks`): it lists the benchmark's stored pages once it holds the lock, so it takes
-a row the drop skipped, any `bench:open` a concurrent key write landed after it, and the keys of a
+a row the drop skipped, any stale key a concurrent write landed after it, and the keys of a
 page a build stored after the close read the pages. A member task that stops being approved or
 public tries, in its own commit, to drop each page key that rested on it and stores an ask naming
 the task (`analyze_page_keys_narrow`). That drop skips a key row another transaction holds, and a
