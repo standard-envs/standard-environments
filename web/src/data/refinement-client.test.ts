@@ -5,6 +5,7 @@ import {
   decideEvalTask,
   DECISIONS,
   fetchEval,
+  fetchEvalForm,
   fetchEvalLibrary,
   fetchEvalLibraryTask,
   fetchEvalMap,
@@ -160,6 +161,32 @@ function mockFetch(status: number, body: unknown) {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+/** A counted section of an approved plan. */
+function section(count: number) {
+  return { heading: "Changes", count };
+}
+
+/** The smallest eval form the service sends, with the given rubric. */
+function evalForm(rubric: object) {
+  return {
+    format: 1,
+    form: {
+      source: { repository: null, commit: null }, folders: [], cut: false, rubric,
+      fields: [], roles: [], runs: [], running: [], newer_round: null, refused: null,
+      actions: [{ id: "start", input: [] }],
+    },
+  };
+}
+
+it("rejects a section count that is not a whole number", async () => {
+  mockFetch(200, evalForm({ available: true, default: true, sections: [section(3)] }));
+  await expect(fetchEvalForm(WF, "shop-web-1")).resolves.toMatchObject({ rubric: { sections: [section(3)] } });
+  for (const count of [1.5, -1]) {
+    mockFetch(200, evalForm({ available: true, default: true, sections: [section(count)] }));
+    await expect(fetchEvalForm(WF, "shop-web-1")).rejects.toThrow();
+  }
 });
 
 it("retains the service outlook while accepting old and missing maps", async () => {

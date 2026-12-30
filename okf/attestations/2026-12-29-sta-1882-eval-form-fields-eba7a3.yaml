@@ -18,3 +18,17 @@
   status: pass
   method: "re-read lines 1401-1433 at this head against eval-form.tsx sectionLine and the form schema in refinement-client.ts"
   details: "Lines 1429-1433 name the author and MCP fields, the mapping deadline, rubric.sections and team.run_issue, which the form renders."
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-1882-eval-form-fields"
+  at: "2026-12-30T00:29:46.130539Z"
+  kind: reread
+  status: pass
+  method: "re-read lines 1525-1529 at this head against eval-form.tsx sectionLine and the form schema in refinement-client.ts"
+  details: "Lines 1525-1529 name the author and MCP fields, the mapping deadline, rubric.sections and team.run_issue, which the form renders."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1882-eval-form-fields"
+  at: "2026-12-30T00:29:50.717282Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched docs-authoring.md for tasks-agent-traces-plan-page-eval-p: lines 416-421 describe the eval paragraph and STA-1896's map and build choice; the tasks.json edit adds sentences inside that paragraph and changes no rule the note states, so the note was not re-read"
+  details: "The guide paragraph gained the author, MCP names, section counts, run issue and mapping deadline."

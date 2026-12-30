@@ -2354,7 +2354,7 @@ const evalFormSchema = z.object({
       available: z.boolean(),
       default: z.boolean(),
       // A service from before the approved plan was counted sends none.
-      sections: z.array(z.object({ heading: z.string(), count: z.number() })).optional(),
+      sections: z.array(z.object({ heading: z.string(), count: countSchema })).optional(),
     }),
     counts: z.object({ findings: z.number(), causes: z.number(), worked: z.number(), sessions: z.number() }).optional(),
     fields: z.array(
