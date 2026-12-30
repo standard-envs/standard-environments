@@ -287,8 +287,9 @@ inspect its matching versions. The page includes `items`, `total`, `facets`,
 `revision` and `next_cursor`. The positive `limit` defaults to 50 and is
 clamped to the API's configured maximum page size.
 
-The API derives a cursor key from `GE_API_ZERO_SIGNING_SECRET` with a
-search-specific HMAC-SHA256 label, independent of the Zero enable flag.
+Set `GE_API_SEARCH_CURSOR_SIGNING_SECRET` to at least 32 random bytes.
+If unset or empty, the API uses `GE_API_ZERO_SIGNING_SECRET` even when
+Zero is off. It derives a cursor key with a search-specific HMAC-SHA256 label.
 The service signs the next position, ordered result digest and a keyed
 digest of the normalized request, viewer, revision binding and relevance
 order. Pass `next_cursor` as `cursor` until it is null.
@@ -297,7 +298,7 @@ order. Pass `next_cursor` as `cursor` until it is null.
 |---|---|---|
 | 400 `invalid_cursor` | Cursor signature fails verification | Discard the cursor |
 | 409 `stale_cursor` | A signed cursor's binding or result order changed | Restart at the first page |
-| 503 `search_unavailable` | No active reader or the signing secret is absent or shorter than 32 bytes | Retry later |
+| 503 `search_unavailable` | No active reader or the selected secret is absent or shorter than 32 bytes | Retry later |
 
 ## Current v1 index
 

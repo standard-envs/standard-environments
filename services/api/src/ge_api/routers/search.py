@@ -86,7 +86,9 @@ def _signing_key(settings: ApiSettings) -> bytes:
     """Derive a search-only key independently of the Zero enable flag."""
     try:
         secret = signed_tokens.signing_key(
-            settings.zero_signing_secret, unset="Missing key", short="Short key"
+            settings.search_cursor_signing_secret or settings.zero_signing_secret,
+            unset="Missing key",
+            short="Short key",
         )
     except HTTPException as exc:
         raise SearchV2Unavailable() from exc

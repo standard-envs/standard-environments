@@ -40,7 +40,11 @@ _EDGES = [(1, 0), (2, 1), (2, 2)]
 @pytest.fixture
 def app() -> FastAPI:
     """Use optional authentication without the local default account."""
-    settings = ApiSettings(zero_enabled=False, zero_signing_secret=SecretStr("x" * 32))
+    settings = ApiSettings(
+        zero_enabled=False,
+        zero_signing_secret=SecretStr("x" * 32),
+        search_cursor_signing_secret=None,
+    )
     api = create_app(settings)
     identity = IdentitySettings(dev_default_user_id=None)
     api.state.services = SimpleNamespace(
@@ -101,6 +105,32 @@ async def test_signing_unavailable(
         response = await client.get(path)
         assert response.status_code == 503
         assert response.json()["detail"]["code"] == "search_unavailable"
+
+
+@pytest.mark.parametrize("path", _PATHS)
+async def test_search_key_without_zero(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    pair: SearchV2Holder,
+    path: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A search cursor works without Zero and survives adding a different Zero key."""
+    monkeypatch.setenv("GE_API_SEARCH_CURSOR_SIGNING_SECRET", "s" * 32)
+    settings = ApiSettings(zero_enabled=False, zero_signing_secret=None)
+    app.state.api_settings = settings
+    app.state.search_v2_holder = pair
+    first = await client.get(path, params={"q": "mail", "limit": 1})
+    assert first.status_code == 200
+    cursor = first.json()["next_cursor"]
+    assert cursor
+    settings.zero_signing_secret = SecretStr("z" * 32)
+    second = await client.get(path, params={"q": "mail", "cursor": cursor})
+    assert second.status_code == 200
+    assert len(second.json()["items"]) == 1
+    assert second.json()["items"] != first.json()["items"]
+    settings.search_cursor_signing_secret = SecretStr("short")
+    assert (await client.get(path)).status_code == 503
 
 
 @pytest.mark.parametrize("path", _PATHS)

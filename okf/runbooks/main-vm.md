@@ -341,6 +341,8 @@ re-mints every client.
   tokens as the runtime account. `infra/litellm/gcp/poc.auto.tfvars` already lists it in
   `management_invoker_members`, but on 2026-09-29 that stack's live invokers lacked it, so apply
   that stack before turning `legacy_public_management_enabled` off.
+  For [ranked search](../architectures/catalog-search-index.md#ranked-http-search),
+  put `GE_API_SEARCH_CURSOR_SIGNING_SECRET` in the control-plane env file.
   In a build that takes payments, Stripe Checkout reads `GE_API_STRIPE_SECRET_KEY`,
   `GE_API_STRIPE_WEBHOOK_SECRET`, optional `GE_API_STRIPE_PUBLISHABLE_KEY` and
   `GE_API_WEB_ORIGIN` from the control-plane env file. In that build, the API returns
