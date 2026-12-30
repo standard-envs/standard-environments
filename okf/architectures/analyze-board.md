@@ -2134,10 +2134,10 @@ reads it yet.
   The configuration's `oversized_reward_records` counts scored records whose flattened
   names are compressed or exceed 256 stored bytes, including root keys that cannot
   safely be classified. The field is absent at zero.
-- On benchmark and dataset REST reads, a hidden task with `has_steps` removes
+- On benchmark and dataset REST reads, any hidden task removes
   `workflow_steps`, each seat's `steps`, `step_rollups` and configuration
-  `oversized_reward_records` from the response. The figures pool tasks and cannot
-  separate the hidden contribution. A visible task with steps keeps the
+  `oversized_reward_records` from the response. These figures pool trials across
+  tasks, including tasks that did not declare steps. A visible task with steps keeps the
   `multi_step` mode, and ordinary seat metrics remain available.
 - When the seat query returns rows, `TEAM_ROLES` applies the same sample and cumulative
   join budgets as `TEAM_SEATS`. The role query omits the 100-seat display limit.
@@ -2240,7 +2240,7 @@ Since 2026-12-09 the REST read (`/custom-benchmarks/{benchmark_id}/analyze` and
 `/datasets/{dataset_id}/analyze` alike, through `_served`) decodes the board-wide part into
 Python objects on every read and the `tasks` part when a task or case is hidden.
 With hidden tasks it splices off the event loop, decoding `team_seats` to remove
-step rows when a hidden task has steps. The other parts stay text, with at most
+step rows. The other parts stay text, with at most
 some string literals decoded. `read_texts` reads each part
 as `content::text`, and `assemble_text` splices those texts in `assemble`'s order. The
 board-wide part gets the viewer's `regrades`, `judging` and `invented_claims` in `stats`, its thin sectors trimmed,

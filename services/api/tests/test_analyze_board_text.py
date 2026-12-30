@@ -570,10 +570,7 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     board = served["board"]
     assert board["workflow_modes"] == ["team"]
     assert board["team_roles"] == document["team_roles"]
-    assert board["workflow_steps"][0]["dimensions"] == {
-        "hidden task 1": {"mean": 0.5, "n": 2}
-    }
-    assert board["workflow_steps"][1] == {"config": "c2", "step": "run", "trials": 1}
+    assert "workflow_steps" not in board
     assert board["team_seats"] == document["team_seats"]
     assert board["team_seat_tasks"] == [
         {
@@ -612,11 +609,14 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     assert "has_steps" not in by_task["hidden task 1"]
 
 
-@pytest.mark.parametrize("visible_steps", [False, True])
-async def test_hidden_step_task_withholds_pooled_rollups(
-    monkeypatch: Any, visible_steps: bool
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "declared", [(HIDDEN,), (SEEN, HIDDEN), (SEEN,)], ids=["hidden", "both", "visible"]
+)
+async def test_hidden_task_withholds_pooled_rollups(
+    monkeypatch: Any, declared: tuple[str, ...], reverse: bool
 ) -> None:
-    """Aliasing a task with steps removes its pooled step data in either part order."""
+    """A hidden task can contribute steps without declaring them."""
     seat = {"config": "c1", "seat_name": "lead", "seat_trials": 2}
     step = {"step": "review", "trials": 1}
     doc = _document() | {
@@ -629,32 +629,24 @@ async def test_hidden_step_task_withholds_pooled_rollups(
         "team_seats": [seat | {"steps": [step | {"cost_usd_total": 1.0}]}],
     }
     for task in doc["tasks"]:
-        if task["task"] == HIDDEN or visible_steps:
+        if task["task"] in declared:
             task["has_steps"] = True
     names = {HIDDEN: "hidden task 1"}
     parts = _texts(doc)
-    for ordered in (parts, parts[::-1]):
-        body, _ = await _serve(monkeypatch, names, {CASE: "hidden case 1"}, ordered)
-        board = _loads(body)["board"]
-        assert "workflow_steps" not in board
-        assert "step_rollups" not in board
-        assert board["team_seats"] == [seat]
-        assert board["configurations"] == [{"key": "c1"}, {"key": "c2"}]
-        assert board["workflow_modes"] == (
-            doc["workflow_modes"] if visible_steps else ["team"]
-        )
-        assert len(board["cells"]) == 4
+    if reverse:
+        parts.reverse()
+    body, _ = await _serve(monkeypatch, names, {CASE: "hidden case 1"}, parts)
+    board = _loads(body)["board"]
+    assert "workflow_steps" not in board
+    assert "step_rollups" not in board
+    assert board["team_seats"] == [seat]
+    assert board["configurations"] == [{"key": "c1"}, {"key": "c2"}]
+    assert board["workflow_modes"] == (
+        doc["workflow_modes"] if SEEN in declared else ["team"]
+    )
+    assert len(board["cells"]) == 4
 
     body, _ = await _serve(monkeypatch, {}, {}, parts)
     board = _loads(body)["board"]
     for key in ("workflow_steps", "step_rollups", "team_seats", "configurations"):
         assert board[key] == doc[key]
-
-    if visible_steps:
-        for task in doc["tasks"]:
-            if task["task"] == HIDDEN:
-                task.pop("has_steps")
-        body, _ = await _serve(monkeypatch, names, {CASE: "hidden case 1"}, _texts(doc))
-        board = _loads(body)["board"]
-        for key in ("workflow_steps", "step_rollups", "team_seats", "configurations"):
-            assert board[key] == doc[key]

@@ -103,7 +103,6 @@ from ge_api.services.analyze_parts import (
     OWED,
     SCORE,
     SCORED,
-    TASKS_PART,
     TEAM_APART,
     TEAM_ROLES_PART,
     TEAM_SEATS_PART,
@@ -6215,20 +6214,12 @@ def _alias_edits(
     names: dict[str, str],
     cases: dict[str, str],
     stats: dict[str, Any] | None,
-    parts: Sequence[tuple[str, str]] = (),
 ) -> tuple[
     Callable[[list[Any], str], str | None], Callable[[dict[str, Any]], dict[str, Any]]
 ]:
     """`assemble_text`'s edits aliasing hidden tasks; for the board (`stats` set) they
     also rewrite its task fields, trim thin sectors and add the viewer's stats."""
-    tasks = None
-    visible_steps = hidden_steps = False
-    if names or cases:
-        # The tasks part can arrive after the step and seat parts.
-        for name, text in parts:
-            if name == TASKS_PART:
-                tasks, visible_steps, hidden_steps = _tasks_aliased(text, names, cases)
-                break
+    visible_steps = False
 
     def literal(found: re.Match[str]) -> str:
         """A string literal, its decoded value compared, aliased if it is hidden."""
@@ -6237,18 +6228,21 @@ def _alias_edits(
         return text if alias is None else json.dumps(alias)
 
     def edit(key: list[Any], text: str) -> str | None:
-        """Alias hidden keys and omit pooled figures for hidden steps."""
-        if key[0] == "tasks" and tasks is not None:
-            return tasks
-        if hidden_steps and key[0] == "workflow_steps":
+        """Alias hidden keys and omit pooled step data whenever any task is hidden."""
+        nonlocal visible_steps
+        if stats is not None and key[0] == "tasks" and (names or cases):
+            aliased, visible_steps = _tasks_aliased(text, names, cases)
+            return aliased
+        if not names:
+            return text
+        # A hidden trial can contribute steps even if its task never declared them.
+        if key[0] == "workflow_steps":
             return None
-        if hidden_steps and key[0] == "team_seats":
+        if key[0] == "team_seats":
             seats = json.loads(text)
             for seat in seats:
                 seat.pop("steps", None)
             return json.dumps(_relabel(seats, names), separators=(",", ":"))
-        if not names:
-            return text
         own = {k: json.dumps(k, ensure_ascii=False) for k in key[1:] if "/" in str(k)}
         # An escape, or a `/` outside the part's own keys, may belong to another task's
         # key, so then every literal holding either is decoded and compared.
@@ -6269,8 +6263,8 @@ def _alias_edits(
         # Review finding (parsing this part on every read keeps the stall) does not
         # hold: on a board of RandomBench's 6,172 parts it is 1.07 MB of 34.7 MB, and
         # the whole splice, this parse included, took 18-26 ms against the old 422 ms.
-        rest = _relabel(rest, names) if names else rest
-        if hidden_steps:
+        if names:
+            rest = _relabel(rest, names)
             rest.pop(STEP_ROLLUPS, None)
             for config in rest.get("configurations", ()):
                 config.pop("oversized_reward_records", None)
@@ -6290,22 +6284,22 @@ def _alias_edits(
 
 def _tasks_aliased(
     text: str, names: dict[str, str], cases: dict[str, str]
-) -> tuple[str, bool, bool]:
-    """Alias hidden tasks and report whether visible and hidden tasks have steps."""
+) -> tuple[str, bool]:
+    """The board's `tasks` part, hidden tasks' fields aliased and step flags stripped,
+    plus whether any visible task carries `has_steps`."""
     tasks = _relabel(json.loads(text), names)
     hidden = set(names.values())
-    visible_steps = hidden_steps = False
+    visible_steps = False
     # By key, not bare name: another org's visible task of the same name keeps it. A
     # case is any author's string, so only the board's case fields change.
     for task in tasks:
         if task["task"] in hidden:
             task["name"], task["org"] = task["task"], None
-            if task.pop("has_steps", None):
-                hidden_steps = True
+            task.pop("has_steps", None)
         elif task.get("has_steps"):
             visible_steps = True
         task["case"] = cases.get(task["case"], task["case"])
-    return json.dumps(tasks, separators=(",", ":")), visible_steps, hidden_steps
+    return json.dumps(tasks, separators=(",", ":")), visible_steps
 
 
 async def _served(
@@ -6345,7 +6339,7 @@ def _spliced(
     from their parts' *texts*, hidden tasks aliased and the viewer's stats added."""
     stats = {k: status[k] for k in _VIEWER_STATS}
     parts = texts.get(UUID(str(status["board_id"])), [])
-    board = assemble_text(parts, *_alias_edits(names, cases, stats, parts))
+    board = assemble_text(parts, *_alias_edits(names, cases, stats))
     judge_id = status["judge_board_id"]
     judged = texts.get(UUID(str(judge_id))) if judge_id else None
     paired = (

@@ -96,3 +96,17 @@
   status: pass
   method: "Read the hidden step rule and REST assembly in analyze-board.md, the Analyze index in docs-authoring.md and the workflow API guide block against analyze_stats.py 6214\u20136355 and analyze_parts.py 239\u2013267. Did not reread unrelated sections."
   details: "Checked the hidden task flag, seat and workflow omissions, configuration counts and visible mode handling."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T09:01:34.197830Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden task paragraphs of analyze-board.md, guide index and workflow API block against analyze_stats.py 6213\u20136352, analyze_parts.py 238\u2013266 and the scored record grouping in analyze_queries.py. Did not reread unrelated sections."
+  details: "Checked that REST omits pooled step fields for any hidden task and uses visible step flags for the mode."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T09:01:34.197830Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden task paragraphs of analyze-board.md, guide index and workflow API block against analyze_stats.py 6213\u20136352, analyze_parts.py 238\u2013266 and the scored record grouping in analyze_queries.py. Did not reread unrelated sections."
+  details: "Checked that REST omits pooled step fields for any hidden task and uses visible step flags for the mode."

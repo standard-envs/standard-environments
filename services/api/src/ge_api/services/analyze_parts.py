@@ -65,7 +65,6 @@ MARK = _name("stale")
 #: The part holding a board's document apart from the split lists: a board without it
 #: is a placeholder, not yet built.
 BOARD_PART = _name("board")
-TASKS_PART = _name("tasks")
 TEAM_SEATS_PART = _name("team_seats")
 TEAM_ROLES_PART = _name("team_roles")
 #: The parts a modern first-view board opens from; `["board"]` already hashes `later`.
