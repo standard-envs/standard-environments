@@ -106,9 +106,9 @@ function setup({
     }
     throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
   }));
-  const { Wrapper } = liveWrapper();
+  const { client, Wrapper } = liveWrapper();
   render(<EvalPageView evalId={EVAL} />, { wrapper: Wrapper });
-  return { sent, state };
+  return { client, sent, state };
 }
 
 beforeEach(() => {
@@ -371,6 +371,10 @@ it("leaves a newer draft alone when the answer to an earlier press arrives after
   });
   await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
   await waitFor(() => expect(first.sent).toHaveLength(1));
+  // The form is read again while the press waits: after that render React runs even a closed panel's updater.
+  first.state.resumeBody = resumePayload({ refused: { code: "map_changed", summary: "Inputs changed." } });
+  await act(() => first.client.invalidateQueries());
+  await screen.findByText("Inputs changed.");
 
   cleanup();
   setup({ resumeBody: resumePayload({ mapOnly: true }) });
@@ -380,7 +384,9 @@ it("leaves a newer draft alone when the answer to an earlier press arrives after
   expect(JSON.parse(draft ?? "{}")).toMatchObject({ values: { map_timeout_minutes: "" }, startedId: null });
 
   answer(new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 }));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // A mutation turns to success only after its onSuccess has run.
+  const [press] = first.client.getMutationCache().getAll();
+  await waitFor(() => expect(press.state).toMatchObject({ status: "success", data: CHILD }));
   expect(window.sessionStorage.getItem(SLOT)).toBe(draft);
 });
 
