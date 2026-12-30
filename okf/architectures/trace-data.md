@@ -924,9 +924,17 @@ legacy repository name), `EvalLibraryFilesSection` (`eval-library-compare.tsx`, 
 adds lazy **Original**, **Current (Git)** and **Compare** views over `fetchCommittedEvalTree`
 and `fetchCommittedEvalFile` (`repo-sources-client.ts`): Current (Git) reuses
 `TaskFilesBrowser` pinned to `tree.revision`, Compare aligns original `p` against committed
-`task/<p>` with presence chips before text loads, compares non-binary, non-truncated,
-non-withheld displayed text by exact equality (`Matches` or `Modified`) directing readers to Original
-or Current (Git) to view the files, offers file-level Retry on read errors, and
+`task/<p>` with presence chips before text loads. For a file on both sides, Compare checks
+non-binary, non-truncated, non-withheld displayed text for exact equality (`Matches` or
+`Modified`). Modified files show a unified line diff with up to three equal context lines
+on each side of a change and counts for omitted lines. Compare keeps each LF with the
+line it terminates. It shows `\ No newline at end of file` below an added or removed
+line that lacks a final LF. The selectable text shows tabs as
+`→`, carriage returns as `␍` and trailing spaces as `·` on removed, added and context lines.
+Underlines distinguish these markers from literal symbols. If more than 2,000 lines remain
+across both versions after trimming their shared prefix and suffix, Compare directs readers
+to Original or Current (Git). Added and removed files keep their single-side notices
+without a file read. Compare offers file-level Retry on read errors, and
 **Reload current files** refreshes the default branch (409) and retries any errored
 committed-file reads without mixing revisions.
 Hub → Eval library (STA-1872) reads the list route through `refinement-client.ts` under
