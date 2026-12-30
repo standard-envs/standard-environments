@@ -149,7 +149,10 @@ nightly window this ADR first set.
    2026-12-29 (STA-1845) it acts as `ge-dev-sandbox-baker` and holds job-scoped
    `geDevSandboxBakeDeployer` on `ge-sandbox-base-bake` (`sandbox_bake_job.tf`,
    alongside existing sandbox gateway and temporary host-bake grants in
-   `infra/sandboxes`). The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
+   `infra/sandboxes`). For [STA-1347](https://linear.app/standard-environments/issue/STA-1347)
+   the deployer can act as `ge-dev-search-v2-builder` and holds
+   `roles/run.developer` on `ge-search-v2-build` (`search_v2_build_job.tf`).
+   The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by
    `reuse-port.cjs` because it already drains and exits on `SIGTERM`) carries the workers'
    `stop_grace_period` of 150 s for open requests. Web keeps Docker's 10 s default:
    `images/web/reuse-port.cjs` attaches `SIGTERM`/`SIGINT` drain handlers once per HTTP server at

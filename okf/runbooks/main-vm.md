@@ -1865,6 +1865,24 @@ secret. Filesystem mounts do not isolate their cloud authority. The independent
 catalog host receives no admission private key. The worker uses its key to
 authorize a needed image build; no VM process receives the publication private key.
 
+## Search v2 build job
+
+After Terraform creates the builder login, run
+`infra/control-plane/scripts/grant_search_v2_build.sql` once with psql
+as the migrator on the application database. Set the psql variables
+`database_name` and `builder_user` from the control-plane outputs
+`database_name` and `search_v2_builder_database_user` respectively.
+The builder reads the projection inputs and the queue columns used by
+the commit hook. On `search_v2_index_versions` it gets `INSERT` for
+publication and `MAINTAIN` for the PostgreSQL 18 snapshot's `SHARE` lock.
+
+Terraform ignores image changes after bootstrap. After the VM report,
+Deploy requests the selected `control_plane` image for the job named in
+VM metadata. It skips superseded releases, commits without the module
+and missing job or region values. The update is asynchronous and does
+not start a build. Before enabling automatic builds, verify that the job
+has reconciled to the release digest and the grants are in place.
+
 ## Compute usage metering (2026-10-18)
 
 The main VM alone sets `GE_WORKER_USAGE_CLOSE_ENABLED=true`, so its worker's `remote-lane-reconcile` sweep closes finished jobs' open usage attempts at the reconcile interval (300 s default). Cloud Scheduler starts the `ge-billing` Cloud Run job, which imports the billing export and splits it as the runtime account; on an image built from this repository alone the job exits 1 with `this build has no billing pass`. Each release points the job at the control-plane image (`deploy.yml`). Its `GE_WORKER_BILLING_EXPORT_TABLE` comes from `var.billing_export_table`, and `GE_API_BILLING_EXPORT_TABLE` names the same table for the API of a build that closes months; this repository's settings read neither since STA-1061 slice 1.17. The runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it ([compute usage metering](../architectures/compute-usage-metering.md)). `gcloud run jobs executions list --job ge-billing --region us-east1` shows each pass.

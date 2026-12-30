@@ -387,6 +387,15 @@ the job and `roles/iam.serviceAccountUser` on the runtime account. `ge-dev-billi
 holds only `roles/run.invoker` on the job. `var.billing_export_table` names the export table
 (`compute-usage-metering.md`).
 
+## Search v2 build job
+
+With the main VM enabled, `search_v2_build_job.tf` provisions
+`ge-search-v2-build` as one Gen2 task with 2 vCPU, 4 GiB, a 600-second
+timeout and no retries. Its service account connects to Cloud SQL by
+private IP through the app subnet using IAM. On the CAS bucket it can
+list, read and create objects. The VM runtime has `roles/run.invoker`
+on the job. See the [grant and image rollout](../runbooks/main-vm.md#search-v2-build-job).
+
 ## Retained CLI evidence storage
 
 Retained CLI originals use the existing configured object storage by default.

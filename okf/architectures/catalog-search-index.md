@@ -48,6 +48,8 @@ covers:
   - "services/api/src/ge_api/services/search_v2_sync.py"
   - "services/api/tests/test_search_v2_sync.py"
   - "services/worker/src/ge_worker/search_v2.py"
+  - "services/worker/src/ge_worker/search_v2_build_job.py"
+  - "services/worker/tests/test_search_v2_build_job.py"
   - "services/worker/src/ge_worker/workflows/search_v2.py"
   - "services/worker/tests/test_search_v2_workflow.py"
 ---
@@ -168,7 +170,12 @@ the highest content generation, breaking ties by latest build time and then
 greatest manifest digest. A late build of an older snapshot cannot win
 by finishing last.
 
-Search v2 build requests and execution are paused pending chunked, batched
+The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) runs
+`python -m ge_worker.search_v2_build_job` for one publication through
+`publish_and_announce`. The command exits on failure. Its `--selftest`
+checks imports without publishing.
+
+Automatic Search v2 build requests and execution are paused pending chunked, batched
 builds (after the 2026-12-29 outage at `publish_search_v2_index`).
 `SearchV2Coordinator.receive_changed()` returns without waking the asker,
 and `SearchV2Activities.build()` returns immediately so in-flight

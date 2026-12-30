@@ -1,0 +1,60 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:07.009587Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Search v2, job and grant identifiers and references to catalog-search-index and gcp-control-plane. Checked the builder query and audience passages and source links. Did not read the remaining sections."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:07.009587Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Search v2, job and grant identifiers and references to catalog-search-index and gcp-control-plane. Checked the builder query and audience passages and source links. Did not read the remaining sections."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:07.009587Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Search v2, job and grant identifiers and references to catalog-search-index and gcp-control-plane. Checked the builder query and audience passages and source links. Did not read the remaining sections."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:40.865351Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Search v2 passages against the job, grants, VM metadata, Deploy step, worker entrypoint and paused coordinator and activity. Did not recheck unrelated sections or live infrastructure."
+  details: "Documented the one-shot publisher, its access and the separate rollout of grants and image."
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:40.865351Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Search v2 passages against the job, grants, VM metadata, Deploy step, worker entrypoint and paused coordinator and activity. Did not recheck unrelated sections or live infrastructure."
+  details: "Documented the one-shot publisher, its access and the separate rollout of grants and image."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:40.865351Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Search v2 passages against the job, grants, VM metadata, Deploy step, worker entrypoint and paused coordinator and activity. Did not recheck unrelated sections or live infrastructure."
+  details: "Documented the one-shot publisher, its access and the separate rollout of grants and image."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:40.865351Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Search v2 passages against the job, grants, VM metadata, Deploy step, worker entrypoint and paused coordinator and activity. Did not recheck unrelated sections or live infrastructure."
+  details: "Documented the one-shot publisher, its access and the separate rollout of grants and image."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:31:40.865351Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Search v2 passages against the job, grants, VM metadata, Deploy step, worker entrypoint and paused coordinator and activity. Did not recheck unrelated sections or live infrastructure."
+  details: "Documented the one-shot publisher, its access and the separate rollout of grants and image."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1347-cloud-run-job-tf"
+  at: "2026-12-30T18:53:57.145771Z"
+  kind: reread
+  status: pass
+  method: "Read the Search v2 workspace and publication paragraph against the execution-host registry, Cloud Run command, worker workspace, staging cleanup and publish_and_announce. Did not recheck other storage paths."
+  details: "Named the Cloud Run workspace and the point when the job publishes its digest."

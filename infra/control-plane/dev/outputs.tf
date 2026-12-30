@@ -106,3 +106,15 @@ output "plugin_batch_events_topic" {
 output "plugin_batch_events_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.plugin_batch_events : deployment => sub.id }
 }
+
+output "search_v2_builder_database_user" {
+  value = one([for user in google_sql_user.search_v2_builder : user.name])
+}
+
+output "search_v2_build_job" {
+  value = one([for job in google_cloud_run_v2_job.search_v2_build : job.name])
+}
+
+output "search_v2_build_region" {
+  value = one([for job in google_cloud_run_v2_job.search_v2_build : job.location])
+}

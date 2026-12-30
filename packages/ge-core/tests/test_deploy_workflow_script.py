@@ -1649,6 +1649,47 @@ def test_the_plugin_job_is_released_with_the_sandbox_launcher(tmp_path: Path) ->
     assert f"--image {image} --sandbox-launcher" in calls
 
 
+@pytest.mark.parametrize("release", ["current", "rollback", "no_job", "no_region"])
+def test_search_v2_job_tracks_the_selected_control_plane(
+    repo: Path, release: str
+) -> None:
+    """Update the selected image when the module and both metadata keys exist."""
+    step = "Point the Search v2 build job at the release"
+    steps = _workflow()["jobs"]["apply"]["steps"]
+    names = [s.get("name") for s in steps]
+    assert step in names
+    assert names.index(step) > names.index(
+        "Release to the main VM and wait for its report"
+    )
+    assert steps[names.index(step)]["if"] == "env.SUPERSEDED != 'true'"
+    before = _git(repo, "rev-parse", "HEAD")
+    current = _commit(repo, "services/worker/src/ge_worker/search_v2_build_job.py")
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    metadata = []
+    if release != "no_job":
+        metadata.append({"key": "ge-search-v2-build-job", "value": "search-eu"})
+    if release != "no_region":
+        metadata.append({"key": "ge-search-v2-build-region", "value": "europe-west4"})
+    status, calls = _point_job(
+        repo,
+        step,
+        {
+            "commit": before if release == "rollback" else current,
+            "control_plane": image,
+        },
+        metadata,
+    )
+    assert status == 0
+    updates = [line for line in calls.splitlines() if line.startswith("run jobs")]
+    if release == "current":
+        assert updates == [
+            f"run jobs update search-eu --region europe-west4 "
+            f"--image {image} --async --quiet"
+        ]
+    else:
+        assert updates == []
+
+
 BILLING_JOB = [
     {"key": "ge-billing-job", "value": "ge-billing"},
     {"key": "ge-billing-region", "value": "us-east1"},
