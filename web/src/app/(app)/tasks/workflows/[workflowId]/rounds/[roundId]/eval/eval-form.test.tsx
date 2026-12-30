@@ -505,13 +505,11 @@ it.each(["refresh", "remount", "absent", "removed"])("resolves both roles after 
     await waitFor(() => expect(builder.queryByRole("option", { name: /Lab/ })).toBeNull());
   }
   const signIn = part("Builder").getByLabelText("Sign-in or key");
-  if (true) {
-    // A pick withdrawn while the form holds it stays, and blocks, until the owner chooses again.
-    expect(signIn).toHaveDisplayValue("Unavailable");
-    expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
-    fireEvent.change(signIn, { target: { value: "" } });
-  }
+  // A pick withdrawn while the form holds it stays, and blocks, until the owner chooses again.
+  expect(signIn).toHaveDisplayValue("Unavailable");
+  expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
+  fireEvent.change(signIn, { target: { value: "" } });
   fireEvent.click(await startButton());
   await waitFor(() => expect(made.sent).toHaveLength(1));
   const roles = made.sent[0].roles as Record<string, object>;

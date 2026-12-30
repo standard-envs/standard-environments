@@ -564,11 +564,7 @@ function BuildFromMapForm({
   const agentsId = useId();
   const shapeId = useId();
   const [kept, setKept] = useState(() => restoreSlot(slot, untouchedBuild));
-  /** Change what is kept. A refusal shown was about the earlier request, so it goes. */
-  const change = (patch: Partial<BuildKept>) => {
-    build.reset();
-    setKept((was) => storeSlot(slot, { ...was, ...patch }));
-  };
+  const change = (patch: Partial<BuildKept>) => setKept((was) => storeSlot(slot, { ...was, ...patch }));
   const router = useRouter();
   const client = useQueryClient();
   const build = useMutation({
@@ -588,6 +584,11 @@ function BuildFromMapForm({
     },
   });
   const starting = build.isPending || build.isSuccess;
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes; one in flight stays. */
+  const edit = (patch: Partial<BuildKept>) => {
+    if (build.isError) build.reset();
+    change(patch);
+  };
 
   const valueOf = (name: string) => kept.values[name] ?? (buildForm.fields.find((field) => field.name === name)?.default ?? "");
   const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
@@ -622,7 +623,7 @@ function BuildFromMapForm({
       field={field}
       value={valueOf(field.name)}
       hideHelp={hideHelp}
-      onValue={(value) => change({ values: { ...kept.values, [field.name]: value } })}
+      onValue={(value) => edit({ values: { ...kept.values, [field.name]: value } })}
     />
   );
   const limits = buildForm.fields.filter((field) => field.name.endsWith("_timeout_minutes"));
@@ -693,7 +694,7 @@ function BuildFromMapForm({
               roles={roles}
               draft={kept}
               agentSetting={agentSetting}
-              onChange={change}
+              onChange={edit}
             />
             <section aria-labelledby={shapeId} className="surface-card space-y-3 p-4">
               <h2 id={shapeId} className="text-[12.5px] font-medium">Shape &amp; gates</h2>
@@ -888,11 +889,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const [kept, setKept] = useState(() => restoreSlot(slot, () => untouched(form, seed)));
   // Review note: React may run this updater twice, and `restoreSlot` as an initializer. The updater writes the
   // same text to the same key again, and a second `restoreSlot` reads what the first one stored.
-  /** Change what is kept. A refusal shown was about the earlier request, so it goes. */
-  const change = (patch: Partial<Kept>) => {
-    start.reset();
-    setKept((was) => storeSlot(slot, { ...was, ...patch }));
-  };
+  /** Change what is kept. */
+  const change = (patch: Partial<Kept>) => setKept((was) => storeSlot(slot, { ...was, ...patch }));
   const router = useRouter();
   const client = useQueryClient();
   const start = useMutation({
@@ -919,6 +917,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   });
   // A start is under way until the eval's page has opened, which takes this form down; Back mounts a new one.
   const starting = start.isPending || start.isSuccess;
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes; one in flight stays. */
+  const edit = (patch: Partial<Kept>) => {
+    if (start.isError) start.reset();
+    change(patch);
+  };
 
   const values = seed ? { ...variationValues(form, seed), ...kept.values } : kept.values;
   const hasTeam = Boolean(form.team && !form.team.reason);
@@ -1047,7 +1050,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       field={field}
       value={valueOf(field.name)}
       hideHelp={hideHelp}
-      onValue={(value) => change({ values: { ...kept.values, [field.name]: value } })}
+      onValue={(value) => edit({ values: { ...kept.values, [field.name]: value } })}
     />
   );
   const texts = visible.filter((field) => field.type === "long_text");
@@ -1149,7 +1152,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         <section aria-labelledby={briefId} className="surface-card space-y-3 p-4">
           <h2 id={briefId} className="text-[12.5px] font-medium">Evaluation brief</h2>
           {team ? null : (
-            <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => change({ folder: next, extra: "" })} onExtra={(extra) => change({ extra, folder: "" })} />
+            <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => edit({ folder: next, extra: "" })} onExtra={(extra) => edit({ extra, folder: "" })} />
           )}
           {soloTexts.map((field) => control(field))}
           {pairTexts.length ? (
@@ -1159,7 +1162,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
           ) : null}
           <div className="space-y-1">
             <label className="flex items-start gap-2 text-[12.5px]">
-              <input type="checkbox" checked={rubric} disabled={!form.rubric.available} onChange={(event) => change({ rubric: event.target.checked })} />
+              <input type="checkbox" checked={rubric} disabled={!form.rubric.available} onChange={(event) => edit({ rubric: event.target.checked })} />
               Use the approved refinement as the rubric
             </label>
             {form.rubric.available ? null : (
@@ -1186,7 +1189,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
               <div key={role.role}>
                 {sameable ? (
                   <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
-                    <input type="checkbox" checked={same} onChange={(event) => change({ sameSolver: event.target.checked })} />
+                    <input type="checkbox" checked={same} onChange={(event) => edit({ sameSolver: event.target.checked })} />
                     Solver: same as builder
                   </label>
                 ) : null}
@@ -1195,12 +1198,12 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                     userId={userId}
                     setting={setupOf(role, agentSetting)}
                     agent={agent}
-                    onAgent={(next) => change({ agents: { ...kept.agents, [place(role.role)]: next } })}
-                    onCli={(cli) => change({ agents: { ...kept.agents, [place(role.role)]: onCli(role, cli) } })}
+                    onAgent={(next) => edit({ agents: { ...kept.agents, [place(role.role)]: next } })}
+                    onCli={(cli) => edit({ agents: { ...kept.agents, [place(role.role)]: onCli(role, cli) } })}
                     signIn={signIn}
                     picked={credential}
                     gone={gone}
-                    onPick={(id) => change({
+                    onPick={(id) => edit({
                       picks: { ...kept.picks, [key]: id },
                       ...(agent.credentialId ? { agents: { ...kept.agents, [place(role.role)]: { ...agent, credentialId: undefined } } } : {}),
                     })}
@@ -1232,7 +1235,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                 <select
                   className="input w-full min-w-0 text-[12px]"
                   value={pack?.id ?? ""}
-                  onChange={(event) => change({ statePack: event.target.value })}
+                  onChange={(event) => edit({ statePack: event.target.value })}
                 >
                   <option value="">No state pack</option>
                   {packs.map((offer) => (
@@ -1265,10 +1268,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
               timing={timing}
               legacyLimit={legacyLimit}
               startProblems={teamProblems}
-              onEdit={(patch) => {
-                if (start.error instanceof EvalTeamStartError) start.reset();
-                change({ teamDraft: { commit, overrides: { ...draft, ...patch } } });
-              }}
+              onEdit={(patch) => edit({ teamDraft: { commit, overrides: { ...draft, ...patch } } })}
             />
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
