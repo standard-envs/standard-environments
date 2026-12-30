@@ -22,3 +22,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched campaigns for analyze-board, Run scores, public_benchmark_round, authorized_benchmark_round, rounds and custom benchmark. Compared its conversion reference with the changed Run scores passage. Did not reread the full campaigns note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-870-p3b"
+  at: "2026-12-30T16:22:43.962516Z"
+  kind: reread
+  status: pass
+  method: "Checked the Run scores passage against the page-key callbacks, startup query, grant writer and retry loop. Compared Zero publication and query with the web decoder and REST fallback. Other worker sections were not reverified."

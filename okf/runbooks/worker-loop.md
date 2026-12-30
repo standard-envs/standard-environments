@@ -663,10 +663,14 @@ keeps them for the next. Its start writes no ask,
 because the start commit above keys every stored page. A shared worker does not start it, and a
 consumer that exits stops the worker.
 
-The control worker also serves public and authorized Run scores on that wake,
-independently of page keys and Analyze. At startup it requests stored pages
-with neither grant unless the benchmark is being deleted. It preserves
-pending requests. A failed benchmark keeps its request for retry
+On the same wake, the control worker computes and stores public and authorized
+Run scores grants independently of page keys and Analyze. Zero delivers only
+the public answer. Until Zero delivers authorized grants, the web client
+falls back to REST when it has no usable public answer.
+
+At startup the worker requests stored pages with neither grant unless the
+benchmark is being deleted. It preserves pending requests.
+A failed benchmark keeps its request for retry
 while the worker continues with the others. Check `public rounds ask failed`
 for its benchmark ID and [ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)
 for the conditions that leave a benchmark without a grant.

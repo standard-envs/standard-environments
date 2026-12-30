@@ -150,6 +150,8 @@ async def _answers(
         session, benchmark.owner_id
     )
     if owner is None:
+        # Even for admins, viewer_sees_no_extra_run needs the owner to compare
+        # visible runs. Without that proof the GET computes scores live.
         return []
     shared, team = (
         await session.execute(
