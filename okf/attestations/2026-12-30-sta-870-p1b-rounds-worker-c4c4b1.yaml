@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-870-p1b-rounds-worker"
+  at: "2026-12-30T05:45:57.241378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for public_benchmark_round, STA-870, Run scores, page_key_asks, analyze-board.md and live-events.md. Read campaigns lines 8\u201314, 63 and 253 and in-app-docs lines 6\u201315. These references concern campaign conversion, run summaries and document sources. Did not read the remaining sections."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-870-p1b-rounds-worker"
+  at: "2026-12-30T05:45:57.241378Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for public_benchmark_round, STA-870, Run scores, page_key_asks, analyze-board.md and live-events.md. Read campaigns lines 8\u201314, 63 and 253 and in-app-docs lines 6\u201315. These references concern campaign conversion, run summaries and document sources. Did not read the remaining sections."

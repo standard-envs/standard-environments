@@ -12,6 +12,11 @@ sources:
   - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - "services/api/src/ge_api/routers/custom_benchmarks.py"
   - "services/api/tests/test_public_benchmark_rounds.py"
+  - "services/api/src/ge_api/services/public_benchmark_round_inputs.py"
+  - "services/api/src/ge_api/services/public_benchmark_rounds.py"
+  - "services/api/src/ge_api/services/board_keys.py"
+  - "services/api/tests/test_public_benchmark_round_worker.py"
+  - "services/api/tests/test_ask_consumer.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
@@ -68,11 +73,34 @@ outstanding request in `public_benchmark_round_asks` with a fresh sequence,
 including when the grant was already absent. The four tables have no foreign
 keys to lock earlier sources. Request writes wake the page-key consumer at commit.
 
-## Delivery boundary
+## Register before answering
 
-This revision installs withdrawal and the checked read. Worker registration
-and publication follow separately. The worker must register dependencies
-before taking the answer snapshot, retain watches on denial and serialize
-publication under the same lock. It must discard an answer if the request
-token, live scope or held header changed. The Run scores tab continues to use
-REST until the worker and Zero delivery are in place.
+The control worker drains each benchmark separately. For a live public
+benchmark with a stored header, it lists dependencies in a read-only
+repeatable snapshot. It watches the held tasks' families even when the
+score queue is empty. A new queue entry can change the answer's flags
+without changing the header.
+
+If any dependency lacks a watch, the worker adds the missing watches,
+keeps the existing ones and advances `request_seq`. That update wakes a
+fresh pass. A change that committed before the first watch becomes visible
+in the new snapshot. Once the watches cover the inputs, the worker calls
+`public_rounds_answer` in the same snapshot that listed those inputs.
+
+## Publish under the withdrawal lock
+
+For registration and publication, a short READ COMMITTED transaction takes
+ACCESS SHARE on `custom_benchmarks` and `stored_benchmark_rounds` before
+advisory lock `(870, 1)`, so a truncate can finish pass 3. A separate
+statement after the wait checks the request sequence, live scope, header
+generation and computation time. A missing or replaced request ends the
+pass for that benchmark. A scope or header mismatch on the same request
+leaves it for retry.
+
+The worker commits the grant or withdrawal, retires obsolete watches and
+acknowledges the matching sequence together. A denied answer on a live
+public benchmark with a header keeps its inputs watched for recovery.
+If the benchmark closes or the header disappears, the worker removes
+its watches. Benchmark and header changes request a new pass directly.
+
+The Run scores tab still reads through REST.
