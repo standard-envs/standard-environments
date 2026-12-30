@@ -663,6 +663,7 @@ it("keeps the Open link available on a fallback master row while its plan stage 
       {
         ...masterBase,
         id: "master.starting",
+        launch_phase: "SCHEDULED",
         group: 3,
         status: "starting",
         created_at: "2026-11-01T11:00:00Z",
@@ -676,6 +677,7 @@ it("keeps the Open link available on a fallback master row while its plan stage 
   const card = within(await screen.findByRole("region", { name: "Master & rounds" }));
   expect(card.getByText("Master of group 3")).toBeVisible();
   expect(card.getByText("Round starting")).toBeVisible();
+  expect(card.getByText("Batch · Scheduled")).toBeVisible();
   expect(
     card.getAllByRole("link", { name: "Open" }).some((link) => link.getAttribute("href") === `/tasks/workflows/${WF}/rounds/master.starting`),
   ).toBe(true);

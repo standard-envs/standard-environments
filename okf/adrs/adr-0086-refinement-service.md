@@ -196,6 +196,11 @@ replan checkboxes on the tracker rows named by the signed action. The app sends 
 displayed group number and the IDs in the owner's tick order. Older actions that omit
 the IDs keep the round-history picker (decisions 2–3).
 
+[STA-1943](https://linear.app/standard-environments/issue/STA-1943) uses the existing
+workflow, custom refinement, round and card reads for Cloud Batch launch details.
+The service supplies the optional phase and worker process ID. The app displays
+them as the records change through the existing notices (decisions 2–3, 5).
+
 ## Context
 
 The app will let people refine the skills a workflow uses, from the workflow's own

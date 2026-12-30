@@ -458,3 +458,19 @@ describe("stale synthetic combinations with next_run set", () => {
     expect(within(row).queryByText("Waiting")).toBeNull();
   });
 });
+
+it("shows Batch details separately for an importing run and a different run's build", async () => {
+  stubRefinement(detailDoc({
+    runs: [
+      runRecord("incoming", { importing_since: ENDED, launch_phase: "SCHEDULED" }),
+      runRecord("nightly", { round: "r-2", rounds: ["r-2"] }),
+    ],
+    rounds: [roundRecord("r-2", { status: "building", launch_phase: "RUNNING", pid: 42 })],
+  }));
+  mountLane({ runs: [makeRun("a", "incoming"), makeRun("b", "nightly")] });
+  await screen.findByText("Building");
+  const incoming = within(screen.getByRole("listitem", { name: "incoming" }));
+  expect(incoming.getByText("Importing the run's traces")).toBeVisible();
+  expect(incoming.getByText("Batch · Scheduled")).toBeVisible();
+  expect(within(screen.getByRole("listitem", { name: "nightly" })).getByText("Batch · Running · PID 42")).toBeVisible();
+});

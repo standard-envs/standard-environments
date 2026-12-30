@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "codex/sta-1943-batch-launch-phases-app"
+  at: "2026-12-30T20:55:20.119506Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched ADR-0128 for refinement-client and team-check, compared launch field edits against evalTeamDraftSchema and checkEvalTeam. Did not reread the entire ADR or the team editor."

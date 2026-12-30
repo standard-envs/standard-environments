@@ -1304,3 +1304,18 @@ it("shows unconfirmed PR wording on an approved round plan awaiting a pull reque
   expect(screen.getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
   expect(document.body).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });
+
+it("updates Batch launch details on the round notice and clears them after planning", async () => {
+  const doc = roundDoc({ status: "planning", texts: [] });
+  const made = app({ body: { ...doc, rounds: [{ ...doc.rounds[0], launch_phase: "SCHEDULED" }] } });
+  renderPlan();
+  await screen.findByText("Planning");
+  expect(screen.getByText("Batch · Scheduled")).toBeVisible();
+  made.read = { body: { ...doc, rounds: [{ ...doc.rounds[0], launch_phase: "RUNNING", pid: 42 }] } };
+  await notice(made);
+  expect(await screen.findByText("Batch · Running · PID 42")).toBeVisible();
+  made.read = { body: roundDoc() };
+  await notice(made);
+  await screen.findByText("Plan ready for review");
+  expect(screen.queryByText(/Batch ·/)).toBeNull();
+});

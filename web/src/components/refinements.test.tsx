@@ -289,3 +289,14 @@ it("shows unconfirmed PR wording for pr_opening and running pull_request on Refi
   expect(within(card).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
   expect(card).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });
+
+it("shows the Batch worker alongside the matching plan on a refinement card", async () => {
+  const doc = documentOf(saved(1), saved(2));
+  Object.assign(doc.rounds[1], { status: "building", launch_phase: "RUNNING", pid: 42 });
+  vi.stubGlobal("fetch", vi.fn(async (path: string) =>
+    Response.json(path === "/api/ge/trace-folders" ? [folder(1), folder(2)] : [doc])));
+  renderCards();
+  await screen.findByText("Building");
+  expect(screen.getByRole("article", { name: "Saved card 2" })).toHaveTextContent("Batch · Running · PID 42");
+  expect(screen.getByRole("article", { name: "Saved card 1" })).not.toHaveTextContent("Batch");
+});

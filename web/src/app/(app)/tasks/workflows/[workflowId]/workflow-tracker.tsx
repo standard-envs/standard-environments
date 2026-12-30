@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { counted } from "@/components/workflow-refinement";
-import { reasonText, RoundChip } from "@/components/workflow-round";
+import { BatchChip, reasonText, RoundChip } from "@/components/workflow-round";
 import {
   resolvedTrackerOf,
   type RefinementRound,
@@ -90,6 +90,7 @@ function RoundRowContent({
         ) : title}
         {role === "earlier" ? <span className="text-muted">Earlier round</span> : null}
         <RoundChip status={round.status} />
+        <BatchChip launch={round} />
         {at !== null ? (
           <time className="font-mono text-[10.5px] text-muted" dateTime={at}>
             {timeFormat === "time" ? formatViewerTime(at) : formatViewerTimestamp(at)}

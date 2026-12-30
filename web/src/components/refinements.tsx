@@ -14,7 +14,7 @@ import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { useMarkContent } from "@/lib/page-reads";
 import { formatViewerDate, formatViewerTime } from "@/lib/utils";
 
-import { RoundChip, RoundSteps } from "./workflow-round";
+import { BatchChip, RoundChip, RoundSteps } from "./workflow-round";
 import { counted } from "./workflow-refinement";
 import { RefinementAvailability } from "./refinement-availability";
 
@@ -127,6 +127,7 @@ function PlanLink({ card, round }: { card: RefinementCard; round: RefinementCard
         {round.id === card.selected.id ? "Open selected plan" : `Open plan ${round.id}`}
       </Link>
       <RoundChip status={round.status} />
+      <BatchChip launch={round} />
     </li>
   );
 }

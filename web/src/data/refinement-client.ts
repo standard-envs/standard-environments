@@ -100,7 +100,24 @@ const tallySchema = z.object({
   wrong: z.number(),
 });
 const seatSchema = tallySchema.extend({ seat: z.string(), models: z.array(z.string()), pr_rounds: z.number() });
+const launchSchema = z.object({
+  launch_phase: z.enum(["SCHEDULED", "RUNNING"]).optional(),
+  pid: z.number().int().positive().optional(),
+});
+
+/** Current Batch launch details supplied by the service. */
+export interface BatchLaunch {
+  readonly launchPhase?: z.infer<typeof launchSchema>["launch_phase"];
+  readonly pid?: number;
+}
+
+/** Keep the worker PID separate from the phase, which can arrive first. */
+export function launchOf(row: z.infer<typeof launchSchema>): BatchLaunch {
+  return { launchPhase: row.launch_phase, pid: row.pid };
+}
+
 const runSchema = z.object({
+  ...launchSchema.shape,
   workflow: z.string(),
   lane: z.string(),
   name: z.string(),
@@ -131,6 +148,7 @@ export function stagesOf(stages: z.infer<typeof stageSchema>[]): RefinementStage
 /** A round's run: its folder, which the service knows it by, and the app's own name where it has one. */
 const runFields = { lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional() };
 export const roundSchema = z.object({
+  ...launchSchema.shape,
   id: z.string(),
   // "lane", "master" or "custom".
   kind: z.string(),
@@ -323,7 +341,7 @@ export interface PlanComment {
 }
 
 /** What the page of one round shows. */
-export interface RoundPlan {
+export interface RoundPlan extends BatchLaunch {
   readonly id: string;
   readonly repository: z.infer<typeof roundRepositorySchema> | undefined;
   readonly createdAt: string | null;
@@ -391,6 +409,7 @@ function roundPlanOf(document: z.infer<typeof roundReadSchema>, workflowId: stri
     ? summary
     : undefined;
   return {
+    ...launchOf(round),
     id: round.id,
     repository: document.round_repository ?? undefined,
     createdAt: round.created_at ?? null,
@@ -684,7 +703,7 @@ export interface Reason {
   readonly code: string | undefined;
 }
 
-export interface RefinementRun {
+export interface RefinementRun extends BatchLaunch {
   readonly lane: string;
   /** The run's folder, which is what the service knows it by; the app's run has a name of its own. */
   readonly folder: string;
@@ -716,7 +735,7 @@ export interface RefinementStage {
   readonly endedAt: string | null;
 }
 
-export interface RefinementRound {
+export interface RefinementRound extends BatchLaunch {
   readonly id: string;
   readonly kind: string;
   /** The run's folder; null on a master. */
@@ -898,6 +917,7 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
   const full = documents.every((each) => each.runs !== undefined && each.rounds !== undefined);
   const runs = full
     ? documents.flatMap((each) => each.runs ?? []).filter((run) => run.workflow === workflowId).map((run) => ({
+        ...launchOf(run),
         lane: run.lane,
         folder: run.name,
         savedAt: run.saved_at ?? null,
@@ -918,6 +938,7 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
     : null;
   const rounds = full
     ? documents.flatMap((each) => each.rounds ?? []).filter((round) => round.workflow === workflowId).map((round) => ({
+        ...launchOf(round),
         id: round.id,
         kind: round.kind,
         run: round.run,
@@ -1478,6 +1499,7 @@ export async function retryBuild(workflowId: string, roundId: string): Promise<v
 const customDocumentSchema = z.object({
   refinements: z.array(
     z.object({
+      ...launchSchema.shape,
       id: z.string(),
       lane: z.string(),
       run: z.string(),
@@ -1490,7 +1512,7 @@ const customDocumentSchema = z.object({
     }),
   ),
   refinement_texts: z.array(z.object({ id: z.string(), goal: z.string(), wrong: z.string(), notes: z.string() })),
-  rounds: z.array(z.object({ id: z.string(), status: z.string() })),
+  rounds: z.array(roundSchema.pick({ id: true, status: true, launch_phase: true, pid: true })),
   pull_requests: z.array(z.object({ round: z.string(), url: z.string().nullable() })),
   earlier: z.number(),
 });
@@ -1505,7 +1527,7 @@ export interface CustomRefinementRequest extends PressedRun {
 }
 
 /** A refinement a person asked for. `run` is the run's folder, `runName` what the app calls it. */
-export interface CustomRefinement extends CustomRefinementRequest {
+export interface CustomRefinement extends CustomRefinementRequest, BatchLaunch {
   readonly runName: string;
   readonly requestedAt: string;
   /** "not_started", "starting" or "started"; once started the round's status says the rest. */
@@ -1533,7 +1555,9 @@ export async function fetchCustomRefinements(workflowId: string, before?: string
     earlier: document.earlier,
     rows: document.refinements.map((row) => {
       const typed = document.refinement_texts.find((each) => each.id === row.id);
+      const round = document.rounds.find((each) => each.id === row.round);
       return {
+        ...launchOf(round ?? row),
         id: row.id,
         lane: row.lane,
         run: row.run,
@@ -1545,7 +1569,7 @@ export async function fetchCustomRefinements(workflowId: string, before?: string
         status: row.status,
         waiting: reasonOf(row.waiting),
         round: row.round,
-        roundStatus: document.rounds.find((each) => each.id === row.round)?.status ?? null,
+        roundStatus: round?.status ?? null,
         tryAgain: actionOf(row.actions, "try_again"),
         pullRequest: document.pull_requests.find((each) => each.round === row.round)?.url ?? null,
       };

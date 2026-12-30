@@ -399,6 +399,8 @@ or while a new sign-in's models are being read, what the page says when a press 
 and what is left for an owner whom Settings → Plugins leaves out. It also says that
 earlier rounds count for Refine's newer-round check after Mark (STA-1648).
 It explains how to choose an agent for one round or clear the CLI to use the lane settings (STA-1693).
+The Hub guide's `tasks-agent-traces-workflow-launch-p` (STA-1943) explains where
+to follow a Batch launch, what Scheduled, Running and PID show, and when the badge disappears.
 The workflow refinement paragraph (`tasks-agent-traces-refinement-p`, STA-1729) explains
 which runs count as waiting and how owners and shared readers see activity and review lanes.
 The Agent traces link paragraph says uppercase workflow and run UUIDs keep receiving live updates (STA-1728).
