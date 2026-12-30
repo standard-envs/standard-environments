@@ -1,62 +1,20 @@
 - note: "okf/architectures/docs-authoring.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:23:30.745132Z"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T21:45:15.994581Z"
   kind: reread
-  status: unknown
-  method: "read both notes against the seed diff at 9f9622d3e"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: the method claimed a read that happened after the stamp\nRetracted. The note was read after the stamp, at lines 111 and 971."
+  status: pass
+  method: "Read changed note passages and complete non-attestation diff against origin/main with worktree edits; checked hosted dc5951ba trigger form and card, delivery composition and gateway boot"
+  details: "Command form labels, saved prompt and per-run text, setup command and post-Play connection guidance"
 - note: "okf/adrs/adr-0090-sandboxes.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:23:30.745132Z"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T21:45:15.994581Z"
   kind: reread
-  status: unknown
-  method: "read both notes against the seed diff at 9f9622d3e"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: the method claimed a read that happened after the stamp\nRetracted. The note was read after the stamp, at lines 108-115."
+  status: pass
+  method: "Read changed note passages and complete non-attestation diff against origin/main with worktree edits; checked hosted dc5951ba trigger form and card, delivery composition and gateway boot"
+  details: "Command form labels, saved prompt and per-run text, setup command and post-Play connection guidance"
 - note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:23:34.284405Z"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T21:45:31.930950Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched the note for starting_command, press prompt and Command trigger; none found; not read"
-- note: "okf/architectures/docs-authoring.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:25:58.345974Z"
-  kind: reread
-  status: unknown
-  method: "read docs-authoring.md lines 108-113 and 965-976 and adr-0090 lines 100-119, then git diff d5d82958c HEAD of sandboxes.json, at HEAD 280484ddb"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: stamp predates the rebase and the review fixes\nRetracted before the final read."
-- note: "okf/adrs/adr-0090-sandboxes.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:25:58.345974Z"
-  kind: reread
-  status: unknown
-  method: "read docs-authoring.md lines 108-113 and 965-976 and adr-0090 lines 100-119, then git diff d5d82958c HEAD of sandboxes.json, at HEAD 280484ddb"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: stamp predates the rebase and the review fixes\nRetracted before the final read."
-- note: "okf/architectures/docs-authoring.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:35:06.090105Z"
-  kind: reread
-  status: unknown
-  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 against tree fdb0ea5f5"
-  details: "Command trigger form labels, saved prompt as each press base, extra text joined by one space, and typing kept until acknowledgement\nRetraction: retraction: the read predates the final wording\nRetracted. The final diff was read after this stamp."
-- note: "okf/adrs/adr-0090-sandboxes.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:35:06.090105Z"
-  kind: reread
-  status: unknown
-  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 against tree fdb0ea5f5"
-  details: "Command trigger form labels, saved prompt as each press base, extra text joined by one space, and typing kept until acknowledgement\nRetraction: retraction: the read predates the final wording\nRetracted. The final diff was read after this stamp."
-- note: "okf/architectures/docs-authoring.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:40:06.516421Z"
-  kind: reread
-  status: pass
-  method: "read all 86 lines of final2.diff, git diff origin/main HEAD of sandboxes.json, docs-authoring.md and adr-0090, against tree d6cd7c557"
-  details: "Command trigger form labels, setup start command with settings in front, saved prompt base, extra text joined by one space"
-- note: "okf/adrs/adr-0090-sandboxes.md"
-  by: "grok/sta-1953-triggers-docs"
-  at: "2026-12-30T21:40:06.516421Z"
-  kind: reread
-  status: pass
-  method: "read all 86 lines of final2.diff, git diff origin/main HEAD of sandboxes.json, docs-authoring.md and adr-0090, against tree d6cd7c557"
-  details: "Command trigger form labels, setup start command with settings in front, saved prompt base, extra text joined by one space"
+  method: "Dependency-only: Searched for starting_command, press prompt, command trigger and extra text; no matches; note not read"

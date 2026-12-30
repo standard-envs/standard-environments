@@ -142,8 +142,9 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
     message = _inline(_block("sandboxes", "sandboxes-trig-command-message")["content"])
     for phrase in (
         "Saved prompt",
-        "one-run edit",
-        "never the previous press",
+        "After the sent edit is acknowledged",
+        "instead of the previous press",
+        "initially empty",
         "Extra text for this run",
         "one space",
         "stay literal",
