@@ -1,0 +1,56 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:32.167636Z"
+  kind: reread
+  status: pass
+  method: "Read lines 340-360 of okf/runbooks/main-vm.md and updated the Stripe env var paragraph against infra/main-vm/env.example:20-25 and infra/main-vm/compose.yaml:50-54; the rest of the runbook was not re-read."
+  details: "Documented optional public GE_API_STRIPE_PUBLISHABLE_KEY alongside Stripe API env vars in okf/runbooks/main-vm.md and infra/main-vm/env.example (STA-1913-S1)."
+- note: "okf/architectures/task-qa.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:36.884121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged by ge-okf impact --base origin/main for web/package.json and web/pnpm-lock.yaml. Searched all 7 notes case-insensitively for stripe|publishable: 0 matches. Bodies were not re-read."
+  details: "Added exact pins @stripe/react-stripe-js@5.6.1 and @stripe/stripe-js@8.11.0 to web/package.json and web/pnpm-lock.yaml (STA-1913-S1)."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:36.884121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged by ge-okf impact --base origin/main for web/package.json and web/pnpm-lock.yaml. Searched all 7 notes case-insensitively for stripe|publishable: 0 matches. Bodies were not re-read."
+  details: "Added exact pins @stripe/react-stripe-js@5.6.1 and @stripe/stripe-js@8.11.0 to web/package.json and web/pnpm-lock.yaml (STA-1913-S1)."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:36.884121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged by ge-okf impact --base origin/main for web/package.json and web/pnpm-lock.yaml. Searched all 7 notes case-insensitively for stripe|publishable: 0 matches. Bodies were not re-read."
+  details: "Added exact pins @stripe/react-stripe-js@5.6.1 and @stripe/stripe-js@8.11.0 to web/package.json and web/pnpm-lock.yaml (STA-1913-S1)."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:36.884121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged by ge-okf impact --base origin/main for web/package.json and web/pnpm-lock.yaml. Searched all 7 notes case-insensitively for stripe|publishable: 0 matches. Bodies were not re-read."
+  details: "Added exact pins @stripe/react-stripe-js@5.6.1 and @stripe/stripe-js@8.11.0 to web/package.json and web/pnpm-lock.yaml (STA-1913-S1)."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:36.884121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged by ge-okf impact --base origin/main for web/package.json and web/pnpm-lock.yaml. Searched all 7 notes case-insensitively for stripe|publishable: 0 matches. Bodies were not re-read."
+  details: "Added exact pins @stripe/react-stripe-js@5.6.1 and @stripe/stripe-js@8.11.0 to web/package.json and web/pnpm-lock.yaml (STA-1913-S1)."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:36.884121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged by ge-okf impact --base origin/main for web/package.json and web/pnpm-lock.yaml. Searched all 7 notes case-insensitively for stripe|publishable: 0 matches. Bodies were not re-read."
+  details: "Added exact pins @stripe/react-stripe-js@5.6.1 and @stripe/stripe-js@8.11.0 to web/package.json and web/pnpm-lock.yaml (STA-1913-S1)."
+- note: "okf/research/package-updates-2026-12-28.md"
+  by: "agent4/sta-1913-stripe-js-packages"
+  at: "2026-12-29T23:31:36.884121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged by ge-okf impact --base origin/main for web/package.json and web/pnpm-lock.yaml. Searched all 7 notes case-insensitively for stripe|publishable: 0 matches. Bodies were not re-read."
+  details: "Added exact pins @stripe/react-stripe-js@5.6.1 and @stripe/stripe-js@8.11.0 to web/package.json and web/pnpm-lock.yaml (STA-1913-S1)."
