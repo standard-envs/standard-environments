@@ -156,9 +156,10 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
     session.get.return_value = judge
     session.scalars.return_value = [main]
     owner_stub = SimpleNamespace(definitions=AsyncMock(return_value=[]))
+    families_mock = AsyncMock(return_value=set())
     monkeypatch.setattr(analyze_stats, "benchmark_owner", lambda _: owner_stub)
     monkeypatch.setattr(analyze_stats, "saved_groups", lambda _: [main])
-    monkeypatch.setattr(analyze_stats, "_saved_families", AsyncMock(return_value=set()))
+    monkeypatch.setattr(analyze_stats, "_saved_families", families_mock)
     monkeypatch.setattr(analyze_stats, "_hidden_tasks", hidden)
     monkeypatch.setattr(analyze_stats, "viewer_reads_all", readable)
     grades = _status_inputs(monkeypatch, main.board_id)
@@ -193,6 +194,10 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
         assert marks_mock.await_count == 1
         assert built_mock.await_count == 1
         assert grades.await_count == 2
+        # Viewer-independent selection and families run once across both audiences.
+        assert owner_stub.definitions.await_count == 1
+        assert session.get.await_count == 1
+        assert families_mock.await_count == 1
     elif case == "owner_only_trial":
         assert set(by_key) == {"user:owner"}
         assert set(state_by_key) == {EVIDENCE_KEY}
@@ -785,12 +790,6 @@ def test_authorized_grants_tables_and_migration_contracts(
             f"CREATE TRIGGER pa_truncate_{new_table} AFTER TRUNCATE ON {new_table}"
             in upgrade_sql
         )
-    settle = " ".join(migration["_SETTLE_AFTER"].split())
-    assert settle.count("WHERE cb.deletion_started_at IS NULL") == 2
-    assert "g.key LIKE 'member:%'" in settle
-    assert "s.key LIKE 'member:%'" in settle
-    assert "g.owner_kind = 'benchmark' AND g.owner_id = ANY(archived_ids)" in settle
-
     executed.clear()
     migration["downgrade"]()
     downgrade_sql = "\n".join(executed)
@@ -811,3 +810,541 @@ def test_authorized_grants_tables_and_migration_contracts(
                 f"DROP TRIGGER pa_{event}_{new_table} ON {new_table}" in downgrade_sql
             )
         assert f"DROP FUNCTION pa_{new_table}()" in downgrade_sql
+
+
+def _eval_pg_expr(node: Any, env: dict[str, Any]) -> Any:
+    """Evaluate a parsed Postgres boolean AST expression against *env* bindings."""
+    from sqlglot import exp
+
+    if isinstance(node, exp.Paren):
+        return _eval_pg_expr(node.this, env)
+    if isinstance(node, exp.Alias):
+        return _eval_pg_expr(node.this, env)
+    if isinstance(node, exp.Not):
+        return not bool(_eval_pg_expr(node.this, env))
+    if isinstance(node, exp.And):
+        return bool(_eval_pg_expr(node.this, env)) and bool(
+            _eval_pg_expr(node.expression, env)
+        )
+    if isinstance(node, exp.Or):
+        return bool(_eval_pg_expr(node.this, env)) or bool(
+            _eval_pg_expr(node.expression, env)
+        )
+    if isinstance(node, exp.EQ):
+        left = _eval_pg_expr(node.this, env)
+        if isinstance(node.expression, exp.Any):
+            rhs = _eval_pg_expr(node.expression.this, env)
+            return left in rhs
+        return left == _eval_pg_expr(node.expression, env)
+    if isinstance(node, exp.Like):
+        text = str(_eval_pg_expr(node.this, env))
+        pattern = str(_eval_pg_expr(node.expression, env))
+        assert pattern.endswith("%") and "%" not in pattern[:-1]
+        return text.startswith(pattern[:-1])
+    if isinstance(node, exp.Column):
+        qual = f"{node.table}.{node.name}" if node.table else node.name
+        if qual in env:
+            return env[qual]
+        return env[node.name]
+    if isinstance(node, exp.Literal):
+        return node.this
+    if isinstance(node, exp.Boolean):
+        return bool(node.this)
+    raise AssertionError(f"Unsupported AST node: {type(node).__name__} ({node.sql()})")
+
+
+def _parse_settle_ctes(settle_fn_sql: str) -> dict[str, Any]:
+    """Extract and parse the main `WITH affected AS (...)` DML CTEs with `sqlglot`."""
+    import sqlglot
+    from sqlglot import exp
+
+    start = settle_fn_sql.index("WITH affected AS (")
+    end = settle_fn_sql.rindex("RETURN NULL;")
+    # PG 18's `RETURNING WITH (OLD AS was)` is outside sqlglot's PG grammar.
+    body = (
+        settle_fn_sql[start:end]
+        .strip()
+        .rstrip(";")
+        .replace("RETURNING WITH (OLD AS was)", "RETURNING")
+    )
+    stmt = sqlglot.parse_one(body, read="postgres")
+    return {cte.alias: cte.this for cte in stmt.find_all(exp.CTE)}
+
+
+def _eval_settle_outcomes(
+    ctes: dict[str, Any],
+    *,
+    withdraw: bool,
+    rebuilt: bool,
+    archived: bool,
+    archived_ids: set[str],
+    row: dict[str, Any],
+) -> tuple[bool, bool]:
+    """Evaluate `closed_grants` delete & swap-to-wait predicates from parsed AST."""
+    from sqlglot import exp
+
+    closed_grants = ctes["closed_grants"]
+    where_node = closed_grants.args["where"].this
+    returning_node = closed_grants.args["returning"]
+    withdraw_alias = next(
+        expr
+        for expr in returning_node.expressions
+        if isinstance(expr, exp.Alias) and expr.alias == "withdraw"
+    )
+    grant_waits = ctes["grant_waits"]
+    wait_where = grant_waits.find(exp.Select).args["where"].this
+    env = {
+        "b.board_id": row["board_id"],
+        "g.board_id": row["board_id"],
+        "t.board_id": row["board_id"],
+        "g.key": row["key"],
+        "g.owner_kind": row["owner_kind"],
+        "g.owner_id": row["owner_id"],
+        "t.withdraw": withdraw,
+        "t.rebuilt": rebuilt,
+        "t.archived": archived,
+        "archived_ids": archived_ids,
+    }
+    deleted = bool(_eval_pg_expr(where_node, env))
+    if not deleted:
+        return False, False
+    row_withdraw = bool(_eval_pg_expr(withdraw_alias, env))
+    swapped_to_wait = bool(_eval_pg_expr(wait_where, {"withdraw": row_withdraw}))
+    return deleted, swapped_to_wait
+
+
+def test_settle_selective_archive_ast_outcomes() -> None:
+    """Parse `_SETTLE_AFTER` via `sqlglot` and evaluate its real AST predicates across
+    own-board retention, member/cross-benchmark withdrawal, archive+rebuild split,
+    deletion_started_at full withdrawal, and a negated-predicate mutant."""
+    from sqlglot import exp
+
+    migration = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261230_authorized_analyze_board_grants.py"
+        )
+    )
+    settle_sql = migration["_SETTLE_AFTER"]
+    ctes = _parse_settle_ctes(settle_sql)
+
+    # Verify both board-discovery arms filter `cb.deletion_started_at IS NULL`.
+    affected = ctes["affected"]
+    is_nulls = [
+        node
+        for node in affected.find_all(exp.Is)
+        if isinstance(node.this, exp.Column)
+        and node.this.table == "cb"
+        and node.this.name == "deletion_started_at"
+        and isinstance(node.expression, exp.Null)
+    ]
+    assert len(is_nulls) == 2
+
+    bench_a, bench_other = "bench-a", "bench-other"
+    rows = {
+        "own_owner": {
+            "board_id": "b1",
+            "key": "user:owner",
+            "owner_kind": "benchmark",
+            "owner_id": bench_a,
+        },
+        "own_share": {
+            "board_id": "b1",
+            "key": f"bench:{bench_a}",
+            "owner_kind": "benchmark",
+            "owner_id": bench_a,
+        },
+        "own_admin": {
+            "board_id": "b1",
+            "key": EVIDENCE_KEY,
+            "owner_kind": "benchmark",
+            "owner_id": bench_a,
+        },
+        "own_member": {
+            "board_id": "b1",
+            "key": "member:org-1",
+            "owner_kind": "benchmark",
+            "owner_id": bench_a,
+        },
+        "cross_watcher": {
+            "board_id": "b2",
+            "key": "user:other",
+            "owner_kind": "benchmark",
+            "owner_id": bench_other,
+        },
+    }
+    cases = [
+        # (flags, expected {row_name: (deleted, swapped_to_wait)})
+        (
+            {"withdraw": False, "rebuilt": False, "archived": True},
+            {
+                "own_owner": (False, False),
+                "own_share": (False, False),
+                "own_admin": (False, False),
+                "own_member": (True, False),
+                "cross_watcher": (True, False),
+            },
+        ),
+        (
+            {"withdraw": False, "rebuilt": True, "archived": True},
+            {
+                "own_owner": (True, True),
+                "own_share": (True, True),
+                "own_admin": (True, True),
+                "own_member": (True, False),
+                "cross_watcher": (True, False),
+            },
+        ),
+        (
+            {"withdraw": False, "rebuilt": True, "archived": False},
+            {name: (True, True) for name in rows},
+        ),
+        (
+            {"withdraw": True, "rebuilt": False, "archived": False},
+            {name: (True, False) for name in rows},
+        ),
+        (
+            {"withdraw": True, "rebuilt": True, "archived": True},
+            {name: (True, False) for name in rows},
+        ),
+    ]
+    for flags, expected in cases:
+        for name, row in rows.items():
+            got = _eval_settle_outcomes(ctes, archived_ids={bench_a}, row=row, **flags)
+            assert got == expected[name], (flags, name, got, expected[name])
+
+    # Evaluate `stale_grant_states` on waiting vs non-waiting state rows under archive.
+    stale_where = ctes["stale_grant_states"].args["where"].this
+    for name, waiting, expect_deleted in (
+        ("own_owner", True, False),
+        ("own_admin", True, False),
+        ("own_admin", False, True),
+        ("own_member", True, True),
+        ("cross_watcher", True, True),
+    ):
+        row = rows[name]
+        got_del = bool(
+            _eval_pg_expr(
+                stale_where,
+                {
+                    "s.board_id": row["board_id"],
+                    "t.board_id": row["board_id"],
+                    "s.key": row["key"],
+                    "s.owner_kind": row["owner_kind"],
+                    "s.owner_id": row["owner_id"],
+                    "s.waiting": waiting,
+                    "t.withdraw": False,
+                    "t.archived": True,
+                    "archived_ids": {bench_a},
+                },
+            )
+        )
+        assert got_del is expect_deleted, (name, waiting, got_del)
+
+    # Evaluate `closed` (public_analyze_boards): archive always withdraws with no wait.
+    pub_where = ctes["closed"].args["where"].this
+    pub_ret = next(
+        e
+        for e in ctes["closed"].args["returning"].expressions
+        if isinstance(e, exp.Alias) and e.alias == "withdraw"
+    )
+    pub_env = {
+        "b.board_id": "b1",
+        "t.board_id": "b1",
+        "t.withdraw": False,
+        "t.rebuilt": False,
+        "t.archived": True,
+    }
+    assert _eval_pg_expr(pub_where, pub_env) is True
+    assert _eval_pg_expr(pub_ret, pub_env) is True
+
+    # Mutant check: inverting `OR NOT (` -> `OR (` breaks own-board retention and
+    # cross-benchmark withdrawal under archive-only updates.
+    mutant_sql = settle_sql.replace("OR NOT (", "OR (")
+    assert mutant_sql != settle_sql
+    mutant_ctes = _parse_settle_ctes(mutant_sql)
+    assert _eval_settle_outcomes(
+        mutant_ctes,
+        withdraw=False,
+        rebuilt=False,
+        archived=True,
+        archived_ids={bench_a},
+        row=rows["own_owner"],
+    ) == (True, False)
+    assert _eval_settle_outcomes(
+        mutant_ctes,
+        withdraw=False,
+        rebuilt=False,
+        archived=True,
+        archived_ids={bench_a},
+        row=rows["cross_watcher"],
+    ) == (False, False)
+
+
+@pytest.mark.asyncio
+async def test_drain_multipass_state_machine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise multi-pass `drain_public_asks` state transitions over persistent fake
+    tables: 3-pass proof-failure handoff + idle Pass 4, promotion, and wait restore."""
+    now = datetime.now(UTC)
+    board_id, benchmark_id, group_id = uuid4(), uuid4(), uuid4()
+    owner_watch = uuid4()
+    base_deps = {board_id, benchmark_id}
+    gen_seq = 1
+
+    store: dict[str, Any] = {
+        "asks": {board_id: 1},
+        "access": {board_id: 1},
+        "inputs": {board_id: set(base_deps)},
+        "public_boards": {},
+        "public_states": {},
+        "grants": {},
+        "grant_states": {},
+        "is_public": True,
+        "public_passes": False,
+    }
+
+    owner_grant = AnalyzeBoardGrant(
+        board_id=board_id,
+        key="user:owner",
+        priority=1,
+        owner_kind="benchmark",
+        owner_id=benchmark_id,
+        settings_id=None,
+        group_id=group_id,
+        partition_id="v1",
+        is_default=True,
+        computed_at=now,
+        judge_board_id=None,
+        judge_computed_at=None,
+        status={"building": False},
+    )
+    admin_denied = AnalyzeBoardState(
+        board_id=board_id,
+        key=EVIDENCE_KEY,
+        priority=2,
+        owner_kind="benchmark",
+        owner_id=benchmark_id,
+        settings_id=None,
+        group_id=group_id,
+        partition_id="v1",
+        is_default=True,
+        waiting=False,
+    )
+    pub_grant = PublicAnalyzeBoard(
+        board_id=board_id,
+        key=SIGNED_IN_KEY,
+        benchmark_id=benchmark_id,
+        settings_id=None,
+        group_id=group_id,
+        partition_id="v1",
+        is_default=True,
+        computed_at=now,
+        judge_board_id=None,
+        judge_computed_at=None,
+        status={"building": False},
+    )
+    pub_denied = PublicAnalyzeState(
+        board_id=board_id,
+        key=SIGNED_IN_KEY,
+        benchmark_id=benchmark_id,
+        settings_id=None,
+        group_id=group_id,
+        partition_id="v1",
+        is_default=True,
+        waiting=False,
+    )
+
+    def _in_grant_boards(b: Any) -> bool:
+        """Mirror `public_analyze_inputs._INPUTS`'s `grant_boards` predicate."""
+        if not store["is_public"]:
+            return True
+        ps = store["public_states"].get(b)
+        if ps is not None and not ps["waiting"]:
+            return True
+        return any(k[0] == b for k in store["grants"]) or any(
+            k[0] == b for k in store["grant_states"]
+        )
+
+    async def fake_board_inputs(_session: Any, ids: Any) -> tuple[dict, set]:
+        """Return base deps plus `owner_watch` when board enters `grant_boards`."""
+        out: dict[Any, set[Any]] = {}
+        watched: set[Any] = set()
+        for b in ids:
+            deps = set(base_deps)
+            if _in_grant_boards(b):
+                deps.add(owner_watch)
+                watched.add(b)
+            out[b] = deps
+        return out, watched
+
+    async def fake_public_answers(_session: Any, ids: Any) -> tuple[list, list]:
+        """Return public grant or denied state according to scenario mode."""
+        if not store["is_public"] or board_id not in ids:
+            return [], []
+        return ([pub_grant], []) if store["public_passes"] else ([], [pub_denied])
+
+    auth_calls: list[set[Any]] = []
+
+    async def fake_authorized_answers(_session: Any, ids: Any) -> tuple[list, list]:
+        """Record each authorized calculation and return owner grant + admin denial."""
+        auth_calls.append(set(ids))
+        return [owner_grant], [admin_denied]
+
+    class _FakeSession:
+        """Minimal stateful session applying `drain_public_asks` reads and writes."""
+
+        def __init__(self) -> None:
+            """Default to writer; `REPEATABLE READ READ ONLY` marks the snapshot."""
+            self.reader = False
+
+        async def execute(self, statement: Any, *args: Any) -> Any:
+            """Dispatch SELECT / INSERT / UPDATE / DELETE against *store*."""
+            nonlocal gen_seq
+            if isinstance(statement, sa.TextClause):
+                if "REPEATABLE READ READ ONLY" in str(statement):
+                    self.reader = True
+                return []
+            text = str(statement)
+            if statement.is_select:
+                if "pg_advisory_xact_lock" in text:
+                    return []
+                if self.reader:
+                    return [
+                        (
+                            b,
+                            gen,
+                            store["access"].get(b),
+                            list(store["inputs"].get(b, set())),
+                        )
+                        for b, gen in store["asks"].items()
+                    ]
+                if "FROM public_analyze_asks" in text:
+                    return [
+                        (b, gen, store["access"].get(b))
+                        for b, gen in store["asks"].items()
+                    ]
+                if "FROM public_analyze_boards" in text and "UNION ALL" not in text:
+                    return [(b,) for b in store["public_boards"]]
+                if (
+                    "FROM analyze_board_grants" in text
+                    and "FROM analyze_board_states" in text
+                ):
+                    return [
+                        *store["grants"].keys(),
+                        *(k for k, v in store["grant_states"].items() if v["waiting"]),
+                    ]
+                if "FROM analyze_board_grants" in text:
+                    return list(store["grants"].keys())
+                if "FROM analyze_board_states" in text:
+                    return list(store["grant_states"].keys())
+                return [(board_id, now, None, None)]
+            op_name = statement.__visit_name__
+            tbl = statement.table.name
+            params = list(statement.compile().params.values())
+            if op_name == "insert":
+                if tbl == "public_analyze_inputs":
+                    for src, b in zip(params[0], params[1], strict=True):
+                        store["inputs"].setdefault(b, set()).add(src)
+                elif tbl == "public_analyze_boards":
+                    for r in args[0]:
+                        store["public_boards"][r["board_id"]] = dict(r)
+                elif tbl == "public_analyze_states":
+                    for r in args[0]:
+                        store["public_states"][r["board_id"]] = dict(r)
+                elif tbl == "analyze_board_grants":
+                    for r in args[0]:
+                        store["grants"][(r["board_id"], r["key"])] = dict(r)
+                elif tbl == "analyze_board_states":
+                    for r in args[0]:
+                        store["grant_states"][(r["board_id"], r["key"])] = dict(r)
+            elif op_name == "update" and tbl == "public_analyze_asks":
+                for b in params[0]:
+                    gen_seq += 1
+                    store["asks"][b] = gen_seq
+            elif op_name == "delete":
+                if tbl == "public_analyze_asks":
+                    for b in params[0]:
+                        store["asks"].pop(b, None)
+                elif tbl == "public_analyze_boards":
+                    for b in params[0]:
+                        store["public_boards"].pop(b, None)
+                elif tbl == "public_analyze_states":
+                    for b in params[0]:
+                        store["public_states"].pop(b, None)
+                elif tbl == "analyze_board_grants":
+                    for b, k in zip(params[0], params[1], strict=True):
+                        store["grants"].pop((b, k), None)
+                elif tbl == "analyze_board_states":
+                    for b, k in zip(params[0], params[1], strict=True):
+                        store["grant_states"].pop((b, k), None)
+                elif tbl == "public_analyze_inputs":
+                    if len(params) == 1:
+                        for b in params[0]:
+                            store["inputs"].pop(b, None)
+                    else:
+                        for src, b in zip(params[0], params[1], strict=True):
+                            store["inputs"].get(b, set()).discard(src)
+            return []
+
+    @asynccontextmanager
+    async def begin():
+        """Yield a fresh session that detects snapshot vs locked writer mode."""
+        yield _FakeSession()
+
+    monkeypatch.setattr(board_keys, "board_inputs", fake_board_inputs)
+    monkeypatch.setattr(board_keys, "public_answers", fake_public_answers)
+    monkeypatch.setattr(board_keys, "authorized_answers", fake_authorized_answers)
+    monkeypatch.setattr(
+        board_keys, "_grant_line", SimpleNamespace(info=lambda *_a: None)
+    )
+    monkeypatch.setattr(
+        board_keys, "_pass_line", SimpleNamespace(info=lambda *_a: None)
+    )
+    factory = MagicMock(spec=async_sessionmaker, begin=begin)
+
+    # 1. Live-public proof failure: Pass 1 denies & reasks -> Pass 2 adds watches ->
+    # Pass 3 writes owner grant + admin denial & clears ask -> Pass 4 idles.
+    assert await board_keys.drain_public_asks(factory) == (True, False)
+    assert store["public_states"][board_id]["waiting"] is False
+    assert board_id in store["asks"] and owner_watch not in store["inputs"][board_id]
+    assert not auth_calls and not store["grants"]
+
+    assert await board_keys.drain_public_asks(factory) == (True, False)
+    assert owner_watch in store["inputs"][board_id]
+    assert board_id in store["asks"]
+    assert not auth_calls and not store["grants"]
+
+    assert await board_keys.drain_public_asks(factory) == (True, False)
+    assert auth_calls == [{board_id}]
+    assert set(store["grants"]) == {(board_id, "user:owner")}
+    assert set(store["grant_states"]) == {(board_id, EVIDENCE_KEY)}
+    assert not store["asks"]
+
+    assert await board_keys.drain_public_asks(factory) == (False, False)
+
+    # 2. Promotion to live public: clears authorized grants/states and writes public.
+    store["public_passes"] = True
+    gen_seq += 1
+    store["asks"][board_id] = gen_seq
+    assert await board_keys.drain_public_asks(factory) == (True, False)
+    assert board_id in store["public_boards"]
+    assert (
+        not store["public_states"] and not store["grants"] and not store["grant_states"]
+    )
+    assert not store["asks"]
+    assert await board_keys.drain_public_asks(factory) == (False, False)
+
+    # 3. Rebuild wait -> restore on private benchmark: clears waiting state and grants.
+    store["is_public"] = False
+    store["public_boards"].clear()
+    store["grant_states"][(board_id, "user:owner")] = {"waiting": True}
+    store["inputs"][board_id] = base_deps | {owner_watch}
+    gen_seq += 1
+    store["asks"][board_id] = gen_seq
+    assert await board_keys.drain_public_asks(factory) == (True, False)
+    assert set(store["grants"]) == {(board_id, "user:owner")}
+    assert set(store["grant_states"]) == {(board_id, EVIDENCE_KEY)}
+    assert not store["asks"]
+    assert await board_keys.drain_public_asks(factory) == (False, False)

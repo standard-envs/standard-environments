@@ -50,6 +50,36 @@ async def is_default_group(
     )
 
 
+async def evaluate_resolved_board(
+    session: AsyncSession,
+    viewer: Principal,
+    benchmark: CustomBenchmark,
+    row: AnalyzeGroupStats | AnalyzeModelStats,
+    resolved: analyze_stats.ResolvedBenchmarkBoard,
+) -> tuple[analyze_stats.Checked | None, bool]:
+    """Run viewer-specific authorization and hidden-task checks on a resolved board."""
+    # A pending request may select a different marked partition; never grant it here.
+    if resolved.stored.board_id != row.board_id:
+        return None, resolved.pending
+    try:
+        checked = await analyze_stats._authorize_benchmark_board(
+            session, viewer, benchmark, resolved
+        )
+    except analyze_stats.AnalyzeStatsUnavailable:
+        return None, False
+    # Review finding (r4961984141, no-trial task_ids unchecked) shown invalid:
+    # `*checked` passes `compared` to `_status`, `_document`/`q.TASKS` carry
+    # covered-trial tasks only, and REST `_served` / `zero_readable_boards` match.
+    main, judge, _, _ = checked
+    trials = {*main.trial_ids, *(judge.trial_ids if judge else ())}
+    hidden, _ = await analyze_stats._hidden_tasks(
+        session, viewer, trials, benchmark.benchmark_id
+    )
+    if hidden:
+        return None, False
+    return checked, False
+
+
 async def evaluate_audience_board(
     session: AsyncSession,
     viewer: Principal,
@@ -61,9 +91,8 @@ async def evaluate_audience_board(
     """Check one audience's board eligibility; returns `(checked, False)` or
     `(None, waiting)` on unavailability, partition mismatch, or hidden tasks."""
     try:
-        checked = await analyze_stats._checked_benchmark_board(
+        resolved = await analyze_stats._resolve_benchmark_board(
             session,
-            viewer,
             benchmark,
             group.group_id if group else None,
             group.partition_id if group else None,
@@ -71,20 +100,7 @@ async def evaluate_audience_board(
         )
     except analyze_stats.AnalyzeStatsUnavailable:
         return None, False
-    # Review finding (r4961984141, no-trial task_ids unchecked) shown invalid:
-    # `*checked` passes `compared` to `_status`, `_document`/`q.TASKS` carry
-    # covered-trial tasks only, and REST `_served` / `zero_readable_boards` match.
-    main, judge, _, pending = checked
-    # A pending request may select a different marked partition; never grant it here.
-    if main.board_id != row.board_id:
-        return None, pending
-    trials = {*main.trial_ids, *(judge.trial_ids if judge else ())}
-    hidden, _ = await analyze_stats._hidden_tasks(
-        session, viewer, trials, benchmark.benchmark_id
-    )
-    if hidden:
-        return None, False
-    return checked, False
+    return await evaluate_resolved_board(session, viewer, benchmark, row, resolved)
 
 
 def _grant_state_row(
@@ -118,7 +134,9 @@ async def authorized_answers(
     board_ids: Collection[UUID],
 ) -> tuple[list[AnalyzeBoardGrant], list[AnalyzeBoardState]]:
     """Compute owner (`user:<owner>`) and admin (`audience:evidence`) grants for custom
-    boards outside `public_analyze_boards`, sharing intrinsic status reads."""
+    boards outside `public_analyze_boards`, sharing selection and intrinsic reads."""
+    # Review finding (PR #5142, cross-board batch SQL across board_ids) declined per
+    # Evidence rule 4: no slow drain measured; runs outside lock (1034, 1) (cf. #3005).
     targets = list(board_ids)
     if not targets:
         return [], []
@@ -154,12 +172,33 @@ async def authorized_answers(
                     )
                 )
             audiences.append((GRANT_PRIORITY_ADMIN, EVIDENCE_KEY, admin_viewer))
+            try:
+                resolved = await analyze_stats._resolve_benchmark_board(
+                    session,
+                    benchmark,
+                    group.group_id if group else None,
+                    group.partition_id if group else None,
+                    setup,
+                )
+            except analyze_stats.AnalyzeStatsUnavailable:
+                for priority, key, _ in audiences:
+                    states.append(
+                        _grant_state_row(
+                            row,
+                            benchmark.benchmark_id,
+                            key=key,
+                            priority=priority,
+                            is_default=default,
+                            waiting=False,
+                        )
+                    )
+                continue
             intrinsics: dict[
                 tuple[UUID, UUID | None, bool], analyze_stats.IntrinsicStatus
             ] = {}
             for priority, key, viewer in audiences:
-                checked, waiting = await evaluate_audience_board(
-                    session, viewer, benchmark, row, group, setup
+                checked, waiting = await evaluate_resolved_board(
+                    session, viewer, benchmark, row, resolved
                 )
                 if checked is None:
                     states.append(

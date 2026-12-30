@@ -5332,6 +5332,102 @@ async def read_group_new_trials(
     return await _built_new_trials(session, principal, stored, pending)
 
 
+@dataclass
+class ResolvedBenchmarkBoard:
+    """Viewer-independent custom benchmark board selection shared across audiences."""
+
+    stored: AnalyzeGroupStats | AnalyzeModelStats
+    judge: AnalyzeJudgeStats | None
+    pending: bool
+    is_setup: bool
+    group_id: UUID | None = None
+    compared: sa.Select[Any] | None = None
+
+
+async def _resolve_benchmark_board(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> ResolvedBenchmarkBoard:
+    """Resolve stored board, optional judge, and pending flag once per selection."""
+    if settings_id is not None:
+        settings = await session.get(LeaderboardModelSettings, settings_id)
+        if (
+            settings is None
+            or setup_kind(settings) != "benchmark"
+            or settings.custom_benchmark_id != benchmark.benchmark_id
+        ):
+            raise AnalyzeStatsUnavailable("no such model setup")
+        stored_model = await session.get(AnalyzeModelStats, settings_id)
+        if stored_model is None:
+            raise AnalyzeStatsUnavailable("no statistics stored for this setup yet")
+        # The flags cover every task the setup compares, as its stored page records.
+        compared = sa.select(Task.task_id).where(
+            Task.task_id == sa.any_(uuid_array(list(stored_model.task_ids or ())))
+        )
+        return ResolvedBenchmarkBoard(
+            stored_model, None, False, True, compared=compared
+        )
+    assert group_id is not None
+    # A row can outlive its group when a refresh fails after the save removed it.
+    listed = await benchmark_owner(benchmark).definitions(session)
+    if group_id not in {g.group_id for g in saved_groups(listed)}:
+        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+    stored_group, pending = await benchmark_partition(
+        session, benchmark, group_id, partition_id
+    )
+    # Review finding (PR 1174, two reads can pair an older board with a newer judge) is
+    # an edge case: both rows are complete, the checks below cover exactly the two
+    # served, and the page draws them apart; the next read agrees.
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    return ResolvedBenchmarkBoard(
+        stored_group, judge, pending, False, group_id=group_id
+    )
+
+
+async def _authorize_benchmark_board(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    resolved: ResolvedBenchmarkBoard,
+) -> Checked:
+    """Apply `viewer_reads_all` for *principal* to a pre-resolved benchmark board."""
+    stored, judge = resolved.stored, resolved.judge
+    trials, runs = set(stored.trial_ids), set(stored.run_group_ids)
+    if resolved.is_setup:
+        # Review finding (PR 1383, a reader's own extra run is missing from the owner's
+        # board) is Standard's Analyze rule too (`viewer_reads_all` in its board read):
+        # the reader sees less, never more, and refusing them would be a new rule.
+        if not await viewer_reads_all(session, principal, benchmark, trials, runs):
+            raise AnalyzeSetupTrialsUnavailable("Trials unavailable")
+        assert resolved.compared is not None
+        return stored, None, resolved.compared, False
+    # The trial-set rule and the leaderboard's run rule (a run with one private job is
+    # owner-only), shared with the stored leaderboard page.
+    # Review finding (PR 1174, this refusal skips the router's 404) does not hold: the
+    # router maps this to a 404 with the run rule's body.
+    if judge is None or not await viewer_reads_all(
+        session,
+        principal,
+        benchmark,
+        trials | set(judge.trial_ids),
+        runs | set(judge.run_group_ids),
+    ):
+        judge = None
+        if not await viewer_reads_all(session, principal, benchmark, trials, runs):
+            raise AnalyzeStatsUnavailable("Trials unavailable")
+    # Resolve compared families only after authorization passes, cached per board.
+    if resolved.compared is None:
+        assert resolved.group_id is not None
+        families = sorted(
+            await _saved_families(session, benchmark, {resolved.group_id})
+        )
+        resolved.compared = _compared_tasks(families)
+    return stored, judge, resolved.compared, resolved.pending
+
+
 async def _checked_benchmark_board(
     session: AsyncSession,
     principal: Principal,
@@ -5365,6 +5461,11 @@ async def _checked_setup(
 ) -> Checked:
     """A saved model setup's board, without a judge pairing, once the viewer passes the
     setup's read rule: a benchmark reader's, or a public or own dataset setup."""
+    if benchmark is not None and kind == "benchmark":
+        resolved = await _resolve_benchmark_board(
+            session, benchmark, None, None, settings_id
+        )
+        return await _authorize_benchmark_board(session, principal, benchmark, resolved)
     settings = await session.get(LeaderboardModelSettings, settings_id)
     if (
         settings is None
@@ -5386,14 +5487,7 @@ async def _checked_setup(
     # No judge pairing: it is built per configuration over all its runs, and groups of
     # one model share a configuration, so it would land on one group arbitrarily.
     covered = set(stored.trial_ids)
-    if benchmark is None:
-        readable = await trial_set_readable(session, principal, frozenset(covered))
-    else:
-        # Review finding (PR 1383, a reader's own extra run is missing from the owner's
-        # board) is Standard's Analyze rule too (`viewer_reads_all` in its board read):
-        # the reader sees less, never more, and refusing them would be a new rule.
-        runs = set(stored.run_group_ids)
-        readable = await viewer_reads_all(session, principal, benchmark, covered, runs)
+    readable = await trial_set_readable(session, principal, frozenset(covered))
     if not readable:
         raise AnalyzeSetupTrialsUnavailable("Trials unavailable")
     # The flags cover every task the setup compares, as its stored page records them.
@@ -5462,39 +5556,10 @@ async def _checked_group(
 ) -> Checked:
     """A group partition's board once the viewer passes the read rule, and the judge row
     when they pass it over both; a judge they may not read is left out, never named."""
-    # A row can outlive its group when a refresh fails after the save removed it.
-    listed = await benchmark_owner(benchmark).definitions(session)
-    if group_id not in {g.group_id for g in saved_groups(listed)}:
-        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
-    stored, pending = await benchmark_partition(
-        session, benchmark, group_id, partition_id
+    resolved = await _resolve_benchmark_board(
+        session, benchmark, group_id, partition_id, None
     )
-    # Review finding (PR 1174, two reads can pair an older board with a newer judge) is
-    # an edge case: both rows are complete, the checks below cover exactly the two
-    # served, and the page draws them apart; the next read agrees.
-    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
-    # The trial-set rule and the leaderboard's run rule (a run with one private job is
-    # owner-only), shared with the stored leaderboard page.
-    # Review finding (PR 1174, this refusal skips the router's 404) does not hold: the
-    # router maps this to a 404 with the run rule's body.
-    trials, runs = set(stored.trial_ids), set(stored.run_group_ids)
-    if judge is None or not await viewer_reads_all(
-        session,
-        principal,
-        benchmark,
-        trials | set(judge.trial_ids),
-        runs | set(judge.run_group_ids),
-    ):
-        judge = None
-        if not await viewer_reads_all(session, principal, benchmark, trials, runs):
-            raise AnalyzeStatsUnavailable("Trials unavailable")
-    # A board covering no trial is still served: it then holds only the group's name and
-    # revision, which the groups summary already gives every reader of the benchmark.
-    # The flags cover every task the group compares, trial or not, as the leaderboard's
-    # flags cover its member tasks.
-    families = sorted(await _saved_families(session, benchmark, {group_id}))
-    compared = _compared_tasks(families)
-    return stored, judge, compared, pending
+    return await _authorize_benchmark_board(session, principal, benchmark, resolved)
 
 
 async def read_dataset_stats(

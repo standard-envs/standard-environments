@@ -53,14 +53,17 @@ resync even after `STA-1354`.
    NULL`) custom benchmark board not granted in `public_analyze_boards`. Later slices add
    priority `3` (`bench:<benchmark_id>`) and priority `4` (`member:<org_id>`), with `bench_owner:`
    exclusion in Zero queries so an owner never falls through to a sharee or member row.
-3. **Shared eligibility and intrinsic status computation.** `authorized_analyze_grants.evaluate_audience_board`
-   shares per-audience board selection, pending-partition, and hidden-task checks across
-   `board_keys.public_answers` and `authorized_analyze_grants.authorized_answers`.
-   `analyze_stats._intrinsic_status` computes viewer-independent score flags, marks, and build
-   state once per `(stored.board_id, judge.board_id, pending)` pair, and
-   `analyze_stats._status_with_intrinsic` adds per-viewer `visible_grades`, `board_judging`, and
-   `board_invented_claims`. `analyze_stats._status` and `authorized_answers` call the same two
-   helpers so stored and REST statuses match.
+3. **Shared selection, eligibility, and intrinsic status computation.**
+   `analyze_stats._resolve_benchmark_board` resolves viewer-independent board selection, judge
+   pairing, and pending status once per board, while `analyze_stats._authorize_benchmark_board`
+   applies `viewer_reads_all` and caches compared task families after the first admitted audience.
+   `authorized_analyze_grants.evaluate_resolved_board` and `evaluate_audience_board` share
+   per-audience eligibility checks across `board_keys.public_answers` and
+   `authorized_analyze_grants.authorized_answers`. `analyze_stats._intrinsic_status` computes
+   viewer-independent score flags, marks, and build state once per `(stored.board_id,
+   judge.board_id, pending)` pair, and `analyze_stats._status_with_intrinsic` adds per-viewer
+   `visible_grades`, `board_judging`, and `board_invented_claims`. `analyze_stats._status` and
+   `authorized_answers` call the same helpers so stored and REST statuses match.
 4. **Pass-five settlement and selective archive withdrawal.** Revision `1034a9c2e4f1` extends six
    existing `pa_*` functions (`custom_benchmarks`, `tasks`, `run_groups`, `trials`,
    `job_submissions`, `analyses`) to compare ownership and organization columns, installs

@@ -75,3 +75,10 @@
   status: pass
   method: "Read full okf/adrs/adr-0125-authorized-analyze-board-grants.md and edited lines 4240-4272 of okf/architectures/analyze-board.md against authorized_analyze_grants.py, board_keys.py, public_analyze_inputs.py, 20261230_authorized_analyze_board_grants.py, and test_authorized_analyze_grants.py; untouched sections of analyze-board.md were not re-read."
   details: "Updated ADR-0125 and analyze-board.md for authorized_analyze_grants.py extraction, startup backfill seed_missing_authorized_asks, and scoped bench_share/ watches (PR #5142 Round 1)."
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T02:34:30.517386Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0125 lines 50-75 against analyze_stats.py, authorized_analyze_grants.py, and test_authorized_analyze_grants.py; untouched sections of ADR-0125 were already verified on Round 1."
+  details: "Updated ADR-0125 Decision 3 for shared viewer-independent board resolution (_resolve_benchmark_board / _authorize_benchmark_board, PR #5142 Round 2 redesign)."
