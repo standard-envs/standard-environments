@@ -46,10 +46,13 @@ test('a shard at the pinned version turns detection on and lets the migrator ann
   ]);
 });
 
-test('a publication changed with no word to Zero starts with detection off, so Zero resets itself, and is known from then on', async () => {
+const RESET = 'UPDATE "ge_display_0/cdc"."replicationConfig" SET "resetRequired" = true';
+
+test('a publication changed with no word to Zero makes Zero copy afresh once', async () => {
   const changes = await opened(SHARD_SCHEMA_VERSION, list(OLD), [list(OLD)]);
-  assert.equal(changes[0], 'UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = false');
-  assert.equal(changes[1], 'UPDATE "ge_display_0"."publishedSchema" SET current = "ge_display_0".schema_specs()');
+  assert.equal(changes[0], 'UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = true');
+  assert.equal(changes[1], RESET);
+  assert.equal(changes[2], 'UPDATE "ge_display_0"."publishedSchema" SET current = "ge_display_0".schema_specs()');
 });
 
 for (const [name, told, copied] of [
@@ -57,9 +60,9 @@ for (const [name, told, copied] of [
   ['a replica was copied with the list', list(OLD), [list(OLD), list(NOW)]],
   ['only an index, a type or the order differs', list({tasks: ['task_id'], runs: ['score', 'run_id']}, 20), []],
 ] as const) {
-  test(`detection stays on when ${name}`, async () => {
+  test(`the replica is kept when ${name}`, async () => {
     const changes = await opened(SHARD_SCHEMA_VERSION, told, [...copied]);
-    assert.ok(changes.includes('UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = true'));
+    assert.ok(changes.length > 1 && !changes.includes(RESET));
   });
 }
 

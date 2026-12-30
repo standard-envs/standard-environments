@@ -14,8 +14,7 @@ type Schema = {tables: {schema: string; name: string; columns: Record<string, un
 const names = ({tables}: Schema) => JSON.stringify(tables.map(table => [table.schema, table.name, ...Object.keys(table.columns).sort()].join()).sort());
 
 /** Let a release add tables while Zero runs: Zero applies the changes it is told of, and the migrator may tell it.
- *  Detection is off for a shard Zero will upgrade, whose event-trigger setup fails under this login when it is on,
- *  and after a change nobody announced: with it off, Zero sees the change itself and copies afresh. */
+ *  Detection is off for a shard Zero will upgrade, whose event-trigger setup fails under this login when it is on. */
 export async function openShard(sql: postgres.Sql): Promise<void> {
   // Only additions depend on this, so an error is logged and never stops live sync.
   await sql.begin(/** Set detection and the migrator's grants together. */ async tx => {
@@ -23,12 +22,14 @@ export async function openShard(sql: postgres.Sql): Promise<void> {
     if (!exists) return;
     const [row] = await tx.unsafe(`SELECT "dataVersion" AS version FROM ${SHARD}."versionHistory"`);
     const current = row?.version === SHARD_SCHEMA_VERSION;
-    // Zero knows the list it was told of last, and the one a replica was copied with.
-    const [lists] = current ? await tx.unsafe(`SELECT ${SHARD}.schema_specs() AS now, (SELECT current FROM ${SHARD}."publishedSchema") AS told,
-      (SELECT coalesce(json_agg("initialSchema") FILTER (WHERE "initialSchema" IS NOT NULL), '[]') FROM ${SHARD}.replicas) AS copied`) : [];
-    const known = current && [lists.told, ...lists.copied].some(/** Whether Zero knows today's list. */ list => names(list) === names(lists.now));
-    await tx.unsafe(`UPDATE ${SHARD}."shardConfig" SET "ddlDetection" = ${known}`);
+    await tx.unsafe(`UPDATE ${SHARD}."shardConfig" SET "ddlDetection" = ${current}`);
     if (!current) return;
+    // Zero knows the list it was told of last, and the one a replica was copied with. Any other change was announced
+    // by nobody: Zero would crash on its first row at every start, so set the flag Zero itself sets to copy afresh.
+    const [{now, told, copied}] = await tx.unsafe(`SELECT ${SHARD}.schema_specs() AS now, (SELECT current FROM ${SHARD}."publishedSchema") AS told,
+      (SELECT coalesce(json_agg("initialSchema") FILTER (WHERE "initialSchema" IS NOT NULL), '[]') FROM ${SHARD}.replicas) AS copied`);
+    const known = [told, ...copied].some(/** Whether Zero knows today's list. */ list => names(list) === names(now));
+    if (!known) await tx.unsafe(`UPDATE "${ZERO_APP_ID}_0/cdc"."replicationConfig" SET "resetRequired" = true`);
     await tx.unsafe(`UPDATE ${SHARD}."publishedSchema" SET current = ${SHARD}.schema_specs()`);
     // The migrator owns the revision table; `converge` in zero_publication.py uses these grants.
     const [{owner}] = await tx.unsafe(`SELECT pg_get_userbyid(relowner) AS owner FROM pg_class WHERE oid = 'public.zero_publication_revisions'::regclass`);
