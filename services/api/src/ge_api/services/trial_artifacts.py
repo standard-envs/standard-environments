@@ -2173,7 +2173,6 @@ def list_artifacts(
     output_files = 0
     output_archives = 0
     output_archive_bytes = 0
-    output_refused = 0
     try:
         for entry in _output_catalog(resolved, refused):
             found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
@@ -2215,10 +2214,6 @@ def list_artifacts(
                     ),
                 )
             )
-        unmasked_refused = [
-            (entry, size) for entry, size in refused if _unmasked(resolved, entry.name)
-        ]
-        output_refused = len(unmasked_refused)
         rows.extend(
             TrialArtifactRead(
                 name=entry.name,
@@ -2229,14 +2224,15 @@ def list_artifacts(
                 downloadable=False,
                 previewable=False,
             )
-            for entry, size in unmasked_refused
+            for entry, size in refused
+            if _unmasked(resolved, entry.name)
         )
     finally:
         record_output_counts(
             files=output_files,
             archives=output_archives,
             archive_bytes=output_archive_bytes,
-            refused=output_refused,
+            refused=sum(1 for entry, _ in refused if _unmasked(resolved, entry.name)),
         )
     return rows
 

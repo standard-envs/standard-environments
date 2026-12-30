@@ -344,3 +344,37 @@ async def test_non_artifact_routes_omit_artifact_timing_fields(
         assert scanned.status_code == 200
         assert scanned.json() == {"archives": 1}
         assert not set(ARTIFACT_TIMING_FIELDS) & set(_api_request_line(caplog))
+
+
+@pytest.mark.asyncio
+async def test_artifacts_error_after_refused_retains_output_refused_count(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    """An exception in `_archive_members` still logs `output_refused_count`."""
+    from ge_api.services import trial_artifacts
+
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    _tick_clock(monkeypatch)
+    trial_id, trial_dir, archive_bytes = _make_trial(tmp_path)
+    resolved = ResolvedTrialArtifacts(trial_id, trial_dir, trial_dir.parent, "codex")
+    monkeypatch.setattr(
+        trials, "_resolve_trial_artifacts", AsyncMock(return_value=resolved)
+    )
+
+    def _boom(_entry: object) -> list[object]:
+        """Raise after `_output_catalog` has populated `refused`."""
+        raise RuntimeError("archive read boom")
+
+    monkeypatch.setattr(trial_artifacts, "_archive_members", _boom)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app(), raise_app_exceptions=False),
+        base_url="http://test",
+    ) as client:
+        response = await client.get(f"/trials/{trial_id}/artifacts")
+    assert response.status_code == 500
+    line = _api_request_line(caplog)
+    assert line["output_archives_count"] == 1
+    assert line["output_archives_bytes"] == archive_bytes
+    assert line["output_refused_count"] == 1
