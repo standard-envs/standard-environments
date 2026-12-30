@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-1911-3b-docs-target-key"
+  at: "2026-12-30T04:26:43.764595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for DocsTargetKey, docsFollowTarget, DOCS_TARGETS and TASKS_SECTIONS. Compared ADR-0072 line 63 and docs-rendering lines 145-150 with the sidebar and registry filter. Neither note was read in full."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1911-3b-docs-target-key"
+  at: "2026-12-30T04:26:43.764595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for DocsTargetKey, docsFollowTarget, DOCS_TARGETS and TASKS_SECTIONS. Compared ADR-0072 line 63 and docs-rendering lines 145-150 with the sidebar and registry filter. Neither note was read in full."
