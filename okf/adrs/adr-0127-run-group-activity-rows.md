@@ -16,6 +16,7 @@ sources:
   - "services/zero/src/queries.ts"
   - "web/src/lib/zero-reads.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
+  - "web/src/data/analyze-run-ownership.ts"
 related:
   - "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
   - "okf/adrs/adr-0124-every-page-reads-from-zero.md"
@@ -70,7 +71,8 @@ so learning them through Zero means syncing every group's whole summary.
 
 - The custom benchmark page's settle refresh reads the query (`useMembersRefreshOnSettle`,
   STA-1149), so opening the page no longer syncs every group's summary for it. SE Analyze's
-  ownership check still reads the summaries; moving it is separate work under STA-1217.
+  ownership check reads the same query for `submitted_by` (`useAnalyzeRunOwnership`, STA-1217),
+  so opening that tab syncs no summary either. A pooled run whose submitter is NULL is asked of REST.
 - The row is one answer for every reader. REST calculates a group's full numbers for its own
   submitter even when its trial data is withheld from others, so for those groups REST can say
   "active" or "not active" where this row says unknown. The settle refresh asks REST, by

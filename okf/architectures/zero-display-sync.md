@@ -1033,11 +1033,13 @@ its members, rounds and scores when a group settles (`useMembersRefreshOnSettle`
   When the whole list is withdrawn, the page keeps each group's last known state, so REST's answer is
   compared with it like any later one.
 
-SE Analyze on a custom benchmark uses the same complete source list to check launch
-ownership. It compares the submitted-by field with the viewer and requires a usable
-summary for every pooled run. A missing ID or summary sends it to the benchmark's
-caller-owned ID read. A pending replica is awaited, and a revoked result clears the
-cached response before REST checks access. The submitter-only ownForSource query serves
+SE Analyze on a custom benchmark reads the same query to check launch ownership
+(`useAnalyzeRunOwnership`, STA-1217). It compares each pooled run's stored submitter with the
+viewer. A pooled run that is not listed or whose submitter is NULL, or any listed group with no
+stored row, sends it to the benchmark's caller-owned ID read. A pending replica is awaited, and a
+revoked result clears the cached response before REST checks access. Once Zero covers every pooled
+run, REST's earlier answer is dropped unless it was a refusal, so a run that later leaves the list
+is asked again. The submitter-only ownForSource query serves
 campaign retry hints and has no completed ID list for this check.
 
 ## When Zero gives a benchmark Runs tab no answer

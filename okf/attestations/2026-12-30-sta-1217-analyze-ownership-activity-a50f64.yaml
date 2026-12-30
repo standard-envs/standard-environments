@@ -1,0 +1,33 @@
+- note: "okf/adrs/adr-0127-run-group-activity-rows.md"
+  by: "agent1/sta-1217-analyze-ownership-activity"
+  at: "2026-12-30T10:05:59.462662Z"
+  kind: reread
+  status: pass
+  method: "Read the first Consequences bullet, the only prose changed, against useAnalyzeRunOwnership in analyze-run-ownership.ts and useZeroRunGroupActivity in zero-reads.tsx. The rest of the note was not read again."
+  details: "STA-1217: SE Analyze's ownership check reads the activity rows; sources gain the hook."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1217-analyze-ownership-activity"
+  at: "2026-12-30T10:06:01.598949Z"
+  kind: reread
+  status: pass
+  method: "Read the SE Analyze ownership paragraph after the runGroups.activityForSource bullets against useAnalyzeRunOwnership in analyze-run-ownership.ts and openRunGroupActivity in zero-reads.tsx. The rest of the note was not read again."
+  details: "STA-1217: ownership comes from activityForSource, and when REST's earlier answer is dropped."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/sta-1217-analyze-ownership-activity"
+  at: "2026-12-30T10:06:03.407770Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on viewers without operator access against useAnalyzeRunOwnership, its call and runGroupCandidates in benchmark-analyze.tsx, and read_analyze_owned_run_groups in custom_benchmarks.py. The rest of the note was not read again."
+  details: "STA-1217: ownership source, and that dataset SE Analyze pages GET /run-groups."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1217-analyze-ownership-activity"
+  at: "2026-12-30T10:06:05.378468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md or zero-display-sync.md changed. Searched both for owned-run-groups, useAnalyzeRunOwnership, ownership, activityForSource, forSource, run_group_activity, run_group_summaries, SE Analyze and submitted_by; campaigns.md matches on lines 123 and 253, neither about SE Analyze ownership, and the other has no match. Neither note was read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-1217-analyze-ownership-activity"
+  at: "2026-12-30T10:06:05.378468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md or zero-display-sync.md changed. Searched both for owned-run-groups, useAnalyzeRunOwnership, ownership, activityForSource, forSource, run_group_activity, run_group_summaries, SE Analyze and submitted_by; campaigns.md matches on lines 123 and 253, neither about SE Analyze ownership, and the other has no match. Neither note was read in full."

@@ -2457,12 +2457,13 @@ pools, including the runs behind graded attempts from incomplete rounds. Mixed o
 submitters withhold the launch control. Authorized report controls use the report's own
 read rule. The API authorizes each launch against its target.
 
-For viewers without operator access, SE Analyze uses the complete viewer-scoped Zero
-source list when its summaries identify the submitter of every pooled run. It waits for
+For viewers without operator access, custom SE Analyze reads each pooled run's submitter from
+`runGroups.activityForSource`, which syncs no summary (STA-1217). It waits for
 pending Zero delivery. When the list cannot answer, GET /custom-benchmarks/{id}/analyze/owned-run-groups checks
 current benchmark read access and returns only IDs from that benchmark submitted by the
 caller. Both reads cover Docker, GKE and GCP Batch groups. Metrics starts no ownership
-read, and the public dataset's SE Analyze gets submitters from its own run candidates.
+read, and the public dataset's SE Analyze gets submitters from its own run candidates,
+which it pages from GET /run-groups.
 On 2026-12-13, the previous per-run detail read started 185 overlapping requests on
 RandomBench. API logs captured SQLAlchemy QueuePool timeouts in the same window (STA-919).
 

@@ -432,13 +432,13 @@ it("gives the same Zero run groups for an uppercase benchmark URL id as a lowerc
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 
+const ACTIVITY = "runGroups.activityForSource";
+/** One listed group as `activityForSource` delivers it, its stored row left out when *active* is undefined. */
+const listed = (groupId: string, active: boolean | null | undefined, submittedBy: string | null = "peer") =>
+  ({ groupId, activity: active === undefined ? undefined : { groupId, submittedBy, active } });
+
 const VIEWER = { userId: "viewer", role: "contributor", displayName: "Viewer", canReview: false } as const;
 const OWNED_PATH = "/api/ge/custom-benchmarks/5d0c1e2f-0000-4000-8000-00000000c0de/analyze/owned-run-groups";
-
-/** A source summary containing the submitter ownership reads, including foreign submitters. */
-function ownershipSummary(groupId: string, submittedBy: string = VIEWER.userId) {
-  return { groupId, summary: { ...storedSummary(groupId, false), submitted_by: submittedBy } };
-}
 
 /** Serve the token separately from the single benchmark ownership endpoint. */
 function stubOwnership(answer: () => Promise<Response> | Response) {
@@ -451,66 +451,127 @@ function stubOwnership(answer: () => Promise<Response> | Response) {
   return ownership;
 }
 
-/** A pending ID view is waited on, while a settled view missing evidence uses compact REST. */
-it.each([true, false])("checks Analyze ownership when evidence is missing from summaries (id listed: %s)", async (listed) => {
-  const request = stubOwnership(() => Response.json([MISSING]));
-  const view = renderHook(() => useAnalyzeRunOwnership(VIEWER, SOURCE, new Set([SAFE, MISSING])), { wrapper: wrapper() });
-  const ids = listed ? [{ groupId: SAFE }, { groupId: MISSING }] : [{ groupId: SAFE }];
-
-  await waitFor(() => expect(sync.views.map(({ name }) => name).sort()).toEqual(["runGroups.forSource", "runGroups.idsForSource"]));
-  act(() => {
-    deliver("runGroups.forSource", [ownershipSummary(SAFE, "foreign-user")], "complete");
-    deliver("runGroups.idsForSource", ids, "unknown");
+/** Mount the ownership check for *runIds* over one complete-or-pending activity view, under production's freshness window. */
+async function checkOwnership(runIds: readonly string[]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const view = renderHook(() => useAnalyzeRunOwnership(VIEWER, SOURCE, new Set(runIds)), {
+    wrapper: ({ children }: { children: ReactNode }) => <LiveQueryProvider client={client}><ZeroReadProvider>{children}</ZeroReadProvider></LiveQueryProvider>,
   });
-  expect(view.result.current.owned).toBeUndefined();
+  await waitFor(() => expect(sync.views.map(({ name }) => name)).toEqual([ACTIVITY]));
+  /** Deliver the benchmark's listed groups and let their effects run. */
+  const answer = (rows: unknown[], resultType: "unknown" | "complete" = "complete") => act(async () => { deliver(ACTIVITY, rows, resultType); });
+  /** The pooled runs the viewer owns, or undefined while unknown. */
+  const owned = () => view.result.current.owned && runIds.filter((id) => view.result.current.owned?.has(id));
+  return { view, answer, owned };
+}
+
+it("answers Analyze ownership from the activity rows, with no summary synced and no request", async () => {
+  const request = stubOwnership(() => Response.json([]));
+  const { view, answer, owned } = await checkOwnership([SAFE, WITHHELD, EXTRA]);
+  await answer([listed(SAFE, false, "viewer"), listed(WITHHELD, null, "viewer")], "unknown");
+  expect(owned()).toBeUndefined();
+  await answer([listed(SAFE, false, "viewer"), listed(WITHHELD, null, "viewer"), listed(EXTRA, false, "foreign-user")]);
+  expect(owned()).toEqual([SAFE, WITHHELD]);
+  expect(view.result.current.refresh).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+  expect(sync.views.map(({ name }) => name)).toEqual([ACTIVITY]);
+});
+
+it.each([
+  ["has no known submitter", [listed(MISSING, false, null)]],
+  ["has no stored row", [listed(MISSING, undefined)]],
+  ["is not listed", []],
+])("asks REST once for Analyze ownership when a pooled run %s", async (_, missing) => {
+  const request = stubOwnership(() => Response.json([MISSING]));
+  const { view, answer, owned } = await checkOwnership([SAFE, MISSING]);
+  const foreign = listed(SAFE, false, "foreign-user");
+  await answer([foreign, ...missing], "unknown");
+  expect(owned()).toBeUndefined();
   expect(request).not.toHaveBeenCalled();
 
-  act(() => deliver("runGroups.idsForSource", ids, "complete"));
-  await waitFor(() => expect([...(view.result.current.owned ?? [])]).toEqual([MISSING]));
+  await answer([foreign, ...missing]);
+  await waitFor(() => expect(owned()).toEqual([MISSING]));
   expect(request).toHaveBeenCalledTimes(1);
 
-  act(() => {
-    deliver("runGroups.forSource", [ownershipSummary(SAFE, "foreign-user"), ownershipSummary(MISSING)], "complete");
-    deliver("runGroups.idsForSource", [{ groupId: SAFE }, { groupId: MISSING }], "complete");
-  });
+  await answer([foreign, listed(MISSING, false, "viewer")]);
   await waitFor(() => expect(view.result.current.refresh).toBeUndefined());
-  expect([...(view.result.current.owned ?? [])]).toEqual([MISSING]);
+  expect(owned()).toEqual([MISSING]);
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("asks REST again, each time, when a run it had answered for leaves a list that keeps others", async () => {
+  const request = stubOwnership(() => Response.json([SAFE]));
+  const { answer, owned } = await checkOwnership([SAFE]);
+  const both = [listed(SAFE, false, "viewer"), listed(EXTRA, false, "viewer")];
+  await answer([listed(SAFE, undefined), listed(EXTRA, false, "viewer")]);
+  await waitFor(() => expect(owned()).toEqual([SAFE]));
+
+  for (const reads of [2, 3]) {
+    await answer(both);
+    expect(owned()).toEqual([SAFE]);
+    const recheck = Promise.withResolvers<Response>();
+    request.mockImplementationOnce(() => recheck.promise);
+    await answer([listed(EXTRA, false, "viewer")]);
+    expect(owned()).toBeUndefined();
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(reads));
+    await act(async () => { recheck.resolve(Response.json([])); });
+    await waitFor(() => expect(owned()).toEqual([]));
+  }
+});
+
+it("drops a REST ownership answer that lands after Zero has answered", async () => {
+  const late = Promise.withResolvers<Response>();
+  const request = stubOwnership(() => Response.json([]));
+  request.mockImplementationOnce(() => late.promise);
+  const { answer, owned } = await checkOwnership([SAFE]);
+  await answer([listed(SAFE, undefined)]);
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  await answer([listed(SAFE, false, "foreign-user")]);
+  await act(async () => { late.resolve(Response.json([SAFE])); });
+  expect(owned()).toEqual([]);
+  await answer([listed(EXTRA, false, "viewer")]);
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(owned()).toEqual([]));
+});
+
+it("keeps Analyze ownership through a reconnect without a request", async () => {
+  const request = stubOwnership(() => Response.json([]));
+  const { answer, owned } = await checkOwnership([SAFE]);
+  await answer([listed(SAFE, false, "viewer")]);
+  for (const name of ["disconnected", "connected"]) {
+    await act(async () => { sync.connection = name; for (const listener of sync.connectionListeners) listener({ name }); });
+    expect(owned()).toEqual([SAFE]);
+  }
+  await waitFor(() => expect(sync.views).toHaveLength(2));
+  await answer([], "unknown");
+  expect(owned()).toEqual([SAFE]);
+  expect(request).not.toHaveBeenCalled();
 });
 
 /** Losing a complete replica answer clears an earlier REST grant before reauthorization. */
 it("clears cached ownership when the source rows are revoked", async () => {
-  let answerRefusal: ((value: Response) => void) | undefined;
-  const request = stubOwnership(() => new Promise((resolve) => { answerRefusal = resolve; }));
+  const refusal = Promise.withResolvers<Response>();
+  const request = stubOwnership(() => refusal.promise);
   request.mockImplementationOnce(() => Response.json([SAFE]));
-  const view = renderHook(() => useAnalyzeRunOwnership(VIEWER, SOURCE, new Set([SAFE])), { wrapper: wrapper() });
+  const { view, answer, owned } = await checkOwnership([SAFE]);
+  await answer([listed(SAFE, undefined)]);
+  await waitFor(() => expect(owned()).toEqual([SAFE]));
 
-  await waitFor(() => expect(sync.views).toHaveLength(2));
-  act(() => {
-    deliver("runGroups.forSource", [], "complete");
-    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
-  });
-  await waitFor(() => expect(view.result.current.owned?.has(SAFE)).toBe(true));
-
-  act(() => deliver("runGroups.forSource", [ownershipSummary(SAFE)], "complete"));
+  await answer([listed(SAFE, false, "viewer")]);
   await waitFor(() => expect(view.result.current.refresh).toBeUndefined());
-  expect(view.result.current.owned?.has(SAFE)).toBe(true);
+  expect(owned()).toEqual([SAFE]);
 
-  act(() => {
-    deliver("runGroups.forSource", [], "complete");
-    deliver("runGroups.idsForSource", [], "complete");
-  });
-  expect(view.result.current.owned).toBeUndefined();
+  await answer([]);
+  expect(owned()).toBeUndefined();
   await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
-  await act(async () => { answerRefusal?.(Response.json({ detail: "Benchmark read refused" }, { status: 404 })); });
+  await act(async () => { refusal.resolve(Response.json({ detail: "Benchmark read refused" }, { status: 404 })); });
   await waitFor(() => expect(view.result.current.error?.message).toBe("Benchmark read refused"));
-  expect(view.result.current.owned).toBeUndefined();
+  expect(owned()).toBeUndefined();
 
-  act(() => {
-    deliver("runGroups.forSource", [ownershipSummary(SAFE)], "complete");
-    deliver("runGroups.idsForSource", [{ groupId: SAFE }], "complete");
-  });
-  expect(view.result.current.owned).toBeUndefined();
+  await answer([listed(SAFE, false, "viewer")]);
+  expect(owned()).toBeUndefined();
+  expect(view.result.current.error?.message).toBe("Benchmark read refused");
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 /** A new viewer, role, or benchmark starts with no ownership from the earlier cache. */
@@ -596,7 +657,6 @@ it("does not show a source's old rows after a silent second source and return", 
   expect(view.result.current).toBe(ZERO_PENDING);
 });
 
-const ACTIVITY = "runGroups.activityForSource";
 const SCOPES = [
   { queryKey: customBenchmarkKeys.leaderboard("viewer", BENCHMARK) },
   { queryKey: customBenchmarkKeys.members("viewer", BENCHMARK), exact: true },
@@ -605,10 +665,6 @@ const SCOPES = [
 
 /** The id of the *n*th listed group. */
 const nth = (n: number) => `5d0c1e2f-0000-4000-8000-${String(n).padStart(12, "0")}`;
-/** One listed group as `activityForSource` delivers it, its stored row left out when *active* is undefined. */
-const listed = (groupId: string, active: boolean | null | undefined, submittedBy: string | null = "peer") =>
-  ({ groupId, activity: active === undefined ? undefined : { groupId, submittedBy, active } });
-
 /** Mount the settle watcher over the real Zero provider, counting its refreshes and every group request. */
 async function watchSettles() {
   // Production's freshness window (`createQueryClient`), so an old cached answer is there to be mistaken for a new one.

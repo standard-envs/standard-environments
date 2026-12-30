@@ -11,10 +11,10 @@ import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
-import type { useZeroDatasetRounds, useZeroRunGroupList } from "@/lib/zero-reads";
+import type { useZeroDatasetRounds, useZeroRunGroupActivity } from "@/lib/zero-reads";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 
-const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: undefined as ReturnType<typeof useZeroRunGroupList>, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
+const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: undefined as ReturnType<typeof useZeroRunGroupActivity>, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
   // Each board's replicated parts by board id, read when the status says the board is replicated.
   boards: new Map<string, unknown>(),
   // A published selection's replicated grant, and whether each shared read was enabled.
@@ -29,7 +29,7 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: u
 vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
   const { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
-  return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, /** Answer a custom selection with the grant a case sets, else leave it to REST, as with no replica. */ useZeroAnalyzeGrant: (_source: unknown, enabled: boolean) => { syncedState.sharedReads.push(enabled); return { grant: enabled ? syncedState.shared : undefined, state: undefined }; }, useZeroPublicAnalyze: (_source: unknown, enabled: boolean) => { syncedState.sharedReads.push(enabled); return { grant: enabled ? syncedState.shared : undefined, state: undefined }; }, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args, datasetPage: (args: unknown) => args,
+  return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, /** Answer a custom selection with the grant a case sets, else leave it to REST, as with no replica. */ useZeroAnalyzeGrant: (_source: unknown, enabled: boolean) => { syncedState.sharedReads.push(enabled); return { grant: enabled ? syncedState.shared : undefined, state: undefined }; }, useZeroPublicAnalyze: (_source: unknown, enabled: boolean) => { syncedState.sharedReads.push(enabled); return { grant: enabled ? syncedState.shared : undefined, state: undefined }; }, useZeroRunGroupActivity: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args, datasetPage: (args: unknown) => args,
     modelPage: /** Name the table a benchmark setup's page is read from. */ (args: object) => ({ ...args, table: "analyze_model_stats" }),
     datasetModelPage: /** Name the table a dataset setup's page is read from. */ (args: object) => ({ ...args, table: "analyze_dataset_model_stats" }) } },
     /** Serve controlled stored dataset rounds from `synced.datasetRounds`, defaulting to REST fallback. */
