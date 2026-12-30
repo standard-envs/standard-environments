@@ -9,6 +9,7 @@ import { TranscriptReadStatus } from "@/components/transcript-read-status";
  */
 
 import { AnalyzeControl } from "@/components/analyze-control";
+import { CancelRequested } from "@/components/cancel-requested";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { TaskTomlPanel } from "@/components/task-toml-panel";
@@ -461,7 +462,9 @@ export function Workbench({
   }
 
   /* One control, in the page's header and beside the live log. */
-  const cancelRun = runIsActive ? (
+  const cancelRun = !runIsActive ? null : run.job?.cancelRequestedAt ? (
+    <CancelRequested at={run.job.cancelRequestedAt} />
+  ) : (
     <Button
       variant="danger"
       onClick={() => void run.cancel().catch(() => undefined)}
@@ -469,7 +472,7 @@ export function Workbench({
     >
       {run.isCancelling ? "Cancelling…" : "Cancel"}
     </Button>
-  ) : null;
+  );
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">

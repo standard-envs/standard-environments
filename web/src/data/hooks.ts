@@ -363,8 +363,9 @@ export function usePlatformRun(
   const cancelMutation = useMutation({
     mutationFn: (jobId: string) => api.cancelRun(jobId),
     onSuccess: (cancelled) => {
+      // The answer carries the cancel time, so Cancel does not come back while the refetch runs.
+      queryClient.setQueryData(queryKeys.job(cancelled.id, devUserId), cancelled);
       void job.refetch();
-      return cancelled;
     },
   });
 

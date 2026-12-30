@@ -884,7 +884,8 @@ describe("RunsLists table", () => {
 
     renderRuns();
 
-    expect(await screen.findByText("cancel requested")).toBeInTheDocument();
+    expect((await screen.findByText("cancel requested")).querySelector("time"))
+      .toHaveAttribute("datetime", "2026-08-27T02:16:00Z");
     expect(
       screen.queryByRole("button", { name: /^Cancel / }),
     ).not.toBeInTheDocument();

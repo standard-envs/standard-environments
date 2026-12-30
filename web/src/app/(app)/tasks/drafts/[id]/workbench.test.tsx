@@ -797,6 +797,22 @@ describe("DraftWorkbench", () => {
     expect(workspaceReads).toBeGreaterThanOrEqual(2);
   });
 
+  it("says when a running draft run's cancel was asked for, with no Cancel to press again", async () => {
+    const asked = "2026-12-24T20:30:30Z";
+    const running: api.PlatformJob = {
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb", submittedAt: "2026-12-24T20:00:00Z", kind: "harbor_run",
+      status: "running", environment: "docker", cancelRequestedAt: asked, estimatedUsd: 1, trialIds: [], liveTrialIds: [],
+    };
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(running);
+    vi.spyOn(api, "fetchJob").mockResolvedValue(running);
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect((await screen.findByText("cancel requested")).querySelector("time")).toHaveAttribute("datetime", asked);
+    expect(screen.queryByRole("button", { name: /^Cancel/ })).toBeNull();
+  });
+
   it("restores retained diagnostics for an exact failed draft run", async () => {
     const job: api.PlatformJob = {
       id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
