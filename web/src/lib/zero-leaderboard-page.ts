@@ -7,7 +7,7 @@ import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@ta
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
-import { hasFacetFilters, matchingIndices, replicaCompetitors, requiresWorkflowEnrichment } from "@/data/leaderboard-filters";
+import { hasFacetFilters, matchingIndices, replicaCompetitors, workflowPending } from "@/data/leaderboard-filters";
 import type { FacetFilters } from "./leaderboard-facets";
 import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
@@ -144,16 +144,18 @@ function nextRevocationBoundary(previous: number) {
 }
 
 /** Filter the stored order before paging. Let REST handle revisions, unsupported sorts and missing facets. */
-export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]; workflows?: unknown; workflow_enriched?: boolean }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number; ownerComputedAt?: number | null },
+export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]; workflows?: unknown; workflow_enriched?: boolean | null }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number; ownerComputedAt?: number | null },
   { revision = null, offset = 0, limit = PAGE_SIZE, sort = [], filters }: Cut): P | undefined {
   if (revision !== null || sort.length > 1) return undefined;
   const order = sort.length ? row.pageOrders[sort[0]] : undefined;
   if (sort.length && !order) return undefined;
   const page = row.page;
-  if (requiresWorkflowEnrichment(filters) && page.workflow_enriched !== true) return undefined;
   let items = order ? order.map((index) => page.items[index]) : page.items;
   let filtered;
-  if (hasFacetFilters(filters)) {
+  if (workflowPending([page], filters)) {
+    items = [];
+    filtered = { building: true, total: 0, incomplete: [], workflows: undefined, evidence_board_id: undefined };
+  } else if (hasFacetFilters(filters)) {
     if (!page.workflows || !page.incomplete) return undefined;
     const candidates = replicaCompetitors([...items, ...page.incomplete]);
     if (!candidates) return undefined;

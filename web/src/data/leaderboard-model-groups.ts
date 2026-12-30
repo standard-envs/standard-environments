@@ -22,7 +22,7 @@ export const modelGroupPageSchema = pageSchema.extend({
 /** The replicated model page names its evidence separately. */
 const storedModelGroupRowSchema = modelGroupRowSchema.omit({evidence: true}).and(storedEvidenceSchema);
 export const storedModelGroupPageSchema = modelGroupPageSchema.extend({
-  workflow_enriched: z.boolean().optional(), items: z.array(storedModelGroupRowSchema), incomplete: z.array(storedModelGroupRowSchema),
+  workflow_enriched: z.boolean().nullish(), items: z.array(storedModelGroupRowSchema), incomplete: z.array(storedModelGroupRowSchema),
 });
 export type ModelGroupPage = z.infer<typeof modelGroupPageSchema>;
 

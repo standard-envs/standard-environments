@@ -1546,4 +1546,4 @@ async def test_enrichment_keeps_an_empty_legacy_selection(
     assert saved.page["task_keys"] == [] and saved.page["workflow_enriched"] is True
     assert saved.page["workflows"]["modes"] == []
     query = analyze_stats._missing_row_fields("boards", "board_id", "page")
-    assert "s.page -> 'workflow_enriched' IS NULL" in query
+    assert "s.page -> 'workflow_enriched' IS DISTINCT FROM 'true'::jsonb" in query

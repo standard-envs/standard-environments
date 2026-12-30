@@ -705,6 +705,7 @@ def test_unbuilt_reader_pages_pg_sql_correlates_inner_exists() -> None:
     from_clause = inner.split("WHERE", 1)[0]
     assert "analyze_reader_model_stats.page IS NULL" in inner
     assert "workflow_enriched" in inner
+    assert "IS NOT DISTINCT FROM 'true'::jsonb" in inner
     assert "FROM analyze_reader_model_stats" in from_clause
     assert "analyze_model_stats" not in from_clause
     assert "leaderboard_totals_audiences" not in from_clause

@@ -721,7 +721,8 @@ when three things hold (STA-1537, 2026-12-24): every row of the family is such a
 queued at or after `REREADS_FLAGGED_AT` (07:07Z that day), the projection wrote or deleted no
 row of a table in `ROUND_PROJECTED` (`trial_outcomes`; the rounds read no metric value), and
 `_settled_headers` finds a published, unmarked header with public rows storing every eligible
-trial of those jobs. The header's `["workflows"]` part must show zero teams, zero
+trial of those jobs. Each round must carry `workflow_enriched: true` in both its payload
+and its public row. The header's `["workflows"]` part must show zero teams, zero
 unresolved competitors and no steps. A previous roster or step keeps the header eligible
 for refresh even if its last member or score disappeared. A member on any of those trials'
 roots or a scored reward containing `/` on any of those trials also forces a refresh.
@@ -771,7 +772,8 @@ orders step lists from stored pages and REST requests.
 The rounds builder labels complete rounds and incomplete rounds with public gaps together.
 It stores their facets in the header's `["workflows"]` part in the same commit as the rows,
 skipping the part write when its digest matches. Startup marks an unmarked header if the
-part is missing or a row payload lacks `workflow_enriched`. Live windows with seat maps
+part is missing or any round lacks the JSON boolean `workflow_enriched: true` in
+either `payload` or `public_row`. Live windows with seat maps
 include offered team peers in the label calculation. Reads that can serve published
 rounds predating the part use stored configurations for those labels.
 Stored answers skip both enrichment reads.
@@ -1113,10 +1115,10 @@ and Deploy; a rebuilt page no longer matches, so each is marked once. The same p
 `mark_roundless_pages` (2026-11-02): it marks every board whose stored page holds a row with
 attempts, no complete round and usage counting no attempt, as pages were stored before such a
 row summed each covered task's mean. It then runs `mark_pages_missing_row_fields`.
-The worker marks pages missing a field in `PAGE_ROW_FIELDS` or the `workflow_enriched`
-marker, including empty pages built before enrichment. All three run through one marking helper (`_mark_pages`), which
-reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
-row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. The first
+The worker marks pages missing a field in `PAGE_ROW_FIELDS`. It also marks pages, even
+empty ones, if `workflow_enriched` is missing, false or null. The three checks share
+`_mark_pages`, which reads Standard boards for benchmarks and datasets and each model
+setup's stored row in `SETUP_KINDS`. It also dirties affected setups for rebuild. The first
 two checks inspect inline evidence; newly split pages were built after those rules and carry
 their samples in parts instead. After the pages, `project_queued` also runs
 `score_projection.queue_unstarted_receipts`, queueing once each
@@ -1751,7 +1753,7 @@ the checks in the next section.
   (`AnalyzeModelStats.page IS NOT NULL`) with no `AnalyzeReaderModelStats` row matching
   `(settings_id, manifest.generation, manifest.base_generation, AnalyzeModelStats.computed_at)`
   (`unbuilt_reader_pages`). For both kinds of reader page, startup and the writer's
-  freshness check also require `workflow_enriched` on a stored page. A blank partition
+  freshness check also require `workflow_enriched: true` on a stored page. A blank partition
   without a page can keep its stamp.
 
 ### The readers' Standard group pages (STA-879a)

@@ -20,7 +20,7 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import undefer
 
@@ -2822,6 +2822,19 @@ async def backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -
         return 0
 
 
+def _unenriched_rounds() -> sa.ColumnElement[bool]:
+    """Find a round whose stored payload or public copy still needs enrichment."""
+    row = StoredDatasetRoundRow
+    enriched = sa.literal(True, JSONB)
+    return sa.exists().where(
+        row.dataset_id == StoredDatasetRounds.dataset_id,
+        sa.or_(
+            row.payload[WORKFLOW_ENRICHED].is_distinct_from(enriched),
+            row.public_row[WORKFLOW_ENRICHED].is_distinct_from(enriched),
+        ),
+    )
+
+
 async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Create missing headers, mark unbuilt unmarked ones (preserving held score
     marks), and ask their builds."""
@@ -2838,11 +2851,7 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                             AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
                             AnalyzeBoardPart.part == WORKFLOWS,
                         ),
-                        sa.exists().where(
-                            StoredDatasetRoundRow.dataset_id
-                            == StoredDatasetRounds.dataset_id,
-                            StoredDatasetRoundRow.payload[WORKFLOW_ENRICHED].is_(None),
-                        ),
+                        _unenriched_rounds(),
                         StoredDatasetRounds.published.is_(False),
                     ),
                     ~sa.exists().where(
@@ -2985,7 +2994,8 @@ def _missing_row_fields(table: str, key: str, page: str) -> str:
     )
     return (
         f"SELECT s.{key} AS id FROM {table} s WHERE jsonb_typeof(s.{page}) = 'object' "
-        f"AND (s.{page} -> '{WORKFLOW_ENRICHED}' IS NULL OR {found})"
+        f"AND (s.{page} -> '{WORKFLOW_ENRICHED}' IS DISTINCT FROM 'true'::jsonb "
+        f"OR {found})"
     )
 
 
@@ -4148,7 +4158,9 @@ def enriched_reader_page(table: type[StoredPage]) -> sa.ColumnElement[bool]:
     return sa.or_(
         table.page.is_(None),
         sa.func.jsonb_typeof(table.page) == "null",
-        table.page[WORKFLOW_ENRICHED].is_not(None),
+        table.page[WORKFLOW_ENRICHED].is_not_distinct_from(
+            sa.literal_column("'true'::jsonb")
+        ),
     )
 
 
@@ -4764,6 +4776,7 @@ async def _settled_headers(
             header.trial_ids.contains(uuid_array(trials)),
             ~marked,
             plain,
+            ~_unenriched_rounds(),
             ~members,
             ~steps,
         )

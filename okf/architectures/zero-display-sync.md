@@ -866,9 +866,11 @@ stored order, filters before paging and retains the original ranks. A filtered r
 page-level `workflows` and a kind on each row, including incomplete and off-page rows.
 A team needs a roster with at least one seat. A specific kind, a nonempty seat
 filter or a bounded named step also requires `workflow_enriched: true` on the
-stored page. If these are missing, REST answers.
-Both group and round reads defer nonfinite or reversed score bounds and invalid
-filter text to REST.
+stored page. If the marker is missing, false or null, owner and ordinary-reader
+pages show Building until Zero delivers the rebuilt page. A marked page missing
+the required workflows, kind or roster still uses REST.
+On complete replicas, group and round reads defer nonfinite or reversed score
+bounds and invalid filter text to REST.
 [Custom benchmarks](../datasets/custom-benchmarks.md#leaderboard-filters) describes the query.
 Leaderboard controls pass the same predicates to this cut and the corresponding REST page. The
 cache keys include filters while the refusal scope stays shared across every page of a comparison.
@@ -940,8 +942,9 @@ configuration from making the replica look complete before the rebuild.
 The browser derives observed workflows from both round lists before filtering. REST also
 reads the public task flags. A filtered read falls back to REST when the completed count
 disagrees with the rows, a row lacks its kind or a team lacks seats. For a specific kind,
-a nonempty seat filter or a score bound on a named step, Zero also requires that marker
-on every completed and incomplete public row. Older replicas use REST until refreshed.
+a nonempty seat filter or a score bound on a named step, Zero first checks for
+`workflow_enriched: true` on every completed and incomplete public row. A missing,
+false or null marker shows Building until Zero delivers the replacement.
 REST returns Building if the header lacks its workflows part or any stored round for
 that dataset lacks the marker. The browser selects matching rounds before looking up
 contributors and missing tasks. Snapshot and progress cache keys include the applied filters

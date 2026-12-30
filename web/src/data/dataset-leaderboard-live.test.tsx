@@ -1126,13 +1126,19 @@ it("keeps a stable Zero snapshot data reference across rerenders in useDatasetLe
 it("selects filtered round contributors and gap members before paging the Zero header", async () => {
   enableZeroRuntime();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const rest = reads();
   const view = renderZeroLeaderboard(client, { query: { filters: { competitor_kind: "team" } } });
   await waitFor(() => expect(sync.views.some((v) => JSON.stringify(v.query) === JSON.stringify({ rounds: { datasetId: DATASET_A } }))).toBe(true));
+  act(() => boardOf()(makeZeroHeader(DATASET_A, "legacy"), "complete"));
+  expect(screen.getByTestId("state")).toHaveTextContent("building");
+  expect(rest.completed).not.toHaveBeenCalled();
   const solo = makeZeroCompletedRow("solo", "user-1");
   const done = makeZeroCompletedRow("done", "user-2");
   const first = makeZeroIncompleteRow("first");
   const partial = makeZeroIncompleteRow("partial", "edd0bd3f-cd1b-43df-94b6-dd3528b9a7ba", [3], "user-2");
-  const team = { workflow_enriched: true, competitor_kind: "team", team: { label: "Astra", seats: [{ name: "developer", model: "Astra" }] } };
+  const team = { workflow_enriched: true, competitor_kind: "team", step_scores: { build: 0.7 },
+    team: { label: "Astra", seats: [{ name: "developer", model: "Astra", role: "builder", labels: { rung: "high" },
+      cli: "codex", effective_reasoning: "medium" }] } };
   act(() => boardOf()(makeZeroHeader(DATASET_A, "unused", {
     completeRoundCount: 2,
     completedRows: [{ ...solo, publicRow: { ...solo.publicRow, competitor_kind: "single", workflow_enriched: true } },
@@ -1147,4 +1153,13 @@ it("selects filtered round contributors and gap members before paging the Zero h
   });
   expect(view.current.data).toMatchObject({ total: 1, items: [{ rank: 2, contributors: [{ name: "Alice" }] }],
     nearestIncompleteRound: { missingTasks: [{ name: "bench/task-3" }] } });
+  for (const filters of [{ step: "build", min_score: 0.7 }, ...[
+    { seat: ["developer"] }, { role: ["builder"] }, { labels: { rung: ["high"] } },
+    { model: ["Astra"] }, { reasoning: ["medium"] }, { harness: ["codex"] },
+  ].map(predicate => ({ seat_filters: [predicate] }))]) {
+    view.update({ query: { filters } });
+    expect(view.current.data).toMatchObject({ total: 1, items: [{ rank: 2 }], incompleteRoundTotal: 1 });
+  }
+  expect(rest.completed).not.toHaveBeenCalled();
+  expect(rest.progress).not.toHaveBeenCalled();
 });

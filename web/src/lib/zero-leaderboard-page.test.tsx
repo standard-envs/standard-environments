@@ -988,10 +988,12 @@ describe("team facet pages", () => {
   /** Try the same complete replica with each filter list. */
   const read = (seat_filters: SeatPredicate[]) => pageForRead(row, { filters: { seat_filters } });
 
-  it("requires enriched pages for workflow filters even when an old page carries a summary", () => {
+  it("shows Building for workflow filters even when an old page carries a summary", () => {
     for (const filters of [{ competitor_kind: "single" as const }, { seat_filters: [{ role: ["builder"] }] },
       { step: "build", min_score: 0 }, { step: "build", max_score: 0, include_unscored: true }]) {
-      expect(pageForRead(legacy, { filters })).toBeUndefined();
+      const waiting = pageForRead(legacy, { filters });
+      expect(waiting).toMatchObject({ building: true, items: [], incomplete: [], total: 0 });
+      expect(waiting?.workflows).toBeUndefined();
       expect(pageForRead(row, { filters })).toBeDefined();
     }
     expect(pageForRead(legacy, { filters: { step: "build" } })).toBeDefined();
@@ -1069,8 +1071,37 @@ describe("team facet pages", () => {
     expect(out().ids).toEqual([1]);
     expect(replica.requests).toHaveLength(1);
     act(() => replica.publish(() => base));
-    expect(out().ids).toBeUndefined();
-    expect(out().fallback).toBe(true);
+    expect(out()).toMatchObject({ ids: [], fallback: false });
+    act(() => replica.publish(() => row));
+    expect(out().ids).toEqual([1]);
+    expect(replica.requests).toHaveLength(1);
+  });
+
+  it.each([false, true])("waits for a shared page rebuild without requesting REST, model = %s", async (model) => {
+    const { reader } = pairedReplica();
+    const input: ZeroPageInput = model ? { settingsId: SETUP, owner: "benchmark", benchmarkId: PAGE_BENCHMARK } : selection;
+    /** Use the owner's identity from the detail view for either page subscription. */
+    function Detail({ children }: { children: React.ReactNode }) {
+      const live = useZeroLeaderboardPage(share);
+      return <ZeroLeaderboardPageProvider input={share} value={live}>{children}</ZeroLeaderboardPageProvider>;
+    }
+    const { result } = renderHook(() => useZeroLeaderboardPage({ ...input, filters: { step: "build", min_score: 0.5 } }), { wrapper: Detail });
+    const shared = shareRow(model);
+    /** Deliver the Standard page to the detail view alongside the selected setup. */
+    const deliver = (page: object) => reader.publish(args => model && !("settingsId" in args) ? shareRow() : { ...shared, page });
+    for (const workflow_enriched of [undefined, false, null]) {
+      await act(async () => deliver({ ...shared.page, workflow_enriched }));
+      expect(result.current.page).toMatchObject({ building: true, items: [], incomplete: [] });
+      expect(result.current.page?.evidence_board_id).toBeUndefined();
+      expect(result.current.fallbackReady).toBe(false);
+    }
+    await act(async () => deliver({ ...shared.page, incomplete: [], workflows: { ...golden.workflows, steps: ["build"] },
+      workflow_enriched: true, items: shared.page.items.map((item, index) => ({ ...item, competitor_kind: "single", step_scores: { build: index === 1 ? 0.8 : 0.1 } })) }));
+    expect(result.current.page?.items.map(item => item.rank)).toEqual([model ? 2 : 3]);
+    expect(result.current.page?.items[0].evidence_ref?.readerBenchmarkId).toBe(PAGE_BENCHMARK);
+    await act(async () => reader.publish(() => undefined));
+    expect(result.current.page).toBeUndefined();
+    expect(result.current.withdrawnAt).toBeGreaterThan(0);
   });
 
   it("retains the requested column order across matching ranks", () => {
@@ -1079,7 +1110,7 @@ describe("team facet pages", () => {
   });
 
   it("falls back when a filtered replica lacks workflows or a team roster off page", () => {
-    expect(pageForRead(base, query)).toBeUndefined();
+    expect(pageForRead({ ...base, page: { ...base.page, workflow_enriched: true } }, query)).toBeUndefined();
     const old = { ...row, page: { ...row.page, items: items.map((item: { rank: number }) =>
       item.rank === 4 ? { ...item, team: undefined } : item) } };
     expect(pageForRead(old, query)).toBeUndefined();

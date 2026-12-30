@@ -389,12 +389,14 @@ describe("team facet rounds", () => {
     ],
   };
 
-  it.each(["completedRows", "incompleteRows"] as const)("defers workflow reads with a pre-enrichment round in %s", (list) => {
+  it.each(["completedRows", "incompleteRows"] as const)("shows Building for workflow reads with a pre-enrichment round in %s", (list) => {
     const legacy = structuredClone(synced);
     Reflect.deleteProperty(legacy[list][1].publicRow, "workflow_enriched");
     for (const filters of [{ competitor_kind: "team" as const }, { seat_filters: [{ role: ["builder"] }] },
       { step: "build", min_score: 0 }, { step: "build", max_score: 0, include_unscored: true }]) {
-      expect(zeroDatasetRoundsToPage(legacy, { names, members, query: { ...query, filters } })).toBeUndefined();
+      const waiting = zeroDatasetRoundsToPage(legacy, { names, members, query: { ...query, filters } });
+      expect(waiting).toMatchObject({ building: true, items: [], total: 0, nearestIncompleteRound: null });
+      expect(waiting?.workflows).toBeUndefined();
     }
     for (const filters of [{ step: "build" }, { min_score: 0 }]) {
       expect(zeroDatasetRoundsToPage(legacy, { names, members, query: { ...query, filters } })).toBeDefined();
@@ -421,9 +423,9 @@ describe("team facet rounds", () => {
       nearestIncompleteRound: { roundKey: query.heldRound, missingTasks: [{ name: "bench/task-3" }] } });
   });
 
-  it("requires REST for filtered rounds that predate competitor metadata", () => {
-    expect(zeroDatasetRoundsToPage(header, { names, members, query: { ...query, filters } })).toBeUndefined();
-    expect(zeroDatasetRoundsToPage(header, { names, members, query: { filters: { step: "review", max_score: 0 } } })).toBeUndefined();
+  it("shows Building for filtered rounds that predate competitor metadata", () => {
+    expect(zeroDatasetRoundsToPage(header, { names, members, query: { ...query, filters } })?.building).toBe(true);
+    expect(zeroDatasetRoundsToPage(header, { names, members, query: { filters: { step: "review", max_score: 0 } } })?.building).toBe(true);
   });
 
   it("defers invalid score bounds to REST on a complete replica", () => {
