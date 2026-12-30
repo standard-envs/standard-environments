@@ -117,6 +117,12 @@ describe("Campaigns tab", () => {
     ]);
 
     const filling = await screen.findByRole("region", { name: "Filling" });
+    const start = screen.getByRole("link", { name: "Start A Campaign" });
+    expect(start).toHaveAttribute("href", "/benchmarks?campaign=start");
+    expect(filling.parentElement).toContainElement(start);
+    expect(start.compareDocumentPosition(filling) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.querySelector(".workspace-header")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Campaigns" })).toHaveClass("sr-only");
     const running = screen.getByRole("region", { name: "Running" });
     const history = screen.getByRole("region", { name: "History" });
     expect(within(filling).getByRole("img", { name: "6 of 10 pledged" })).toBeInTheDocument();
@@ -292,6 +298,7 @@ describe("Campaigns tab", () => {
     await screen.findByText(/No campaigns yet/);
     const links = screen.getAllByRole("link", { name: "Start A Campaign" });
     expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute("href", "/benchmarks?campaign=start");
     expect(links[1]).toHaveAttribute("href", "/benchmarks?campaign=start");
     expect(screen.queryByText(/Live updates are paused/)).not.toBeInTheDocument();
   });

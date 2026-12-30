@@ -183,9 +183,9 @@ function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice
       style={ROBOT_COLORS}
     >
       <ConsentRobot className="pointer-events-none absolute bottom-full right-5" />
-      <h2 className="text-[15px] font-semibold">We watch AI agents for a living</h2>
+      <h2 className="text-[15px] font-semibold">Optional analytics</h2>
       <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-        May we watch you a little too? If you say yes, Google Analytics and PostHog track how you found us, what you click and where you get stuck. We use it to fix things and see which ads work.
+        With your permission, Google Analytics measures how you find our public pages. PostHog records clicks and sessions on selected app pages. We use this information to fix problems and see which ads work.
       </p>
       <div className="mt-3 flex items-center gap-2">
         <a href={SITE_ANALYTICS_URL} target="_blank" rel="noopener" className="mr-auto text-[13px] text-accent underline-offset-2 hover:underline">Details</a>

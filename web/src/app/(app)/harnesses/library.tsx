@@ -5,7 +5,6 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
-import { WorkspaceHeader } from "@/components/workspace-header";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
   harnessRequest,
@@ -86,10 +85,7 @@ export function HarnessLibrary() {
   }
   return (
     <div className="h-full overflow-y-auto">
-      <WorkspaceHeader
-        title="Harnesses"
-        description="Explore the code. Make it your own."
-      />
+      <h1 className="sr-only">Harnesses</h1>
       <div className="mx-auto max-w-6xl space-y-6 p-5">
         <div className="flex flex-wrap items-center gap-4 border-b border-border pb-4">
           <button

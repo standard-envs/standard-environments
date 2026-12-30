@@ -11,7 +11,6 @@ import { BenchmarkSections } from "@/components/benchmark-sections";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { BENCHMARK_CARD_GRID, CappedChips } from "@/components/benchmark-card-parts";
-import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   DERIVED_CORPUS_ID,
   knownLicense,
@@ -70,11 +69,7 @@ export function BenchmarksIndex() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <WorkspaceHeader
-        title="Benchmark Library"
-        description="Published benchmark suites, their sectors, task inventory, and live run history."
-      />
-
+      <h1 className="sr-only">Benchmark Library</h1>
       <div className="mx-auto max-w-5xl p-5">
         {startOpen ? (
           <CampaignStart
@@ -91,7 +86,7 @@ export function BenchmarksIndex() {
             }}
           />
         ) : (
-          <div className="mt-3 flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="primary" onClick={() => setStartFor("")}>Start A Campaign</Button>
             <BenchmarkSections current="library" />
           </div>

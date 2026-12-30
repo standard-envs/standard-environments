@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { WorkspaceHeader } from "@/components/workspace-header";
 import { fetchMcpCatalog, type McpServer } from "@/data/mcp-catalog-client";
 import { useIdentity } from "@/lib/identity";
 
@@ -127,10 +126,7 @@ export function McpLibrary() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <WorkspaceHeader
-        title="MCP"
-        description="Browse extracted MCP servers, inspect their source, and copy task configuration."
-      />
+      <h1 className="sr-only">MCP</h1>
       <div className="mx-auto max-w-6xl space-y-6 p-5">
         <div data-docs-target="mcp-library" tabIndex={-1} className="space-y-6">
           <div className="flex flex-wrap items-center gap-4 border-b border-border pb-4">

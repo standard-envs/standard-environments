@@ -154,7 +154,8 @@ describe("BenchmarksPage", () => {
     renderPage();
 
     const count = await screen.findByText("1 benchmarks");
-    expect(count.closest(".workspace-header")).toBeNull();
+    expect(document.querySelector(".workspace-header")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Benchmark Library" })).toHaveClass("sr-only");
     expect(count.parentElement).toContainElement(screen.getByRole("button", { name: "Refresh now" }));
     expect(count.compareDocumentPosition(screen.getByText("Apex Agents")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
