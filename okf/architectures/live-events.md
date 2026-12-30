@@ -1337,12 +1337,15 @@ when Zero has yet to answer for that group. The usual catch-up still runs if
 the page starts before coverage (STA-1304). See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
-Run scores uses the same wait for `scores` and `user_runs:<viewer>` together. A task's
+Run scores subscribes to `scores` and `user_runs:<viewer>` together while
+[Zero](zero-display-sync.md#custom-benchmark-run-scores) opens. The same
+wait applies to the first cold REST read. A task's
 graded runs do not wait: imports arrive with that read since 2026-12-22 (STA-1077).
 `useJudgeCatalog` uses the same one-second wait for `credentials:<viewer>`,
 `endpoints:<viewer>` and `platform_models` together before its first `/judges/models`
 read, keeping `catchUp: true`.
-`LiveEvents.whenSubjectsSettle` keeps the first read pending while the tab
+
+For Run scores, `LiveEvents.whenSubjectsSettle` keeps the first REST read pending while the tab
 is visible, the stream has not dropped and either subject still awaits the
 current stream, a scheduled replacement or a handover. A ready frame that
 omits a subject releases the wait. If a later frame admits it, the ordinary

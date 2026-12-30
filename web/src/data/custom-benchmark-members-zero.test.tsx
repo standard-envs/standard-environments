@@ -544,6 +544,12 @@ it("invalidates REST members on run settle without walking them while Zero answe
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidateSpy = vi.spyOn(client, "invalidateQueries");
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers");
+  const rounds = customBenchmarkKeys.rounds("alice", BENCH_ID);
+  const otherViewer = customBenchmarkKeys.rounds("bob", BENCH_ID);
+  const cancel = vi.spyOn(client, "cancelQueries");
+  for (const key of [rounds, otherViewer]) {
+    client.setQueryData(key, { items: [], total: 0, unattributedFailures: new Map(), scoresUpdating: false, scoresStale: false });
+  }
   const baseGroup = {
     groupId: "grp-1",
     benchmarkId: BENCH_ID,
@@ -574,6 +580,9 @@ it("invalidates REST members on run settle without walking them while Zero answe
   await waitFor(/** Confirm the REST member cache was invalidated. */ () =>
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: customBenchmarkKeys.members("alice", BENCH_ID), exact: true }),
   );
+  expect(cancel).toHaveBeenCalledWith({ queryKey: rounds, exact: true });
+  expect(client.getQueryState(rounds)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(otherViewer)?.isInvalidated).toBe(false);
   expect(membersSpy).not.toHaveBeenCalled();
 });
 

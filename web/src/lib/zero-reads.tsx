@@ -574,6 +574,18 @@ export function useZeroDatasetRoundMembers(datasetId: string | undefined, rowId:
   return enabled && valid && rowId && !ordinals.length ? [] : rows;
 }
 
+/** Subscribe to the current viewer's whole public Run scores grant. */
+export function useZeroCustomBenchmarkRounds(benchmarkId: string) {
+  const valid = UUID_PATTERN.test(benchmarkId) ? benchmarkId.toLowerCase() : "";
+  const materialize = useCallback(
+    /** Keep the singleton for a quick return to the tab. */
+    (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.rounds({ benchmarkId: valid }), { ttl: ZERO_QUERY_TTL }),
+    [valid],
+  );
+  return useZeroDisplay(valid, materialize, !!valid, "customBenchmarks.rounds", true, true) as
+    ZeroPublicAnswer<NonNullable<QueryResultType<typeof queries.customBenchmarks.rounds>>>;
+}
+
 /** Read a custom benchmark header from the Zero replica; returns `ZERO_PENDING`, row, revocation, or `undefined` for REST. */
 export function useZeroCustomBenchmark(
   benchmarkId: string | undefined,

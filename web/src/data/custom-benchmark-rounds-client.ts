@@ -1,3 +1,4 @@
+import { SIGNED_IN_KEY } from "../../../services/zero/src/queries";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { z } from "zod";
 
@@ -101,6 +102,23 @@ export interface CustomBenchmarkRoundsPage {
   readonly scoresStale: boolean;
 }
 
+const grantSchema = z.object({
+  benchmarkId: z.uuid(),
+  key: z.string(),
+  pageVersion: z.uuid(),
+  answer: roundsPageWireSchema.extend({ scores_updating: z.boolean(), scores_stale: z.boolean() }),
+});
+
+/** A grant carries the entire page, including explicit freshness flags even with no rows. */
+export function roundsFromZero(benchmarkId: string, row: unknown): CustomBenchmarkRoundsPage | undefined {
+  const parsed = grantSchema.safeParse(row);
+  if (!parsed.success) return undefined;
+  const { answer, key, benchmarkId: id } = parsed.data;
+  if (key !== SIGNED_IN_KEY || id !== benchmarkId.toLowerCase() || answer.benchmark_id !== id ||
+      answer.offset !== 0 || answer.limit !== Math.max(1, answer.total) || answer.items.length !== answer.total) return undefined;
+  return roundsPage(answer, failuresByGroup(answer));
+}
+
 /** The benchmark's rounds, complete ones first, as `GET /custom-benchmarks/{id}/rounds`. */
 export async function fetchCustomBenchmarkRounds(
   benchmarkId: string,
@@ -108,7 +126,7 @@ export async function fetchCustomBenchmarkRounds(
 ): Promise<CustomBenchmarkRoundsPage> {
   // The route caps a page at 500 rows; read them all so no score or best goes missing.
   const items: z.infer<typeof roundsPageWireSchema>["items"] = [];
-  const unattributed = new Map<string, number>();
+  const failures = new Map<string, number>();
   let total = 0;
   let scoresUpdating = false;
   let scoresStale = false;
@@ -123,18 +141,32 @@ export async function fetchCustomBenchmarkRounds(
     total = wire.total;
     scoresUpdating ||= wire.scores_updating;
     scoresStale ||= wire.scores_stale;
-    for (const entry of wire.unattributed_failures) {
-      unattributed.set(entry.group_id, entry.failed_trials);
-    }
+    failuresByGroup(wire, failures);
     if (wire.items.length === 0) break;
     items.push(...wire.items);
   } while (items.length < total);
+  return roundsPage({ total, items, scores_updating: scoresUpdating, scores_stale: scoresStale }, failures);
+}
+
+type RoundsWire = z.infer<typeof roundsPageWireSchema>;
+
+/** A failure repeated across windows counts once. */
+function failuresByGroup(wire: RoundsWire, failures = new Map<string, number>()) {
+  for (const entry of wire.unattributed_failures) failures.set(entry.group_id, entry.failed_trials);
+  return failures;
+}
+
+/** Preserve the response order and metrics on both paths. */
+function roundsPage(
+  wire: Pick<RoundsWire, "items" | "total" | "scores_updating" | "scores_stale">,
+  unattributedFailures: Map<string, number>,
+): CustomBenchmarkRoundsPage {
   return {
-    total,
-    unattributedFailures: unattributed,
-    scoresUpdating,
-    scoresStale,
-    items: items.map((item) => ({
+    total: wire.total,
+    unattributedFailures,
+    scoresUpdating: wire.scores_updating,
+    scoresStale: wire.scores_stale,
+    items: wire.items.map((item) => ({
       groupId: item.group_id,
       groupSubmittedAt: item.group_submitted_at,
       configuration: leaderboardConfigurationFromWire(item.configuration),

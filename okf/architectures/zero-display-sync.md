@@ -827,6 +827,23 @@ the current one if its request started after both the last accepted REST request
 the last Zero version displayed for this selection. This excludes older requests still
 in flight even if the browser clock repeats or moves backwards.
 
+## Custom benchmark Run scores
+
+`customBenchmarks.rounds({benchmarkId})` reads one
+[public grant](../adrs/adr-0126-public-custom-benchmark-rounds.md).
+The server adds the viewer's key filter. The client filters by benchmark
+and requests one minute of retention. `roundsFromZero` checks the signed-in key,
+the version UUID, both benchmark IDs and the rounds payload. It requires
+both freshness flags, offset zero, as many rows as the total and a limit
+of `max(1, total)`.
+
+`useCustomBenchmarkRounds` waits for a complete answer from the current
+listener. A miss, invalid answer, disconnect or expired wait lets REST
+answer for this viewer and benchmark. A withdrawal clears the earlier
+REST result. A valid grant cancels an outstanding fallback read unless
+REST has refused access. After a refusal, REST must succeed before the
+tab shows the grant again.
+
 ## Stored dataset rounds
 
 Since STA-1019 (2026-12-16, revision `cbb7dcfb00ba`, ADR-0053 part B) a public dataset's stored Standard board is published for signed-in readers. `datasets.rounds({datasetId})` returns the `stored_dataset_rounds` header (`published`, `public_rows`, `stored_at`, `task_count`, `complete_round_count`, `scores_updating`, `scores_stale`) only while `published AND public_rows`, with its rows as two relations. `completedRows` are the complete rows ordered `score desc, completedAt desc, tieRank`, each with its `completed_rounds` row (`round_id`, `latest_analysis_id`) as `completedRound`. `incompleteRows` are the incomplete rows with `has_public_gap`, ordered `coveredTasks desc, roundNumber, completedAt desc, tieRank`: these are the rounds REST's `incomplete_offset` pages. Like `people.names` and `datasetPipelines`, it matches no key, because REST serves the same board to every reader, the signed-out included; a signed-out request for it is refused with 401.

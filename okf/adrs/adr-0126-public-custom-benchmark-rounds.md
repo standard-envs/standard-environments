@@ -17,6 +17,8 @@ sources:
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/tests/test_public_benchmark_round_worker.py"
   - "services/api/tests/test_ask_consumer.py"
+  - "web/src/data/custom-benchmark-rounds-client.ts"
+  - "web/src/data/custom-benchmark-rounds-zero.test.tsx"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
@@ -103,4 +105,10 @@ public benchmark with a header keeps its inputs watched for recovery.
 If the benchmark closes or the header disappears, the worker removes
 its watches. Benchmark and header changes request a new pass directly.
 
-The Run scores tab still reads through REST.
+## Delivery
+
+Publish `benchmark_id`, `key`, `page_version` and `answer` together.
+The authenticated `customBenchmarks.rounds` query selects one benchmark
+and checks its key against the viewer's stored keys. The Run scores tab
+accepts a complete empty answer. A withdrawal hands the tab back to the
+[checked REST read](../architectures/zero-display-sync.md#custom-benchmark-run-scores).

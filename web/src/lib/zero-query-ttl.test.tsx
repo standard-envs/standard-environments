@@ -468,6 +468,7 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroDatasetSearchWords(["alpha"], true);
     zeroReads.useZeroDataset(UUID, true);
     zeroReads.useZeroCustomBenchmark(UUID, true);
+    zeroReads.useZeroCustomBenchmarkRounds(UUID);
     zeroReads.useZeroTaskDisplay(UUID, true);
     zeroReads.useZeroViewerProfile(true);
     zeroReads.useZeroApiKeys(true);
@@ -565,6 +566,7 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
 
     // Every non-zero-TTL read hook and prefetch site must pass a 60_000 ms (1m) TTL, never numeric 60 ms.
     expect(retained.length).toBeGreaterThanOrEqual(74);
+    expect(retained).toContainEqual({ kind: "materialize", name: "customBenchmarks.rounds", ttl: "1m" });
     const bad = retained.filter((call) => parseZeroTtlMs(call.ttl) !== 60_000);
     expect(bad).toEqual([]);
   } finally {

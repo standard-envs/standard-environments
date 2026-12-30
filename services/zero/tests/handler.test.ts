@@ -695,6 +695,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'activity.inFlight', args: {}}, {name: 'activity.inFlightDeltas', args: {}}, {name: 'activity.launches', args: {}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
+    {name: 'customBenchmarks.rounds', args: {benchmarkId}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
     {name: 'customBenchmarks.members', args: {benchmarkId, limit: 50}},
     {name: 'customBenchmarks.memberCount', args: {benchmarkId}},
@@ -740,7 +741,7 @@ test('a key taken from the stored list between two transforms is gone from the s
       }
       const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
       if (viaExists.length > 0) return viaExists;
-      return ['benchmark_facet_viewer_only_counts', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states', 'analyze_board_grants', 'analyze_board_states'].includes(ast.table)
+      return ['benchmark_facet_viewer_only_counts', 'public_benchmark_rounds', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states', 'analyze_board_grants', 'analyze_board_states'].includes(ast.table)
         ? conjuncts(ast.where)
           .filter(/** Match a direct root `key IN` filter on a key-rooted read. */ c => c.type === 'simple' && c.op === 'IN' && c.left?.name === 'key')
           .map(/** Extract the viewer key list tested on the root table. */ c => c.right?.value)
@@ -850,6 +851,23 @@ test('a custom benchmark or dataset scope narrows by its own key inside the view
   requireOpenTo(dataset, KEYS);
 });
 
+test('Run scores use the current stored keys and one benchmark', /** Exercise the registered transform across key loss. */ async () => {
+  const name = 'customBenchmarks.rounds';
+  const args = {benchmarkId};
+  assert.equal((await handleRequest(request(name, args, ''))).status, 401);
+  assert.equal((await handleRequest(request(name, args), access([]))).status, 401);
+  assert.equal((await handleRequest(request(name, {...args, keys: KEYS}))).status, 400);
+  assert.equal((await handleRequest(request(name, {benchmarkId: 'bad'}))).status, 400);
+  for (const keys of [KEYS, [`user:${ACCOUNT}`]]) {
+    const {asts: [ast]} = await runsAsts([{name, args}], keys);
+    assert.equal(ast.table, 'public_benchmark_rounds');
+    requireScalar(ast, 'benchmark_id', '=', benchmarkId);
+    requireScalar(ast, 'key', 'IN', keys);
+    assert.equal(ast.limit, 1);
+    assert.deepEqual(ast.related ?? [], []);
+  }
+});
+
 /** The client holds no keys, so its own evaluation must not drop rows the server already authorized. */
 test('a client evaluating without the server keys keeps the rows the server synced', async () => {
   const {mustGetQuery} = await import('@rocicorp/zero');
@@ -858,9 +876,10 @@ test('a client evaluating without the server keys keeps the rows the server sync
   const result = await handleQueryRequest({schema, userID: 'verified-account', query: new URLSearchParams(),
     body: ['transform', [{id: 'q1', name: 'runs.list', args: [{scope: {customBenchmarkId: benchmarkId}}]},
       {id: 'q2', name: 'jobs.viewport', args: [{jobIds: [taskId]}]}, {id: 'q3', name: 'runGroups.forSource', args: [{datasetId: taskId}]},
-      {id: 'q4', name: 'analyzeBoards.parts', args: [{boardId: taskId}]}]],
+      {id: 'q4', name: 'analyzeBoards.parts', args: [{boardId: taskId}]},
+      {id: 'q5', name: 'customBenchmarks.rounds', args: [{benchmarkId}]}]],
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
-  const [ast, jobs, groups, board] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
+  const [ast, jobs, groups, board, rounds] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
   // No viewer keys, so the one key test left is the scope's, under any key the server may have synced the row by.
   assert.deepEqual(keyTests(ast, 'IN'), []);
   const scopes = conjuncts(ast.where).filter(condition => condition.related?.subquery.table === 'run_list_keys');
@@ -870,6 +889,8 @@ test('a client evaluating without the server keys keeps the rows the server sync
   assert.deepEqual(keyTests(jobs, 'IN'), []);
   assert.deepEqual(keyTests(groups, 'IN'), []);
   assert.deepEqual(keyTests(board, 'IN'), []);
+  requireScalar(rounds, 'benchmark_id', '=', benchmarkId);
+  assert.equal(conjuncts(rounds.where).length, 1);
 });
 
 /** Filter parity with `GET /runs`, so a page reads the same runs over either path. */
