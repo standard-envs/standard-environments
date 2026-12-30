@@ -653,6 +653,10 @@ async def archive_custom_benchmark(
         await session.flush()
         await end_benchmark_campaigns(session, benchmark_id, mark_boards=True)
     else:
+        if benchmark.organization_id is not None:
+            await close_benchmark_pages(
+                session, benchmark_id, organization_id=benchmark.organization_id
+            )
         await session.flush()
     return benchmark
 
