@@ -106,13 +106,12 @@ function BenchmarkCard({
     ...benchmark.capabilityKeys.map((key) => ({ id: `capability:${key}`, label: label(key), tone: "taxonomy" as const })),
   ];
   return (
-    <Tile as="li" className="relative gap-1 transition-all hover:-translate-y-px hover:border-accent/45">
-      <div className="flex flex-1 flex-col overflow-hidden rounded-[inherit]">
+    <Tile as="li" className="relative border border-border-soft transition-colors hover:border-accent/45">
       {/* STA-290 (2026-12-02): compact cards, so the title and description clip;
           each keeps its full text in its title. */}
       <Link
         href={`/benchmarks/custom/${benchmark.benchmarkId}`}
-        className="flex flex-1 flex-col gap-1 px-3 py-2.5 pr-10 hover:bg-elev"
+        className="flex flex-1 flex-col gap-1 rounded-[inherit] px-3 py-2.5 pr-10 hover:bg-elev"
       >
         <span className="flex items-center gap-2">
           <span className="min-w-0 line-clamp-2 break-words text-[13px] font-medium" title={benchmark.name}>{benchmark.name}</span>
@@ -146,7 +145,6 @@ function BenchmarkCard({
           </Button>
         </div>
       ) : null}
-      </div>
       {mayShare || mayDelete ? (
         <span className="absolute right-1.5 top-1.5">
           <RowMenu
