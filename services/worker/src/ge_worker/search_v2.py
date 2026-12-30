@@ -91,6 +91,7 @@ class SearchV2Activities:
         """Read on attachment, exact notification, reconnect or the one cutoff."""
         job = self._job()
         loop = asyncio.get_running_loop()
+        # polling-allowed: lease-expiry SearchV2Activities._follow one fixed deadline
         cutoff = loop.time() + (deadline - time())
         with worker_wakes.subscription([execution_subject(name)]) as changed:
             while True:
