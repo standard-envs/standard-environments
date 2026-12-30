@@ -86,13 +86,10 @@ _HARBOR_TRIAL = (
     "adapters/humanevalfix/harbor_parity/result_harbor_trial1/"
     "python-0__RBHQXpt/result.json"
 )
-_FINANCE_TRIAL = (
-    "adapters/financeagent/harbor_parity/trial1/financeagent-0__o7jR57x/result.json"
-)
+_FINANCE_TRIAL = "adapters/financeagent/harbor_parity/trial1"
 _RESEARCH_CODE_JOBS = "adapters/research-code-bench/harbor_parity"
 _SIMPLEQA_TRIAL = (
-    "adapters/simpleqa/harbor_parity/simpleqa-parity-claude-opus4-6-trial1/"
-    "simpleqa-0__trial/result.json"
+    "adapters/simpleqa/harbor_parity/simpleqa-parity-claude-opus4-6-trial1"
 )
 _TAU_RESULTS = "trajectories"
 _APPSCI_RESULTS = (
@@ -679,7 +676,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             adapter_id="harbor_parity",
             source_url=(
                 "https://huggingface.co/datasets/harborframework/"
-                f"parity-experiments/resolve/{_HARBOR_REVISION}/{_FINANCE_TRIAL}"
+                f"parity-experiments/tree/{_HARBOR_REVISION}/{_FINANCE_TRIAL}"
             ),
             source_revision=_HARBOR_REVISION,
             score_unit=ScoreUnit.BINARY_PASS,
@@ -711,7 +708,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             adapter_id="harbor_parity",
             source_url=(
                 "https://huggingface.co/datasets/harborframework/"
-                f"parity-experiments/resolve/{_HARBOR_REVISION}/{_SIMPLEQA_TRIAL}"
+                f"parity-experiments/tree/{_HARBOR_REVISION}/{_SIMPLEQA_TRIAL}"
             ),
             source_revision=_HARBOR_REVISION,
             score_unit=ScoreUnit.BINARY_PASS,

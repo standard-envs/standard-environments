@@ -611,7 +611,7 @@ def _harbor_rows(
     if path.is_dir():
         # A job dir holds trial/result.json; a collection of jobs is one level deeper.
         trials = sorted(path.glob("*/result.json")) or sorted(
-            path.glob("**/result.json")
+            path.glob("*/*/result.json")
         )
         for file in trials or [path / "result.json"]:
             yield from _harbor_rows(file, options)
