@@ -1043,6 +1043,8 @@ export const refinementKeys = {
   /** One Eval library task detail by deterministic UUID. */
   evalLibraryTask: (userId: string, taskId: string) => ["refinement-eval-library-task", userId, taskId] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
+  /** Nested under `eval` so eval live notices refresh the resume offer with its parent. */
+  evalResumeForm: (userId: string, evalId: string) => ["refinement-eval", userId, evalId, "resume-form"] as const,
   /** A saved file never changes, so no notice about the eval reads it again. */
   taskFile: (userId: string, evalId: string, taskId: string, path: string) =>
     ["refinement-task-file", userId, evalId, taskId, path] as const,
@@ -2344,6 +2346,18 @@ export async function fetchEvalVariation(source: string, signal?: AbortSignal): 
 }
 
 const formNoteSchema = z.object({ summary: z.string() }).nullable();
+const evalFieldSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  label: z.string(),
+  help: z.string(),
+  placeholder: z.string().optional(),
+  choices: z.array(z.object({ value: z.string(), label: z.string() })).nullable(),
+  default: z.union([z.string(), z.number(), z.boolean(), z.null()]),
+  minimum: z.number().optional(),
+  maximum: z.number().optional(),
+  only_with: z.object({ field: z.string(), value: z.string() }).optional(),
+});
 // Version 1's record `form`. `team` is for a team's eval, and a service from before teams sends none.
 const evalFormSchema = z.object({
   form: z.object({
@@ -2357,20 +2371,7 @@ const evalFormSchema = z.object({
       sections: z.array(z.object({ heading: z.string(), count: countSchema })).optional(),
     }),
     counts: z.object({ findings: z.number(), causes: z.number(), worked: z.number(), sessions: z.number() }).optional(),
-    fields: z.array(
-      z.object({
-        name: z.string(),
-        type: z.string(),
-        label: z.string(),
-        help: z.string(),
-        placeholder: z.string().optional(),
-        choices: z.array(z.object({ value: z.string(), label: z.string() })).nullable(),
-        default: z.union([z.string(), z.number(), z.boolean(), z.null()]),
-        minimum: z.number().optional(),
-        maximum: z.number().optional(),
-        only_with: z.object({ field: z.string(), value: z.string() }).optional(),
-      }),
-    ),
+    fields: z.array(evalFieldSchema),
     time_limits_help: z.string().optional(),
     roles: z.array(
       z.object({
@@ -2458,6 +2459,47 @@ const startedSchema = z.object({ evals: z.array(z.object({ id: z.string() })).mi
 export async function startEval(workflowId: string, roundId: string, form: EvalStartRequest): Promise<string> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/evals`;
   return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
+}
+
+const evalResumeRoleSchema = z.object({
+  cli: z.string(),
+  model: z.string(),
+  effort: z.string(),
+});
+const evalResumeFormSchema = z.object({
+  resume_form: z.object({
+    parent: z.string(),
+    round: z.string(),
+    map_only: z.boolean().nullable(),
+    warning: z.string().nullable(),
+    roles: z.record(z.string(), evalResumeRoleSchema).nullable(),
+    fields: z.array(evalFieldSchema),
+    time_limits_help: z.string(),
+    actions: z.array(z.object({ id: z.string(), label: z.string() })),
+    refused: formNoteSchema,
+  }),
+});
+
+export type EvalResumeForm = z.infer<typeof evalResumeFormSchema>["resume_form"];
+
+/** What resuming a failed or cancelled team eval sends; unset limits stay saved, null clears. */
+export const evalResumeRequestSchema = z.object({
+  id: z.uuid(),
+  builder_timeout_minutes: z.number().int().nullable().optional(),
+  map_timeout_minutes: z.number().int().nullable().optional(),
+});
+export type EvalResumeRequest = Readonly<z.infer<typeof evalResumeRequestSchema>>;
+
+/** Read whether *evalId* can resume from its saved discovery draft. */
+export async function fetchEvalResumeForm(evalId: string, signal?: AbortSignal): Promise<EvalResumeForm> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/resume-form`;
+  return evalResumeFormSchema.parse(await datasetJson(path, signal)).resume_form;
+}
+
+/** Resume *evalId* under an idempotent request UUID and return the started child eval id. */
+export async function resumeEval(evalId: string, body: EvalResumeRequest): Promise<string> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/resume`;
+  return startedSchema.parse(await datasetJson(path, undefined, false, "POST", body)).evals[0].id;
 }
 
 /** Open the pull request of a finished build again. */

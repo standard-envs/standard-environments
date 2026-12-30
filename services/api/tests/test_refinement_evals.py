@@ -882,3 +882,121 @@ async def test_eval_gateway_key(form: Presses) -> None:
         (WORKFLOW, FORM_ID, "", "builder", "claude-code", key.credential_id)
     ]
     assert "credential_id" not in json.loads(form.calls[0].content)["roles"]["builder"]
+
+
+RESUME_FORM = f"{ONE}/resume-form"
+RESUME = f"{ONE}/resume"
+RESUME_DOC: dict[str, Any] = {
+    "format": 1,
+    "resume_form": {
+        "parent": EVAL,
+        "round": ROUND,
+        "map_only": None,
+        "warning": None,
+        "roles": None,
+        "fields": [],
+        "time_limits_help": "In minutes. 0: no limit.",
+        "actions": [],
+        "refused": {"code": "map_changed", "summary": "Inputs changed."},
+    },
+}
+
+
+def _owning_service(request: httpx.Request) -> httpx.Response:
+    """Answer as the service does: only a claim naming the eval's workflow finds it."""
+    if str(WORKFLOW) not in _claim(request)["workflows"]:
+        return httpx.Response(404, json={"error": "not_found"})
+    return httpx.Response(200, json=RESUME_DOC if request.method == "GET" else DOCUMENT)
+
+
+async def test_resume_finds_the_owners_workflow_beyond_the_first_claim(
+    form: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The form and the press both reach a workflow that a later claim names."""
+    monkeypatch.setattr(refinement_claim, "WORKFLOWS_PER_CLAIM", 1)
+    form.store.rows.insert(0, _workflow(UUID(int=10), OWNER.user_id))
+    form.answer = _owning_service
+    read = await form.get(OWNER, RESUME_FORM)
+    pressed = await form.press(OWNER, RESUME, {"id": str(FORM_ID)})
+    assert (read.status_code, read.json()) == (200, RESUME_DOC), read.text
+    assert (pressed.status_code, pressed.json()) == (200, DOCUMENT), pressed.text
+    claimed = [_claim(call)["workflows"] for call in form.calls]
+    assert claimed == [[str(UUID(int=10))], [str(WORKFLOW)]] * 2
+
+
+@pytest.mark.parametrize("who", [SHAREE, STRANGER], ids=["sharee", "stranger"])
+async def test_resume_form_and_resume_hide_foreign_evals(
+    form: Presses, who: Principal
+) -> None:
+    """No claim names a workflow of someone else, which the service would answer for."""
+    form.answer = _owning_service
+    read = await form.get(who, RESUME_FORM)
+    pressed = await form.press(who, RESUME, {"id": str(FORM_ID)})
+    assert (read.status_code, read.content) == NOT_FOUND
+    assert (pressed.status_code, pressed.content) == NOT_FOUND
+    assert all(str(WORKFLOW) not in _claim(call)["workflows"] for call in form.calls)
+
+
+async def test_resume_sends_only_the_id_and_edited_limits_and_reads_nothing_first(
+    form: Presses,
+) -> None:
+    """Null clears a limit, an unset one is left out, and no read blocks the press."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Fail every read, as while the service cannot reach its files."""
+        if request.method == "GET":
+            return httpx.Response(503, json={"error": "unavailable"})
+        return httpx.Response(200, json=DOCUMENT)
+
+    form.answer = answer
+    sent = {"id": str(FORM_ID), "map_timeout_minutes": None}
+    got = await form.press(OWNER, RESUME, sent)
+    assert (got.status_code, got.json()) == (200, DOCUMENT), got.text
+    (call,) = form.calls
+    assert (call.method, call.url.path) == ("POST", f"/v1/evals/{EVAL}/resume")
+    assert json.loads(call.content) == sent
+    assert f"notify refinement_evals:{OWNER.user_id}" in form.store.log
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"team_smoke": True},
+        {"roles": {"builder": None}},
+        {"builder_timeout_minutes": 0},
+        {"map_timeout_minutes": -1},
+    ],
+    ids=["team-smoke", "roles", "builder-below-1", "map-below-0"],
+)
+async def test_resume_refuses_what_it_does_not_take(
+    form: Presses, extra: dict[str, Any]
+) -> None:
+    """Another field or a limit out of range is refused before the service is asked."""
+    got = await form.press(OWNER, RESUME, {"id": str(FORM_ID), **extra})
+    assert (got.status_code, form.calls) == (422, [])
+
+
+async def test_resume_passes_the_services_refusal_on(form: Presses) -> None:
+    """A refusal stops the press with the service's sentence."""
+    form.answer = lambda _: httpx.Response(
+        409, json={"error": "map_changed", "summary": "Inputs changed."}
+    )
+    got = await form.press(OWNER, RESUME, {"id": str(FORM_ID)})
+    assert (got.status_code, got.json()) == (409, {"detail": "Inputs changed."})
+    assert len(form.calls) == 1
+
+
+async def test_resume_is_waited_for_while_its_machine_starts(
+    form: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`resume` is marked unhurried in `_starts_work` so slow starts return 200."""
+    monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
+
+    async def slow(_request: httpx.Request) -> httpx.Response:
+        """Answer the press late."""
+        await asyncio.sleep(0.2)
+        return httpx.Response(200, json=DOCUMENT)
+
+    form.answer = slow
+    got = await form.press(OWNER, RESUME, {"id": str(FORM_ID)})
+    assert got.status_code == 200, got.text

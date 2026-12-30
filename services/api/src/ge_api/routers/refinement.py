@@ -879,6 +879,7 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
         "approve",
         "send",  # the service starts the master it made due before it answers
         "evals",
+        "resume",
     )
 
 
@@ -1707,6 +1708,25 @@ async def get_refinement_eval_files(
     )
 
 
+async def _ask_as_owner(
+    principal: CurrentUser,
+    session: DbSession,
+    ask: Callable[[OwnedWorkflows], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """What *ask* answers for the claim that names the eval's workflow, or 404."""
+    # The service answers only a claim that names the eval's workflow, and no record
+    # says which that is, so the caller's own are named, one claim's worth at a time.
+    readable = await readable_workflow_owners(session, principal)
+    await session.commit()
+    for part in for_claims(row for row in readable if row[0] == principal.user_id):
+        try:
+            return await ask(part)
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+
+
 @router.get(
     "/evals/{eval_id}/target",
     response_model=dict[str, Any],
@@ -1720,23 +1740,17 @@ async def get_refinement_eval_target(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The repository as the service knows it now, and whether it is public."""
-    # The service answers only a claim that names the eval's workflow, and no record
-    # says which that is, so the caller's own are named, one claim's worth at a time.
-    readable = await readable_workflow_owners(session, principal)
-    await session.commit()
-    for part in for_claims(row for row in readable if row[0] == principal.user_id):
-        try:
-            return await refinement.read(
-                principal.user_id,
-                part,
-                f"/v1/evals/{eval_id}/target",
-                missing=NO_SUCH_EVAL,
-                refusable=True,
-            )
-        except HTTPException as exc:
-            if exc.status_code != status.HTTP_404_NOT_FOUND:
-                raise
-    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    return await _ask_as_owner(
+        principal,
+        session,
+        lambda part: refinement.read(
+            principal.user_id,
+            part,
+            f"/v1/evals/{eval_id}/target",
+            missing=NO_SUCH_EVAL,
+            refusable=True,
+        ),
+    )
 
 
 async def _eval_press(
@@ -1831,6 +1845,72 @@ async def cancel_refinement_eval(
         refinement,
         f"/v1/evals/{eval_id}/cancel",
         "cancel",
+    )
+
+
+class EvalResume(BaseModel):
+    """A request UUID and changed limits. Null clears a limit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    builder_timeout_minutes: Annotated[StrictInt, Field(ge=1)] | None = None
+    map_timeout_minutes: Annotated[StrictInt, Field(ge=0)] | None = None
+
+
+@router.get(
+    "/evals/{eval_id}/resume-form",
+    response_model=dict[str, Any],
+    summary="Whether one of the caller's team evals can resume from its saved draft",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_resume_form(
+    eval_id: EvalId,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The service's resume offer or refusal for this owner."""
+    return await _ask_as_owner(
+        principal,
+        session,
+        lambda part: refinement.read(
+            principal.user_id,
+            part,
+            f"/v1/evals/{eval_id}/resume-form",
+            missing=NO_SUCH_EVAL,
+        ),
+    )
+
+
+@router.post(
+    "/evals/{eval_id}/resume",
+    response_model=dict[str, Any],
+    summary="Resume one of the caller's unfinished team evals from its saved draft",
+    responses={**_REFUSED, **_NO_EVAL},
+)
+async def resume_refinement_eval(
+    eval_id: EvalId,
+    sent: EvalResume,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The resumed eval's records, the same ones when the request is sent again."""
+    # Review note: nothing is read first, so a refused form can't block a lost answer.
+    # The service refuses a wrong claim before writing; admission, a deleting lane.
+    return await _ask_as_owner(
+        principal,
+        session,
+        lambda part: _eval_press(
+            principal.user_id,
+            session,
+            refinement,
+            f"/v1/evals/{eval_id}/resume",
+            "resume",
+            sent.model_dump(mode="json", exclude_unset=True),
+            claim=part,
+        ),
     )
 
 

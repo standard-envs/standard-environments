@@ -285,6 +285,9 @@ rounds, original files, and live refresh. The guide also covers
 **Original**, **Current (Git)** and **Compare** committed-file views, `task/`
 alignment, exact equality comparison, bounded line diffs with collapsed context, non-text guards,
 and 409 **Reload current files** recovery.
+STA-1898 adds `tasks-evals-resume-p` covering
+Resume mapping, Resume map and build, fixed roles, which credentials apply, editable time
+limits, refusal, a lane being deleted and lost-answer retry.
 Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
 by local date, search and project/status/publication/file filters, task links to eval anchors,
 Show more, empty/error/retry states and live refresh.

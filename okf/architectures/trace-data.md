@@ -950,6 +950,28 @@ shown rows. Empty results say `No eval library tasks yet.` without filters and `
 with them. `tasks-eval-library` is the docs target, and the sidebar core section sits directly
 after Evals.
 
+`GET /refinement/evals/{eval_id}/resume-form` and `POST /refinement/evals/{eval_id}/resume`
+(STA-1898) pass on the service's owner-only resume routes (`STA-1894`). Both name the caller's
+own workflows, without shared ones, one claim's worth at a time until the service finds the
+eval, and answer 404 `Eval not found` when no claim does. `GET` returns the service's document
+unchanged. `POST` requires a browser session, accepts
+`{id, builder_timeout_minutes?, map_timeout_minutes?}` with `extra="forbid"`, and sends on only
+the fields it was given: `null` clears a limit and an omitted one keeps its saved value. It reads
+nothing first, so a request sent again after a lost answer reaches the service even when the
+form refuses or cannot be read. `resume` has no time limit of the app's own (`_starts_work`) and
+emits the caller's `refinement_evals` notice.
+
+Resume saves no credential choices, so a new job uses the usual credential selection order in
+[ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16. The two routes do not
+check for a lane being deleted: the panel still shows there, and job admission refuses the new
+eval's machine (`lane_deleting`).
+
+The tab keeps the draft, the exact request sent and the started child for each viewer and eval,
+and checks each saved field on reload. A damaged field falls back to its empty value; a draft
+without a readable request ID starts afresh. A kept request or child shows even while the form
+cannot be read; a 404 hides the panel. After a child has started, **Resume again** offers the
+form again with a new request ID.
+
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the
 same 404s. The app's `workflow_run_events` are the list: newest first by `at` and then by id,

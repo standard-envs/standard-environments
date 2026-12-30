@@ -32,6 +32,7 @@ import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions"
 import { DANGER, TaskDecision } from "./eval-decision";
 import { TaskFiles } from "./eval-files";
 import { WorkflowMap } from "./eval-map";
+import { EvalResume } from "./eval-resume";
 import { RoundLine } from "./eval-round";
 
 const STAGE_WORDS: Readonly<Record<string, string>> = {
@@ -119,18 +120,20 @@ function EvalView({ userId, evalId }: { userId: string; evalId: string }) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href={tasksSectionHref("evals")}>
-          Evals
-        </Link>
-        <h1 className="min-w-0 break-words text-[15px] font-medium">{data?.eval.label ?? "Eval"}</h1>
-        {data ? <EvalChip record={data.eval} /> : null}
-        {data ? <CancelEval userId={userId} record={data.eval} /> : null}
-      </header>
-      <div className="space-y-3 p-4">
-        {data && read.isError ? <Failure text="Could not refresh this eval." onRetry={retry} /> : null}
-        {body}
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-5xl">
+        <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+          <Link className="button-secondary" href={tasksSectionHref("evals")}>
+            Evals
+          </Link>
+          <h1 className="min-w-0 break-words text-[15px] font-medium">{data?.eval.label ?? "Eval"}</h1>
+          {data ? <EvalChip record={data.eval} /> : null}
+          {data ? <CancelEval userId={userId} record={data.eval} /> : null}
+        </header>
+        <div className="space-y-3 p-4">
+          {data && read.isError ? <Failure text="Could not refresh this eval." onRetry={retry} /> : null}
+          {body}
+        </div>
       </div>
     </div>
   );
@@ -251,6 +254,9 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
       ) : null}
       {record.cancelAsked && isGoing(record) ? <p className="text-[12.5px] text-muted">Stopping the job and its containers.</p> : null}
       {record.failure !== null ? <p className="break-words text-[12.5px] text-err"><CreditRefusalText text={record.failure} /></p> : null}
+      {record.type === "mac" && (record.status === "failed" || record.status === "cancelled") ? (
+        <EvalResume userId={userId} record={record} />
+      ) : null}
       {/* Review note: this sentence and the mapped eval's are states from the approved state table (the ticket asks the
           page to say why a team eval was held), not notes about figures (UI rule 2). */}
       {record.status === "held" && record.type === "mac" ? (

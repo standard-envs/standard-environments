@@ -93,6 +93,10 @@ and task IDs answer 404 `Eval not found` before the service is called.
 Make variation (STA-1897) needs the service's `GET /v1/eval-library/{source}/variation`
 and `variation_of` support on `POST /v1/evals` (STA-1885). If the seed read fails, the eval
 page omits Make variation and the form reports the variation as unavailable.
+Resume mapping and Resume map and build (`GET /refinement/evals/{eval_id}/resume-form` and
+`POST /refinement/evals/{eval_id}/resume`, STA-1898) need a service with the STA-1894 resume
+routes (`47dba5aa` or newer). With an older service, `/resume-form` answers 404 and the Eval
+detail page hides the Resume panel; a 503 renders a retryable unavailable alert.
 
 1. Check that the VM's runtime account may call the service (`roles/run.invoker`).
 2. Make the key pair in shell variables, so the private key never becomes a file. This

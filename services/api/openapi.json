@@ -11809,6 +11809,46 @@
         "title": "EvalFileRead",
         "type": "object"
       },
+      "EvalResume": {
+        "additionalProperties": false,
+        "description": "A request UUID and changed limits. Null clears a limit.",
+        "properties": {
+          "builder_timeout_minutes": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builder Timeout Minutes"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "map_timeout_minutes": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Map Timeout Minutes"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "EvalResume",
+        "type": "object"
+      },
       "EvalRole": {
         "additionalProperties": false,
         "description": "What one role of an eval runs on. `credential_id` is the sign-in or key picked\nfor this eval alone: it is kept here and never sent to the service.",
@@ -56971,6 +57011,114 @@
           }
         },
         "summary": "Why the rounds of one of the caller's evals ended as they did",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/resume": {
+      "post": {
+        "description": "The resumed eval's records, the same ones when the request is sent again.",
+        "operationId": "resumeRefinementEval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalResume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Resumerefinementeval",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Resume one of the caller's unfinished team evals from its saved draft",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/resume-form": {
+      "get": {
+        "description": "The service's resume offer or refusal for this owner.",
+        "operationId": "getRefinementEvalResumeForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementevalresumeform",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Whether one of the caller's team evals can resume from its saved draft",
         "tags": [
           "refinement"
         ]

@@ -26,6 +26,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1774"
   - "https://linear.app/standard-environments/issue/STA-1871"
   - "https://linear.app/standard-environments/issue/STA-1893"
+  - "https://linear.app/standard-environments/issue/STA-1898"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -87,6 +88,14 @@ through `fetchEvalLibraryTask`, renders provenance, confirmed/unconfirmed HTTPS 
 saved map links, gate rounds with reasons, and original task files with `All files`/`Tests`
 filtering and binary/truncated/withheld/missing states (decisions 2–3, 5, 8).
 Evaluations → Eval library (STA-1872) reads the list route with search, project, status, publication and file filters and cursor pagination, grouping rows by viewer-local day; each row links to its task anchor on the parent eval page.
+
+[STA-1898](https://linear.app/standard-environments/issue/STA-1898) adds the owner-only
+`GET /refinement/evals/{eval_id}/resume-form` and `POST /refinement/evals/{eval_id}/resume`
+routes. Both find the eval as the target read does, by naming the caller's own workflows one
+claim's worth at a time, and pass on what the service answers. The `POST` sends only the
+request `id` and the time limits the caller supplied, and reads nothing first, so a request
+sent again after a lost answer reaches the service whatever the form says (decisions 2–3).
+Resume saves no credential choices.
 
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.
