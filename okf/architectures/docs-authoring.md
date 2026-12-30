@@ -77,7 +77,8 @@ it describes the benchmark Runs tab and task runs, and trial reveals fall back t
 The Runs guide describes how browser history restores the benchmark tab and run group named in the address.
 Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's verdict is decided and why its interval agrees with it.
 It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
-Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and that its submitter sees them in full in the Runs list (STA-1516).
+Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and when the Runs list reads the submitter's own values (STA-1516).
+The `runs-organization-purged` paragraph describes shared totals, surviving regrades and history after deletion (STA-1525).
 Its `runs-p` paragraph says a task page's run rows appear and take a regrade with no reload, and what shows only after one: gate runs, and others' runs where live updates are unavailable (STA-1539).
 Evaluations' `tasks-agent-traces-workflow-page-status-p` says an ended run the service has no record of shows "End report missing." and that the owner sends it with Send end report, which asks for confirmation and records the run-ended event once (STA-1864).
 Review and Retry and rerun direct readers to those scoped surfaces.
@@ -662,6 +663,8 @@ them no longer fill the limit), and a source graded from its trial still takes a
 refusal did not spend.
 The guide's `retry-and-rerun-package` item explains why a newer version needs
 a fresh package launch.
+The Retry and rerun and Campaigns guides explain why a purged failure can
+qualify for Use latest version without appearing in the campaign count.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
 `test_owner_keys_copy.py` fails on any of these in a guide's title or block text, styled runs read as one sentence (#1581).

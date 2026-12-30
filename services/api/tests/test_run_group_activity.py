@@ -49,6 +49,11 @@ class _Control:
         self.steps.append("reload" if fresh else "stale read")
         return self.group
 
+    async def scalar(self, statement: Any) -> bool:
+        """This group's jobs are intact, so the control can store its answer."""
+        assert "purged_at IS NOT NULL" in _sql(statement)
+        return False
+
     def add(self, row: object) -> None:
         """Record the ask."""
         assert isinstance(row, RunGroupSummaryAsk)

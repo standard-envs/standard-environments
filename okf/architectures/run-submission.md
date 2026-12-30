@@ -2142,9 +2142,9 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   gone from the routes that serve it.** `GET /runs` leaves out `purged_at` rows
   unless `include_purged=true`, including when `graded_only=true`; grade completeness
   does not imply retention. Public projections and benchmark counts still exclude
-  purged jobs, and `RunRead.purged_at` tells audit rows apart. Run
-  groups still count the job, so a group's attempt history and totals do not
-  change. `run_outputs.phase_output_digests` returns nothing for a job whose
+  purged jobs, and `RunRead.purged_at` tells audit rows apart. The submitter and authorized operators keep the job in
+  group detail and history. [Shared group totals and history](#stored-run-group-rows-2026-11-06)
+  exclude it on Docker, GKE and GCP Batch. `run_outputs.phase_output_digests` returns nothing for a job whose
   `purged_at` is set (459) -- the one rule both `job_output_reference` (trial
   files, artifacts) and `job_logs.read_job_logs` (retained logs) resolve through,
   so none of the three routes reads a purged job's tree even though the bucket
@@ -4382,9 +4382,10 @@ At gateway-seat activation, an unknown package tier uses the activated seats'
 API-key funding.
 
 Launch and comparison write the first row in their own request. Cancel, pause and resume commit,
-then `store_answer` takes the group's summary lock, reads what they answer and stores it, so the
-actor's next read shows their own change. A pass that committed first is read and not written
-over (2026-12-30, STA-1149). That write leaves an ask, which brings the next pass. Everything else
+then `store_answer` takes the group's summary lock before reading the actor's answer.
+This keeps a control from overwriting a newer pass with an older read (2026-12-30, STA-1149).
+After a purge it stores a separate shared calculation and returns the actor's audit read.
+That write leaves an ask, which brings the next pass. Everything else
 arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
 writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
 other. An insert or delete asks once per group per statement (a transition table), and an
@@ -4545,8 +4546,8 @@ can view it, one branch per benchmark for a stored batch; any other read looks b
 grants up only in its access statement (`test_benchmark_sharing_batch_reads.py`, deleted in STA-107). The
 lineage checks in a column of its own statement.
 
-Before storing a shared row, `store_run_group` checks every source trial and every successful,
-unpurged external replacement regrade with one query against the least-privileged audience
+Before storing a shared row, `store_run_group` checks the surviving source trials and authoritative
+replacement grades, including grades whose source was purged, with one query against the least-privileged audience
 context (`_hidden_shared_group_ids` in `run_group_visibility.py` groups non-`owner_only` rows
 by distinct `(audience, benchmark_id)` with `group_id = ANY(uuid[])` over `_hidden_group_arms`,
 keeping bind parameters constant as groups grow for a fixed set of audience buckets—bind count
@@ -4557,13 +4558,18 @@ access). Owner-only groups need no check because only their submitter reads them
 groups use an identity-free operator context; both public and private custom benchmarks use
 the identity-free benchmark context `(None, custom_benchmark_id)`, and the visibility
 predicates evaluate that benchmark's visibility and read-share grants.
-Each context still excludes owner-only trial evidence and private skill-job evidence. In the
-two custom benchmark contexts, `trial_visible_to` also adds `_unpurged`, so a source trial
-whose job was purged is unreadable and withholds its benchmark group's whole shared row, on
-every lane. The dataset operator context is an admin and skips that purge check, unless the
-group's shared organization opens it to members, who read no purged run
-(`_purged_for_members`, 2026-12-08). That is a read of its own, and it asks who can open a
-group only when the group holds a purged run. A private
+Each context still excludes owner-only trial evidence and private skill-job evidence.
+On Docker, GKE and GCP Batch, owner deletion and operator purge remove the old summary
+under the group lock in the deletion transaction. The job update asks the worker to
+rebuild it.
+The shared calculation skips purged executions, including jobs without trials, when
+checking access and computing children and totals. Shared history skips them before
+counting and paging and omits a purged predecessor's id. The group's launch settings
+and planned counts stay fixed. For a purged current execution, `surviving_regrades`
+keeps a successful, complete, unpurged, authoritative replacement grade in the
+outcome counts without restoring the source's cost, usage or history. When the last
+execution is purged, shared history is empty and `_all_purged` withholds shared
+values unless such a grade remains. A private
 benchmark share reaches only its current members and shared run lineage. If any
 trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
@@ -4642,13 +4648,17 @@ chart snapshot, for a benchmark-share reader, in the statement that looks up its
 An expanded row loads execution lineage only when its resolved REST
 group read says trial data is visible. The shared stored row stays universal for non-owner
 list readers.
-A group whose job has no trial row yet gets the same check at the job level. The job must be
-unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
+A surviving job with no trial row yet gets the same check at the job level. It must
+not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
 row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns a
 comparison's rows on one measure only when the reader may open every group in that comparison and
 every contributing trial, since each row's Holm-adjusted p carries its siblings'; one unreadable
 sibling withholds the whole measure ([measured verdicts](../strategy/ge-analyze-implementation.md)).
+On Docker, GKE and GCP Batch, a pending retry can leave a stored verdict based on
+a deleted score. For verdicts, `open_groups` therefore withholds a group containing
+a purged launch job, execution or replacement grade from a reader who is neither
+its submitter nor an operator. The rule applies even after remeasurement.
 `GET /run-groups/{id}/cohort` lists a member only when the reader can open every contributing
 trial, since membership shows that the group finished and was fully graded. An initially
 unreadable anchor answers 404. An anchor that passes that check but fails the later cohort
@@ -4667,13 +4677,13 @@ and account-role changes do not ask for a new row; task visibility, task state, 
 visibility, membership and fork changes still do. This applies to Docker, GKE and GCP Batch
 groups.
 
-A campaign group on a custom benchmark also stores, in `summary`, the newer task versions
-its submitter's retry state would name (`newer_version_task_ids`, 2026-11-14,
-`CALCULATION_VERSION` 4), as an empty list until a slot settles failed or void. Both writers
-(`store_run_group`) compute it through `_newer_versions`, which reads nothing for any other
-group. It finds the slots a newer version would replace with `settled_failed_or_void_tasks`,
-the same selection `newer_version_task_ids` uses, and not from the summary's counts, because
-a task's status can read queued over a failed slot. A pass over a quiet campaign group costs
+For a campaign group on a custom benchmark outside a comparison, `store_run_group`
+stores `newer_version_task_ids` when the shared row can show trial data. On Docker,
+GKE and GCP Batch, `_newer_versions` checks the submitter's access for surviving
+failed or void slots. It asks `settled_failed_or_void_tasks` for those slots because
+a task's status can read queued over a failed slot. With no such slots it stores
+an empty list. The shared summary skips failures from purged jobs. The retry state and Use latest version keep the failed slot under
+the usual rerun rules. A pass over a quiet campaign group costs
 2 added statements (14 to 16), and a pass over a failed group costs 7 (14 to 21,
 measured by `test_campaign_newer_versions_stored.py` before STA-107 deleted it). An ask row holds only its group, not what
 moved, so every pass over a campaign group recomputes the list, at most once per

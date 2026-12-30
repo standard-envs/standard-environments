@@ -277,9 +277,9 @@ def _open_run(organization_id: Any) -> sa.ColumnElement[bool]:
     )
 
 
-def _group_runs(group_ids: Any, job_ids: Any = None) -> sa.Subquery:
+def group_runs(group_ids: Any = None, job_ids: Any = None) -> sa.Subquery:
     """`(group_id, job_id)` for each run of a group and each regrade whose grade
-    replaces one of theirs, in *group_ids* and, when given, among *job_ids*."""
+    replaces one of theirs, narrowed by group or job ids when given."""
     held = group_job_membership(group_ids=group_ids, job_ids=job_ids)
     replacing = (
         sa.select(JobSubmission.job_id, Trial.job_id.label("graded_job_id"))
@@ -321,7 +321,7 @@ def organization_runs(
     # A run goes by its group's organization whoever retries or regrades it, so the
     # organization keeps the group after its launcher leaves; who pays is unchanged.
     groups = sa.select(RunGroup.group_id).where(opens(RunGroup.organization_id))
-    runs = _group_runs(groups, candidate_job_ids)
+    runs = group_runs(groups, candidate_job_ids)
     grouped = (
         sa.select(runs.c.job_id, RunGroup.organization_id)
         .join_from(runs, RunGroup, RunGroup.group_id == runs.c.group_id)
@@ -376,11 +376,11 @@ def open_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
     """Whether the members of the group's organization may read it: nothing in it is
     private or closed to them, and its benchmark is live and theirs, or public."""
     # Named inside the union too: a join on the group alone read every group's runs.
-    runs = _group_runs(sa.select(group.group_id).correlate(group))
+    runs = group_runs(sa.select(group.group_id).correlate(group))
     closed_run = (
         sa.select(1)
         .join_from(runs, JobSubmission, JobSubmission.job_id == runs.c.job_id)
-        .where(~_open_run(group.organization_id))
+        .where(JobSubmission.purged_at.is_(None), ~_open_run(group.organization_id))
         .correlate(group)
         .exists()
     )

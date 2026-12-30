@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
+from selected_reads_support import passes
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import JobSubmission, RunGroup, Trial
@@ -231,7 +233,8 @@ OPEN_GROUP = (
     "AND (tasks.organization_id = run_groups.organization_id OR ",
     "AS group_runs JOIN job_submissions "
     "ON job_submissions.job_id = group_runs.job_id "
-    "WHERE NOT (job_submissions.kind = 'harbor_run' AND NOT (EXISTS (SELECT * "
+    "WHERE job_submissions.purged_at IS NULL AND NOT "
+    "(job_submissions.kind = 'harbor_run' AND NOT (EXISTS (SELECT * "
     "FROM job_submissions AS shown WHERE shown.job_id IN "
     "(job_submissions.job_id, job_submissions.source_agent_job_id) "
     "AND NOT (EXISTS (SELECT * FROM tasks WHERE tasks.task_id = shown.task_id "
@@ -291,92 +294,65 @@ async def test_a_group_page_opens_by_the_same_rule() -> None:
     )
 
 
-async def _withheld(
-    listed: bool, group: RunGroup, *answers: list[UUID]
-) -> tuple[bool, list[str]]:
-    """Whether a purged run withholds the row all readers share, on a list or alone;
-    *answers* are what the reads made for that return, whose text comes back too."""
-    unreadable: list[list[UUID]] = [[]] if listed else []
-    session = SimpleNamespace(
-        scalar=AsyncMock(return_value=False),
-        scalars=AsyncMock(side_effect=[*unreadable, *answers]),
-    )
-    asked = cast(Any, session)
-    if listed:
-        withheld = group.group_id in await _hidden_shared_group_ids(asked, (group,))
-    else:
-        withheld = not await trial_data_visible_to_group_list(asked, group)
-    reads = [_sql(call.args[0]) for call in session.scalars.await_args_list]
-    return withheld, reads[len(unreadable) :]
-
-
-def _dataset_group() -> RunGroup:
-    """A group anyone its organization opens it to may read."""
-    return RunGroup(
-        group_id=uuid4(), owner_only=False, submitted_by="owner", dataset_id=uuid4()
-    )
-
-
 @pytest.mark.parametrize("listed", [False, True])
-async def test_a_purged_run_blanks_the_row_members_share_of_a_dataset_group(
-    listed: bool,
-) -> None:
-    """Members get a dataset group's one stored row and read no purged run, so one
-    withholds its scores, on the group's own read and on a list."""
-    group = _dataset_group()
-
-    withheld, (purged, opened) = await _withheld(
-        listed, group, [group.group_id], [group.group_id]
-    )
-
-    assert withheld
-    assert "job_submissions.job_id = run_group_attempt_executions.job_id" in purged
-    assert "job_submissions.purged_at IS NOT NULL" in purged
-    assert "organizations.organization_id = run_groups.organization_id" in opened
-    assert "organizations.kind = 'shared'" in opened
-    assert "run_group_tasks.group_id = run_groups.group_id" in opened
-    for read in (purged, opened):
-        assert str(group.group_id) in read
-
-
-@pytest.mark.parametrize("listed", [False, True])
-async def test_a_group_with_no_purged_run_is_not_asked_who_opens_it(
-    listed: bool,
-) -> None:
-    """Every refresh of every group asks this, and almost none holds a purged run."""
-    withheld, reads = await _withheld(listed, _dataset_group(), [])
-
-    assert not withheld
-    (purged,) = reads
-    assert "organizations" not in purged
-
-
-@pytest.mark.parametrize("listed", [False, True])
-async def test_a_purged_run_members_cannot_reach_withholds_nothing(
-    listed: bool,
-) -> None:
-    """A personal group, or one closed to members, has no reader the rule is for."""
-    group = _dataset_group()
-
-    withheld, _ = await _withheld(listed, group, [group.group_id], [])
-
-    assert not withheld
-
-
-@pytest.mark.parametrize("listed", [False, True])
+@pytest.mark.parametrize("dataset", [False, True])
 @pytest.mark.parametrize(
-    "group",
-    [
-        RunGroup(group_id=uuid4(), owner_only=False, custom_benchmark_id=uuid4()),
-        RunGroup(group_id=uuid4(), owner_only=True, dataset_id=uuid4()),
-    ],
-    ids=["custom benchmark", "owner only"],
+    ("deleted", "visible"),
+    [((), True), ((False,), True), ((True, False), True), ((True, True), False)],
 )
-async def test_only_a_shared_dataset_group_is_asked_for_a_purged_run(
-    listed: bool, group: RunGroup
+async def test_a_shared_group_loses_its_values_on_the_last_purge(
+    listed: bool, dataset: bool, deleted: tuple[bool, ...], visible: bool
 ) -> None:
-    """A benchmark's audience already reads no purged run; an owner's has one reader."""
-    assert await _withheld(listed, group) == (False, [])
+    """One readable survivor keeps the shared projection. A new group starts open."""
+    group = RunGroup(
+        group_id=uuid4(),
+        submitted_by="owner",
+        owner_only=False,
+        dataset_id=uuid4() if dataset else None,
+        custom_benchmark_id=None if dataset else uuid4(),
+    )
+    jobs = [
+        JobSubmission(
+            job_id=uuid4(),
+            purged_at=datetime(2026, 12, 23, tzinfo=UTC) if gone else None,
+        )
+        for gone in deleted
+    ]
+
+    def hidden(query: Any) -> bool:
+        """Evaluate the purge aggregate for the group's otherwise readable jobs."""
+        for node in sa.sql.visitors.iterate(query):
+            if isinstance(node, sa.Function) and node.name == "bool_and":
+                (predicate,) = node.clauses
+                check = sa.select(JobSubmission.job_id).where(predicate)
+                return bool(jobs) and all(passes(job, check) for job in jobs)
+        return False
+
+    session: Any = SimpleNamespace(
+        scalar=AsyncMock(side_effect=hidden),
+        scalars=AsyncMock(
+            side_effect=lambda query: [group.group_id] if hidden(query) else []
+        ),
+    )
+    if listed:
+        assert (
+            group.group_id not in await _hidden_shared_group_ids(session, (group,))
+        ) is visible
+    else:
+        assert await trial_data_visible_to_group_list(session, group) is visible
+
+
+@pytest.mark.parametrize("listed", [False, True])
+async def test_an_owner_only_group_skips_the_shared_check(listed: bool) -> None:
+    """A private group has no shared reader to check."""
+    group = RunGroup(
+        group_id=uuid4(), submitted_by="owner", owner_only=True, dataset_id=uuid4()
+    )
+    session: Any = SimpleNamespace()
+    if listed:
+        assert await _hidden_shared_group_ids(session, (group,)) == set()
+    else:
+        assert await trial_data_visible_to_group_list(session, group)
 
 
 async def _opened_run(session: Any, job: JobSubmission) -> bool:

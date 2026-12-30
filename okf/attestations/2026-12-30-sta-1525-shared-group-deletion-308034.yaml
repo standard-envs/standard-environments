@@ -1,0 +1,188 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:44.654673Z"
+  kind: reread
+  status: pass
+  method: "Checked the affected passages on shared groups, organization access, stored rows, purge cleanup, reports and the Runs guide against group_runs, open_group, the evidence selectors, summary writes, history reads, delete_job_displays, Zero queries and runs.json. Other sections were not rechecked."
+  details: "Updated shared group deletion and audit behavior."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:44.654673Z"
+  kind: reread
+  status: pass
+  method: "Checked the affected passages on shared groups, organization access, stored rows, purge cleanup, reports and the Runs guide against group_runs, open_group, the evidence selectors, summary writes, history reads, delete_job_displays, Zero queries and runs.json. Other sections were not rechecked."
+  details: "Updated shared group deletion and audit behavior."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:44.654673Z"
+  kind: reread
+  status: pass
+  method: "Checked the affected passages on shared groups, organization access, stored rows, purge cleanup, reports and the Runs guide against group_runs, open_group, the evidence selectors, summary writes, history reads, delete_job_displays, Zero queries and runs.json. Other sections were not rechecked."
+  details: "Updated shared group deletion and audit behavior."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:44.654673Z"
+  kind: reread
+  status: pass
+  method: "Checked the affected passages on shared groups, organization access, stored rows, purge cleanup, reports and the Runs guide against group_runs, open_group, the evidence selectors, summary writes, history reads, delete_job_displays, Zero queries and runs.json. Other sections were not rechecked."
+  details: "Updated shared group deletion and audit behavior."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:44.654673Z"
+  kind: reread
+  status: pass
+  method: "Checked the affected passages on shared groups, organization access, stored rows, purge cleanup, reports and the Runs guide against group_runs, open_group, the evidence selectors, summary writes, history reads, delete_job_displays, Zero queries and runs.json. Other sections were not rechecked."
+  details: "Updated shared group deletion and audit behavior."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:44.654673Z"
+  kind: reread
+  status: pass
+  method: "Checked the affected passages on shared groups, organization access, stored rows, purge cleanup, reports and the Runs guide against group_runs, open_group, the evidence selectors, summary writes, history reads, delete_job_displays, Zero queries and runs.json. Other sections were not rechecked."
+  details: "Updated shared group deletion and audit behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:44.654673Z"
+  kind: reread
+  status: pass
+  method: "Checked the affected passages on shared groups, organization access, stored rows, purge cleanup, reports and the Runs guide against group_runs, open_group, the evidence selectors, summary writes, history reads, delete_job_displays, Zero queries and runs.json. Other sections were not rechecked."
+  details: "Updated shared group deletion and audit behavior."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:46.610018Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark reader scope and change notice passages against shared_group, public_benchmark, benchmark_access and live_changes. The group purge filter is in open_group. Other sections were not rechecked."
+  details: "No change to benchmark publication or subscription decisions."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:46.610018Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark reader scope and change notice passages against shared_group, public_benchmark, benchmark_access and live_changes. The group purge filter is in open_group. Other sections were not rechecked."
+  details: "No change to benchmark publication or subscription decisions."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:49.408968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, run_group_summaries, group deletion and benchmark_access.py. Checked the worker summary consumer paragraph. Did not read these dependencies in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:49.408968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, run_group_summaries, group deletion and benchmark_access.py. Checked the worker summary consumer paragraph. Did not read these dependencies in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:49.408968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, run_group_summaries, group deletion and benchmark_access.py. Checked the worker summary consumer paragraph. Did not read these dependencies in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:49.408968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, run_group_summaries, group deletion and benchmark_access.py. Checked the worker summary consumer paragraph. Did not read these dependencies in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:40:49.408968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, run_group_summaries, group deletion and benchmark_access.py. Checked the worker summary consumer paragraph. Did not read these dependencies in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:45:44.795406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, shared group, run_group_summaries, group history, benchmark_access and group_trial_data_readable_to. Checked the board and builder passages on purged jobs. Did not read these notes in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:45:44.795406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, shared group, run_group_summaries, group history, benchmark_access and group_trial_data_readable_to. Checked the board and builder passages on purged jobs. Did not read these notes in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T00:45:44.795406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for purge, shared group, run_group_summaries, group history, benchmark_access and group_trial_data_readable_to. Checked the board and builder passages on purged jobs. Did not read these notes in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T02:42:00.613412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected group deletion, regrade and verdict passages and the Runs guide against group_runs, surviving_regrades, _contributing_trials, _all_purged, _calculated_reads, history filtering, open_groups, measure_comparison and _readable. Other sections were not rechecked."
+  details: "Documented retained replacement scores and withholding of shared verdicts after a purge."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T02:42:00.613412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected group deletion, regrade and verdict passages and the Runs guide against group_runs, surviving_regrades, _contributing_trials, _all_purged, _calculated_reads, history filtering, open_groups, measure_comparison and _readable. Other sections were not rechecked."
+  details: "Documented retained replacement scores and withholding of shared verdicts after a purge."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T02:42:00.613412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected group deletion, regrade and verdict passages and the Runs guide against group_runs, surviving_regrades, _contributing_trials, _all_purged, _calculated_reads, history filtering, open_groups, measure_comparison and _readable. Other sections were not rechecked."
+  details: "Documented retained replacement scores and withholding of shared verdicts after a purge."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T02:42:00.613412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected group deletion, regrade and verdict passages and the Runs guide against group_runs, surviving_regrades, _contributing_trials, _all_purged, _calculated_reads, history filtering, open_groups, measure_comparison and _readable. Other sections were not rechecked."
+  details: "Documented retained replacement scores and withholding of shared verdicts after a purge."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T02:42:00.613412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected group deletion, regrade and verdict passages and the Runs guide against group_runs, surviving_regrades, _contributing_trials, _all_purged, _calculated_reads, history filtering, open_groups, measure_comparison and _readable. Other sections were not rechecked."
+  details: "Documented retained replacement scores and withholding of shared verdicts after a purge."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T03:17:06.045412Z"
+  kind: reread
+  status: pass
+  method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
+  details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T04:27:29.435195Z"
+  kind: reread
+  status: pass
+  method: "Checked the control and purge passages against store_answer, _has_purge, discard_job_summaries, refresh_group and the activity foreign key and trigger in 20261230_run_group_activity.py. Other sections were not rechecked."
+  details: "After a purge the locked control stores a shared calculation. Removing a custom benchmark summary also removes its activity row."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T04:27:29.435195Z"
+  kind: reread
+  status: pass
+  method: "Checked the control and purge passages against store_answer, _has_purge, discard_job_summaries, refresh_group and the activity foreign key and trigger in 20261230_run_group_activity.py. Other sections were not rechecked."
+  details: "After a purge the locked control stores a shared calculation. Removing a custom benchmark summary also removes its activity row."

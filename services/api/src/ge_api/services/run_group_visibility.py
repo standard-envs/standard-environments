@@ -13,16 +13,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.plan_mode import plan_as
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    Trial,
+)
 from ge_api.schemas import RunGroupRead, RunGroupTargetRead
 from ge_api.services.benchmark_access import (
     _shared_job_ids,
-    open_group,
+    group_runs,
     organization_group,
     shared_group,
     shared_job,
 )
-from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_visibility import _job_visible_with, job_visible_to
 from ge_api.services.task_access import QueryViewer
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
@@ -152,39 +158,75 @@ def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None
     return None, group.custom_benchmark_id
 
 
-async def _purged_for_members(
-    session: AsyncSession, groups: Sequence[RunGroup]
-) -> set[UUID]:
-    """The dataset groups holding a purged run that their organization's members read:
-    they share the group's one stored row, and read no purged run."""
-    group_ids = [group.group_id for group in groups if group.dataset_id is not None]
-    if not group_ids:
-        return set()
-    # Asked first: every group's refresh comes here, few groups hold a purged run, and
-    # the members' rule made a refresh up to twice as slow (2026-12-08).
-    purged = list(
-        await session.scalars(
-            sa.select(RunGroupAttemptExecution.group_id)
-            .join(
-                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
-            )
-            .where(
-                RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids)),
-                JobSubmission.purged_at.is_not(None),
-            )
-            .distinct()
+def _has_purge(group_id: Any) -> sa.Exists:
+    """Whether the group has a purged execution, launch job or replacement grade."""
+    ids = (
+        [group_id]
+        if isinstance(group_id, UUID)
+        else sa.select(group_id).correlate(RunGroup)
+    )
+    runs = group_runs(ids)
+    return (
+        sa.select(1)
+        .join_from(runs, JobSubmission, JobSubmission.job_id == runs.c.job_id)
+        .where(JobSubmission.purged_at.is_not(None))
+        .exists()
+    )
+
+
+def _counted_regrade(job: Any, trial: Any) -> sa.ColumnElement[bool]:
+    """The authoritative grade of a successful, unpurged replacement job."""
+    return sa.and_(
+        job.replaces_grade,
+        job.status == RunStatus.SUCCEEDED,
+        job.purged_at.is_(None),
+        complete_grade(trial),
+        authoritative_trial(trial),
+    )
+
+
+def surviving_regrades(group_ids: Sequence[UUID] | None = None) -> sa.Select[Any]:
+    """Grade jobs that still count for a current slot after its source was purged."""
+    slot = RunGroupAttemptSlot
+    current = RunGroupAttemptCurrentExecution
+    grade = sa.orm.aliased(Trial)
+    replacement = sa.orm.aliased(JobSubmission)
+    query = (
+        sa.select(slot.group_id, slot.task_id, replacement.job_id)
+        .select_from(slot)
+        .join(current, current.slot_id == slot.slot_id)
+        .join(JobSubmission, JobSubmission.job_id == current.job_id)
+        .join(Trial, Trial.job_id == current.job_id)
+        .join(replacement, replacement.retry_of_trial_id == Trial.trial_id)
+        .join(grade, grade.job_id == replacement.job_id)
+        .where(
+            JobSubmission.purged_at.is_not(None), _counted_regrade(replacement, grade)
         )
     )
-    if not purged:
-        return set()
-    opened = await session.scalars(
-        sa.select(RunGroup.group_id).where(
-            RunGroup.group_id == sa.any_(uuid_array(purged)),
-            shared_organization(RunGroup.organization_id),
-            open_group(),
+    if group_ids is not None:
+        return query.where(slot.group_id == sa.any_(_id_array(group_ids)))
+    return query.where(slot.group_id == RunGroupAttemptExecution.group_id).correlate(
+        RunGroupAttemptExecution
+    )
+
+
+def _all_purged(
+    *, group: Any = RunGroup, group_ids: GroupIds | None = None
+) -> sa.Select[tuple[UUID]]:
+    """Groups with executions but no surviving job or replacement grade."""
+    execution = RunGroupAttemptExecution
+    query = (
+        sa.select(execution.group_id)
+        .join(JobSubmission, JobSubmission.job_id == execution.job_id)
+        .group_by(execution.group_id)
+        .having(
+            sa.func.bool_and(JobSubmission.purged_at.is_not(None)),
+            ~surviving_regrades().exists(),
         )
     )
-    return set(opened)
+    if group_ids is not None:
+        return query.where(execution.group_id == sa.any_(_id_array(group_ids)))
+    return query.where(execution.group_id == group.group_id).correlate(group)
 
 
 def _contributing_trials(
@@ -192,6 +234,7 @@ def _contributing_trials(
     group: Any = RunGroup,
     group_ids: GroupIds | None = None,
     candidate_ids: sa.Select[tuple[UUID]] | None = None,
+    include_purged: bool = True,
 ) -> sa.CompoundSelect[Any]:
     """A group's source and authoritative replacement trials; a replaced source stays,
     since its job still supplies cost and retained usage."""
@@ -216,26 +259,17 @@ def _contributing_trials(
         source_query = source_query.where(
             RunGroupAttemptExecution.group_id == group.group_id
         ).correlate(group)
+    # A purged trial can still link the group to a surviving external grade.
     sources = source_query.subquery()
-    source_trials = sa.select(sources.c.group_id, sources.c.trial_id)
+    kept = sources if include_purged else source_query.where(_unpurged()).subquery()
+    source_trials = sa.select(kept.c.group_id, kept.c.trial_id)
     replacement = sa.orm.aliased(JobSubmission)
     replacement_trial = sa.orm.aliased(Trial)
     regrades = (
         sa.select(sources.c.group_id, replacement_trial.trial_id.label("trial_id"))
-        .join(
-            replacement,
-            sa.and_(
-                replacement.retry_of_trial_id == sources.c.trial_id,
-                replacement.replaces_grade,
-            ),
-        )
+        .join(replacement, replacement.retry_of_trial_id == sources.c.trial_id)
         .join(replacement_trial, replacement_trial.job_id == replacement.job_id)
-        .where(
-            replacement.status == RunStatus.SUCCEEDED,
-            replacement.purged_at.is_(None),
-            complete_grade(replacement_trial),
-            authoritative_trial(replacement_trial),
-        )
+        .where(_counted_regrade(replacement, replacement_trial))
     )
     if correlated:
         regrades = regrades.correlate(group)
@@ -247,6 +281,7 @@ def _trialless_jobs_select(
     group: Any = RunGroup,
     group_ids: GroupIds | None = None,
     candidate_ids: sa.Select[tuple[UUID]] | None = None,
+    include_purged: bool = False,
 ) -> sa.Select[tuple[UUID, UUID]]:
     """Select each execution whose job has no Trial row yet."""
     # Review finding (private task, trial-less group listed) shown invalid in part:
@@ -257,6 +292,10 @@ def _trialless_jobs_select(
         RunGroupAttemptExecution.group_id.label("group_id"),
         RunGroupAttemptExecution.job_id.label("job_id"),
     ).where(~sa.exists().where(Trial.job_id == RunGroupAttemptExecution.job_id))
+    if not include_purged:
+        query = query.join(
+            JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
+        ).where(JobSubmission.purged_at.is_(None))
     if group_ids is not None:
         query = query.where(
             RunGroupAttemptExecution.group_id == sa.any_(_id_array(group_ids))
@@ -275,10 +314,14 @@ def _trialless_jobs(
     group: Any = RunGroup,
     group_ids: GroupIds | None = None,
     candidate_ids: sa.Select[tuple[UUID]] | None = None,
+    include_purged: bool = False,
 ) -> sa.Subquery:
     """Subquery of executions whose job has no Trial row yet."""
     return _trialless_jobs_select(
-        group=group, group_ids=group_ids, candidate_ids=candidate_ids
+        group=group,
+        group_ids=group_ids,
+        candidate_ids=candidate_ids,
+        include_purged=include_purged,
     ).subquery()
 
 
@@ -371,19 +414,24 @@ async def _hidden_job_group_ids(
     """Groups holding a trial-less job *principal* cannot open, in one query."""
     if not group_ids:
         return set()
-    jobs = _trialless_jobs(group_ids=group_ids)
+    jobs = _trialless_jobs(group_ids=group_ids, include_purged=principal.is_admin)
+    hidden = _hidden_jobs(jobs, _job_visible(principal)).distinct()
+    if principal.is_admin:
+        return set(await session.scalars(hidden))
     return set(
-        await session.scalars(_hidden_jobs(jobs, _job_visible(principal)).distinct())
+        await session.scalars(sa.union(hidden, _all_purged(group_ids=group_ids)))
     )
 
 
 async def _contributing_trial_ids(
-    session: AsyncSession, group_ids: Sequence[UUID]
+    session: AsyncSession, group_ids: Sequence[UUID], *, include_purged: bool
 ) -> dict[UUID, set[UUID]]:
     """The trials behind group outcomes, including authoritative external regrades."""
     if not group_ids:
         return {}
-    rows = await session.execute(_contributing_trials(group_ids=group_ids))
+    rows = await session.execute(
+        _contributing_trials(group_ids=group_ids, include_purged=include_purged)
+    )
     by_group: dict[UUID, set[UUID]] = {group_id: set() for group_id in group_ids}
     for group_id, trial_id in rows:
         by_group.setdefault(group_id, set()).add(trial_id)
@@ -415,7 +463,9 @@ async def trial_data_visible_to_group_list(
         return True
     audience, benchmark_id = _group_list_audience(group)
     readable = trial_visible_to(audience, benchmark_id=benchmark_id)
-    contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
+    contributing = _contributing_trials(
+        group_ids=[group.group_id], include_purged=False
+    ).subquery()
     hidden = (
         sa.select(1)
         .select_from(contributing)
@@ -427,9 +477,8 @@ async def trial_data_visible_to_group_list(
         _trialless_jobs(group_ids=[group.group_id]),
         _job_visible(audience, benchmark_id=benchmark_id),
     ).exists()
-    if await session.scalar(sa.select(sa.or_(hidden, hidden_job))):
-        return False
-    return not await _purged_for_members(session, (group,))
+    gone = _all_purged(group_ids=[group.group_id]).exists()
+    return not await session.scalar(sa.select(sa.or_(hidden, hidden_job, gone)))
 
 
 def _group_inputs_readable(
@@ -443,8 +492,8 @@ def _group_inputs_readable(
     """The group's submitter, or a reader both predicates admit for every trial and
     trial-less job behind the group's stored values."""
     hidden_trials, hidden_jobs = _hidden_group_arms(
-        _contributing_trials(group=group).subquery(),
-        _trialless_jobs(group=group),
+        _contributing_trials(group=group, include_purged=principal.is_admin).subquery(),
+        _trialless_jobs(group=group, include_purged=principal.is_admin),
         trial_readable,
         job_readable,
         probe_each_trial=probe_each_trial,
@@ -454,6 +503,7 @@ def _group_inputs_readable(
         sa.and_(
             ~hidden_trials.correlate(group).exists(),
             ~hidden_jobs.correlate(group).exists(),
+            sa.true() if principal.is_admin else ~_all_purged(group=group).exists(),
         ),
     )
 
@@ -472,13 +522,15 @@ def group_trial_data_readable_to(
     )
 
 
-def _group_evidence(group_ids: GroupIds, name: str) -> tuple[sa.CTE, sa.CTE]:
+def _group_evidence(
+    group_ids: GroupIds, name: str, *, include_purged: bool
+) -> tuple[sa.CTE, sa.CTE]:
     """The named groups' contributing trials and trial-less jobs, each read once."""
     return (
-        _contributing_trials(group_ids=group_ids)
+        _contributing_trials(group_ids=group_ids, include_purged=include_purged)
         .cte(f"{name}_group_trials")
         .prefix_with("MATERIALIZED"),
-        _trialless_jobs_select(group_ids=group_ids)
+        _trialless_jobs_select(group_ids=group_ids, include_purged=include_purged)
         .cte(f"{name}_trialless_jobs")
         .prefix_with("MATERIALIZED"),
     )
@@ -528,11 +580,13 @@ def _evidence_open(
     )
 
 
-def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
+def _open_groups_query(
+    viewer: QueryViewer, original_evidence: bool = False
+) -> sa.Select[tuple[RunGroup]]:
     """The groups in `group_ids` that are *viewer*'s own, or whose every trial and
     trial-less job they may open, with sharing worked out once for those jobs alone."""
     group_ids = bound_ids("group_ids")
-    trials, jobs = _group_evidence(group_ids, "open")
+    trials, jobs = _group_evidence(group_ids, "open", include_purged=viewer.is_admin)
     trial_readable = trial_evidence_allowed(viewer)
     job_readable = job_evidence_allowed(viewer)
     if not viewer.is_admin:
@@ -564,16 +618,32 @@ def _open_groups_query(viewer: QueryViewer) -> sa.Select[tuple[RunGroup]]:
     return sa.select(RunGroup).where(
         RunGroup.group_id == sa.any_(group_ids),
         _evidence_open(viewer, trials, jobs, trial_readable, job_readable),
+        sa.true()
+        if viewer.is_admin
+        else sa.or_(
+            RunGroup.submitted_by == viewer.user_id,
+            ~_has_purge(RunGroup.group_id)
+            if original_evidence
+            else ~_all_purged().exists(),
+        ),
     )
 
 
 async def open_groups(
-    session: AsyncSession, group_ids: Collection[UUID], principal: Principal
+    session: AsyncSession,
+    group_ids: Collection[UUID],
+    principal: Principal,
+    *,
+    original_evidence: bool = False,
 ) -> list[RunGroup]:
-    """The named groups whose every run *principal* may open, asked by history, detail
-    and verdicts. Each caller also asks whether the reader may see the group at all."""
+    """History and detail use surviving runs. Stored verdicts can predate a purge
+    while a retry is pending, so shared readers need the original evidence."""
     found = await session.scalars(
-        viewer_statement(_open_groups_query, BoundViewer(is_admin=principal.is_admin)),
+        viewer_statement(
+            _open_groups_query,
+            BoundViewer(is_admin=principal.is_admin),
+            original_evidence,
+        ),
         {"viewer_id": principal.user_id, "group_ids": sorted(set(group_ids))},
     )
     return list(found)
@@ -605,7 +675,9 @@ def shared_analysis_grants_query(
     contributing: sa.CTE | None = None
     trialless: sa.CTE | None = None
     if group_ids is not None:
-        contributing, trialless = _group_evidence(group_ids, "analysis")
+        contributing, trialless = _group_evidence(
+            group_ids, "analysis", include_purged=True
+        )
 
     shared_jobs: sa.CTE | None = None
     if job_ids is not None or (not principal.is_admin and group_ids is not None):
@@ -849,7 +921,9 @@ async def _hidden_shared_group_ids(
     if not checked:
         return set()
     all_ids = tuple(group.group_id for group in checked)
-    contributing = _contributing_trials(group_ids=all_ids).subquery()
+    contributing = _contributing_trials(
+        group_ids=all_ids, include_purged=False
+    ).subquery()
     jobs = _trialless_jobs(group_ids=all_ids)
     buckets = _audience_buckets(checked)
     trial_terms = [
@@ -871,5 +945,7 @@ async def _hidden_shared_group_ids(
     hidden_trials, hidden_jobs = _hidden_group_arms(
         contributing, jobs, trial_access, job_access
     )
-    hidden = await session.scalars(sa.union(hidden_trials, hidden_jobs))
-    return set(hidden) | await _purged_for_members(session, checked)
+    hidden = await session.scalars(
+        sa.union(hidden_trials, hidden_jobs, _all_purged(group_ids=all_ids))
+    )
+    return set(hidden)

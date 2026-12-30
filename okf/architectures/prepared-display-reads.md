@@ -234,7 +234,9 @@ all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses,
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.
 Only admin per-run purge (`purged_at IS NOT NULL`) and owned-run deletion delete derived playback, seat
-metrics and pending preparation work (`delete_job_displays`); non-purge source updates mark existing `ready` rows
+metrics and pending preparation work (`delete_job_displays`). On Docker, GKE and GCP Batch that same
+step discards affected [run group summaries](run-submission.md#stored-run-group-rows-2026-11-06).
+Non-purge source updates mark existing `ready` rows
 `pending`
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero
 and REST stay in sync), and `save_trial_display` preserves an existing saved transcript whose projector and scrub

@@ -13,9 +13,10 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from selected_reads_support import passes
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import RunGroup
+from ge_api.db.tables import ComparisonVerdict, JobSubmission, RunGroup
 from ge_api.services import run_group_retries, run_group_summaries
 from ge_api.services.comparison_verdict_reads import _readable
 from ge_api.services.run_group_visibility import (
@@ -32,7 +33,8 @@ pytestmark = pytest.mark.usefixtures("unpinned")
 READER = Principal(user_id="reader", role=Role.CONTRIBUTOR)
 #: Each kept statement, by its builder and the shape flags it is asked for with.
 KEPT: list[tuple[Callable[..., sa.Select[Any]], tuple[bool, ...]]] = [
-    (_open_groups_query, ()),
+    (_open_groups_query, (False,)),
+    (_open_groups_query, (True,)),
     (_targets_query, (True, True)),
     (_targets_query, (True, False)),
     (_targets_query, (False, True)),
@@ -103,7 +105,9 @@ def test_a_kept_statement_is_the_one_built_for_each_role(
     kind apart unseen."""
     reader = Principal(user_id="reader", role=role)
 
-    def rendered(statement: sa.Select[Any]) -> tuple[str, list[Any]]:
+    def rendered(
+        statement: sa.Select[Any] | sa.CompoundSelect[Any],
+    ) -> tuple[str, list[Any]]:
         """The SQL with its parameters by place, and what each place holds."""
         compiled = statement.compile(dialect=postgresql.dialect())
         names = re.findall(r"%\((\w+)\)s", str(compiled))
@@ -198,7 +202,7 @@ async def test_a_verdict_on_a_group_the_check_leaves_out_is_not_shown(
     assert shown == {(UUID(int=1), "reward")}
     statement, values = session.scalars.await_args.args
     assert statement is viewer_statement(
-        _open_groups_query, BoundViewer(is_admin=False)
+        _open_groups_query, BoundViewer(is_admin=False), True
     )
     assert values["viewer_id"] == READER.user_id
 
@@ -254,3 +258,64 @@ async def test_detail_reads_its_values_by_the_same_check(
     assert reads.await_args is not None
     assert reads.await_args.args[1] == [(group, None, now, own or opened)]
     assert session.scalars.await_count == (0 if own else 1)
+
+
+async def test_stored_verdict_requires_original_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pending retry can leave the stored measure based on a now-deleted score."""
+    base, edit, sibling = [
+        RunGroup(group_id=uuid4(), submitted_by="other") for _ in range(3)
+    ]
+    live = JobSubmission(job_id=uuid4())
+    removed = JobSubmission(
+        job_id=uuid4(), purged_at=datetime(2026, 12, 23, tzinfo=UTC)
+    )
+    cid = uuid4()
+    rows = [
+        ComparisonVerdict(
+            comparison_id=cid,
+            measure="reward",
+            group_id=group.group_id,
+            baseline_group_id=base.group_id,
+        )
+        for group in (edit, sibling)
+    ]
+
+    def opened(statement: Any, values: Any) -> list[RunGroup]:
+        """Apply the purge exclusion to two readable siblings, one missing a score."""
+
+        def purged(element: Any, **kw: Any) -> Any:
+            """Evaluate the purge test on the affected group's two jobs."""
+            if isinstance(element, sa.Exists):
+                query = element.element.element
+                if query._having_criteria:
+                    aggregate = query._having_criteria[0]
+                    (predicate,) = aggregate.clauses
+                    check = sa.select(JobSubmission).where(predicate)
+                    return sa.literal(
+                        all(passes(job, check) for job in (live, removed))
+                    )
+                return sa.literal(any(passes(job, query) for job in (live, removed)))
+            return None
+
+        gate = statement.params(values).whereclause.clauses[-1]
+        check = sa.sql.visitors.replacement_traverse(gate, {}, purged)
+        return [base, edit] + (
+            [sibling] if passes(sibling, sa.select(RunGroup).where(check)) else []
+        )
+
+    async def granted(_session: Any, groups: Any, _principal: Any) -> set[UUID]:
+        """This benchmark is shared with the reader."""
+        return {group.group_id for group in groups}
+
+    monkeypatch.setattr(
+        "ge_api.services.comparison_verdict_reads.evidence_readable_group_ids", granted
+    )
+    session = _session()
+    session.scalars.side_effect = opened
+    assert await _readable(session, READER, rows) == set()
+    ids = [base.group_id, edit.group_id, sibling.group_id]
+    assert await open_groups(session, ids, READER) == [base, edit, sibling]
+    removed.purged_at = None
+    assert await _readable(session, READER, rows) == {(cid, "reward")}

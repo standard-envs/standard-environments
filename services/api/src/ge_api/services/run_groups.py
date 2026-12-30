@@ -139,6 +139,7 @@ from ge_api.services.run_group_visibility import (
     _hidden_shared_group_ids,
     _hidden_trial_ids,
     group_trial_data_readable_to,
+    surviving_regrades,
     withhold_trial_derived_data,
 )
 from ge_api.services.runs import (
@@ -2362,6 +2363,9 @@ async def fail_fast_queued_run_group_siblings(
 def _target_representative_job_subquery(group_ids: tuple[UUID, ...]) -> sa.Subquery:
     """One initial job id per `(group_id, target_ordinal)` so retry children never
     mask another target's launch configuration."""
+    # Review finding (filter purged launches) shown invalid: switching the initial
+    # job can change the target's launch judge. Effort and funding type are launch
+    # labels too. The overlay stays in detail behind group_viewer_owns.
     return (
         sa.select(
             RunGroupAttemptSlot.group_id,
@@ -2400,8 +2404,17 @@ def _skill_overlays_query(
     )
 
 
+def _shown_job(group_id: Any, audit: tuple[UUID, ...]) -> sa.ColumnElement[bool]:
+    """A shared projection uses surviving jobs. Direct audit reads include purges."""
+    kept = JobSubmission.purged_at.is_(None)
+    return sa.or_(kept, group_id.in_(audit)) if audit else kept
+
+
 async def _package_target_rosters(
-    session: AsyncSession, targets: set[tuple[UUID, int]]
+    session: AsyncSession,
+    targets: set[tuple[UUID, int]],
+    *,
+    audit: tuple[UUID, ...] = (),
 ) -> dict[tuple[UUID, int], tuple[str, list[RunGroupSeatRead]]]:
     """Read agreed package lineups from the group's retained completed executions."""
     if not targets:
@@ -2425,6 +2438,7 @@ async def _package_target_rosters(
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .where(
             sa.tuple_(slot.group_id, slot.target_ordinal).in_(targets),
+            _shown_job(slot.group_id, audit),
             Trial.finished_at.is_not(None),
             sa.func.jsonb_typeof(JobSubmission.harbor_job_config[START_SH_KEY])
             == "object",
@@ -2529,6 +2543,9 @@ async def _calculated_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
+    audit = tuple(
+        group.group_id for group in groups if group_viewer_owns(group, principal)
+    )
     # An execution keeps its slot's task_id though its regrade may grade a newer
     # version, so these reads join trials by job_id; trial-page regrades are not here.
     lineage_jobs = (
@@ -2537,7 +2554,11 @@ async def _calculated_reads(
             RunGroupAttemptExecution.task_id,
             RunGroupAttemptExecution.job_id,
         )
-        .where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        .join(JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id)
+        .where(
+            RunGroupAttemptExecution.group_id.in_(group_ids),
+            _shown_job(RunGroupAttemptExecution.group_id, audit),
+        )
         .distinct()
         .subquery()
     )
@@ -2605,11 +2626,12 @@ async def _calculated_reads(
         )
         .join(JobSubmission, JobSubmission.job_id == current_job_slots.c.job_id)
         .where(
+            _shown_job(current_job_slots.c.group_id, audit),
             sa.or_(
                 current_job_slots.c.slot_count == lineage_job_slots.c.slot_count,
                 # A succeeded job keeps its trials for the slots it still runs.
                 JobSubmission.status == RunStatus.SUCCEEDED,
-            )
+            ),
         )
         .subquery()
     )
@@ -2621,7 +2643,10 @@ async def _calculated_reads(
             .cast(sa.Uuid)
             .label("job_id"),
         )
-        .where(RunGroupJob.group_id.in_(group_ids))
+        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+        .where(
+            RunGroupJob.group_id.in_(group_ids), _shown_job(RunGroupJob.group_id, audit)
+        )
         .group_by(RunGroupJob.group_id, RunGroupJob.task_id)
         .subquery()
     )
@@ -2689,6 +2714,7 @@ async def _calculated_reads(
             and (row.group_id, row.target_ordinal) not in seats_by_target
             and package_launch(row.harbor_job_config or {}) is not None
         },
+        audit=audit,
     )
     judge_by_job_id: dict[UUID, JudgeSelectorsRead] = await judge_selectors_for_jobs(
         session, (job_id for job_id, _, _ in launch_snapshot_by_target.values())
@@ -2760,7 +2786,9 @@ async def _calculated_reads(
             Task.name,
             Task.version,
             DraftRevision.sequence,
-            representative_jobs.c.job_id.label("representative_job_id"),
+            sa.func.coalesce(representative_jobs.c.job_id, current_jobs.c.job_id).label(
+                "representative_job_id"
+            ),
             current_jobs.c.job_id.label("current_job_id"),
             JobSubmission.task_id.label("current_job_task_id"),
             JobSubmission.status,
@@ -2784,7 +2812,7 @@ async def _calculated_reads(
         .outerjoin(
             DraftRevision, DraftRevision.revision_id == RunGroupTaskRevision.revision_id
         )
-        .join(
+        .outerjoin(
             representative_jobs,
             sa.and_(
                 representative_jobs.c.group_id == current_jobs.c.group_id,
@@ -2798,6 +2826,7 @@ async def _calculated_reads(
                 RunGroupTask.task_id == current_jobs.c.task_id,
             ),
         )
+        .where(_shown_job(current_jobs.c.group_id, audit))
         .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
     children = child_rows.all()
@@ -2834,6 +2863,13 @@ async def _calculated_reads(
     retained_jobs = await session.execute(
         _retained_jobs_query(lineage_jobs, metric_jobs, trial_summaries)
     )
+    # A standalone grade belongs to no execution. Keep its outcome when its source
+    # disappears, without restoring the source job's spend, usage or child id.
+    shared_ids = tuple(set(group_ids).difference(audit))
+    if shared_ids:
+        metric_jobs = sa.union(
+            sa.select(metric_jobs), surviving_regrades(shared_ids)
+        ).subquery()
     # The real-data plan repeated this aggregate 1,446 times beneath a nested loop.
     # Materialization computes it once before the outcome count consumes it.
     reward_statuses = (
@@ -3357,7 +3393,7 @@ async def _trial_data_visibility(
         if principal.user_id != group.submitted_by and group.group_id not in answered
     }
     trial_ids_by_group = await _contributing_trial_ids(
-        session, tuple(checked_group_ids)
+        session, tuple(checked_group_ids), include_purged=principal.is_admin
     )
     checked_trial_ids = set().union(
         *(trial_ids_by_group.get(group_id, set()) for group_id in checked_group_ids)
