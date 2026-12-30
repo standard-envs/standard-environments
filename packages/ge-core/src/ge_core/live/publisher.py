@@ -50,8 +50,10 @@ from ge_core.live_trajectory import (
     read_latest_step_batch,
     read_meta,
     remove_tail_cursor,
+    remove_usage_state,
     write_authoritative,
     write_meta,
+    write_usage_state,
 )
 
 Scrub = Callable[[str], str]
@@ -339,6 +341,14 @@ class LiveTrialPublisher:
                 except LiveStreamFull as exc:
                     self._full_trials[trial] = stream_ref
                     raise TailLimitError(LIVE_PAUSED) from exc
+                if result.usage_state is not None:
+                    write_usage_state(
+                        trial,
+                        stream_ref=stream_ref,
+                        cursor=result.cursor,
+                        last_step_id=next_last_step_id,
+                        state=result.usage_state,
+                    )
             meta = LiveStreamMeta(
                 stream_ref=stream_ref,
                 trial_name=trial.name,
@@ -660,6 +670,7 @@ class LiveTrialPublisher:
         finally:
             self.release(trial)
             remove_tail_cursor(trial)
+            remove_usage_state(trial)
 
     def _durable_state(
         self, trial: Path, job_id: UUID | str

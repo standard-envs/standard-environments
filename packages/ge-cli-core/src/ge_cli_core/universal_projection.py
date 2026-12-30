@@ -478,6 +478,8 @@ class UniversalProjector:
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
+        self.committed_usage: dict[str, Any] | None = None
+        self.unemitted_usage: dict[str, Any] = {}
         self.total_tokens: int | None = None
         self.carried_cost_usd: float | None = None
         self.unemitted_tokens = 0  # counted since the last flush, no step out yet
@@ -569,11 +571,9 @@ class UniversalProjector:
         estimated_cost_usd: float | None,
         *,
         rotated: bool = False,
-        prior_tokens: int | None = None,
-        prior_cost_usd: float | None = None,
     ) -> None:
         """Restore durable token and cost baselines across rotations and restarts."""
-        del rotated, prior_tokens, prior_cost_usd
+        del rotated
         cleaned_tokens = clean_int(total_tokens)
         if cleaned_tokens is not None:
             self.total_tokens = cleaned_tokens
@@ -581,16 +581,30 @@ class UniversalProjector:
         if cleaned_cost is not None:
             self.carried_cost_usd = cleaned_cost
 
-    def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
+    def export_usage_state(self) -> dict[str, Any]:
+        """Export cursor-committed token and cost totals for local crash recovery."""
+        return {
+            "tokens": self.committed_tokens,
+            "cost": self._committed_cost_usd(),
+        }
+
+    def load_usage_state(self, state: Mapping[str, Any]) -> bool:
+        """Restore cursor-committed token and cost totals from local crash recovery."""
+        self.restore_totals(state.get("tokens"), state.get("cost"))
+        return True
+
+    def _committed_cost_usd(self) -> float | None:
+        """Price only cursor-committed usage so pending turns never double-charge."""
         added_cost = None
-        if self.total_usage is not None:
+        if self.committed_usage is not None:
             added_cost = estimate_cost(
-                self._estimate_cost, self.model_name, dict(self.total_usage)
+                self._estimate_cost, self.model_name, dict(self.committed_usage)
             )
         if self.carried_cost_usd is not None and added_cost is not None:
-            cost: float | None = self.carried_cost_usd + added_cost
-        else:
-            cost = added_cost if added_cost is not None else self.carried_cost_usd
+            return self.carried_cost_usd + added_cost
+        return added_cost if added_cost is not None else self.carried_cost_usd
+
+    def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -601,7 +615,7 @@ class UniversalProjector:
             },
             steps=steps,
             total_tokens=self.committed_tokens,
-            estimated_cost_usd=cost,
+            estimated_cost_usd=self._committed_cost_usd(),
         )
 
     # -- lines ------------------------------------------------------------------
@@ -759,6 +773,7 @@ class UniversalProjector:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             total[key] = total.get(key, 0) + value
+            self.unemitted_usage[key] = self.unemitted_usage.get(key, 0) + value
         self.total_usage = total
         counted = _usage_total(usage)
         if counted is not None:
@@ -816,6 +831,12 @@ class UniversalProjector:
         self.pending_calls_by_id = {}
         self.pending_results = {}
         self.pending_unanswered_call_ids = set()
+        if self.unemitted_usage:
+            committed = self.committed_usage or {}
+            for key, value in self.unemitted_usage.items():
+                committed[key] = committed.get(key, 0) + value
+            self.committed_usage = committed
+            self.unemitted_usage = {}
         self.pending_usage = None
         self.unemitted_tokens = 0
         self.pending_delta = False

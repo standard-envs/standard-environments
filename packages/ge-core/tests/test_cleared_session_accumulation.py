@@ -17,6 +17,7 @@ from ge_cli_core.codex_exec_projection import (
 )
 from ge_cli_core.codex_projection import (
     CodexProjector,
+    clean_cost,
 )
 from ge_cli_core.grok_build_projection import (
     GrokBuildProjector,
@@ -24,7 +25,7 @@ from ge_cli_core.grok_build_projection import (
 from ge_cli_core.native_projection_registry import incremental_projector_for
 from ge_core.live.native_tail import CodexNativeTailer, RawTextNativeTailer
 from ge_core.live.publisher import LiveTrialPublisher
-from ge_core.live_trajectory import read_steps
+from ge_core.live_trajectory import LiveStreamState, read_steps
 from ge_core.plugin_exec import parse_usage
 
 
@@ -1052,3 +1053,253 @@ def test_plugin_exec_parse_usage_resets_agy_active_id_on_anonymous_init(
         "cached_input_tokens": 0,
         "output_tokens": 150,
     }
+
+
+def test_universal_pending_turn_cost_is_not_double_charged_after_restart(
+    tmp_path: Path,
+) -> None:
+    """Pending tool-call usage is excluded from saved cost until the turn flushes."""
+    trial = tmp_path / "pi__pending_cost"
+    log = trial / "agent" / "pi.txt"
+    log.parent.mkdir(parents=True)
+    completed_turn = [
+        _j(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "done"}],
+                    "usage": {
+                        "input_tokens": 80,
+                        "output_tokens": 20,
+                        "totalTokens": 100,
+                    },
+                },
+            }
+        ),
+        _j({"type": "turn_end", "message": {"role": "assistant"}}),
+    ]
+    pending_call = [
+        _j(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "toolCall",
+                            "id": "call-1",
+                            "name": "bash",
+                            "arguments": {"cmd": "ls"},
+                        }
+                    ],
+                    "usage": {
+                        "input_tokens": 15,
+                        "output_tokens": 5,
+                        "totalTokens": 20,
+                    },
+                },
+            }
+        ),
+    ]
+    log.write_text("\n".join(completed_turn + pending_call) + "\n")
+    job_id = uuid4()
+    pub = LiveTrialPublisher(
+        raw_tailer=RawTextNativeTailer(estimate_cost=_per_100_cost)
+    )
+    m1 = pub.publish(trial, job_id=job_id, agent_name="pi", model_name="m")
+    assert m1.total_tokens == 100
+    assert m1.estimated_cost_usd == pytest.approx(1.0)
+
+    # Restart publisher, then complete the pending tool call.
+    with log.open("a") as stream:
+        stream.write(
+            "\n".join(
+                [
+                    _j(
+                        {
+                            "type": "tool_execution_end",
+                            "toolCallId": "call-1",
+                            "result": {"content": "ok"},
+                        }
+                    ),
+                    _j({"type": "turn_end", "message": {"role": "assistant"}}),
+                ]
+            )
+            + "\n"
+        )
+    restarted = LiveTrialPublisher(
+        raw_tailer=RawTextNativeTailer(estimate_cost=_per_100_cost)
+    )
+    m2 = restarted.publish(trial, job_id=job_id, agent_name="pi", model_name="m")
+    assert m2.total_tokens == 120
+    assert m2.estimated_cost_usd == pytest.approx(1.2)
+
+
+def test_same_file_multi_session_restart_preserves_active_session_separately(
+    tmp_path: Path,
+) -> None:
+    """After restart on a multi-session file, active-session growth does not seal."""
+    # Codex rollout: A(100) + B(50) -> restart -> B(60) must yield 160 ($1.60), not 210.
+    codex_trial = tmp_path / "codex__multi_restart"
+    sessions = codex_trial / "agent" / "sessions" / "2026" / "12" / "30"
+    sessions.mkdir(parents=True)
+    r1 = sessions / "rollout-1.jsonl"
+    r1.write_text(
+        "\n".join(
+            _codex_rollout_session("A", "a1", 80, 20)
+            + _codex_rollout_session("B", "b1", 40, 10)
+        )
+        + "\n"
+    )
+    job1 = uuid4()
+    m1 = LiveTrialPublisher(
+        tailer=CodexNativeTailer(estimate_cost=_per_100_cost)
+    ).publish(codex_trial, job_id=job1, agent_name="codex")
+    assert m1.total_tokens == 150
+    assert m1.estimated_cost_usd == pytest.approx(1.5)
+
+    with r1.open("a") as stream:
+        stream.write(
+            "\n".join(_codex_rollout_session("B", "b2", 48, 12, include_meta=False))
+            + "\n"
+        )
+    m2 = LiveTrialPublisher(
+        tailer=CodexNativeTailer(estimate_cost=_per_100_cost)
+    ).publish(codex_trial, job_id=job1, agent_name="codex")
+    assert m2.total_tokens == 160
+    assert m2.estimated_cost_usd == pytest.approx(1.6)
+
+    # Claude Code: A(100, $1.0) + B(50, $0.5) -> restart -> B(60, $0.6) = 160 ($1.6).
+    claude_trial = tmp_path / "claude__multi_restart"
+    clog = claude_trial / "agent" / "claude-code.txt"
+    clog.parent.mkdir(parents=True)
+    clog.write_text(
+        "\n".join(
+            _claude_session("A", "m1", "a1", 80, 20, 1.0)
+            + _claude_session("B", "m2", "b1", 40, 10, 0.5)
+        )
+        + "\n"
+    )
+    job2 = uuid4()
+    c1 = LiveTrialPublisher().publish(
+        claude_trial, job_id=job2, agent_name="claude-code"
+    )
+    assert (c1.total_tokens, c1.estimated_cost_usd) == (150, pytest.approx(1.5))
+    with clog.open("a") as stream:
+        stream.write(
+            _j(
+                {
+                    "type": "result",
+                    "session_id": "B",
+                    "usage": {"input_tokens": 48, "output_tokens": 12},
+                    "total_cost_usd": 0.6,
+                }
+            )
+            + "\n"
+        )
+    c2 = LiveTrialPublisher().publish(
+        claude_trial, job_id=job2, agent_name="claude-code"
+    )
+    assert c2.total_tokens == 160
+    assert c2.estimated_cost_usd == pytest.approx(1.6)
+
+
+def test_clean_cost_and_projectors_ignore_overflowing_json_int() -> None:
+    """Huge JSON integers exceeding float range are rejected instead of crashing."""
+    huge = 10**400
+    assert clean_cost(huge) is None
+    claude = ClaudeCodeProjector().project(
+        [
+            _j(
+                {
+                    "type": "result",
+                    "session_id": "s1",
+                    "usage": {"input_tokens": 80, "output_tokens": 20},
+                    "total_cost_usd": huge,
+                }
+            )
+        ]
+    )
+    assert claude.total_tokens == 100
+    assert claude.estimated_cost_usd is None
+    grok = GrokBuildProjector().project(
+        [
+            _j(
+                {
+                    "type": "end",
+                    "usage": {"input_tokens": 80, "output_tokens": 20},
+                    "total_cost_usd": huge,
+                }
+            )
+        ]
+    )
+    assert grok.total_tokens == 100
+    assert grok.estimated_cost_usd is None
+
+
+def test_grok_restart_preserves_session_id_across_larger_cleared_session(
+    tmp_path: Path,
+) -> None:
+    """After restart, a new Grok sessionId with larger totals adds to the prior one."""
+    trial = tmp_path / "grok__sid_restart"
+    log = trial / "agent" / "grok-build.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text(
+        _j(
+            {
+                "type": "end",
+                "sessionId": "s1",
+                "usage": {"input_tokens": 80, "output_tokens": 20},
+                "total_cost_usd": 1.0,
+            }
+        )
+        + "\n"
+    )
+    job_id = uuid4()
+    g1 = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="grok-build")
+    assert (g1.total_tokens, g1.estimated_cost_usd) == (100, pytest.approx(1.0))
+
+    with log.open("a") as stream:
+        stream.write(
+            _j(
+                {
+                    "type": "end",
+                    "sessionId": "s2",
+                    "usage": {"input_tokens": 95, "output_tokens": 25},
+                    "total_cost_usd": 1.2,
+                }
+            )
+            + "\n"
+        )
+    g2 = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="grok-build")
+    assert g2.total_tokens == 220
+    assert g2.estimated_cost_usd == pytest.approx(2.2)
+
+
+def test_codex_rollout_switch_does_not_degrade_on_unterminated_partial_line(
+    tmp_path: Path,
+) -> None:
+    """An old rollout ending in mid-JSON hands off to the newer rollout cleanly."""
+    trial = tmp_path / "codex__partial_eof"
+    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
+    sessions.mkdir(parents=True)
+    job_id = uuid4()
+    r1 = sessions / "rollout-1.jsonl"
+    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
+
+    pub = LiveTrialPublisher(tailer=CodexNativeTailer(estimate_cost=_per_100_cost))
+    m1 = pub.publish(trial, job_id=job_id, agent_name="codex")
+    assert m1.total_tokens == 100
+
+    # Simulate writer cut mid-JSON at EOF of rollout-1 while rollout-2 starts cleanly.
+    with r1.open("a") as stream:
+        stream.write('{"type":"response_item","payload":')
+    r2 = sessions / "rollout-2.jsonl"
+    r2.write_text("\n".join(_codex_rollout_session("t2", "s2", 15, 5)) + "\n")
+
+    drained = pub.drain(trial, job_id=job_id, agent_name="codex")
+    assert drained.state is LiveStreamState.RUNNING
+    assert drained.total_tokens == 120
+    assert drained.estimated_cost_usd == pytest.approx(1.2)
+    assert [s["message"] for s in read_steps(trial)] == ["s1", "s2"]

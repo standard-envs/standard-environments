@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -71,11 +72,19 @@ def clean_int(value: Any) -> int | None:
 
 
 def clean_cost(value: Any) -> float | None:
-    """Return a finite non-negative float cost, excluding bools."""
+    """Return a finite non-negative float cost, excluding bools and overflow."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    candidate = float(value)
+    try:
+        candidate = float(value)
+    except OverflowError:
+        return None
     return candidate if candidate >= 0 and math.isfinite(candidate) else None
+
+
+def session_key(session_id: str) -> str:
+    """Hash a session id to a fixed 64-byte key to prevent key amplification."""
+    return hashlib.sha256(session_id.encode("utf-8")).hexdigest()
 
 
 def _clean_usage_dict(usage: Mapping[str, Any] | None) -> dict[str, int]:
@@ -123,14 +132,16 @@ class SessionUsageAccumulator:
         self.floor_tokens: int | None = None
         self.floor_cost_usd: float | None = None
 
-    def _seal_entry(
+    def _seal_anon(
         self,
-        entry: _SessionTotals,
         *,
         estimator: CostEstimator | None = None,
         fallback_model: str | None = None,
     ) -> None:
-        """Fold *entry* into the immutable prior-session baseline."""
+        """Fold any active anonymous session into the sealed prior-session baseline."""
+        entry = self.anon
+        if entry is None:
+            return
         if entry.usage:
             self.sealed_usage = _merge_usage_dicts([self.sealed_usage, entry.usage])
         if entry.tokens is not None:
@@ -142,51 +153,35 @@ class SessionUsageAccumulator:
             )
         if cost is not None:
             self.sealed_cost_usd = (self.sealed_cost_usd or 0.0) + cost
-
-    def _seal_anon(
-        self,
-        *,
-        estimator: CostEstimator | None = None,
-        fallback_model: str | None = None,
-    ) -> None:
-        """Move any active anonymous session into the sealed baseline."""
-        if self.anon is not None:
-            self._seal_entry(
-                self.anon, estimator=estimator, fallback_model=fallback_model
-            )
-            self.anon = None
+        self.anon = None
 
     def _seal_floor(self) -> None:
         """Promote a same-file restored floor into the sealed baseline."""
         if self.floor_tokens is not None:
             self.sealed_tokens = (self.sealed_tokens or 0) + self.floor_tokens
-            self.floor_tokens = None
         if self.floor_cost_usd is not None:
             self.sealed_cost_usd = (self.sealed_cost_usd or 0.0) + self.floor_cost_usd
-            self.floor_cost_usd = None
+        self.floor_tokens = self.floor_cost_usd = None
 
     def _consume_floor(
-        self,
-        tokens: int | None,
-        cost: float | None,
-        *,
-        has_estimator: bool = False,
+        self, tokens: int | None, cost: float | None, *, has_estimator: bool = False
     ) -> None:
         """Either supersede or seal a same-file restored floor on new usage."""
         if self.floor_tokens is None and self.floor_cost_usd is None:
             return
-        dropped = (
+        t_drop = (
             tokens is not None
             and self.floor_tokens is not None
             and tokens < self.floor_tokens
-        ) or (
+        )
+        c_drop = (
             cost is not None
             and self.floor_cost_usd is not None
             and cost < self.floor_cost_usd
         )
-        if dropped:
+        if t_drop or c_drop:
             self._seal_floor()
-        elif tokens is not None or cost is not None:
+        else:
             if tokens is not None:
                 self.floor_tokens = None
                 if has_estimator:
@@ -205,9 +200,10 @@ class SessionUsageAccumulator:
         self._seal_anon(estimator=estimator, fallback_model=fallback_model)
         self._seal_floor()
         if isinstance(session_id, str) and session_id:
-            self.replayed_id = session_id in self.named
-            self.named.setdefault(session_id, _SessionTotals())
-            self.active_id = session_id
+            key = session_key(session_id)
+            self.replayed_id = key in self.named
+            self.named.setdefault(key, _SessionTotals())
+            self.active_id = key
             return
         self.active_id = None
         self.replayed_id = False
@@ -231,7 +227,11 @@ class SessionUsageAccumulator:
         if clean_tokens is None and clean_cost_val is None and not clean_usage:
             return
         has_estimator = estimator is not None
-        explicit_id = session_id if isinstance(session_id, str) and session_id else None
+        explicit_id = (
+            session_key(session_id)
+            if isinstance(session_id, str) and session_id
+            else None
+        )
         if explicit_id is not None:
             self._seal_anon(estimator=estimator, fallback_model=fallback_model)
             self._consume_floor(
@@ -278,10 +278,8 @@ class SessionUsageAccumulator:
         estimated_cost_usd: float | None,
         *,
         rotated: bool,
-        prior_tokens: int | None = None,
-        prior_cost_usd: float | None = None,
     ) -> None:
-        """Seed baseline totals from a durable batch on rotation or crash recovery."""
+        """Seed baseline totals from a durable batch on rotation or fallback restore."""
         clean_tokens = clean_int(total_tokens)
         clean_cost_val = clean_cost(estimated_cost_usd)
         if rotated:
@@ -290,24 +288,65 @@ class SessionUsageAccumulator:
             if clean_cost_val is not None:
                 self.sealed_cost_usd = clean_cost_val
             return
-        clean_prior_tokens = clean_int(prior_tokens)
-        clean_prior_cost = clean_cost(prior_cost_usd)
-        if clean_prior_tokens is not None:
-            self.sealed_tokens = clean_prior_tokens
-            if clean_tokens is not None and clean_tokens >= clean_prior_tokens:
-                self.floor_tokens = clean_tokens - clean_prior_tokens
-            else:
-                self.floor_tokens = None
-        else:
-            self.floor_tokens = clean_tokens
-        if clean_prior_cost is not None:
-            self.sealed_cost_usd = clean_prior_cost
-            if clean_cost_val is not None and clean_cost_val >= clean_prior_cost:
-                self.floor_cost_usd = clean_cost_val - clean_prior_cost
-            else:
-                self.floor_cost_usd = None
-        else:
-            self.floor_cost_usd = clean_cost_val
+        self.floor_tokens = clean_tokens
+        self.floor_cost_usd = clean_cost_val
+
+    def export_state(self) -> dict[str, Any]:
+        """Serialize exact session-level totals for local crash-recovery restore."""
+        a = self.anon
+        return {
+            "st": self.sealed_tokens,
+            "sc": self.sealed_cost_usd,
+            "su": self.sealed_usage,
+            "named": {
+                k: [v.tokens, v.cost_usd, v.model_name, v.usage]
+                for k, v in self.named.items()
+            },
+            "aid": self.active_id,
+            "rep": self.replayed_id,
+            "anon": [a.tokens, a.cost_usd, a.model_name, a.usage] if a else None,
+            "ft": self.floor_tokens,
+            "fc": self.floor_cost_usd,
+        }
+
+    def load_state(self, raw: Mapping[str, Any]) -> bool:
+        """Restore exact session-level totals from a local usage-state snapshot."""
+
+        def unpack(v: Any) -> _SessionTotals | None:
+            if not isinstance(v, list) or len(v) != 4:
+                return None
+            model = v[2] if isinstance(v[2], str) and v[2] else None
+            return _SessionTotals(
+                _clean_usage_dict(v[3]), clean_int(v[0]), clean_cost(v[1]), model
+            )
+
+        raw_named = raw.get("named")
+        if not isinstance(raw_named, Mapping):
+            return False
+        named: dict[str, _SessionTotals] = {}
+        for k, v in raw_named.items():
+            if not isinstance(k, str) or not k or (e := unpack(v)) is None:
+                return False
+            named[k] = e
+        raw_anon = raw.get("anon")
+        anon = None if raw_anon is None else unpack(raw_anon)
+        aid = raw.get("aid")
+        if (raw_anon is not None and anon is None) or (
+            aid is not None and (not isinstance(aid, str) or aid not in named)
+        ):
+            return False
+        self.sealed_tokens, self.sealed_cost_usd = (
+            clean_int(raw.get("st")),
+            clean_cost(raw.get("sc")),
+        )
+        self.sealed_usage = _clean_usage_dict(raw.get("su"))
+        self.named, self.active_id, self.replayed_id = named, aid, bool(raw.get("rep"))
+        self.anon = anon
+        self.floor_tokens, self.floor_cost_usd = (
+            clean_int(raw.get("ft")),
+            clean_cost(raw.get("fc")),
+        )
+        return True
 
     def total_tokens(self) -> int | None:
         """Accumulated token count across sealed, restored, named, and active
@@ -532,20 +571,25 @@ class IncrementalCodexProjector:
         estimated_cost_usd: float | None,
         *,
         rotated: bool = False,
-        prior_tokens: int | None = None,
-        prior_cost_usd: float | None = None,
     ) -> None:
-        """Restore durable token/cost baselines on rotation or crash recovery."""
-        self._usage.restore(
-            total_tokens,
-            estimated_cost_usd,
-            rotated=rotated,
-            prior_tokens=prior_tokens,
-            prior_cost_usd=prior_cost_usd,
-        )
+        """Restore durable token/cost baselines on rotation or fallback recovery."""
+        self._usage.restore(total_tokens, estimated_cost_usd, rotated=rotated)
         agg = self._usage.aggregate_usage()
         self.total_usage = dict(agg) if agg is not None else None
         self._last_aggregate_usage = dict(agg) if agg is not None else None
+
+    def export_usage_state(self) -> dict[str, Any]:
+        """Export exact session-level accumulator state for local crash recovery."""
+        return self._usage.export_state()
+
+    def load_usage_state(self, state: Mapping[str, Any]) -> bool:
+        """Load exact session-level accumulator state from local crash recovery."""
+        if not self._usage.load_state(state):
+            return False
+        agg = self._usage.aggregate_usage()
+        self.total_usage = dict(agg) if agg is not None else None
+        self._last_aggregate_usage = dict(agg) if agg is not None else None
+        return True
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """Return *steps* with accumulated Codex tokens and estimated USD cost."""

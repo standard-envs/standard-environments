@@ -1019,3 +1019,58 @@ def test_session_metrics_ignores_single_field_drop_without_full_reset(tmp_path):
         "total_prompt_tokens": 120,
         "total_completion_tokens": 40,
     }
+
+
+def test_session_metrics_bounds_reset_keys_for_large_session_ids(tmp_path):
+    """Alternating resets under a large session id keep O(1) memory, not O(N*|id|)."""
+    import tracemalloc
+
+    path = tmp_path / "agent/sessions/rollout.jsonl"
+    path.parent.mkdir(parents=True)
+    big_id = "x" * (64 * 1024)
+    lines = [json.dumps({"type": "session_meta", "payload": {"id": big_id}})]
+    for _ in range(100):
+        lines.append(
+            json.dumps(
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "token_count",
+                        "info": {
+                            "total_token_usage": {
+                                "input_tokens": 80,
+                                "output_tokens": 20,
+                            }
+                        },
+                    },
+                }
+            )
+        )
+        lines.append(
+            json.dumps(
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "token_count",
+                        "info": {
+                            "total_token_usage": {
+                                "input_tokens": 15,
+                                "output_tokens": 5,
+                            }
+                        },
+                    },
+                }
+            )
+        )
+    path.write_text("\n".join(lines) + "\n")
+    tracemalloc.start()
+    try:
+        got = results._session_metrics(tmp_path / "agent")
+        _cur, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert got == {
+        "total_prompt_tokens": 80 * 100 + 15,
+        "total_completion_tokens": 20 * 100 + 5,
+    }
+    assert peak < 2 * 1024 * 1024

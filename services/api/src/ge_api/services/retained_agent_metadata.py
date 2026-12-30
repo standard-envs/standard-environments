@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -439,20 +440,44 @@ def _session_metrics(
         return {}
     budget.remaining_files -= len(paths)
     sessions: dict[str, dict[str, Any]] = {}
+    sealed_fields = (
+        "input_tokens",
+        "cached_input_tokens",
+        "output_tokens",
+        "cache_write_input_tokens",
+    )
+    sealed_totals: dict[str, int | None] = dict.fromkeys(sealed_fields, 0)
+    has_sealed = False
+
+    def _sid_key(raw_id: str) -> str:
+        """Hash session id to a fixed 64-byte key to prevent memory amplification."""
+        return hashlib.sha256(raw_id.encode("utf-8")).hexdigest()
+
+    def _seal_reset(snapshot: Mapping[str, Any]) -> None:
+        """Fold a reset snapshot into O(1) running totals instead of allocating keys."""
+        nonlocal has_sealed
+        has_sealed = True
+        for field in sealed_fields:
+            current = sealed_totals[field]
+            if current is None:
+                continue
+            value = atif_count(snapshot, field)
+            sealed_totals[field] = None if value is None else current + value
 
     def _record_session(sid: str, snapshot: dict[str, Any]) -> None:
-        """Keep the highest cumulative input total recorded for *sid*."""
-        previous = sessions.get(sid)
+        """Keep the highest cumulative input total recorded for hashed *sid*."""
+        key = _sid_key(sid)
+        previous = sessions.get(key)
         if previous is None or (atif_count(snapshot, "input_tokens") or 0) >= (
             atif_count(previous, "input_tokens") or 0
         ):
-            sessions[sid] = snapshot
+            sessions[key] = snapshot
 
     invalid_usage = budget.remaining_entries == 0
     for path in sorted(paths):
         latest: dict[str, Any] | None = None
         session_id = path.name
-        reset_seq = 0
+        had_reset = False
         try:
             if isinstance(path, ManifestPath) and path.stat().st_size > _MAX_ATIF_BYTES:
                 invalid_usage = True
@@ -483,14 +508,12 @@ def _session_metrics(
                         payload.get("id"), str
                     ):
                         if latest is not None and payload["id"] != session_id:
-                            key = (
-                                session_id
-                                if reset_seq == 0
-                                else f"{session_id}#{reset_seq}"
-                            )
-                            _record_session(key, latest)
+                            if had_reset:
+                                _seal_reset(latest)
+                            else:
+                                _record_session(session_id, latest)
                             latest = None
-                            reset_seq = 0
+                            had_reset = False
                         session_id = payload["id"]
                     info = (
                         payload.get("info")
@@ -519,18 +542,20 @@ def _session_metrics(
                                 and all(new <= prev for new, prev in paired)
                                 and any(new < prev for new, prev in paired)
                             ):
-                                _record_session(f"{session_id}#{reset_seq}", latest)
-                                reset_seq += 1
+                                _seal_reset(latest)
+                                had_reset = True
                         latest = dict(usage)
         except (OSError, UnicodeDecodeError):
             invalid_usage = True
             continue
         if latest is not None:
-            key = session_id if reset_seq == 0 else f"{session_id}#{reset_seq}"
-            _record_session(key, latest)
+            if had_reset:
+                _seal_reset(latest)
+            else:
+                _record_session(session_id, latest)
     if invalid_usage:
         return {}
-    totals = list(sessions.values())
+    totals = ([sealed_totals] if has_sealed else []) + list(sessions.values())
     result: dict[str, Any] = {}
     for output, source in (
         ("total_prompt_tokens", "input_tokens"),

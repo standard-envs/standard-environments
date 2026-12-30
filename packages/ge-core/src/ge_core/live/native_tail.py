@@ -13,6 +13,7 @@ from collections.abc import Callable, Sized
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from ge_cli_core.codex_projection import (
     LIVE_PAUSED,
@@ -39,8 +40,8 @@ from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveTailCursor,
     read_latest_step_batch,
-    read_prior_source_totals,
     read_tail_cursor,
+    read_usage_state,
 )
 
 # A source past the live stream budget pauses the view (measured in live_trajectory).
@@ -66,6 +67,7 @@ class NativeTailResult:
     source_exhausted: bool = False
     has_unread_input: bool = False
     holds_pending: bool = False  # read bytes with no step yet, a last record too
+    usage_state: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +194,8 @@ class CodexNativeTailer:
                         prev_fd,
                         prev_stat,
                         last_step_id=last_step_id,
-                        final=True,
+                        final=False,
+                        flush_pending=True,
                         resume=resume,
                     )
                 finally:
@@ -288,6 +291,7 @@ class CodexNativeTailer:
         *,
         last_step_id: int,
         final: bool = False,
+        flush_pending: bool = False,
         resume: TailResume | None = None,
     ) -> NativeTailResult:
         """Project the complete records past this trial's offset in the open log."""
@@ -414,7 +418,7 @@ class CodexNativeTailer:
                 state.committed_offset = line_offset
                 state.committed_event_count = state.event_count
                 committed = True
-        if at_eof and final and state.projector.has_pending:
+        if at_eof and (final or flush_pending) and state.projector.has_pending:
             steps.extend(state.projector.feed([], finalize=True).steps)
             if not state.projector.has_pending:
                 state.committed_offset = line_offset
@@ -442,6 +446,7 @@ class CodexNativeTailer:
             has_unread_input=state.offset < verified.st_size,
             holds_pending=(resume is not None or final)
             and (state.projector.has_pending or bool(state.partial)),
+            usage_state=state.projector.export_usage_state(),
         )
 
 
@@ -730,12 +735,18 @@ class RawTextNativeTailer:
             if state.projector is not None
             else _raw_projection(agent_name, steps)
         )
+        export_state = (
+            getattr(state.projector, "export_usage_state", None)
+            if state.projector is not None
+            else None
+        )
         return NativeTailResult(
             projection=projection,
             cursor=_cursor_for(trial, state),
             source_exhausted=consumed_offset == verified.st_size,
             has_unread_input=state.offset < verified.st_size,
             holds_pending=holds_pending,
+            usage_state=export_state() if export_state is not None else None,
         )
 
     @staticmethod
@@ -1578,20 +1589,17 @@ def _restore_projector_totals(
     estimated_cost_usd: float | None,
     *,
     rotated: bool,
-    prior_tokens: int | None = None,
-    prior_cost_usd: float | None = None,
+    usage_state: dict[str, Any] | None = None,
 ) -> None:
     """Seed a projector's durable token and cost baselines across rotations or
     restarts."""
+    if not rotated and usage_state is not None:
+        loader = getattr(projector, "load_usage_state", None)
+        if loader is not None and loader(usage_state):
+            return
     restore = getattr(projector, "restore_totals", None)
     if restore is not None:
-        restore(
-            total_tokens,
-            estimated_cost_usd,
-            rotated=rotated,
-            prior_tokens=prior_tokens,
-            prior_cost_usd=prior_cost_usd,
-        )
+        restore(total_tokens, estimated_cost_usd, rotated=rotated)
         return
     if total_tokens is not None:
         projector.total_usage = {"total_tokens": total_tokens}
@@ -1632,17 +1640,22 @@ def _restore_tail_state(
         projector.model_name = published.model_name
         projector.agent_version = published.agent_version or "unknown"
         projector.agent_extra = dict(published.agent_extra)
-        prior_tokens = prior_cost = None
-        if not rotated:
-            prior_tokens, prior_cost = read_prior_source_totals(
-                trial, identity=identity
+        saved_state = (
+            None
+            if rotated
+            else read_usage_state(
+                trial,
+                stream_ref=published.stream_ref,
+                cursor=cursor,
+                last_step_id=last_step_id,
             )
-        projector.restore_totals(
+        )
+        _restore_projector_totals(
+            projector,
             published.total_tokens,
             published.estimated_cost_usd,
             rotated=rotated,
-            prior_tokens=prior_tokens,
-            prior_cost_usd=prior_cost,
+            usage_state=saved_state,
         )
     state = _TailState(
         source=source,
@@ -1708,18 +1721,22 @@ def _restore_raw_state(
         projector.model_name = published.model_name
         projector.agent_version = published.agent_version or "unknown"
         projector.agent_extra = dict(published.agent_extra)
-        prior_tokens = prior_cost = None
-        if not rotated:
-            prior_tokens, prior_cost = read_prior_source_totals(
-                trial, identity=identity
+        saved_state = (
+            None
+            if rotated
+            else read_usage_state(
+                trial,
+                stream_ref=published.stream_ref,
+                cursor=cursor,
+                last_step_id=last_step_id,
             )
+        )
         _restore_projector_totals(
             projector,
             published.total_tokens,
             published.estimated_cost_usd,
             rotated=rotated,
-            prior_tokens=prior_tokens,
-            prior_cost_usd=prior_cost,
+            usage_state=saved_state,
         )
     state = _RawTailState(
         source=source,

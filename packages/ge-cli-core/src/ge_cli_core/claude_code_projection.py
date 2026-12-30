@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -136,19 +136,23 @@ class IncrementalClaudeCodeProjector:
         estimated_cost_usd: float | None,
         *,
         rotated: bool = False,
-        prior_tokens: int | None = None,
-        prior_cost_usd: float | None = None,
     ) -> None:
-        """Restore durable token/cost baselines on rotation or crash recovery."""
-        self._usage.restore(
-            total_tokens,
-            estimated_cost_usd,
-            rotated=rotated,
-            prior_tokens=prior_tokens,
-            prior_cost_usd=prior_cost_usd,
-        )
+        """Restore durable token/cost baselines on rotation or fallback recovery."""
+        self._usage.restore(total_tokens, estimated_cost_usd, rotated=rotated)
         self.total_usage = self._usage.aggregate_usage()
         self.total_cost_usd = self._usage.total_cost_usd()
+
+    def export_usage_state(self) -> dict[str, Any]:
+        """Export exact session-level accumulator state for local crash recovery."""
+        return self._usage.export_state()
+
+    def load_usage_state(self, state: Mapping[str, Any]) -> bool:
+        """Load exact session-level accumulator state from local crash recovery."""
+        if not self._usage.load_state(state):
+            return False
+        self.total_usage = self._usage.aggregate_usage()
+        self.total_cost_usd = self._usage.total_cost_usd()
+        return True
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """Return *steps* with accumulated Claude tokens and reported USD cost."""

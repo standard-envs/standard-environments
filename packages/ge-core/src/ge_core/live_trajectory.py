@@ -405,31 +405,71 @@ def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
     return None
 
 
-def read_prior_source_totals(
-    trial_dir: Path, *, identity: tuple[int, int]
-) -> tuple[int | None, float | None]:
-    """Return `(total_tokens, estimated_cost_usd)` of the last batch before
-    *identity*."""
-    for last in (_STREAM_END_BYTES, None):
-        payload = _stream_payload(trial_dir, last=last)
-        end = payload.rfind(b"\n")
-        saw_current = False
-        while end >= 0:
-            start = payload.rfind(b"\n", 0, end) + 1
-            with suppress(ValueError):
-                record = json.loads(payload[start:end])
-                cursor = record.get("cursor") if isinstance(record, dict) else None
-                if isinstance(cursor, dict):
-                    pair = (cursor.get("device"), cursor.get("inode"))
-                    if pair == identity:
-                        saw_current = True
-                    elif saw_current:
-                        batch = LiveStepBatch.model_validate(record)
-                        return batch.total_tokens, batch.estimated_cost_usd
-            end = start - 1
-        if len(payload) < _STREAM_END_BYTES:
-            return None, None
-    return None, None
+_USAGE_STATE_NAME = "usage-state.json"
+
+
+def write_usage_state(
+    trial_dir: Path,
+    *,
+    stream_ref: str,
+    cursor: LiveTailCursor,
+    last_step_id: int,
+    state: dict[str, Any],
+) -> None:
+    """Persist local session-usage state bound to *(stream_ref, cursor, step)*."""
+    body = {
+        "stream_ref": stream_ref,
+        "cursor": cursor.model_dump(mode="json"),
+        "last_step_id": last_step_id,
+        "state": state,
+    }
+    payload = json.dumps(
+        body, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode()
+    if len(payload) <= _MAX_META_BYTES:
+        _atomic_write_control(trial_dir, _USAGE_STATE_NAME, payload)
+
+
+def read_usage_state(
+    trial_dir: Path,
+    *,
+    stream_ref: str | None,
+    cursor: LiveTailCursor,
+    last_step_id: int,
+) -> dict[str, Any] | None:
+    """Read local session-usage state when its cursor and step match *cursor*."""
+    try:
+        parsed = json.loads(
+            _read_control(trial_dir, _USAGE_STATE_NAME, _MAX_META_BYTES)
+        )
+        if not isinstance(parsed, dict) or parsed.get("last_step_id") != last_step_id:
+            return None
+        saved_ref = parsed.get("stream_ref")
+        if stream_ref is not None and (
+            not isinstance(saved_ref, str)
+            or parse_stream_ref(saved_ref) != parse_stream_ref(stream_ref)
+        ):
+            return None
+        if LiveTailCursor.model_validate(parsed.get("cursor")) != cursor:
+            return None
+        state = parsed.get("state")
+        return state if isinstance(state, dict) else None
+    except (FileNotFoundError, OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def remove_usage_state(trial_dir: Path) -> None:
+    """Remove local session-usage state if present."""
+    try:
+        dir_fd = _open_live_directory(trial_dir, create=False)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    try:
+        with suppress(FileNotFoundError):
+            os.unlink(_USAGE_STATE_NAME, dir_fd=dir_fd)
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def safe_trial_directory(output_dir: Path, trial_name: str) -> Path:

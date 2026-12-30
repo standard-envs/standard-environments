@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -19,6 +19,7 @@ from ge_cli_core.codex_projection import (
     clean_int,
     estimate_cost,
     join_loose_parts,
+    session_key,
 )
 
 _NO_OUTPUT = "[no output recorded]"
@@ -163,10 +164,8 @@ class IncrementalGrokBuildProjector:
         estimated_cost_usd: float | None,
         *,
         rotated: bool = False,
-        prior_tokens: int | None = None,
-        prior_cost_usd: float | None = None,
     ) -> None:
-        """Restore durable token/cost baselines on rotation or crash recovery."""
+        """Restore durable token/cost baselines on rotation or fallback recovery."""
         clean_tokens = clean_int(total_tokens)
         clean_cost_val = clean_cost(estimated_cost_usd)
         if rotated:
@@ -175,27 +174,60 @@ class IncrementalGrokBuildProjector:
             self.floor_tokens = None
             self.floor_cost = None
         else:
-            clean_prior_t = clean_int(prior_tokens)
-            clean_prior_c = clean_cost(prior_cost_usd)
-            if clean_prior_t is not None:
-                self.completed_tokens = clean_prior_t
-                self.floor_tokens = (
-                    clean_tokens - clean_prior_t
-                    if clean_tokens is not None and clean_tokens >= clean_prior_t
-                    else None
-                )
-            else:
-                self.floor_tokens = clean_tokens
-            if clean_prior_c is not None:
-                self.completed_cost = clean_prior_c
-                self.floor_cost = (
-                    clean_cost_val - clean_prior_c
-                    if clean_cost_val is not None and clean_cost_val >= clean_prior_c
-                    else None
-                )
-            else:
-                self.floor_cost = clean_cost_val
+            self.floor_tokens = clean_tokens
+            self.floor_cost = clean_cost_val
         self.settled = self._accounting()
+
+    def export_usage_state(self) -> dict[str, Any]:
+        """Export settled multi-session Grok state for local crash recovery."""
+        s, t, rc, ce, aid, ct, cc, named, ft, fc = self.settled
+        return {
+            "s": s.model_dump() if s is not None else None,
+            "t": t.model_dump() if t is not None else None,
+            "rc": rc,
+            "ce": ce,
+            "aid": aid,
+            "ct": ct,
+            "cc": cc,
+            "named": {k: [tok, usd] for k, (tok, usd) in named.items()},
+            "ft": ft,
+            "fc": fc,
+        }
+
+    def load_usage_state(self, raw: Mapping[str, Any]) -> bool:
+        """Restore settled multi-session Grok state from local crash recovery."""
+        raw_named = raw.get("named")
+        if not isinstance(raw_named, Mapping):
+            return False
+        named: dict[str, tuple[int | None, float | None]] = {}
+        for k, v in raw_named.items():
+            if not isinstance(k, str) or not isinstance(v, list) or len(v) != 2:
+                return False
+            named[k] = (clean_int(v[0]), clean_cost(v[1]))
+        try:
+            self.summed = (
+                GrokUsage.model_validate(raw["s"]) if raw.get("s") is not None else None
+            )
+            self.terminal = (
+                GrokUsage.model_validate(raw["t"]) if raw.get("t") is not None else None
+            )
+        except ValidationError:
+            return False
+        aid = raw.get("aid")
+        self.reported_cost = clean_cost(raw.get("rc"))
+        self.can_estimate = bool(raw.get("ce", True))
+        self.active_session_id = aid if isinstance(aid, str) and aid else None
+        self.completed_tokens, self.completed_cost = (
+            clean_int(raw.get("ct")),
+            clean_cost(raw.get("cc")),
+        )
+        self.named_sessions = named
+        self.floor_tokens, self.floor_cost = (
+            clean_int(raw.get("ft")),
+            clean_cost(raw.get("fc")),
+        )
+        self.settled = self._accounting()
+        return True
 
     def _accounting(self) -> tuple[Any, ...]:
         """The usage state now: completed, named, and active sessions plus floors."""
@@ -244,6 +276,16 @@ class IncrementalGrokBuildProjector:
             )
         return None
 
+    @staticmethod
+    def _merge_named(
+        prev: tuple[int | None, float | None], tokens: int | None, cost: float | None
+    ) -> tuple[int | None, float | None]:
+        """Keep the monotonic max of `(tokens, cost)` for a named Grok session."""
+        pt, pc = prev
+        nt = tokens if tokens is not None and (pt is None or tokens >= pt) else pt
+        nc = cost if cost is not None and (pc is None or cost >= pc) else pc
+        return nt, nc
+
     def _seal_active_session(self) -> None:
         """Fold a finished active session into completed/named totals and reset it."""
         usage = self.terminal or self.summed
@@ -258,30 +300,18 @@ class IncrementalGrokBuildProjector:
             carried=None,
         )
         if self.active_session_id is not None:
-            prev_t, prev_c = self.named_sessions.get(
-                self.active_session_id, (None, None)
+            prev = self.named_sessions.get(self.active_session_id, (None, None))
+            self.named_sessions[self.active_session_id] = self._merge_named(
+                prev, tokens, cost
             )
-            next_t = (
-                tokens
-                if tokens is not None and (prev_t is None or tokens >= prev_t)
-                else prev_t
-            )
-            next_c = (
-                cost
-                if cost is not None and (prev_c is None or cost >= prev_c)
-                else prev_c
-            )
-            self.named_sessions[self.active_session_id] = (next_t, next_c)
         else:
             if tokens is not None:
                 self.completed_tokens = (self.completed_tokens or 0) + tokens
             if cost is not None:
                 self.completed_cost = (self.completed_cost or 0.0) + cost
-        self.summed = None
-        self.terminal = None
-        self.reported_cost = None
+        self.summed = self.terminal = None
+        self.reported_cost = self.active_session_id = None
         self.can_estimate = True
-        self.active_session_id = None
 
     def _seal_if_ended(self) -> None:
         """Start a fresh session when new model activity arrives after `end`/`error`."""
@@ -291,75 +321,56 @@ class IncrementalGrokBuildProjector:
         if self.terminal is not None or self.reported_cost is not None:
             self._seal_active_session()
 
+    @staticmethod
+    def _pair_dropped(
+        t1: int | None, c1: float | None, t2: int | None, c2: float | None
+    ) -> bool:
+        """True when either token or cost strictly dropped against the prior pair."""
+        return (t1 is not None and t2 is not None and t1 < t2) or (
+            c1 is not None and c2 is not None and c1 < c2
+        )
+
     def _consume_terminal(self, event: dict[str, Any]) -> None:
         """Apply an `end` or `error` event, accumulating cleared sessions."""
-        new_usage = _usage(event)
-        new_cost = _reported_cost(event)
+        new_usage, new_cost = _usage(event), _reported_cost(event)
         new_can_est = not (
             event.get("usage_is_incomplete") is True
             or event.get("cost_is_partial") is True
         )
         raw_sid = event.get("sessionId") or event.get("session_id")
-        new_sid = raw_sid if isinstance(raw_sid, str) and raw_sid else None
-        new_tokens = (
+        new_sid = session_key(raw_sid) if isinstance(raw_sid, str) and raw_sid else None
+        new_t = (
             new_usage.prompt_tokens + new_usage.completion_tokens
             if new_usage is not None
             else None
         )
-        if new_tokens is None and new_cost is None and new_can_est:
+        if new_t is None and new_cost is None and new_can_est:
             return
         if self.terminal is not None or self.reported_cost is not None:
-            cur_tokens = (
+            cur_t = (
                 self.terminal.prompt_tokens + self.terminal.completion_tokens
                 if self.terminal is not None
                 else None
             )
-            dropped = (
-                new_tokens is not None
-                and cur_tokens is not None
-                and new_tokens < cur_tokens
-            ) or (
-                new_cost is not None
-                and self.reported_cost is not None
-                and new_cost < self.reported_cost
-            )
+            dropped = self._pair_dropped(new_t, new_cost, cur_t, self.reported_cost)
             if (new_sid is not None and new_sid != self.active_session_id) or (
                 new_sid is None and dropped
             ):
                 self._seal_active_session()
         if new_sid is not None and new_sid in self.named_sessions:
-            prev_t, prev_c = self.named_sessions[new_sid]
-            next_t = (
-                new_tokens
-                if new_tokens is not None and (prev_t is None or new_tokens >= prev_t)
-                else prev_t
+            self.named_sessions[new_sid] = self._merge_named(
+                self.named_sessions[new_sid], new_t, new_cost
             )
-            next_c = (
-                new_cost
-                if new_cost is not None and (prev_c is None or new_cost >= prev_c)
-                else prev_c
-            )
-            self.named_sessions[new_sid] = (next_t, next_c)
             return
         if self.floor_tokens is not None or self.floor_cost is not None:
-            dropped_floor = (
-                new_tokens is not None
-                and self.floor_tokens is not None
-                and new_tokens < self.floor_tokens
-            ) or (
-                new_cost is not None
-                and self.floor_cost is not None
-                and new_cost < self.floor_cost
-            )
-            if dropped_floor:
+            if self._pair_dropped(new_t, new_cost, self.floor_tokens, self.floor_cost):
                 if self.floor_tokens is not None:
                     self.completed_tokens = (
                         self.completed_tokens or 0
                     ) + self.floor_tokens
                 if self.floor_cost is not None:
                     self.completed_cost = (self.completed_cost or 0.0) + self.floor_cost
-            self.floor_tokens = None
-            self.floor_cost = None
+            self.floor_tokens = self.floor_cost = None
         if new_sid is not None:
             self.active_session_id = new_sid
         if new_usage is not None or not new_can_est:
@@ -649,12 +660,5 @@ def _reported_cost(event: dict[str, Any]) -> float | None:
     ticks = event.get("total_cost_usd_ticks")
     if isinstance(ticks, int) and not isinstance(ticks, bool) and ticks >= 0:
         return ticks / _USD_TICKS_PER_DOLLAR
-    cost = event.get("total_cost_usd")
-    if (
-        isinstance(cost, (int, float))
-        and not isinstance(cost, bool)
-        and math.isfinite(cost)
-        and cost >= 0
-    ):
-        return float(cost)
-    return None
+    cost = clean_cost(event.get("total_cost_usd"))
+    return cost

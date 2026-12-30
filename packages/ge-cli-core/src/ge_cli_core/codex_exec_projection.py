@@ -7,6 +7,7 @@ structured steps once, for every lane, instead of each viewer re-parsing text.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from ge_cli_core.codex_projection import (
@@ -108,18 +109,21 @@ class IncrementalCodexExecProjector:
         estimated_cost_usd: float | None,
         *,
         rotated: bool = False,
-        prior_tokens: int | None = None,
-        prior_cost_usd: float | None = None,
     ) -> None:
-        """Restore durable token baselines on rotation or crash recovery."""
-        self._usage.restore(
-            total_tokens,
-            estimated_cost_usd,
-            rotated=rotated,
-            prior_tokens=prior_tokens,
-            prior_cost_usd=prior_cost_usd,
-        )
+        """Restore durable token baselines on rotation or fallback recovery."""
+        self._usage.restore(total_tokens, estimated_cost_usd, rotated=rotated)
         self.total_usage = self._usage.aggregate_usage()
+
+    def export_usage_state(self) -> dict[str, Any]:
+        """Export exact session-level accumulator state for local crash recovery."""
+        return self._usage.export_state()
+
+    def load_usage_state(self, state: Mapping[str, Any]) -> bool:
+        """Load exact session-level accumulator state from local crash recovery."""
+        if not self._usage.load_state(state):
+            return False
+        self.total_usage = self._usage.aggregate_usage()
+        return True
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """*steps* as a supported projection, with the run's tokens totalled so far."""
