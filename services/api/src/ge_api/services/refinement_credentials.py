@@ -3,7 +3,7 @@ chose, from this one eval's to all their workflows', else a launch's (ADR-0092).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Annotated, Literal, get_args
 from uuid import UUID
 
@@ -444,7 +444,7 @@ async def _cli_credentials(
     offered: list[UserCredential] = []
     default_id = default_problem = None
     try:
-        offered = await _offered(session, owner, cli, keys)
+        offered = await offered_credentials(session, owner, cli, keys)
         default_id = await _credential_for(session, owner, cli, cli)
     except RefinementRefused as exc:
         default_problem = exc.code
@@ -456,14 +456,21 @@ async def _cli_credentials(
     )
 
 
-async def _offered(
-    session: AsyncSession, owner: str, cli: str, keys: list[UserCredential]
+async def offered_credentials(
+    session: AsyncSession,
+    owner: str,
+    cli: str,
+    keys: Sequence[UserCredential],
+    *,
+    credentials: Sequence[UserCredential] | None = None,
 ) -> list[UserCredential]:
     """Native choices, compatible proxies and explicit gateway keys."""
     if covered_cli(cli) is None:
         return []
     with role_refusals(cli):
-        found = await runnable_credentials_for_agent(session, user_id=owner, agent=cli)
+        found = await runnable_credentials_for_agent(
+            session, user_id=owner, agent=cli, credentials=credentials
+        )
     found.extend(key for key in keys if picks_through_gateway(cli, key))
     return [credential for credential in found if _problem(credential, cli) is None]
 
@@ -498,7 +505,7 @@ async def save_choice(
         )
         return
     keys = await list_credentials(session, user_id=principal.user_id) if gateway else []
-    offered = await _offered(session, principal.user_id, asked.cli, keys)
+    offered = await offered_credentials(session, principal.user_id, asked.cli, keys)
     if asked.credential_id not in {one.credential_id for one in offered}:
         raise RefinementRefused("choice_not_offered", _NOT_OFFERED)
     await _keep(session, scope, None, asked.credential_id)
@@ -547,7 +554,7 @@ async def save_eval_choices(
         if credential_id is not None:
             if keys is None:
                 keys = await list_credentials(session, user_id=owner)
-            offered = await _offered(session, owner, cli, keys)
+            offered = await offered_credentials(session, owner, cli, keys)
             if credential_id not in {one.credential_id for one in offered}:
                 raise RefinementRefused("choice_not_offered", f"{role}: {_NOT_OFFERED}")
         scope = {"workflow_id": workflow_id, "role": role, "cli": cli, "lane": ""}

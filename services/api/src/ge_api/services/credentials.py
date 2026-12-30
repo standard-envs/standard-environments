@@ -1748,24 +1748,30 @@ async def select_credentials_for_job(
 
 
 async def candidate_credentials_for_agent(
-    session: AsyncSession, *, user_id: str, agent: str, include_revoked: bool = False
+    session: AsyncSession,
+    *,
+    user_id: str,
+    agent: str,
+    include_revoked: bool = False,
+    credentials: Sequence[UserCredential] | None = None,
 ) -> tuple[
     tuple[CredentialProvider, frozenset[CredentialKind]] | None, list[UserCredential]
 ]:
-    """This user's stored credentials that could authenticate one agent; reuses
-    `select_credentials_for_job`'s own requirement lookup (one registry)."""
-    if agent in SPENDLESS_AGENTS:
-        stored = await list_credentials(
+    """Match the user's vault or its snapshot to the job's agent requirement."""
+    spendless = agent in SPENDLESS_AGENTS
+    requirement = None if spendless else credential_requirements_for_agents([agent])[0]
+    if not spendless and requirement is None:
+        return None, []
+    all_candidates = (
+        credentials
+        if credentials is not None
+        else await list_credentials(
             session, user_id=user_id, include_revoked=include_revoked
         )
-        return None, [c for c in stored if not _is_non_model_credential(c)]
-    requirement = credential_requirements_for_agents([agent])[0]
-    if requirement is None:
-        return None, []
-    provider, kinds = requirement
-    all_candidates = await list_credentials(
-        session, user_id=user_id, include_revoked=include_revoked
     )
+    if requirement is None:
+        return None, [c for c in all_candidates if not _is_non_model_credential(c)]
+    provider, kinds = requirement
     return requirement, [
         c
         for c in all_candidates
@@ -1779,11 +1785,15 @@ async def candidate_credentials_for_agent(
 
 
 async def runnable_credentials_for_agent(
-    session: AsyncSession, *, user_id: str, agent: str
+    session: AsyncSession,
+    *,
+    user_id: str,
+    agent: str,
+    credentials: Sequence[UserCredential] | None = None,
 ) -> list[UserCredential]:
     """Every live credential of this user that could run one agent right now."""
     _, candidates = await candidate_credentials_for_agent(
-        session, user_id=user_id, agent=agent
+        session, user_id=user_id, agent=agent, credentials=credentials
     )
     return [c for c in candidates if credential_health(c) in RUNNABLE_HEALTH]
 

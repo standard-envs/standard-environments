@@ -29,6 +29,7 @@ from ge_api.routers import agents as agents_router
 from ge_api.services import agent_pick_cards as cards_service
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services import agents as agents_service
+from ge_api.services import credentials as credentials_service
 from ge_api.services import endpoints as endpoints_service
 from ge_api.services.agent_verdict_rows import VerdictRow, rebuild_viewer
 from ge_api.services.model_catalogs import StoredAccountCatalogs
@@ -88,6 +89,9 @@ def _roster(monkeypatch, credentials: list[Any]) -> None:
 
     monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
     monkeypatch.setattr(agents_router, "native_agent_definitions", _native_definitions)
+    monkeypatch.setattr(
+        credentials_service, "native_agent_definitions", _native_definitions
+    )
     monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
     monkeypatch.setattr(agents_service, "user_listed_catalog", listed)
     monkeypatch.setattr(
@@ -172,7 +176,11 @@ async def test_a_saved_picks_card_is_the_body_the_page_gets(monkeypatch) -> None
     assert "model-picked" in str(codex["items"][0]["credential_choices"])
     assert codex["items"][0]["harness_versions"]["newest_version"] == "2.0.0"
     assert "langgraph runs plugins on an API key" in langgraph["items"][0]["reason"]
-    assert _cards(session) == {
+    cards = _cards(session)
+    assert cards["codex"].pop("workflow")["credential_ids"] == sorted(
+        [str(preferred.credential_id), str(picked.credential_id)]
+    )
+    assert cards == {
         harness: {
             "row": body["items"][0],
             "shared_models": body.get("shared_models", {}),
@@ -183,6 +191,87 @@ async def test_a_saved_picks_card_is_the_body_the_page_gets(monkeypatch) -> None
             ("langgraph", langgraph, []),
         )
     }
+
+
+async def test_workflow_card_lists_unsaved_offers_without_changing_the_plugin_pick(
+    monkeypatch,
+) -> None:
+    """Both runnable accounts reach workflows, even without their own plugin pick."""
+    saved = _sign_in(1, "saved")
+    unsaved = _sign_in(2, "unsaved")
+    expired = _credential(CredentialProvider.OPENAI, CredentialKind.API_KEY, 3)
+    expired.label = "expired"
+    expired.expires_at = datetime(2000, 1, 1, tzinfo=NOW.tzinfo)
+    foreign = _sign_in(4, "foreign", owner="other")
+    _roster(monkeypatch, [saved, unsaved, expired, foreign])
+    version = uuid4()
+    session = _rebuild_session(
+        "admin",
+        version,
+        [],
+        picks=[("codex", saved.credential_id), ("codex", foreign.credential_id)],
+    )
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    codex = _cards(session)["codex"]
+    assert codex["credential_ids"] == [str(saved.credential_id)]
+    workflow = codex.get("workflow")
+    assert workflow is not None
+    assert set(workflow["credential_ids"]) == {
+        str(saved.credential_id),
+        str(unsaved.credential_id),
+    }
+    assert "model-unsaved" in str(workflow)
+    assert "model-unsaved" not in str(codex["row"]) + str(codex["shared_models"])
+    assert "model-expired" not in str(workflow)
+    assert "model-foreign" not in str(workflow)
+
+
+async def test_workflow_card_keeps_native_sign_ins_and_excludes_key_catalogs(
+    monkeypatch,
+) -> None:
+    """Gateway and proxy offers leave their model objects on the detail path."""
+    native = _sign_in(1, "native")
+    gateway = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 2)
+    proxy = _credential(CredentialProvider.OPENAI, CredentialKind.API_PROXY, 3)
+    proxy.proxy_url = "https://proxy.example.net"
+    proxy.proxy_models = ["gpt-5-fixture-proxy"]
+    proxy.proxy_listed_at = NOW
+    _roster(monkeypatch, [native, gateway, proxy])
+    monkeypatch.setattr(
+        agents_service,
+        "own_key_catalogs",
+        AsyncMock(
+            side_effect=lambda _session, _catalogs, credentials, _ids: [
+                (gateway, _own_list(gateway, 1))
+                for key in credentials
+                if key is gateway
+            ]
+        ),
+    )
+    definitions = tuple(
+        replace(row, credential_kinds=(*row.credential_kinds, CredentialKind.API_PROXY))
+        if row.name == "codex"
+        else row
+        for row in _native_definitions()
+    )
+    monkeypatch.setattr(agents_service, "native_agent_definitions", lambda: definitions)
+    monkeypatch.setattr(
+        credentials_service, "native_agent_definitions", lambda: definitions
+    )
+    version = uuid4()
+    session = _rebuild_session("contributor", version, [])
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    cards = _cards(session)
+    assert set(cards) == {"codex"}
+    workflow = cards["codex"]["workflow"]
+    assert workflow["credential_ids"] == [str(native.credential_id)]
+    assert "model-native" in str(workflow)
+    assert str(gateway.credential_id) not in str(workflow)
+    assert str(proxy.credential_id) not in str(workflow)
 
 
 def _own_list(
@@ -476,7 +565,8 @@ async def test_who_reads_the_shared_picks(monkeypatch, role: str, shared: bool) 
 async def test_an_openrouter_key_leaves_its_viewer_their_cards(monkeypatch) -> None:
     """Its list is read from storage, so a build never sends OpenRouter the key."""
     key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
-    _roster(monkeypatch, [_sign_in(2, "picked"), key])
+    sign_in = _sign_in(2, "picked")
+    _roster(monkeypatch, [sign_in, key])
     stored = AsyncMock(return_value=None)
     monkeypatch.setattr(StoredAccountCatalogs, "read", stored)
     asked = AsyncMock(
@@ -490,7 +580,9 @@ async def test_an_openrouter_key_leaves_its_viewer_their_cards(monkeypatch) -> N
 
     await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
 
-    assert _cards(session).keys() == {"codex"}
+    cards = _cards(session)
+    assert cards.keys() == {"codex"}
+    assert cards["codex"]["workflow"]["credential_ids"] == [str(sign_in.credential_id)]
     stored.assert_awaited()
     assert all(call.args[0] is None for call in asked.await_args_list)
 

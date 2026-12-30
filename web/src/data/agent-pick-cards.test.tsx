@@ -1,8 +1,10 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { LoopModelCombobox } from "@/components/loop-model-combobox";
+import type { CredentialRead } from "./refinement-client";
 import * as api from "./client";
 import { usePickerRoster } from "./hooks";
 
@@ -98,6 +100,104 @@ afterEach(/** Restore the API spies after each case. */ () => vi.restoreAllMocks
 beforeEach(/** Serve a settled, empty verdict list. */ () => {
   installFakeEventSource();
   zero.verdicts.mockReturnValue([{ userId: "alice", dirtyVersion: null, verdicts: [] }]);
+});
+
+it("lists models for twelve offered workflow sign-ins without either agents GET", async () => {
+  const payload = card("replica-model");
+  const ids = [PICKED, UNPICKED, ...Array.from({ length: 10 }, (_, index) =>
+    `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`)];
+  const offered = ids.map((id): CredentialRead => ({
+    credential_id: id, label: id, kind: "oauth_subscription", provider: "openai",
+  }));
+  const [choice] = payload.row.credential_choices;
+  const workflow = {
+    ...payload,
+    credential_ids: ids,
+    row: {
+      ...payload.row,
+      credential_choices: ids.map((id) => ({ ...choice!, credential_id: id, label: id })),
+    },
+  };
+  zero.cards.mockReturnValue(clean({ ...payload, workflow }));
+  zero.verdicts.mockReturnValue(undefined);
+  const models = serveGet("rest-model");
+  const verdicts = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const { Wrapper, client } = liveWrapper();
+  const page = render(
+    <LoopModelCombobox userId="alice" cli="codex" model="current" models={[]} active={PICKED}
+      credentials={offered} effort="" onModel={vi.fn()} onEffort={vi.fn()}>
+      {(model) => model}
+    </LoopModelCombobox>, { wrapper: Wrapper },
+  );
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Model: current" }));
+    expect(await screen.findByRole("option", { name: "replica-model" }, { timeout: 500 })).toBeVisible();
+    expect(models).not.toHaveBeenCalled();
+    expect(verdicts).not.toHaveBeenCalled();
+
+    zero.cards.mockReturnValue({ zeroReadRevokedAt: Date.now(), rebuilding: true });
+    page.rerender(
+      <LoopModelCombobox userId="alice" cli="codex" model="current" models={[]} active={PICKED}
+        credentials={offered} effort="" onModel={vi.fn()} onEffort={vi.fn()}>
+        {(model) => model}
+      </LoopModelCombobox>,
+    );
+    expect(screen.queryByRole("option", { name: "replica-model" })).not.toBeInTheDocument();
+    expect(screen.getByText("Loading models…")).toBeVisible();
+    expect(models).not.toHaveBeenCalled();
+  } finally { page.unmount(); client.clear(); }
+});
+
+it("loads an active proxy and an opened gateway list beside a native card without an agents GET", async () => {
+  const payload = card("replica-model");
+  zero.cards.mockReturnValue(clean({ workflow: payload }));
+  zero.verdicts.mockReturnValue(undefined);
+  const models = serveGet("rest-model");
+  const verdicts = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const detail = vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => {
+    const model = id === UNPICKED ? "gpt-5-proxy" : "gateway-model";
+    return {
+      freshness: "fresh",
+      total: 1,
+      items: [{
+        providerModelId: model,
+        harborModelName: `openai/${model}`,
+        displayName: model,
+        contextLength: null,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        supportedParameters: ["reasoning_effort"],
+        efforts: ["high"],
+        price: null,
+        isFree: false,
+        available: true,
+      }],
+    };
+  });
+  const credentials: CredentialRead[] = [
+    { credential_id: PICKED, label: "Native", kind: "oauth_subscription", provider: "openai" },
+    { credential_id: UNPICKED, label: "Proxy", kind: "api_proxy", provider: "openai" },
+    { credential_id: API_KEY, label: "Gateway", kind: "api_key", provider: "openrouter" },
+  ];
+  const { Wrapper, client } = liveWrapper();
+  const page = render(
+    <LoopModelCombobox userId="alice" cli="codex" model="gpt-5-proxy" models={[]} active={UNPICKED}
+      credentials={credentials} effort="" onModel={vi.fn()} onEffort={vi.fn()}>
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: Wrapper },
+  );
+  try {
+    expect(await screen.findByRole("option", { name: "high" }, { timeout: 500 })).toBeVisible();
+    expect(detail.mock.calls.map(([id]) => id)).toContain(UNPICKED);
+    expect(detail.mock.calls.map(([id]) => id)).not.toContain(API_KEY);
+    fireEvent.click(screen.getByRole("button", { name: "Model: gpt-5-proxy" }));
+    expect(await screen.findByRole("option", { name: "gpt-5-proxy" }, { timeout: 500 })).toBeVisible();
+    fireEvent.change(screen.getByRole("combobox", { name: "Credential filter" }), { target: { value: "all" } });
+    expect(await screen.findByRole("option", { name: "gateway-model" }, { timeout: 500 })).toBeVisible();
+    expect(screen.getByRole("option", { name: "replica-model" })).toBeVisible();
+    expect(models).not.toHaveBeenCalled();
+    expect(verdicts).not.toHaveBeenCalled();
+  } finally { page.unmount(); client.clear(); }
 });
 
 it("shows a saved pick's release and models from its stored card with no GET", async () => {

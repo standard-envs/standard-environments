@@ -595,7 +595,7 @@ built under unknown inputs. Measured locally on 2026-12-04 against a seeded view
 and a relay endpoint with ten models each, the real 58-harness registry): 116 rows, and
 one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
 
-## Stored plugin-pick cards (2026-12-08, STA-230)
+## Stored picker cards (STA-230, STA-1917)
 
 The card a saved plugin pick opens on is stored too, one `agent_pick_cards` row per account
 and harness, and Settings › Plugins reads it through Zero. `card` holds `row`, the item that
@@ -610,11 +610,17 @@ has one for each harness `plugin_settings` and `plugin_role_settings` name, sinc
 open a shared pick. A card is built from its account's own vault, so a shared pick that names
 another admin's key shows nothing of that key.
 
+Loop Settings, Refine and Eval read a separate `workflow` payload in the same row.
+It holds the default-release row for the viewer's offered native subscription sign-ins.
+The builder applies the workflow offer rule to the subscription credentials in the vault.
+A workflow-only card has just that payload. When there is also a saved plugin pick,
+the top-level row retains the scope of the plugin's saved keys.
+
 A service credential choice is stored in `user_plugin_credentials`. The model-card triggers read `user_plugin_picks`, so a Linear selection does not mark the model cards.
 
 A card's model lists are read from storage, an OpenRouter key's included, so building one asks
-no provider. When a card fails to build, the worker logs the error, stores no card for that
-harness and still writes the verdicts and the other cards; that page reads `GET /agents`. A
+no provider. When a card payload fails to build, the worker logs the error and omits that
+payload so its picker reads `GET /agents`. The other payloads and verdicts still land. A
 database error leaves every mark set instead, and the pass retries.
 
 `rebuild_viewer` builds an account's cards beside its verdicts and writes the changed ones in
@@ -630,9 +636,14 @@ and publishes `listings:` for that owner at commit. The deferred triggers of mig
   apart from a sweep's `claimed_until`, `attempts` and `last_failure`;
 - for every admin and dev: an insert, a delete, or a change of `agent` or `credential_id` in
   `plugin_settings` or `plugin_role_settings`;
-- for each account whose own pick names the harness, and every admin and dev when a shared
-  pick does: a `harness_releases` insert or delete or a change of `published_at` or
-  `withdrawn_at`, once per transaction.
+- for each account whose own pick or stored card names the harness, every admin and dev
+  when a shared pick names it, and accounts with either rebuild mark already set: a
+  `harness_releases` insert or delete or a change of `published_at` or `withdrawn_at`.
+  The trigger coalesces repeated rows for the same harness in the release sync transaction
+  (migration `ca20e829f1a4`). Including marked accounts covers their first card builds.
+
+A listing that adds a newly refused sign-in also dirties the owner marker in the
+same transaction, withdrawing the previous cards until the rebuild.
 
 A card mark only updates a marker that exists, since a marker without a `dirty_version` reads
 as a built, empty roster. The worker's pass takes either mark. A rebuild for `cards_version`
@@ -689,6 +700,18 @@ saved card or its credential coverage, `usePickerRoster` hides the cached Zero r
 The effect removes that exact query synchronously, so its cleanup cannot delete a replacement
 card while `GET /agents` is pending. A dirty marker or outage keeps the previous row.
 A clean marker missing the card leaves a REST row in place. The run launcher reads no card.
+
+The workflow picker reads a decodable payload that covers every offered native sign-in.
+It skips the deferred verdict subscription.
+If coverage is missing, the old schema cannot supply the payload, or the replica is
+unavailable, it reads the REST row using the offered native sign-in IDs.
+A complete withdrawal hides the workflow row and clears the fallback cache before
+reauthorizing through REST. When that withdrawal is the account's dirty marker, the
+picker gives the rebuild the shared wait deadline before it reads REST.
+The picker reads API key and proxy catalogs through the owner's per-credential model
+endpoint for the selected and checked credentials, and loads the rest on opening Model.
+For a proxy, the endpoint applies the requested harness's model-family filter.
+Durable Zero catalogs for these per-credential lists are a separate migration.
 
 ## Credential Choices (2026-09-14)
 

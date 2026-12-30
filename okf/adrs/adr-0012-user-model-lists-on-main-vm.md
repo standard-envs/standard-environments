@@ -79,7 +79,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    version the failure was recorded at: the release the CLI reported, else the one
    the listing was asked under, and `*` for an unversioned list. It also sets
    `unusable` to the group's refusals in force, because that list is now the
-   group's newest try.
+   group's newest try. A new refusal dirties the owner's picker marker in the
+   same transaction, withdrawing the previous cards until the rebuild (STA-1917).
    A write replaces the entry in place. Every reader (picker, judges, admission, a
    laptop in Shared mode) reads these rows. Migration `5d3a9e1c7b42` folded the
    per-sign-in entries into groups: per release and kind it keeps the newest good

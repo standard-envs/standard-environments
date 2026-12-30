@@ -1,4 +1,4 @@
-"""Store the card each saved plugin pick opens on, beside its verdicts (STA-230)."""
+"""Store the viewer's saved plugin and workflow picker cards beside their verdicts."""
 
 from __future__ import annotations
 
@@ -21,7 +21,11 @@ from ge_api.db.tables import (
     UserPluginPick,
 )
 from ge_api.services.agents import ViewerRosterReads, viewer_roster
+from ge_api.services.refinement_credentials import offered_credentials
+from ge_api.services.refinement_roles import RefinementRefused
 from ge_api.services.roster_payload import dedupe_roster_models
+from ge_core.models.credential import CredentialKind
+from ge_core.pinned_clis import plugin_harnesses_for
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
 logger = logging.getLogger(__name__)
@@ -55,46 +59,90 @@ async def viewer_cards(
     principal: Principal,
     credentials: Sequence[UserCredential],
 ) -> dict[str, dict[str, Any]]:
-    """Each picked harness's card as the page reads it, from the vault the caller read:
-    another account's key adds nothing, and a card that fails to build is left out."""
-    held = {credential.credential_id for credential in credentials}
+    """Build separate plugin and workflow views from this viewer's held credentials."""
+    owned = [key for key in credentials if key.user_id == principal.user_id]
+    held = {key.credential_id for key in owned}
     cards: dict[str, dict[str, Any]] = {}
-    for harness, picked in (await _picked_keys(session, principal)).items():
-        keys = held & picked
+    saved = await _picked_keys(session, principal)
+    sign_ins = [key for key in owned if key.kind is CredentialKind.OAUTH_SUBSCRIPTION]
+    workflow_harnesses = plugin_harnesses_for(()) if sign_ins else ()
+    for harness in dict.fromkeys((*saved, *workflow_harnesses)):
+        keys = frozenset(held & saved.get(harness, set()))
+        plugin = (
+            await _build_card(session, reads, principal, owned, harness, keys)
+            if harness in saved
+            else None
+        )
         try:
-            roster = await viewer_roster(
-                session,
-                reads,
-                principal,
-                only=harness,
-                plugin_picks=True,
-                credential_ids=frozenset(keys),
-                credentials=credentials,
-                for_pick_card=True,
+            offered = (
+                await offered_credentials(
+                    session, principal.user_id, harness, (), credentials=sign_ins
+                )
+                if harness in workflow_harnesses
+                else []
             )
-            rows, shared = dedupe_roster_models(roster)
-        except SQLAlchemyError:
-            raise  # The transaction is spent: both marks stay for the retry.
-        except Exception:  # noqa: BLE001 -- its page reads `GET /agents` instead
-            logger.exception("no %s pick card for %s", harness, principal.user_id)
-            continue
-        for row in rows:
-            cards[row.name] = {
-                "row": row.model_dump(mode="json", exclude_unset=True),
-                # Review (store shared lists once per viewer), shown invalid: a card is
-                # 12 to 31 KB in a stand-in build (2026-12-08), 220 KB for grok-build
-                # on an OpenRouter key. A key its picks name adds about 1 KB a model
-                # (STA-872), and only cards whose picks name that key repeat its list.
-                "shared_models": {
-                    ref: [
-                        model.model_dump(mode="json", exclude_unset=True)
-                        for model in models
-                    ]
-                    for ref, models in shared.items()
-                },
-                "credential_ids": sorted(map(str, keys)),
-            }
+        except RefinementRefused:
+            offered = []  # A refused CLI has no offers in the workflow settings.
+        workflow_keys = frozenset(key.credential_id for key in offered)
+        workflow = None
+        if workflow_keys:
+            workflow = (
+                plugin
+                if len(sign_ins) == len(owned)
+                and keys == workflow_keys
+                and plugin is not None
+                else await _build_card(
+                    session, reads, principal, sign_ins, harness, workflow_keys
+                )
+            )
+        if plugin is not None or workflow is not None:
+            cards[harness] = dict(plugin or {})
+            if workflow is not None:
+                cards[harness]["workflow"] = workflow
     return cards
+
+
+async def _build_card(
+    session: AsyncSession,
+    reads: ViewerRosterReads,
+    principal: Principal,
+    credentials: Sequence[UserCredential],
+    harness: str,
+    keys: frozenset[UUID],
+) -> dict[str, Any] | None:
+    """Serialize the stored full row for one harness and requested key scope."""
+    try:
+        roster = await viewer_roster(
+            session,
+            reads,
+            principal,
+            only=harness,
+            plugin_picks=True,
+            credential_ids=keys,
+            credentials=credentials,
+            for_pick_card=True,
+        )
+        rows, shared = dedupe_roster_models(roster)
+    except SQLAlchemyError:
+        raise  # The transaction is spent: both marks stay for the retry.
+    except Exception:  # noqa: BLE001 -- its page reads GET /agents instead
+        logger.exception("no %s pick card for %s", harness, principal.user_id)
+        return None
+    for row in rows:
+        if row.name != harness:
+            continue
+        return {
+            "row": row.model_dump(mode="json", exclude_unset=True),
+            "shared_models": {
+                ref: [
+                    model.model_dump(mode="json", exclude_unset=True)
+                    for model in models
+                ]
+                for ref, models in shared.items()
+            },
+            "credential_ids": sorted(map(str, keys)),
+        }
+    return None
 
 
 async def write_cards(

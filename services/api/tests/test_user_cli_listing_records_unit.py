@@ -109,7 +109,7 @@ async def test_record_success_replaces_only_its_key_and_clears_its_request(monke
         requested=[request(a), other],
         updated_at=None,
     )
-    session = SimpleNamespace(flush=AsyncMock())
+    session = SimpleNamespace(flush=AsyncMock(), execute=AsyncMock())
 
     async def locked(received_session, *, user_id, harness, create):
         """Return the matching user's row only for a creating lock."""
@@ -156,6 +156,7 @@ async def test_record_success_replaces_only_its_key_and_clears_its_request(monke
     )
     db_now.assert_awaited_once_with(session)
     session.flush.assert_awaited_once()
+    session.execute.assert_awaited_once()
 
 
 async def test_retryable_claim_preserves_good_models_and_keeps_request(monkeypatch):

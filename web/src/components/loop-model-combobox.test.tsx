@@ -238,17 +238,12 @@ it("searches each OpenRouter key’s own list beyond the embedded roster page", 
   expect(screen.getByRole("status")).toHaveTextContent(key.credential_id);
 });
 
-it("shows loading for a search beyond the embedded OpenRouter page until the full list arrives", async () => {
+it("shows loading until the OpenRouter account list can answer the search", async () => {
   const router = { ...key, provider: "openrouter" };
-  const row = openRouterAgent("codex", [model("vendor/first")], key.credential_id);
-  stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true, providerTotal: 2 } }] });
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchCredentialModels>>>();
   vi.spyOn(api, "fetchCredentialModels").mockReturnValue(pending.promise);
   render(<Picker credentials={[router]} />, { wrapper: liveWrapper().Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
-  expect(await screen.findByRole("option", { name: /vendor\/first/ })).toBeVisible();
-  expect(screen.queryByText("Loading models…")).toBeNull();
-
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "vendor/later" } });
   const dialog = within(screen.getByRole("dialog", { name: "Model choices" }));
   expect(dialog.getByRole("status")).toHaveTextContent("Loading models…");
@@ -424,7 +419,7 @@ it("keeps the active credential scope while its list is still loading", async ()
   expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
 });
 
-it.each(["oauth_subscription", "api_proxy"] as const)("waits for an active %s roster before reporting no matches", async (kind) => {
+it.each(["oauth_subscription", "api_proxy"] as const)("waits for an active %s model list before reporting no matches", async (kind) => {
   offerModels();
   const active = { ...login, kind };
   const row = {
@@ -434,6 +429,10 @@ it.each(["oauth_subscription", "api_proxy"] as const)("waits for an active %s ro
     satisfyingCredentialSource: kind === "oauth_subscription" ? "byo_oauth" as const : "byo_api_key" as const,
   };
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchAgentModels>>>();
+  const proxy = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchCredentialModels>>>();
+  const gateway = vi.mocked(api.fetchCredentialModels).getMockImplementation()!;
+  vi.mocked(api.fetchCredentialModels).mockImplementation((id, signal, harness) =>
+    id === active.credential_id ? proxy.promise : gateway(id, signal, harness));
   stubAgentRoster({ items: [row] }).models.mockReturnValue(pending.promise);
   render(<Picker credentials={[active, key]} />, { wrapper: liveWrapper().Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
@@ -444,7 +443,10 @@ it.each(["oauth_subscription", "api_proxy"] as const)("waits for an active %s ro
 
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Personal" } });
   expect(screen.getByText("Loading models…")).toBeVisible();
-  await act(async () => pending.resolve(row));
+  await act(async () => {
+    if (kind === "api_proxy") proxy.resolve({ freshness: "fresh", total: 1, items: [model("vendor/native")] });
+    else pending.resolve(row);
+  });
   expect(await screen.findByRole("option", { name: /vendor\/native/ })).toBeVisible();
   expect(screen.queryByText("Loading models…")).toBeNull();
 });

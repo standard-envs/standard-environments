@@ -197,6 +197,7 @@ from ge_cli_core.scrubber import (
 from ge_core.adapters.factory import Services
 from ge_core.credentials.usage import StatedBalance
 from ge_core.gcp_batch.objects import NamedObjectMissing
+from ge_core.harbor.provider_support import harness_admits_model
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -774,6 +775,7 @@ async def get_credential_models(
     session: DbSession,
     catalogs: ModelCatalogs,
     credential_id: UUID,
+    proxy_harness: Annotated[str | None, Query()] = None,
 ) -> CredentialModelsRead:
     """The BYOK picker's per-credential listing (424): fetched once per
     credential instead of embedded per agent in the roster."""
@@ -801,12 +803,21 @@ async def get_credential_models(
         live_account_catalog = credential_live_account_catalog(
             session, catalogs, credential
         )
+    models = (
+        tuple(
+            model
+            for model in catalog.models
+            if harness_admits_model(proxy_harness, model.provider_model_id)
+        )
+        if proxy_harness and credential.kind is CredentialKind.API_PROXY
+        else catalog.models
+    )
     return CredentialModelsRead(
         items=[
             AgentCatalogModelRead.model_validate(model, from_attributes=True)
-            for model in catalog.models
+            for model in models
         ],
-        total=len(catalog.models),
+        total=len(models),
         live_account_catalog=live_account_catalog,
         freshness=catalog.freshness,
         reason=catalog.reason,
