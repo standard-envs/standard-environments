@@ -23,6 +23,7 @@ import {
   isVariationSource,
   picksFor,
   refinementKeys,
+  roleCredential,
   startEval,
   type AgentPick,
   type EvalBuildForm,
@@ -229,7 +230,8 @@ function resolveRoles({
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
       /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
-      let credential = agent.credentialId || draft.picks[key] || "";
+      let credential = signIn || roleCredential(credentials, "eval-creator", role.role, agent.cli, lane).offered !== undefined
+        ? agent.credentialId || draft.picks[key] || "" : "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
@@ -586,8 +588,8 @@ function BuildFromMapForm({
     },
   });
   const starting = build.isPending || build.isSuccess;
-  /** Change what is kept. A refusal shown was about the earlier request, so it goes. A press
-   *  still out, or one that may have gone through, keeps its notice and holds the button. */
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes;
+   *  a press still out, or one that may have gone through, keeps its notice and holds the button. */
   const edit = (patch: Partial<BuildKept>) => {
     if (pressRefused(build.error)) build.reset();
     change(patch);
@@ -920,8 +922,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   });
   // A start is under way until the eval's page has opened, which takes this form down; Back mounts a new one.
   const starting = start.isPending || start.isSuccess;
-  /** Change what is kept. A refusal shown was about the earlier request, so it goes. A press
-   *  still out, or one that may have gone through, keeps its notice and holds the button. */
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes;
+   *  a press still out, or one that may have gone through, keeps its notice and holds the button. */
   const edit = (patch: Partial<Kept>) => {
     if (pressRefused(start.error)) start.reset();
     change(patch);
@@ -999,7 +1001,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
       /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
-      let credential = agent.credentialId || kept.picks[key] || "";
+      let credential = signIn || roleCredential(credentials, "eval-creator", role.role, agent.cli, lane).offered !== undefined
+        ? agent.credentialId || kept.picks[key] || "" : "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
@@ -1229,6 +1232,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
               builds={building}
               disabled={starting}
               onBuilds={(next) => {
+                // Review note: switching map/build moves to the other request id, so the notice of the one
+                // left behind goes with it. A later review asked to keep an unconfirmed notice here.
                 start.reset();
                 change({ builds: next });
               }}

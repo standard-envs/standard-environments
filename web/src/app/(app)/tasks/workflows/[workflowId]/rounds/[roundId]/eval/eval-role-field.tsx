@@ -39,8 +39,7 @@ export function signInOf(
   { role, cli, cliName, lane, workflowName }: { role: string; cli: string; cliName: string; lane: string; workflowName: string },
 ): SignIn | null {
   const { offered, saved, pick: plugins, active } = roleCredential(read, "eval-creator", role, cli, lane);
-  // No group for this CLI in a read that has arrived: nothing is offered, which is not "still loading".
-  if (!offered) return read ? { active, offered: [], saved, unpicked: "", problem: null } : null;
+  if (!offered) return null;
   const fallback = offered.credentials.find((each) => each.credential_id === offered.default_id);
   // Review note: an eval's builder and solver find the refinement pick here too, after the eval creator's own.
   let unpicked = fallback ? `Your default: ${fallback.label}` : "Your default";
