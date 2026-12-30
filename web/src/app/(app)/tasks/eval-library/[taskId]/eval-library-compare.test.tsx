@@ -222,6 +222,9 @@ it("collapses unchanged context around a small edit in a long file", async () =>
   expect(within(diff).getAllByText("… 1397 unchanged lines …")).toHaveLength(2);
   expect(within(diff).getByText("- line 1400")).toBeInTheDocument();
   expect(within(diff).getByText("+ replacement")).toBeInTheDocument();
+  expect(Array.from(diff.querySelectorAll("[data-diff-row]"), (row) => row.textContent).slice(-4)).toEqual([
+    "  line 1401", "  line 1402", "  line 1403", "… 1397 unchanged lines …",
+  ]);
   expect(diff.querySelectorAll("[data-diff-row]").length).toBeLessThanOrEqual(20);
 });
 
@@ -242,11 +245,12 @@ it("shows both changed hunks and collapses the unchanged lines between them", as
   const files = await screen.findByRole("region", { name: "Task files" });
   await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
   const diff = await within(files).findByLabelText("Unified line diff");
-  for (const line of ["- old first", "+ new first", "- old second", "+ new second", "common 0", "common 9"]) {
+  for (const line of ["- old first", "+ new first", "- old second", "+ new second", "common 0", "common 7", "common 8", "common 9"]) {
     expect(within(diff).getByText(line)).toBeInTheDocument();
   }
   expect(within(diff).getByText("… 4 unchanged lines …")).toBeInTheDocument();
   expect(within(diff).queryByText("common 4")).toBeNull();
+  expect(within(diff).queryByText("common 6")).toBeNull();
 });
 
 /** Open the inline comparison of two versions of instruction.md. */
@@ -266,14 +270,19 @@ async function compareText(original: string, current: string) {
   return within(files).findByLabelText("Unified line diff");
 }
 
+const noNewline = "\\ No newline at end of file";
+
 it.each([
-  ["", "new", ["+ new"]],
-  ["same", "same\n", ["  same", "+ "]],
-  ["same\n", "same", ["  same", "- "]],
+  ["", "new", ["+ new", noNewline]],
+  ["", "\n", ["+ "]],
+  ["\n", "", ["- "]],
+  ["same", "same\n", ["- same", noNewline, "+ same"]],
+  ["same\n", "same", ["- same", "+ same", noNewline]],
+  ["same\n", "same\n\n", ["  same", "+ "]],
   ["same\nnext", "same\r\nnext", ["- same", "+ same␍", "  next"]],
-] as const)("shows line changes for empty or newline-only text differences", async (original, current, lines) => {
+] as const)("distinguishes blank lines from final newline changes (%j to %j)", async (original, current, lines) => {
   const diff = await compareText(original, current);
-  expect(Array.from(diff.querySelectorAll("[data-diff-row]"), (row) => row.textContent)).toEqual(lines);
+  expect(Array.from(diff.querySelectorAll("pre > div"), (row) => row.textContent)).toEqual(lines);
 });
 
 it.each([
@@ -514,11 +523,13 @@ it("retries failed committed-file reads on Reload current files when the revisio
   expect(await within(comparePane).findByText("Displayed text matches (no visible differences).")).toBeInTheDocument();
 });
 
-it("falls back on large rewrites without computing a diff", async () => {
+it.each(["large rewrites", "distant edits"])("falls back on %s without computing a diff", async (scenario) => {
   const user = userEvent.setup();
   const diffSpy = vi.spyOn(textDiff, "diffSequence");
   const bigOrig = Array.from({ length: 4_000 }, (_, i) => `orig-line-${i}`).join("\n");
-  const bigGit = Array.from({ length: 4_000 }, (_, i) => `git-line-${i}`).join("\n");
+  const bigGit = scenario === "distant edits"
+    ? bigOrig.replace("orig-line-0", "new first").replace("orig-line-3999", "new last")
+    : Array.from({ length: 4_000 }, (_, i) => `git-line-${i}`).join("\n");
 
   app({
     origFiles: {

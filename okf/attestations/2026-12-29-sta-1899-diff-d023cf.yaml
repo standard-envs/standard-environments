@@ -22,3 +22,9 @@
   kind: reread
   status: pass
   method: "Compared the Eval library Compare paragraph with eval-library-compare.tsx and tasks.json for eligibility, context, fallback and whitespace markers. Other sections were not rechecked."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1899-diff"
+  at: "2026-12-30T00:49:38.841803Z"
+  kind: reread
+  status: pass
+  method: "Checked the Eval library paragraph about final line endings against boundedLineDiff, UnifiedDiffLines, the Compare tests and tasks.json. Other sections were not reread."

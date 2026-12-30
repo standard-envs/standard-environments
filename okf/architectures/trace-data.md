@@ -927,7 +927,9 @@ and `fetchCommittedEvalFile` (`repo-sources-client.ts`): Current (Git) reuses
 `task/<p>` with presence chips before text loads. For a file on both sides, Compare checks
 non-binary, non-truncated, non-withheld displayed text for exact equality (`Matches` or
 `Modified`). Modified files show a unified line diff with up to three equal context lines
-on each side of a change and counts for omitted lines. The selectable text shows tabs as
+on each side of a change and counts for omitted lines. Compare keeps each LF with the
+line it terminates. It shows `\ No newline at end of file` below an added or removed
+line that lacks a final LF. The selectable text shows tabs as
 `→`, carriage returns as `␍` and trailing spaces as `·` on removed, added and context lines.
 Underlines distinguish these markers from literal symbols. If more than 2,000 lines remain
 across both versions after trimming their shared prefix and suffix, Compare directs readers

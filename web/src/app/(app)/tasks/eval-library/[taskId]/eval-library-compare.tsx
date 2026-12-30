@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { counted, Failure } from "@/components/workflow-refinement";
@@ -579,6 +579,12 @@ type DiffRow =
   | { readonly kind: "equal" | "delete" | "insert"; readonly text: string }
   | { readonly kind: "skip"; readonly count: number };
 
+const ROW_PREFIX: Record<Exclude<DiffRow["kind"], "skip">, string> = {
+  equal: "  ",
+  delete: "- ",
+  insert: "+ ",
+};
+
 /** Reuse the line diff until either displayed version changes. */
 function ModifiedDiff({ original, current }: { readonly original: string; readonly current: string }) {
   const rows = useMemo(() => boundedLineDiff(original, current), [original, current]);
@@ -591,8 +597,10 @@ function ModifiedDiff({ original, current }: { readonly original: string; readon
 
 /** Trim shared lines, bound the changed span, and collapse equal runs around changes. */
 function boundedLineDiff(original: string, current: string): DiffRow[] | null {
-  const oldLines = original === "" ? [] : original.split("\n");
-  const newLines = current === "" ? [] : current.split("\n");
+  // Keep each LF with its line so a final terminator cannot create another blank row.
+  const line = /[^\n]+\n?|\n/g;
+  const oldLines = original.match(line) ?? [];
+  const newLines = current.match(line) ?? [];
   let prefix = 0;
   while (prefix < Math.min(oldLines.length, newLines.length) && oldLines[prefix] === newLines[prefix]) prefix += 1;
   let suffix = 0;
@@ -670,20 +678,34 @@ function UnifiedDiffLines({ rows }: { readonly rows: readonly DiffRow[] }) {
   return (
     <div role="region" aria-label="Unified line diff" tabIndex={0} className="max-h-[75vh] overflow-auto">
       <pre className="m-0 py-2 font-mono text-[11.5px] leading-5">
-        {rows.map((row, index) => (
-          <div
-            key={index}
-            data-diff-row=""
-            className={cn("whitespace-pre px-4", row.kind === "insert" && "bg-ok-dim text-ok", row.kind === "delete" && "bg-err-dim text-err", row.kind === "skip" && "text-muted")}
-          >
-            {row.kind === "skip" ? `… ${row.count} unchanged lines …` : (
-              <>
-                {row.kind === "insert" ? "+ " : row.kind === "delete" ? "- " : "  "}
-                {displayDiffText(row.text)}
-              </>
-            )}
-          </div>
-        ))}
+        {rows.map((row, index) => {
+          if (row.kind === "skip") {
+            return (
+              <div key={index} data-diff-row="" className="px-4 text-muted">
+                {`… ${counted(row.count, "unchanged line")} …`}
+              </div>
+            );
+          }
+          const terminated = row.text.endsWith("\n");
+          return (
+            <Fragment key={index}>
+              <div
+                data-diff-row=""
+                className={cn(
+                  "whitespace-pre px-4",
+                  row.kind === "insert" && "bg-ok-dim text-ok",
+                  row.kind === "delete" && "bg-err-dim text-err",
+                )}
+              >
+                {ROW_PREFIX[row.kind]}
+                {displayDiffText(terminated ? row.text.slice(0, -1) : row.text)}
+              </div>
+              {row.kind !== "equal" && !terminated && (
+                <div className="px-4 text-muted">\ No newline at end of file</div>
+              )}
+            </Fragment>
+          );
+        })}
       </pre>
     </div>
   );
