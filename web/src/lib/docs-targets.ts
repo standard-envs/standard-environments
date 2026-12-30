@@ -1,4 +1,12 @@
-import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
+import { SETTINGS_SECTIONS, settingsSectionFrom } from "@/app/(app)/settings/settings-sections";
+import {
+  benchmarksTabFrom,
+  DEFAULT_BENCHMARKS_TAB,
+  DEFAULT_TASKS_TAB,
+  TASKS_SECTIONS,
+  tasksSectionFrom,
+  tasksTabFrom,
+} from "@/app/(app)/tasks/tasks-sections";
 
 const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this control.";
 const TASK_SECTION_NOTICE = "Choose a task to see this section.";
@@ -27,6 +35,11 @@ const TARGETS = [
   { key: "tasks-files", label: "Hub: Files", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
   { key: "tasks-gate", label: "Hub: Gate checks", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
   { key: "tasks-runs", label: "Hub: Runs", href: "/tasks", hostPaths: ["/tasks"], slug: "workbench", contextNotice: TASK_SECTION_NOTICE },
+  { key: "sandboxes-home", label: "Agent Control Plane: Sandboxes", href: "/tasks?section=sandboxes", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
+  { key: "sandboxes-mcp", label: "Agent Control Plane: MCP", href: "/tasks?section=sandboxes&tab=mcp", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
+  { key: "sandboxes-triggers", label: "Agent Control Plane: Triggers", href: "/tasks?section=sandboxes&tab=triggers", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
+  { key: "sandboxes-schedules", label: "Agent Control Plane: Schedules", href: "/tasks?section=sandboxes&tab=schedules", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
+  { key: "sandboxes-setups", label: "Agent Control Plane: Setups", href: "/tasks?section=sandboxes&tab=setups", hostExactPaths: ["/tasks"], slug: "sandboxes", audience: "owner" },
   { key: "harnesses", label: "Harnesses", href: "/harnesses", slug: "harnesses" },
   { key: "harnesses-library", label: "Harnesses: Library", href: "/harnesses", hostExactPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Open Library to see the public harness catalog." },
   { key: "harnesses-source", label: "Harnesses: Original source and Harbor adapter", href: "/harnesses", hostPaths: ["/harnesses"], excludedPaths: ["/harnesses/versions"], slug: "harnesses", contextNotice: "Choose a community harness to see its source and Harbor adapter." },
@@ -101,14 +114,70 @@ const TARGETS = [
   { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
 ] as const;
 
-/** Offer a Settings link only when this build registers the panel it opens. */
+/** Identify the app route without the reader-owned `docs` and `docsBlock` parameters. */
+export function docsAppRoute(pathname: string, search: URLSearchParams | string): string {
+  const params = new URLSearchParams(typeof search === "string" ? search : search.toString());
+  params.delete("docs"); params.delete("docsBlock");
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+/** Read the section named by a target href's query string. */
+function targetSection(href: string): string | null {
+  const query = href.includes("?") ? href.slice(href.indexOf("?") + 1).split("#", 1)[0] : "";
+  return new URLSearchParams(query).get("section");
+}
+
+/** Resolve the active tab for a Hub section, omitting core defaults. */
+function hubTab(section: string, requested: string | null): string | null {
+  if (section === "benchmarks") {
+    const tab = benchmarksTabFrom(requested ?? undefined);
+    return tab === DEFAULT_BENCHMARKS_TAB ? null : tab;
+  }
+  if (section === "tasks") {
+    const tab = tasksTabFrom(requested ?? undefined);
+    return tab === DEFAULT_TASKS_TAB ? null : tab;
+  }
+  return requested || null;
+}
+
+/** Offer links only when this build registers the Settings or Hub panel they open. */
 export const DOCS_TARGETS = TARGETS.filter(({ href }) => {
-  if (!href.startsWith("/settings?")) return true;
-  const section = new URLSearchParams(href.slice("/settings?".length)).get("section");
-  return section === null || SETTINGS_SECTIONS.some(/** Match the linked panel. */ (tab) => tab.id === section);
+  const path = href.split(/[?#]/, 1)[0];
+  const section = targetSection(href);
+  if (path === "/settings") return section === null || SETTINGS_SECTIONS.some(/** Match the linked panel. */ (tab) => tab.id === section);
+  if (path === "/tasks" && section !== null) return TASKS_SECTIONS.some(/** Match the linked Hub section. */ (tab) => tab.id === section);
+  return true;
 });
 
 export type DocsTargetKey = (typeof DOCS_TARGETS)[number]["key"];
+
+/** Retired explicit documentation links, replaced once when a page opens on them. */
+export const RETIRED_DOCS_LINKS = [
+  {
+    pathname: "/tasks",
+    search: { section: "sandboxes", tab: "triggers", docs: "tasks", docsBlock: "tasks-new-task" },
+    replacement: { slug: "sandboxes", blockId: "sandboxes-trig-head", targetKey: "sandboxes-triggers" },
+  },
+] as const;
+
+/** Check whether a target's canonical href matches the current section and tab. */
+export function docsTargetMatchesLocation(key: string, pathname: string, search: string): boolean {
+  const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
+  if (!target) return false;
+  const destination = new URL(target.href, "http://docs.local");
+  if (destination.pathname !== pathname) return false;
+  const current = new URLSearchParams(search);
+  if (pathname === "/tasks") {
+    const section = tasksSectionFrom(current.get("section") ?? undefined);
+    const targetHubSection = tasksSectionFrom(destination.searchParams.get("section") ?? undefined);
+    return targetHubSection === section && hubTab(section, destination.searchParams.get("tab")) === hubTab(section, current.get("tab"));
+  }
+  if (pathname === "/settings") {
+    return settingsSectionFrom(current.get("section") ?? undefined) === settingsSectionFrom(destination.searchParams.get("section") ?? undefined);
+  }
+  return false;
+}
 
 /** Check whether a registered documentation target is available to the caller. */
 export function docsTargetAccessible(key: string, capabilities: { isAdmin?: boolean; isOwner?: boolean; canWrite?: boolean }): boolean {

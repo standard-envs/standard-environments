@@ -2,15 +2,16 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { DOCS_TARGETS, docsRouteTarget, docsTargetFallbackPath, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
+import { DOCS_TARGETS, docsAppRoute, docsRouteTarget, docsTargetFallbackPath, docsTargetHostsPath, docsTargetMatchesLocation, type DocsTargetKey } from "./docs-targets";
 import { subscribeRouterTransitions } from "./router-transitions";
 
 type DocsHistoryMode = "push" | "replace";
+type DocsSelectionOrigin = "manual" | "automatic";
 type DocsState = {
   contextTarget: DocsTargetKey | undefined;
   followedTarget: { key: DocsTargetKey; source: string; arrived: boolean } | undefined; clearFollowedTarget: () => void;
   open: boolean; setOpen: (value: boolean) => void;
-  slug: string; selectedSlug: string | undefined; blockId: string | undefined; select: (slug: string, blockId?: string, historyMode?: DocsHistoryMode) => void;
+  slug: string; selectedSlug: string | undefined; blockId: string | undefined; select: (slug: string, blockId?: string, historyMode?: DocsHistoryMode, origin?: DocsSelectionOrigin) => void;
   follow: boolean; setFollow: (value: boolean) => void;
   showInApp: (key: DocsTargetKey, origin?: "manual" | "automatic") => void; appNotice: string | undefined;
 };
@@ -24,10 +25,7 @@ function preference(key: string): boolean {
 
 /** The app's own location: its path and query without the reader's `docs` and `docsBlock`. */
 function appLocation(url: URL): string {
-  const params = new URLSearchParams(url.search);
-  params.delete("docs"); params.delete("docsBlock");
-  const search = params.toString();
-  return search ? `${url.pathname}?${search}` : url.pathname;
+  return docsAppRoute(url.pathname, url.search);
 }
 
 /** Keep a reveal on its initial route and its fallback page until it reaches the destination family. */
@@ -72,17 +70,37 @@ function inView(node: HTMLElement): boolean {
   return bounds.height <= 0 || (rect.bottom > bounds.top && rect.top < bounds.bottom);
 }
 
+/** Check whether a mutation adds, removes or changes visibility of a contextual target. */
+function touchesContextTarget(record: MutationRecord): boolean {
+  if (record.type === "attributes") return record.target instanceof Element && Boolean(record.target.closest("[data-docs-target]") || record.target.querySelector("[data-docs-target]"));
+  return [...record.addedNodes, ...record.removedNodes].some(/** Check whether a contextual target was added or removed. */ (node) => node instanceof Element && Boolean(node.matches("[data-docs-target]") || node.querySelector("[data-docs-target]")));
+}
+
 /** Choose a visible, contextual control on the current route when opening Docs. */
 function openingContext(pathname: string, last: DocsTargetKey | undefined): DocsTargetKey | undefined {
   const candidates = Array.from(document.querySelectorAll<HTMLElement>("[data-docs-target]:not([data-docs-workspace])")).filter(/** Keep visible contextual controls in the current route family. */ (node) => {
     const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node.dataset.docsTarget);
-    return target && ("hostPaths" in target || "hostExactPaths" in target || "contextNotice" in target) && docsTargetHostsPath(target.key, pathname) && isVisible(node) && node.getClientRects().length > 0;
+    return target && ("hostPaths" in target || "hostExactPaths" in target || "contextNotice" in target) && docsTargetHostsPath(target.key, pathname) && isVisible(node, true) && node.getClientRects().length > 0;
   });
   const inViewCandidates = candidates.filter(inView);
   const pool = inViewCandidates.length > 0 ? inViewCandidates : candidates;
   const params = new URLSearchParams(window.location.search);
+  const search = window.location.search;
+  const active = candidates.filter(/** Keep targets whose href matches the active section and tab. */ (node) => Boolean(node.dataset.docsTarget && docsTargetMatchesLocation(node.dataset.docsTarget, pathname, search)));
+  const activeInView = active.filter(inView);
+  const activePool = activeInView.length > 0 ? activeInView : active;
   const viewSection = params.get("view") ?? (params.has("file") ? "files" : null);
-  const key = (candidates.find(/** Prefer the most recently used contextual target. */ (node) => node.dataset.docsTarget === last) ?? pool.find(/** Prefer the task section addressed by the current URL query. */ (node) => Boolean(viewSection && node.dataset.taskSection === viewSection)) ?? pool[0])?.dataset.docsTarget;
+  /** Prefer the candidate whose task section matches the current URL query. */
+  const byView = (list: HTMLElement[]) => list.find(/** Prefer the task section addressed by the current URL query. */ (node) => Boolean(viewSection && node.dataset.taskSection === viewSection));
+  const lastNode = candidates.find(/** Find the most recently used contextual target. */ (node) => node.dataset.docsTarget === last);
+  let picked: HTMLElement | undefined;
+  if (active.length > 0) {
+    if (lastNode && active.includes(lastNode)) picked = lastNode;
+    else picked = byView(activePool) ?? byView(pool) ?? activePool[0];
+  } else {
+    picked = lastNode ?? byView(pool) ?? pool[0];
+  }
+  const key = picked?.dataset.docsTarget;
   return DOCS_TARGETS.find(/** Match a registered contextual key. */ (target) => target.key === key)?.key;
 }
 
@@ -127,7 +145,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const closedContextVersion = useRef(0);
   const searchParams = useSearchParams();
   const query = searchParams.toString();
-  const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
+  const appRoute = docsAppRoute(pathname, query);
+  const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "", origin: "manual" as DocsSelectionOrigin, appRoute: "" });
   const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean; origin: "manual" | "automatic"; openedOn?: string }>();
   const [appNotice, setAppNotice] = useState<string>();
   const [followedTarget, setFollowedTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean }>();
@@ -162,9 +181,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     }
     try { localStorage.setItem("ge.docs.follow", String(value)); } catch { /* Layout still works without storage. */ }
   }, [pendingTarget]);
-  const select = useCallback(/** Select a guide and update its URL. */ (pageSlug: string, blockId?: string, historyMode: DocsHistoryMode = "push") => {
+  const select = useCallback(/** Select a guide and update its URL. */ (pageSlug: string, blockId?: string, historyMode: DocsHistoryMode = "push", origin: DocsSelectionOrigin = "manual") => {
     if (historyMode === "push") { setPendingTarget(undefined); setFollowedTarget(undefined); setAppNotice(undefined); }
-    setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname });
+    setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname, origin, appRoute: docsAppRoute(window.location.pathname, window.location.search) });
     setOpen(true, true);
     const url = new URL(window.location.href);
     if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
@@ -202,11 +221,11 @@ export function DocsProvider({ children }: { children: ReactNode }) {
           url.searchParams.set("docsBlock", "");
           writeDocsUrl(url);
         }
-        setSelection(/** Preserve the selected documentation passage. */ (previous) => previous.slug === selected && previous.blockId === blockId && previous.pathname === url.pathname ? previous : { slug: selected, blockId, pathname: url.pathname });
+        setSelection(/** Preserve the selected documentation passage. */ (previous) => previous.slug === selected && previous.blockId === blockId && previous.pathname === url.pathname ? previous : { slug: selected, blockId, pathname: url.pathname, origin: "manual", appRoute: docsAppRoute(url.pathname, url.search) });
         if (!selected) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
         updateOpen(true);
       } else if (event?.type === "popstate") {
-        setSelection({ slug: "", blockId: undefined, pathname: url.pathname });
+        setSelection({ slug: "", blockId: undefined, pathname: url.pathname, origin: "manual", appRoute: docsAppRoute(url.pathname, url.search) });
         updateOpen(preference("ge.docs.open"));
       } else if (!initialized.current) {
         const savedOpen = preference("ge.docs.open");
@@ -271,6 +290,26 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("focusin", followTarget);
     };
   }, [open, follow]);
+  const explicitSelection = selection.origin !== "automatic" && (searchParams.has("docs") || Boolean(selection.slug));
+  const automaticSelection = selection.origin === "automatic";
+  const automaticPinned = automaticSelection && !follow && Boolean(selection.slug) && selection.appRoute !== appRoute;
+  useEffect(/** Refresh opening context for lazy target changes until an explicit guide is selected or Follow-off navigation pins it. */ () => {
+    if (!open || followedTarget || explicitSelection || automaticPinned) return;
+    /** Recompute the opening target only for mutations that touch a contextual target. */
+    function refresh(records?: MutationRecord[]) {
+      if (records && !records.some(touchesContextTarget)) return;
+      setOpeningTarget(/** Update the opening target only when the route or target changes. */ (previous) => {
+        const path = window.location.pathname;
+        const key = openingContext(path, lastContext.current);
+        if (previous?.pathname === path && previous.key === key) return previous;
+        return { pathname: path, key };
+      });
+    }
+    refresh();
+    const observer = new MutationObserver(refresh);
+    observer.observe(document.querySelector("[data-docs-workspace]") ?? document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "inert", "aria-hidden"] });
+    return /** Disconnect the observer. */ () => observer.disconnect();
+  }, [open, followedTarget, explicitSelection, automaticPinned, selection.slug, pathname, query]);
   useEffect(/** Reveal a pending app target when it mounts. */ () => {
     if (!pendingTarget) return;
     const pending = pendingTarget;
@@ -340,7 +379,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     }
   }, [router, setOpen, selection.slug, selection.blockId]);
   const selectedSlug = selection.slug || undefined;
-  const keepSelection = Boolean(searchParams.get("docs")) || Boolean(selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget))));
+  const keepSelection = automaticPinned || (!automaticSelection && (Boolean(searchParams.get("docs")) || Boolean(selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget))))));
   const contextTarget = followedTarget?.key ?? (keepSelection ? undefined : (openingTarget?.pathname === pathname ? openingTarget.key : undefined) ?? docsRouteTarget(pathname)?.key);
   const value = useMemo(/** Expose the current context state and actions. */ () => ({ contextTarget, followedTarget, clearFollowedTarget, open, setOpen, slug, selectedSlug, blockId: selection.blockId, select, follow, setFollow, showInApp, appNotice }), [contextTarget, followedTarget, clearFollowedTarget, open, setOpen, slug, selectedSlug, selection.blockId, select, follow, setFollow, showInApp, appNotice]);
   return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;

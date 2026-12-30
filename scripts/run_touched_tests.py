@@ -142,6 +142,7 @@ GUIDE_READERS = (
     "services/api/tests/test_docs_seed_content.py",
     "services/api/tests/test_docs_seed_workflow_setup.py",
     "services/api/tests/test_owner_keys_copy.py",
+    "services/api/tests/test_sandboxes_triggers_guide.py",
 )
 GUIDE_FILES = (
     "services/api/src/ge_api/docs_seed.json",

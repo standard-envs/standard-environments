@@ -430,7 +430,9 @@ for test files and OKF notes too, which no row matched before. A Python test out
 deleted guard, so a test edit in another package does not run the guard's `tools` shard
 (`test_ci_gate.py`). Before then, an edit to a guide alone ran none of its Python checks. The
 tests that load every guide (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the
-manifest and `docs_seed/*.json` (`GUIDE_FILES`). STA-107 deleted `test_credentials.py`, which spelled
+manifest and `docs_seed/*.json` (`GUIDE_FILES`). `services/api/tests/test_sandboxes_triggers_guide.py`
+is in `GUIDE_READERS` for its focused Triggers and Schedules guide checks, so a guide edit selects it
+alongside the other guide readers. STA-107 deleted `test_credentials.py`, which spelled
 its guide's path whole, and `test_docs_seed.py`, whose row also matched `docs_seed/media/*`, so an
 edit to a guide video or image now selects no test. A guard row selects its test but, as for source files, does not take
 the path off the hook's `no test surface` line. Only the file's own folder counts,

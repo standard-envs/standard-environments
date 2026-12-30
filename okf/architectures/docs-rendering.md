@@ -145,7 +145,9 @@ own white paper palette (`docs-surface.module.css`) in both app themes and recei
 rows keep one left edge, with the expand control after the label. A target's `audience` (`write`, `admin` or `owner`) matches the
 settings section it opens, so a reader never gets a control for a section they cannot see.
 `DOCS_TARGETS` omits links to Settings sections absent from the build, including links
-to controls within those sections. A direct URL to an unknown section still opens Credentials.
+to controls within those sections, and omits links to Hub sections absent from
+`TASKS_SECTIONS`, so the five Agent Control Plane targets exist only in a build that
+registers `sandboxes`. A direct URL to an unknown section still opens Credentials.
 When the build includes them, `settings-usage` and `settings-charges-balance` open the Usage section every account has and bind to the Usage and Balance and add credit passages in the Organizations guide that build adds. `settings-charges` opens the platform owner's Charges section and binds to its passage in that build's People and compute usage guide.
 `tasks-agent-traces` has no `audience` restriction. Every signed-in user can
 reveal the Workflows panel at `/tasks?section=workflows`.
@@ -162,8 +164,13 @@ until a guide update brings its draft to the file. When revealing a target on
 the current route whose `href` carries a different `section` or `tab` query
 parameter (such as `/settings?section=...` or `/tasks?section=tasks`), the
 provider pushes the target URL before focusing its control. On opening, a visible contextual control takes precedence
-over its generic route, using the last focused or clicked control when available.
-With Follow enabled, reopening after focusing a different contextual control selects
+over its generic route; on Hub and Settings routes a visible target matching the active section and tab takes
+precedence over unrelated controls, and a last focused or clicked control wins only
+when it matches that active section and tab (or no active target matches). The task section named by
+`?view=` or `?file=` still wins within candidates. A target that mounts later (for example a lazy panel)
+refreshes the opening context until an explicit guide is chosen; an automatic opening-context selection
+stays refreshable while the app route (pathname plus non-docs query) is unchanged, a manual or URL selection stops it, and navigating to another app route with Follow off pins the selected guide. The workspace's own modal `inert` state does not hide its controls.
+The observer reacts to target changes and `hidden`, `inert` or `aria-hidden` updates, not class or style changes. With Follow enabled, reopening after focusing a different contextual control selects
 its bound guide. Follow disabled preserves the selected guide; explicit guide links
 and manual selections take precedence over captured context. Programmatic reveal
 focus does not count as a new user context when the dock is reopened.
@@ -194,6 +201,13 @@ Revealing a missing control from another Hub section or tab returns to My benchm
 The two actions require write access. A pending Build with agent reveal explains
 why the link may be absent. The reader ignores the retired `tasks-new-draft` target
 in older guides. The Drafts heading keeps the `tasks-new-task` block ID for bookmarks.
+One retired link is replaced on each arrival at its exact URL, including client navigation that brings an
+already mounted reader onto it: on `/tasks?section=sandboxes&tab=triggers`, the `docs=tasks&docsBlock=tasks-new-task`
+parameters become `docs=sandboxes&docsBlock=sandboxes-trig-head` only for an owner, in a build that
+registers `sandboxes-triggers`, when the published `sandboxes` guide binds
+`sandboxes-triggers` to `sandboxes-trig-head`. The replacement comes from a retired-link row in
+`docs-targets.ts`, keeps any other query parameters, and leaves every other explicit link
+including the same block ID on another route and a Drafts passage selected after the reader mounts on the same app route.
 Task QA falls back to the benchmark library, remains pending through the Community list, and
 appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
 The Analyze board's Sector section carries `analyze-sectors` (the `/benchmarks` route family, bound to the

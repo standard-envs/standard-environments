@@ -8,6 +8,7 @@ import { DOCS_TARGETS, docsRouteTarget, docsTargetAccessible, docsTargetHostsPat
 import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
 import { CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
+import { TASKS_SECTIONS } from "@/app/(app)/tasks/tasks-sections";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
 import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
@@ -896,10 +897,22 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
     optionalSections.some(/** Match the root or child key of a named optional section. */ (id) =>
       !sectionIds.has(id) && (key === `settings-${id}` || key.startsWith(`settings-${id}-`)),
     );
+  const taskSectionIds = new Set<string>(TASKS_SECTIONS.map(/** Extract each registered Hub section id. */ (section) => section.id));
+  const optionalTaskSections = ["sandboxes"] as const;
+  const absentOptionalTaskTarget = /** Match a seeded target for an optional Hub section absent from this build. */ (key: string) =>
+    optionalTaskSections.some(/** Match the root or child key of a named optional Hub section. */ (id) => !taskSectionIds.has(id) && (key === id || key.startsWith(`${id}-`)));
+  const sandboxesGuide = seed.find(/** Find the checked-in Agent Control Plane guide. */ (guide) => guide.slug === "sandboxes");
+  expect(Object.fromEntries((sandboxesGuide?.targets ?? []).map(/** Read each seeded binding. */ (target) => [target.key, target.block_id]))).toEqual({
+    "sandboxes-home": "sandboxes-launch-head",
+    "sandboxes-mcp": "sandboxes-mcp",
+    "sandboxes-triggers": "sandboxes-trig-head",
+    "sandboxes-schedules": "sandboxes-schedules",
+    "sandboxes-setups": "sandboxes-setups",
+  });
   for (const guide of seed) {
     const blockIds = new Set(guide.blocks.map(/** Collect each block ID in the seeded guide. */ (block) => block.id));
     for (const target of guide.targets ?? []) {
-      if (absentOptionalTarget(target.key)) {
+      if (absentOptionalTarget(target.key) || absentOptionalTaskTarget(target.key)) {
         expect(registeredKeys.has(target.key), target.key).toBe(false);
       } else {
         expect(registeredKeys.has(target.key), target.key).toBe(true);

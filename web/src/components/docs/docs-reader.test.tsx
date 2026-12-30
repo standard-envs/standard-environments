@@ -8,7 +8,7 @@ const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname, useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin, isOwner: state.owner, canWrite: state.canWrite } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
-vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
+vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, selectedSlug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), updateDocsFromRepo: state.updateFromRepo, fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
 vi.mock("./docs-table-extension", /** Expose extension props passed by the signed-in reader. */ () => ({
   DocsTableExtension: /** Render the received guide slug and block ID as a marker. */ ({ slug, blockId }: { slug: string; blockId: string }) => <div data-testid="table-ext" data-slug={slug} data-block-id={blockId} />,
@@ -547,4 +547,139 @@ it("mounts DocsTableExtension beneath top-level tables in the signed-in reader",
   expect(tableBlock.nextElementSibling).toBe(ext);
   expect(ext.nextElementSibling).toBe(diskNote);
   expect(tableBlock.querySelector('button[aria-label="Discuss this table block"]')).not.toBeNull();
+});
+
+/** Load DocsReader with the tasks extension supplying the sandboxes section. */
+async function loadSandboxReader() {
+  vi.resetModules();
+  vi.doMock("@/app/(app)/tasks/tasks-extensions", /** Supply the optional sandbox Hub section in this test build. */ () => ({
+    EXTRA_TASKS_SECTIONS: [{ id: "sandboxes", label: "Agent Control Plane", audience: "owner" }],
+  }));
+  const loaded = await import("./docs-reader");
+  return loaded.DocsReader;
+}
+
+/** Restore the public module graph after a stale-link test mocks the tasks extension. */
+function unloadSandboxReader() {
+  vi.doUnmock("@/app/(app)/tasks/tasks-extensions");
+  vi.resetModules();
+}
+
+const STALE_TRIGGER_URL = "/tasks?section=sandboxes&tab=triggers&docs=tasks&docsBlock=tasks-new-task";
+const sandboxesSummary = {
+  ...summary,
+  id: "sb",
+  slug: "sandboxes",
+  title: "Agent Control Plane",
+  targets: [{ key: "sandboxes-triggers", block_id: "sandboxes-trig-head" }],
+};
+
+/** Mount a reader component against the stale trigger URL's published tree. */
+function mountStaleUrl(Reader: typeof DocsReader, url = STALE_TRIGGER_URL, sandboxTargets = sandboxesSummary.targets, initialSlug = "tasks", initialBlockId = "tasks-new-task") {
+  window.history.replaceState(null, "", url);
+  state.pathname = "/tasks";
+  state.currentSlug = initialSlug;
+  state.blockId = initialBlockId;
+  state.pages.mockResolvedValue({ items: [{ ...summary, id: "tasks", slug: "tasks", title: "Hub" }, { ...sandboxesSummary, targets: sandboxTargets }], total: 2 });
+  state.page.mockResolvedValue({ ...summary, slug: "tasks", blocks: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return { client, ...render(<QueryClientProvider client={client}><Reader slug={initialSlug} /></QueryClientProvider>) };
+}
+
+it("replaces the exact retired tasks-new-task link on Triggers for an owner with the extension and published binding", /** Redirect only the exact stale link to the published Triggers passage. */ async () => {
+  const Reader = await loadSandboxReader();
+  try {
+    state.owner = true;
+    mountStaleUrl(Reader);
+    await waitFor(/** Wait for the published tree to trigger the replacement. */ () => expect(state.select).toHaveBeenCalledWith("sandboxes", "sandboxes-trig-head", "replace"));
+  } finally {
+    vi.doUnmock("@/app/(app)/tasks/tasks-extensions");
+    vi.resetModules();
+  }
+});
+
+it.each([
+  ["a non-owner", { owner: false, path: STALE_TRIGGER_URL, published: true }],
+  ["an owner without the published binding", { owner: true, path: STALE_TRIGGER_URL, published: false }],
+  ["an owner with an unrelated explicit link on Tasks", { owner: true, path: "/tasks?section=tasks&tab=drafts&docs=tasks&docsBlock=tasks-new-task", published: true }],
+])("preserves the explicit link for %s", /** Keep every link outside the exact owner-and-published-binding case. */ async (_name, { owner, path, published }) => {
+  const Reader = await loadSandboxReader();
+  try {
+    state.owner = owner;
+    mountStaleUrl(Reader, path, published ? sandboxesSummary.targets : []);
+    await screen.findByRole("link", { name: "Hub" });
+    await act(/** Flush effects after the published tree arrives. */ async () => { await Promise.resolve(); });
+    expect(state.select).not.toHaveBeenCalled();
+  } finally {
+    unloadSandboxReader();
+  }
+});
+
+it("replaces the retired link while keeping an extra query parameter", /** Redirect the retired passage even when the page URL carries another query parameter. */ async () => {
+  const Reader = await loadSandboxReader();
+  try {
+    state.owner = true;
+    mountStaleUrl(Reader, `${STALE_TRIGGER_URL}&view=files`);
+    await waitFor(/** Wait for the published tree to trigger the replacement. */ () => expect(state.select).toHaveBeenCalledWith("sandboxes", "sandboxes-trig-head", "replace"));
+  } finally {
+    unloadSandboxReader();
+  }
+});
+
+it("preserves the stale link on a public build without the extension", /** A public build does not redirect the Agent Control Plane link. */ async () => {
+  state.owner = true;
+  mountStaleUrl(DocsReader);
+  await screen.findByRole("link", { name: "Hub" });
+  await act(/** Flush effects after the published tree arrives. */ async () => { await Promise.resolve(); });
+  expect(state.select).not.toHaveBeenCalled();
+});
+
+it("keeps an explicit Drafts passage chosen while the Triggers tab is open", /** Do not replace the stale URL when a reader chooses that passage after mount. */ async () => {
+  const Reader = await loadSandboxReader();
+  try {
+    state.owner = true;
+    const view = mountStaleUrl(Reader, "/tasks?section=sandboxes&tab=triggers&docs=results&docsBlock=score", sandboxesSummary.targets, "results", "score");
+    await screen.findByRole("link", { name: "Hub" });
+    state.currentSlug = "tasks";
+    state.blockId = "tasks-new-task";
+    window.history.replaceState(null, "", STALE_TRIGGER_URL);
+    view.rerender(<QueryClientProvider client={view.client}><Reader slug="tasks" /></QueryClientProvider>);
+    await act(/** Flush effects after the explicit passage selection. */ async () => { await Promise.resolve(); });
+    expect(state.select).not.toHaveBeenCalled();
+  } finally {
+    unloadSandboxReader();
+  }
+});
+
+it("keeps the open and URL write for a followed target already selected", /** Run the replace selection even when the followed target passage is already active. */ async () => {
+  state.followedTarget = { key: "benchmarks", source: "/benchmarks", arrived: true };
+  state.currentSlug = "guide";
+  state.blockId = "section";
+  state.pages.mockResolvedValue({ items: [{ ...summary, targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1, offset: 0, limit: 100 });
+  mount();
+  await waitFor(/** Wait for the followed selection to run. */ () => expect(state.select).toHaveBeenCalledWith("guide", "section", "replace"));
+});
+
+it("replaces the retired link when an already open reader navigates onto it", /** Redirect when client navigation reaches the stale URL while the reader stays mounted. */ async () => {
+  const Reader = await loadSandboxReader();
+  try {
+    state.owner = true;
+    state.pathname = "/benchmarks";
+    state.currentSlug = "results";
+    state.blockId = "score";
+    window.history.replaceState(null, "", "/benchmarks?docs=results&docsBlock=score");
+    state.pages.mockResolvedValue({ items: [{ ...summary, id: "tasks", slug: "tasks", title: "Hub" }, sandboxesSummary], total: 2 });
+    state.page.mockResolvedValue({ ...summary, slug: "results", blocks: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><Reader slug="results" /></QueryClientProvider>);
+    await screen.findByRole("link", { name: "Hub" });
+    state.pathname = "/tasks";
+    state.currentSlug = "tasks";
+    state.blockId = "tasks-new-task";
+    window.history.replaceState(null, "", STALE_TRIGGER_URL);
+    view.rerender(<QueryClientProvider client={client}><Reader slug="tasks" /></QueryClientProvider>);
+    await waitFor(/** Wait for the arrived retired URL to redirect once. */ () => expect(state.select).toHaveBeenCalledWith("sandboxes", "sandboxes-trig-head", "replace"));
+  } finally {
+    unloadSandboxReader();
+  }
 });
