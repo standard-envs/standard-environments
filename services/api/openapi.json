@@ -11969,7 +11969,7 @@
       },
       "EvalResume": {
         "additionalProperties": false,
-        "description": "A request UUID and changed limits. Null clears a limit.",
+        "description": "A UUID, local credential picks and changed limits. Null clears a limit.",
         "properties": {
           "builder_timeout_minutes": {
             "anyOf": [
@@ -11999,6 +11999,24 @@
               }
             ],
             "title": "Map Timeout Minutes"
+          },
+          "roles": {
+            "default": {},
+            "patternProperties": {
+              "^[a-z0-9_-]+$": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "title": "Roles",
+            "type": "object"
           }
         },
         "required": [
@@ -57665,7 +57683,7 @@
     },
     "/refinement/evals/{eval_id}/resume-form": {
       "get": {
-        "description": "The service's resume offer or refusal for this owner.",
+        "description": "The service's resume offer or refusal, with its round's workflow and lane.",
         "operationId": "getRefinementEvalResumeForm",
         "parameters": [
           {

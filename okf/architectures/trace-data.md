@@ -981,12 +981,14 @@ after Evals.
 `GET /refinement/evals/{eval_id}/resume-form` and `POST /refinement/evals/{eval_id}/resume`
 (STA-1898) pass on the service's owner-only resume routes (`STA-1894`). Both name the caller's
 own workflows, without shared ones, one claim's worth at a time until the service finds the
-eval, and answer 404 `Eval not found` when no claim does. Both then read the eval's round
-(`GET /v1/rounds/{round_id}`) for its workflow and lane:
+eval, and answer 404 `Eval not found` when no claim does. Both read the form first, then the
+eval's round (`GET /v1/rounds/{round_id}`) for its workflow and lane, except a `POST` whose form
+refuses:
 
 | The form | The round | `GET` | `POST` |
 | -- | -- | -- | -- |
 | offers Resume | read | the document with `workflow_id`, `workflow_name` and `lane` beside `resume_form` | saves the picks, then asks the service |
+| offers Resume | missing | 404 | 404 |
 | offers Resume | cannot be read | 503 | 503 |
 | offers Resume | its lane is being deleted | 404, so the page hides the panel | 409 `LANE_DELETING` |
 | refuses | read | as in the first row | asks the service; the round is not read |
@@ -1005,10 +1007,10 @@ own (`_starts_work`) and emits the caller's `refinement_evals` notice.
 The tab keeps the draft, the exact request sent and the started child for each viewer and eval,
 and checks each saved field on reload. A damaged field falls back to its empty value; a draft
 without a readable request ID starts afresh. Editing a pick or a limit gives the draft a new
-request ID, and so does a refused first press. A request without an answer stays until it gets one or the user presses **Start
-over**, also when repeating it is refused. A kept request or child shows even while the form
-cannot be read; a 404 hides the panel. After a child has started, **Resume again** offers the
-form again with a new request ID.
+request ID, and so does a refused first press. A request without an answer stays until it gets
+one or the user presses **Start over**, also when repeating it is refused. A kept request or
+child shows even while the form cannot be read; a 404 hides the panel. After a child has
+started, **Resume again** offers the form again with a new request ID.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the
