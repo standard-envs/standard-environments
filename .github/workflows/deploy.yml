@@ -376,6 +376,27 @@ jobs:
           GE_RELEASE_READER: deployer
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
 
+      - name: Point the Search v2 build job at the release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          # Paired builds and rollbacks can select a commit from before the job existed.
+          commit="$(jq -er .commit "$RUNNER_TEMP/payload.json")"
+          if ! git cat-file -e "$commit:services/worker/src/ge_worker/search_v2_build_job.py" 2>/dev/null; then
+            echo "this release predates the Search v2 build job, so the job keeps its image"
+            exit 0
+          fi
+          items="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --format=json | jq -c '.metadata.items')"
+          job="$(jq -r '.[]? | select(.key == "ge-search-v2-build-job") | .value' <<<"$items")"
+          region="$(jq -r '.[]? | select(.key == "ge-search-v2-build-region") | .value' <<<"$items")"
+          if [[ -z "$job" || -z "$region" ]]; then
+            echo "::warning::this VM names no Search v2 build job or region, so the job keeps its image"
+            exit 0
+          fi
+          # ge-release.sh just accepted this digest in the VM's control-plane repository.
+          image="$(jq -er .control_plane "$RUNNER_TEMP/payload.json")"
+          gcloud run jobs update "$job" --region "$region" --image "$image" --async --quiet
+
       - name: Point the plugin-run job at the release
         if: env.SUPERSEDED != 'true'
         run: |

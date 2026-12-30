@@ -185,6 +185,11 @@ versioned manifest. Store the complete generation as one content-addressed
 artifact in the shared CAS. Publish its digest and announce it after storage
 succeeds. Keep v1 available for existing consumers.
 
+Isolate the build from the control worker in a one-shot Cloud Run job
+after the worker stall on 2026-12-29. Provision the job and release its
+image separately from enabling automatic builds
+([STA-1347](https://linear.app/standard-environments/issue/STA-1347)).
+
 Open and check the compatible pair before swapping one reader reference.
 A failed load must never expose half a generation or replace a newer one
 with an older one. Retain the previous pair for in-flight readers subject
