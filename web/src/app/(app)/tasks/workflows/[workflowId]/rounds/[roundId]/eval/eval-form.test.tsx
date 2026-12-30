@@ -488,6 +488,77 @@ it("sends what the form shows: no sign-in unless one is picked, the solver as th
   });
 });
 
+/** The settings a newer service offers, with an approved plan and a run issue. */
+function offered() {
+  const base = formDoc({ folders: [], team: teamDoc() });
+  const form = base.form;
+  /** One field as the service lists it. */
+  const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({
+    name, type, label, help: "", choices: null as object[] | null, default: fallback, ...extra,
+  });
+  return {
+    ...base,
+    form: {
+      ...form,
+      rubric: {
+        ...form.rubric,
+        sections: [
+          { heading: "Changes", count: 3 },
+          { heading: "Findings by node", count: 2 },
+          { heading: "What worked", count: 1 },
+        ],
+      },
+      runs: [{ lane: "web", run: "run-1", seconds: 90, needs_time_limit: false }],
+      team: { ...form.team!, run_issue: { code: "multiple_team_lanes", summary: "Choose a refinement with runs from a single lane." } },
+      fields: [
+        ...form.fields,
+        field("author", "long_text", "Author name (optional)", null, { help: "The name written to the generated task's author field." }),
+        field("mcps", "long_text", "MCP server names", null, { placeholder: "Comma-separated MCP names (optional)" }),
+        field("map_timeout_minutes", "number", "Map workflow", null, { minimum: 0, only_with: { field: "type", value: "mac" } }),
+      ],
+    },
+  };
+}
+
+it("offers the author, the MCP names and a map timeout of zero, with the plan's sections and the run issue", async () => {
+  const made = app(offered());
+  renderForm();
+  const map = await screen.findByRole("button", { name: "Map the workflow" });
+  expect(screen.getByText("Approved plan: Changes (3), Findings by node (2), What worked (1)")).toBeVisible();
+  expect(screen.getByText("Choose a refinement with runs from a single lane.")).toBeVisible();
+  await userEvent.click(screen.getByText("Time limits"));
+  expect(screen.getByText(/mapping deadline is different/)).toBeVisible();
+  const timeout = screen.getByLabelText("Map workflow");
+  expect(timeout).toHaveAttribute("min", "0");
+  await userEvent.type(screen.getByLabelText("Author name (optional)"), "Ada");
+  await userEvent.type(screen.getByLabelText("MCP server names"), "notes, files");
+  fireEvent.change(timeout, { target: { value: "0" } });
+  await userEvent.click(map);
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).toMatchObject({
+    values: { type: "mac", author: "Ada", mcps: "notes, files", map_timeout_minutes: 0 },
+  });
+});
+
+it("hides the mapping deadline on a task and keeps a form that omits the new fields", async () => {
+  const team = { ...teamDoc(), map_only: false };
+  const withDeadline = offered();
+  const deadline = withDeadline.form.fields.find((field) => field.name === "map_timeout_minutes");
+  const base = formDoc({ team });
+  const made = app({ ...base, form: { ...base.form, fields: [...base.form.fields, deadline!] } });
+  renderForm();
+  await screen.findByRole("button", { name: "Start eval" });
+  await userEvent.selectOptions(screen.getByLabelText("Task type"), "single");
+  await userEvent.click(screen.getByText("Time limits"));
+  expect(screen.queryByLabelText("Map workflow")).toBeNull();
+  expect(screen.queryByText(/Approved plan:/)).toBeNull();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).not.toHaveProperty("map_only");
+  expect(Object.keys(made.sent[0].values as object)).not.toContain("map_timeout_minutes");
+});
+
 it("leaves the rubric off, with why, when the plan has no numbered list", async () => {
   const made = app(formDoc({ rubric: false }));
   renderForm();

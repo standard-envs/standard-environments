@@ -65,13 +65,20 @@ const STAGE_LIMITS = ["plan_timeout_minutes", "create_timeout_minutes", "repair_
 const BRIEF_PAIR = ["scenarios", "success_criteria"];
 /** What only a task has: a map reads the team and writes none. */
 const TASK_ONLY = ["max_tasks", "repair_rounds", "lint", "check", "analyze"];
-/** Whether a map takes this field; of the time limits it takes the builder's and the team's. */
-const mapUses = (name: string) =>
-  name.endsWith("_timeout_minutes") ? name === "builder_timeout_minutes" || name === "team_timeout_minutes" : !TASK_ONLY.includes(name);
+/** The time limits a map takes: the builder's, the team's and the mapping one. */
+const MAP_LIMITS = ["builder_timeout_minutes", "team_timeout_minutes", "map_timeout_minutes"];
+/** Whether a map takes this field. */
+const mapUses = (name: string) => (name.endsWith("_timeout_minutes") ? MAP_LIMITS.includes(name) : !TASK_ONLY.includes(name));
 
 /** Pluralize a prefill count from the service's `counts` record. */
 function countLabel(value: number, singular: string): string {
   return `${value} ${value === 1 ? singular : `${singular}s`}`;
+}
+
+/** The approved plan's sections and how many points each holds, or none when the service counted none. */
+function sectionLine(sections: { heading: string; count: number }[] | undefined): string | null {
+  if (!sections?.length) return null;
+  return `Approved plan: ${sections.map((section) => `${section.heading} (${section.count})`).join(", ")}`;
 }
 
 /** Compact prefill summary matching dev's findings and worked-note line. */
@@ -504,6 +511,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const gates = visible.filter((field) => field.type === "boolean");
   const rest = visible.filter((field) => !texts.includes(field) && !limits.includes(field) && !gates.includes(field));
   const countsText = prefillSummary(form.counts);
+  const sections = sectionLine(form.rubric.sections);
   const hasSource = Boolean(form.source.repository && form.source.commit);
   const startable = form.actions.some((action) => action.id === "start");
   const button = building ? BUILD : maps ? MAP : "Start eval";
@@ -599,6 +607,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             {form.rubric.available ? null : (
               <p className="text-[11.5px] text-muted">Not available: the approved plan has no numbered list of changes.</p>
             )}
+            {sections ? <p className="text-[11.5px] text-muted">{sections}</p> : null}
           </div>
         </section>
         <section aria-labelledby={agentsId} className="@container surface-card space-y-1 p-4">
@@ -646,6 +655,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         <section aria-labelledby={shapeId} className="surface-card space-y-3 p-4">
           <h2 id={shapeId} className="text-[12.5px] font-medium">Shape &amp; gates</h2>
           {team ? <Team team={team} clis={form.roles.flatMap((role) => role.clis)} /> : null}
+          {team?.run_issue ? <p className="text-[11.5px] text-warn">{team.run_issue.summary}</p> : null}
           {build ? (
             <TeamEvals
               builds={building}
@@ -700,6 +710,9 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             <summary className="cursor-pointer text-[12px] text-muted">Time limits</summary>
             <div className="space-y-1 py-2 text-[11.5px] text-muted">
               <p>Blank: no limit of its own. The whole eval stops at 4 hours.</p>
+              {limits.some((field) => field.name === "map_timeout_minutes") ? (
+                <p>The mapping deadline is different: blank inherits the builder and review limit, and 0 means none.</p>
+              ) : null}
               {limitHint.hint ? <p>{limitHint.hint}</p> : null}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

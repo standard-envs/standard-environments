@@ -2350,7 +2350,12 @@ const evalFormSchema = z.object({
     source: z.object({ repository: z.string().nullable(), commit: z.string().nullable() }),
     folders: z.array(z.string()),
     cut: z.boolean(),
-    rubric: z.object({ available: z.boolean(), default: z.boolean() }),
+    rubric: z.object({
+      available: z.boolean(),
+      default: z.boolean(),
+      // A service from before the approved plan was counted sends none.
+      sections: z.array(z.object({ heading: z.string(), count: countSchema })).optional(),
+    }),
     counts: z.object({ findings: z.number(), causes: z.number(), worked: z.number(), sessions: z.number() }).optional(),
     fields: z.array(
       z.object({
@@ -2389,6 +2394,8 @@ const evalFormSchema = z.object({
         members: z.array(z.object({ name: z.string(), cli: z.string(), model: z.string(), effort: z.string(), role: z.string(), start: z.string() })),
         map_only: z.boolean(),
         reason: formNoteSchema,
+        // Why the team's runs can't be mapped as they stand; an older service sends none.
+        run_issue: z.object({ code: z.string(), summary: z.string() }).nullable().optional(),
       })
       .optional(),
     state_packs: z.array(z.object({
