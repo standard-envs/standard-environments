@@ -51,6 +51,7 @@ function app(status = "failed") {
     const url = String(input);
     if (url.endsWith(`/evals/${EVAL}`)) return Response.json(state.parent);
     if (url.endsWith(`/evals/${EVAL}/map`)) return Response.json(mapDocument([]));
+    if (url.endsWith(`/evals/${EVAL}/resume-form`)) return Response.json({ detail: "Eval not found" }, { status: 404 });
     if (url.endsWith(`/evals/${EVAL}/retry-form`)) {
       state.requestedRetryForm = true;
       return Response.json({ format: 1, retry_form: state.offer }, { status: state.readStatus });
@@ -96,7 +97,7 @@ it.each([
   expect(screen.queryByRole("region", { name: "Retry team build" })).toBeNull();
 });
 
-it("leaves tab storage untouched on open and saves an unedited submission for recovery", async () => {
+it("leaves the retry draft unsaved on open and saves an unedited submission for recovery", async () => {
   const state = app();
   state.postFailure = "dropped";
   const page = open();

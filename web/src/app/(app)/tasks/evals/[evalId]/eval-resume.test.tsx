@@ -95,6 +95,9 @@ function setup({
     if (pathname.endsWith(`${base}/map`)) {
       return new Response(JSON.stringify({ format: 1, map: null }), { status: 200 });
     }
+    if (pathname.endsWith(`${base}/retry-form`)) {
+      return Response.json({ detail: "Eval not found" }, { status: 404 });
+    }
     if (pathname.endsWith(`${base}/resume-form`)) {
       return new Response(JSON.stringify(state.resumeBody), { status: state.resumeStatus });
     }

@@ -1821,7 +1821,10 @@ async def _retry_form(
     async def read(part: OwnedWorkflows) -> tuple[dict[str, Any], OwnedWorkflows]:
         """Keep the matching claim for the round read."""
         document = await refinement.read(
-            principal.user_id, part, f"/v1/evals/{eval_id}/retry-form", missing=NO_SUCH_EVAL
+            principal.user_id,
+            part,
+            f"/v1/evals/{eval_id}/retry-form",
+            missing=NO_SUCH_EVAL,
         )
         return document, part
 

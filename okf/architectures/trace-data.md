@@ -902,7 +902,7 @@ UUID and supplied numeric limits. Omission retains a limit and null resets it.
 Retry saves no credential choices. A new job uses the usual credential selection
 order in [ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16.
 
-Opening a fresh retry form leaves tab storage untouched. The form saves edits
+Opening the retry form does not write a retry draft. The form saves edits
 and the submitted UUID and limits per viewer and parent when tab storage works.
 If storage fails, the open form keeps the submission but a reload can lose it.
 After a lost response, **Recover retry**

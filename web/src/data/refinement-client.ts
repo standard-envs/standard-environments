@@ -2461,7 +2461,7 @@ export async function startEval(workflowId: string, roundId: string, form: EvalS
   return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
 }
 
-const evalResumeRoleSchema = z.object({
+const fixedEvalRoleSchema = z.object({
   cli: z.string(),
   model: z.string(),
   effort: z.string(),
@@ -2472,7 +2472,7 @@ const evalResumeFormSchema = z.object({
     round: z.string(),
     map_only: z.boolean().nullable(),
     warning: z.string().nullable(),
-    roles: z.record(z.string(), evalResumeRoleSchema).nullable(),
+    roles: z.record(z.string(), fixedEvalRoleSchema).nullable(),
     fields: z.array(evalFieldSchema),
     time_limits_help: z.string(),
     actions: z.array(z.object({ id: z.string(), label: z.string() })),
@@ -2502,7 +2502,6 @@ export async function resumeEval(evalId: string, body: EvalResumeRequest): Promi
   return startedSchema.parse(await datasetJson(path, undefined, false, "POST", body)).evals[0].id;
 }
 
-const retryAgent = z.object({ cli: z.string(), model: z.string(), effort: z.string() });
 export const retryLimit = z.enum([
   "builder_timeout_minutes", "plan_timeout_minutes", "create_timeout_minutes", "repair_timeout_minutes",
   "review_timeout_minutes", "image_timeout_minutes", "verifier_timeout_minutes", "max_tasks", "repair_rounds",
@@ -2516,9 +2515,11 @@ const retryFormSchema = z.object({
       success_criteria: z.string(), network: z.enum(["open", "allowlist"]).nullable(), mcps: z.array(z.string()),
       use_refinement_rubric: z.boolean(), members: z.array(z.string()), runs: z.array(z.string()), team_timeout_seconds: countSchema,
     }).nullable(),
-    roles: z.object({ builder: retryAgent, solver: retryAgent, judge: retryAgent, review: retryAgent.optional() }).nullable(),
+    roles: z.object({
+      builder: fixedEvalRoleSchema, solver: fixedEvalRoleSchema, judge: fixedEvalRoleSchema, review: fixedEvalRoleSchema.optional(),
+    }).nullable(),
     gates: z.object({ lint: z.boolean(), check: z.boolean(), analyze: z.boolean() }).nullable(),
-    fields: z.array(evalFormSchema.shape.form.shape.fields.element.extend({
+    fields: z.array(evalFieldSchema.extend({
       name: retryLimit, type: z.literal("number"), default: z.number().nullable(),
     })),
     time_limits_help: z.string(),
