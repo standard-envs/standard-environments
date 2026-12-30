@@ -25,10 +25,11 @@ _MILLISECOND = timedelta(milliseconds=1)
 class _Usage:
     """The tokens of a model call; `prompt` includes the cached and written ones."""
 
-    prompt: int = 0
-    cached: int = 0
-    output: int = 0
-    written: int = 0
+    prompt: int
+    cached: int
+    output: int
+    #: None when the CLI did not say.
+    written: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +63,12 @@ COUNTERS: dict[str, Callable[[_Step], int]] = {
     "input_tokens": lambda step: step.usage.prompt if step.usage else 0,
     "cached_input_tokens": lambda step: step.usage.cached if step.usage else 0,
     "output_tokens": lambda step: step.usage.output if step.usage else 0,
-    "cache_write_input_tokens": lambda step: step.usage.written if step.usage else 0,
+    "cache_write_calls": lambda step: (
+        step.calls if step.usage and step.usage.written is not None else 0
+    ),
+    "cache_write_input_tokens": lambda step: (
+        step.usage.written or 0 if step.usage else 0
+    ),
     # Cache writes stay in, as they are new input (STA-1928).
     "net_tokens": lambda step: (
         step.usage.prompt - step.usage.cached + step.usage.output if step.usage else 0
@@ -96,8 +102,10 @@ def _usage(step: dict[str, Any]) -> _Usage | None:
     )
     if prompt is None or cached is None or output is None or cached > prompt:
         return None
-    written = step_token_extra(step, "cache_write_tokens") or 0
-    return _Usage(int(prompt), int(cached), int(output), int(written))
+    written = step_token_extra(step, "cache_write_tokens")
+    return _Usage(
+        int(prompt), int(cached), int(output), None if written is None else int(written)
+    )
 
 
 def _moment(step: dict[str, Any], tool_calls: int) -> _Moment | None:
@@ -115,6 +123,8 @@ def _moment(step: dict[str, Any], tool_calls: int) -> _Moment | None:
 def _read(step: dict[str, Any], cli: str) -> _Step:
     """Everything the counters need of one step, read once."""
     calls = 0
+    # Review (PR 5211), shown invalid: "False and 0.0 are not a valid 0". No session
+    # reader sends either, and `actor_metrics` skips both for a finished trace too.
     if step.get("source") == "agent" and step.get("llm_call_count") != 0:
         calls = int(metric_number(step.get("llm_call_count"), count=True) or 1)
     tool_calls = len(objects(step.get("tool_calls")))
@@ -163,6 +173,7 @@ def totals_through(stored: Any, last_batch: int) -> dict[str, int] | None:
     row's *last_batch*, else None: an older server takes a batch without counting it."""
     if not isinstance(stored, dict) or stored.get("last_batch") != last_batch:
         return None
+    # Review, shown invalid: "a value without `totals` raises". Only `fold` writes one.
     return stored["totals"]
 
 
@@ -196,6 +207,7 @@ def _total(key: str) -> Callable[[Mapping[str, int]], int]:
 
 
 _BY_CALL = ("usage_calls", "model_calls")
+_BY_WRITE = ("cache_write_calls", "model_calls")
 _BY_STEP = ("timed_steps", "steps")
 #: Each figure a page shows, its formula, and the totals that say how much it covers.
 MEASURES: dict[str, tuple[Callable[[Mapping[str, int]], Any], tuple[str, str]]] = {
@@ -203,7 +215,7 @@ MEASURES: dict[str, tuple[Callable[[Mapping[str, int]], Any], tuple[str, str]]] 
     "input_tokens": (_total("input_tokens"), _BY_CALL),
     "cached_input_tokens": (_total("cached_input_tokens"), _BY_CALL),
     "output_tokens": (_total("output_tokens"), _BY_CALL),
-    "cache_write_input_tokens": (_total("cache_write_input_tokens"), _BY_CALL),
+    "cache_write_input_tokens": (_total("cache_write_input_tokens"), _BY_WRITE),
     "net_tokens": (_total("net_tokens"), _BY_CALL),
     "cache_hit_rate": (_hit_rate, _BY_CALL),
     "tool_calls": (_total("tool_calls"), ("tool_calls", "tool_calls")),

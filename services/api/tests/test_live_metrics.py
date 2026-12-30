@@ -221,7 +221,7 @@ def test_one_conversation_has_the_same_figures_from_every_cli(cli: str) -> None:
         "input_tokens": 2000,
         "cached_input_tokens": 1400,
         "output_tokens": 100,
-        "cache_write_input_tokens": 0 if cli == "antigravity" else 400,
+        "cache_write_input_tokens": None if cli == "antigravity" else 400,
         "net_tokens": 700,
         "cache_hit_rate": pytest.approx(0.7),
         "tool_calls": 1,
@@ -351,6 +351,18 @@ def test_a_reply_with_unusable_usage_lowers_coverage_only(metrics: Any) -> None:
     found = measures(count_batch([*good, bad], "claude-code").totals)
     net = found["net_tokens"]
     assert (net["value"], net["covered"], net["eligible"]) == (700, 2, 3)
+
+
+def test_cache_writes_cover_the_replies_that_report_them() -> None:
+    """Codex leaves the count out of some records; a reported 0 is still known."""
+    first, second = (step for step in _codex() if step["source"] == "agent")
+    del second["metrics"]["extra"]["cache_write_input_tokens"]
+    for sent in (200, 0):
+        first["metrics"]["extra"]["cache_write_input_tokens"] = sent
+        found = measures(count_batch([first, second], "codex").totals)
+        writes, net = found["cache_write_input_tokens"], found["net_tokens"]
+        assert (writes["value"], writes["covered"], writes["eligible"]) == (sent, 1, 2)
+        assert (net["value"], net["covered"]) == (700, 2)
 
 
 def test_a_reply_that_names_no_cached_tokens_had_none() -> None:

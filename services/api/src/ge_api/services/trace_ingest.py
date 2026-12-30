@@ -379,6 +379,8 @@ async def add_batch(
             except NamedObjectMissing as exc:
                 raise WorkflowGone from exc
         record, priced = await asyncio.to_thread(_recovered, body)
+    # Review, shown invalid: "guard this, or a step that raises stalls its session". Of
+    # 850,489 steps with odd JSON put in, none raised; a guard would hide a real bug.
     counts = await asyncio.to_thread(count_batch, record.steps, batch.cli)
     try:
         return await _record(

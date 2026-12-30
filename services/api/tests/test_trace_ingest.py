@@ -762,6 +762,7 @@ async def test_a_replayed_batch_leaves_the_metrics_as_they_were(
         "timed_steps": 3,
         "model_calls": 3,
         "usage_calls": 3,
+        "cache_write_calls": 3,
         "input_tokens": 3000,
         "cached_input_tokens": 2100,
         "output_tokens": 150,

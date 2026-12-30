@@ -2277,7 +2277,9 @@ the steps of the stored object, as the step count does.
 - **Tokens:** `input_tokens` includes the cached and written ones. `net_tokens` is input minus
   cached input plus output, so cache writes stay in. A call without usable input and output
   counts, or with more cached than input tokens, adds to no token counter and is missing from
-  `usage_calls`. An absent cached count is 0, as in pricing.
+  `usage_calls`. An absent cached count is 0, as in pricing. `cache_write_calls` counts the calls
+  that reported a write count, 0 included, and is what `cache_write_input_tokens` covers. So the
+  writes of an Antigravity session, whose reader sends none, are unknown.
 - **Tools:** `tool_results` counts results known to have worked or failed, and leaves out one
   marked `tool_result_missing`. The Claude Code, Antigravity, Pi and Grok readers flag a failure,
   so an unflagged result there succeeded. For any other CLI only a result that carries
