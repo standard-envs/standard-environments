@@ -73,8 +73,8 @@ so learning them through Zero means syncing every group's whole summary.
   "active" or "not active" where this row says unknown. A page that needs the answer there
   asks REST for that group.
 - Measured on a busy test machine (2026-12-30, PostgreSQL 18.7, Zero 1.12, 255 custom
-  benchmark groups). In two runs the running Zero took the new table in place with no restart
-  and no refused connection, and an open tab's updates were at most 173 ms late. In three runs
-  a stored-summary write took 0.1 to 0.5 ms longer (median) with the trigger, wrote no more WAL
-  when neither fact moved, and the fill took 10 to 11 ms a group.
+  benchmark groups). In four runs the running Zero took the new table in place with no restart
+  and no refused connection. An open tab's updates were at worst 143, 172, 173 and 661 ms late.
+  In five runs a stored-summary write took 0.1 to 0.5 ms longer (median) with the trigger, wrote
+  no more WAL when neither fact moved, and the fill took 8 to 11 ms a group.
 - The first production fill's size and time are not known; no production read was made for them.

@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Named because zero-display-sync.md changed. Searched both notes in full for run_group_activity, activityForSource, idsForSource and store_answer: no match in either. Read the three lines of campaigns.md that hold run_group, in part, and the first 30 lines of the research note. The rest of both was not read."
   details: "STA-1149: no text change needed."
+- note: "okf/adrs/adr-0127-run-group-activity-rows.md"
+  by: "agent1/sta-1149-run-group-activity"
+  at: "2026-12-30T03:28:32.720264Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR again after changing only its measured figures, and compared them with the output of this branch's five scratch PostgreSQL 18.7 runs, four of them with the Zero 1.12 launcher. The Decision section was checked against the code for this file's earlier record of this note."
+  details: "STA-1149, STA-1217: the measured figures cover every run."
