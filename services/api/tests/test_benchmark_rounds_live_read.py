@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from ge_api.db.tables import StoredBenchmarkRounds
 from ge_api.routers import custom_benchmarks as router_mod
+from ge_api.services import custom_benchmark_run_scores as scores
 from ge_api.services import stored_leaderboard
 from ge_api.services.custom_benchmark_run_scores import CustomBenchmarkRounds
 from ge_core.ports.identity import Principal, Role
@@ -52,12 +53,16 @@ async def _read(monkeypatch, caplog, *, header, covered=True, stored=None):
     monkeypatch.setattr(
         router_mod,
         "owned_detail",
-        AsyncMock(return_value=SimpleNamespace(benchmark=object())),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                benchmark=SimpleNamespace(benchmark_id=BENCHMARK_ID)
+            )
+        ),
     )
     monkeypatch.setattr(
-        router_mod, "viewer_may_read_stored_page", AsyncMock(return_value=covered)
+        scores, "viewer_may_read_stored_page", AsyncMock(return_value=covered)
     )
-    monkeypatch.setattr(router_mod, "stored_rounds_page", stored_page)
+    monkeypatch.setattr(scores, "stored_rounds_page", stored_page)
     monkeypatch.setattr(router_mod, "custom_benchmark_rounds", live)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
     await router_mod.list_benchmark_rounds(
@@ -152,8 +157,8 @@ async def test_rounds_freeze_the_authorized_generation_before_coverage(
         return True
 
     monkeypatch.setattr(router_mod, "owned_detail", AsyncMock())
-    monkeypatch.setattr(router_mod, "viewer_may_read_stored_page", authorize)
-    monkeypatch.setattr(router_mod, "stored_rounds_page", stored)
+    monkeypatch.setattr(scores, "viewer_may_read_stored_page", authorize)
+    monkeypatch.setattr(scores, "stored_rounds_page", stored)
     await router_mod.list_benchmark_rounds(
         BENCHMARK_ID, PRINCIPAL, session, Mock(max_page_size=100)
     )
@@ -198,6 +203,7 @@ async def test_public_rounds_separate_trial_tasks_from_slot_access(
             header.trial_ids = [trial]
             header.named_run_group_ids = [group]
     benchmark = SimpleNamespace(
+        benchmark_id=BENCHMARK_ID,
         visibility="private" if case == "private" else "public",
         archived_at=header.computed_at if case == "archived" else None,
         deletion_started_at=header.computed_at if case == "deleting" else None,
@@ -225,7 +231,7 @@ async def test_public_rounds_separate_trial_tasks_from_slot_access(
     )
     monkeypatch.setattr(stored_leaderboard, "viewer_sees_every_task", sees_tasks)
     stored, live = AsyncMock(return_value=_rounds()), AsyncMock(return_value=_rounds())
-    monkeypatch.setattr(router_mod, "stored_rounds_page", stored)
+    monkeypatch.setattr(scores, "stored_rounds_page", stored)
     monkeypatch.setattr(router_mod, "custom_benchmark_rounds", live)
     caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
     await router_mod.list_benchmark_rounds(

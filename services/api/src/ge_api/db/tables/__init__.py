@@ -455,6 +455,10 @@ __all__ = [
     "PublicAnalyzePending",
     "PublicAnalyzeRebuild",
     "PublicAnalyzeState",
+    "PublicBenchmarkRoundAsk",
+    "PublicBenchmarkRoundPending",
+    "PublicBenchmarkRoundWatch",
+    "PublicBenchmarkRounds",
     "JobOutcome",
     "ScoreRefreshQueue",
     "TaskDisplayProjection",
@@ -879,6 +883,10 @@ from ge_api.db.tables.skill2env import (
 from ge_api.db.tables.skill_overlays import SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.stored_rounds import (
+    PublicBenchmarkRoundAsk,
+    PublicBenchmarkRoundPending,
+    PublicBenchmarkRounds,
+    PublicBenchmarkRoundWatch,
     RunGroupRevision,
     RunGroupRevisionMarker,
     RunGroupRevisionPending,

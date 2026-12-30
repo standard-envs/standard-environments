@@ -1221,7 +1221,9 @@ evaluation-config digest and one attempt number. After a pass, a covered reader
 reader (`rounds_viewer`), or when the authorized header generation or timestamp
 no longer matches or the stored payload fails validation (`rounds_raced`), the read is still
 the live build, logged as `leaderboard_live_read reason=` (STA-765); a stored hit logs
-nothing. The GET uses one read-only repeatable snapshot from benchmark authorization
+nothing. The internal public answer uses this same checked read with no group
+filter or page limit ([ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)).
+The GET uses one read-only repeatable snapshot from benchmark authorization
 through the flags. On a live published benchmark, `HeldRounds.tasks_for_access`
 looks up the task versions of the header's graded and ungraded trials in one
 query. The reader must be able to read every such trial, see every covered and

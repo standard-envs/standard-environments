@@ -18,6 +18,7 @@ sources:
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
 related:
+  - "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
   - "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
   - "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
@@ -71,11 +72,12 @@ later locks and writes, breaking the commit-end lock order.
      `stored_dataset_rounds_pending` once, locking `stored_dataset_rounds` in
      `ORDER BY dataset_id FOR UPDATE` and never writing `analyze_board_parts` (ADR-0053). The
      STA-868A and STA-1024-A markers advance to pass 3.
-   - **Pass 3 (custom benchmark run-group revisions, STA-868A):** One deferred pass consumes the
-     transaction's pending revision rows and upserts FK-free `run_group_revisions` once per distinct
-     group in ascending `group_id` order, taking no dataset, mark, or stored-page locks. If
-     STA-1024-A ships before STA-868A, STA-1024-A reserves pass 3 by advancing its marker through
-     pass 3 to pass 4.
+   - **Pass 3 (custom benchmark revisions and public rounds):** The marker step
+     upserts FK-free `run_group_revisions` in ascending `group_id` order. In that
+     same function, pending rounds changes then take transaction advisory lock
+     `(870, 1)`. A separate READ COMMITTED statement withdraws matching grants
+     and replaces their requests, even for access changes that queued no revision
+     ([ADR-0126](adr-0126-public-custom-benchmark-rounds.md)).
    - **Pass 4 (campaign viewers, STA-1024-A):** One deferred pass acquires
      distinct transaction advisory locks for affected `(campaign_id, user_id)` pairs in numeric
      order within an independent namespace, recomputes from the three participant sources in a

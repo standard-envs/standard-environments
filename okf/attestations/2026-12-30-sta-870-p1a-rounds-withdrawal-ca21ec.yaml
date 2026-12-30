@@ -1,0 +1,60 @@
+- note: "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:38.003182Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores sections against checked_stored_rounds, public_rounds_answer, held coverage, flag and fallback paths. Compared the pass 3 text with migration 870a4f16be37 and the FK-free models. Other sections were not reverified."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:38.003182Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores sections against checked_stored_rounds, public_rounds_answer, held coverage, flag and fallback paths. Compared the pass 3 text with migration 870a4f16be37 and the FK-free models. Other sections were not reverified."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:38.003182Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores sections against checked_stored_rounds, public_rounds_answer, held coverage, flag and fallback paths. Compared the pass 3 text with migration 870a4f16be37 and the FK-free models. Other sections were not reverified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:38.003182Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores sections against checked_stored_rounds, public_rounds_answer, held coverage, flag and fallback paths. Compared the pass 3 text with migration 870a4f16be37 and the FK-free models. Other sections were not reverified."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:38.003182Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Run scores sections against checked_stored_rounds, public_rounds_answer, held coverage, flag and fallback paths. Compared the pass 3 text with migration 870a4f16be37 and the FK-free models. Other sections were not reverified."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:41.374580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for public_benchmark_round, PublicBenchmarkRound, STA-870, analyze-board.md and db/tables/__init__.py. Compared the export and Analyze note changes with their references. Did not reread the full notes."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:41.374580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for public_benchmark_round, PublicBenchmarkRound, STA-870, analyze-board.md and db/tables/__init__.py. Compared the export and Analyze note changes with their references. Did not reread the full notes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:41.374580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for public_benchmark_round, PublicBenchmarkRound, STA-870, analyze-board.md and db/tables/__init__.py. Compared the export and Analyze note changes with their references. Did not reread the full notes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:41.374580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for public_benchmark_round, PublicBenchmarkRound, STA-870, analyze-board.md and db/tables/__init__.py. Compared the export and Analyze note changes with their references. Did not reread the full notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-870-p1a"
+  at: "2026-12-30T00:37:41.374580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for public_benchmark_round, PublicBenchmarkRound, STA-870, analyze-board.md and db/tables/__init__.py. Compared the export and Analyze note changes with their references. Did not reread the full notes."
