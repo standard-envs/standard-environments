@@ -439,10 +439,10 @@ reason = "builds one index version (54.3 MB on 2026-11-09) in the worker's tmpfs
 
 [[allow]]
 module = "services/api/src/ge_api/services/search_v2_build.py"
-function = "store_search_v2_snapshot"
+function = "_store_pair_and_manifest"
 names = ["put_dir"]
 host = "SCRATCH"
-reason = "stages both Search v2 indexes in the worker workspace and removes the tree after the CAS upload or a failure"
+reason = "stages both Search v2 indexes in the worker workspace for snapshot and streaming builds and removes the tree after the CAS upload or a failure"
 
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"

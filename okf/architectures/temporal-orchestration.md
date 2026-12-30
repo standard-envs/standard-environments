@@ -225,12 +225,17 @@ Each build gets one attempt (`ONE_ATTEMPT`), and the workflow runs a failed one 
 a 2 min gap, as that note describes.
 
 The same queue runs `SearchV2IndexWorkflow` under a separate ID, by default
-`search-v2/catalog-search-index.<deployment>`. An `ask` during the activity
-requests one more pass. The workflow continues as new when Temporal suggests
-it before a pass. The `search_v2_build` activity uses `RESTART_SAFE`, remains
-registered so existing histories replay, and currently returns immediately
-without checking or building so in-flight workflows drain cleanly pending
-chunked, batched builds ([Search v2](catalog-search-index.md#publishing-and-refreshing-search-v2)).
+`search-v2/catalog-search-index.<deployment>`. Matching
+`CatalogSearchIndexWorkflow` (behind `workflow.patched("search-v2-batched-backoff-v1")`
+so pre-patch histories replay cleanly), it waits 60 s (`BUILD_GAP`) before each
+pass so a burst of changes shares one snapshot, and an `ask` during the activity
+requests one more pass. Each `search_v2_build` activity gets one attempt
+(`ONE_ATTEMPT`) and on failure waits `wait_after_failure` plus a 2 min
+`FAILED_BUILD_GAP` while carrying its failure count across continue-as-new when
+Temporal suggests it. `SearchV2Activities.build()` remains registered so
+existing histories replay, and currently returns immediately without checking
+or building so in-flight workflows drain cleanly pending Cloud Run Job offload
+([Search v2](catalog-search-index.md#publishing-and-refreshing-search-v2)).
 
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so

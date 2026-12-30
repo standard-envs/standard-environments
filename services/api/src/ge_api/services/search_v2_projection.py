@@ -45,9 +45,12 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
+from ge_core.thread_work import shielded_thread
 
 #: Split alphanumeric word runs across whitespace, underscores, punctuation, and NUL.
 _TOKEN_PATTERN = re.compile(r"[^\W_]+", re.UNICODE)
+#: Max UUIDs per metric lookup batch (2026-12-29 QA-REL-5109: 410k-task build).
+_METRIC_LOOKUP_CHUNK_SIZE = 5_000
 #: Taxonomy axes exposed as Benchmark and Task search filters in Search v2.
 _FILTER_TAXONOMY_AXES: tuple[TaxonomyAxis, ...] = (
     TaxonomyAxis.DOMAIN,
@@ -1323,6 +1326,11 @@ def current_benchmark_snapshot_query(
     return _benchmark_query(include_signed_in_count=principal is not None)
 
 
+def build_benchmark_snapshot_query() -> sa.Select[Any]:
+    """Read-only SQL query for shared Search v2 benchmark index builds."""
+    return _benchmark_query(include_signed_in_count=True)
+
+
 def _benchmark_query(*, include_signed_in_count: bool) -> sa.Select[Any]:
     """Select current publications with the requested count columns."""
     signed_in_count: Any = (
@@ -1386,6 +1394,16 @@ def task_snapshot_query(
         assignment_task_ids=assignment_task_ids,
         community=public_member() if principal is not None else sa.literal(False),
         fork=returned_fork() if principal is not None else sa.literal(False),
+    )
+
+
+def build_task_snapshot_query() -> sa.Select[Any]:
+    """Read-only SQL query for shared Search v2 task index builds."""
+    community = public_member()
+    return _task_query(
+        sa.or_(visible_to(None), community),
+        community=community,
+        fork=sa.literal(False),
     )
 
 
@@ -1465,27 +1483,29 @@ async def load_benchmark_search_metrics_for_audience(
     if not expected_ids:
         return {}
     unique_ids = sorted(expected_ids)
-    statement = sa.select(
-        BenchmarkSearchMetric.dataset_id,
-        BenchmarkSearchMetric.source,
-        BenchmarkSearchMetric.model_count,
-        BenchmarkSearchMetric.strongest_score,
-        BenchmarkSearchMetric.weakest_score,
-        BenchmarkSearchMetric.mean_score,
-        BenchmarkSearchMetric.difficulty_band,
-        BenchmarkSearchMetric.typical_runtime_sec,
-        BenchmarkSearchMetric.scored_task_count,
-        BenchmarkSearchMetric.total_task_count,
-    ).where(
-        BenchmarkSearchMetric.audience == resolved_audience,
-        BenchmarkSearchMetric.dataset_id == sa.any_(uuid_array(unique_ids)),
-    )
-    rows = (await session.execute(statement)).all()
     found: dict[UUID, BenchmarkEmpiricalMetrics] = {}
-    for row in rows:
-        if row.dataset_id not in expected_ids:
-            continue
-        found[row.dataset_id] = _coerce_benchmark_empirical_metrics(row)
+    for start in range(0, len(unique_ids), _METRIC_LOOKUP_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _METRIC_LOOKUP_CHUNK_SIZE]
+        statement = sa.select(
+            BenchmarkSearchMetric.dataset_id,
+            BenchmarkSearchMetric.source,
+            BenchmarkSearchMetric.model_count,
+            BenchmarkSearchMetric.strongest_score,
+            BenchmarkSearchMetric.weakest_score,
+            BenchmarkSearchMetric.mean_score,
+            BenchmarkSearchMetric.difficulty_band,
+            BenchmarkSearchMetric.typical_runtime_sec,
+            BenchmarkSearchMetric.scored_task_count,
+            BenchmarkSearchMetric.total_task_count,
+        ).where(
+            BenchmarkSearchMetric.audience == resolved_audience,
+            BenchmarkSearchMetric.dataset_id == sa.any_(uuid_array(chunk)),
+        )
+        rows = (await session.execute(statement)).all()
+        for row in rows:
+            if row.dataset_id not in expected_ids:
+                continue
+            found[row.dataset_id] = _coerce_benchmark_empirical_metrics(row)
     return found
 
 
@@ -1501,27 +1521,29 @@ async def load_task_search_metrics_for_audience(
     if not expected_keys:
         return {}
     unique_ids = sorted({task_id for task_id, _ in expected_keys})
-    statement = sa.select(
-        TaskSearchMetric.task_id,
-        TaskSearchMetric.digest,
-        TaskSearchMetric.source,
-        TaskSearchMetric.model_count,
-        TaskSearchMetric.strongest_score,
-        TaskSearchMetric.weakest_score,
-        TaskSearchMetric.mean_score,
-        TaskSearchMetric.difficulty_band,
-        TaskSearchMetric.typical_runtime_sec,
-    ).where(
-        TaskSearchMetric.audience == resolved_audience,
-        TaskSearchMetric.task_id == sa.any_(uuid_array(unique_ids)),
-    )
-    rows = (await session.execute(statement)).all()
     found: dict[tuple[UUID, str], TaskEmpiricalMetrics] = {}
-    for row in rows:
-        key = (row.task_id, str(row.digest))
-        if key not in expected_keys:
-            continue
-        found[key] = _coerce_task_empirical_metrics(row)
+    for start in range(0, len(unique_ids), _METRIC_LOOKUP_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _METRIC_LOOKUP_CHUNK_SIZE]
+        statement = sa.select(
+            TaskSearchMetric.task_id,
+            TaskSearchMetric.digest,
+            TaskSearchMetric.source,
+            TaskSearchMetric.model_count,
+            TaskSearchMetric.strongest_score,
+            TaskSearchMetric.weakest_score,
+            TaskSearchMetric.mean_score,
+            TaskSearchMetric.difficulty_band,
+            TaskSearchMetric.typical_runtime_sec,
+        ).where(
+            TaskSearchMetric.audience == resolved_audience,
+            TaskSearchMetric.task_id == sa.any_(uuid_array(chunk)),
+        )
+        rows = (await session.execute(statement)).all()
+        for row in rows:
+            key = (row.task_id, str(row.digest))
+            if key not in expected_keys:
+                continue
+            found[key] = _coerce_task_empirical_metrics(row)
     return found
 
 
@@ -1544,19 +1566,49 @@ async def read_search_v2_snapshot(
 
 async def read_search_v2_build_snapshot(session: AsyncSession) -> SearchV2Snapshot:
     """Index public rollups and both publication counts. Read raw timings live."""
-    community = public_member()
     return await _read_snapshot(
         session,
-        _benchmark_query(include_signed_in_count=True),
-        _task_query(
-            sa.or_(visible_to(None), community),
-            community=community,
-            fork=sa.literal(False),
-        ),
+        build_benchmark_snapshot_query(),
+        build_task_snapshot_query(),
         principal=None,
         metric_audience="public",
         include_run_times=False,
     )
+
+
+def _project_snapshot(
+    benchmark_rows: Sequence[Any],
+    task_rows: Sequence[Any],
+    membership_rows: Sequence[Any],
+    benchmark_metrics: Mapping[UUID, BenchmarkEmpiricalMetrics],
+    task_metrics: Mapping[tuple[UUID, str], TaskEmpiricalMetrics],
+    runtimes: Mapping[UUID, RunTimes],
+) -> SearchV2Snapshot:
+    """Project loaded SQL rows into an immutable `SearchV2Snapshot` off-loop."""
+    benchmarks = tuple(
+        project_benchmark_doc(
+            row, empirical_metrics=benchmark_metrics.get(row.dataset_id)
+        )
+        for row in benchmark_rows
+    )
+    tasks = tuple(
+        project_task_doc(
+            row,
+            metadata_document=row.document,
+            assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
+            run_times=runtimes.get(row.task_id),
+            empirical_metrics=task_metrics.get((row.task_id, str(row.digest))),
+            visibility_scope=classify_task_visibility_scope(row),
+        )
+        for row in task_rows
+    )
+    memberships = tuple(
+        project_membership_edge(
+            row.dataset_id, row.task_id, row.task_digest, ordinal=row.ordinal
+        )
+        for row in membership_rows
+    )
+    return SearchV2Snapshot(benchmarks=benchmarks, tasks=tasks, memberships=memberships)
 
 
 async def _read_snapshot(
@@ -1601,30 +1653,15 @@ async def _read_snapshot(
         if include_run_times and task_rows
         else {}
     )
-    benchmarks = tuple(
-        project_benchmark_doc(
-            row, empirical_metrics=benchmark_metrics.get(row.dataset_id)
-        )
-        for row in benchmark_rows
+    return await shielded_thread(
+        _project_snapshot,
+        benchmark_rows,
+        task_rows,
+        membership_rows,
+        benchmark_metrics,
+        task_metrics,
+        runtimes,
     )
-    tasks = tuple(
-        project_task_doc(
-            row,
-            metadata_document=row.document,
-            assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
-            run_times=runtimes.get(row.task_id),
-            empirical_metrics=task_metrics.get((row.task_id, str(row.digest))),
-            visibility_scope=classify_task_visibility_scope(row),
-        )
-        for row in task_rows
-    )
-    memberships = tuple(
-        project_membership_edge(
-            row.dataset_id, row.task_id, row.task_digest, ordinal=row.ordinal
-        )
-        for row in membership_rows
-    )
-    return SearchV2Snapshot(benchmarks=benchmarks, tasks=tasks, memberships=memberships)
 
 
 async def load_search_v2_snapshot(

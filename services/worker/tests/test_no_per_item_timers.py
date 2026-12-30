@@ -55,6 +55,10 @@ ALLOWED = {
         "one builder's gap after a catalog change, so a burst shares one snapshot, or "
         "after a failed build, so asks cannot rerun it within 2 min"
     ),
+    "workflows/search_v2.py:SearchV2IndexWorkflow.run": (
+        "one Search v2 builder's gap after a catalog change, so a burst shares one "
+        "snapshot, or after a failed build, so asks cannot rerun it within 2 min"
+    ),
     "workflows/round_registry.py:RoundRegistryWorkflow.run": (
         "one registrar's gap after a marking commit, so a burst of marks shares a pass"
     ),
