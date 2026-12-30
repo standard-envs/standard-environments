@@ -54,13 +54,6 @@
   status: pass
   method: "read edited lines in analyze-board.md (L2058-2105), prepared-display-reads.md (L185-208), adr-0089 (L112-130), and adr-0111 (L80-176) against actor_metrics.py (L205-250), analyze_parts.py, analyze_queries.py (L395-525), analyze_team.py, and analyze_stats.py; did not re-read unrelated sections"
   details: "Round 12: unkeyed TEAM_APART parts for rolling-deploy safety"
-- note: "okf/adrs/adr-0111-team-agent-analytics.md"
-  by: "agy/sta-1840-analyze-team-parts"
-  at: "2026-12-29T23:09:51.335870Z"
-  kind: reread
-  status: pass
-  method: "read edited lines in analyze-board.md (L2070-2112) and adr-0111 (L145-179) against analyze_queries.py (L405-580), analyze_team.py (L75-150), analyze_stats.py (L5835-5855), and docs_seed/analyze.json; did not re-read unrelated sections"
-  details: "Round 13 redesign: pre-GROUP BY LATERAL LIMIT scan cap (4,000/64,000) and 32x500x100 board-wide PG 18.7 proof"
 - note: "okf/architectures/docs-authoring.md"
   by: "agy/sta-1840-analyze-team-parts"
   at: "2026-12-29T23:09:53.074933Z"
@@ -68,13 +61,6 @@
   status: unknown
   method: "Dependency-only: named because docs_seed/analyze.json added one analyze-metrics-team-api paragraph block; rg searched docs-authoring.md for team_seats|team_seat_tasks|workflow_modes|analyze-metrics-team-api|analyze.json (0 matches); note was not re-read"
   details: "No docs-authoring workflow or seed schema change"
-- note: "okf/architectures/analyze-board.md"
-  by: "agy/sta-1840-analyze-team-parts"
-  at: "2026-12-29T23:58:53.368902Z"
-  kind: reread
-  status: pass
-  method: "read edited lines in prepared-display-reads.md (L185-212) and analyze-board.md (L2070-2112) against actor_metrics.py (L205-255) and analyze_queries.py (L420-625); did not re-read unrelated sections"
-  details: "Round 14: strictly-ordered CASE in _nonempty_o1; unconditional <=64,000 config_seat_budget; O(1) min=max streaming consensus replacing count(DISTINCT); <=2,048 B inline actor document guard in TEAM_SEATS"
 - note: "okf/architectures/prepared-display-reads.md"
   by: "agy/sta-1840-analyze-team-parts"
   at: "2026-12-30T00:52:29.487146Z"
@@ -82,3 +68,17 @@
   status: pass
   method: "read edited lines in prepared-display-reads.md (L190-210) against actor_metrics.py (L210-280); did not re-read unrelated sections"
   details: "Round 15 Class 149 redesign: _compact_actor_document enforces MAX_ACTOR_SUMMARY_BYTES (1,400 B) unconditionally by bounding metric source strings to 64 chars, trimming metrics to the 5 board-read keys when over budget, and greedily adding trace_metadata/skills/mcp_servers only if within budget"
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-30T01:34:17.358649Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2070-2090) and adr-0111 (L160-181) against analyze_queries.py (L540-595) and docs_seed/analyze.json; did not re-read unrelated sections"
+  details: "Round 16: added board-wide MAX_BOARD_SEAT_ROWS (160,000) cumulative cfg_trials final-join budget in TEAM_SEATS plus streaming ORDER BY root_trial_id subquery in config_seat_sample, verified on PG 18.7 (32x500x100: 320 seats, 160,000 joined rows, 1,843 ms, 0 disk spill; Limit stopped at 4,000 rows in 9.87 ms)"
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-30T01:34:17.358649Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2070-2090) and adr-0111 (L160-181) against analyze_queries.py (L540-595) and docs_seed/analyze.json; did not re-read unrelated sections"
+  details: "Round 16: added board-wide MAX_BOARD_SEAT_ROWS (160,000) cumulative cfg_trials final-join budget in TEAM_SEATS plus streaming ORDER BY root_trial_id subquery in config_seat_sample, verified on PG 18.7 (32x500x100: 320 seats, 160,000 joined rows, 1,843 ms, 0 disk spill; Limit stopped at 4,000 rows in 9.87 ms)"

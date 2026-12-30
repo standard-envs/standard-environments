@@ -2073,9 +2073,10 @@ reads it yet.
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
   unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
   rows per config before `GROUP BY` (`CROSS JOIN LATERAL` ordered by `(root_trial_id, seat_name)`
-  with unconditional `LEAST(4_000, 64_000 / config_count)` scan budget) and keeps at most
-  `MAX_CONFIG_SEATS` (100) seats per config (`count(*) DESC, seat_name COLLATE "C"`, rejecting
-  TOAST-compressed or `> 256`-byte `seat_name` in O(1)), and `TEAM_SEAT_TASKS` enforces an
+  with unconditional `LEAST(4_000, 64_000 / config_count)` scan budget), keeps up to
+  `MAX_CONFIG_SEATS` (100) seats per config within a board-wide `MAX_BOARD_SEAT_ROWS` (160,000)
+  cumulative `cfg_trials` final-join budget (`ORDER BY rn, config COLLATE "C", seat_name COLLATE "C"`,
+  rejecting TOAST-compressed or `> 256`-byte `seat_name` in O(1)), and `TEAM_SEAT_TASKS` enforces an
   unconditional board-wide round-robin budget (`MAX_BOARD_SEAT_TASK_SEATS = 256`,
   `MAX_BOARD_SEAT_TASK_CELLS = 32,000`, 0 seats if tasks exceed 32,000) before joining
   `trial_team_members` / `trial_actor_metric_projections` on PK. `TEAM_SEATS` bounds all 8

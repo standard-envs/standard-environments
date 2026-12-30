@@ -197,13 +197,17 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert "'team-harness'" in q.TASKS
     assert "'start-sh'" in q.TASKS
 
-    # Pre-GROUP BY seat scan cap + board-wide TEAM_SEAT_TASKS cell/seat budget.
+    # Pre-GROUP BY seat scan cap + board-wide TEAM_SEATS / TEAM_SEAT_TASKS budgets.
     assert q.MAX_CONFIG_SEATS == 100
     assert q.MAX_CONFIG_SEAT_SCAN == 4_000
     assert q.MAX_BOARD_SEAT_SCAN == 64_000
+    assert q.MAX_BOARD_SEAT_ROWS == 160_000
     assert "CROSS JOIN LATERAL" in q.TEAM_SEATS
     assert "LIMIT cb.max_scan" in q.TEAM_SEATS
     assert "GREATEST(100," not in q.TEAM_SEATS
+    assert "sum(c.cfg_trials) OVER (" in q.TEAM_SEATS
+    assert f"cum_rows <= {q.MAX_BOARD_SEAT_ROWS}" in q.TEAM_SEATS
+    assert "tm.seat_name = ts.seat_name" in q.TEAM_SEATS
     assert q.MAX_BOARD_SEAT_TASK_SEATS == 256
     assert q.MAX_BOARD_SEAT_TASK_CELLS == 32_000
     assert "CAST(:seat_configs AS text[])" in q.TEAM_SEAT_TASKS
