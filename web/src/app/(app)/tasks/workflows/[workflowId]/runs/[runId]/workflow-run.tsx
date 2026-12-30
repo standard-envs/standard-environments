@@ -22,6 +22,7 @@ import {
   fetchWorkflowRunArchive,
   safeSourceUrl,
   workflowKeys,
+  type WorkflowAgent,
   type WorkflowSession,
 } from "@/data/workflow-runs-client";
 import { useIdentity } from "@/lib/identity";
@@ -38,6 +39,7 @@ import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { tasksSectionHref } from "../../../../tasks-sections";
 import { workflowHref, workflowLaneHref } from "../../../workflow-addresses";
+import { SessionChainNav, WorkflowRunAgents } from "./workflow-run-agents";
 
 /** Props for the client workflow run view. */
 export interface WorkflowRunViewProps {
@@ -257,19 +259,19 @@ function WorkflowRunBody({
 
   const sourceUrl = safeSourceUrl(run.data.source_url);
   const duration = formatWorkflowRunDuration(run.data);
-  const rows = sessionRows(
-    stream.sessionState
-      ? sessions.map((session) =>
-          session.session_id === stream.sessionState!.session_id
-            ? {
-                ...stream.sessionState!,
-                parent_session_id:
-                  session.parent_session_id ?? stream.sessionState!.parent_session_id,
-              }
-            : session,
-        )
-      : sessions,
-  );
+  const agents = run.data.agents ?? [];
+  const effectiveSessions = stream.sessionState
+    ? sessions.map((session) =>
+        session.session_id === stream.sessionState!.session_id
+          ? {
+              ...stream.sessionState!,
+              parent_session_id:
+                session.parent_session_id ?? stream.sessionState!.parent_session_id,
+            }
+          : session,
+      )
+    : sessions;
+  const rows = sessionRows(effectiveSessions);
 
   /** Select a session lane and keep its id in the page URL. */
   const handleSelect = (sessionId: string) => {
@@ -366,48 +368,58 @@ function WorkflowRunBody({
       {sessions.length === 0 ? (
         <StatusLine text={run.data.ended_at !== null ? "No sessions." : "No sessions yet."} />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[19rem_minmax(0,1fr)]">
-          <nav
-            aria-label="Sessions"
-            className="max-h-[40dvh] shrink-0 overflow-y-auto border-b border-border p-3 lg:max-h-none lg:min-h-0 lg:border-b-0 lg:border-r"
-          >
-            <ul className="space-y-1">
-              {rows.map(({ session, level }) => (
-                <li
-                  key={session.session_id}
-                  aria-level={level}
-                  style={{ paddingLeft: `${(level - 1) * 0.75}rem` }}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={session.session_id === selectedId}
-                    onClick={() => handleSelect(session.session_id)}
-                    className="button-secondary flex w-full flex-col items-start gap-1 text-left aria-pressed:border-accent aria-pressed:text-accent"
-                  >
-                    <span className="flex w-full items-center justify-between gap-2">
-                      <span className="truncate font-medium">{sessionLabel(session)}</span>
-                      <RunStatusChip ended={session.ended_at !== null} />
-                    </span>
-                    <span className="font-mono text-[10.5px] text-faint">
-                      {session.cli}
-                      {" · "}
-                      {session.step_count === 1 ? "1 step" : `${session.step_count} steps`}
-                      {" · "}
-                      {formatViewerTimestamp(session.last_event_at)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <SessionPane
-            session={selectedSession}
-            runHasGatewayCost={formatWorkflowGatewayCost(run.data.gateway_cost) !== null}
-            stream={stream}
-            capabilities={capabilities}
-            onTranscriptDrawn={noteTranscriptDrawn}
+        <>
+          <WorkflowRunAgents
+            agents={agents}
+            sessions={effectiveSessions}
+            selectedSessionId={selectedId}
+            onSelectSession={handleSelect}
           />
-        </div>
+          <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[19rem_minmax(0,1fr)]">
+            <nav
+              aria-label="Sessions"
+              className="max-h-[40dvh] shrink-0 overflow-y-auto border-b border-border p-3 lg:max-h-none lg:min-h-0 lg:border-b-0 lg:border-r"
+            >
+              <ul className="space-y-1">
+                {rows.map(({ session, level }) => (
+                  <li
+                    key={session.session_id}
+                    aria-level={level}
+                    style={{ paddingLeft: `${(level - 1) * 0.75}rem` }}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={session.session_id === selectedId}
+                      onClick={() => handleSelect(session.session_id)}
+                      className="button-secondary flex w-full flex-col items-start gap-1 text-left aria-pressed:border-accent aria-pressed:text-accent"
+                    >
+                      <span className="flex w-full items-center justify-between gap-2">
+                        <span className="truncate font-medium">{sessionLabel(session)}</span>
+                        <RunStatusChip ended={session.ended_at !== null} />
+                      </span>
+                      <span className="font-mono text-[10.5px] text-faint">
+                        {session.cli}
+                        {" · "}
+                        {session.step_count === 1 ? "1 step" : `${session.step_count} steps`}
+                        {" · "}
+                        {formatViewerTimestamp(session.last_event_at)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+            <SessionPane
+              session={selectedSession}
+              agents={agents}
+              onSelectSession={handleSelect}
+              runHasGatewayCost={formatWorkflowGatewayCost(run.data.gateway_cost) !== null}
+              stream={stream}
+              capabilities={capabilities}
+              onTranscriptDrawn={noteTranscriptDrawn}
+            />
+          </div>
+        </>
       )}
     </div>
   );
@@ -443,12 +455,16 @@ function overlaySessionCost(
 /** Render stream banners and the active lane's transcript inside `ModuleHost`. */
 function SessionPane({
   session,
+  agents,
+  onSelectSession,
   runHasGatewayCost,
   stream,
   capabilities,
   onTranscriptDrawn,
 }: {
   session: WorkflowSession | undefined;
+  agents: readonly WorkflowAgent[];
+  onSelectSession: (sessionId: string) => void;
   runHasGatewayCost: boolean;
   stream: WorkflowSessionStreamResult;
   capabilities: ModuleHostProps["capabilities"];
@@ -477,6 +493,11 @@ function SessionPane({
   }
   return (
     <div className="flex min-h-0 min-w-0 flex-col overflow-clip">
+      <SessionChainNav
+        agents={agents}
+        selectedSessionId={session.session_id}
+        onSelectSession={onSelectSession}
+      />
       {stream.reconnecting ? (
         <p
           role="status"

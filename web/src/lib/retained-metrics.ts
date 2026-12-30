@@ -53,9 +53,31 @@ export function formatWorkflowGatewayCost(
   return formatMeasuredUsage(cost.cost_usd, cost.cost_usd_known, cost.call_count, true);
 }
 
+/** Format a workflow estimated cost with partial session coverage when only a subset is priced. */
+export function formatWorkflowEstimatedCost(
+  cost: number | null,
+  pricedSessions?: number | null,
+  totalSessions?: number | null,
+): string | null {
+  if (cost === null) return null;
+  const amount = formatRecordedCost(cost);
+  if (
+    pricedSessions != null &&
+    totalSessions != null &&
+    pricedSessions > 0 &&
+    pricedSessions < totalSessions
+  ) {
+    return `${amount} (${pricedSessions} of ${totalSessions} sessions priced)`;
+  }
+  return amount;
+}
+
 /** Build the cost segments for a workflow run row or header without adding figures. */
 export function formatWorkflowRunCostParts(run: {
   readonly estimated_cost_usd: number | null;
+  readonly priced_sessions?: number | null;
+  readonly total_sessions?: number | null;
+  readonly session_count?: number;
   readonly gateway_cost?:
     | (GatewayCostSummary & { readonly unmatched_estimated_cost_usd: number | null })
     | null;
@@ -68,9 +90,20 @@ export function formatWorkflowRunCostParts(run: {
     }
     return parts;
   }
-  return run.estimated_cost_usd !== null
-    ? [`estimated ${formatRecordedCost(run.estimated_cost_usd)}`]
-    : [];
+  const estimated = formatWorkflowEstimatedCost(
+    run.estimated_cost_usd,
+    run.priced_sessions,
+    run.total_sessions ?? run.session_count,
+  );
+  return estimated !== null ? [`estimated ${estimated}`] : [];
+}
+
+/** Format a time span from start to end via `formatDuration`; null when invalid or negative. */
+export function formatWorkflowTimeSpan(startedAt: string, endedAt: string): string | null {
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
+  return formatDuration(end - start);
 }
 
 /** Format run length from start to end (or last event when open); null when invalid or negative. */
@@ -79,10 +112,7 @@ export function formatWorkflowRunDuration(run: {
   readonly ended_at: string | null;
   readonly last_event_at: string;
 }): string | null {
-  const start = Date.parse(run.started_at);
-  const end = Date.parse(run.ended_at ?? run.last_event_at);
-  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
-  return formatDuration(end - start);
+  return formatWorkflowTimeSpan(run.started_at, run.ended_at ?? run.last_event_at);
 }
 
 /** Format a retained cost: an estimate prints bare like a recorded total, with optional coverage. */

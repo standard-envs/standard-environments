@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   formatMeasuredUsage,
+  formatWorkflowEstimatedCost,
   formatWorkflowGatewayCost,
   formatWorkflowRunCostParts,
   formatWorkflowRunDuration,
+  formatWorkflowTimeSpan,
   leaderboardRetainedCostLabel,
   retainedCostLabel,
   retainedMetricsSchema,
@@ -222,6 +224,51 @@ describe("workflow gateway cost formatting", () => {
       }),
     ).toEqual(["estimated $0.00"]);
     expect(formatWorkflowRunCostParts({ estimated_cost_usd: null })).toEqual([]);
+  });
+
+  it("includes partial session pricing coverage when only a subset of sessions is priced", () => {
+    expect(formatWorkflowEstimatedCost(null, 0, 3)).toBeNull();
+    expect(formatWorkflowEstimatedCost(0, 1, 3)).toBe("$0.00 (1 of 3 sessions priced)");
+    expect(formatWorkflowEstimatedCost(0, 3, 3)).toBe("$0.00");
+    expect(formatWorkflowEstimatedCost(0.0026, 1, 2)).toBe("$0.0026 (1 of 2 sessions priced)");
+    expect(formatWorkflowEstimatedCost(0.18, 0, 3)).toBe("$0.18");
+    expect(formatWorkflowEstimatedCost(0.18, undefined, 3)).toBe("$0.18");
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 0.18,
+        priced_sessions: 2,
+        total_sessions: 3,
+      }),
+    ).toEqual(["estimated $0.18 (2 of 3 sessions priced)"]);
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 0.18,
+        priced_sessions: 2,
+        session_count: 3,
+      }),
+    ).toEqual(["estimated $0.18 (2 of 3 sessions priced)"]);
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 0.0026,
+        priced_sessions: 1,
+        total_sessions: 4,
+        gateway_cost: {
+          cost_usd: null,
+          cost_usd_known: 0,
+          call_count: 2,
+          unmatched_estimated_cost_usd: null,
+        },
+      }),
+    ).toEqual(["estimated $0.0026 (1 of 4 sessions priced)"]);
+    expect(
+      formatWorkflowRunCostParts({
+        estimated_cost_usd: 0.18,
+        priced_sessions: 3,
+        total_sessions: 3,
+      }),
+    ).toEqual(["estimated $0.18"]);
+    expect(formatWorkflowTimeSpan("2026-12-26T02:00:00Z", "2026-12-26T02:20:00Z")).toBe("20:00");
+    expect(formatWorkflowTimeSpan("2026-12-26T02:20:00Z", "2026-12-26T02:00:00Z")).toBeNull();
   });
 });
 

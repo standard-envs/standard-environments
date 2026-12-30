@@ -361,7 +361,9 @@ not grant GitHub PR permission.
 the page's and the API's code.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
 `/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's
-estimated cost (left out when a step's model has no price, STA-1308), load/error states and
+estimated cost (with `(<priced> of <total> sessions priced)` when partial, STA-1939),
+the collapsible `Agents` rollup table with expandable numbered sessions (`1 of N`) and
+`Previous session` / `Next session` transcript header chaining (STA-1939), load/error states and
 the empty-sessions line (STA-1181-2, 2026-12-25: "No sessions yet." while the run is going,
 "No sessions." once it has ended), selecting a session or subagent with `?session=` links,
 completed-step arrival, collapsed
@@ -385,7 +387,8 @@ lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) before an
 refinement is turned on. It covers
 each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
 `Show more` and `End run` for open owned runs, the run row with visible length, session count,
-tokens and cost plus its `Usage` disclosure for full local timestamps (STA-1933),
+tokens and cost (including partial session pricing coverage, STA-1939) plus its `Usage`
+disclosure for full local timestamps (STA-1933),
 each run's status (ordered precedence and
 `Not published` in `tasks-agent-traces-workflow-page-status-p`), steps and grade counts, and
 breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. It describes lane save and step times

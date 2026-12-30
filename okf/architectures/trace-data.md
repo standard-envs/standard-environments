@@ -71,6 +71,7 @@ sources:
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/settings/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/runs/[runId]/page.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/runs/[runId]/workflow-run-agents.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/refine/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/eval/page.tsx"
@@ -1451,7 +1452,9 @@ local `run.ended_at` in a `<time>` element; an open run shows its start date and
 chip. The linked name and positive trace-file count appear on the next line, followed by a
 visible summary line showing the run length (`ended_at - started_at`, or `last_event_at - started_at`
 when open, via `formatWorkflowRunDuration` / `formatDuration`; omitted when invalid or negative),
-session count, available token count, and available gateway and estimated costs. The `Usage`
+session count, available token count, and available gateway and estimated costs (showing
+`(<priced> of <total> sessions priced)` via `formatWorkflowEstimatedCost` when
+`0 < priced_sessions < total_sessions`). The `Usage`
 disclosure holds the full local time and the last update for open runs. The row passes
 `isNext={lane?.nextRun === run.folder}` into `RunStatus`, which replaces only the normal
 `Waiting` chip with `Next to refine` so importing, round, skipped, marked done, saving, and
@@ -2712,16 +2715,29 @@ keeps `ended` with a relative age, and each Sessions row shows the date and cloc
 own `last_event_at` (`formatViewerTimestamp`). On the session pane, a Claude Code or Codex helper marked
 `gateway_cost_included_in_parent` hides its own estimate with no note or caption while the run
 has a known `gateway_cost.cost_usd`. When `gateway_cost` is absent or its `cost_usd` is null
-(no priced call or overflow), and for shared readers, all three surfaces show the labelled
-estimate as before (omitted when null). Stream `state` frames carry no gateway fields, so the
+(no priced call or overflow), and for shared readers, all three run consumers (`workflow-runs.tsx`,
+`workflow-page-run.tsx`, and `workflow-run.tsx`) format the labelled estimate through
+`formatWorkflowRunCostParts` and `formatWorkflowEstimatedCost` (omitted when null): bare
+`estimated <amount>` when all sessions are priced or counts are absent, and
+`estimated <amount> (<priced> of <total> sessions priced)` when
+`0 < priced_sessions < total_sessions` (using `total_sessions ?? session_count`).
+When run detail supplies a non-empty `agents` array, `WorkflowRunAgents`
+(`workflow-run-agents.tsx`) renders a collapsible `Agents` rollup table below the header
+(columns `Agent`, `Sessions`, `Steps`, `Tokens`, `Duration` via `formatWorkflowTimeSpan`, and
+`Cost` via `formatWorkflowEstimatedCost`; keyed by seat vs seatless CLI plus label) where each
+agent expands inline to numbered session buttons (`1 of N`, `2 of N`, ...) that select
+`?session=<session_id>`. In `SessionPane`, `SessionChainNav` shows `<label> · Session <k> of <N>`
+with `Previous session` and `Next session` buttons whenever the selected session belongs to an
+agent with `session_ids.length > 1`. Stream `state` frames carry no gateway fields, so the
 run page overlays REST session cost props onto `stream.transcript` so a stream frame never
 wipes gateway cost or unhides a covered helper. For the owner only, the run page subscribes to
 `gateway_calls:<user_id>` alongside `trace_run:<run_id>`, including after `ended_at` is set.
 Because `gateway_calls:<user_id>` fires on any `gateway_call_records` statement for that user,
 unrelated gateway calls also cause one event and one read per owned list or open owned run page,
 throttled by `BATCH_SECONDS` (1 s) to at most about one read a second while the tab is visible
-and held while hidden. A response that omits `estimated_cost_usd` or `gateway_cost` parses as
-absent, so a page newer than its API shows the run instead of failing the read.
+and held while hidden. A response that omits `estimated_cost_usd`, `gateway_cost`,
+`total_sessions`, `priced_sessions`, or `agents` parses cleanly as absent, so a page newer than
+its API shows the run instead of failing the read.
 
 **End run** is on each open row for the owner, and on the run page for the owner. It posts
 `{ "type": "workflow.run.ended", "version": 1, "lane", "run" }` to

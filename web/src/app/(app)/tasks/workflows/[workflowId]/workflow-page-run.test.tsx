@@ -211,6 +211,35 @@ describe("normal producer-shaped fixtures", () => {
     expect(within(zero).queryByRole("button")).toBeNull();
   });
 
+  it("shows partial cost session coverage on lane run rows when only some sessions are priced", async () => {
+    stubRefinement(detailDoc());
+    mountLane({
+      owner: "someone-else",
+      runs: [
+        makeRun("partial", "partial", {
+          session_count: 5,
+          total_sessions: 5,
+          priced_sessions: 3,
+          total_tokens: 4200,
+          estimated_cost_usd: 1.25,
+        }),
+        makeRun("full", "full", {
+          session_count: 2,
+          total_sessions: 2,
+          priced_sessions: 2,
+          total_tokens: 1800,
+          estimated_cost_usd: 0.5,
+        }),
+      ],
+    });
+
+    const partial = await screen.findByRole("listitem", { name: "partial" });
+    expect(partial).toHaveTextContent("1:30:00 · 5 sessions · 4,200 tokens · estimated $1.25 (3 of 5 sessions priced)");
+    const full = screen.getByRole("listitem", { name: "full" });
+    expect(full).toHaveTextContent("1:30:00 · 2 sessions · 1,800 tokens · estimated $0.50");
+    expect(full).not.toHaveTextContent("sessions priced");
+  });
+
   it("omits duration on the row when timestamps are reversed or invalid", async () => {
     stubRefinement(detailDoc());
     mountLane({ owner: "someone-else", runs: [

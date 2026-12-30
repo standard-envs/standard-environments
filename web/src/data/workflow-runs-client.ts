@@ -41,11 +41,28 @@ export const workflowRunSchema = z.object({
   last_event_at: z.string(),
   ended_at: z.string().nullable(),
   session_count: z.number().int().nonnegative(),
+  // Optional so responses from APIs older than STA-1935 still parse.
+  total_sessions: z.number().int().nonnegative().optional(),
+  priced_sessions: z.number().int().nonnegative().optional(),
   step_count: z.number().int().nonnegative(),
   total_tokens: z.number().int().nonnegative().nullable(),
   // Default null so a response from an API older than #4341 still parses.
   estimated_cost_usd: finiteNonnegative.nullable().default(null),
   gateway_cost: runGatewayCostSchema.nullable().optional(),
+});
+
+/** Per-agent rollup inside workflow run detail (`seat`, or CLI when absent). */
+export const workflowAgentSchema = z.object({
+  label: z.string(),
+  seat: z.string().nullable(),
+  session_ids: z.array(z.string().min(1)),
+  total_sessions: z.number().int().nonnegative(),
+  priced_sessions: z.number().int().nonnegative(),
+  step_count: z.number().int().nonnegative(),
+  total_tokens: z.number().int().nonnegative().nullable(),
+  estimated_cost_usd: finiteNonnegative.nullable().default(null),
+  started_at: z.string(),
+  last_activity_at: z.string(),
 });
 
 /** Contract shape for one session inside a workflow run (`se_key_prefix` omitted). */
@@ -72,6 +89,7 @@ export const workflowSessionSchema = z.object({
 /** Response body of `GET /workflows/{workflow_id}/runs/{run_id}`. */
 export const workflowRunDetailSchema = workflowRunSchema.extend({
   sessions: z.array(workflowSessionSchema),
+  agents: z.array(workflowAgentSchema).optional(),
 });
 
 /** Response body of `GET /workflows/{workflow_id}/runs`. */
@@ -100,6 +118,7 @@ export const workflowEndSchema = z.object({
 export type WorkflowGatewayCost = z.infer<typeof gatewayCostSchema>;
 export type WorkflowRunGatewayCost = z.infer<typeof runGatewayCostSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+export type WorkflowAgent = z.infer<typeof workflowAgentSchema>;
 export type WorkflowSession = z.infer<typeof workflowSessionSchema>;
 export type WorkflowRunDetail = z.infer<typeof workflowRunDetailSchema>;
 export type WorkflowLane = z.infer<typeof workflowLaneListSchema>["lanes"][number];

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import {
   LEAD_SESSION_ID,
+  makeAgent,
   makeRun,
   makeSession,
   makeStep,
@@ -1128,4 +1129,216 @@ it("hides Download run (.zip) from a shared reader", async () => {
   renderRun();
   await screen.findByRole("heading", { name: fixture.name });
   expect(screen.queryByRole("button", { name: "Download run (.zip)" })).toBeNull();
+});
+
+it("renders partial cost coverage in the header, per-agent rollup table, expandable numbered sessions, and Previous/Next chaining", async () => {
+  const s1 = makeSession({
+    session_id: LEAD_SESSION_ID,
+    seat: "builder",
+    cli: "claude-code",
+    step_count: 3,
+    total_tokens: 2000,
+    estimated_cost_usd: 0.2,
+    started_at: "2026-12-22T00:00:00Z",
+    last_event_at: "2026-12-22T00:05:00Z",
+    ended_at: "2026-12-22T00:05:00Z",
+  });
+  const s2 = makeSession({
+    session_id: OTHER_SESSION_ID,
+    seat: "builder",
+    cli: "claude-code",
+    step_count: 4,
+    total_tokens: 3000,
+    estimated_cost_usd: null,
+    started_at: "2026-12-22T00:10:00Z",
+    last_event_at: "2026-12-22T00:20:00Z",
+    ended_at: "2026-12-22T00:20:00Z",
+  });
+  const s3 = makeSession({
+    session_id: SUB_SESSION_ID,
+    seat: null,
+    cli: "codex",
+    step_count: 1,
+    total_tokens: null,
+    estimated_cost_usd: 0.05,
+    started_at: "2026-12-22T00:02:00Z",
+    last_event_at: "2026-12-22T00:03:00Z",
+    ended_at: "2026-12-22T00:03:00Z",
+  });
+  const fixture = {
+    ...makeRun({
+      session_count: 3,
+      step_count: 8,
+      total_tokens: 5000,
+      estimated_cost_usd: 0.25,
+      ended_at: "2026-12-22T00:20:00Z",
+      sessions: [s1, s2, s3],
+    }),
+    total_sessions: 3,
+    priced_sessions: 2,
+    agents: [
+      {
+        label: "builder",
+        seat: "builder",
+        session_ids: [LEAD_SESSION_ID, OTHER_SESSION_ID],
+        total_sessions: 2,
+        priced_sessions: 1,
+        step_count: 7,
+        total_tokens: 5000,
+        estimated_cost_usd: 0.2,
+        started_at: "2026-12-22T00:00:00Z",
+        last_activity_at: "2026-12-22T00:20:00Z",
+      },
+      {
+        label: "codex",
+        seat: null,
+        session_ids: [SUB_SESSION_ID],
+        total_sessions: 1,
+        priced_sessions: 1,
+        step_count: 1,
+        total_tokens: null,
+        estimated_cost_usd: 0.05,
+        started_at: "2026-12-22T00:02:00Z",
+        last_activity_at: "2026-12-22T00:03:00Z",
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return openableSse().response;
+      return Response.json(fixture);
+    }),
+  );
+
+  renderRun(LEAD_SESSION_ID);
+
+  const header = await screen.findByText(/^2026-12-2[12] · 3 sessions/);
+  expect(header).toHaveTextContent("estimated $0.25 (2 of 3 sessions priced)");
+
+  const agentsRegion = screen.getByRole("region", { name: "Agents" });
+  const rows = within(agentsRegion).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("builder");
+  expect(rows[1]).toHaveTextContent("2");
+  expect(rows[1]).toHaveTextContent("7");
+  expect(rows[1]).toHaveTextContent("5,000");
+  expect(rows[1]).toHaveTextContent("20:00");
+  expect(rows[1]).toHaveTextContent("$0.20 (1 of 2 sessions priced)");
+  expect(rows[2]).toHaveTextContent("codex");
+  expect(rows[2]).toHaveTextContent("1:00");
+  expect(rows[2]).toHaveTextContent("$0.05");
+
+  const user = userEvent.setup();
+  await user.click(within(agentsRegion).getByRole("button", { name: /builder/ }));
+  const builderList = within(agentsRegion).getByRole("list", { name: "builder sessions" });
+  expect(within(builderList).getByRole("button", { name: /1 of 2/ })).toHaveAttribute("aria-pressed", "true");
+  const secondSessionBtn = within(builderList).getByRole("button", { name: /2 of 2/ });
+  expect(secondSessionBtn).toHaveAttribute("aria-pressed", "false");
+
+  const chainNav = screen.getByRole("region", { name: "Session navigation" });
+  expect(chainNav).toHaveTextContent("builder · Session 1 of 2");
+  const prevBtn = within(chainNav).getByRole("button", { name: "Previous session" });
+  const nextBtn = within(chainNav).getByRole("button", { name: "Next session" });
+  expect(prevBtn).toBeDisabled();
+  expect(nextBtn).toBeEnabled();
+
+  await user.click(nextBtn);
+  expect(new URL(window.location.href).searchParams.get("session")).toBe(OTHER_SESSION_ID);
+  expect(chainNav).toHaveTextContent("builder · Session 2 of 2");
+  expect(prevBtn).toBeEnabled();
+  expect(nextBtn).toBeDisabled();
+
+  await user.click(prevBtn);
+  expect(new URL(window.location.href).searchParams.get("session")).toBe(LEAD_SESSION_ID);
+  expect(chainNav).toHaveTextContent("builder · Session 1 of 2");
+
+  await user.click(secondSessionBtn);
+  expect(new URL(window.location.href).searchParams.get("session")).toBe(OTHER_SESSION_ID);
+  expect(chainNav).toHaveTextContent("builder · Session 2 of 2");
+
+  // Collapsing the expanded agent row hides its numbered session list.
+  await user.click(within(agentsRegion).getByRole("button", { name: /builder/ }));
+  expect(within(agentsRegion).queryByRole("list", { name: "builder sessions" })).toBeNull();
+
+  // Switching to a single-session agent hides the Previous/Next chaining bar.
+  await user.click(within(agentsRegion).getByRole("button", { name: /codex/ }));
+  const codexList = within(agentsRegion).getByRole("list", { name: "codex sessions" });
+  await user.click(within(codexList).getByRole("button", { name: /1 of 1/ }));
+  expect(new URL(window.location.href).searchParams.get("session")).toBe(SUB_SESSION_ID);
+  expect(screen.queryByRole("region", { name: "Session navigation" })).toBeNull();
+});
+
+it("separates a seat and a seatless CLI with the same label and handles zero vs null agent fields", async () => {
+  const seatSession = makeSession({
+    session_id: LEAD_SESSION_ID,
+    seat: "codex",
+    cli: "codex",
+    step_count: 1,
+    total_tokens: 0,
+    estimated_cost_usd: 0,
+  });
+  const cliSession = makeSession({
+    session_id: OTHER_SESSION_ID,
+    seat: null,
+    cli: "codex",
+    step_count: 0,
+    total_tokens: null,
+    estimated_cost_usd: null,
+  });
+  const fixture = makeRun({
+    session_count: 2,
+    total_sessions: 2,
+    priced_sessions: 1,
+    estimated_cost_usd: 0,
+    sessions: [seatSession, cliSession],
+    agents: [
+      makeAgent({
+        label: "codex",
+        seat: "codex",
+        session_ids: [LEAD_SESSION_ID],
+        total_sessions: 1,
+        priced_sessions: 1,
+        step_count: 1,
+        total_tokens: 0,
+        estimated_cost_usd: 0,
+        started_at: "2026-12-22T00:00:00Z",
+        last_activity_at: "2026-12-22T00:00:00Z",
+      }),
+      makeAgent({
+        label: "codex",
+        seat: null,
+        session_ids: [OTHER_SESSION_ID],
+        total_sessions: 1,
+        priced_sessions: 0,
+        step_count: 0,
+        total_tokens: null,
+        estimated_cost_usd: null,
+        started_at: "2026-12-22T00:05:00Z",
+        last_activity_at: "2026-12-22T00:01:00Z",
+      }),
+    ],
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return openableSse().response;
+      return Response.json(fixture);
+    }),
+  );
+
+  renderRun(LEAD_SESSION_ID);
+
+  const agentsRegion = await screen.findByRole("region", { name: "Agents" });
+  const rows = within(agentsRegion).getAllByRole("row");
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toHaveTextContent("codex1100ms$0.00");
+  expect(rows[2]).toHaveTextContent("codex10———");
+
+  const user = userEvent.setup();
+  const toggles = within(agentsRegion).getAllByRole("button", { name: /codex/ });
+  expect(toggles).toHaveLength(2);
+  await user.click(toggles[0]!);
+  expect(toggles[0]).toHaveAttribute("aria-expanded", "true");
+  expect(toggles[1]).toHaveAttribute("aria-expanded", "false");
 });

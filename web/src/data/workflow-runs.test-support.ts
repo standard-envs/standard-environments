@@ -1,5 +1,5 @@
 import type { AtifStep } from "@/contracts/atif";
-import type { WorkflowRunDetail, WorkflowSession } from "@/data/workflow-runs-client";
+import type { WorkflowAgent, WorkflowRunDetail, WorkflowSession } from "@/data/workflow-runs-client";
 
 export const WORKFLOW_ID = "11111111-1111-4111-8111-111111111111";
 export const RUN_ID = "22222222-2222-4222-8222-222222222222";
@@ -8,6 +8,23 @@ export const SUB_SESSION_ID = "44444444-4444-4444-8444-444444444444";
 export const OTHER_SESSION_ID = "55555555-5555-4555-8555-555555555555";
 
 const encoder = new TextEncoder();
+
+/** Build a contract-shaped `Agent` rollup fixture with optional overrides. */
+export function makeAgent(overrides: Partial<WorkflowAgent> = {}): WorkflowAgent {
+  return {
+    label: "builder",
+    seat: "builder",
+    session_ids: [LEAD_SESSION_ID],
+    total_sessions: 1,
+    priced_sessions: 1,
+    step_count: 2,
+    total_tokens: 1200,
+    estimated_cost_usd: 0.04,
+    started_at: "2026-12-22T00:00:00Z",
+    last_activity_at: "2026-12-22T00:02:00Z",
+    ...overrides,
+  };
+}
 
 /** Build a contract-shaped `Session` fixture with optional overrides. */
 export function makeSession(overrides: Partial<WorkflowSession> = {}): WorkflowSession {

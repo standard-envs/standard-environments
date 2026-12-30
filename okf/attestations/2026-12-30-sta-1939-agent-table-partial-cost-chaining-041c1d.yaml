@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1939-agent-table-partial-cost-chaining"
+  at: "2026-12-30T20:52:12.215746Z"
+  kind: reread
+  status: pass
+  method: "Read lines 70-85, 1448-1470, and 2695-2755 and checked edited level-3 run row, run list, run header, partial cost coverage, per-agent rollup table, and session chaining paragraphs against workflow-runs-client.ts, retained-metrics.ts, workflow-runs.tsx, workflow-page-run.tsx, workflow-run.tsx, and workflow-run-agents.tsx; rest of file was not re-read."
+  details: "Documented STA-1939 optional priced_sessions/total_sessions/agents parsing, formatWorkflowEstimatedCost partial session coverage across all three run consumers, WorkflowRunAgents table and expandable numbered sessions, and SessionChainNav Previous/Next controls."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1939-agent-table-partial-cost-chaining"
+  at: "2026-12-30T20:52:14.117326Z"
+  kind: reread
+  status: pass
+  method: "Read lines 360-405 against services/api/src/ge_api/docs_seed/tasks.json lines 97-109 and services/api/tests/test_docs_seed_content.py lines 355-375; rest of file was not re-read."
+  details: "Updated Hub guide inventory for STA-1939 partial session cost coverage, Agents rollup table, expandable numbered sessions, and Previous/Next session chaining."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "antigravity/sta-1939-agent-table-partial-cost-chaining"
+  at: "2026-12-30T20:52:16.592355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read ADR-0093 lines 1-148 in full; named only because web/src/data/workflow-runs-client.ts changed (read schemas only; endWorkflowRun and RUN_ENDED_EVENT are unchanged)."
+  details: "Confirmed run-ended event posting and delivery rules are untouched by STA-1939 read schema additions."
