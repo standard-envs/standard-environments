@@ -243,7 +243,7 @@ function RefusalLine({ reason, linked, owned, workflowId, lane, said }: {
     <p className="flex flex-wrap items-center gap-2 text-[11px] text-warn">
       {said ? null : <CreditRefusalText text={reasonText(reason, linked)} />}
       {when ? <span className="font-mono text-[10.5px]">{formatRelative(when)}</span> : null}
-      {owned ? <Link className="underline" href={workflowSettingsHref(workflowId, lane)}>Target</Link> : null}
+      {owned ? <Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>Target</Link> : null}
     </p>
   );
 }

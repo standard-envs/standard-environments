@@ -151,7 +151,7 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
           <CreditRefusalText text={reasonText(row.waiting, linked)} />
           {row.waiting.lastAttempt ? <span className="font-mono text-[10.5px]">{formatRelative(row.waiting.lastAttempt)}</span> : null}
           {owned && repositoryRefusal(row.waiting) ? (
-            <Link className="underline" href={workflowSettingsHref(workflowId, row.lane)}>Target</Link>
+            <Link className="text-accent underline" href={workflowSettingsHref(workflowId, row.lane)}>Target</Link>
           ) : null}
         </p>
       ) : null}

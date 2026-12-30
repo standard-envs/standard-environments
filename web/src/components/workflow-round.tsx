@@ -67,7 +67,7 @@ function stageWords({ label, status, startedAt, endedAt }: RefinementStage): str
 }
 
 /** A repository the service can't use. The five named causes, and the general one old rows still carry. */
-export const REPOSITORY_CAUSES = ["no_repository", "disconnected", "no_access", "no_commit", "folder_missing", "repository"];
+export const REPOSITORY_CAUSES = ["no_repository", "disconnected", "no_access", "no_commit", "folder_missing", "repository"] as const;
 
 /** A reason's sentence. Rows from before the split name every repository cause `repository`. */
 export function reasonText(reason: Reason, linked: boolean): string {
