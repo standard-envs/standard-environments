@@ -1,0 +1,27 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T21:48:55.998624Z"
+  kind: reread
+  status: pass
+  method: "Read changed note passages and complete non-attestation diff against origin/main; checked trigger form and card, delivery composition and gateway boot"
+  details: "Command form labels, saved prompt and per-run text, setup command and post-Play connection guidance"
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T21:48:55.998624Z"
+  kind: reread
+  status: pass
+  method: "Read changed note passages and complete non-attestation diff against origin/main; checked trigger form and card, delivery composition and gateway boot"
+  details: "Command form labels, saved prompt and per-run text, setup command and post-Play connection guidance"
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T21:49:10.894904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for starting_command, press prompt, command trigger and extra text; no matches; note not read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T22:15:21.399346Z"
+  kind: reread
+  status: pass
+  method: "Read the Command trigger note passages and guide and test diff against prior head; checked Connect command generation, launch naming and CLI name lookup"
+  details: "Clarified SSH target when a launched sandbox receives a collision suffix"
