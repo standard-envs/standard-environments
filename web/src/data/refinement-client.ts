@@ -11,7 +11,7 @@ import { DatasetRequestError, datasetJson, errorDetail } from "./dataset-client"
 
 const countSchema = z.number().int().nonnegative();
 const noteSchema = z
-  .object({ summary: z.string(), code: z.string().optional(), last_attempt: z.string().optional() })
+  .object({ summary: z.string(), code: z.string().optional(), last_attempt: z.string().nullish() })
   .nullable();
 const actionInputSchema = z.object({
   name: z.unknown().optional(),
@@ -899,7 +899,7 @@ function replanActionOf(actions: z.infer<typeof actionSchema>[]): ReplanAction |
 
 /** A note as the page keeps it. */
 function reasonOf(note: z.infer<typeof noteSchema>): Reason | null {
-  return note && { summary: note.summary, code: note.code, lastAttempt: note.last_attempt };
+  return note && { summary: note.summary, code: note.code, lastAttempt: note.last_attempt ?? undefined };
 }
 
 /** The group as the page keeps it. */
