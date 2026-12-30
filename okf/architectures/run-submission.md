@@ -2296,7 +2296,9 @@ from `tasks` and `run_groups` at any depth and fails on a table naming a person 
 is in neither. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
-deleted. Human-review rounds holding one of its runs go with its slots.
+deleted. Deleting the group also removes its stored summary and any `run_group_activity`
+row. `_others` checks the group's submitter even when the activity row's submitter is NULL.
+Human-review rounds holding one of its runs go with its slots.
 [Repository human review](repository-human-review.md#deletion) describes which
 comparisons the deletion marks due. The confirm takes the task-identity lock, then the removed versions' review family keys
 (`human_review_access.lock_review_families`, STA-900), then the version's custom benchmarks `FOR UPDATE` in

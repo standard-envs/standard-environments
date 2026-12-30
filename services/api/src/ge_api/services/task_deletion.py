@@ -60,14 +60,15 @@ CASCADE_OWNERS = {
 }
 #: Cascading rows that are the owner's own grants or attestations about the version.
 OWNERS_OWN = frozenset({"task_shares", "task_owner_trusts"})
-#: Cascading children of the owner's group or runs (Add a judge requests, review rounds,
-#: presentations, the group's own summary) go with them (2026-10-13 rule).
+#: Cascading children follow their owner (2026-10-13 rule). The group's summary and
+#: activity row both derive their submitter from the group checked by `_others`.
 CHILDREN_OF_OWNERS = frozenset(
     {
         "run_group_additional_grading_requests",
         "human_review_collections",
         "human_review_presentations",
         "run_group_summaries",
+        "run_group_activity",
     }
 )
 # Review note (PR 1171): a request in a surviving group keeps its job_ids. Purging
