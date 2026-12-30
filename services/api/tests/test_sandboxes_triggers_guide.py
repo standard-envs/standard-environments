@@ -163,6 +163,11 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
     assert "only the edit that was sent is cleared" in card
     prompt_block = _inline(_block("sandboxes", "sandboxes-trig-prompt")["content"])
     assert "literal Saved prompt" in prompt_block
+    command_field = _inline(
+        _block("sandboxes", "sandboxes-trig-command-cmd")["content"]
+    )
+    assert "that setup's own start command" in command_field
+    assert "settings go in front of it as environment variables" in command_field
 
     wrapping = _inline(_block("sandboxes", "sandboxes-trig-prompt-wrapping")["content"])
     for phrase in (
