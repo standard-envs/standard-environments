@@ -19,7 +19,7 @@ import { LaterLine, LaterValues } from "./later-values";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { afterCurrentQueryReads, liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
-import { useZeroBoardParts, useZeroBoardView, useZeroLaterParts, useZeroPublicAnalyze, useZeroReadClient, type ZeroPublicAnswer } from "@/lib/zero-reads";
+import { useZeroAnalyzeGrant, useZeroBoardParts, useZeroBoardView, useZeroLaterParts, useZeroReadClient, type ZeroPublicAnswer } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useReportFallback } from "@/lib/page-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
@@ -280,12 +280,13 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
-  // A published benchmark's selection may hold one answer for every signed-in reader (ADR-0061).
-  const shared = useZeroPublicAnalyze(source, enabled && source.kind === "custom" && !!source.shared);
+  const grantCapable = source.kind === "custom";
+  // A custom benchmark's selection reads its public or authorized grant from Zero (ADR-0061, ADR-0125).
+  const shared = useZeroAnalyzeGrant(source, enabled && grantCapable);
   const granted = isRow(shared.grant) ? shared.grant : undefined;
   const stored = useMemo(() => granted && sharedStatus(granted.status), [granted]);
   const grant = stored && granted;
-  const withdrawn = isWithdrawal(shared.grant);
+  const withdrawn = Boolean(shared.withdrawn) || isWithdrawal(shared.grant);
   // One source answers: the grant, an outcome still waiting, the replica before its deadline, or the API.
   const answering = grant ? "grant" : isRow(shared.state) && shared.state.waiting ? "waiting"
     : shared.grant === ZERO_PENDING || shared.state === ZERO_PENDING ? "zero" : "rest";
@@ -301,7 +302,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   useEffect(() => {
     if (served) queryClient.setQueryData<number>(["analyze-board-replica", scope], /** One more count. */ (count) => (count ?? 0) + 1);
   }, [served, queryClient, scope]);
-  const key = [...boardStatusKey(board, revision, scores), ...(source.shared ? [grant ? "grant" : observed(shared.grant), observed(shared.state), epoch] : [])];
+  const key = [...boardStatusKey(board, revision, scores), ...(grantCapable ? [grant ? "grant" : observed(shared.grant), observed(shared.state), epoch] : [])];
   const asks = enabled && rest;
   // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it; while a
   // grant or waiting outcome holds the read off, the report's own ask rebuilds the shared rate instead.
@@ -317,7 +318,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     // A pending answer, any answer after a withdrawal, or one from an earlier count is never drawn in place of the next one.
-    placeholderData: (previous, query) => (withdrawn || (previous && "kind" in previous) || (source.shared && query?.queryKey.at(-1) !== epoch)
+    placeholderData: (previous, query) => (withdrawn || (previous && "kind" in previous) || (grantCapable && query?.queryKey.at(-1) !== epoch)
       ? undefined : keep(previous, query)),
     retry: boardRetry,
     enabled: readStatus,
@@ -342,8 +343,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     pending, served,
     grant, epoch,
     // A grant just taken away with no rebuild waiting, or the API's first answer after the replica answered: nothing kept is
-    // drawn until it arrives. The database leaves a waiting outcome only where no reader lost access (ADR-0061).
-    masked: (withdrawn && answering !== "waiting" && (read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
+    // drawn until it arrives. The database leaves a waiting outcome only where no reader lost access (ADR-0061, ADR-0125).
+    masked: (withdrawn && answering !== "waiting" && (answering === "zero" || read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
   };
 }
 
@@ -390,10 +391,11 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const ownJudgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, !grant);
   const delivered = grant ? grant.parts : ownParts;
   const judgeParts = grant ? (ids?.judge_board_id ? grant.judgeParts : undefined) : ownJudgeParts;
-  // Whether a rebuild shows without a reload: a shared answer read over REST is stored after its rebuild's event.
+  // Whether a rebuild shows without a reload: a stored grant read over REST is written after its rebuild's event.
   // Review finding (false for a dataset whose rows are hidden) shown invalid: with no rows the page draws no dataset board.
   // Review finding (a board given neither `rows` nor a moving `revision` never refreshes) shown invalid: both mounts pass one.
-  const refreshes = !source.shared || status.served || (!!replica && !!ids?.replicated);
+  const grantCapable = source.kind === "custom";
+  const refreshes = (!source.shared && !status.pending) || status.served || (!!replica && !!ids?.replicated);
   const assembled = useMemo(() => (ids && Array.isArray(delivered) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, delivered, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, delivered, judgeParts]);
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
@@ -428,7 +430,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const holding = !!firstView && kept?.key === keptKey && hasTaskValues(kept.read.board);
   if (holding && asked !== keptKey) setAsked(keptKey);
   const wanted = !!firstView && (holding || asked === keptKey);
-  const later = useZeroLaterParts(source, ids?.board_id, !!grant, firstView?.later, wanted);
+  const later = useZeroLaterParts(source, ids?.board_id, grant ? (grant.channel ?? "public") : false, firstView?.later, wanted);
   const full = useMemo(() => {
     if (!live || !firstView) return live;
     return Array.isArray(later) ? withLater(live, later) : undefined;
@@ -490,14 +492,14 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // that source's data, error, refusal and refetch state count, and no REST answer carries over between the viewer and a grant.
   const answering = !grant ? "viewer" : viaRest ? "fallback" : "grant";
   // Beside old parts a build is one read, however often its rows are read: a custom board's `revision` moves with each.
-  const restKey = [...board, outrun ? null : revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : source.shared ? [status.epoch] : [])] as const;
+  const restKey = [...board, outrun ? null : revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : grantCapable ? [status.epoch] : [])] as const;
   const rest = holdRefusal(queryClient, board, useQuery({
     queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
     // As with the status, the viewer's read from before the replica last answered is never drawn in place of the next one.
     placeholderData: (previous, query) => (query && query.queryKey.includes("grant") === !!grant
-      && (!!grant || !source.shared || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
+      && (!!grant || !grantCapable || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
     retry: boardRetry,
   }), viaRest && answering === "viewer");
   const queryCache = queryClient.getQueryCache();

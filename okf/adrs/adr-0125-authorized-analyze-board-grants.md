@@ -14,7 +14,14 @@ sources:
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
   - "services/api/tests/test_authorized_analyze_grants.py"
+  - "services/api/tests/test_authorized_analyze_read.py"
   - "services/api/tests/test_public_analyze_boards.py"
+  - "services/zero/src/schema.ts"
+  - "services/zero/src/queries.ts"
+  - "services/zero/publication.json"
+  - "web/src/lib/zero-reads.tsx"
+  - "web/src/data/analyze-board.ts"
+  - "web/src/components/analyze-board/analyze-board.tsx"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
@@ -99,9 +106,37 @@ resync even after `STA-1354`.
    `authorized_analyze_grants.seed_missing_authorized_asks` on `_public_asks` worker startup (not
    in the migration) so an older worker running between `migrate-database.yml` and `deploy.yml`
    cannot consume and discard the backfill before the new worker starts.
+6. **Zero, REST, and web delivery (`STA-1034-G2`).**
+   - `services/zero/src/schema.ts` and `services/zero/publication.json` publish
+     `analyze_board_grants` (relating `boardId` and `judgeBoardId` to `analyzeBoardParts`) and
+     `analyze_board_states` (no parts relation) without publishing `public_analyze_archives` or
+     any private queue/watch table.
+   - `services/zero/src/queries.ts` adds `analyzeBoards.grantSelection`, `grantView`, `grantValues`,
+     and `grantState` keyed by `(ownerKind, ownerId)` and selection, ordered by
+     `(priority asc, key asc).one()`. `authorizedGrantKeys` strips `bench:<ownerId>` and
+     `org_member:*` (`MEMBER_KEY`) whenever `ownerKind === 'benchmark'` and `ctx.keys` includes
+     `bench_owner:<ownerId>`.
+   - `services/api/src/ge_api/services/analyze_stats.py` adds `_authorized_status` and
+     `_authorized_document` behind `_public_status`/`_public_document` (skipping public lookup when
+     the loaded benchmark row is not live public), applying the identical `_authorized_grant_keys`
+     exclusion and `(priority ASC, key ASC) LIMIT 1` order. Pending `public_analyze_asks` returns
+     in `_authorized_status` are gated to `_authorized_grant_audience` (active owner or admin) so
+     sharees and organization members do not wait on asks before `STA-1034-G3` writes their rows.
+   - `web/src/lib/zero-reads.tsx` (`useZeroAnalyzeGrant`, `grantSelection`, `useZeroLaterParts`
+     `"authorized"` channel), `web/src/data/analyze-board.ts` (`include_pending=true` for all custom
+     benchmarks), and `web/src/components/analyze-board/analyze-board.tsx` read `public_*` first on
+     live public benchmarks (`source.shared`) and enable `grant*` on non-public custom benchmarks or
+     whenever the public channel settles without a grant or `waiting=true` (keeping `grantView`/
+     `grantState` mounted across proof-failed public rebuilds when pass five deletes
+     `public_analyze_states(waiting=false)`).
 
 ## Rollout boundary
 
-PR 1 (`STA-1034-G1`) ships the database schema, triggers, and worker writer without modifying
-`services/zero/src/schema.ts`, `services/zero/publication.json`, or browser reads, so it deploys
-independently of `STA-1354`. Zero publication and REST/web delivery follow in `STA-1034-G2`.
+- PR 1 (`STA-1034-G1`) shipped the database schema, triggers, and worker writer without modifying
+  Zero's publication or browser reads.
+- PR 2 (`STA-1034-G2`) adds `analyze_board_grants` and `analyze_board_states` to Zero's publication
+  (additive in-place via [ADR-0123](adr-0123-add-to-live-sync-in-place.md)), exposes
+  `analyzeBoards.grant*`, wires REST compatibility reads, and enables browser delivery for owners
+  and admins on non-public and proof-failed custom benchmarks. Shared-benchmark (`bench:<id>`),
+  organization-member (`org_member:<org_id>`), and dataset (`owner_kind = 'dataset'`) writers follow
+  in `STA-1034-G3` and `STA-1034-G4` with no further Zero publication change.

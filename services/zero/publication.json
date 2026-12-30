@@ -91,6 +91,24 @@
       ]
     },
     {
+      "table": "analyze_board_grants",
+      "columns": [
+        "board_id",
+        "computed_at",
+        "group_id",
+        "is_default",
+        "judge_board_id",
+        "judge_computed_at",
+        "key",
+        "owner_id",
+        "owner_kind",
+        "partition_id",
+        "priority",
+        "settings_id",
+        "status"
+      ]
+    },
+    {
       "table": "analyze_board_keys",
       "columns": [
         "board_id",
@@ -104,6 +122,21 @@
         "digest",
         "part",
         "value"
+      ]
+    },
+    {
+      "table": "analyze_board_states",
+      "columns": [
+        "board_id",
+        "group_id",
+        "is_default",
+        "key",
+        "owner_id",
+        "owner_kind",
+        "partition_id",
+        "priority",
+        "settings_id",
+        "waiting"
       ]
     },
     {

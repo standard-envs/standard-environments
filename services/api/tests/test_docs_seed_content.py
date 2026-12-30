@@ -694,6 +694,10 @@ def test_analyze_guide_explains_a_published_benchmarks_shared_board():
     assert "reload to see a recalculated one" in shared
     assert "takes the shared board off as soon as that change reaches it" in shared
     assert "then reads the board with your own access" in shared
+    assert (
+        "benchmark owners and admins receive their own stored authorized board over"
+        " the same live connection"
+    ) in shared
     note = _inline(_block("analyze", "analyze-metrics-note")["content"])
     assert (
         "Building this board can show between taking the old board off and storing"

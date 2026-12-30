@@ -126,11 +126,19 @@ def saved_setup(
         "owned_detail",
         AsyncMock(return_value=SimpleNamespace(benchmark=benchmark)),
     )
-    # A private benchmark has no shared answer, so both reads take the checked path.
+    # A private benchmark has no stored grant here, so both reads take the checked path.
     monkeypatch.setattr(
         analyze_stats, "_public_status", AsyncMock(return_value=(None, False))
     )
     monkeypatch.setattr(analyze_stats, "_public_document", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        analyze_stats,
+        "_authorized_status",
+        AsyncMock(return_value=(None, False, [])),
+    )
+    monkeypatch.setattr(
+        analyze_stats, "_authorized_document", AsyncMock(return_value=None)
+    )
     invisible = AsyncMock(return_value=True)
     monkeypatch.setattr(observability, "_any_inaccessible", invisible)
     read_status = AsyncMock(
@@ -140,7 +148,7 @@ def saved_setup(
     monkeypatch.setattr(
         analyze_stats,
         "_replication",
-        AsyncMock(side_effect=lambda _session, _principal, status: status),
+        AsyncMock(side_effect=lambda _session, _principal, status, **_kw: status),
     )
     return SimpleNamespace(
         app=_make_app(USER, session),

@@ -149,6 +149,7 @@ async def test_a_grant_missing_a_named_document_falls_back_to_the_checked_read(
     served = AsyncMock(return_value=b"checked")
     monkeypatch.setattr(analyze_stats, "_checked_benchmark_board", checked)
     monkeypatch.setattr(analyze_stats, "_served", served)
+    monkeypatch.setattr(analyze_stats, "viewer_run_keys", AsyncMock(return_value=[]))
     body = await analyze_stats.read_group_stats(
         _Session(rows), VIEWER, BENCHMARK, uuid4(), ""
     )
@@ -185,8 +186,9 @@ async def test_an_owed_answer_is_pending_only_for_a_read_that_asks(
     monkeypatch.setattr(analyze_stats, "_checked_benchmark_board", checked)
     monkeypatch.setattr(analyze_stats, "_status", status)
     monkeypatch.setattr(
-        analyze_stats, "_replication", AsyncMock(side_effect=lambda _s, _p, s: s)
+        analyze_stats, "_replication", AsyncMock(side_effect=lambda _s, _p, s, **_kw: s)
     )
+    monkeypatch.setattr(analyze_stats, "viewer_run_keys", AsyncMock(return_value=[]))
     found = await analyze_stats.read_group_status(
         _Session([(None, owed)]),
         VIEWER,
@@ -214,8 +216,9 @@ def _checked_path(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     )
     monkeypatch.setattr(analyze_stats, "_status", status)
     monkeypatch.setattr(
-        analyze_stats, "_replication", AsyncMock(side_effect=lambda _s, _p, s: s)
+        analyze_stats, "_replication", AsyncMock(side_effect=lambda _s, _p, s, **_kw: s)
     )
+    monkeypatch.setattr(analyze_stats, "viewer_run_keys", AsyncMock(return_value=[]))
     return status
 
 
@@ -288,6 +291,7 @@ async def test_a_default_with_no_partition_keeps_the_checked_refusal(
     )
     checked = AsyncMock(side_effect=gone)
     monkeypatch.setattr(analyze_stats, "_checked_benchmark_board", checked)
+    monkeypatch.setattr(analyze_stats, "viewer_run_keys", AsyncMock(return_value=[]))
     session = _Session([(None, False)])
     with pytest.raises(analyze_stats.AnalyzeStatsUnavailable, match="no statistics"):
         await analyze_stats.read_group_status(

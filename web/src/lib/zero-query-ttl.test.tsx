@@ -508,7 +508,9 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroBoardView("board-1", true);
     zeroReads.useZeroLaterParts({ kind: "custom", id: UUID, groupId: UUID, partitionId: null }, "board-1", false, "digest", true);
     zeroReads.useZeroLaterParts({ kind: "custom", id: UUID, groupId: UUID, partitionId: null }, "board-1", true, "digest", true);
+    zeroReads.useZeroLaterParts({ kind: "custom", id: UUID, groupId: UUID, partitionId: null }, "board-1", "authorized", "digest", true);
     zeroReads.useZeroPublicAnalyze({ kind: "custom", id: UUID, groupId: UUID, partitionId: null }, true);
+    zeroReads.useZeroAnalyzeGrant({ kind: "custom", id: UUID, groupId: UUID, partitionId: null }, true);
     zeroReads.useZeroCampaign("camp-1", true);
     zeroReads.useZeroCampaignList(true);
     zeroReads.useZeroCampaignCards(["camp-1"], true);

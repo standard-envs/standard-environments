@@ -352,6 +352,22 @@ const publicAnalyzeStates = table('publicAnalyzeStates').from('public_analyze_st
   groupId: string().from('group_id').optional(), partitionId: string().from('partition_id').optional(), isDefault: boolean().from('is_default'),
   waiting: boolean(),
 }).primaryKey('boardId');
+// An authorized audience's Analyze grant: one main board, its judge and stored status (ADR-0125, `authorized_analyze_grants.py`).
+const analyzeBoardGrants = table('analyzeBoardGrants').from('analyze_board_grants').columns({
+  boardId: string().from('board_id'), key: string(), priority: number(), ownerKind: string().from('owner_kind'),
+  ownerId: string().from('owner_id'), settingsId: string().from('settings_id').optional(),
+  groupId: string().from('group_id').optional(), partitionId: string().from('partition_id').optional(),
+  isDefault: boolean().from('is_default'), computedAt: number().from('computed_at'),
+  judgeBoardId: string().from('judge_board_id').optional(), judgeComputedAt: number().from('judge_computed_at').optional(),
+  status: json(),
+}).primaryKey('boardId', 'key');
+// An authorized audience's non-grant outcome: waiting while its board rebuilds or refused; it opens no parts.
+const analyzeBoardStates = table('analyzeBoardStates').from('analyze_board_states').columns({
+  boardId: string().from('board_id'), key: string(), priority: number(), ownerKind: string().from('owner_kind'),
+  ownerId: string().from('owner_id'), settingsId: string().from('settings_id').optional(),
+  groupId: string().from('group_id').optional(), partitionId: string().from('partition_id').optional(),
+  isDefault: boolean().from('is_default'), waiting: boolean(),
+}).primaryKey('boardId', 'key');
 // The keys a stored leaderboard page and its evidence are read through, by the page version they open (`page_keys.py`).
 const analyzePageKeys = table('analyzePageKeys').from('analyze_page_keys').columns({
   boardId: string().from('board_id'), pageId: string().from('page_id'), key: string(),
@@ -543,6 +559,10 @@ const publicAnalyzeBoardRelations = relationships(publicAnalyzeBoards, /** The s
   parts: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzeBoardParts}),
   judgeParts: many({sourceField: ['judgeBoardId'], destField: ['boardId'], destSchema: analyzeBoardParts}),
 }));
+const analyzeBoardGrantRelations = relationships(analyzeBoardGrants, /** An authorized grant's main and judge parts, under its one row. */ ({many}) => ({
+  parts: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzeBoardParts}),
+  judgeParts: many({sourceField: ['judgeBoardId'], destField: ['boardId'], destSchema: analyzeBoardParts}),
+}));
 // A stored page is read through the keys of its page version, whichever of the four tables stores it; one declaration each keeps Zero's types.
 // The match names the board with the page: a page id (`page_id_for`) hashes no table, so a group and a setup that share an id and a coverage share one.
 const leaderboardPageRelations = relationships(leaderboardPages, /** A Standard page's keys: the rows that share its board and page id. */ ({many}) => ({
@@ -667,10 +687,10 @@ export const coreSchemaTables = {
 export type CoreSchemaTables = typeof coreSchemaTables;
 
 /** Public core Zero tables; private builds append to this tuple inside one `createSchema`. */
-export const coreTables = [agentVerdictViewers, agentVerdicts, agentPickCards, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, gatewayCallDeletions, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, userPluginCredentials, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, storedDatasetRounds, storedDatasetRoundRows, completedRounds, analyzeBoardParts, analyzeBoardKeys, publicAnalyzeBoards, publicAnalyzeStates, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupActivity, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts] as const;
+export const coreTables = [agentVerdictViewers, agentVerdicts, agentPickCards, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, gatewayCallDeletions, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, userPluginCredentials, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, storedDatasetRounds, storedDatasetRoundRows, completedRounds, analyzeBoardParts, analyzeBoardKeys, publicAnalyzeBoards, publicAnalyzeStates, analyzeBoardGrants, analyzeBoardStates, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupActivity, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts] as const;
 
 /** Public core Zero relationships; private builds append to this tuple inside one `createSchema`. */
-export const coreRelationships = [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, publicAnalyzeBoardRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, storedDatasetRoundRelations, storedDatasetRoundRowRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations] as const;
+export const coreRelationships = [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, publicAnalyzeBoardRelations, analyzeBoardGrantRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, storedDatasetRoundRelations, storedDatasetRoundRowRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations] as const;
 
 type SchemaTableInput = Parameters<typeof createSchema>[0]['tables'][number];
 type SchemaRelationshipInput = NonNullable<Parameters<typeof createSchema>[0]['relationships']>[number];

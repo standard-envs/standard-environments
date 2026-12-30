@@ -29,8 +29,10 @@ from ge_api.db.read_each import reading
 from ge_api.db.tables import (
     AnalyzeBoardCell,
     AnalyzeBoardConfig,
+    AnalyzeBoardGrant,
     AnalyzeBoardKey,
     AnalyzeBoardPart,
+    AnalyzeBoardState,
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
@@ -226,6 +228,8 @@ from ge_api.services.pass_timing import (
 # scheduler loads the score projection, which loads neither this module nor it.
 from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_visibility import (
+    EVIDENCE_KEY,
+    MEMBER_KEY,
     counted_trials,
     viewer_run_keys,
 )
@@ -5257,6 +5261,93 @@ def _live_public(benchmark_id: UUID) -> sa.ColumnElement[bool]:
     )
 
 
+def _is_live_public_row(benchmark: Any) -> bool:
+    """Whether an already-loaded benchmark row can hold a live public grant."""
+    if not hasattr(benchmark, "visibility"):
+        return True
+    return (
+        benchmark.visibility == "public"
+        and getattr(benchmark, "archived_at", None) is None
+        and getattr(benchmark, "deletion_started_at", None) is None
+    )
+
+
+def _live_benchmark(benchmark_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether *benchmark_id* exists and has not started deletion."""
+    return sa.exists().where(
+        CustomBenchmark.benchmark_id == benchmark_id,
+        CustomBenchmark.deletion_started_at.is_(None),
+    )
+
+
+def _authorized_grant_keys(benchmark_id: UUID, held: Sequence[str]) -> list[str]:
+    """Viewer keys eligible for `analyze_board_grants` / `analyze_board_states`,
+    excluding sharee and org-member keys for the benchmark's owner (ADR-0125)."""
+    if f"bench_owner:{benchmark_id}" not in held:
+        return list(held)
+    share_key = f"bench:{benchmark_id}"
+    return [key for key in held if key != share_key and not key.startswith(MEMBER_KEY)]
+
+
+def _authorized_grant_audience(
+    principal: Principal, benchmark: Any, keys: Sequence[str]
+) -> bool:
+    """Whether the authorized grants writer emits outcomes for *principal*."""
+    owner_id = getattr(benchmark, "owner_id", None)
+    return EVIDENCE_KEY in keys or (
+        owner_id is not None
+        and principal.user_id == owner_id
+        and f"user:{principal.user_id}" in keys
+    )
+
+
+def _selection_boards(
+    benchmark_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> sa.Select[Any] | None:
+    """Board-id subquery for an explicitly named setup or partition, else None."""
+    if settings_id is not None:
+        return sa.select(AnalyzeModelStats.board_id).where(
+            AnalyzeModelStats.benchmark_id == benchmark_id,
+            AnalyzeModelStats.settings_id == settings_id,
+        )
+    if partition_id:
+        return sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark_id,
+            AnalyzeGroupStats.group_id == group_id,
+            AnalyzeGroupStats.partition_id == partition_id,
+        )
+    return None
+
+
+def _authorized_row(
+    table: type[AnalyzeBoardGrant] | type[AnalyzeBoardState],
+    benchmark_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+    keys: Sequence[str],
+) -> sa.ColumnElement[bool]:
+    """A live custom benchmark selection's authorized grant or state predicate."""
+    chosen = (
+        table.settings_id == settings_id
+        if settings_id is not None
+        else sa.and_(
+            table.group_id == group_id,
+            table.partition_id == partition_id if partition_id else table.is_default,
+        )
+    )
+    return sa.and_(
+        table.owner_kind == "benchmark",
+        table.owner_id == benchmark_id,
+        table.key == sa.any_(text_array(keys)),
+        chosen,
+        _live_benchmark(benchmark_id),
+    )
+
+
 async def _public_status(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -5272,18 +5363,7 @@ async def _public_status(
     owed: sa.ColumnElement[bool] = sa.exists().where(
         _public_row(PublicAnalyzeState, *chosen), PublicAnalyzeState.waiting
     )
-    boards = None
-    if settings_id is not None:
-        boards = sa.select(AnalyzeModelStats.board_id).where(
-            AnalyzeModelStats.benchmark_id == benchmark_id,
-            AnalyzeModelStats.settings_id == settings_id,
-        )
-    elif partition_id:
-        boards = sa.select(AnalyzeGroupStats.board_id).where(
-            AnalyzeGroupStats.benchmark_id == benchmark_id,
-            AnalyzeGroupStats.group_id == group_id,
-            AnalyzeGroupStats.partition_id == partition_id,
-        )
+    boards = _selection_boards(benchmark_id, group_id, partition_id, settings_id)
     if boards is not None:
         owed = sa.or_(_asked(boards, benchmark_id), owed)
     grant = sa.select(PublicAnalyzeBoard.status).where(
@@ -5304,6 +5384,92 @@ async def _public_status(
     return None, bool(found.one()[0])
 
 
+async def _authorized_status(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+    include_pending: bool,
+) -> tuple[dict[str, Any] | None, bool, list[str]]:
+    """Read a custom selection's highest-priority authorized grant or owed state."""
+    held = await viewer_run_keys(session, principal)
+    keys = _authorized_grant_keys(benchmark.benchmark_id, held)
+    if not keys:
+        return None, False, held
+    benchmark_id = benchmark.benchmark_id
+    grant = (
+        sa.select(AnalyzeBoardGrant.status)
+        .where(
+            _authorized_row(
+                AnalyzeBoardGrant,
+                benchmark_id,
+                group_id,
+                partition_id,
+                settings_id,
+                keys,
+            )
+        )
+        .order_by(AnalyzeBoardGrant.priority.asc(), AnalyzeBoardGrant.key.asc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    state_waiting = (
+        sa.select(AnalyzeBoardState.waiting)
+        .where(
+            _authorized_row(
+                AnalyzeBoardState,
+                benchmark_id,
+                group_id,
+                partition_id,
+                settings_id,
+                keys,
+            )
+        )
+        .order_by(AnalyzeBoardState.priority.asc(), AnalyzeBoardState.key.asc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    audience = include_pending and _authorized_grant_audience(
+        principal, benchmark, keys
+    )
+    boards = (
+        _selection_boards(benchmark_id, group_id, partition_id, settings_id)
+        if audience
+        else None
+    )
+    asked_expr: sa.ColumnElement[bool] = (
+        sa.exists().where(
+            PublicAnalyzeAsk.board_id.in_(boards), _live_benchmark(benchmark_id)
+        )
+        if boards is not None
+        else sa.literal(False)
+    )
+    status, waiting, asked = (
+        await session.execute(sa.select(grant, state_waiting, asked_expr))
+    ).one()
+    if status is not None:
+        return status, False, held
+    if waiting is True or (waiting is None and bool(asked)):
+        return None, True, held
+    if not audience or waiting is False or boards is not None or group_id is None:
+        return None, False, held
+    try:
+        picked, _ = await benchmark_partition(session, benchmark, group_id, None)
+    except AnalyzeStatsUnavailable:
+        return None, False, held
+    found = await session.execute(
+        sa.select(
+            sa.exists().where(
+                PublicAnalyzeAsk.board_id.in_([picked.board_id]),
+                _live_benchmark(benchmark_id),
+            )
+        )
+    )
+    return None, bool(found.one()[0]), held
+
+
 def _asked(boards: Any, benchmark_id: UUID) -> sa.ColumnElement[bool]:
     """Whether one of *boards* holds an ask while its benchmark is live and public."""
     return sa.exists().where(
@@ -5311,27 +5477,10 @@ def _asked(boards: Any, benchmark_id: UUID) -> sa.ColumnElement[bool]:
     )
 
 
-async def _public_document(
-    session: AsyncSession,
-    benchmark_id: UUID,
-    group_id: UUID | None,
-    partition_id: str | None,
-    settings_id: UUID | None,
+async def _grant_document_from_cte(
+    session: AsyncSession, grant: sa.CTE
 ) -> bytes | None:
-    """The selection's shared board and pairing as JSON, its status and part texts read
-    in one statement; None without a grant or a named document, for the checked read."""
-    row = _public_row(
-        PublicAnalyzeBoard, benchmark_id, group_id, partition_id, settings_id
-    )
-    grant = (
-        sa.select(
-            PublicAnalyzeBoard.board_id,
-            PublicAnalyzeBoard.judge_board_id,
-            PublicAnalyzeBoard.status,
-        )
-        .where(row)
-        .cte("grant")
-    )
+    """Splice one grant CTE's stored status and main/judge part texts as JSON."""
     ids = sa.select(grant.c.board_id).union_all(sa.select(grant.c.judge_board_id))
     texts = document_parts(ids, (), sa.cast(AnalyzeBoardPart.content, sa.Text))
     head = sa.select(
@@ -5356,6 +5505,66 @@ async def _public_document(
     return _spliced(status, parts, {}, {})
 
 
+async def _public_document(
+    session: AsyncSession,
+    benchmark_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> bytes | None:
+    """The selection's shared board and pairing as JSON, its status and part texts read
+    in one statement; None without a grant or a named document, for the checked read."""
+    row = _public_row(
+        PublicAnalyzeBoard, benchmark_id, group_id, partition_id, settings_id
+    )
+    grant = (
+        sa.select(
+            PublicAnalyzeBoard.board_id,
+            PublicAnalyzeBoard.judge_board_id,
+            PublicAnalyzeBoard.status,
+        )
+        .where(row)
+        .cte("grant")
+    )
+    return await _grant_document_from_cte(session, grant)
+
+
+async def _authorized_document(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> bytes | None:
+    """Read a custom selection's highest-priority authorized grant and part texts."""
+    held = await viewer_run_keys(session, principal)
+    keys = _authorized_grant_keys(benchmark_id, held)
+    if not keys:
+        return None
+    grant = (
+        sa.select(
+            AnalyzeBoardGrant.board_id,
+            AnalyzeBoardGrant.judge_board_id,
+            AnalyzeBoardGrant.status,
+        )
+        .where(
+            _authorized_row(
+                AnalyzeBoardGrant,
+                benchmark_id,
+                group_id,
+                partition_id,
+                settings_id,
+                keys,
+            )
+        )
+        .order_by(AnalyzeBoardGrant.priority.asc(), AnalyzeBoardGrant.key.asc())
+        .limit(1)
+        .cte("grant")
+    )
+    return await _grant_document_from_cte(session, grant)
+
+
 async def read_group_stats(
     session: AsyncSession,
     principal: Principal,
@@ -5364,13 +5573,19 @@ async def read_group_stats(
     partition_id: str | None,
     settings_id: UUID | None = None,
 ) -> bytes:
-    """A selection's stored board and judge pairing as JSON: a public grant's shared
-    answer, else refused to a viewer missing a trial or run, hidden tasks aliased."""
-    shared = await _public_document(
-        session, benchmark.benchmark_id, group_id, partition_id, settings_id
+    """A selection's stored board and judge pairing as JSON: a public or authorized
+    grant's answer, else refused to a viewer missing a trial or run, hidden aliased."""
+    if _is_live_public_row(benchmark):
+        shared = await _public_document(
+            session, benchmark.benchmark_id, group_id, partition_id, settings_id
+        )
+        if shared is not None:
+            return shared
+    granted = await _authorized_document(
+        session, principal, benchmark.benchmark_id, group_id, partition_id, settings_id
     )
-    if shared is not None:
-        return shared
+    if granted is not None:
+        return granted
     return await _served(
         session,
         principal,
@@ -5391,14 +5606,28 @@ async def read_group_status(
     *,
     include_pending: bool = False,
 ) -> dict[str, Any]:
-    """A selection's board status: a public grant's shared status, `{"kind": "pending"}`
-    when asked while it is owed, else the board read's ids, flags and regrades."""
-    shared, owed = await _public_status(
-        session, benchmark, group_id, partition_id, settings_id, include_pending
+    """A selection's board status: a public or authorized grant's stored status,
+    `{"kind": "pending"}` when owed, else the board read's ids, flags and regrades."""
+    if _is_live_public_row(benchmark):
+        shared, owed = await _public_status(
+            session, benchmark, group_id, partition_id, settings_id, include_pending
+        )
+        if shared is not None:
+            return await _replication(session, principal, shared)
+        if include_pending and owed:
+            return {"kind": "pending"}
+    granted, auth_owed, held = await _authorized_status(
+        session,
+        principal,
+        benchmark,
+        group_id,
+        partition_id,
+        settings_id,
+        include_pending,
     )
-    if shared is not None:
-        return await _replication(session, principal, shared)
-    if include_pending and owed:
+    if granted is not None:
+        return await _replication(session, principal, granted, held=held)
+    if include_pending and auth_owed:
         return {"kind": "pending"}
     return await _replication(
         session,
@@ -5410,6 +5639,7 @@ async def read_group_status(
                 session, principal, benchmark, group_id, partition_id, settings_id
             ),
         ),
+        held=held,
     )
 
 
@@ -5736,21 +5966,25 @@ async def _checked_dataset_board(
 
 
 async def _replication(
-    session: AsyncSession, principal: Principal, status: dict[str, Any]
+    session: AsyncSession,
+    principal: Principal,
+    status: dict[str, Any],
+    *,
+    held: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """*status* with whether Zero serves its board and pairing to *principal*, so the
     page waits for the replica only when a stored key of each is one it holds."""
     ids = {UUID(status["board_id"])}
     if status["judge_board_id"]:
         ids.add(UUID(status["judge_board_id"]))
-    held = await viewer_run_keys(session, principal)
+    keys = list(held) if held is not None else await viewer_run_keys(session, principal)
     # Review finding (a stored key serves a board the live rule now refuses) stands as
     # planned (STA-69, "Narrowed run rows"): one run-pass commit rewrites a narrowed
     # trial's keys and its boards', where the endpoint's recheck took up to 5 s, and
     # the caller's read rule has already passed here.
     served = sa.select(AnalyzeBoardKey.board_id).where(
         AnalyzeBoardKey.board_id == sa.any_(uuid_array(list(ids))),
-        AnalyzeBoardKey.key == sa.any_(text_array(held)),
+        AnalyzeBoardKey.key == sa.any_(text_array(keys)),
     )
     replicated = ids <= set(await session.scalars(served))
     parts_digest = (

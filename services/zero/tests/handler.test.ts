@@ -462,6 +462,43 @@ test('a public selection naming a board, both a setup and a group, or neither is
   }
 });
 
+test('an authorized selection opens its grant and state in priority order with bench_owner exclusion', async () => {
+  const ownerKeys = [...KEYS, `bench_owner:${benchmarkId}`, `bench:${benchmarkId}`, 'bench:other', 'org_member:org-1', 'audience:evidence'];
+  const expectedKeys = ownerKeys.filter(/** Owner drops own share and org-member keys. */ key => key !== `bench:${benchmarkId}` && !key.startsWith('org_member:'));
+  for (const [args, guards] of [
+    [{ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId}, [['settings_id', '=', taskId]]],
+    [{ownerKind: 'benchmark', ownerId: benchmarkId, groupId: taskId}, [['group_id', '=', taskId], ['is_default', '=', true]]],
+    [{ownerKind: 'benchmark', ownerId: benchmarkId, groupId: taskId, partitionId: ''}, [['group_id', '=', taskId], ['is_default', '=', true]]],
+    [{ownerKind: 'benchmark', ownerId: benchmarkId, groupId: taskId, partitionId: 'p-1'}, [['group_id', '=', taskId], ['partition_id', '=', 'p-1']]],
+  ] as const) {
+    for (const [name, table] of [['analyzeBoards.grantSelection', 'analyze_board_grants'], ['analyzeBoards.grantView', 'analyze_board_grants'],
+      ['analyzeBoards.grantValues', 'analyze_board_grants'], ['analyzeBoards.grantState', 'analyze_board_states']] as const) {
+      const response = await handleRequest(request(name, args), access(ownerKeys));
+      assert.equal(response.status, 200, name);
+      const ast = (await response.json()).queries[0].ast as QueryAST & {limit?: number; orderBy?: [string, string][]; related?: NonNullable<Predicate['related']>[]};
+      assert.equal(ast.table, table, name);
+      requireScalar(ast, 'owner_kind', '=', 'benchmark');
+      requireScalar(ast, 'owner_id', '=', benchmarkId);
+      for (const [column, op, value] of guards) requireScalar(ast, column, op, value);
+      requireScalar(ast, 'key', 'IN', expectedKeys);
+      assert.deepEqual(ast.orderBy?.slice(0, 2), [['priority', 'asc'], ['key', 'asc']], name);
+      assert.equal(ast.limit, 1, name);
+      if (name === 'analyzeBoards.grantState') assert.equal(ast.related, undefined);
+      else assert.ok((ast.related ?? []).some(/** Parts follow the grant row. */ item => item.subquery.table === 'analyze_board_parts'), name);
+    }
+  }
+  for (const name of ['analyzeBoards.grantSelection', 'analyzeBoards.grantView', 'analyzeBoards.grantValues', 'analyzeBoards.grantState']) {
+    for (const bad of [
+      {ownerKind: 'benchmark', ownerId: benchmarkId, boardId: taskId},
+      {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId, groupId: taskId},
+      {ownerKind: 'other', ownerId: benchmarkId, settingsId: taskId},
+      {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId, key: 'user:x'},
+    ]) {
+      assert.equal((await handleRequest(request(name, bad), unread)).status, 400, `${name} ${JSON.stringify(bad)}`);
+    }
+  }
+});
+
 for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'analyze_model_stats'], ['leaderboards.datasetModelPage', 'dataset', 'analyze_dataset_model_stats']] as const) {
   test(`${query} reads its ${owner} setup's stored page by the page's stored keys`, /** The setup's row in its owner kind's table, key-matched. */ async () => {
     const response = await handleRequest(request(query, {settingsId: taskId}));
@@ -638,7 +675,9 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}},
     {name: 'analyzeBoards.view', args: {boardId: taskId}}, {name: 'analyzeBoards.values', args: {boardId: taskId}},
     {name: 'analyzeBoards.publicView', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicValues', args: {benchmarkId, settingsId: taskId}},
-    {name: 'analyzeBoards.publicSelection', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicState', args: {benchmarkId, groupId: taskId}}, {name: 'viewer.generation', args: {}},
+    {name: 'analyzeBoards.publicSelection', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicState', args: {benchmarkId, groupId: taskId}},
+    {name: 'analyzeBoards.grantView', args: {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.grantValues', args: {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId}},
+    {name: 'analyzeBoards.grantSelection', args: {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.grantState', args: {ownerKind: 'benchmark', ownerId: benchmarkId, groupId: taskId}}, {name: 'viewer.generation', args: {}},
     {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'apiKeys.runs', args: {prefix: 'key-a'}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
     {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}},
@@ -701,7 +740,7 @@ test('a key taken from the stored list between two transforms is gone from the s
       }
       const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
       if (viaExists.length > 0) return viaExists;
-      return ['benchmark_facet_viewer_only_counts', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states'].includes(ast.table)
+      return ['benchmark_facet_viewer_only_counts', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states', 'analyze_board_grants', 'analyze_board_states'].includes(ast.table)
         ? conjuncts(ast.where)
           .filter(/** Match a direct root `key IN` filter on a key-rooted read. */ c => c.type === 'simple' && c.op === 'IN' && c.left?.name === 'key')
           .map(/** Extract the viewer key list tested on the root table. */ c => c.right?.value)
