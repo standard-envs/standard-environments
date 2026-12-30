@@ -1,0 +1,98 @@
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:57.334120Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed reader storage, permission, pass order, wake and publication passages against revision 881ae12f63b4, the ORM, flag renderer, ordinary_reader, run_group_membership, page evidence writer and Zero publication. Exercised PostgreSQL 18.7 locally with seeded watches and grants. Other sections were not reread."
+  details: "Document reader withdrawal, flags and evidence cleanup. Worker publication and Zero delivery remain separate."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:57.334120Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed reader storage, permission, pass order, wake and publication passages against revision 881ae12f63b4, the ORM, flag renderer, ordinary_reader, run_group_membership, page evidence writer and Zero publication. Exercised PostgreSQL 18.7 locally with seeded watches and grants. Other sections were not reread."
+  details: "Document reader withdrawal, flags and evidence cleanup. Worker publication and Zero delivery remain separate."
+- note: "okf/adrs/adr-0129-reader-page-grants.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:57.334120Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed reader storage, permission, pass order, wake and publication passages against revision 881ae12f63b4, the ORM, flag renderer, ordinary_reader, run_group_membership, page evidence writer and Zero publication. Exercised PostgreSQL 18.7 locally with seeded watches and grants. Other sections were not reread."
+  details: "Document reader withdrawal, flags and evidence cleanup. Worker publication and Zero delivery remain separate."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:57.334120Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed reader storage, permission, pass order, wake and publication passages against revision 881ae12f63b4, the ORM, flag renderer, ordinary_reader, run_group_membership, page evidence writer and Zero publication. Exercised PostgreSQL 18.7 locally with seeded watches and grants. Other sections were not reread."
+  details: "Document reader withdrawal, flags and evidence cleanup. Worker publication and Zero delivery remain separate."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:57.334120Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed reader storage, permission, pass order, wake and publication passages against revision 881ae12f63b4, the ORM, flag renderer, ordinary_reader, run_group_membership, page evidence writer and Zero publication. Exercised PostgreSQL 18.7 locally with seeded watches and grants. Other sections were not reread."
+  details: "Document reader withdrawal, flags and evidence cleanup. Worker publication and Zero delivery remain separate."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:57.334120Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed reader storage, permission, pass order, wake and publication passages against revision 881ae12f63b4, the ORM, flag renderer, ordinary_reader, run_group_membership, page evidence writer and Zero publication. Exercised PostgreSQL 18.7 locally with seeded watches and grants. Other sections were not reread."
+  details: "Document reader withdrawal, flags and evidence cleanup. Worker publication and Zero delivery remain separate."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "codex/sta-881-r2"
+  at: "2026-12-30T16:15:58.839141Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the Analyze board, Zero sync, live events, table exports, test_public_analyze_boards.py, settle_public_analyze and reader table names. Did not reread these notes in full."
+  details: "The new reader projection uses separate tables. The tests replay the existing owner settlement chain through the reader revision."

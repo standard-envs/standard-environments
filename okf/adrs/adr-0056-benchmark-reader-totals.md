@@ -7,6 +7,7 @@ tags: [adr, leaderboard, custom-benchmarks, permissions]
 status: stable
 timestamp: "2026-12-17"
 sources:
+  - "services/api/migrations/versions/20261230_reader_page_grants.py"
   - "services/api/src/ge_api/services/benchmark_reader_totals.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_totals.py"
@@ -311,6 +312,10 @@ record holds the parts later PRs build on.
     The response uses the reader row's time and names the corresponding owner
     partition's build when it exists. Evidence restore, filtering, sorting and paging
     use the same read helpers as Model.
+
+13. **Reader grants have their own withdrawal rule.** [ADR-0129](adr-0129-reader-page-grants.md)
+    records the database contract for direct shares on Standard and Model pages.
+    The read-time checks in decisions 11 and 12 still apply to REST.
 
 ## Consequences
 

@@ -1803,6 +1803,11 @@ step leaves the stored rows alone.
   at the manifest's generations. `ask_owed_rebuilds` asks for a pass if that count differs
   from the saved group count, using one for a benchmark with no saved definitions.
 
+Both reader tables now follow the owner tables in the queue and mark flag
+functions. Deleting a reader row calls `analyze_board_parts_drop`. Replacing a
+page on the same board removes evidence parts for the old version and keeps
+the board mark. See [ADR-0129](../adrs/adr-0129-reader-page-grants.md).
+
 ## Tool names, judges and sectors (2026-11-04)
 
 The board build adds three sections to the document, and the status read adds one.

@@ -17,6 +17,7 @@ from ge_api.services.campaign_keys import (
     settle_functions_sql,
 )
 from ge_api.services.stored_page_flags import (
+    OWNER_PAGE_TABLES,
     STORED_PAGE_TABLES,
     stored_page_flag_downgrade_sql,
     stored_page_flag_sql,
@@ -91,8 +92,18 @@ def test_the_installed_functions_and_triggers_are_the_ones_this_module_states() 
     wave1.op = MagicMock()
     wave1.upgrade()
     ran_up = [call.args[0] for call in wave1.op.execute.call_args_list]
-    expected_up = [*settle_functions_sql(), *stored_page_flag_sql()]
+    expected_up = [*settle_functions_sql(), *stored_page_flag_sql(readers=False)]
     assert ran_up == expected_up
+
+    reader = _load_migration(
+        WAVE1_MIGRATION.with_name("20261230_reader_page_grants.py")
+    )
+    reader.op = MagicMock()
+    reader.upgrade()
+    installed = [call.args[0] for call in reader.op.execute.call_args_list]
+    assert [sql for sql in installed if "FUNCTION refresh_stored_page_" in sql] == list(
+        stored_page_flag_sql()
+    )
 
     wave1.op = MagicMock()
     wave1.downgrade()
@@ -117,10 +128,10 @@ def test_the_migration_names_the_test_that_holds_its_copy_equal() -> None:
 
 
 def test_stored_page_tables_cover_every_board_owner_with_page_flags() -> None:
-    """`STORED_PAGE_TABLES` covers every `BOARD_OWNERS` table holding stored-page flags
+    """`OWNER_PAGE_TABLES` covers every `BOARD_OWNERS` table holding stored-page flags
     and matches revision `9c4e7a2d5f18`'s lock order."""
     prior_flags = _load_migration(PRIOR_FLAG_MIGRATION)
-    assert tuple(prior_flags._TABLES) == STORED_PAGE_TABLES
+    assert tuple(prior_flags._TABLES) == OWNER_PAGE_TABLES
 
     expected = {
         table.__tablename__
@@ -128,12 +139,12 @@ def test_stored_page_tables_cover_every_board_owner_with_page_flags() -> None:
         for table in owner.tables
         if hasattr(table, "scores_updating") and hasattr(table, "page_id")
     }
-    assert set(STORED_PAGE_TABLES) == expected
+    assert set(OWNER_PAGE_TABLES) == expected
 
 
 def test_flag_functions_settle_campaign_keys_before_every_stored_page_update() -> None:
     """Both flag functions call `settle_campaign_keys_for_tx(txid_current())` before all
-    four stored-page table updates while keeping per-task `OFFSET 0` queue probes."""
+    six stored-page table updates while keeping per-task `OFFSET 0` queue probes."""
     settle_for_tx, settle_trigger = settle_functions_sql()
     queue_fn, mark_fn = stored_page_flag_sql()
 
@@ -156,3 +167,19 @@ def test_flag_functions_settle_campaign_keys_before_every_stored_page_update() -
         assert _body_actions(fn_sql) == expected_actions
         assert "OFFSET 0" in fn_sql
         assert "IS DISTINCT FROM" in fn_sql
+
+
+def test_both_reader_pages_follow_owner_flags_in_each_pass_one_callback() -> None:
+    """The queue and mark each update both reader tables after the owner locks."""
+    from ge_api.db.tables import AnalyzeReaderGroupStats, AnalyzeReaderModelStats
+
+    owners = _load_migration(PRIOR_FLAG_MIGRATION)._TABLES
+    readers = [
+        AnalyzeReaderGroupStats.__tablename__,
+        AnalyzeReaderModelStats.__tablename__,
+    ]
+    for ddl in stored_page_flag_sql():
+        assert _body_actions(ddl) == [
+            ("call", "settle_campaign_keys_for_tx(txid_current())"),
+            *(("update", table) for table in [*owners, *readers]),
+        ]

@@ -7,6 +7,7 @@ tags: [adr, database, postgres, triggers, locking, campaigns, leaderboard]
 status: stable
 timestamp: "2026-12-16"
 sources:
+  - "services/api/migrations/versions/20261230_reader_page_grants.py"
   - "services/api/migrations/versions/20261230_authorized_benchmark_rounds.py"
   - "services/api/src/ge_api/services/harbor_dataset_publish.py"
   - "services/api/src/ge_api/services/analysis_deletion.py"
@@ -61,7 +62,9 @@ later locks and writes, breaking the commit-end lock order.
      `refresh_stored_page_mark_flag()` (`analyze_board_parts`, `stored_page_flags.py`) invoke
      `PERFORM settle_campaign_keys_for_tx(txid_current());` before updating any stored-page table
      (`analyze_group_stats`, `analyze_model_stats`, `analyze_dataset_model_stats`,
-     `analyze_dataset_stats`). Trigger-name ordering cannot enforce this across distinct source
+     `analyze_dataset_stats`, followed since `881ae12f63b4` by
+     `analyze_reader_group_stats` and `analyze_reader_model_stats`).
+     Trigger-name ordering cannot enforce this across distinct source
      tables because PostgreSQL executes deferred triggers in FIFO statement-enqueue order, and
      deferring page flags to pass 2 via a new pending table would collide with
      `stored_dataset_rounds_settle`. Factoring `settle_campaign_keys_for_tx` guarantees campaign
@@ -88,7 +91,10 @@ later locks and writes, breaking the commit-end lock order.
      order within an independent namespace, recomputes from the three participant sources in a
      separate fresh `READ COMMITTED` statement after waiting, and updates FK-free `campaign_viewers`.
    - **Pass 5 (public and authorized Analyze boards, STA-1034)** takes a separate transaction
-     advisory lock `(1034, 1)` after four marker hops. In a fresh READ COMMITTED statement
+     advisory lock `(1034, 1)` after four marker hops. Since `881ae12f63b4`, a separate
+     statement under that lock handles reader withdrawals and requests before the
+     owner projections ([ADR-0129](adr-0129-reader-page-grants.md)).
+     In a fresh READ COMMITTED statement
      `settle_public_analyze` withdraws changed grants from `public_analyze_boards` and
      `analyze_board_grants`, deletes asked boards' denied outcomes (revision `1e2ab0933b2e`),
      swaps grants changed only by a rebuild for `waiting=true` outcomes (revision `5b0e71c4da92`),

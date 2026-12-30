@@ -946,7 +946,11 @@ def _installed(monkeypatch: pytest.MonkeyPatch, step: str = "") -> dict[str, str
     loaded: list[tuple[Path, dict[str, Any]]] = []
     for path in sorted(versions.glob("*.py")):
         source = path.read_text()
-        if "public_analyze_pending" in source or "settle_public_analyze" in source:
+        if (
+            "public_analyze_pending" in source
+            or "settle_public_analyze" in source
+            or path.name == "20261216_ordered_wave1_keys_before_flags.py"
+        ):
             loaded.append((path, run_path(str(path))))
     # Replay in Alembic dependency order when two same-day revisions chain onto each
     # other regardless of lexical filename order.
@@ -1249,15 +1253,17 @@ def test_only_a_figures_only_change_to_a_standing_ask_leaves_access_alone(
     assert numbers.access.identity is not None and not numbers.board_id.foreign_keys
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "20261224_public_analyze_rebuild_waits.py",
-        "20261224_public_analyze_settle_access.py",
-        "20261230_authorized_analyze_board_grants.py",
-        "20261230_shared_analyze_grants.py",
-    ],
+_SETTLEMENT_CHAIN = (
+    "20261224_public_analyze_rebuild_waits.py",
+    "20261224_public_analyze_settle_access.py",
+    "20261230_authorized_analyze_board_grants.py",
+    "20261230_shared_analyze_grants.py",
+    "20261230_dataset_analyze_board_grants.py",
+    "20261230_reader_page_grants.py",
 )
+
+
+@pytest.mark.parametrize("name", _SETTLEMENT_CHAIN)
 def test_a_settlement_downgrade_restores_each_installed_body(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1265,14 +1271,8 @@ def test_a_settlement_downgrade_restores_each_installed_body(
     from pathlib import Path
 
     glob = Path.glob
-    chain = (
-        "20261224_public_analyze_rebuild_waits.py",
-        "20261224_public_analyze_settle_access.py",
-        "20261230_authorized_analyze_board_grants.py",
-        "20261230_shared_analyze_grants.py",
-    )
     # A revision is taken down only once those after it are.
-    hidden = set(chain[chain.index(name) + 1 :])
+    hidden = set(_SETTLEMENT_CHAIN[_SETTLEMENT_CHAIN.index(name) + 1 :])
     monkeypatch.setattr(
         Path,
         "glob",

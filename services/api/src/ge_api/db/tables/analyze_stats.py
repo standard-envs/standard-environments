@@ -388,6 +388,48 @@ class PublicAnalyzeMarker(Base):
     stage: Mapped[int] = mapped_column(sa.SmallInteger, primary_key=True)
 
 
+class AnalyzeReaderPageGrant(Base):
+    """A direct share's selection of a versioned ordinary-reader page."""
+
+    __tablename__ = "analyze_reader_page_grants"
+    __table_args__ = (
+        sa.Index(
+            "ix_analyze_reader_page_grants_selection",
+            "benchmark_id",
+            "settings_id",
+            "group_id",
+            "partition_id",
+        ),
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    page_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    settings_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    partition_id: Mapped[str | None] = mapped_column(sa.Text)
+    is_default: Mapped[bool] = mapped_column(sa.Boolean)
+    group_position: Mapped[int | None] = mapped_column(sa.Integer)
+    updating: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+
+
+class AnalyzeReaderPageInput(Base):
+    """One private dependency of a granted or withheld reader page."""
+
+    __tablename__ = "analyze_reader_page_inputs"
+    __table_args__ = (sa.Index("ix_analyze_reader_page_inputs_board", "board_id"),)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
+class AnalyzeReaderPageAsk(Base):
+    """The latest request to reconsider a reader page's grant."""
+
+    __tablename__ = "analyze_reader_page_asks"
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    generation: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity())
+
+
 class AnalyzePageKey(Base):
     """One key a stored leaderboard page carries, by its board and page version; an
     account reads the page and its evidence when its stored list holds one."""
