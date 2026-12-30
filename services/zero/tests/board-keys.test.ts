@@ -214,3 +214,81 @@ test('a withdrawn grant empties the open shared first view and values', () => {
   assert.deepEqual(shown, {publicView: [FIRST.length, 0], publicValues: [LATER.length, 0]});
   for (const view of views) view.destroy();
 });
+
+const GRANT_SELECTION = {ownerKind: 'benchmark', ownerId: BENCHMARK, groupId: GROUP, partitionId: null};
+
+/** `sharedReplica` extended with `analyzeBoardGrants` and `analyzeBoardStates` rows across priorities 1..4. */
+function authorizedReplica(): {db: Database; delegate: QueryDelegate} {
+  const {db, delegate} = sharedReplica();
+  db.exec('CREATE TABLE "analyzeBoardGrants" ("boardId" TEXT, "key" TEXT, "priority" INTEGER, "ownerKind" TEXT, "ownerId" TEXT, "settingsId" TEXT, "groupId" TEXT, "partitionId" TEXT, "isDefault" INTEGER, "computedAt" REAL, "judgeBoardId" TEXT, "judgeComputedAt" REAL, "status" TEXT, PRIMARY KEY ("boardId", "key"))');
+  db.exec('CREATE TABLE "analyzeBoardStates" ("boardId" TEXT, "key" TEXT, "priority" INTEGER, "ownerKind" TEXT, "ownerId" TEXT, "settingsId" TEXT, "groupId" TEXT, "partitionId" TEXT, "isDefault" INTEGER, "waiting" INTEGER, PRIMARY KEY ("boardId", "key"))');
+  const insertGrant = db.prepare('INSERT INTO "analyzeBoardGrants" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, 1, ?, 1, ?)');
+  insertGrant.run(OPEN, 'user:owner', 1, 'benchmark', BENCHMARK, GROUP, 'p-1', JUDGE, '{"who":"owner"}');
+  insertGrant.run(OPEN, 'audience:evidence', 2, 'benchmark', BENCHMARK, GROUP, 'p-1', JUDGE, '{"who":"admin"}');
+  insertGrant.run(OPEN, `bench:${BENCHMARK}`, 3, 'benchmark', BENCHMARK, GROUP, 'p-1', JUDGE, '{"who":"sharee"}');
+  insertGrant.run(OPEN, 'org_member:org-1', 4, 'benchmark', BENCHMARK, GROUP, 'p-1', JUDGE, '{"who":"member"}');
+  return {db, delegate};
+}
+
+/** Priority ordering ensures admin-owners and multi-key viewers deterministically receive their highest-priority grant. */
+test('authorized grants and states select deterministically by priority and enforce bench_owner exclusion', async () => {
+  const {db, delegate} = authorizedReplica();
+  const adminOwner = await delegate.run(asked('grantView', GRANT_SELECTION, ['audience:evidence', 'user:owner', 'org_member:org-1'])) as any;
+  assert.equal(adminOwner?.key, 'user:owner');
+  assert.deepEqual(names(adminOwner?.parts), FIRST);
+  assert.ok(adminOwner?.judgeParts?.length);
+
+  const nonOwnerAdmin = await delegate.run(asked('grantView', GRANT_SELECTION, ['audience:evidence', 'user:other-admin', 'org_member:org-1'])) as any;
+  assert.equal(nonOwnerAdmin?.key, 'audience:evidence');
+
+  const dualShareeMember = await delegate.run(asked('grantView', GRANT_SELECTION, ['user:sharee', `bench:${BENCHMARK}`, 'org_member:org-1'])) as any;
+  assert.equal(dualShareeMember?.key, `bench:${BENCHMARK}`);
+
+  const memberOnly = await delegate.run(asked('grantView', GRANT_SELECTION, ['user:member', 'org_member:org-1'])) as any;
+  assert.equal(memberOnly?.key, 'org_member:org-1');
+
+  // Remove priority-1 owner row: a non-admin owner holding `bench_owner:<id>` must NEVER fall through to sharee or org-member rows.
+  db.prepare('DELETE FROM "analyzeBoardGrants" WHERE "key" = ?').run('user:owner');
+  const ownerDenied = await delegate.run(asked('grantView', GRANT_SELECTION, ['user:owner', `bench_owner:${BENCHMARK}`, `bench:${BENCHMARK}`, 'org_member:org-1']));
+  assert.equal(ownerDenied, undefined);
+
+  // Empty keys (inactive account) receive nothing.
+  assert.equal(await delegate.run(asked('grantView', GRANT_SELECTION, [])), undefined);
+
+  // States follow identical priority order and bench_owner exclusion.
+  const insertState = db.prepare('INSERT INTO "analyzeBoardStates" VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, ?)');
+  insertState.run(OPEN, 'user:owner', 1, 'benchmark', BENCHMARK, GROUP, 'p-1', 1);
+  insertState.run(OPEN, 'audience:evidence', 2, 'benchmark', BENCHMARK, GROUP, 'p-1', 0);
+  insertState.run(OPEN, `bench:${BENCHMARK}`, 3, 'benchmark', BENCHMARK, GROUP, 'p-1', 1);
+  const ownerState = await delegate.run(asked('grantState', GRANT_SELECTION, ['audience:evidence', 'user:owner'])) as any;
+  assert.equal(ownerState?.key, 'user:owner');
+  assert.equal(ownerState?.waiting, true);
+  db.prepare('DELETE FROM "analyzeBoardStates" WHERE "key" = ?').run('user:owner');
+  const ownerNoFallbackState = await delegate.run(asked('grantState', GRANT_SELECTION, ['user:owner', `bench_owner:${BENCHMARK}`, `bench:${BENCHMARK}`]));
+  assert.equal(ownerNoFallbackState, undefined);
+});
+
+/** Authorized grant views carry first-view, later (including team parts), and whole parts, and empty on withdrawal. */
+test('authorized grant views split parts like public views and empty open views on withdrawal', async () => {
+  const {db, delegate} = authorizedReplica();
+  db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(OPEN, '["team_seats"]', 'dt', '{}');
+  const first = await given(delegate, 'grantView', GRANT_SELECTION, ['user:owner']);
+  const later = await given(delegate, 'grantValues', GRANT_SELECTION, ['user:owner']);
+  const whole = await given(delegate, 'grantSelection', GRANT_SELECTION, ['user:owner']);
+  assert.deepEqual(first, FIRST);
+  assert.ok(later?.includes('["team_seats"]'));
+  assert.ok(whole?.includes('["team_seats"]'));
+
+  const row = {...db.prepare('SELECT * FROM "analyzeBoardGrants" WHERE "key" = ?').get<Record<string, unknown>>('user:owner'), isDefault: true, status: {}};
+  const shown: Record<string, number[]> = {grantView: [], grantValues: []};
+  const views = Object.entries(shown).map(/** Open one authorized grant read and count its parts. */ ([name, counts]) => {
+    const view = delegate.materialize(asked(name, GRANT_SELECTION, ['user:owner'])) as any;
+    view.addListener(/** Record how many parts the view holds. */ (held: Opened) => counts.push(held ? held.parts.length : 0));
+    return view;
+  });
+  delegate.batchViewUpdates(/** Withdraw the owner's grant row in one transaction. */ () => {
+    for (const _ of delegate.getSource('analyzeBoardGrants').push([1, row, null] as any)) { /* run the push */ }
+  });
+  assert.deepEqual(shown, {grantView: [FIRST.length, 0], grantValues: [LATER.length + 1, 0]});
+  for (const view of views) view.destroy();
+});

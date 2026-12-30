@@ -3585,6 +3585,31 @@ rule, in `web/src`:
   source's read is enabled, so a report event asks nothing under a grant, and the
   report's own ask rebuilds the shared invented-claim rate.
 
+Since STA-1034-G2 ([ADR-0125](../adrs/adr-0125-authorized-analyze-board-grants.md)) Zero also
+publishes `analyze_board_grants` and `analyze_board_states` (additive in-place under ADR-0123),
+and both custom-benchmark REST reads and `AnalyzeBoard` deliver authorized grants for non-public
+and public-proof-failed custom benchmarks:
+
+- `analyzeBoards.grantSelection`, `grantView`, `grantValues`, and `grantState` (`queries.ts`) select
+  by `(ownerKind, ownerId)` and setup/group/partition (or `isDefault`) under `authorizedGrantKeys`
+  (stripping `bench:<ownerId>` and `org_member:*` whenever `ctx.keys` holds `bench_owner:<ownerId>`)
+  ordered by `(priority asc, key asc).one()`.
+- In `analyze_stats.py`, `read_group_status` and `read_group_stats` skip `_public_status` /
+  `_public_document` when the loaded benchmark row is not live public (`_is_live_public_row`), then
+  check `_authorized_status` / `_authorized_document` using the identical `_authorized_grant_keys`
+  filter and `(priority ASC, key ASC) LIMIT 1` order before falling back to `_checked_benchmark_board`.
+  Pending `public_analyze_asks` lookups in `_authorized_status` run only when `include_pending=true`
+  and `_authorized_grant_audience` holds (active owner or admin), so sharees and org members do not
+  wait on asks until `STA-1034-G3` writes their rows.
+- In `web/src`, `boardJson` sends `include_pending=true` for all `source.kind === "custom"` status
+  reads; `useAnalyzeBoardStatus` calls `useZeroAnalyzeGrant(source, enabled && source.kind === "custom")`.
+  Live public benchmarks (`source.shared`) stay on `public_*` while pending, granted, or waiting, and
+  open `grant*` only once the public channel settles without a grant or `waiting=true` (keeping
+  `grantView`/`grantState` mounted across proof-failed public rebuilds when pass five deletes
+  `public_analyze_states(waiting=false)`). Non-public custom benchmarks open `grant*` directly, and
+  `useZeroLaterParts` reads `grantValues` when the grant came from the `"authorized"` channel. Dataset
+  sources (`source.kind === "dataset"`) open neither channel yet (`STA-1034-G4`).
+
 ## Delivery through Zero
 
 Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts, its page

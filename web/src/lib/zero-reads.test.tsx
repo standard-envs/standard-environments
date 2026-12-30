@@ -7,7 +7,7 @@ import { useBehindForksSummary } from "@/data/behind-forks-hooks";
 import { zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
 import { SYNC_TOKEN_PATH } from "./early-mint";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { UUID_PATTERN, isZeroRevoked, zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroDisplay, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, publicSelection, useZeroPublicAnalyze, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, type DisplayView, type ZeroRowsOptions } from "./zero-reads";
+import { UUID_PATTERN, isZeroRevoked, zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroDisplay, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, publicSelection, grantSelection, useZeroPublicAnalyze, useZeroAnalyzeGrant, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, type DisplayView, type ZeroRowsOptions } from "./zero-reads";
 import { connectTo, heldZeroImport, openRows, pickRow, resetSync, runRow, sync, syncJwt } from "./zero-reads.test-support";
 import { useZeroNoClientReason } from "./zero-connection";
 
@@ -356,11 +356,108 @@ it("returns a public selection's grant with its parts and its outcome, and a wit
   const judgePart = { boardId: "j1", part: '["board"]', digest: "jd", content: { pairs: [] } };
   act(() => sync.listeners[0]({ boardId: "b1", key: "audience:signed_in", status: { board_id: "b1", judge_board_id: "j1" }, parts: [part], judgeParts: [judgePart] }, "complete"));
   expect(screen.getByTestId("grant")).toHaveTextContent(JSON.stringify({ status: { board_id: "b1", judge_board_id: "j1" },
-    parts: [{ part: '["board"]', digest: "d", content: { cells: [], first_view: {} } }], judgeParts: [{ part: '["board"]', digest: "jd", content: { pairs: [] } }] }));
+    parts: [{ part: '["board"]', digest: "d", content: { cells: [], first_view: {} } }], judgeParts: [{ part: '["board"]', digest: "jd", content: { pairs: [] } }], channel: "public" }));
   act(() => sync.listeners[1]({ boardId: "b1", key: "audience:signed_in", waiting: true }, "complete"));
   expect(screen.getByTestId("state")).toHaveTextContent('{"waiting":true}');
   act(() => sync.listeners[0](undefined, "complete"));
   expect(screen.getByTestId("grant")).toHaveTextContent("revoked");
+});
+
+it("names an authorized grant selection by ownerKind and lower-cased ids", () => {
+  const benchmark = "C01BEB85-F6C3-41D8-969C-CD36A344EF8E", group = "AAAAAAAA-0000-4000-8000-000000000000";
+  expect(grantSelection({ kind: "custom", id: benchmark, groupId: group, partitionId: "" }))
+    .toEqual({ ownerKind: "benchmark", ownerId: benchmark.toLowerCase(), groupId: group.toLowerCase(), partitionId: null });
+  expect(grantSelection({ kind: "dataset", id: benchmark, settingsId: group }))
+    .toEqual({ ownerKind: "dataset", ownerId: benchmark.toLowerCase(), settingsId: group.toLowerCase() });
+  expect(grantSelection({ kind: "custom", id: "not-a-uuid", groupId: group, partitionId: null })).toBeUndefined();
+});
+
+it("reads authorized grants directly for private benchmarks and falls through on proof-failed public benchmarks across rebuilds", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
+  const benchmark = "c01beb85-f6c3-41d8-969c-cd36a344ef8e", group = "aaaaaaaa-0000-4000-8000-000000000000";
+  /** Format one grant or state answer for assertion. */
+  const said = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest"
+    : typeof answer === "object" && answer && "zeroReadRevokedAt" in answer ? "revoked" : JSON.stringify(answer));
+  /** Probe `useZeroAnalyzeGrant` for one source. */
+  function Probe({ shared }: { shared?: boolean }) {
+    const { grant, state, withdrawn } = useZeroAnalyzeGrant({ kind: "custom", id: benchmark, groupId: group, partitionId: "", shared }, true);
+    return <><span data-testid="grant">{said(grant)}</span><span data-testid="state">{said(state)}</span><span data-testid="withdrawn">{String(Boolean(withdrawn))}</span></>;
+  }
+  const part = { boardId: "b1", part: '["board"]', digest: "d", content: { cells: [], first_view: {} } };
+
+  // Private benchmark opens only `grantView` + `grantState` (never `publicView`).
+  const priv = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(sync.queries).toEqual([
+    { grantView: { ownerKind: "benchmark", ownerId: benchmark, groupId: group, partitionId: null } },
+    { grantState: { ownerKind: "benchmark", ownerId: benchmark, groupId: group, partitionId: null } },
+  ]);
+  act(() => sync.listeners[0]({ boardId: "b1", key: "user:alice", priority: 1, status: { board_id: "b1", judge_board_id: null }, parts: [part], judgeParts: [] }, "complete"));
+  expect(screen.getByTestId("grant")).toHaveTextContent('"channel":"authorized"');
+  priv.unmount();
+  resetSync();
+
+  // Proof-failed live public benchmark: starts on `public*`, opens `grant*` once public proof fails, and stays mounted when rebuild deletes `public_analyze_states`.
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
+  render(<ZeroReadProvider><Probe shared /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(sync.queries).toEqual([
+    { publicView: { benchmarkId: benchmark, groupId: group, partitionId: null } },
+    { benchmarkId: benchmark, groupId: group, partitionId: null },
+  ]);
+  act(() => { sync.listeners[0](undefined, "complete"); sync.listeners[1]({ boardId: "b1", key: "audience:signed_in", waiting: false }, "complete"); });
+  await waitFor(() => expect(sync.listeners).toHaveLength(4));
+  act(() => sync.listeners[2]({ boardId: "b1", key: "user:alice", priority: 1, status: { board_id: "b1", judge_board_id: null }, parts: [part], judgeParts: [] }, "complete"));
+  expect(screen.getByTestId("grant")).toHaveTextContent('"channel":"authorized"');
+  // Rebuild deletes `public_analyze_states(waiting=false)` AND swaps `analyze_board_grants` -> `analyze_board_states(waiting=true)`.
+  act(() => { sync.listeners[1](undefined, "complete"); sync.listeners[2](undefined, "complete"); sync.listeners[3]({ boardId: "b1", key: "user:alice", priority: 1, waiting: true }, "complete"); });
+  expect(screen.getByTestId("state")).toHaveTextContent('{"waiting":true}');
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
+});
+
+it("clears an obsolete public withdrawal once an authorized replacement grant arrives, while keeping withdrawn true while pending or unreplaced", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
+  const benchmark = "c01beb85-f6c3-41d8-969c-cd36a344ef8e", group = "aaaaaaaa-0000-4000-8000-000000000000";
+  /** Format one grant or state answer for assertion. */
+  const said = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest"
+    : typeof answer === "object" && answer && "zeroReadRevokedAt" in answer ? "revoked" : JSON.stringify(answer));
+  /** Probe `useZeroAnalyzeGrant` for a live public source transitioning to authorized. */
+  function Probe() {
+    const { grant, state, withdrawn } = useZeroAnalyzeGrant({ kind: "custom", id: benchmark, groupId: group, partitionId: "", shared: true }, true);
+    return <><span data-testid="grant">{said(grant)}</span><span data-testid="state">{said(state)}</span><span data-testid="withdrawn">{String(Boolean(withdrawn))}</span></>;
+  }
+  const part = { boardId: "b1", part: '["board"]', digest: "d", content: { cells: [], first_view: {} } };
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  // 1. Live public grant is active.
+  act(() => {
+    sync.listeners[0]({ boardId: "b1", status: { board_id: "b1", judge_board_id: null }, parts: [part], judgeParts: [] }, "complete");
+    sync.listeners[1](undefined, "complete");
+  });
+  expect(screen.getByTestId("grant")).toHaveTextContent('"channel":"public"');
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("false");
+  // 2. Public grant is withdrawn after failing public proof; while authorized channel is still pending, withdrawn stays true.
+  act(() => {
+    sync.listeners[0](undefined, "complete");
+    sync.listeners[1]({ boardId: "b1", waiting: false }, "complete");
+  });
+  await waitFor(() => expect(sync.listeners).toHaveLength(4));
+  expect(screen.getByTestId("grant")).toHaveTextContent("pending");
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
+  // 3. Replacement authorized grant arrives -> clears obsolete public withdrawal.
+  act(() => {
+    sync.listeners[2]({ boardId: "b1", key: "user:alice", priority: 1, status: { board_id: "b1", judge_board_id: null }, parts: [part], judgeParts: [] }, "complete");
+    sync.listeners[3](undefined, "complete");
+  });
+  expect(screen.getByTestId("grant")).toHaveTextContent('"channel":"authorized"');
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("false");
+  // 4. Subsequent withdrawal of the authorized grant restores withdrawn=true.
+  act(() => { sync.listeners[2](undefined, "complete"); });
+  expect(screen.getByTestId("grant")).toHaveTextContent("revoked");
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
 });
 
 it("returns a campaign's tiles once they arrive complete, and a revocation when they go", async () => {

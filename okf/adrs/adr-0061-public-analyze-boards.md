@@ -73,8 +73,9 @@ build state, run progress, regrades, judging and invented-claim counts. An owner
 private assessments cannot change the common counts. The existing account keys,
 dataset rules and REST refusals remain in force. Non-public and public-proof-failed
 custom benchmark boards extend this pass-five pipeline with per-audience rows in
-`analyze_board_grants` and `analyze_board_states`
-([ADR-0125](adr-0125-authorized-analyze-board-grants.md)).
+`analyze_board_grants` and `analyze_board_states` and deliver them over Zero, REST,
+and web (`analyzeBoards.grant*`, `useZeroAnalyzeGrant`) in
+[ADR-0125](adr-0125-authorized-analyze-board-grants.md).
 
 ## Why a separate table and lock
 

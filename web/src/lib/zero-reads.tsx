@@ -1525,22 +1525,26 @@ function useMatchedParts(answer: ZeroBoardParts, later: string | undefined, read
   return slow ? undefined : ZERO_PENDING;
 }
 
-/** The parts of a board loaded after its first view, once *later* vouches for them: the board's own, or the shared answer's when *granted*. */
-export function useZeroLaterParts(source: BoardSource, boardId: string | undefined, granted: boolean, later: string | undefined, enabled: boolean): ZeroBoardParts {
+/** The parts of a board loaded after its first view, once *later* vouches for them: own keys, public grant, or authorized grant. */
+export function useZeroLaterParts(source: BoardSource, boardId: string | undefined, granted: boolean | "public" | "authorized", later: string | undefined, enabled: boolean): ZeroBoardParts {
   // An empty first answer goes to the digest check, which passes it only for a board with nothing to load later.
-  const own = useZeroRows(boardId, openBoardValues, pickBoardPart, enabled && !granted, { emptyIsAnswer: "initial", read: "analyzeBoards.values" });
-  const shared = useZeroGrant("publicValues", source, enabled && granted);
-  const sharedParts = shared && typeof shared === "object" && "parts" in shared ? shared.parts : shared;
-  return useMatchedParts(granted ? sharedParts : own, later, granted ? "analyzeBoards.publicValues" : "analyzeBoards.values");
+  const channel = granted === "authorized" ? "authorized" : granted ? "public" : false;
+  const own = useZeroRows(boardId, openBoardValues, pickBoardPart, enabled && !channel, { emptyIsAnswer: "initial", read: "analyzeBoards.values" });
+  const shared = useZeroGrant("publicValues", source, enabled && channel === "public");
+  const authorized = useZeroAuthorizedGrant("grantValues", source, enabled && channel === "authorized");
+  const picked = channel === "authorized" ? authorized : shared;
+  const grantedParts = picked && typeof picked === "object" && "parts" in picked ? picked.parts : picked;
+  const readName = channel === "authorized" ? "analyzeBoards.grantValues" : channel === "public" ? "analyzeBoards.publicValues" : "analyzeBoards.values";
+  return useMatchedParts(channel ? grantedParts : own, later, readName);
 }
 
 /** One read of a board's parts: the parts, a withdrawal, still pending, or undefined for REST. */
 export type ZeroBoardParts = BoardPart[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
-/** A public selection's shared answer on the replica: the status stored for any signed-in reader and both boards' parts. */
-export type ZeroPublicBoard = { status: unknown; parts: BoardPart[]; judgeParts: BoardPart[] };
-/** A public selection's stored outcome while it has no grant: whether its answer is still owed. */
+/** A public or authorized selection's stored answer on the replica: status and both boards' parts. */
+export type ZeroPublicBoard = { status: unknown; parts: BoardPart[]; judgeParts: BoardPart[]; channel?: "public" | "authorized" };
+/** A public or authorized selection's stored outcome while it has no grant: whether its answer is still owed. */
 export type ZeroPublicState = { waiting: boolean };
-/** One shared read's answer: its row, a withdrawal, still pending, or undefined for REST. */
+/** One shared or authorized read's answer: its row, a withdrawal, still pending, or undefined for REST. */
 export type ZeroPublicAnswer<Row> = Row | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 
 /** The selection a public read names, as the REST read names it, ids lower-cased as stored; none when an id is no UUID. */
@@ -1553,6 +1557,17 @@ export function publicSelection(source: BoardSource): { benchmarkId: string; set
   return "settingsId" in source ? { benchmarkId, settingsId: named } : { benchmarkId, groupId: named, partitionId: source.partitionId || null };
 }
 
+/** The selection an authorized grant read names, ids lower-cased as stored; none when an id is no UUID. */
+export function grantSelection(source: BoardSource): { ownerKind: "benchmark" | "dataset"; ownerId: string; settingsId: string } | { ownerKind: "benchmark" | "dataset"; ownerId: string; groupId: string; partitionId: string | null } | undefined {
+  /** *value* lower-cased when it is a UUID. */
+  const id = (value: string) => (UUID_PATTERN.test(value) ? value.toLowerCase() : undefined);
+  const ownerKind = source.kind === "custom" ? "benchmark" : "dataset";
+  const ownerId = id(source.id);
+  const named = "settingsId" in source ? id(source.settingsId) : id(source.groupId);
+  if (!ownerId || !named) return undefined;
+  return "settingsId" in source ? { ownerKind, ownerId, settingsId: named } : { ownerKind, ownerId, groupId: named, partitionId: source.partitionId || null };
+}
+
 /** One of a public selection's grant reads: the stored status with the parts that read carries. */
 function useZeroGrant(name: "publicSelection" | "publicView" | "publicValues", source: BoardSource, enabled: boolean): ZeroPublicAnswer<ZeroPublicBoard> {
   const args = publicSelection(source);
@@ -1563,13 +1578,32 @@ function useZeroGrant(name: "publicSelection" | "publicView" | "publicValues", s
       /** Hand on the stored status and the parts, as the board's own parts read picks them. */
       addListener: (listener) => view.addListener((held, resultType) => {
         const row = held as { status: unknown; parts: BoardPart[]; judgeParts?: BoardPart[] } | undefined;
-        listener(row ? { status: row.status, parts: row.parts.map(pickBoardPart), judgeParts: (row.judgeParts ?? []).map(pickBoardPart) } : row, resultType);
+        listener(row ? { status: row.status, parts: row.parts.map(pickBoardPart), judgeParts: (row.judgeParts ?? []).map(pickBoardPart), channel: "public" } : row, resultType);
       }),
       /** Release the grant's materialized query. */
       destroy: () => view.destroy(),
     };
   }, [name, named]);
   return useZeroDisplay(named && `grant:${named}`, open, enabled && !!named, `analyzeBoards.${name}`, true, true) as ZeroPublicAnswer<ZeroPublicBoard>;
+}
+
+/** One of an authorized selection's grant reads: the stored status with the parts that read carries (ADR-0125). */
+function useZeroAuthorizedGrant(name: "grantSelection" | "grantView" | "grantValues", source: BoardSource, enabled: boolean): ZeroPublicAnswer<ZeroPublicBoard> {
+  const args = grantSelection(source);
+  const named = args && JSON.stringify(args);
+  const open = useCallback(/** Materialize the selection's authorized grant with the parts *name* carries. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.analyzeBoards[name](JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
+    return {
+      /** Hand on the stored status and parts for the highest-priority authorized grant. */
+      addListener: (listener) => view.addListener((held, resultType) => {
+        const row = held as { status: unknown; parts: BoardPart[]; judgeParts?: BoardPart[] } | undefined;
+        listener(row ? { status: row.status, parts: row.parts.map(pickBoardPart), judgeParts: (row.judgeParts ?? []).map(pickBoardPart), channel: "authorized" } : row, resultType);
+      }),
+      /** Release the authorized grant's materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [name, named]);
+  return useZeroDisplay(named && `auth-grant:${named}`, open, enabled && !!named, `analyzeBoards.${name}`, true, true) as ZeroPublicAnswer<ZeroPublicBoard>;
 }
 
 /** A published custom benchmark selection's shared answer and outcome through the replica, each under its own deadline. */
@@ -1591,6 +1625,56 @@ export function useZeroPublicAnalyze(source: BoardSource, enabled: boolean): { g
   }, [named]);
   const state = useZeroDisplay(named && `state:${named}`, openState, enabled && !!named, "analyzeBoards.publicState", true, true);
   return { grant: whole ? selection : view, state: state as ZeroPublicAnswer<ZeroPublicState> };
+}
+
+/** A non-public or proof-failed custom selection's authorized grant and outcome through Zero (ADR-0125). */
+function useZeroAuthorizedAnalyze(source: BoardSource, enabled: boolean): { grant: ZeroPublicAnswer<ZeroPublicBoard>; state: ZeroPublicAnswer<ZeroPublicState> } {
+  const args = grantSelection(source);
+  const named = args && JSON.stringify(args);
+  const view = useZeroAuthorizedGrant("grantView", source, enabled);
+  // A board stored before it had a first view is read whole.
+  const whole = !!view && typeof view === "object" && "parts" in view && isStoredWhole(view.parts);
+  const selection = useZeroAuthorizedGrant("grantSelection", source, enabled && whole);
+  const openState = useCallback(/** Materialize the selection's authorized non-grant outcome. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.analyzeBoards.grantState(JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
+    return {
+      /** Hand on whether the authorized answer is still being prepared. */
+      addListener: (listener) => view.addListener((row, resultType) => listener(row ? { waiting: row.waiting } : row, resultType)),
+      /** Release the outcome's materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [named]);
+  const state = useZeroDisplay(named && `auth-state:${named}`, openState, enabled && !!named, "analyzeBoards.grantState", true, true);
+  return { grant: whole ? selection : view, state: state as ZeroPublicAnswer<ZeroPublicState> };
+}
+
+/** Whether a grant or state answer holds a replicated row. */
+const isGrantRow = <Row extends object,>(answer: ZeroPublicAnswer<Row>): answer is Row =>
+  typeof answer === "object" && !("zeroReadRevokedAt" in answer);
+/** Whether a grant or state answer is a withdrawal marker. */
+const isGrantWithdrawal = (answer: ZeroPublicAnswer<object>): answer is { zeroReadRevokedAt: number } =>
+  typeof answer === "object" && "zeroReadRevokedAt" in answer;
+
+/** A custom benchmark selection's public or authorized Analyze grant and state over Zero (ADR-0061, ADR-0125). */
+export function useZeroAnalyzeGrant(source: BoardSource, enabled: boolean): {
+  grant: ZeroPublicAnswer<ZeroPublicBoard>;
+  state: ZeroPublicAnswer<ZeroPublicState>;
+  withdrawn?: boolean;
+} {
+  const custom = enabled && source.kind === "custom";
+  const pub = useZeroPublicAnalyze(source, custom && !!source.shared);
+  const pubHasGrant = isGrantRow(pub.grant);
+  const pubWaiting = isGrantRow(pub.state) && pub.state.waiting;
+  const pubPending = pub.grant === ZERO_PENDING || pub.state === ZERO_PENDING;
+  // Healthy live public boards stay on `public_*` alone; non-public and proof-failed boards read `grant*`.
+  const authEnabled = custom && (!source.shared || (!pubPending && !pubHasGrant && !pubWaiting));
+  const auth = useZeroAuthorizedAnalyze(source, authEnabled);
+  if (!authEnabled) return { grant: pub.grant, state: pub.state, withdrawn: isGrantWithdrawal(pub.grant) };
+  const grant = isGrantRow(auth.grant) || auth.grant === ZERO_PENDING || isGrantWithdrawal(auth.grant) ? auth.grant : pub.grant;
+  const state = isGrantRow(auth.state) || auth.state === ZERO_PENDING || isGrantWithdrawal(auth.state) ? auth.state : pub.state;
+  // A live replacement grant supersedes an obsolete public-channel withdrawal; keep withdrawn while pending or unreplaced.
+  const withdrawn = !isGrantRow(grant) && (isGrantWithdrawal(pub.grant) || isGrantWithdrawal(auth.grant));
+  return { grant, state, withdrawn };
 }
 
 /** One replicated campaign row: the board's header and counts. */

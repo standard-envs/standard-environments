@@ -11,6 +11,7 @@ import { analyzeBoardKey, BOARD_MARK, boardSourceKey } from "@/data/analyze-boar
 import { viewPartsDigest, wholePartsDigest, type BoardPart } from "@/data/board-parts";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { appears } from "@/test/events";
 import { AnalyzeBoard, useAnalyzeBoardStatus } from "./analyze-board";
@@ -28,7 +29,7 @@ const [A, B] = stored.configurations;
 /** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
 
-const zero = vi.hoisted(() => ({ parts: undefined as unknown[] | undefined, later: undefined as unknown[] | undefined, shared: undefined as { grant?: unknown; state?: unknown } | undefined, sharedReads: [] as boolean[] }));
+const zero = vi.hoisted(() => ({ parts: undefined as unknown[] | undefined, later: undefined as unknown[] | undefined, shared: undefined as { grant?: unknown; state?: unknown; withdrawn?: boolean } | undefined, sharedReads: [] as boolean[] }));
 
 vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/zero-reads")>();
@@ -45,13 +46,13 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => {
       return id && zero.parts ? zero.parts : real;
     },
     /** Override later parts when a test opens a first-view board. */
-    useZeroLaterParts: (source: Parameters<typeof actual.useZeroLaterParts>[0], id?: string, grant?: boolean, digest?: string, enabled?: boolean) => {
+    useZeroLaterParts: (source: Parameters<typeof actual.useZeroLaterParts>[0], id?: string, grant?: Parameters<typeof actual.useZeroLaterParts>[2], digest?: string, enabled?: boolean) => {
       const real = actual.useZeroLaterParts(source, id, grant ?? false, digest, enabled ?? false);
       return id && zero.later !== undefined ? zero.later : real;
     },
-    /** Answer a public selection's shared reads as the test sets them, recording whether each was enabled. */
-    useZeroPublicAnalyze: (source: Parameters<typeof actual.useZeroPublicAnalyze>[0], enabled: boolean) => {
-      const real = actual.useZeroPublicAnalyze(source, enabled);
+    /** Answer a custom selection's public/authorized grant reads as the test sets them, recording enablement. */
+    useZeroAnalyzeGrant: (source: Parameters<typeof actual.useZeroAnalyzeGrant>[0], enabled: boolean) => {
+      const real = actual.useZeroAnalyzeGrant(source, enabled);
       zero.sharedReads.push(enabled);
       return enabled && zero.shared ? zero.shared : real;
     },
@@ -104,7 +105,7 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   const fetchMock = serve();
   mount([row(A)]);
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
-  expect(urls(fetchMock)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
+  expect(urls(fetchMock)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}&include_pending=true`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
   const lineup = screen.getByRole("region", { name: "Lineup" });
   expect(lineup.textContent).toContain(labelFor(A));
   expect(lineup.textContent).not.toContain(labelFor(B));
@@ -407,7 +408,7 @@ it("draws no board for a group still building, and asks REST for none", async ()
   const fetchMock = serve({ building: true });
   mount([row(A)]);
   expect(await screen.findByText(/Building this board/)).toBeTruthy();
-  expect(urls(fetchMock)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`)]);
+  expect(urls(fetchMock)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}&include_pending=true`)]);
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
@@ -694,7 +695,7 @@ it("shows first-token configuration medians independently of the filtered task, 
   expect(config.getByRole("button", { name: "Show all" })).toBeVisible();
   expect(figureOf("Time and speed by task", task)).toBe("100 ms");
   expect(select).not.toHaveBeenCalled();
-  expect(urls(requests)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
+  expect(urls(requests)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}&include_pending=true`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
 });
 
 it.each([
@@ -1537,8 +1538,8 @@ it("hydrates a cached board with a browser-only collapsed preference without a r
   const fetchMock = serve(), recoverable = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const board = [...analyzeBoardKey("owner", BENCHMARK), ...boardSourceKey(SOURCE)];
-  client.setQueryData([...board, null, "status", null, null], STATUS);
-  client.setQueryData([...board, null, STATUS.computed_at], { ...STATUS, board: stored, judge: null });
+  client.setQueryData([...board, null, "status", null, null, null, null, 0], STATUS);
+  client.setQueryData([...board, null, STATUS.computed_at, 0], { ...STATUS, board: stored, judge: null });
   const tree = <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
   const browserStorage = localStorage;
   browserStorage.setItem("analyze-lineup-collapsed:owner", "true");
@@ -1856,15 +1857,53 @@ const answer = (fetchMock: ReturnType<typeof serve>, body: unknown, status = 200
 const SHARED_STATUS = apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}&include_pending=true`);
 
 it.each([
-  ["a private custom board", SOURCE],
+  ["a dataset board", { kind: "dataset", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const],
   ["a dataset board marked shared", { kind: "dataset", id: BENCHMARK, groupId: GROUP, partitionId: "", shared: true } as const],
-])("opens no shared read for %s", async (_name, source) => {
+])("opens no grant read for %s", async (_name, source) => {
   serve();
   zero.shared = { grant: grant(), state: undefined };
   render(sharedBoard(freshClient(), source));
   await screen.findByRole("heading", { name: "Outcome and quality" });
   expect(zero.sharedReads.length).toBeGreaterThan(0);
   expect(zero.sharedReads.every((enabled) => !enabled)).toBe(true);
+});
+
+it("draws a private custom benchmark's authorized grant with zero REST calls, keeps charts on rebuild, and hides on withdrawal", async () => {
+  const fetchMock = serve({}, 404);
+  zero.shared = { grant: { ...grant(), channel: "authorized" }, state: undefined };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client, SOURCE));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: { waiting: true }, withdrawn: true };
+  rerender(sharedBoard(client, SOURCE));
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(screen.getByText("Scores are being recalculated; this board refreshes when the new statistics are stored.")).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+  zero.shared = { grant: { zeroReadRevokedAt: 2 }, state: undefined, withdrawn: true };
+  rerender(sharedBoard(client, SOURCE));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  expect((await screen.findByRole("alert")).textContent).toBe("no statistics stored for this group yet");
+  expect(urls(fetchMock)).toEqual([SHARED_STATUS]);
+});
+
+it("hides a withdrawn public grant while authorized grant syncs, then draws the replacement authorized grant with zero REST calls", async () => {
+  const fetchMock = serve({}, 404);
+  zero.shared = { grant: { ...grant(), channel: "public" }, state: undefined, withdrawn: false };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+  // Public grant withdrawn while authorized channel is syncing -> board is masked immediately.
+  zero.shared = { grant: ZERO_PENDING, state: { waiting: false }, withdrawn: true };
+  rerender(sharedBoard(client));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+  // Replacement authorized grant arrives (even if a caller still carries withdrawn: true) -> draws immediately without REST.
+  zero.shared = { grant: { ...grant(), channel: "authorized" }, state: undefined, withdrawn: true };
+  rerender(sharedBoard(client));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("draws a shared selection's grant from the replica with no status or board read", async () => {
@@ -2613,5 +2652,5 @@ it("reads neither board again for an ask whose board the page left while its sta
   rerender(rowsAt(client, OLD_BUILD, other));
   await held[2].answer(buildAt(NEW_BUILD));
   expect(await screen.findByText(calculatedLine(OLD_BUILD))).toBeTruthy();
-  expect(held.map(({ url }) => url.split("group_id=")[1])).toEqual([other, GROUP, GROUP]);
+  expect(held.map(({ url }) => new URL(url, "https://example.test").searchParams.get("group_id"))).toEqual([other, GROUP, GROUP]);
 });

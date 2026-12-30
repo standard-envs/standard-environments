@@ -32,6 +32,7 @@ const BOARD = "11111111-1111-4111-8111-111111111111", BENCHMARK = "c01beb85-f6c3
 const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const;
 const SHARED = { ...SOURCE, shared: true };
 const SELECTION = { benchmarkId: BENCHMARK, groupId: GROUP, partitionId: null };
+const GRANT_SELECTION = { ownerKind: "benchmark", ownerId: BENCHMARK, groupId: GROUP, partitionId: null };
 /** The stored parts of one board, as the API's `split` writes them (`test_analyze_board_text.py` holds the file to it). */
 const PARTS = split as BoardPart[];
 const FIRST = ['["board"]', '["tasks"]'];
@@ -102,10 +103,21 @@ const cards = () => Object.fromEntries([...document.querySelectorAll("article")]
   [`${card.closest("section")?.id ?? "fold"} ${card.querySelector("h3")!.firstChild!.textContent}`, card.textContent]));
 /** Time and speed's By task card. */
 const byTask = () => screen.getByRole("heading", { name: /^Time and speed by task/ }).closest("article")!;
+/** Complete the private custom source's authorized grant reads empty so legacy board-key fallback runs. */
+async function noAuthorizedGrant() {
+  await opens({ grantView: GRANT_SELECTION });
+  await opens({ grantState: GRANT_SELECTION });
+  await act(async () => {
+    listenerOf({ grantView: GRANT_SELECTION })(undefined, "complete");
+    listenerOf({ grantState: GRANT_SELECTION })(undefined, "complete");
+  });
+  vi.mocked(navigator.sendBeacon).mockClear();
+}
 /** Open the page on its first view alone. */
 async function openView(paths = serve(), first = VIEW, worth = false) {
   const client = fresh();
   render(page(client, SOURCE, worth));
+  await noAuthorizedGrant();
   await opens(view);
   await deliver(view, first);
   await screen.findByRole("heading", { name: "Outcome and quality" });
@@ -114,6 +126,7 @@ async function openView(paths = serve(), first = VIEW, worth = false) {
 /** The whole page's cards when every cell is read, as the page drew them before it had a first view. */
 async function wholeCards(parts = WHOLE) {
   render(page(fresh()));
+  await noAuthorizedGrant();
   await opens(view);
   await deliver(view, parts.filter(({ part }) => FIRST.includes(part)));
   await opens(whole);
@@ -403,6 +416,7 @@ it("shows the next build's first view and why its values are missing when REST f
 it("opens a board the replica does not hold from one REST read, with no loading line and no read of its parts", async () => {
   const paths = serve(() => answer(14, 20), () => ({ ...built(14), replicated: false }));
   render(page(fresh()));
+  await noAuthorizedGrant();
   await screen.findByRole("heading", { name: "Outcome and quality" });
   expect(byTask().textContent).toContain("3000");
   expect(paths).toEqual(["status", "board"]);
@@ -530,6 +544,21 @@ it("hides a shared answer withdrawn while its values load", async () => {
   await opens({ publicValues: SELECTION });
   await act(async () => { for (const name of ["publicView", "publicValues"]) listenerOf({ [name]: SELECTION })(undefined, "complete"); });
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
+it("opens a private custom benchmark's authorized grant from grantView then grantValues with zero REST calls", async () => {
+  const paths = serve();
+  render(page(fresh(), SOURCE));
+  await opens({ grantView: GRANT_SELECTION });
+  await act(async () => { listenerOf({ grantView: GRANT_SELECTION })({ status: STATUS, parts: VIEW, judgeParts: [] }, "complete"); });
+  expect((await screen.findAllByText(LOADING.By)).length).toBeGreaterThan(0);
+  near(byTask());
+  await opens({ grantValues: GRANT_SELECTION });
+  await act(async () => { listenerOf({ grantValues: GRANT_SELECTION })({ status: STATUS, parts: LATER, judgeParts: [] }, "complete"); });
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(paths).toEqual([]);
+  expect(opened("publicView")).toBe(false);
+  expect(opened("values")).toBe(false);
 });
 
 it("keeps the drawn values through a lost connection", async () => {

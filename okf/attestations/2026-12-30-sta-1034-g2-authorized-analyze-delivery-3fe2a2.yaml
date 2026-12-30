@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T03:48:53.496481Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-107 pre-edit and lines 90-142 post-edit against schema.ts, queries.ts, publication.json, analyze_stats.py, zero-reads.tsx, analyze-board.ts, and analyze-board.tsx."
+  details: "Added Decision 6 and updated Rollout boundary and sources for STA-1034-G2 Zero, REST, and web delivery."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T03:49:00.423063Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-287 pre-edit and lines 65-85 post-edit against analyze_stats.py, queries.ts, and zero-reads.tsx."
+  details: "Noted STA-1034-G2 Zero, REST, and web delivery alongside ADR-0125."
+- note: "okf/architectures/analyze-board.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T03:49:04.035805Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-115, 3415-3620, and 4275-4380 pre-edit and lines 3515-3555 post-edit against queries.ts, analyze_stats.py, analyze-board.ts, zero-reads.tsx, and analyze-board.tsx; other sections not re-read."
+  details: "Documented STA-1034-G2 authorized grant Zero queries, REST compatibility reads, and useZeroAnalyzeGrant web delivery."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T03:49:10.252543Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-400 and 670-705 pre-edit and lines 690-715 post-edit against schema.ts, queries.ts, and publication.json; other sections not re-read."
+  details: "Documented analyze_board_grants, analyze_board_states, and analyzeBoards.grant* queries."
+- note: "okf/architectures/docs-authoring.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T03:49:14.551772Z"
+  kind: reread
+  status: pass
+  method: "Searched with rg for analyze-metrics-shared and read lines 130-155 pre-edit and lines 135-145 post-edit against docs_seed/analyze.json and test_docs_seed_content.py; other sections not re-read."
+  details: "Updated analyze-metrics-shared summary to cover owner/admin authorized board delivery on private, archived, and proof-failed custom benchmarks."
+- note: "okf/architectures/campaigns.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T03:49:17.445023Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for public_analyze|analyze_board_grants|analyze_board_states|useZeroPublicAnalyze|useZeroAnalyzeGrant|analyze-metrics-shared|analyze.json (0 matches); notes not re-read."
+  details: "Dependency-only check after updating analyze-board.md and zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T03:49:17.445023Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with rg for public_analyze|analyze_board_grants|analyze_board_states|useZeroPublicAnalyze|useZeroAnalyzeGrant|analyze-metrics-shared|analyze.json (0 matches); notes not re-read."
+  details: "Dependency-only check after updating analyze-board.md and zero-display-sync.md."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T05:37:10.031864Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-175 of okf/adrs/adr-0089-analyze-first-view-parts.md in full against services/zero/src/queries.ts (lines 480-489, 570-575) and services/api/tests/test_analyze_board_text.py (lines 325-333)."
+  details: "Verified ADR-0089 remains accurate after adding _authorized_document stub to test_analyze_board_text.py and grantView/grantValues/grantSelection reusing firstViewParts/laterParts/documentParts."

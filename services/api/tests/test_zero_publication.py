@@ -440,3 +440,39 @@ def test_converge_names_the_schema_the_launcher_starts_zero_with() -> None:
     config = zero_publication.REPO_ROOT / "services" / "zero" / "src" / "config.ts"
     (app_id,) = re.findall(r"ZERO_APP_ID = '(\w+)'", config.read_text())
     assert f"{app_id}_0" == zero_publication.SHARD_SCHEMA
+
+
+def test_authorized_analyze_board_grants_publish_named_columns_only() -> None:
+    """Authorized grant/state tables publish their selection and status columns."""
+    tables = {
+        item["table"]: set(item["columns"])
+        for item in zero_publication.load_document()["tables"]
+    }
+    assert tables.get("analyze_board_grants") == {
+        "board_id",
+        "computed_at",
+        "group_id",
+        "is_default",
+        "judge_board_id",
+        "judge_computed_at",
+        "key",
+        "owner_id",
+        "owner_kind",
+        "partition_id",
+        "priority",
+        "settings_id",
+        "status",
+    }
+    assert tables.get("analyze_board_states") == {
+        "board_id",
+        "group_id",
+        "is_default",
+        "key",
+        "owner_id",
+        "owner_kind",
+        "partition_id",
+        "priority",
+        "settings_id",
+        "waiting",
+    }
+    assert "public_analyze_archives" not in tables

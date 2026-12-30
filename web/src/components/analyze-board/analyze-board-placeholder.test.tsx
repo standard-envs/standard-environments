@@ -23,7 +23,8 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroBoardView: (id?: string) => (id ? zero.parts : undefined),
   useZeroLaterParts: () => undefined,
   useZeroReadClient: () => ({}),
-  /** Leave a shared selection to REST; these boards are not published. */
+  /** Leave custom selection grants to REST; these tests exercise board-key parts. */
+  useZeroAnalyzeGrant: () => ({ grant: undefined, state: undefined }),
   useZeroPublicAnalyze: () => ({ grant: undefined, state: undefined }),
 }));
 

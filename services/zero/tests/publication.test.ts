@@ -245,3 +245,13 @@ test('a public Analyze answer and outcome replicate every column the selection a
   assert.deepEqual(columns('analyze_board_parts'), ['board_id', 'digest', 'part', 'value']);
   for (const name of ['public_analyze_access', 'public_analyze_asks', 'public_analyze_inputs', 'public_analyze_pending', 'public_analyze_rebuilds', 'public_analyze_markers']) assert.equal(columns(name), undefined, name);
 });
+
+test('authorized Analyze board grants and states publish their selection and priority columns, and archive captures stay out', /** Pin the authorized Analyze allowlist (ADR-0125). */ () => {
+  assert.deepEqual(columnsOf('analyze_board_grants'), [
+    'board_id', 'computed_at', 'group_id', 'is_default', 'judge_board_id', 'judge_computed_at', 'key', 'owner_id', 'owner_kind', 'partition_id', 'priority', 'settings_id', 'status',
+  ]);
+  assert.deepEqual(columnsOf('analyze_board_states'), [
+    'board_id', 'group_id', 'is_default', 'key', 'owner_id', 'owner_kind', 'partition_id', 'priority', 'settings_id', 'waiting',
+  ]);
+  assert.equal(columnsOf('public_analyze_archives'), undefined);
+});

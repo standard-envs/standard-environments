@@ -325,6 +325,9 @@ async def test_a_benchmark_read_names_its_public_history_and_a_dataset_read_does
     monkeypatch.setattr(analyze_stats, "read_texts", read_texts)
     monkeypatch.setattr(analyze_stats, "_hidden_tasks", hidden)
     monkeypatch.setattr(analyze_stats, "_public_document", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        analyze_stats, "_authorized_document", AsyncMock(return_value=None)
+    )
     session, viewer = AsyncMock(), Mock()
     read = await analyze_stats.read_group_stats(session, viewer, benchmark, uuid4(), "")
     dataset = await analyze_stats.read_dataset_stats(

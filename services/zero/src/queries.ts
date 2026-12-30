@@ -111,6 +111,11 @@ const boardArgs = z.object({boardId: z.uuid()});
 /** A public benchmark's Analyze selection: its model setup, or a group and a partition (its default when null or empty, as REST reads it). */
 export const publicBoardArgs = z.union([z.object({benchmarkId: z.uuid(), settingsId: z.uuid()}).strict(),
   z.object({benchmarkId: z.uuid(), groupId: z.uuid(), partitionId: leaderboardPageArgs.shape.partitionId}).strict()]);
+/** An authorized Analyze selection: owner kind and id plus a model setup, or a group and optional partition (ADR-0125). */
+export const grantBoardArgs = z.union([
+  z.object({ownerKind: z.enum(['benchmark', 'dataset']), ownerId: lowerUuid, settingsId: lowerUuid}).strict(),
+  z.object({ownerKind: z.enum(['benchmark', 'dataset']), ownerId: lowerUuid, groupId: lowerUuid, partitionId: leaderboardPageArgs.shape.partitionId}).strict(),
+]);
 /** One campaign, by id. */
 const campaignArgs = z.object({campaignId: z.uuid()});
 /** The campaigns a page lists, so each card stays live. */
@@ -491,6 +496,29 @@ const grantRows = (args: z.infer<typeof publicBoardArgs>, {keys}: SyncContext) =
     : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
   return keys ? chosen.where('key', 'IN', keys) : chosen;
 };
+/** Keys a viewer may match on authorized Analyze grants or states: owners never fall through to sharee or org-member rows. */
+export function authorizedGrantKeys(args: z.output<typeof grantBoardArgs>, keys: readonly string[] | undefined): string[] | undefined {
+  if (!keys) return undefined;
+  if (args.ownerKind !== 'benchmark' || !keys.includes(`bench_owner:${args.ownerId}`)) return [...keys];
+  const shareKey = `bench:${args.ownerId}`;
+  return keys.filter(/** Drop benchmark share and org-member keys for the benchmark's owner. */ key => key !== shareKey && !key.startsWith(MEMBER_KEY));
+}
+/** An authorized selection's grant rows in deterministic priority order (ADR-0125). */
+const authorizedGrantRows = (args: z.output<typeof grantBoardArgs>, {keys}: SyncContext) => {
+  let chosen = zql.analyzeBoardGrants.where('ownerKind', args.ownerKind).where('ownerId', args.ownerId);
+  chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
+    : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
+  const allowed = authorizedGrantKeys(args, keys);
+  return (allowed ? chosen.where('key', 'IN', allowed) : chosen).orderBy('priority', 'asc').orderBy('key', 'asc');
+};
+/** An authorized selection's non-grant outcome rows in deterministic priority order (ADR-0125). */
+const authorizedStateRows = (args: z.output<typeof grantBoardArgs>, {keys}: SyncContext) => {
+  let chosen = zql.analyzeBoardStates.where('ownerKind', args.ownerKind).where('ownerId', args.ownerId);
+  chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
+    : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
+  const allowed = authorizedGrantKeys(args, keys);
+  return (allowed ? chosen.where('key', 'IN', allowed) : chosen).orderBy('priority', 'asc').orderBy('key', 'asc');
+};
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
 // `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const coreQueryDefinitions = {
@@ -538,6 +566,15 @@ export const coreQueryDefinitions = {
         : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
       return (keys ? chosen.where('key', 'IN', keys) : chosen).one();
     }),
+    // Authorized per-audience grants for non-public and proof-failed benchmarks (ADR-0125).
+    grantSelection: defineQuery(grantBoardArgs, /** The authorized selection's highest-priority grant and both boards' parts. */ ({args, ctx}) =>
+      authorizedGrantRows(args, ctx).related('parts', documentParts).related('judgeParts', documentParts).one()),
+    grantView: defineQuery(grantBoardArgs, /** The authorized grant with first-view parts and the whole judge pairing. */ ({args, ctx}) =>
+      authorizedGrantRows(args, ctx).related('parts', firstViewParts).related('judgeParts', documentParts).one()),
+    grantValues: defineQuery(grantBoardArgs, /** The authorized grant with its main board's later parts. */ ({args, ctx}) =>
+      authorizedGrantRows(args, ctx).related('parts', laterParts).one()),
+    grantState: defineQuery(grantBoardArgs, /** The authorized selection's highest-priority non-grant outcome, with no parts. */ ({args, ctx}) =>
+      authorizedStateRows(args, ctx).one()),
   },
   campaigns: {
     // A campaign and its tiles are read through its stored key (`campaign_keys.py`), which it holds while `campaign_readable`
