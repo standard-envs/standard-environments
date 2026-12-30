@@ -70,3 +70,24 @@
   status: pass
   method: "Read ui-lab-consoles 530-540, zero-display-sync 802-810 and dataset-taxonomy-publication 1047-1050 against workflow-scope-url 76-93 and 102-155, TeamFacetBar 130-145 and 163-169, leaderboard-filters 22-30, pageReadResult and the Standard and Model groups readers. Other sections outside scope."
   details: "Checked the retained step, Clear step, resolved Zero comparisons and REST receipt order."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T08:01:20.569670Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync 787-810, analyze-board 737-755 and custom-benchmarks 2028-2047 for step ordering against leaderboard-filters 22-34, custom-benchmark-leaderboard 79-90, leaderboard-group-owners 58-61 and 76-84, leaderboard-model-groups 111-117, hooks 985-999 and 1068, zero-leaderboard-page 468-476, workflow-scope-url 102-155 and the three step hook call sites. Other sections and scoring logic outside this check."
+  details: "Checked the request start order for cached and pending REST pages across Zero updates and the links to Leaderboard filters."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T08:01:20.569670Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync 787-810, analyze-board 737-755 and custom-benchmarks 2028-2047 for step ordering against leaderboard-filters 22-34, custom-benchmark-leaderboard 79-90, leaderboard-group-owners 58-61 and 76-84, leaderboard-model-groups 111-117, hooks 985-999 and 1068, zero-leaderboard-page 468-476, workflow-scope-url 102-155 and the three step hook call sites. Other sections and scoring logic outside this check."
+  details: "Checked the request start order for cached and pending REST pages across Zero updates and the links to Leaderboard filters."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T08:01:20.569670Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync 787-810, analyze-board 737-755 and custom-benchmarks 2028-2047 for step ordering against leaderboard-filters 22-34, custom-benchmark-leaderboard 79-90, leaderboard-group-owners 58-61 and 76-84, leaderboard-model-groups 111-117, hooks 985-999 and 1068, zero-leaderboard-page 468-476, workflow-scope-url 102-155 and the three step hook call sites. Other sections and scoring logic outside this check."
+  details: "Checked the request start order for cached and pending REST pages across Zero updates and the links to Leaderboard filters."

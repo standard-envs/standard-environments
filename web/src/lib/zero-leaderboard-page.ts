@@ -2,12 +2,12 @@
 
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
-import { hashKey, replaceEqualDeep, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
-import { hasFacetFilters, matchingIndices, replicaCompetitors, requiresWorkflowEnrichment, withLeaderboardReceipt } from "@/data/leaderboard-filters";
+import { hasFacetFilters, matchingIndices, replicaCompetitors, requiresWorkflowEnrichment } from "@/data/leaderboard-filters";
 import type { FacetFilters } from "./leaderboard-facets";
 import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
@@ -463,14 +463,6 @@ export function hiddenResult<T>(query: UseQueryResult<unknown, Error>): UseQuery
   const hidden = { ...query, data: undefined, isSuccess: false, isPlaceholderData: false, isRefetchError: false };
   return (query.isError ? { ...hidden, isLoadingError: true } : { ...hidden, status: "pending", isPending: true, isError: false, error: null,
     isLoadingError: false, isRefetching: false, isLoading: query.isFetching, isInitialLoading: query.isFetching }) as unknown as UseQueryResult<T, Error>;
-}
-
-/** Stamp pages on cache insertion. A promise wrapper delays refusals past sibling cancellations. */
-export function shareLeaderboardPage(previous: unknown, incoming: unknown) {
-  // TanStack also passes placeholders here. A cached page keeps its original receipt.
-  const page = incoming && typeof incoming === "object" && "workflows" in incoming && !("restReceipt" in incoming)
-    ? withLeaderboardReceipt(incoming) : incoming;
-  return replaceEqualDeep(previous, page);
 }
 
 /** Overlay a ready stored page without persisting it or exposing a pre-revocation or refused REST result. */

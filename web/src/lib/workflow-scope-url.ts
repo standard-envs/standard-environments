@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, leaderboardReceipt, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
+import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, latestLeaderboardStart, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
 import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
 import { benchmarkDetailKind } from "@/lib/benchmark-views";
 import { replaceUrl } from "@/lib/url-view";
@@ -100,7 +100,7 @@ export function useWorkflowScope() {
 }
 
 type ZeroVersion = { comparison?: string; updatedAt: number; steps: readonly string[] };
-type StepDescriptor = { steps: readonly string[]; zero?: ZeroVersion; restReceipt?: number };
+type StepDescriptor = { steps: readonly string[]; zero?: ZeroVersion; restStart?: number };
 type KnownSteps = StepDescriptor & { scope: string; restFence?: number };
 
 /** Apply the URL step wherever the current comparison still offers it. */
@@ -113,12 +113,12 @@ export function useLeaderboardStepFilters(requested: FacetFilters | undefined, s
     return hasFacetFilters(overall) ? overall : undefined;
   }, [requested, steps]);
 
-  const remember = useCallback(/** Keep Zero versions separate from the order of REST answers. */ (answer?: StepDescriptor) => {
-    const restFence = leaderboardReceipt();
+  const remember = useCallback(/** Keep Zero versions separate from REST request order. */ (answer?: StepDescriptor) => {
+    const restFence = latestLeaderboardStart();
     setKnown((previous) => {
       if (!answer) return undefined;
       const current = previous?.scope === scope ? previous : undefined;
-      const { steps, zero, restReceipt = 0 } = answer;
+      const { steps, zero, restStart = 0 } = answer;
       if (zero) {
         const prior = current?.zero;
         if (prior && prior.comparison === zero.comparison) {
@@ -127,9 +127,9 @@ export function useLeaderboardStepFilters(requested: FacetFilters | undefined, s
         }
         return { ...current, scope, steps, zero, restFence };
       }
-      if (current?.restFence !== undefined && restReceipt <= current.restFence) return previous;
-      if (current?.restReceipt !== undefined && restReceipt <= current.restReceipt) return previous;
-      return { ...current, scope, steps, restReceipt };
+      if (current?.restFence !== undefined && restStart <= current.restFence) return previous;
+      if (current?.restStart !== undefined && restStart <= current.restStart) return previous;
+      return { ...current, scope, steps, restStart };
     });
   }, [scope]);
 
@@ -139,19 +139,19 @@ export function useLeaderboardStepFilters(requested: FacetFilters | undefined, s
 /** Learn from the committed page, including an empty step list, and forget revoked results. */
 export function useRememberLeaderboardSteps(
   remember: (answer?: StepDescriptor) => void,
-  read: { data?: { building?: boolean; workflows?: Workflows; restReceipt?: number } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
+  read: { data?: { building?: boolean; workflows?: Workflows; restStart?: number } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
   refused: boolean,
   zeroComparison?: string,
 ) {
   const { data, isPlaceholderData, dataUpdatedAt, fromZero } = read;
-  const restReceipt = data?.restReceipt;
+  const restStart = data?.restStart;
   // Group and model summaries declare modes from task flags. Their empty steps cannot
   // retire a verifier step when the result page has no descriptor.
   const steps = !isPlaceholderData && !data?.building ? data?.workflows?.steps : undefined;
   useLayoutEffect(() => {
     if (refused) remember();
-    else if (steps) remember({ steps, restReceipt, zero: fromZero ? { comparison: zeroComparison, updatedAt: dataUpdatedAt, steps } : undefined });
-  }, [remember, refused, steps, dataUpdatedAt, fromZero, zeroComparison, restReceipt]);
+    else if (steps) remember({ steps, restStart, zero: fromZero ? { comparison: zeroComparison, updatedAt: dataUpdatedAt, steps } : undefined });
+  }, [remember, refused, steps, dataUpdatedAt, fromZero, zeroComparison, restStart]);
 }
 
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */

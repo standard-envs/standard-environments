@@ -19,15 +19,19 @@ export const workflowsSchema = z.object({
 
 export type Workflows = z.infer<typeof workflowsSchema>;
 
-let lastReceipt = 0;
+let lastStart = 0;
 
-/** Number REST descriptors before caching so switching filters cannot make a cached page new. */
-export function withLeaderboardReceipt<T extends { workflows?: unknown }>(page: T) {
-  return page.workflows ? { ...page, restReceipt: ++lastReceipt } : page;
+/** Number a REST page request before awaiting it so a slow answer keeps its original order. */
+export function startLeaderboardRead() {
+  const restStart = ++lastStart;
+  /** Carry this request's position with its cached workflow descriptor. */
+  return function withStart<T extends { workflows?: Workflows }>(page: T) {
+    return page.workflows ? { ...page, restStart } : page;
+  };
 }
 
-/** REST answers through this receipt predate the displayed Zero version. */
-export function leaderboardReceipt() { return lastReceipt; }
+/** Return the latest REST request number, including reads still in flight when Zero displays. */
+export function latestLeaderboardStart() { return lastStart; }
 
 /** Encode a predicate list as one JSON argument, preserving zero score bounds. */
 export function appendFacetFilters(params: URLSearchParams, filters?: FacetFilters) {

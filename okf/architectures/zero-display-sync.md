@@ -804,10 +804,10 @@ results page. Building, placeholder rows and a missing list leave the choice unc
 An empty list switches a requested step to Overall. The browser compares Zero timestamps
 within the same comparison, using the stored group and partition even when the link omits
 them. At equal timestamps a changed step list takes effect.
-The browser numbers REST results with workflow data as they arrive, before caching them.
-A REST step list must arrive after both the last accepted REST list and the last Zero
-version displayed for this selection. This lets a new answer take over even if the browser
-clock repeats or moves backwards.
+The browser numbers REST page requests when they start. A REST step list can replace
+the current one if its request started after both the last accepted REST request and
+the last Zero version displayed for this selection. This excludes older requests still
+in flight even if the browser clock repeats or moves backwards.
 
 ## Stored dataset rounds
 

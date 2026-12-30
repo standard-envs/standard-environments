@@ -316,6 +316,56 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
   expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").toBeNull();
 });
 
+it.each(["before", "after"])("ignores a pre-Zero REST read that finishes %s the stored sort disappears", { timeout: 2000 }, async (when) => {
+  const url = "/?view=leaderboard&min_score=0.5&leaderboard_sort=pass@6:desc";
+  window.history.replaceState(null, "", url);
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  /** The minimum round count adds pass@6 at six rounds and drops it at seven. */
+  function stored(args: Parameters<typeof pageRow>[0], rounds: number) {
+    const item = { ...standardPage.items[0], completed_rounds: rounds, competitor_kind: "single", mean_score: 0.8,
+      step_scores: rounds === 5 ? { review: 0.625 } : {}, pass_at_k: { ...standardPage.items[0].pass_at_k, ...(rounds > 5 && { [rounds]: 0 }) } };
+    const row = pageRow(args, { calculation: rounds, items: [item], total: 1 });
+    return { ...row, pageOrders: { ...row.pageOrders, [`pass@${rounds}:desc`]: [0], [`pass@${rounds}:asc`]: [0] },
+      page: { ...row.page, incomplete: [], workflow_enriched: true, computed_at: new Date(row.computedAt).toISOString(),
+        workflows: { modes: ["single", "multi_step"], steps: rounds === 5 ? ["review"] : [], counts: { single: 1 }, roles: [], label_keys: [] } } };
+  }
+  const replica = pageReplica((args) => stored(args, 5));
+  ports.replica = replica;
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const first = Promise.withResolvers<Response>(), fresh = Promise.withResolvers<Response>();
+  const reads: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const target = new URL(String(input), "http://localhost");
+    if (target.pathname.endsWith("/groups/summary")) return jsonResponse(standardGroups);
+    if (!target.pathname.endsWith("/leaderboard")) return jsonResponse({});
+    reads.push(target.searchParams);
+    return reads.length === 1 ? first.promise : fresh.promise;
+  });
+  const { client } = mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  expect(reads[0].get("sort")).toBe("pass@6:desc");
+  await act(async () => { replica.publish((args) => stored(args, 6)); });
+  expect(await screen.findByText("0.8000")).toBeVisible();
+  window.history.replaceState(null, "", url + "&step=review");
+  fireEvent.popState(window);
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  const args = replica.requests[0];
+  if (when === "after") await act(async () => { replica.publish((args) => stored(args, 7)); });
+  await act(async () => { first.resolve(jsonResponse(stored(args, 5).page)); });
+  if (when === "before") {
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await act(async () => { replica.publish((args) => stored(args, 7)); });
+  }
+  await waitFor(() => expect(reads.length).toBeGreaterThan(1));
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  expect(reads.every((query) => !query.has("step") && query.get("min_score") === "0.5")).toBe(true);
+  await act(async () => { fresh.resolve(jsonResponse(stored(args, 7).page)); });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  expect(window.location.search).toContain("step=review");
+});
+
 it.each(["first group", "default partition", "same timestamp"])("updates a linked step after a Zero change to the %s", async (change) => {
   const [alpha, beta] = standardGroups.groups;
   const workflows = { modes: ["single", "multi_step"], steps: [], roles: [], label_keys: [], counts: { single: 1 } };

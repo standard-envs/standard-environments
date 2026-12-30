@@ -1,9 +1,13 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { invalidFilterText } from "@/data/leaderboard-filters";
+import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import type { BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
+import { GROUP_OWNERS } from "@/data/leaderboard-group-owners";
+import { fetchModelGroupPage } from "@/data/leaderboard-model-groups";
+import { invalidFilterText, startLeaderboardRead } from "@/data/leaderboard-filters";
 import type { FacetFilters } from "./leaderboard-facets";
-import { pageReadResult, shareLeaderboardPage } from "./zero-leaderboard-page";
+import { pageReadResult } from "./zero-leaderboard-page";
 import { useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "./workflow-scope-url";
 
 /** Read the selected workflow scope using the same URL convention as a shared link. */
@@ -52,9 +56,10 @@ function descriptor(steps: string[]) {
 
 /** Supply a TanStack page receipt with a fixed browser timestamp. */
 function receipt(steps: string[], at: number) {
-  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, structuralSharing: shareLeaderboardPage } } });
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   const queryKey = ["page"];
-  client.setQueryData(queryKey, descriptor(steps), { updatedAt: at });
+  const withStart = startLeaderboardRead();
+  client.setQueryData(queryKey, withStart(descriptor(steps)), { updatedAt: at });
   return new QueryObserver<ReturnType<typeof descriptor>>(client, { queryKey }).getCurrentResult();
 }
 
@@ -69,7 +74,7 @@ it("marks the displayed stored descriptor but leaves REST and refused pages unma
 it.each([
   { rest: ["review"], zero: ["verify"], before: "review", after: undefined },
   { rest: [], zero: ["review"], before: undefined, after: "review" },
-])("accepts a fresh REST receipt at the Zero display time with stored steps $zero", ({ rest, zero, before, after }) => {
+])("accepts a REST read started in the same millisecond after Zero display with stored steps $zero", ({ rest, zero, before, after }) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(400);
   onTestFinished(() => { clock.mockRestore(); });
   const requested = { step: "review", min_score: 0, max_score: 0.8, include_unscored: true, seat_filters: [{ role: ["builder"] }] };
@@ -100,6 +105,42 @@ it.each([
   expect(result.current?.step).toBe(before);
   rerender(pageReadResult(first, descriptor(zero), 0, 101));
   expect(result.current?.step).toBe(after);
+});
+
+it.each([
+  ["custom", "Standard"], ["dataset", "Standard"], ["custom", "Model groups"], ["dataset", "Model groups"],
+] as const)("keeps the newer %s %s steps when an earlier request finishes last", { timeout: 2000 }, async (owner, view) => {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+  const delayed = Promise.withResolvers<Response>();
+  /** Serve an empty filtered page with the observed steps from before the cut. */
+  const answer = (steps: string[]) => Response.json({ ...standardPage, items: [], incomplete: [], total: 0, ...descriptor(steps) });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(answer([])).mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(answer(["review"])));
+  onTestFinished(() => { vi.unstubAllGlobals(); client.clear(); });
+  /** Read distinct filters through the production page reader and query cache. */
+  const read = async (min_score: number) => {
+    const queryKey = ["page", min_score];
+    await client.fetchQuery({
+      queryKey,
+      queryFn: /** Use the selected owner's Standard or Model groups page. */ () => view === "Standard"
+        ? GROUP_OWNERS[owner].page("board", { revision: null, offset: 0, groupId: "group", filters: { min_score } })
+        : fetchModelGroupPage(owner, "board", "custom", 0, [], undefined, 50, { min_score }),
+    });
+    return client.getQueryData<BenchmarkLeaderboardPage>(queryKey);
+  };
+  const { result, rerender } = renderHook((data: Awaited<ReturnType<typeof read>>) => {
+    const [filters, remember] = useLeaderboardStepFilters({ step: "review" }, "comparison");
+    useRememberLeaderboardSteps(remember, { data, dataUpdatedAt: 400, isPlaceholderData: false }, false);
+    return filters?.step;
+  }, { initialProps: await read(0.1) });
+  expect(result.current).toBeUndefined();
+  const slow = read(0.2);
+  const latest = await read(0.3);
+  delayed.resolve(answer([]));
+  const older = await slow;
+  rerender(latest);
+  expect(result.current).toBe("review");
+  rerender(older);
+  expect(result.current).toBe("review");
 });
 
 it("ignores Building, placeholder and missing descriptors and forgets a refused step list", () => {

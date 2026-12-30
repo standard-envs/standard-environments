@@ -9,7 +9,7 @@ import { comparisonCompetitor } from "@/components/team-analytics/workflow-table
 import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useLeaderboardGrouping, type LeaderboardGroupingMode } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
-import { groupChangedAt, pageReadResult, shareLeaderboardPage, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { effortLabel } from "@/lib/effort-label";
 import { analyzeBoardKey, boardSourceKey } from "@/data/analyze-board";
@@ -220,7 +220,6 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     ...(keepComparisonFocus ? {} : { refetchOnWindowFocus: false }),
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal, undefined, filters),
-    structuralSharing: shareLeaderboardPage,
   });
   useRestFollowsStoredRow(restKey, live, null, !pageRefused);
   useLiveSubjects([restEnabled && !live.row && leaderboardSubject], restKey);

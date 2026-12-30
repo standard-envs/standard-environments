@@ -751,6 +751,8 @@ A step needs a matching verifier key in that grade's `step_results`, under the n
 ingest assigned with `step_namespaces`. A root dimension such as `quality/score` alone
 adds no step. Each `step_scores` value averages one `pick_reward` result per grade that
 scored that step.
+See [Leaderboard filters](zero-display-sync.md#leaderboard-filters) for how the browser
+orders step lists from stored pages and REST requests.
 
 The rounds builder labels complete rounds and incomplete rounds with public gaps together.
 It stores their facets in the header's `["workflows"]` part in the same commit as the rows,
