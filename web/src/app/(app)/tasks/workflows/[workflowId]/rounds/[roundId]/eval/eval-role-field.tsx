@@ -76,7 +76,7 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
   help?: string;
 }) {
   const id = useId();
-  const active = picked || signIn?.active;
+  const active = gone ? signIn?.active : picked || signIn?.active;
   return (
     <div role="group" aria-label={setting.label} className={`grid gap-2 py-2.5 @[52rem]:items-center ${ROLE_ROW_GRID}`}>
       <span className="text-[12px] font-medium text-muted">{setting.label}</span>
@@ -131,11 +131,13 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
           </select>
         </div>
       ) : null}
-      {gone ? (
+      {gone && signIn ? (
         <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">Choose an available sign-in or key.</p>
       ) : null}
       {gone && !signIn ? (
-        <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">No sign-in or key is offered for this CLI.</p>
+        <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">
+          No sign-in or key is offered for this CLI. Choose another CLI, or press Start over to drop this pick.
+        </p>
       ) : null}
       {signIn && !picked && signIn.problem ? (
         <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">{signIn.problem}</p>

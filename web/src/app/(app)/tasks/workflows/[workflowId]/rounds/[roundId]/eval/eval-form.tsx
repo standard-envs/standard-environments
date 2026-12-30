@@ -228,7 +228,9 @@ function resolveRoles({
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
+      // Review note: the model combobox writes its credential into the same pick, so a manual pick and
+      // a model pick are never both kept. Falling through to the second would not reach a valid one.
+      /** A pick kept in the tab, kept even when it is no longer offered, so it never falls back to a default. */
       let credential = agent.credentialId || draft.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
@@ -998,7 +1000,9 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
+      // Review note: the model combobox writes its credential into the same pick, so a manual pick and
+      // a model pick are never both kept. Falling through to the second would not reach a valid one.
+      /** A pick kept in the tab, kept even when it is no longer offered, so it never falls back to a default. */
       let credential = agent.credentialId || kept.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is

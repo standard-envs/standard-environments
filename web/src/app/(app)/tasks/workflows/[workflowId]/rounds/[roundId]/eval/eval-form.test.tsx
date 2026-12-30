@@ -505,7 +505,7 @@ it.each(["refresh", "remount", "absent", "removed"])("resolves both roles after 
     await waitFor(() => expect(builder.queryByRole("option", { name: /Lab/ })).toBeNull());
   }
   const signIn = part("Builder").getByLabelText("Sign-in or key");
-  // A pick withdrawn while the form holds it stays, and blocks, until the owner chooses again.
+  // The model pick replaced the manual one, so the withdrawn key is held until the owner chooses again.
   expect(signIn).toHaveDisplayValue("Unavailable");
   expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
@@ -1114,8 +1114,8 @@ it("holds a pick whose CLI the credentials read no longer lists", async () => {
   renderForm();
   await startButton();
   expect(part("Builder").queryByLabelText("Sign-in or key")).toBeNull();
-  expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
-  expect(screen.getByText("No sign-in or key is offered for this CLI.")).toBeInTheDocument();
+  expect(screen.queryByText("Choose an available sign-in or key.")).not.toBeInTheDocument();
+  expect(screen.getByText(/No sign-in or key is offered for this CLI/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
 });
 
