@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { benchmarkFlags, isAdminRole, MEMBER_KEY } from "../../../services/zero/src/benchmark-flags";
 import { useIdentity } from "@/lib/identity";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useScoreReadEnabled } from "@/lib/zero-leaderboard-page";
 import {
@@ -13,6 +13,7 @@ import {
   useZeroCommunityBenchmarks,
   useZeroCustomBenchmark,
   useZeroCustomMemberPage,
+  useZeroRunGroupActivity,
   type ZeroCustomBenchmark,
 } from "@/lib/zero-reads";
 
@@ -31,8 +32,8 @@ import {
 import { useCustomBenchmarkMembers } from "./custom-benchmark-members-hooks";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
 import { usePersonNames } from "./person-names-hooks";
-import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
-import { groupActive, useRunGroups } from "./run-groups-hooks";
+import { fetchRunGroup, type BenchmarkSource, type RunGroup } from "./run-groups-client";
+import { groupActive, ownRunGroupsQuery, useRestRunGroups } from "./run-groups-hooks";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
 export { customBenchmarkKeys };
@@ -877,14 +878,42 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
 
 export { useBehindForksSummary, useCustomBenchmarkMembers };
 
-/** Refresh members and scores for groups seen settling after the first read, and follow
- * active groups that leave the page until they settle; groups are read only once `enabled`. */
+/** How many groups the settle watcher reads in one request. */
+const SETTLE_PAGE = 50;
+
+/** Whether *group* has work queued or running, null when its trial data is withheld. */
+const knownActive = (group: RunGroup) => (group.trialDataVisible === false ? null : groupActive(group));
+
+/** Each group's activity by id: every listed group from Zero, with the viewer's own withheld ones read over REST,
+ *  else REST's first page. Undefined while neither answers; `withdrawnAt` is when the list was taken away. */
+function useGroupActivity(devUserId: string, source: BenchmarkSource, benchmarkId: string, enabled: boolean) {
+  const rows = useZeroRunGroupActivity(benchmarkId, enabled);
+  const { groups, gate, viaRest } = useRestRunGroups(devUserId, source, { limit: SETTLE_PAGE, offset: 0 }, enabled, rows, Array.isArray(rows));
+  const listed = Array.isArray(rows) && !viaRest ? rows : undefined;
+  // A withheld group's stored row is one unknown for every reader (ADR-0127); no one else's is asked for.
+  const ownIds = (listed ?? []).filter(({ active, submittedBy }) => active === null && (submittedBy ?? devUserId) === devUserId).map(({ groupId }) => groupId);
+  const ownPages = Array.from({ length: Math.ceil(ownIds.length / SETTLE_PAGE) }, (_, index) => ownIds.slice(index * SETTLE_PAGE, (index + 1) * SETTLE_PAGE));
+  const ownReads = ownPages.map((ids) => ownRunGroupsQuery(devUserId, source, SETTLE_PAGE, ids));
+  const own = useQueries({ queries: ownReads, combine: (reads) => reads.flatMap(({ data }) => data?.items ?? []) });
+  useLiveReads(ownReads.map(({ queryKey }, index) => ({ subjects: ownPages[index].map(liveSubject.runGroup), queryKey })));
+  // A page still being re-read may be an old one, whose running groups have settled since.
+  const page = viaRest && !gate.maskCachedData && !groups.isFetching ? groups.data?.items : undefined;
+  const active = useMemo(() => {
+    const read = (items: readonly RunGroup[]) => items.map((group) => [group.groupId, knownActive(group)] as const);
+    if (listed) return new Map([...listed.map((row) => [row.groupId, row.active] as const), ...read(own)]);
+    return page && new Map(read(page));
+  }, [listed, own, page]);
+  return { active, whole: listed !== undefined, withdrawnAt: isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined };
+}
+
+/** Refresh members, rounds and scores as each group settles after the first answer, and follow active groups
+ *  that leave REST's page until they settle; groups are read only once `enabled`. */
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string, enabled = true) {
   const queryClient = useQueryClient();
-  const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 }, enabled);
+  const { active, whole, withdrawnAt } = useGroupActivity(devUserId, source, benchmarkId, enabled);
   // Review finding (`seen` outlives a closed gate, so reopening can reread), shown invalid: a group that settled meanwhile left
   // the cached members behind, so that reread is the update and a reset would miss it; with nothing settled, none happens.
-  const seen = useRef<{ readonly active: ReadonlySet<string>; readonly inactive: ReadonlySet<string> } | null>(null);
+  const seen = useRef<{ readonly viewer: string; readonly active: Map<string, boolean | null> } | null>(null);
   const [offPage, setOffPage] = useState<readonly string[]>([]);
   // Review finding (followed groups keep reading while `enabled` is false), shown invalid: a followed group was already seen
   // active, and following it until it settles is this hook's job; its REST read and live subject never queue in Zero's sync
@@ -894,12 +923,10 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
       queryKey: ["run-group", devUserId, groupId],
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
     })),
+    combine: (reads) => reads.flatMap(({ data, isFetching }) => (data && !isFetching ? [data] : [])),
   });
   // A followed group re-reads on its own changes until it settles.
-  useLiveSubjects(offPage.filter((_, index) => {
-    const group = followed[index]?.data;
-    return group === undefined || groupActive(group);
-  }).map((groupId) => liveSubject.runGroup(groupId)), ["run-group", devUserId]);
+  useLiveSubjects(offPage.map((groupId) => liveSubject.runGroup(groupId)), ["run-group", devUserId]);
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
       { queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) },
@@ -913,35 +940,39 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   }, [benchmarkId, devUserId, queryClient]);
 
   useEffect(() => {
-    const items = groups.data?.items;
-    if (!items) return;
-    const active = new Set(items.filter(groupActive).map((group) => group.groupId));
-    const inactive = new Set(items.filter((group) => !groupActive(group)).map((group) => group.groupId));
-    const previous = seen.current;
-    seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
+    if (withdrawnAt !== undefined) seen.current = null;
+  }, [withdrawnAt]);
+  useEffect(() => {
+    if (!active) return;
     // Review note: the first answer is what this page opened on, so its groups restart nothing;
     // doing so restarted three reads on every open. A group settling between those reads and this
     // answer can leave Tasks run counts behind until the next settle or reload: the leaderboard
     // follows its stored row and rounds hear `user_runs:`. Closing it needs a finish time on groups.
-    if (!previous) return;
-    if ([...inactive].some((id) => !previous.inactive.has(id))) refresh();
-    const left = [...previous.active].filter((id) => !active.has(id) && !inactive.has(id));
-    if (left.length > 0) setOffPage((current) => [...new Set([...current, ...left])]);
-  }, [groups.data, refresh]);
+    const before = seen.current?.viewer === devUserId ? seen.current.active : undefined;
+    // Zero lists every group, so one it no longer names is forgotten; REST's page leaves the others as they were.
+    const known = new Map(whole ? [] : before);
+    let settled = false;
+    for (const [groupId, now] of active) {
+      const last = before?.get(groupId);
+      // An unknown never settles a group: it keeps what was known, or is only noted on the first answer.
+      if (now !== null) known.set(groupId, now);
+      else if (last !== undefined || !before) known.set(groupId, last ?? null);
+      if (before && now === false && (last === undefined || last)) settled = true;
+    }
+    seen.current = { viewer: devUserId, active: known };
+    if (settled) refresh();
+    const left = [...known].flatMap(([groupId, now]) => (now && !active.has(groupId) ? [groupId] : []));
+    setOffPage((current) => (current.join() === left.join() ? current : left));
+  }, [active, whole, devUserId, refresh]);
 
-  const settledKey = offPage
-    .filter((_, index) => {
-      const group = followed[index]?.data;
-      return group !== undefined && !groupActive(group);
-    })
-    .join();
-  const handled = useRef(new Set<string>());
   useEffect(() => {
-    const fresh = settledKey.split(",").filter((id) => id && !handled.current.has(id));
-    if (fresh.length === 0) return;
-    for (const id of fresh) handled.current.add(id);
+    const known = seen.current?.active;
+    const settled = followed.filter((group) => knownActive(group) === false && known?.get(group.groupId)).map(({ groupId }) => groupId);
+    if (!known || settled.length === 0) return;
+    for (const groupId of settled) known.set(groupId, false);
+    setOffPage((current) => current.filter((groupId) => !settled.includes(groupId)));
     refresh();
-  }, [settledKey, refresh]);
+  }, [followed, refresh]);
 }
 
 /** The benchmark's rounds; they re-read as the viewer's runs change and when stored

@@ -30,12 +30,31 @@ export function useRunGroups(
   page: { readonly limit: number; readonly offset: number },
   enabled = true,
 ): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
-  const query = runGroupsQuery(devUserId, source, page);
   const rows = useZeroRunGroupList(source, enabled);
-  const revokedAt = enabled && isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
   const stored = useStoredRunGroupPage(rows, page);
+  const { groups, gate } = useRestRunGroups(devUserId, source, page, enabled, rows, stored !== undefined);
+  // A page REST filled before its gate closed is not shown while it stays closed.
+  if (!enabled) return { data: undefined, error: null };
+  if (stored !== undefined && !gate.refusalError) return { data: stored, error: null };
+  if (gate.maskCachedData) return { data: undefined, error: groups.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null) };
+  // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
+  return { data: groups.data, error: groups.error };
+}
+
+/** REST's half of a group list: *page* read while the replica's *rows* do not answer, re-read on the viewer's own
+ *  changes and on each listed group still working, and hidden while access is refused or being rechecked. */
+export function useRestRunGroups(
+  devUserId: string,
+  source: BenchmarkSource,
+  page: { readonly limit: number; readonly offset: number },
+  enabled: boolean,
+  rows: readonly unknown[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined,
+  answered: boolean,
+) {
+  const query = runGroupsQuery(devUserId, source, page);
+  const revokedAt = enabled && isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
   const { rest: groups, gate, viaRest } = useZeroRestQuery(query, {
-    enabled, fromZero: stored !== undefined, fallback: stored === undefined && rows !== ZERO_PENDING, revokedAt,
+    enabled, fromZero: answered, fallback: !answered && rows !== ZERO_PENDING, revokedAt,
   });
   const rest = viaRest && !gate.maskCachedData ? groups.data?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; a listed group that is
@@ -45,12 +64,7 @@ export function useRunGroups(
     ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
-  // A page REST filled before its gate closed is not shown while it stays closed.
-  if (!enabled) return { data: undefined, error: null };
-  if (stored !== undefined && !gate.refusalError) return { data: stored, error: null };
-  if (gate.maskCachedData) return { data: undefined, error: groups.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null) };
-  // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
-  return { data: groups.data, error: groups.error };
+  return { groups, gate, viaRest };
 }
 
 /** `useRunGroups`' page with the viewer's own withheld rows drawn from one API read of just those, re-read
@@ -65,16 +79,15 @@ export function useViewerRunGroups(
   const groupIds = (data?.items ?? [])
     .filter((group) => group.summaryFacts && !group.trialDataVisible && group.submittedBy === devUserId)
     .map((group) => group.groupId);
-  const queryKey = ["run-groups", devUserId, sourceKey(source), "own", ...groupIds];
+  const query = ownRunGroupsQuery(devUserId, source, page.limit, groupIds);
   const own = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchRunGroups(source, { limit: page.limit, groupIds }, signal),
+    ...query,
     enabled: groupIds.length > 0,
     placeholderData: /** Keep the rows already read while another joins them, unless that read was refused. */ (previous, previousQuery) =>
       isQueryAccessRefused(previousQuery) ? undefined : previous,
   });
   // The usual catch-up stays: a withheld row never says whether anything is still running.
-  useLiveSubjects(groupIds.map(liveSubject.runGroup), queryKey);
+  useLiveSubjects(groupIds.map(liveSubject.runGroup), query.queryKey);
   const mine = new Map((own.data?.items ?? [])
     .filter((group) => group.trialDataVisible && group.submittedBy === devUserId)
     .map((group) => [group.groupId, group]));
@@ -146,6 +159,14 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   return {
     queryKey: ["run-groups", devUserId, sourceKey(source), page.limit, page.offset],
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroups(source, page, signal),
+  };
+}
+
+/** The viewer's own withheld groups by id, which only the API calculates for them. */
+export function ownRunGroupsQuery(devUserId: string, source: BenchmarkSource, limit: number, groupIds: readonly string[]) {
+  return {
+    queryKey: ["run-groups", devUserId, sourceKey(source), "own", ...groupIds],
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroups(source, { limit, groupIds }, signal),
   };
 }
 

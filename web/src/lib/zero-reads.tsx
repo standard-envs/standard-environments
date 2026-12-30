@@ -1759,6 +1759,33 @@ export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom
   return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled, { emptyIsAnswer: "initial", read: "runGroups.forSource" });
 }
 
+/** A listed group's submitter and whether it has work queued or running, each null when unknown. */
+export type ZeroRunGroupActivity = { groupId: string; submittedBy: string | null; active: boolean | null };
+/** A listed group as the replica holds it; its activity row is absent until stored. */
+type ZeroListedActivity = { groupId: string; activity?: { submittedBy?: string | null; active?: boolean | null } };
+/** The replica view of a custom benchmark's listed groups, incomplete while one has no stored activity row. */
+const openRunGroupActivity = (zero: Zero<Schema>, customBenchmarkId: string): FileView => {
+  const view = zero.materialize(queries.runGroups.activityForSource({ customBenchmarkId }), { ttl: ZERO_QUERY_TTL }) as FileView;
+  return {
+    /** Pass the groups on, or `"incomplete"` once the server has answered without a group's row. */
+    addListener: (listener) => view.addListener(/** Check every listed group for its row. */ (rows, resultType) => {
+      const groups = [...(rows as Iterable<ZeroListedActivity>)];
+      const missing = resultType === "complete" && groups.some(({ activity }) => !activity);
+      listener(missing ? [] : groups, missing ? "incomplete" : resultType);
+    }),
+    /** Close the replica view. */
+    destroy: () => view.destroy(),
+  };
+};
+/** A group's activity copied off the live row. */
+const pickRunGroupActivity = ({ groupId, activity }: ZeroListedActivity) => ({ groupId, submittedBy: activity?.submittedBy ?? null, active: activity?.active ?? null });
+
+/** The activity of every group of a custom benchmark the viewer may list, without the groups' summaries;
+ *  empty, incomplete and withdrawn lists answer as `useZeroRunGroupList`'s do. */
+export function useZeroRunGroupActivity(customBenchmarkId: string, enabled: boolean): ZeroRunGroupActivity[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroRunGroupActivity>(customBenchmarkId, openRunGroupActivity, pickRunGroupActivity, enabled, { emptyIsAnswer: "initial", read: "runGroups.activityForSource" });
+}
+
 /** The replica view of the viewer's own group rows of one source, keyed by the source's kind and id. */
 const openOwnRunGroupList = (zero: Zero<Schema>, key: string) => {
   const [kind, id] = JSON.parse(key) as [string, string];
