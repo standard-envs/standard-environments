@@ -1,0 +1,11 @@
+[
+  {"name": "no public task and no round", "tasks": [], "declared": [], "rounds": [], "modes": []},
+  {"name": "a plain task with no round", "tasks": [{"tags": [], "runtime_has_explicit_steps": null}], "declared": ["single"], "rounds": [], "modes": ["single"]},
+  {"name": "a team task with no round", "tasks": [{"tags": ["team-harness"], "runtime_has_explicit_steps": false}], "declared": ["team"], "rounds": [], "modes": ["team"]},
+  {"name": "steps named by a tag", "tasks": [{"tags": ["multi-step"], "runtime_has_explicit_steps": null}], "declared": ["single", "multi_step"], "rounds": [], "modes": ["single", "multi_step"]},
+  {"name": "a team task whose bundle names steps", "tasks": [{"tags": ["team-harness"], "runtime_has_explicit_steps": true}], "declared": ["team", "multi_step"], "rounds": [], "modes": ["team", "multi_step"]},
+  {"name": "plain and team tasks with no round", "tasks": [{"tags": [], "runtime_has_explicit_steps": false}, {"tags": ["team-harness"], "runtime_has_explicit_steps": false}], "declared": ["single", "team"], "rounds": [], "modes": ["single", "team", "mixed"]},
+  {"name": "a team round on a benchmark of plain tasks", "tasks": [{"tags": [], "runtime_has_explicit_steps": false}], "declared": ["single"], "rounds": [{"competitor_kind": "team", "team": {"label": "A/dev", "seats": [{"name": "dev"}]}}], "modes": ["single", "team", "mixed"]},
+  {"name": "a scored step no task declares", "tasks": [{"tags": [], "runtime_has_explicit_steps": false}], "declared": ["single"], "rounds": [{"competitor_kind": "single", "step_scores": {"build": 0.5}}], "modes": ["single", "multi_step"]},
+  {"name": "a round alone", "tasks": [], "declared": [], "rounds": [{"competitor_kind": "team", "team": {"label": "A/dev", "seats": [{"name": "dev"}]}}], "modes": ["team"]}
+]

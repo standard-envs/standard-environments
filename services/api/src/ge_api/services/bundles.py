@@ -1362,8 +1362,14 @@ async def index_prepared_bundles(
 
     results: list[IngestResult] = []
     refreshed_ids: list[UUID] = []
+    declared = {task.task_id for task in repairs}
     for item in prepared:
         if (task := existing.get(item.digest)) is not None:
+            if (
+                bool(task.runtime_has_explicit_steps)
+                != item.metadata.runtime_has_explicit_steps
+            ):
+                declared.add(task.task_id)
             _refresh_indexed(task, item.metadata)
             refreshed_ids.append(task.task_id)
             gate = gates.get(task.task_id)
@@ -1387,8 +1393,10 @@ async def index_prepared_bundles(
         from ge_api.services.canonical_task_counts import (
             refresh_canonical_member_readiness,
         )
+        from ge_api.services.stored_dataset_rounds import ask_task_modes
 
         await refresh_canonical_member_readiness(session, refreshed_ids)
+        await ask_task_modes(session, declared)
     return results
 
 

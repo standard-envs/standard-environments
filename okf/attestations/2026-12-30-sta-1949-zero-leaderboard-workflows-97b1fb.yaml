@@ -1,0 +1,101 @@
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:06.111580Z"
+  kind: reread
+  status: pass
+  method: "Read section 5 against _replace_rows, refresh_task_modes and ask_task_modes in stored_dataset_rounds.py, _backfill_dataset_headers and the unmarked return of _rebuild_rounds_header in analyze_stats.py, publication.json and the migration. Sections 1 to 4 were not re-read."
+  details: "Section 5 lists task_modes and says who writes it"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:08.959621Z"
+  kind: reread
+  status: pass
+  method: "Read Stored dataset rounds, from its first paragraph to the workflow URL sentence, against selectZeroRounds and pageWorkflows in zero-dataset-rounds.ts, replicaCompetitors, benchmark-leaderboard.tsx and datasets.rounds. The rest of the note was not re-read."
+  details: "Dataset Standard takes declared modes from the header, not a groups request"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:11.484861Z"
+  kind: reread
+  status: pass
+  method: "Read the start-up pass paragraph against _backfill_dataset_headers in analyze_stats.py. The rest of the note was not re-read."
+  details: "The start-up pass refreshes task_modes"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:14.649423Z"
+  kind: reread
+  status: pass
+  method: "Read the Dataset Standard workflow paragraph against pageWorkflows and benchmark-leaderboard.tsx. The rest of the note was not re-read."
+  details: "Dataset Standard joins the header's task_modes"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0106-default-task-names-on-upload.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T20:33:18.022325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T21:38:28.264635Z"
+  kind: reread
+  status: pass
+  method: "Read the Declared modes paragraph of section 5 against resolve_run_group_sandboxes and _retain_runtime in sandbox.py, index_prepared_bundles in bundles.py, backfill_task_runtime in task_runtime_backfill.py, and refresh_task_modes and ask_task_modes in stored_dataset_rounds.py. The rest of the note was not re-read."
+  details: "The Declared modes paragraph names the run-group submit as a writer that asks"

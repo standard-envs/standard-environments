@@ -247,6 +247,7 @@ from ge_api.services.stored_dataset_rounds import (
     _lock_header,
     create_dataset_headers,
     dataset_rounds_for_store,
+    refresh_task_modes,
     write_dataset_rounds,
 )
 from ge_api.services.stored_leaderboard import (
@@ -2868,6 +2869,9 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                 [("dataset", dataset_id) for dataset_id, _ in unbuilt],
                 cause="dataset_header_backfill",
             )
+    # Its own commit: a rebuild takes a header's mark before the header (ADR-0053).
+    async with sessions() as session, session.begin():
+        await refresh_task_modes(session, sa.true())
     logger.info(
         "created dataset rounds headers marked=%d headers=%d",
         len(unbuilt),
@@ -4331,6 +4335,23 @@ async def _rebuild_rounds_header(
     pass_marks(marks)
     needs_publish = any(not (row.published and row.public_rows) for row in rows)
     if not marks and not needs_publish:
+        # A re-indexed task asks with no mark, since it moves no round.
+        # Review finding (a re-index beside a mark leaves stale modes) shown invalid:
+        # the marked path's store writes them with the rows, and a store that `fresh`
+        # refuses keeps its mark and asks for another pass.
+        try:
+            async with sessions() as session, session.begin():
+                await refresh_task_modes(
+                    session, StoredDatasetRounds.dataset_id == dataset_id
+                )
+        except Exception as exc:
+            logger.warning(
+                "dataset task modes refresh failed dataset=%s type=%s error=%s",
+                dataset_id,
+                type(exc).__name__,
+                exc,
+            )
+            return RebuildPass(failed=True)
         return RebuildPass()
     boards = [row.board_id for row in rows]
 

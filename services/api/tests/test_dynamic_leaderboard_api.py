@@ -494,6 +494,18 @@ def test_live_initial_metadata_labels_team_from_config_seats() -> None:
     assert meta.step_scores is None
 
 
+def test_workflow_modes_match_the_cases_the_page_reads() -> None:
+    """`zero-dataset-rounds.test.ts` joins `declared` with the rounds and expects the
+    same modes, so the stored page and this descriptor agree."""
+    path = Path(__file__).with_name("fixtures") / "workflow_modes.json"
+    for case in json.loads(path.read_text()):
+        tasks = [SimpleNamespace(**task) for task in case["tasks"]]
+        declared = [m for m in workflow_descriptor(tasks).modes if m != "mixed"]
+        assert declared == case["declared"], case["name"]
+        modes = workflow_descriptor(tasks, case["rounds"]).modes
+        assert modes == case["modes"], case["name"]
+
+
 def test_workflow_flags_keep_team_and_multi_step_tags() -> None:
     """A team multi-step task must not be reported as single as well."""
     from ge_api.services.stored_dataset_rounds import _workflow_flags

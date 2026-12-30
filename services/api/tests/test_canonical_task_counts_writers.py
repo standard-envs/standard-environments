@@ -983,13 +983,17 @@ def test_fork_return_and_purge_triggers_cover_remaining_write_paths() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("team", [False, True])
+@pytest.mark.parametrize(
+    ("team", "steps"), [(False, False), (True, False), (False, True)]
+)
 async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
     monkeypatch: pytest.MonkeyPatch,
     team: bool,
+    steps: bool,
 ) -> None:
-    """Re-indexing an existing bundle digest refreshes canonical member readiness."""
-    from ge_api.services import bundles
+    """Re-indexing an existing digest refreshes member readiness, and asks for its
+    datasets' workflow modes only when its team tag or steps moved."""
+    from ge_api.services import bundles, stored_dataset_rounds
 
     tid = uuid4()
     digest = "sha256:" + "a" * 64
@@ -1026,6 +1030,8 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_member_readiness", readiness
     )
+    ask = AsyncMock()
+    monkeypatch.setattr(stored_dataset_rounds, "ask_task_modes", ask)
     meta = SimpleNamespace(
         org="o",
         name="t",
@@ -1033,7 +1039,7 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
         tags=["team-harness"] if team else [],
         review_metadata={},
         runtime_verifier_environment_mode="isolated",
-        runtime_has_explicit_steps=False,
+        runtime_has_explicit_steps=steps,
         runtime_image_references=["python:3.12"],
         runtime_image_policy="prebuilt",
         runtime_index_revision=1,
@@ -1053,6 +1059,7 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
     assert len(out) == 1
     assert out[0].created is False
     readiness.assert_awaited_once_with(session, [tid])
+    ask.assert_awaited_once_with(session, {tid} if team or steps else set())
     if team:
         lock.assert_awaited_once()
         assert lock.await_args is not None

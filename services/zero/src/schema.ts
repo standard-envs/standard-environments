@@ -339,6 +339,7 @@ const storedDatasetRounds = table('storedDatasetRounds').from('stored_dataset_ro
   datasetId: string().from('dataset_id'), published: boolean(), publicRows: boolean().from('public_rows'),
   storedAt: number().from('stored_at').optional(), taskCount: number().from('task_count').optional(),
   completeRoundCount: number().from('complete_round_count'), scoresUpdating: boolean().from('scores_updating'), scoresStale: boolean().from('scores_stale'),
+  taskModes: json<('single' | 'team' | 'multi_step')[]>().from('task_modes').optional(),
 }).primaryKey('datasetId');
 // One stored round by its random key: REST's own row and the columns its order reads; the payload and digest key stay behind REST.
 const storedDatasetRoundRows = table('storedDatasetRoundRows').from('stored_dataset_round_rows').columns({

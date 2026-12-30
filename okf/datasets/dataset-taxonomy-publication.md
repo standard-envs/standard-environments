@@ -1049,8 +1049,8 @@ including evidence outside the saved filters, while preserving the unsaved rules
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 
-For Dataset Standard, the Leaderboard combines the groups response's declared workflow modes with
-observed modes when Zero supplies the rounds. A declared team can open with no rounds. Standard and Model groups
+For Dataset Standard, the Leaderboard joins the header's `task_modes`, the workflow modes its public
+tasks declare, with the modes of its rounds when Zero supplies them. A declared team can open with no rounds. Standard and Model groups
 share the [roster and facet controls](../architectures/ui-lab-consoles.md). A link that names a
 step keeps the Step selector visible even when the comparison lists no steps.
 

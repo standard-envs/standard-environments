@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchDatasetLeaderboard } from "@/data/dataset-client";
-import { zeroDatasetRoundsToPage } from "./zero-dataset-rounds";
+import type { Workflows } from "@/data/leaderboard-filters";
+import { selectZeroRounds, zeroDatasetRoundsToPage } from "./zero-dataset-rounds";
 
 // Produced by the API route and public_round; source command is recorded in the PR.
 const fixture =
@@ -442,5 +444,25 @@ describe("team facet rounds", () => {
     expect(read(many.slice(0, 16))?.total).toBe(2);
     expect(read([{}])).toBeUndefined();
     expect(read(many)).toBeUndefined();
+  });
+});
+
+describe("workflow modes of a Zero page", () => {
+  // `test_workflow_modes_match_the_cases_the_page_reads` checks REST's descriptor against this file.
+  const cases: { name: string; declared: ("single" | "team" | "multi_step")[]; rounds: object[]; modes: string[] }[] =
+    JSON.parse(readFileSync("../services/api/tests/fixtures/workflow_modes.json", "utf8"));
+  /** The modes the page shows for these rounds under a header with *taskModes*. */
+  const modes = (rounds: object[], taskModes?: typeof cases[number]["declared"] | null) => selectZeroRounds({
+    ...header, workflows: undefined as Workflows, taskModes, completeRoundCount: rounds.length, incompleteRows: [], completedRows: rounds.map((publicRow) => ({ publicRow })),
+  })?.workflows?.modes;
+
+  it.each(cases)("joins what the tasks declare: $name", ({ declared, rounds, modes: expected }) => {
+    expect(modes(rounds, declared)).toEqual(expected);
+  });
+
+  it("shows only the modes of its rounds until the header's modes are filled", () => {
+    const team = { competitor_kind: "team", team: { label: "A/dev", seats: [{ name: "dev" }] } };
+    expect(modes([team], null)).toEqual(["team"]);
+    expect(modes([], undefined)).toEqual([]);
   });
 });

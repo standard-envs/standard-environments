@@ -244,6 +244,9 @@ class StoredDatasetRounds(Base):
     public_rows: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default=sa.false()
     )
+    #: The workflow modes its public tasks declare, which a page with no such round yet
+    #: cannot show; null on a header built before the column, until the start pass.
+    task_modes: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
 
 
 class StoredDatasetRoundRow(Base):

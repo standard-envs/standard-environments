@@ -27,6 +27,8 @@ type Row = {
 type Header = {
   readonly building?: boolean;
   readonly workflows?: Workflows;
+  /** The modes its public tasks declare; null on a header no build or start pass has filled. */
+  readonly taskModes?: readonly ("single" | "team" | "multi_step")[] | null;
   readonly taskCount?: number | null;
   readonly completeRoundCount: number;
   readonly scoresUpdating: boolean;
@@ -84,20 +86,22 @@ export function selectZeroIncompleteRow<R extends Row>(rows: readonly R[], query
   return { row, index, incompleteOffset: clamped ? index : requested, missingOffset, missingLimit, wanted: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + missingLimit) : EMPTY_ORDINALS };
 }
 
-/** Describe observed rounds before filtering. */
-function observedWorkflows(rows: CompetitorRow[]): NonNullable<Workflows> {
-  // datasets.rounds carries row facets. REST also reads public task flags and can
-  // report multi_step before any round has a counted step score.
+// Review finding (read REST while `declared` is null) shown invalid: David ruled out an API fallback here
+// (STA-1949), the worker's start pass fills it, and no filter is cleared unless the page is refused or withdrawn.
+/** Describe the unfiltered rounds and the modes the tasks declare, as REST's `workflow_descriptor` joins them. */
+function pageWorkflows(rows: CompetitorRow[], declared: Header["taskModes"]): NonNullable<Workflows> {
   const { roles, labels, steps, kinds } = extractWorkflowFacets(rows);
   const { single = 0, team = 0, unresolved = 0 } = kinds;
   const modes: NonNullable<Workflows>["modes"] = [];
-  if (single) modes.push("single");
-  if (team) modes.push("team");
-  if (steps.length) modes.push("multi_step");
-  if (single && team) modes.push("mixed");
+  if (single || declared?.includes("single")) modes.push("single");
+  if (team || declared?.includes("team")) modes.push("team");
+  if (steps.length || declared?.includes("multi_step")) modes.push("multi_step");
+  if (modes.includes("single") && modes.includes("team")) modes.push("mixed");
   return { modes, roles, label_keys: Object.keys(labels).sort(byCodePoint), steps, counts: { single, team, unresolved } };
 }
 
+// Review finding (give the declared modes when `rows` is unreadable) shown invalid: that page's steps are
+// unknown, and `workflows` with an empty step list would clear the step filter of a shared link.
 /** Select the same rounds for paging, contributor names and missing-task membership. */
 export function selectZeroRounds<H extends Header>(header: H, filters?: FacetFilters): H | undefined {
   const { completedRows, incompleteRows } = header;
@@ -107,7 +111,7 @@ export function selectZeroRounds<H extends Header>(header: H, filters?: FacetFil
   }
   const rows = replicaCompetitors(documents);
   if (!rows || completedRows.length !== header.completeRoundCount) return hasFacetFilters(filters) ? undefined : header;
-  const workflows = observedWorkflows(rows);
+  const workflows = pageWorkflows(rows, header.taskModes);
   if (!hasFacetFilters(filters)) return { ...header, workflows };
   const matches = matchingIndices(rows, filters);
   if (!matches) return undefined;

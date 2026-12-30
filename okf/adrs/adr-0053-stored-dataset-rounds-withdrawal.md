@@ -13,6 +13,7 @@ sources:
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/migrations/versions/20261216_stored_dataset_round_withdrawal.py"
   - "services/api/migrations/versions/20261216_stored_dataset_round_public_rows.py"
+  - "services/api/migrations/versions/20261230_stored_dataset_task_modes.py"
   - "services/zero/src/schema.ts"
   - "services/zero/src/queries.ts"
   - "services/api/src/ge_api/services/completed_rounds.py"
@@ -30,6 +31,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1019"
   - "https://linear.app/standard-environments/issue/STA-1287"
   - "https://linear.app/standard-environments/issue/STA-1537"
+  - "https://linear.app/standard-environments/issue/STA-1949"
 ---
 
 # ADR-0053: Withdraw stored dataset rounds in the write transaction and fence concurrent rebuilds
@@ -134,7 +136,7 @@ revocation—including a trial's first inclusion.
 5. **Part B: signed-in Zero reads the stored rounds
    ([STA-1019](https://linear.app/standard-environments/issue/STA-1019)).** Zero publishes the
    header's `dataset_id`, `published`, `public_rows`, `stored_at`, `task_count`,
-   `complete_round_count`, `scores_updating` and `scores_stale`; each row's `row_id`, `dataset_id`,
+   `complete_round_count`, `scores_updating`, `scores_stale` and `task_modes`; each row's `row_id`, `dataset_id`,
    `complete`, `score`, `completed_at`, `covered_tasks`, `round_number`, `tie_rank`, `round_id`,
    `has_public_gap`, `missing_ordinals` and `public_row`; and `completed_rounds.round_id` and
    `latest_analysis_id`. It never publishes a row's `payload` column (the raw evaluation config,
@@ -168,6 +170,16 @@ revocation—including a trial's first inclusion.
      `marked_owners(owed=True)` and `_rebuild_rounds_header` rebuild each such header once with no
      mark, so REST shows no updating banner meanwhile. `_backfill_dataset_headers` keeps its
      `published = false` predicate, because it marks with `DATA`.
+   - **Declared modes ([STA-1949](https://linear.app/standard-environments/issue/STA-1949),
+     2026-12-30).** `task_modes` holds the workflow modes (`single`, `team`, `multi_step`) that the
+     dataset's public tasks declare, which no round shows before the first one of that mode.
+     `_replace_rows` sets it with the rows. `refresh_task_modes` locks and updates only headers whose
+     modes moved: `_backfill_dataset_headers` runs it for every built header in a transaction after
+     its marking one, and `_rebuild_rounds_header` runs it for its dataset when there is no mark and
+     nothing to publish. A bundle re-index, the runtime backfill or a run-group submit that changes a
+     task's team tag or explicit steps takes no header lock, since its commit-time settle could take
+     headers in the opposite order; `ask_task_modes` asks for the rebuild of each dataset holding the
+     task. Null means not filled yet.
    - `datasets.rounds` reads a header only while `published AND public_rows`; with no header the web
      reads REST. `canonicalBenchmarks.membersByOrdinals` gives the members at the asked ordinals
      whose task the viewer holds a key to.
