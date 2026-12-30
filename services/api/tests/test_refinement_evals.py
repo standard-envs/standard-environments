@@ -886,125 +886,42 @@ async def test_eval_gateway_key(form: Presses) -> None:
 
 RESUME_FORM = f"{ONE}/resume-form"
 RESUME = f"{ONE}/resume"
-RESUME_ROLES = {
-    "builder": {"cli": "codex", "model": "gpt-6-luna", "effort": "high"},
-    "solver": {"cli": "codex", "model": "gpt-6-luna", "effort": "medium"},
-    "judge": {"cli": "agy", "model": "gemini-3", "effort": "high"},
+RESUME_DOC: dict[str, Any] = {
+    "format": 1,
+    "resume_form": {
+        "parent": EVAL,
+        "round": ROUND,
+        "map_only": None,
+        "warning": None,
+        "roles": None,
+        "fields": [],
+        "time_limits_help": "In minutes. 0: no limit.",
+        "actions": [],
+        "refused": {"code": "map_changed", "summary": "Inputs changed."},
+    },
 }
 
 
-def _resume_doc(
-    *,
-    map_only: bool = False,
-    roles: dict[str, Any] | None = None,
-    refused: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """A service `resume_form` document shaped like `records-v1.json`."""
-    label = "Resume mapping" if map_only else "Resume map and build"
-    return {
-        "format": 1,
-        "resume_form": {
-            "parent": EVAL,
-            "round": ROUND,
-            "map_only": None if refused else map_only,
-            "warning": None
-            if refused
-            else "Resuming starts a new builder call with the original settings.",
-            "roles": None
-            if refused
-            else (roles if roles is not None else RESUME_ROLES),
-            "fields": []
-            if refused
-            else [
-                {
-                    "name": "builder_timeout_minutes",
-                    "type": "number",
-                    "label": "Builder and review calls",
-                    "help": "In minutes, for each call. Empty: no limit.",
-                    "choices": None,
-                    "default": 20,
-                    "minimum": 1,
-                },
-                {
-                    "name": "map_timeout_minutes",
-                    "type": "number",
-                    "label": "Map workflow",
-                    "help": "",
-                    "choices": None,
-                    "default": 15,
-                    "minimum": 0,
-                },
-            ],
-            "time_limits_help": (
-                "In minutes. Empty: the limit of builder and review calls. 0: no limit."
-            ),
-            "actions": [] if refused else [{"id": "resume", "label": label}],
-            "refused": refused,
-        },
-    }
+def _owning_service(request: httpx.Request) -> httpx.Response:
+    """Answer as the service does: only a claim naming the eval's workflow finds it."""
+    if str(WORKFLOW) not in _claim(request)["workflows"]:
+        return httpx.Response(404, json={"error": "not_found"})
+    return httpx.Response(200, json=RESUME_DOC if request.method == "GET" else DOCUMENT)
 
 
-def _round_doc(
-    *,
-    workflow_id: UUID = WORKFLOW,
-    kind: str = "lane",
-    lane: str | None = "mac",
-) -> dict[str, Any]:
-    """A minimal service round document identifying workflow and lane."""
-    return {
-        "format": 1,
-        "rounds": [
-            {
-                "id": ROUND,
-                "workflow": str(workflow_id),
-                "kind": kind,
-                "lane": lane,
-                "sources": [],
-            }
-        ],
-    }
-
-
-async def test_resume_form_claims_owned_workflows_and_resolves_scope(
+async def test_resume_finds_the_owners_workflow_beyond_the_first_claim(
     form: Presses, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Owned claims exclude shared workflows and resolve workflow name and lane."""
-    monkeypatch.setattr(refinement_claim, "WORKFLOWS_PER_CLAIM", 2)
-    other = UUID(int=10)
-    third = UUID(int=11)
-    form.store.rows += [
-        _workflow(other, OWNER.user_id),
-        _workflow(third, OWNER.user_id),
-        TraceFolderShare(folder_id=ADMINS_WORKFLOW, user_id=OWNER.user_id),
-    ]
-    wf_name = next(
-        row.name
-        for row in form.store.rows
-        if getattr(row, "folder_id", None) == WORKFLOW
-    )
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        """Serve the form and its round only to a claim naming the workflow."""
-        claimed = set(_claim(request)["workflows"])
-        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
-            if str(WORKFLOW) in claimed:
-                return httpx.Response(200, json=_resume_doc())
-            return httpx.Response(404, json={"error": "not_found"})
-        if request.url.path == f"/v1/rounds/{ROUND}":
-            assert str(WORKFLOW) in claimed
-            return httpx.Response(200, json=_round_doc(kind="lane", lane="mac"))
-        return httpx.Response(404, json={"error": "not_found"})
-
-    form.answer = answer
-    got = await form.get(OWNER, RESUME_FORM)
-    assert got.status_code == 200, got.text
-    payload = got.json()
-    assert payload["workflow_id"] == str(WORKFLOW)
-    assert payload["workflow_name"] == wf_name
-    assert payload["lane"] == "mac"
-    assert payload["resume_form"]["roles"] == RESUME_ROLES
-    for call in form.calls:
-        assert str(ADMINS_WORKFLOW) not in _claim(call)["workflows"]
+    """The form and the press both reach a workflow that a later claim names."""
+    monkeypatch.setattr(refinement_claim, "WORKFLOWS_PER_CLAIM", 1)
+    form.store.rows.insert(0, _workflow(UUID(int=10), OWNER.user_id))
+    form.answer = _owning_service
+    read = await form.get(OWNER, RESUME_FORM)
+    pressed = await form.press(OWNER, RESUME, {"id": str(FORM_ID)})
+    assert (read.status_code, read.json()) == (200, RESUME_DOC), read.text
+    assert (pressed.status_code, pressed.json()) == (200, DOCUMENT), pressed.text
+    claimed = [_claim(call)["workflows"] for call in form.calls]
+    assert claimed == [[str(UUID(int=10))], [str(WORKFLOW)]] * 2
 
 
 @pytest.mark.parametrize("who", [SHAREE, STRANGER], ids=["sharee", "stranger"])
@@ -1012,18 +929,7 @@ async def test_resume_form_and_resume_hide_foreign_evals(
     form: Presses, who: Principal
 ) -> None:
     """No claim names a workflow of someone else, which the service would answer for."""
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        """Serve the eval only to a claim naming its workflow."""
-        if str(WORKFLOW) not in _claim(request)["workflows"]:
-            return httpx.Response(404, json={"error": "not_found"})
-        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
-            return httpx.Response(200, json=_resume_doc())
-        if request.url.path == f"/v1/rounds/{ROUND}":
-            return httpx.Response(200, json=_round_doc())
-        return httpx.Response(200, json=DOCUMENT)
-
-    form.answer = answer
+    form.answer = _owning_service
     read = await form.get(who, RESUME_FORM)
     pressed = await form.press(who, RESUME, {"id": str(FORM_ID)})
     assert (read.status_code, read.content) == NOT_FOUND
@@ -1031,144 +937,53 @@ async def test_resume_form_and_resume_hide_foreign_evals(
     assert all(str(WORKFLOW) not in _claim(call)["workflows"] for call in form.calls)
 
 
-async def test_resume_saves_fixed_role_picks_and_forwards_only_id_and_limits(
+async def test_resume_sends_only_the_id_and_edited_limits_and_reads_nothing_first(
     form: Presses,
 ) -> None:
-    """CLI comes from resume_form; null clears a limit and unset stays omitted."""
-    builds = _save(form)
-    judges = _save(form, CredentialProvider.ANTIGRAVITY)
+    """Null clears a limit, an unset one is left out, and no read blocks the press."""
 
     def answer(request: httpx.Request) -> httpx.Response:
-        """Serve a resume form, its master round and any press."""
-        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
-            return httpx.Response(200, json=_resume_doc())
-        if request.url.path == f"/v1/rounds/{ROUND}":
-            return httpx.Response(200, json=_round_doc(kind="master", lane=None))
+        """Fail every read, as while the service cannot reach its files."""
+        if request.method == "GET":
+            return httpx.Response(503, json={"error": "unavailable"})
         return httpx.Response(200, json=DOCUMENT)
 
     form.answer = answer
-    got = await form.press(
-        OWNER,
-        RESUME,
-        {
-            "id": str(FORM_ID),
-            "roles": {
-                "builder": str(builds.credential_id),
-                "judge": str(judges.credential_id),
-            },
-            "map_timeout_minutes": None,
-        },
-    )
+    sent = {"id": str(FORM_ID), "map_timeout_minutes": None}
+    got = await form.press(OWNER, RESUME, sent)
     assert (got.status_code, got.json()) == (200, DOCUMENT), got.text
-    assert _kept(form) == [
-        (WORKFLOW, FORM_ID, "", "builder", "codex", builds.credential_id),
-        (WORKFLOW, FORM_ID, "", "judge", "antigravity-cli", judges.credential_id),
-    ]
-    post_call = form.calls[-1]
-    assert (post_call.method, post_call.url.path) == (
-        "POST",
-        f"/v1/evals/{EVAL}/resume",
-    )
-    assert _claim(post_call)["workflows"] == [str(WORKFLOW)]
-    assert json.loads(post_call.content) == {
-        "id": str(FORM_ID),
-        "map_timeout_minutes": None,
-    }
-    assert form.store.log == [
-        "commit",
-        "call",
-        "call",
-        "commit",
-        "commit",
-        "call",
-        f"notify refinement_evals:{OWNER.user_id}",
-        "commit",
-    ]
-
-
-async def test_resume_rejects_unknown_role_and_extra_fields(form: Presses) -> None:
-    """Unknown roles and extra fields such as team_smoke fail with 422."""
-    good = _save(form)
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        """Serve a map-only resume form, its round and any press."""
-        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
-            return httpx.Response(
-                200,
-                json=_resume_doc(
-                    map_only=True, roles={"builder": RESUME_ROLES["builder"]}
-                ),
-            )
-        if request.url.path == f"/v1/rounds/{ROUND}":
-            return httpx.Response(200, json=_round_doc())
-        return httpx.Response(200, json=DOCUMENT)
-
-    form.answer = answer
-    unknown = await form.press(
-        OWNER,
-        RESUME,
-        {"id": str(FORM_ID), "roles": {"solver": str(good.credential_id)}},
-    )
-    extra = await form.press(
-        OWNER,
-        RESUME,
-        {"id": str(FORM_ID), "team_smoke": True},
-    )
-    assert unknown.status_code == 422
-    assert extra.status_code == 422
-    assert _kept(form) == []
-    assert all(call.method == "GET" for call in form.calls)
+    (call,) = form.calls
+    assert (call.method, call.url.path) == ("POST", f"/v1/evals/{EVAL}/resume")
+    assert json.loads(call.content) == sent
+    assert f"notify refinement_evals:{OWNER.user_id}" in form.store.log
 
 
 @pytest.mark.parametrize(
-    "round_status",
-    [200, 404, 503],
-    ids=["round-resolved", "round-missing", "round-unavailable"],
+    "extra",
+    [
+        {"team_smoke": True},
+        {"roles": {"builder": None}},
+        {"builder_timeout_minutes": 0},
+        {"map_timeout_minutes": -1},
+    ],
+    ids=["team-smoke", "roles", "builder-below-1", "map-below-0"],
 )
-async def test_resume_replays_lost_answer_when_resume_form_is_refused(
-    form: Presses, round_status: int
+async def test_resume_refuses_what_it_does_not_take(
+    form: Presses, extra: dict[str, Any]
 ) -> None:
-    """A refused form saves no picks and replays whatever the round read answers."""
-    stale_cred = uuid4()
+    """Another field or a limit out of range is refused before the service is asked."""
+    got = await form.press(OWNER, RESUME, {"id": str(FORM_ID), **extra})
+    assert (got.status_code, form.calls) == (422, [])
 
-    def answer(request: httpx.Request) -> httpx.Response:
-        """Serve a refused resume form and the round read's document or failure."""
-        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
-            return httpx.Response(
-                200,
-                json=_resume_doc(
-                    refused={"code": "map_changed", "summary": "Inputs changed."}
-                ),
-            )
-        if request.url.path == f"/v1/rounds/{ROUND}":
-            if round_status == 404:
-                return httpx.Response(404, json={"error": "not_found"})
-            if round_status == 503:
-                return httpx.Response(503, json={"error": "unavailable"})
-            return httpx.Response(200, json=_round_doc())
-        return httpx.Response(200, json=DOCUMENT)
 
-    form.answer = answer
-    got = await form.press(
-        OWNER,
-        RESUME,
-        {
-            "id": str(FORM_ID),
-            "roles": {"builder": str(stale_cred)},
-            "builder_timeout_minutes": 45,
-        },
+async def test_resume_passes_the_services_refusal_on(form: Presses) -> None:
+    """A refusal stops the press with the service's sentence."""
+    form.answer = lambda _: httpx.Response(
+        409, json={"error": "map_changed", "summary": "Inputs changed."}
     )
-    assert (got.status_code, got.json()) == (200, DOCUMENT), got.text
-    assert _kept(form) == []
-    post_call = form.calls[-1]
-    assert (post_call.method, post_call.url.path) == (
-        "POST",
-        f"/v1/evals/{EVAL}/resume",
-    )
-    assert json.loads(post_call.content) == {
-        "id": str(FORM_ID),
-        "builder_timeout_minutes": 45,
-    }
+    got = await form.press(OWNER, RESUME, {"id": str(FORM_ID)})
+    assert (got.status_code, got.json()) == (409, {"detail": "Inputs changed."})
+    assert len(form.calls) == 1
 
 
 async def test_resume_is_waited_for_while_its_machine_starts(
@@ -1177,59 +992,11 @@ async def test_resume_is_waited_for_while_its_machine_starts(
     """`resume` is marked unhurried in `_starts_work` so slow starts return 200."""
     monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
 
-    async def slow(request: httpx.Request) -> httpx.Response:
-        """Serve the reads at once and the resume press late."""
-        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
-            return httpx.Response(200, json=_resume_doc())
-        if request.url.path == f"/v1/rounds/{ROUND}":
-            return httpx.Response(200, json=_round_doc())
+    async def slow(_request: httpx.Request) -> httpx.Response:
+        """Answer the press late."""
         await asyncio.sleep(0.2)
         return httpx.Response(200, json=DOCUMENT)
 
     form.answer = slow
     got = await form.press(OWNER, RESUME, {"id": str(FORM_ID)})
     assert got.status_code == 200, got.text
-
-
-async def test_resume_blocks_deleting_lane_with_409_and_hides_get_with_404(
-    form: Presses,
-) -> None:
-    """Open lane removal hides GET resume-form (404) and blocks POST resume (409)."""
-    from ge_api.db.tables import DataRemoval
-    from ge_api.services.data_removals import LANE_DELETING
-
-    form.store.rows.append(
-        DataRemoval(
-            removal_id=UUID(int=102),
-            scope="lane",
-            owner_id=OWNER.user_id,
-            workflow_id=WORKFLOW,
-            lane="mac",
-            remove_at=NOW,
-            attempts=0,
-            created_at=NOW,
-        )
-    )
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        """Serve a resume form whose round is on the lane being deleted."""
-        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
-            return httpx.Response(200, json=_resume_doc())
-        if request.url.path == f"/v1/rounds/{ROUND}":
-            return httpx.Response(200, json=_round_doc(kind="lane", lane="mac"))
-        return httpx.Response(200, json=DOCUMENT)
-
-    form.answer = answer
-    good = _save(form)
-    read = await form.get(OWNER, RESUME_FORM)
-    pressed = await form.press(
-        OWNER,
-        RESUME,
-        {"id": str(FORM_ID), "roles": {"builder": str(good.credential_id)}},
-    )
-    assert (read.status_code, read.content) == NOT_FOUND
-    assert (pressed.status_code, pressed.json(), _kept(form)) == (
-        409,
-        {"detail": LANE_DELETING},
-        [],
-    )

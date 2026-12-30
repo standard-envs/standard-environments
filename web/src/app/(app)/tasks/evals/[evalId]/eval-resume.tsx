@@ -3,18 +3,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
+import { z } from "zod";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
-import { credentialLabel } from "@/components/loop-model-combobox";
 import { MachineCost } from "@/components/machine-cost";
-import { useRefinementCredentials } from "@/components/workflow-credential-field";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
-import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import {
   type EvalField,
   type EvalResumeForm,
   type EvalResumeRequest,
+  evalResumeRequestSchema,
   fetchEvalResumeForm,
   type RefinementEval,
   refinementKeys,
@@ -22,7 +21,6 @@ import {
 } from "@/data/refinement-client";
 
 import { evalHref, plain } from "../../evals-list";
-import { signInOf } from "../../workflows/[workflowId]/rounds/[roundId]/eval/eval-role-field";
 import { pressFailure, pressRefused } from "../../workflows/[workflowId]/workflow-run-actions";
 
 const ROLE_ORDER = ["builder", "solver", "judge", "review"] as const;
@@ -41,20 +39,21 @@ const CLI_LABELS: Readonly<Record<string, string>> = {
 };
 const LIMIT_FIELDS = new Set(["builder_timeout_minutes", "map_timeout_minutes"]);
 
-/** What the tab keeps for one eval's resume draft so a lost answer replays its exact request. */
-interface Kept {
-  readonly id: string;
-  readonly values: Readonly<Record<string, string>>;
-  readonly picks: Readonly<Record<string, string>>;
+/** What the tab keeps for one eval's resume draft so a lost answer replays its exact request.
+ *  Fields are checked one by one, so damaged limits don't lose the request to repeat. */
+const keptSchema = z.object({
+  id: z.uuid(),
+  values: z.record(z.string(), z.string()).catch({}),
   /** Exact request persisted before dispatch so reload or retry replays it verbatim. */
-  readonly submitted: EvalResumeRequest | null;
-  readonly startedId: string | null;
-}
+  submitted: evalResumeRequestSchema.nullable().catch(null),
+  startedId: z.string().nullable().catch(null),
+});
+type Kept = Readonly<z.infer<typeof keptSchema>>;
 
 // Review note: each tab has its own id, as the eval form does. A press in a second tab is a second resume.
 /** A fresh resume draft with a new idempotent UUID. */
 function untouched(): Kept {
-  return { id: crypto.randomUUID(), values: {}, picks: {}, submitted: null, startedId: null };
+  return { id: crypto.randomUUID(), values: {}, submitted: null, startedId: null };
 }
 
 /** Keep *kept* in the tab; with storage off the panel holds it only while it is open. */
@@ -69,15 +68,11 @@ function store(slot: string, kept: Kept): void {
 /** Restore the saved resume draft for *slot*, or create a fresh one. */
 function restore(slot: string): Kept {
   try {
-    const saved = JSON.parse(window.sessionStorage.getItem(slot) ?? "null") as Partial<Kept> | null;
-    if (saved && typeof saved.id === "string") {
-      const submitted = saved.submitted && typeof saved.submitted.id === "string" ? saved.submitted : null;
-      return { ...untouched(), ...saved, submitted };
-    }
+    const saved = keptSchema.safeParse(JSON.parse(window.sessionStorage.getItem(slot) ?? "null"));
+    return saved.success ? saved.data : untouched();
   } catch {
     return untouched();
   }
-  return untouched();
 }
 
 /** Whether *raw* is an allowed integer string for *field* (empty clears the limit). */
@@ -112,11 +107,11 @@ export function EvalResume({ userId, record }: { userId: string; record: Refinem
     );
   }
   if (!read.data) return null;
-  return <ResumePanel key={`${userId}:${record.id}`} userId={userId} evalId={record.id} data={read.data} />;
+  return <ResumePanel key={`${userId}:${record.id}`} userId={userId} evalId={record.id} form={read.data} />;
 }
 
 /** Render the resume form, refusal banner, or in-tab lost-answer recovery control. */
-function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string; data: EvalResumeForm }) {
+function ResumePanel({ userId, evalId, form }: { userId: string; evalId: string; form: EvalResumeForm }) {
   const slot = `ge.eval-resume.v1:${userId}:${evalId}`;
   const headingId = useId();
   const costId = useId();
@@ -127,12 +122,8 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
   /** Change what is kept. */
   const change = (patch: Partial<Kept>) => update((was) => ({ ...was, ...patch }));
   const client = useQueryClient();
-  const { form, workflowId, workflowName, lane } = data;
   const action = form.actions.find((each) => each.id === "resume");
   const canOffer = Boolean(action && form.warning && !form.refused);
-  const followEnabled = Boolean(workflowId && canOffer && !kept.submitted);
-  useFollowPlugins(followEnabled);
-  const credentials = useRefinementCredentials(userId, workflowId ?? "", lane || undefined, followEnabled);
 
   const resume = useMutation({
     mutationFn: (body: EvalResumeRequest) => resumeEval(evalId, body),
@@ -160,22 +151,6 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
         ...Object.keys(form.roles).filter((name) => !ROLE_ORDER.includes(name as (typeof ROLE_ORDER)[number])),
       ]
     : [];
-  const roleRows = orderedRoles.map((name) => {
-    const fixed = form.roles![name];
-    const cliName = CLI_LABELS[fixed.cli] ?? plain(fixed.cli);
-    const label = ROLE_LABELS[name] ?? plain(name);
-    const signIn = signInOf(credentials.data, {
-      role: name,
-      cli: fixed.cli,
-      cliName,
-      lane,
-      workflowName: workflowName ?? "this workflow",
-    });
-    const rawPick = kept.picks[name] ?? "";
-    const picked = signIn && !signIn.offered.some((each) => each.credential_id === rawPick) ? "" : rawPick;
-    return { name, label, cliName, fixed, signIn, picked };
-  });
-
   const fields = form.fields.filter((field) => LIMIT_FIELDS.has(field.name));
   const fieldProblems = fields.flatMap((field) => {
     const raw = kept.values[field.name];
@@ -183,35 +158,16 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     const why = limitError(field, raw);
     return why ? [why] : [];
   });
-  const missingCreds = followEnabled
-    ? roleRows.flatMap(({ label, signIn, picked }) => (!picked && signIn?.problem ? [label.toLowerCase()] : []))
-    : [];
-  const credsBlocked = followEnabled && !credentials.data;
   const started = resume.isSuccess || Boolean(kept.startedId);
   const failed = pressRefused(resume.error) ? pressFailure(resume.error, "eval") : null;
 
-  /** Build the minimal resume payload containing id, optional role credential IDs, and edited limits. */
+  /** The request for this draft: its id and only the limits that were edited. */
   function payload(): EvalResumeRequest {
-    const body: { id: string; roles?: Record<string, string | null>; builder_timeout_minutes?: number | null; map_timeout_minutes?: number | null } = {
-      id: kept.id,
-    };
-    if (canOffer) {
-      if (!credsBlocked) {
-        const roles: Record<string, string | null> = {};
-        for (const row of roleRows) {
-          roles[row.name] = row.picked || null;
-        }
-        if (Object.keys(roles).length > 0) body.roles = roles;
-      }
-      for (const field of fields) {
-        const raw = kept.values[field.name];
-        if (raw === undefined) continue;
-        const parsed = raw === "" ? null : Number(raw);
-        if (field.name === "builder_timeout_minutes") body.builder_timeout_minutes = parsed;
-        if (field.name === "map_timeout_minutes") body.map_timeout_minutes = parsed;
-      }
-    }
-    return body;
+    const limits = fields.flatMap(({ name }) => {
+      const raw = kept.values[name];
+      return raw === undefined ? [] : [[name, raw === "" ? null : Number(raw)] as const];
+    });
+    return { id: kept.id, ...Object.fromEntries(limits) };
   }
 
   if (!canOffer && !form.refused && !kept.startedId && !kept.submitted) return null;
@@ -276,7 +232,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started) return;
+            if (resume.isPending || fieldProblems.length > 0 || started) return;
             const sent = payload();
             // Stored before the request goes out, not by the effect after it, so a reload replays it verbatim.
             store(slot, { ...kept, submitted: sent });
@@ -285,42 +241,25 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
           }}
         >
           <p className="break-words text-warn">{form.warning}</p>
-          {roleRows.length > 0 ? (
+          {orderedRoles.length > 0 ? (
             <div className="space-y-2">
               <h3 className="font-mono text-[10.5px] text-faint">Fixed roles</h3>
-              {followEnabled && credentials.isError ? (
-                <Failure text="Could not load sign-ins or keys." onRetry={() => void credentials.refetch()} />
-              ) : null}
-              <ul className="divide-y divide-border">
-                {roleRows.map(({ name, label: roleLabel, cliName, fixed, signIn, picked }) => (
-                  <li key={name} className="grid gap-2 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,14rem)] sm:items-center">
-                    <div className="min-w-0 break-words">
-                      <span className="font-medium">{roleLabel}</span>{" "}
-                      <span className="text-muted">{[cliName, fixed.model, fixed.effort].filter(Boolean).join(" · ")}</span>
+              <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-1">
+                {orderedRoles.map((name) => {
+                  const { cli, model, effort } = form.roles![name];
+                  return (
+                    <div key={name} className="contents">
+                      <dt className="font-medium">{ROLE_LABELS[name] ?? plain(name)}</dt>
+                      <dd className="min-w-0 break-words text-muted">
+                        {[CLI_LABELS[cli] ?? plain(cli), model, effort].filter(Boolean).join(" · ")}
+                      </dd>
                     </div>
-                    {signIn ? (
-                      <select
-                        aria-label={`${roleLabel} sign-in or key`}
-                        className="input h-8 w-full min-w-0 text-[12px]"
-                        value={picked}
-                        onChange={(event) => change({ picks: { ...kept.picks, [name]: event.target.value } })}
-                      >
-                        <option value="">{signIn.unpicked}</option>
-                        {signIn.offered.map((each) => (
-                          <option key={each.credential_id} value={each.credential_id}>
-                            {credentialLabel(each)}
-                          </option>
-                        ))}
-                      </select>
-                    ) : followEnabled && credentials.isPending ? (
-                      <span className="font-mono text-[11px] text-faint">Loading sign-ins…</span>
-                    ) : null}
-                    {signIn && !picked && signIn.problem ? (
-                      <p className="text-[11.5px] text-warn sm:col-span-2">{signIn.problem}</p>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
+                  );
+                })}
+              </dl>
+              <p className="text-[11px] text-faint">
+                Each role uses the sign-in or key saved for its lane, workflow or plugin, then your account default.
+              </p>
             </div>
           ) : null}
           {fields.length > 0 ? (
@@ -359,11 +298,10 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
               type="submit"
               className="button-primary"
               aria-describedby={costId}
-              disabled={resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started}
+              disabled={resume.isPending || fieldProblems.length > 0 || started}
             >
               {resume.isPending ? "Resuming…" : action!.label}
             </button>
-            {missingCreds.length > 0 ? <p className="text-[11.5px] text-warn">Choose a key or sign-in for {missingCreds.join(" and ")}.</p> : null}
           </div>
         </form>
       ) : null}

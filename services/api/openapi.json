@@ -11811,7 +11811,7 @@
       },
       "EvalResume": {
         "additionalProperties": false,
-        "description": "Resume request with an idempotent UUID, role credential IDs and time limits.",
+        "description": "A request UUID and changed limits. Null clears a limit.",
         "properties": {
           "builder_timeout_minutes": {
             "anyOf": [
@@ -11841,24 +11841,6 @@
               }
             ],
             "title": "Map Timeout Minutes"
-          },
-          "roles": {
-            "default": {},
-            "patternProperties": {
-              "^[a-z0-9_-]+$": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "title": "Roles",
-            "type": "object"
           }
         },
         "required": [
@@ -57036,7 +57018,7 @@
     },
     "/refinement/evals/{eval_id}/resume": {
       "post": {
-        "description": "Save optional fixed-role picks under `sent.id` and forward only id and limits.",
+        "description": "The resumed eval's records, the same ones when the request is sent again.",
         "operationId": "resumeRefinementEval",
         "parameters": [
           {
@@ -57093,7 +57075,7 @@
     },
     "/refinement/evals/{eval_id}/resume-form": {
       "get": {
-        "description": "Return the service's `resume_form` with owning workflow and lane metadata.",
+        "description": "The service's resume offer or refusal for this owner.",
         "operationId": "getRefinementEvalResumeForm",
         "parameters": [
           {
