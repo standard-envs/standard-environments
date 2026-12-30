@@ -647,9 +647,9 @@ and publishes `listings:` for that owner at commit. The deferred triggers of mig
   when a shared pick names it, and accounts with either rebuild mark already set: a
   `harness_releases` insert or delete or a change of `published_at` or `withdrawn_at`.
   The trigger coalesces repeated rows for the same harness in the release sync transaction
-  (migration `ca20e829f1a4`). STA-1920 P2 extends that mark to every viewer and also
-  watches release identity and `first_seen_at`; a viewer can have a judge list for a
-  CLI without a saved picker.
+  (migration `ca20e829f1a4`). STA-1920 P2 adds viewers with a non-revoked credential
+  to that audience and watches `first_seen_at`. The release can change a judge's
+  listing state before the viewer has a saved pick or stored model list.
 
 A listing that adds a newly refused sign-in also dirties the owner marker in the
 same transaction, withdrawing the previous cards until the rebuild.

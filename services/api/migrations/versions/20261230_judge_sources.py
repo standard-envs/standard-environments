@@ -40,6 +40,11 @@ _CARD_VIEWERS = """
     OR dirty_version IS NOT NULL
     OR cards_version IS NOT NULL
 """
+# The first release can change a judge's listing state before its credential
+# has stored any models. Public, gateway and endpoint lists need no release.
+_JUDGE_VIEWERS = """
+    OR user_id IN (SELECT user_id FROM user_credentials WHERE revoked_at IS NULL)
+"""
 
 
 def _changed(columns: tuple[str, ...]) -> str:
@@ -108,8 +113,8 @@ def _release_mark(*, judges: bool) -> None:
     """Match the audience and release inputs read by the enabled projections."""
     columns: tuple[str, ...] = ("published_at", "withdrawn_at")
     if judges:
-        columns += ("harness", "version", "first_seen_at")
-    viewers = "" if judges else _CARD_VIEWERS
+        columns += ("first_seen_at",)
+    viewers = _CARD_VIEWERS + _JUDGE_VIEWERS if judges else _CARD_VIEWERS
     # bounded: replace the existing trigger function without executing its body.
     op.execute(f"""
 CREATE OR REPLACE FUNCTION agent_card_release_changed() RETURNS trigger

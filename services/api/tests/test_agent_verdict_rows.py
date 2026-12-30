@@ -689,7 +689,11 @@ def test_judge_input_migration_marks_changes_at_commit(
         ]
         assert "ORDER BY user_id FOR UPDATE" in release
         assert "UPDATE agent_verdict_viewers SET cards_version" in release
-        assert "WHERE user_id IN" not in release
+        assert "WHERE user_id IN (SELECT user_id FROM user_plugin_picks" in release
+        assert (
+            "OR user_id IN (SELECT user_id FROM user_credentials "
+            "WHERE revoked_at IS NULL)" in release
+        )
 
 
 def test_the_migration_names_its_checks_as_the_tables_declare_them() -> None:
