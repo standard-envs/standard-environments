@@ -138,11 +138,8 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           ) : null}
         </p>
       ) : null}
-      {record?.waiting && repositoryRefusal(record.waiting) ? (
+      {record?.waiting ? (
         <RefusalLine reason={record.waiting} linked={linked} owned={owned} workflowId={run.workflow_id} lane={run.lane} said={refusalStands(record) && lane?.on !== false} />
-      ) : null}
-      {record?.waiting && !repositoryRefusal(record.waiting) ? (
-        <p className="text-[11px] text-muted"><CreditRefusalText text={reasonText(record.waiting, linked)} /></p>
       ) : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
@@ -227,7 +224,7 @@ function refusalStands(record: RefinementRun): boolean {
   );
 }
 
-/** A repository refusal under the row: its reason where the chip does not say it, then its attempt and the owner's Target link. */
+/** A refusal under the row: its reason where the chip does not say it, when the attempt was, and the owner's Target link for a repository. */
 function RefusalLine({ reason, linked, owned, workflowId, lane, said }: {
   reason: Reason;
   linked: boolean;
@@ -237,13 +234,14 @@ function RefusalLine({ reason, linked, owned, workflowId, lane, said }: {
   /** The status chip already shows the reason. */
   said: boolean;
 }) {
+  const repository = repositoryRefusal(reason);
   const when = reason.lastAttempt;
-  if (said && !when && !owned) return null;
+  if (said && !when && !(owned && repository)) return null;
   return (
-    <p className="flex flex-wrap items-center gap-2 text-[11px] text-warn">
+    <p className={`flex flex-wrap items-center gap-2 text-[11px] ${repository ? "text-warn" : "text-muted"}`}>
       {said ? null : <CreditRefusalText text={reasonText(reason, linked)} />}
       {when ? <span className="font-mono text-[10.5px]">{formatRelative(when)}</span> : null}
-      {owned ? <Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>Target</Link> : null}
+      {owned && repository ? <Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>Target</Link> : null}
     </p>
   );
 }

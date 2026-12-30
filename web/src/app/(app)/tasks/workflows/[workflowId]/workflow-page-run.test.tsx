@@ -268,6 +268,7 @@ describe("normal producer-shaped fixtures", () => {
     expect(within(row).getAllByText("Next to refine")).toHaveLength(1);
     expect(within(row).queryByText("Waiting")).toBeNull();
     expect(within(row).getByText("No target is set in Loop settings.")).toBeInTheDocument();
+    expect(within(row).queryByRole("link", { name: "Target" })).toBeNull();
 
     const stamp = within(row).getByText(expected);
     expect(stamp.tagName).toBe("TIME");
@@ -278,6 +279,20 @@ describe("normal producer-shaped fixtures", () => {
     expect(fetchDetail).not.toHaveBeenCalled();
     expect(calls.some((path) => path.includes("/runs/"))).toBe(false);
     expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
+  });
+
+  it("shows when a non-repository refusal was tried, with no Target link", async () => {
+    const when = new Date(Date.now() - 3_600_000).toISOString();
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
+      runs: [runRecord("nightly", { waiting: { code: "balance", summary: "Your balance is too low to start a machine.", last_attempt: when } })],
+    }));
+    mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Your balance is too low to start a machine.")).toBeInTheDocument();
+    expect(within(row).getByText("1h ago")).toBeInTheDocument();
+    expect(within(row).queryByRole("link", { name: "Target" })).toBeNull();
   });
 
   it("shows a repository refusal in place of Next to refine, with its attempt and a Target link", async () => {
