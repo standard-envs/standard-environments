@@ -2084,7 +2084,7 @@ def test_sandboxes_guide_says_failed_save_stops_and_keeps_the_sandbox():
 
 
 def test_sandboxes_guide_documents_stopped_retention_grace():
-    """The guide gives an uncovered stopped sandbox 24 hours, then restores or discards."""
+    """An uncovered stopped sandbox gets 24 hours, then restores or discards."""
     kept = _inline(_block("sandboxes", "sandboxes-stop-kept-p")["content"])
     assert "kept for 59 days" in kept
     assert (
@@ -2100,8 +2100,7 @@ def test_sandboxes_guide_documents_stopped_retention_grace():
     )
     assert (
         "If the shortfall lasts until that date, the sandbox is deleted without "
-        "starting or saving its files, and storage usage continues until then."
-        in kept
+        "starting or saving its files, and storage usage continues until then." in kept
     )
 
 
