@@ -899,6 +899,7 @@ function useGroupActivity(devUserId: string, source: BenchmarkSource, benchmarkI
   // A page still being re-read may be an old one, whose running groups have settled since.
   const page = viaRest && !gate.maskCachedData && !groups.isFetching ? groups.data?.items : undefined;
   const active = useMemo(() => {
+    /** Each group's id with its known activity. */
     const read = (items: readonly RunGroup[]) => items.map((group) => [group.groupId, knownActive(group)] as const);
     if (listed) return new Map([...listed.map((row) => [row.groupId, row.active] as const), ...read(own)]);
     return page && new Map(read(page));
