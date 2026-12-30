@@ -1378,12 +1378,12 @@ def current_membership_snapshot_query(
 def task_snapshot_query(
     *,
     principal: Principal | None = None,
-    task_ids: sa.BindParameter[list[UUID]] | None = None,
+    assignment_task_ids: sa.BindParameter[list[UUID]] | None = None,
 ) -> sa.Select[Any]:
     """Read-only SQL query for visible task versions and matching metadata."""
     return _task_query(
         visible_to(principal),
-        task_ids=task_ids,
+        assignment_task_ids=assignment_task_ids,
         community=public_member() if principal is not None else sa.literal(False),
         fork=returned_fork() if principal is not None else sa.literal(False),
     )
@@ -1394,12 +1394,10 @@ def _task_query(
     *,
     community: sa.ColumnElement[bool],
     fork: sa.ColumnElement[bool],
-    task_ids: sa.BindParameter[list[UUID]] | None = None,
+    assignment_task_ids: sa.BindParameter[list[UUID]] | None = None,
 ) -> sa.Select[Any]:
     """Join task versions to metadata and taxonomy under the supplied access rules."""
-    assignments = _active_task_assignments(task_ids)
-    if task_ids is not None:
-        visibility = sa.and_(visibility, Task.task_id == sa.any_(task_ids))
+    assignments = _active_task_assignments(assignment_task_ids)
     return (
         sa.select(
             Task.task_id,

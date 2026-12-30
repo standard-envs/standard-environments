@@ -231,8 +231,10 @@ async def _authorized_rows(
 ) -> Sequence[sa.Row[Any]]:
     """Read a candidate batch with exact current pins for publication searches."""
     ids = uuid_array(batch)
-    statement = task_snapshot_query(principal=principal, task_ids=ids)
+    statement = task_snapshot_query(principal=principal, assignment_task_ids=ids)
     if query.surface is SearchSurface.BENCHMARK or query.dataset_id is not None:
+        # The pin join scopes tasks. A second ANY here made PostgreSQL's generic
+        # plan compare 25 million pairs per 5,000 candidates on 2026-12-30.
         pins = (
             current_membership_snapshot_query(principal=principal)
             .order_by(None)
@@ -254,7 +256,9 @@ async def _authorized_rows(
             groups, groups.c.task_id == Task.task_id
         ).add_columns(groups.c.dataset_ids)
     else:
-        statement = statement.where(Task.superseded_by_task_id.is_(None))
+        statement = statement.where(
+            Task.task_id == sa.any_(ids), Task.superseded_by_task_id.is_(None)
+        )
     return (await session.execute(statement)).all()
 
 

@@ -623,6 +623,12 @@ async def test_only_candidates_load_with_live_parent_totals(tmp_path: Path) -> N
         if isinstance(statement, sa.Select):
             if "start" in statement.selected_columns:
                 assert ["audience:public"] in statement.compile().params.values()
+            if "dataset_ids" in statement.selected_columns:
+                # The pin join already restricts the outer task scan.
+                assert not any(
+                    isinstance(node, sa.BindParameter) and node.value == [UUID(int=10)]
+                    for node in sa.sql.visitors.iterate(statement.whereclause)
+                )
             assert "task_digest" not in statement.selected_columns
             for ids in _uuid_arrays(statement):
                 assert set(ids) <= {UUID(int=i) for i in (1, 2, 10)}
