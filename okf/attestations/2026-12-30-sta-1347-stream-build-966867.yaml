@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Read capacity-model.md lines 1-60 and ran rg for search_v2/SearchV2/catalog_search/BUILD_GAP (zero matches); note covers VM fleet capacity only. Rest of note was not re-read."
   details: "Dependency check after updating temporal-orchestration.md SearchV2IndexWorkflow section."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "antigravity/sta-1347-stream-build"
+  at: "2026-12-30T18:31:13.412163Z"
+  kind: reread
+  status: pass
+  method: "Read temporal-orchestration.md lines 220-250 against services/worker/src/ge_worker/workflows/search_v2.py (BATCHED_BACKOFF_PATCH), retry.py, ge_worker/search_v2.py, and test_search_v2_workflow.py. Rest of note was not re-read."
+  details: "Added workflow.patched('search-v2-batched-backoff-v1') replay guard note for SearchV2IndexWorkflow while keeping #5123 paused activity drain note."

@@ -1007,3 +1007,80 @@ async def test_streaming_publish_cleans_up_on_stream_failure(
     assert failing_stream.closed
     assert not list(workspace.glob("*"))
     assert [digest async for digest in storage.iter_digests()] == []
+
+
+async def test_streaming_publish_drops_uncommitted_writer_off_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mid-stream failure drops the uncommitted Task writer off the event loop."""
+    loop_thread = threading.get_ident()
+    dropped_threads: list[int] = []
+
+    class _TrackedWriter:
+        """Record which thread releases the last reference to the writer."""
+
+        def add_document(self, _doc: object) -> None:
+            pass
+
+        def __del__(self) -> None:
+            dropped_threads.append(threading.get_ident())
+
+    def open_tracked_writer(path: Path, _schema: tantivy.Schema) -> _TrackedWriter:
+        path.mkdir(parents=True)
+        return _TrackedWriter()
+
+    monkeypatch.setattr(build, "_open_writer", open_tracked_writer)
+    monkeypatch.setattr(build, "_BATCH_ROWS", 1)
+    task_rows = [
+        SimpleNamespace(
+            task_id=uuid4(),
+            digest=f"sha256:{i:064x}",
+            org="studio",
+            name=f"task-{i}",
+            title=f"Task {i}",
+            summary=None,
+            domain=None,
+            category=None,
+            difficulty=None,
+            tags=None,
+            app_slugs=None,
+            declared_agent_timeout_sec=None,
+            declared_mcp_servers=None,
+            visibility=TaskVisibility.BENCHMARK,
+            state=ReviewState.ACCEPTED,
+            superseded_by_task_id=None,
+            document=None,
+            assigned=None,
+            is_community_member=False,
+            is_returned_fork=False,
+        )
+        for i in range(2)
+    ]
+    failing_stream = _FakePartitionStream(task_rows, fail_on_batch=1)
+    session = MagicMock(spec=AsyncSession)
+    session.__aenter__.return_value = session
+    dialect = postgresql.dialect()
+
+    async def execute(statement: object) -> MagicMock | None:
+        if not isinstance(statement, sa.Select):
+            return None
+        sql = str(statement.compile(dialect=dialect))
+        if "FROM search_v2_revisions" in sql:
+            res = MagicMock()
+            res.one.return_value = (1, 1)
+            return res
+        res = MagicMock()
+        res.all.return_value = []
+        return res
+
+    session.execute.side_effect = execute
+    session.stream.return_value = failing_stream
+
+    with pytest.raises(RuntimeError, match="stream interrupted"):
+        await build.publish_search_v2_index(
+            MagicMock(return_value=session),
+            LocalFileStorage(tmp_path / "cas"),
+            tmp_path / "build",
+        )
+    assert len(dropped_threads) == 1
+    assert dropped_threads[0] != loop_thread

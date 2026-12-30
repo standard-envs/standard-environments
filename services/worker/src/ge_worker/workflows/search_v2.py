@@ -9,8 +9,10 @@ from temporalio import workflow
 from temporalio.exceptions import ActivityError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
-    from ge_worker.workflows.retry import ONE_ATTEMPT, wait_after_failure
+    from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE, wait_after_failure
 
+#: Patch id guarding the 60 s batch gap and backoff for pre-patch replay histories.
+BATCHED_BACKOFF_PATCH = "search-v2-batched-backoff-v1"
 #: Wait before a build so a burst of catalog changes shares one snapshot.
 # polling-allowed: event-batch SearchV2IndexWorkflow.run one wait after an ask
 BUILD_GAP = timedelta(seconds=60)
@@ -34,6 +36,18 @@ class SearchV2IndexWorkflow:
     @workflow.run
     async def run(self, failed_passes: int = 0) -> None:
         """Wait out the batch gap and build until a pass lands with no new ask."""
+        if not workflow.patched(BATCHED_BACKOFF_PATCH):
+            while self.asked:
+                if workflow.info().is_continue_as_new_suggested():
+                    workflow.continue_as_new()
+                self.asked = False
+                await workflow.execute_activity(
+                    "search_v2_build",
+                    start_to_close_timeout=timedelta(minutes=30),
+                    heartbeat_timeout=timedelta(minutes=2),
+                    retry_policy=RESTART_SAFE,
+                )
+            return
         failed = failed_passes
         for _ in count():
             if workflow.info().is_continue_as_new_suggested():

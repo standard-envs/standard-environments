@@ -391,9 +391,11 @@ async def publish_search_v2_index(
         memberships: dict[tuple[UUID, str], list[str]] = defaultdict(list)
         membership_count = 0
         task_count = 0
-        task_writer = await shielded_thread(
-            _open_writer, target / SearchSurface.TASK.value, task_schema
-        )
+        writer_ref: list[tantivy.IndexWriter] = [
+            await shielded_thread(
+                _open_writer, target / SearchSurface.TASK.value, task_schema
+            )
+        ]
         try:
             async with sessionmaker() as session, session.begin():
                 await session.execute(
@@ -448,7 +450,7 @@ async def publish_search_v2_index(
                         )
                         task_count += await shielded_thread(
                             _write_task_batch,
-                            task_writer,
+                            writer_ref[0],
                             task_schema,
                             rows,
                             task_metrics,
@@ -461,9 +463,9 @@ async def publish_search_v2_index(
             snapshot_ms = _elapsed_ms(started_at)
             memberships.clear()
             commit_started = time.monotonic()
-            await shielded_thread(_commit_writer, task_writer)
+            await shielded_thread(_commit_writer, writer_ref[0])
         finally:
-            del task_writer
+            await shielded_thread(writer_ref.clear)
 
         await shielded_thread(
             _write_benchmark_index,

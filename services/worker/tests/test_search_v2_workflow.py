@@ -12,7 +12,7 @@ from temporalio.exceptions import ActivityError, CancelledError, RetryState
 
 from ge_worker import search_v2 as search_v2_module
 from ge_worker.workflows import search_v2 as module
-from ge_worker.workflows.retry import ONE_ATTEMPT
+from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE
 from ge_worker.workflows.search_v2 import (
     BUILD_GAP,
     FAILED_BUILD_GAP,
@@ -63,6 +63,7 @@ async def test_burst_before_gap_shares_one_build_and_mid_build_asks_share_one_fo
 
     info = Mock()
     info.is_continue_as_new_suggested.return_value = False
+    monkeypatch.setattr(workflow, "patched", lambda _patch_id: True)
     monkeypatch.setattr(workflow, "info", lambda: info)
     monkeypatch.setattr(workflow, "sleep", fake_sleep)
     monkeypatch.setattr(workflow, "execute_activity", execute)
@@ -72,6 +73,38 @@ async def test_burst_before_gap_shares_one_build_and_mid_build_asks_share_one_fo
     assert started == [
         ("search_v2_build", ONE_ATTEMPT),
         ("search_v2_build", ONE_ATTEMPT),
+    ]
+
+
+@pytest.mark.timeout(2, func_only=True)
+async def test_unpatched_history_replays_without_leading_sleep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In-flight pre-patch histories keep immediate RESTART_SAFE replay order."""
+    worker = SearchV2IndexWorkflow()
+    sleeps: list[timedelta] = []
+    started: list[tuple[str, object]] = []
+
+    async def fake_sleep(delay: timedelta) -> None:
+        sleeps.append(delay)
+
+    async def execute(name: str, **kwargs: object) -> None:
+        started.append((name, kwargs["retry_policy"]))
+        if len(started) == 1:
+            worker.ask()
+
+    info = Mock()
+    info.is_continue_as_new_suggested.return_value = False
+    monkeypatch.setattr(workflow, "patched", lambda _patch_id: False)
+    monkeypatch.setattr(workflow, "info", lambda: info)
+    monkeypatch.setattr(workflow, "sleep", fake_sleep)
+    monkeypatch.setattr(workflow, "execute_activity", execute)
+
+    await worker.run()
+    assert sleeps == []
+    assert started == [
+        ("search_v2_build", RESTART_SAFE),
+        ("search_v2_build", RESTART_SAFE),
     ]
 
 
@@ -119,6 +152,7 @@ async def test_failed_build_backs_off_then_uses_failed_gap_and_carries_count(
 
     info = Mock()
     info.is_continue_as_new_suggested.return_value = False
+    monkeypatch.setattr(workflow, "patched", lambda _patch_id: True)
     monkeypatch.setattr(workflow, "info", lambda: info)
     monkeypatch.setattr(workflow, "sleep", fake_sleep)
     monkeypatch.setattr(module, "wait_after_failure", fake_wait)
@@ -145,6 +179,7 @@ async def test_cancelled_activity_propagates_and_continue_as_new_carries_failure
     async def cancelled_execute(_name: str, **_kwargs: object) -> None:
         raise _activity_error(cancelled=True)
 
+    monkeypatch.setattr(workflow, "patched", lambda _patch_id: True)
     monkeypatch.setattr(workflow, "info", lambda: info)
     monkeypatch.setattr(workflow, "sleep", fake_sleep)
     monkeypatch.setattr(workflow, "execute_activity", cancelled_execute)
