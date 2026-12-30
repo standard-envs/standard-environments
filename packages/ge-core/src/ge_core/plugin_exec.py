@@ -269,14 +269,10 @@ MAX_TOKEN_COUNT = 2**63 - 1
 def parse_usage(
     events: Path, *, identity: tuple[int, int] | None = None
 ) -> dict[str, int] | None:
-    """Sum terminal tokens across cleared sessions without double-counting repeats.
+    """Sum terminal token counts, excluding streamed duplicates and cumulative repeats.
     Return None for absent usage or a total that overflows the column."""
     totals: dict[str, int] = {}
-    agy_sealed: list[dict[str, int]] = []
-    agy_named: dict[str, dict[str, int]] = {}
-    agy_active_id: str | None = None
-    agy_anon: dict[str, int] = {}
-    claude_named: dict[str, dict[str, int]] = {}
+    cumulative: dict[str, int] = {}
     for line in event_lines(events, identity):
         try:
             event = json.loads(line)
@@ -284,40 +280,11 @@ def parse_usage(
             continue  # banners and warnings are plain text
         if not isinstance(event, dict):
             continue
-        if event.get("event") == "init":
-            if agy_anon:
-                agy_sealed.append(agy_anon)
-                agy_anon = {}
-            raw_cid = event.get("conversation_id")
-            agy_active_id = raw_cid if isinstance(raw_cid, str) and raw_cid else None
-            continue
         if event.get("event") == "result":
             result = event.get("result")
             native = result.get("usage", {}) if isinstance(result, dict) else {}
-            counters = agy_counters(native) if isinstance(native, dict) else {}
-            if not counters:
-                continue
-            raw_cid = (
-                result.get("conversation_id") if isinstance(result, dict) else None
-            )
-            cid = raw_cid if isinstance(raw_cid, str) and raw_cid else agy_active_id
-            if cid is not None:
-                if agy_anon:
-                    agy_sealed.append(agy_anon)
-                    agy_anon = {}
-                entry = agy_named.setdefault(cid, {})
-                for key, value in counters.items():
-                    if key not in entry or value >= entry[key]:
-                        entry[key] = value
-            else:
-                if any(
-                    key in agy_anon and value < agy_anon[key]
-                    for key, value in counters.items()
-                ):
-                    agy_sealed.append(agy_anon)
-                    agy_anon = dict(counters)
-                else:
-                    agy_anon.update(counters)
+            if isinstance(native, dict):
+                cumulative.update(agy_counters(native))
             continue
         usage = event.get("usage")
         if event.get("type") not in ("turn.completed", "result") or not isinstance(
@@ -326,38 +293,11 @@ def parse_usage(
             continue
         if event.get("type") == "result":
             usage = claude_usage(usage)
-            sid = event.get("session_id")
-            # Review finding (multi-turn same-session_id sum) shown invalid:
-            # `parse_usage` reads only one-shot O_TRUNC role logs where Claude
-            # repeats cumulative `result` totals (`ClaudeConversation` bypasses it).
-            if isinstance(sid, str) and sid:
-                prev = claude_named.get(sid)
-                new_sum = sum(
-                    v
-                    for v in usage.values()
-                    if isinstance(v, int) and not isinstance(v, bool) and v >= 0
-                )
-                prev_sum = sum(prev.values()) if prev is not None else -1
-                if new_sum >= prev_sum:
-                    claude_named[sid] = {
-                        k: v
-                        for k, v in usage.items()
-                        if isinstance(v, int) and not isinstance(v, bool) and v >= 0
-                    }
-                continue
         for key, value in usage.items():
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 totals[key] = totals.get(key, 0) + value
-    for session_usage in claude_named.values():
-        for key, value in session_usage.items():
-            totals[key] = totals.get(key, 0) + value
-    for counters in (
-        *agy_sealed,
-        *agy_named.values(),
-        *([agy_anon] if agy_anon else []),
-    ):
-        for key, value in agy_usage(counters).items():
-            totals[key] = totals.get(key, 0) + value
+    for key, value in agy_usage(cumulative).items():
+        totals[key] = totals.get(key, 0) + value
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
     return totals or None

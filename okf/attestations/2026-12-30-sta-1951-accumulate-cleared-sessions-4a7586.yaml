@@ -4,4 +4,4 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Read adr-0030-cli-pypi-packaging.md L1-398 and ran packages/ge-cli-core/tests/test_boundary.py; no ge_cli_core module or dependency was added or removed; other sections outside packaging boundary not re-verified."
-  details: "STA-1951 edited existing ge_cli_core projector modules only; CLI packaging and import boundary unchanged."
+  details: "STA-1951 edited existing ge_cli_core/universal_projection.py only; CLI packaging and import boundary unchanged."

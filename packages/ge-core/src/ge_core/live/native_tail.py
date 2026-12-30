@@ -13,7 +13,6 @@ from collections.abc import Callable, Sized
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from ge_cli_core.codex_projection import (
     LIVE_PAUSED,
@@ -41,7 +40,6 @@ from ge_core.live_trajectory import (
     LiveTailCursor,
     read_latest_step_batch,
     read_tail_cursor,
-    read_usage_state,
 )
 
 # A source past the live stream budget pauses the view (measured in live_trajectory).
@@ -67,7 +65,6 @@ class NativeTailResult:
     source_exhausted: bool = False
     has_unread_input: bool = False
     holds_pending: bool = False  # read bytes with no step yet, a last record too
-    usage_state: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -354,7 +351,9 @@ class CodexNativeTailer:
                 estimate_cost=self._estimate_cost,
             )
             if prior_tokens is not None or prior_cost is not None:
-                projector.restore_totals(prior_tokens, prior_cost, rotated=True)
+                _restore_projector_totals(
+                    projector, prior_tokens, prior_cost, rotated=True
+                )
             state = _TailState(
                 source=source,
                 identity=identity,
@@ -446,7 +445,6 @@ class CodexNativeTailer:
             has_unread_input=state.offset < verified.st_size,
             holds_pending=(resume is not None or final)
             and (state.projector.has_pending or bool(state.partial)),
-            usage_state=state.projector.export_usage_state(),
         )
 
 
@@ -735,18 +733,12 @@ class RawTextNativeTailer:
             if state.projector is not None
             else _raw_projection(agent_name, steps)
         )
-        export_state = (
-            getattr(state.projector, "export_usage_state", None)
-            if state.projector is not None
-            else None
-        )
         return NativeTailResult(
             projection=projection,
             cursor=_cursor_for(trial, state),
             source_exhausted=consumed_offset == verified.st_size,
             has_unread_input=state.offset < verified.st_size,
             holds_pending=holds_pending,
-            usage_state=export_state() if export_state is not None else None,
         )
 
     @staticmethod
@@ -1589,14 +1581,9 @@ def _restore_projector_totals(
     estimated_cost_usd: float | None,
     *,
     rotated: bool,
-    usage_state: dict[str, Any] | None = None,
 ) -> None:
     """Seed a projector's durable token and cost baselines across rotations or
     restarts."""
-    if not rotated and usage_state is not None:
-        loader = getattr(projector, "load_usage_state", None)
-        if loader is not None and loader(usage_state):
-            return
     restore = getattr(projector, "restore_totals", None)
     if restore is not None:
         restore(total_tokens, estimated_cost_usd, rotated=rotated)
@@ -1640,22 +1627,11 @@ def _restore_tail_state(
         projector.model_name = published.model_name
         projector.agent_version = published.agent_version or "unknown"
         projector.agent_extra = dict(published.agent_extra)
-        saved_state = (
-            None
-            if rotated
-            else read_usage_state(
-                trial,
-                stream_ref=published.stream_ref,
-                cursor=cursor,
-                last_step_id=last_step_id,
-            )
-        )
         _restore_projector_totals(
             projector,
             published.total_tokens,
             published.estimated_cost_usd,
             rotated=rotated,
-            usage_state=saved_state,
         )
     state = _TailState(
         source=source,
@@ -1721,22 +1697,11 @@ def _restore_raw_state(
         projector.model_name = published.model_name
         projector.agent_version = published.agent_version or "unknown"
         projector.agent_extra = dict(published.agent_extra)
-        saved_state = (
-            None
-            if rotated
-            else read_usage_state(
-                trial,
-                stream_ref=published.stream_ref,
-                cursor=cursor,
-                last_step_id=last_step_id,
-            )
-        )
         _restore_projector_totals(
             projector,
             published.total_tokens,
             published.estimated_cost_usd,
             rotated=rotated,
-            usage_state=saved_state,
         )
     state = _RawTailState(
         source=source,

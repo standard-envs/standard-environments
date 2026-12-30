@@ -1074,9 +1074,8 @@ with `flush_pending=True` (flushing complete pending turns while leaving untermi
 EOF bytes buffered, and falling through to the newer file if no progress is made) and marks
 unread input so the next poll switches cleanly. Across rollout switches, file rotations, and
 durable restarts, both `CodexNativeTailer` and `RawTextNativeTailer` carry prior token and cost
-baselines via `restore_totals` or restore exact same-file session-accumulator state from local
-`.ge-live/usage-state.json` (`live_trajectory.read_usage_state`, written by `LiveTrialPublisher`
-beside each batch and removed on terminal seal; never uploaded by `LiveRelayPush`).
+baselines into projectors that support `restore_totals` (`UniversalProjector`, which prices
+only cursor-committed usage so pending tool calls are not double-charged on restart).
 
 Each wake drains the current bounded transcript input before waiting again; a fully
 read unfinished turn waits for new input rather than repeating projection work.

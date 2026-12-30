@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from bisect import bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -15,7 +15,6 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
-    SessionUsageAccumulator,
     join_loose_parts,
 )
 
@@ -70,7 +69,6 @@ class IncrementalClaudeCodeProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.total_cost_usd: float | None = None
-        self._usage = SessionUsageAccumulator()
         self.pending_id: str | None = None
         self.pending_timestamp: str | None = None
         self.pending_model: str | None = None
@@ -130,38 +128,7 @@ class IncrementalClaudeCodeProjector:
             self._flush_pending(steps)
             self._consume_result(event)
 
-    def restore_totals(
-        self,
-        total_tokens: int | None,
-        estimated_cost_usd: float | None,
-        *,
-        rotated: bool = False,
-    ) -> None:
-        """Restore durable token/cost baselines on rotation or fallback recovery."""
-        self._usage.restore(total_tokens, estimated_cost_usd, rotated=rotated)
-        self.total_usage = self._usage.aggregate_usage()
-        self.total_cost_usd = self._usage.total_cost_usd()
-
-    def export_usage_state(self) -> dict[str, Any]:
-        """Export exact session-level accumulator state for local crash recovery."""
-        return self._usage.export_state()
-
-    def load_usage_state(self, state: Mapping[str, Any]) -> bool:
-        """Load exact session-level accumulator state from local crash recovery."""
-        if not self._usage.load_state(state):
-            return False
-        self.total_usage = self._usage.aggregate_usage()
-        self.total_cost_usd = self._usage.total_cost_usd()
-        return True
-
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
-        """Return *steps* with accumulated Claude tokens and reported USD cost."""
-        tokens = self._usage.total_tokens()
-        if tokens is None and self.total_usage is not None:
-            tokens = _total_tokens(self.total_usage)
-        cost = self._usage.total_cost_usd()
-        if cost is None:
-            cost = self.total_cost_usd
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -171,16 +138,11 @@ class IncrementalClaudeCodeProjector:
                 "extra": self.agent_extra,
             },
             steps=steps,
-            total_tokens=tokens,
-            estimated_cost_usd=cost,
+            total_tokens=_total_tokens(self.total_usage),
+            estimated_cost_usd=self.total_cost_usd,
         )
 
     def _consume_init(self, event: dict[str, Any]) -> None:
-        """Start a Claude session and record its reported model and CLI version."""
-        session_id = event.get("session_id")
-        self._usage.start_session(
-            session_id if isinstance(session_id, str) and session_id else None
-        )
         model = event.get("model")
         if isinstance(model, str) and model:
             self.model_name = model
@@ -292,22 +254,12 @@ class IncrementalClaudeCodeProjector:
         return {} if flag is None else {"extra": {"tool_result_is_error": flag}}
 
     def _consume_result(self, event: dict[str, Any]) -> None:
-        """Record one Claude result event's cumulative usage and cost."""
         usage = event.get("usage")
-        usage_dict = usage if isinstance(usage, dict) else None
-        tokens = _total_tokens(usage_dict) if usage_dict is not None else None
-        session_id = event.get("session_id")
-        self._usage.record(
-            usage_dict,
-            total_tokens=tokens,
-            cost_usd=event.get("total_cost_usd"),
-            session_id=(
-                session_id if isinstance(session_id, str) and session_id else None
-            ),
-            model_name=self.model_name,
-        )
-        self.total_usage = self._usage.aggregate_usage()
-        self.total_cost_usd = self._usage.total_cost_usd()
+        if isinstance(usage, dict):
+            self.total_usage = usage
+        cost = event.get("total_cost_usd")
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+            self.total_cost_usd = float(cost)
 
     def _append_pending(self, parts: list[str], value: Any) -> None:
         """Add one non-empty block to *parts*, joining batches with a blank line."""

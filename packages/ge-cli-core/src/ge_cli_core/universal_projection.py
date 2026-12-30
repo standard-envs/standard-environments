@@ -4,6 +4,7 @@ path; the heuristic lift reads any JSON or prose line no row names."""
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -13,8 +14,6 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
-    clean_cost,
-    clean_int,
     estimate_cost,
     join_loose_parts,
 )
@@ -574,24 +573,12 @@ class UniversalProjector:
     ) -> None:
         """Restore durable token and cost baselines across rotations and restarts."""
         del rotated
-        cleaned_tokens = clean_int(total_tokens)
+        cleaned_tokens = _clean_int(total_tokens)
         if cleaned_tokens is not None:
             self.total_tokens = cleaned_tokens
-        cleaned_cost = clean_cost(estimated_cost_usd)
+        cleaned_cost = _clean_cost(estimated_cost_usd)
         if cleaned_cost is not None:
             self.carried_cost_usd = cleaned_cost
-
-    def export_usage_state(self) -> dict[str, Any]:
-        """Export cursor-committed token and cost totals for local crash recovery."""
-        return {
-            "tokens": self.committed_tokens,
-            "cost": self._committed_cost_usd(),
-        }
-
-    def load_usage_state(self, state: Mapping[str, Any]) -> bool:
-        """Restore cursor-committed token and cost totals from local crash recovery."""
-        self.restore_totals(state.get("tokens"), state.get("cost"))
-        return True
 
     def _committed_cost_usd(self) -> float | None:
         """Price only cursor-committed usage so pending turns never double-charge."""
@@ -605,6 +592,7 @@ class UniversalProjector:
         return added_cost if added_cost is not None else self.carried_cost_usd
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
+        """Return *steps* with cursor-committed tokens and estimated USD cost."""
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -935,6 +923,22 @@ def _metrics(usage: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if total is not None:
         metrics["total_tokens"] = total
     return metrics or None
+
+
+def _clean_int(value: Any) -> int | None:
+    """Return a non-negative integer count, excluding booleans."""
+    return value if type(value) is int and value >= 0 else None
+
+
+def _clean_cost(value: Any) -> float | None:
+    """Return a finite non-negative float cost, excluding booleans and overflow."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        candidate = float(value)
+    except OverflowError:
+        return None
+    return candidate if candidate >= 0 and math.isfinite(candidate) else None
 
 
 def shaped(shape: EventShape | None, agent_name: str | None = None):
