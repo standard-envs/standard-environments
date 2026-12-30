@@ -455,8 +455,8 @@ async def publish_search_v2_index(
                 # Wait for catalog writers before the first read pins the snapshot.
                 # Rolling back the savepoint releases the lock but keeps that snapshot.
                 await session.execute(sa.text("SAVEPOINT search_v2_snapshot"))
-                # PG18 SHARE lock needs UPDATE/DELETE/TRUNCATE on this table
-                # (runtime_user has it via grant_runtime.sql; SELECT-only fails).
+                # PG18 SHARE lock needs UPDATE/DELETE/TRUNCATE/MAINTAIN on this table
+                # (grant_runtime.sql or grant_search_v2_build.sql; SELECT-only fails).
                 await session.execute(
                     sa.text("LOCK TABLE search_v2_index_versions IN SHARE MODE")
                 )

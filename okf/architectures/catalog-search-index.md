@@ -112,10 +112,11 @@ benchmark metrics, streamed memberships and streamed tasks in one
 Catalog and metric triggers take compatible `ROW EXCLUSIVE` locks on
 `search_v2_index_versions` before checking scope. The builder takes a
 `SHARE` lock inside a savepoint before its first read, which on PostgreSQL
-18 requires `UPDATE`, `DELETE`, or `TRUNCATE` privilege on
-`search_v2_index_versions` (granted to `runtime_user` by
-`infra/control-plane/scripts/grant_runtime.sql`, not to `SELECT`-only
-roles). If a task goes public while a private metadata edit is open, the
+18 requires `UPDATE`, `DELETE`, `TRUNCATE`, or `MAINTAIN` privilege on
+`search_v2_index_versions` (granted via
+`infra/control-plane/scripts/grant_runtime.sql` or
+`infra/control-plane/scripts/grant_search_v2_build.sql`, not to
+`SELECT`-only roles). If a task goes public while a private metadata edit is open, the
 builder waits for the edit to commit or roll back. Reading the revisions
 pins the snapshot. The builder rolls back and releases the savepoint to
 let writers proceed before it reads the catalog. Handlers for raw runs and
