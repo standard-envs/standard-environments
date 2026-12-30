@@ -528,6 +528,57 @@ class TrialReward(Base):
     kind: Mapped[str | None] = mapped_column(sa.Text)
 
 
+class TrialSeatGradeReport(Base):
+    """The status of one grading trial's seat-score declaration."""
+
+    __tablename__ = "trial_seat_grade_reports"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "status IN ('ok', 'unavailable', 'malformed', 'conflict')", name="status"
+        ),
+    )
+
+    grade_trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    contract_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    detail: Mapped[str | None] = mapped_column(sa.Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        Timestamp, nullable=False, server_default=sa.func.now()
+    )
+
+
+class TrialSeatGrade(Base):
+    """One seat's score or not-used marker from one grading trial."""
+
+    __tablename__ = "trial_seat_grades"
+    __table_args__ = (
+        sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
+        sa.CheckConstraint(
+            "score IS NULL OR (score > '-Infinity'::float8 "
+            "AND score < 'Infinity'::float8)",
+            name="score_finite",
+        ),
+        sa.CheckConstraint(
+            "NOT (score IS NOT NULL AND grader_not_used)", name="score_or_not_used"
+        ),
+    )
+
+    grade_trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trial_seat_grade_reports.grade_trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    score: Mapped[float | None] = mapped_column(sa.Float)
+    grader_not_used: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+
+
 class TrialTeamMember(Base):
     """Per-seat lifecycle, assignment evidence, usage, and trace ref for a trial."""
 
@@ -567,6 +618,11 @@ class TrialTeamMember(Base):
             name="unpriced_requests_nonnegative",
         ),
         sa.CheckConstraint("jsonb_typeof(labels) = 'object'", name="labels_is_object"),
+        sa.CheckConstraint(
+            "activity_state IS NULL OR activity_state IN "
+            "('used', 'not_used', 'unknown')",
+            name="activity_state_known",
+        ),
     )
 
     trial_id: Mapped[UUID] = mapped_column(
@@ -598,6 +654,8 @@ class TrialTeamMember(Base):
     cost_usd: Mapped[float | None] = mapped_column(sa.Float)
     unpriced_requests: Mapped[int | None] = mapped_column(sa.Integer)
     trace_digest: Mapped[str | None] = mapped_column(sa.Text)
+    activity_state: Mapped[str | None] = mapped_column(sa.Text)
+    activity_provenance: Mapped[str | None] = mapped_column(sa.Text)
 
 
 #: A dataset's name, organization and description in the pinned Python 3.13 lowercase

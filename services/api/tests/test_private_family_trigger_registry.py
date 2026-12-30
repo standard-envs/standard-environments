@@ -102,7 +102,25 @@ PRIVATE_FAMILY_WRITER_REGISTRY: dict[str, dict[str, set[str]]] = {
     "users": {"UPDATE": {"role"}},
     "trial_team_members": {
         "INSERT": set(),
-        "UPDATE": {"trial_id", "seat_name", "observed_model", "cost_usd", "labels"},
+        "UPDATE": {
+            "trial_id",
+            "seat_name",
+            "observed_model",
+            "cost_usd",
+            "labels",
+            "activity_state",
+            "activity_provenance",
+        },
+        "DELETE": set(),
+    },
+    "trial_seat_grade_reports": {
+        "INSERT": set(),
+        "UPDATE": {"grade_trial_id", "contract_version", "status", "detail"},
+        "DELETE": set(),
+    },
+    "trial_seat_grades": {
+        "INSERT": set(),
+        "UPDATE": {"grade_trial_id", "seat_name", "score", "grader_not_used"},
         "DELETE": set(),
     },
     "trial_actor_metric_projections": {

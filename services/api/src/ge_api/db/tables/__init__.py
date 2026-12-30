@@ -232,6 +232,8 @@ from ge_api.db.tables.harbor import (
     TrialKey,
     TrialMetricProjection,
     TrialReward,
+    TrialSeatGrade,
+    TrialSeatGradeReport,
     TrialTeamMember,
     TrialTranscriptProjection,
 )
@@ -791,6 +793,8 @@ __all__ = [
     "TrialRecordText",
     "TrialStep",
     "TrialReward",
+    "TrialSeatGrade",
+    "TrialSeatGradeReport",
     "TrialTeamMember",
     "TrialTranscriptProjection",
     "HarnessRegistrySnapshot",

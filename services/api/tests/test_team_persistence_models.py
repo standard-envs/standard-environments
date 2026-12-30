@@ -34,6 +34,7 @@ _BINDING_MIGRATION = _MIGRATION.with_name("20261222_job_seat_binding.py")
 _OWNER_PAID_MIGRATION = _MIGRATION.with_name("20261223_owner_paid_team_seats.py")
 _EFFORTS_MIGRATION = _MIGRATION.with_name("20261225_team_member_efforts.py")
 _LABELS_MIGRATION = _MIGRATION.with_name("20261229_team_member_labels.py")
+_SEAT_GRADES_MIGRATION = _MIGRATION.with_name("20261230_trial_seat_grades.py")
 _BINDING_CHECK = "ck_job_seat_credentials_binding_is_object"
 
 
@@ -255,6 +256,8 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
         "cost_usd",
         "unpriced_requests",
         "trace_digest",
+        "activity_state",
+        "activity_provenance",
     }
     member_checks = _check_map(TrialTeamMember)
     assert PG_DIGEST_REGEX in member_checks["ck_trial_team_members_trace_digest_format"]
@@ -446,6 +449,27 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
             ),
         )
         _load_migration(_LABELS_MIGRATION).upgrade()
+    autocommit_calls.pop()
+    # Apply the later root-activity additions before comparing to today's ORM.
+    with monkeypatch.context() as activity_op:
+        activity_ctx = MagicMock()
+        activity_ctx.autocommit_block.side_effect = _autocommit
+        activity_op.setattr(alembic.op, "get_context", lambda: activity_ctx)
+        activity_op.setattr(alembic.op, "execute", lambda _statement: None)
+        activity_op.setattr(alembic.op, "create_table", lambda *_args, **_kw: None)
+        activity_op.setattr(
+            alembic.op,
+            "add_column",
+            lambda table, col, **_kw: scratch.tables[table].append_column(col),
+        )
+        activity_op.setattr(
+            alembic.op,
+            "create_check_constraint",
+            lambda name, table, cond, **_kw: scratch.tables[table].append_constraint(
+                sa.CheckConstraint(cond, name=sa.sql.elements.conv(str(name)))
+            ),
+        )
+        _load_migration(_SEAT_GRADES_MIGRATION).upgrade()
     autocommit_calls.pop()
     assert created_tables == [
         "run_group_team_target_seats",

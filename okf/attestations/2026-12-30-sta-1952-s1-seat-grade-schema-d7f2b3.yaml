@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1952-s1"
+  at: "2026-12-30T23:16:41.636495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for seat-grade, activity and team-member names; did not read the notes in full."
+  details: "Named by impact through shared dependencies; seat-grade storage does not change their described paths."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1952-s1"
+  at: "2026-12-30T23:16:41.636495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for seat-grade, activity and team-member names; did not read the notes in full."
+  details: "Named by impact through shared dependencies; seat-grade storage does not change their described paths."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1952-s1"
+  at: "2026-12-30T23:16:41.636495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for seat-grade, activity and team-member names; did not read the notes in full."
+  details: "Named by impact through shared dependencies; seat-grade storage does not change their described paths."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1952-s1"
+  at: "2026-12-30T23:16:41.636495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for seat-grade, activity and team-member names; did not read the notes in full."
+  details: "Named by impact through shared dependencies; seat-grade storage does not change their described paths."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1952-s1"
+  at: "2026-12-30T23:16:41.636495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for seat-grade, activity and team-member names; did not read the notes in full."
+  details: "Named by impact through shared dependencies; seat-grade storage does not change their described paths."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-1952-s1"
+  at: "2026-12-30T23:16:41.636495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for seat-grade, activity and team-member names; did not read the notes in full."
+  details: "Named by impact through shared dependencies; seat-grade storage does not change their described paths."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1952-s1"
+  at: "2026-12-30T23:16:41.636495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for seat-grade, activity and team-member names; did not read the notes in full."
+  details: "Named by impact through shared dependencies; seat-grade storage does not change their described paths."
