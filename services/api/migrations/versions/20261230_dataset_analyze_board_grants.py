@@ -281,5 +281,23 @@ def downgrade() -> None:
             "canonical_dataset_tasks", "dataset_id, task_id", "task_id", "false"
         )
     )
+    # bounded: take the single pass-five transaction lock before retiring dataset rows.
+    op.execute("SELECT pg_advisory_xact_lock(1034, 1)")
+    # bounded: at most two audience grants per published dataset board.
+    op.execute("DELETE FROM analyze_board_grants WHERE owner_kind = 'dataset'")
+    # bounded: corresponding non-grant outcomes for published dataset boards.
+    op.execute("DELETE FROM analyze_board_states WHERE owner_kind = 'dataset'")
+    # bounded: outstanding asks for published dataset boards.
+    op.execute(
+        "DELETE FROM public_analyze_asks WHERE board_id IN ("
+        "SELECT board_id FROM analyze_dataset_stats "
+        "UNION ALL SELECT board_id FROM analyze_dataset_model_stats)"
+    )
+    # bounded: watched inputs for published dataset boards.
+    op.execute(
+        "DELETE FROM public_analyze_inputs WHERE board_id IN ("
+        "SELECT board_id FROM analyze_dataset_stats "
+        "UNION ALL SELECT board_id FROM analyze_dataset_model_stats)"
+    )
     # bounded: restores G3's exact pass-five settlement body (`org_member:%`).
     op.execute(_SETTLE_BEFORE)

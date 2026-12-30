@@ -1840,9 +1840,27 @@ def test_dataset_migration_triggers_discovery_seed_and_downgrade_roundtrip(
         assert f"DROP FUNCTION pa_{table}()" in joined_down
         for ev in ("insert", "delete", "update", "truncate"):
             assert f"DROP TRIGGER pa_{ev}_{table} ON {table}" in joined_down
-    assert "FROM analyze_dataset_stats d" not in next(
-        s for s in down_sql if "FUNCTION settle_public_analyze()" in s
+    down_settle = next(s for s in down_sql if "FUNCTION settle_public_analyze()" in s)
+    assert "FROM analyze_dataset_stats d" not in down_settle
+    assert down_settle.count("'org_member:%'") == 3
+    lock_idx = down_sql.index("SELECT pg_advisory_xact_lock(1034, 1)")
+    del_grants_idx = down_sql.index(
+        "DELETE FROM analyze_board_grants WHERE owner_kind = 'dataset'"
     )
+    del_states_idx = down_sql.index(
+        "DELETE FROM analyze_board_states WHERE owner_kind = 'dataset'"
+    )
+    del_asks_idx = next(
+        i
+        for i, s in enumerate(down_sql)
+        if s.startswith("DELETE FROM public_analyze_asks")
+    )
+    del_inputs_idx = next(
+        i
+        for i, s in enumerate(down_sql)
+        if s.startswith("DELETE FROM public_analyze_inputs")
+    )
+    assert lock_idx < del_grants_idx < del_states_idx < del_asks_idx < del_inputs_idx
 
 
 def test_dataset_inputs_versions_and_startup_seed_cover_dataset_boards() -> None:
