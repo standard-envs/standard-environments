@@ -30,7 +30,7 @@ it("keeps core Follow targets and uses each extension's optional key", /** Check
   expect(target("Evals")).toBe("tasks-evals");
   expect(target("Eval library")).toBe("tasks-eval-library");
   expect(target("Workflows")).toBe("tasks-agent-traces");
-  expect(target("Refinements")).toBeNull();
+  expect(target("Refinements")).toBe("tasks-refinements");
   expect(target("Probe")).toBeNull();
   expect(target("Agent Control Plane")).toBe("sandboxes-home");
 });

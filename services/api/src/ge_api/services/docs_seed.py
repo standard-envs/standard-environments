@@ -15,7 +15,7 @@ from ge_api.services import docs_content, docs_pages
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
-NEW_TASKS_KEYS = {"tasks-create-benchmark", "tasks-build-agent"}
+NEW_TASKS_KEYS = {"tasks-create-benchmark", "tasks-build-agent", "tasks-refinements"}
 #: Checked-in files that guides' media blocks name, saved as `<sha256>.<ext>`.
 SEED_MEDIA = Path(__file__).parents[1] / "docs_seed" / "media"
 SEED_MEDIA_TYPES = {

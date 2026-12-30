@@ -202,6 +202,15 @@ export function DocsReader({ slug }: { slug?: string }) {
   const [feedback, setFeedback] = useState(false);
   const [discussionPage, setDiscussionPage] = useState<string>();
   const [anchorSelection, setAnchorSelection] = useState<{ slug: string; revisionId?: string; anchor: DocsAnchor }>();
+  // Review finding (invalid): clearing only select()-origin anchors would leave a
+  // quote/block-click anchor shadowing docs.blockId when Follow moves to another section.
+  const [seenDocsSelection, setSeenDocsSelection] = useState({ slug: docs.selectedSlug, blockId: docs.blockId });
+  if (seenDocsSelection.slug !== docs.selectedSlug || seenDocsSelection.blockId !== docs.blockId) {
+    setSeenDocsSelection({ slug: docs.selectedSlug, blockId: docs.blockId });
+    if (anchorSelection && (anchorSelection.slug !== docs.selectedSlug || anchorSelection.anchor.block_id !== docs.blockId)) {
+      setAnchorSelection(undefined);
+    }
+  }
   const [searchError, setSearchError] = useState(false);
   const [showDrafts, setShowDrafts] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });

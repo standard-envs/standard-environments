@@ -683,3 +683,76 @@ it("replaces the retired link when an already open reader navigates onto it", /*
     unloadSandboxReader();
   }
 });
+
+it("clears a prior TOC anchor highlight when following another section in the same guide", /** Clear stale anchorSelection on followedTarget, contextTarget, and popstate updates. */ async () => {
+  state.pathname = "/tasks";
+  state.currentSlug = "tasks";
+  state.blockId = "tasks-my-benchmarks";
+  const blocks = [
+    { id: "tasks-build-with-agent", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Build with agent" }] },
+    { id: "tasks-agent-traces", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Agent traces" }] },
+    { id: "tasks-evals", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Evals" }] },
+  ];
+  const tasksSummary = {
+    ...summary,
+    id: "tasks",
+    slug: "tasks",
+    title: "Hub",
+    targets: [
+      { key: "tasks-agent-traces", block_id: "tasks-agent-traces" },
+      { key: "tasks-evals", block_id: "tasks-evals" },
+    ],
+  };
+  state.pages.mockResolvedValue({ items: [tasksSummary], total: 1, offset: 0, limit: 100 });
+  state.page.mockResolvedValue({ ...tasksSummary, blocks });
+  state.select.mockImplementation((slug: string, blockId?: string) => {
+    state.currentSlug = slug;
+    state.blockId = blockId;
+  });
+  state.clearFollowedTarget.mockImplementation(() => { state.followedTarget = undefined; });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  const buildLink = await screen.findByRole("link", { name: "Build with agent" });
+  const tracesLink = screen.getByRole("link", { name: "Agent traces" });
+  const evalsLink = screen.getByRole("link", { name: "Evals" });
+
+  fireEvent.click(buildLink);
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(buildLink.className).toContain("font-medium");
+
+  state.followedTarget = { key: "tasks-agent-traces", source: "/tasks", arrived: true };
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  await waitFor(() => expect(state.select).toHaveBeenCalledWith("tasks", "tasks-agent-traces", "replace"));
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(tracesLink.className).toContain("font-medium");
+  expect(buildLink.className).not.toContain("font-medium");
+
+  fireEvent.click(buildLink);
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(buildLink.className).toContain("font-medium");
+
+  state.contextTarget = "tasks-evals";
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  await waitFor(() => expect(state.select).toHaveBeenCalledWith("tasks", "tasks-evals", "replace", "automatic"));
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(evalsLink.className).toContain("font-medium");
+  expect(buildLink.className).not.toContain("font-medium");
+
+  state.contextTarget = undefined;
+  fireEvent.click(buildLink);
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(buildLink.className).toContain("font-medium");
+
+  // Unrelated popstate (same docs slug and blockId) preserves the reader's anchor selection.
+  expect(screen.getByText("Section selected")).toBeInTheDocument();
+  act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(screen.getByText("Section selected")).toBeInTheDocument();
+  expect(buildLink.className).toContain("font-medium");
+
+  state.blockId = "tasks-agent-traces";
+  act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(tracesLink.className).toContain("font-medium");
+  expect(buildLink.className).not.toContain("font-medium");
+});

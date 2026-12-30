@@ -23,7 +23,7 @@ const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   evals: "tasks-evals",
   "eval-library": "tasks-eval-library",
   workflows: "tasks-agent-traces",
-  refinements: undefined,
+  refinements: "tasks-refinements",
 };
 
 /** Responsive Hub left rail (`220px` desktop) / mobile strip around a section body. */
