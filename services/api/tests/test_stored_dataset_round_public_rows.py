@@ -313,11 +313,12 @@ async def test_a_header_whose_rows_lack_public_rows_is_owed_and_rebuilt(
     assert written == [dataset_id]
 
 
+@pytest.mark.parametrize("error", [None, RuntimeError("connection lost")])
 async def test_an_unmarked_rebuild_refreshes_only_its_datasets_modes(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None
 ) -> None:
     """A re-indexed task leaves no mark, so the pass it asks for scores nothing and
-    still brings its own dataset's modes up to date."""
+    refreshes its own dataset's modes; an error fails this step, not the whole pass."""
     dataset_id = uuid4()
     header = SimpleNamespace(board_id=uuid4(), published=True, public_rows=True)
     session = MagicMock()
@@ -332,13 +333,13 @@ async def test_an_unmarked_rebuild_refreshes_only_its_datasets_modes(
     monkeypatch.setattr(
         analyze_stats, "_owner_marks", AsyncMock(return_value=([header], {}))
     )
-    build, refresh = AsyncMock(), AsyncMock()
+    build, refresh = AsyncMock(), AsyncMock(side_effect=error)
     monkeypatch.setattr(analyze_stats, "dataset_rounds_for_store", build)
     monkeypatch.setattr(analyze_stats, "refresh_task_modes", refresh)
 
     result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
 
-    assert result.failed is False
+    assert result.failed is (error is not None)
     build.assert_not_awaited()
     assert refresh.await_args is not None
     which = refresh.await_args.args[1]

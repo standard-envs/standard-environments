@@ -4336,10 +4336,19 @@ async def _rebuild_rounds_header(
     needs_publish = any(not (row.published and row.public_rows) for row in rows)
     if not marks and not needs_publish:
         # A re-indexed task asks with no mark, since it moves no round.
-        async with sessions() as session, session.begin():
-            await refresh_task_modes(
-                session, StoredDatasetRounds.dataset_id == dataset_id
+        try:
+            async with sessions() as session, session.begin():
+                await refresh_task_modes(
+                    session, StoredDatasetRounds.dataset_id == dataset_id
+                )
+        except Exception as exc:
+            logger.warning(
+                "dataset task modes refresh failed dataset=%s type=%s error=%s",
+                dataset_id,
+                type(exc).__name__,
+                exc,
             )
+            return RebuildPass(failed=True)
         return RebuildPass()
     boards = [row.board_id for row in rows]
 

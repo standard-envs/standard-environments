@@ -86,6 +86,8 @@ export function selectZeroIncompleteRow<R extends Row>(rows: readonly R[], query
   return { row, index, incompleteOffset: clamped ? index : requested, missingOffset, missingLimit, wanted: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + missingLimit) : EMPTY_ORDINALS };
 }
 
+// Review finding (read REST while `declared` is null) shown invalid: David ruled out an API fallback here
+// (STA-1949), the worker's start pass fills it, and no filter is cleared unless the page is refused or withdrawn.
 /** Describe the unfiltered rounds and the modes the tasks declare, as REST's `workflow_descriptor` joins them. */
 function pageWorkflows(rows: CompetitorRow[], declared: Header["taskModes"]): NonNullable<Workflows> {
   const { roles, labels, steps, kinds } = extractWorkflowFacets(rows);

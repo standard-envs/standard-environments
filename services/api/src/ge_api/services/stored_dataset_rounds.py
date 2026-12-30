@@ -568,6 +568,8 @@ async def ask_task_modes(session: AsyncSession, task_ids: Collection[UUID]) -> N
     which refreshes the modes; the write itself takes no header lock (ADR-0053)."""
     from ge_api.services.analyze_rebuild import request_rebuilds
 
+    # Review (ask on a visibility or state change too) does not hold: `tasks` queues the
+    # family with no job on either, and `mark_family_boards` then marks this header.
     if not task_ids:
         return
     held = await session.scalars(

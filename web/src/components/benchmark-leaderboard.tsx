@@ -129,6 +129,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   useClearWorkflowScope(identity.userId, { refused, removedAt, hasReplacement: !!page });
   useRememberLeaderboardSteps(rememberSteps, leaderboard, withdrawn);
   if (withdrawn && activeHold) hold(null);
+  // Review finding (declared roles, labels and steps are lost) shown invalid: the groups route described a
+  // dataset's tasks with no rows (`dataset_groups.py`), so it returned those lists empty and only the modes.
   const workflows = page?.workflows;
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
   const toolbar = !withdrawn && <fieldset disabled={!!activeHold} className="m-0 min-w-0 border-0 p-0">
