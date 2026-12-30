@@ -184,3 +184,9 @@
   kind: reread
   status: pass
   method: "Compared the round identity decision with ROUND_EXCLUDED_PATHS, ROUND_OPTIONAL_KEYS, round_identity_document, round_identity_digest, round_identity_sql and the dataset, benchmark and public row uses of round_model_parameters. Did not verify launch controls, campaign fingerprints or migration counts."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T22:20:22.977681Z"
+  kind: reread
+  status: pass
+  method: "Compared the task row in What members can use with visible_to, runnable_to, member_task, viewer_organizations, own_organizations and the MEMBER_TASK SQL expectation. Did not check Zero replication or billing."
