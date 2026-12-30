@@ -258,7 +258,7 @@ class PublicScoreFieldMap:
     task_id_from_col: str | None = None
     task_id_from_sep: str | None = None
     task_id_slugify: bool = False
-    task_id_slug: Callable[[str], str] | None = None
+    task_id_slug: Callable[[str], str | None] | None = None
     task_id_lowercase: bool = False
     skip_missing_task_id: bool = False
     file_glob: str | None = None
@@ -461,7 +461,10 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
         if isinstance(extra, str) and extra.strip() and "\0" not in extra:
             key = f"{task_id}{mapping.task_id_from_sep}{extra}"
     if mapping.task_id_slug is not None:
-        task_id = mapping.task_id_slug(key)
+        slugged = mapping.task_id_slug(key)
+        if slugged is None:
+            return None
+        task_id = slugged
     elif mapping.task_id_map is not None and key in mapping.task_id_map:
         task_id = mapping.task_id_map[key]
     elif mapping.task_id_slugify:
@@ -502,6 +505,9 @@ def _mapped_rows(
                 yield None
                 continue
             task_id = _transform_task_id(row, mapping)
+            if task_id is None:
+                yield None
+                continue
             yield _ScoreRow(
                 task_id,
                 _value(row, mapping.model_col),
