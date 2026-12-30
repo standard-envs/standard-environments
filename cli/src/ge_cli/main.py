@@ -258,7 +258,7 @@ def task_init(
         ),
     ),
 ) -> None:
-    """Write the same pinned Harbor-native scaffold used by API authoring."""
+    """Write a pinned Harbor-native task scaffold."""
     if org:
         qualified = f"{org}/{name}"
     elif "/" not in name:

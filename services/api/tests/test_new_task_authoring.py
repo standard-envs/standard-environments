@@ -1,4 +1,4 @@
-"""Create/resume contract for a new task's private authoring draft."""
+"""Draft route and Harbor scaffold contracts."""
 
 from __future__ import annotations
 
@@ -7,11 +7,6 @@ from pathlib import Path
 from openapi_contract_support import router_openapi
 
 from ge_api.routers import authoring
-
-
-def _assert_private(response) -> None:
-    assert response.headers["cache-control"] == "private, no-store"
-    assert "x-dev-user" in response.headers["vary"].lower()
 
 
 def test_shared_scaffold_is_a_schema_valid_canary_bundle(tmp_path: Path) -> None:
@@ -28,11 +23,18 @@ def test_shared_scaffold_is_a_schema_valid_canary_bundle(tmp_path: Path) -> None
     assert metadata.canary_present is True
 
 
-def test_post_drafts_openapi_is_explicit_and_stable() -> None:
-    """New-task draft creation keeps an explicit operationId and error responses."""
-    operation = router_openapi(authoring.router, "/drafts")["paths"]["/drafts"]["post"]
+def test_draft_collection_supports_listing_and_task_routes_support_edit_and_fork() -> (
+    None
+):
+    """The shared editor starts from an existing task or fork."""
+    paths = router_openapi(
+        authoring.router, "/drafts", "/tasks/{task_id}/drafts", "/tasks/{task_id}/fork"
+    )["paths"]
 
-    assert operation["operationId"] == "createNewAuthoringDraft"
-    assert operation["responses"]["200"]["content"]["application/json"]["schema"]
-    assert set(operation["responses"]) >= {"200", "401", "403", "409", "422", "503"}
-    assert operation["responses"]["403"]["content"]["application/json"]["schema"]
+    assert paths["/drafts"]["get"]["operationId"] == "listAuthoringDrafts"
+    assert "post" not in paths["/drafts"]
+    assert (
+        paths["/tasks/{task_id}/drafts"]["post"]["operationId"]
+        == "createAuthoringDraft"
+    )
+    assert paths["/tasks/{task_id}/fork"]["post"]["operationId"] == "forkAuthoringDraft"

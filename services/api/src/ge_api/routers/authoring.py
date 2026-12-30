@@ -32,7 +32,6 @@ from ge_api.authoring_schemas import (
     DraftValidityGateRead,
     DraftWorkspaceRead,
     ForkAuthoringDraftCreate,
-    NewAuthoringDraftCreate,
     PrivateVersionCreate,
     TaskCriteriaRead,
     TaskForkLineageRead,
@@ -66,7 +65,6 @@ from ge_api.services.authoring import (
     compile_draft,
     create_or_resume_draft,
     create_or_resume_fork_draft,
-    create_or_resume_new_draft,
     get_draft,
     list_draft_tree,
     list_drafts,
@@ -137,16 +135,13 @@ _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 _READ_ERRORS = {
     code: response for code, response in _ERROR_RESPONSES.items() if code != 409
 }
-_NEW_DRAFT_ERRORS = {
-    **_ERROR_RESPONSES,
-    403: {"model": AuthenticationErrorRead, "description": "Contributor required"},
-}
 _GATE_ERRORS = {
     **_ERROR_RESPONSES,
     402: {"model": AuthoringErrorRead, "description": "Spending limit exceeded"},
 }
 _FORK_ERRORS = {
-    **_NEW_DRAFT_ERRORS,
+    **_ERROR_RESPONSES,
+    403: {"model": AuthenticationErrorRead, "description": "Contributor required"},
     402: {
         "model": AuthoringErrorRead,
         "description": "The fork creation policy refused the request",
@@ -377,31 +372,6 @@ async def list_authoring_drafts(
     """My Tasks' drafts strip: drafts are private authoring state, never
     Task rows, so the task listing cannot surface them — this can."""
     return await _draft_detail_responses(session, await list_drafts(session, principal))
-
-
-@router.post(
-    "/drafts",
-    response_model=AuthoringDraftDetailRead,
-    responses=_NEW_DRAFT_ERRORS,
-    summary="Create or resume a new task authoring draft",
-)
-async def create_new_authoring_draft(
-    body: NewAuthoringDraftCreate,
-    principal: Contributor,
-    session: DbSession,
-    storage: Storage,
-) -> AuthoringDraftDetailRead:
-    return await _draft_detail_response(
-        session,
-        await create_or_resume_new_draft(
-            session,
-            storage,
-            principal,
-            org=body.org,
-            name=body.name,
-            description=body.description,
-        ),
-    )
 
 
 @router.post(

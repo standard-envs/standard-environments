@@ -18868,35 +18868,6 @@
         "title": "ModelTargetRequest",
         "type": "object"
       },
-      "NewAuthoringDraftCreate": {
-        "additionalProperties": false,
-        "properties": {
-          "description": {
-            "default": "",
-            "maxLength": 10000,
-            "title": "Description",
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "org": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Org",
-            "type": "string"
-          }
-        },
-        "required": [
-          "org",
-          "name"
-        ],
-        "title": "NewAuthoringDraftCreate",
-        "type": "object"
-      },
       "NoJobEnvSelectors": {
         "additionalProperties": false,
         "description": "The default: no per-job selector overrides.",
@@ -52081,102 +52052,6 @@
           }
         },
         "summary": "List the caller's own authoring drafts, newest first",
-        "tags": [
-          "authoring"
-        ]
-      },
-      "post": {
-        "operationId": "createNewAuthoringDraft",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewAuthoringDraftCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringDraftDetailRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthenticationErrorRead"
-                }
-              }
-            },
-            "description": "Authentication required",
-            "headers": {
-              "WWW-Authenticate": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthenticationErrorRead"
-                }
-              }
-            },
-            "description": "Contributor required"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Resource not visible"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Authoring conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Invalid authoring input"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringErrorRead"
-                }
-              }
-            },
-            "description": "Layered authoring storage unavailable"
-          }
-        },
-        "summary": "Create or resume a new task authoring draft",
         "tags": [
           "authoring"
         ]

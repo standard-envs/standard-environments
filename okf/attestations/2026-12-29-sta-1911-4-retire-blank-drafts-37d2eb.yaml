@@ -1,0 +1,98 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:13.215591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired blank-task route, schema, service and form. Reviewed the CLI and scaffold diffs, which replace obsolete wording. Full note bodies and unrelated CLI or Harbor contracts were not re-read."
+  details: "The CLI task-init renderer and fork command are retained."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:13.215591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired blank-task route, schema, service and form. Reviewed the CLI and scaffold diffs, which replace obsolete wording. Full note bodies and unrelated CLI or Harbor contracts were not re-read."
+  details: "The CLI task-init renderer and fork command are retained."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:13.215591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired blank-task route, schema, service and form. Reviewed the CLI and scaffold diffs, which replace obsolete wording. Full note bodies and unrelated CLI or Harbor contracts were not re-read."
+  details: "The CLI task-init renderer and fork command are retained."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:13.215591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired blank-task route, schema, service and form. Reviewed the CLI and scaffold diffs, which replace obsolete wording. Full note bodies and unrelated CLI or Harbor contracts were not re-read."
+  details: "The CLI task-init renderer and fork command are retained."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:13.215591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired blank-task route, schema, service and form. Reviewed the CLI and scaffold diffs, which replace obsolete wording. Full note bodies and unrelated CLI or Harbor contracts were not re-read."
+  details: "The CLI task-init renderer and fork command are retained."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:13.215591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired blank-task route, schema, service and form. Reviewed the CLI and scaffold diffs, which replace obsolete wording. Full note bodies and unrelated CLI or Harbor contracts were not re-read."
+  details: "The CLI task-init renderer and fork command are retained."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:13.215591Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired blank-task route, schema, service and form. Reviewed the CLI and scaffold diffs, which replace obsolete wording. Full note bodies and unrelated CLI or Harbor contracts were not re-read."
+  details: "The CLI task-init renderer and fork command are retained."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:19.413818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired collection POST, schema, service and form. Reviewed the OpenAPI, REST inventory and authoring router diffs. Full note bodies and unrelated API contracts were not re-read."
+  details: "Blank-task creation was removed from the router and OpenAPI. The REST inventory was regenerated."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:19.413818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired collection POST, schema, service and form. Reviewed the OpenAPI, REST inventory and authoring router diffs. Full note bodies and unrelated API contracts were not re-read."
+  details: "Blank-task creation was removed from the router and OpenAPI. The REST inventory was regenerated."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:19.413818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired collection POST, schema, service and form. Reviewed the OpenAPI, REST inventory and authoring router diffs. Full note bodies and unrelated API contracts were not re-read."
+  details: "Blank-task creation was removed from the router and OpenAPI. The REST inventory was regenerated."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:19.413818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired collection POST, schema, service and form. Reviewed the OpenAPI, REST inventory and authoring router diffs. Full note bodies and unrelated API contracts were not re-read."
+  details: "Blank-task creation was removed from the router and OpenAPI. The REST inventory was regenerated."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:19.413818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired collection POST, schema, service and form. Reviewed the OpenAPI, REST inventory and authoring router diffs. Full note bodies and unrelated API contracts were not re-read."
+  details: "Blank-task creation was removed from the router and OpenAPI. The REST inventory was regenerated."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:19.413818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired collection POST, schema, service and form. Reviewed the OpenAPI, REST inventory and authoring router diffs. Full note bodies and unrelated API contracts were not re-read."
+  details: "Blank-task creation was removed from the router and OpenAPI. The REST inventory was regenerated."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "codex/sta-1911-4"
+  at: "2026-12-29T21:46:19.413818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the retired collection POST, schema, service and form. Reviewed the OpenAPI, REST inventory and authoring router diffs. Full note bodies and unrelated API contracts were not re-read."
+  details: "Blank-task creation was removed from the router and OpenAPI. The REST inventory was regenerated."
