@@ -57,7 +57,7 @@ The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a l
 
 The client uses a memory-only Zero replica; a full reload is not an offline persistent-cache guarantee.
 
-A schema change reaches an existing pilot through the release chain alone (publication, image and replica resync); see "Schema changes ship with the release" in `infra/zero/README.md`. After editing `schema.ts` run `npm run publication` and commit `publication.json`.
+A schema change reaches an existing pilot through the release chain alone (publication, image, and a replica resync unless the change only adds); see "Schema changes ship with the release" in `infra/zero/README.md`. After editing `schema.ts` run `npm run publication` and commit `publication.json`.
 
 ## Server authorization experiment
 
@@ -147,7 +147,7 @@ change by `LISTEN`. Before the hook replaces zero-cache's own 300 s token check,
 production needs revisions scoped to the affected subject or resource, trusted
 expiry from Python's token verifier with token refresh/demotion coverage, durable
 retries for demanded Analyze rebuilds, and publication notifications with
-startup/reconnect fingerprints.
+startup/reconnect generation reads.
 The fixture's global revision is unsuitable for production: unrelated benchmark
 writes must not reset every active query. Cloud SQL, Linux images and browser
 delivery were not tested by this experiment.

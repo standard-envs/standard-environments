@@ -266,7 +266,9 @@ name, still keeps its own. Its log is
 start, 2026-11-16) and gets an admin password made for that start, which zero-cache
 requires.
 
-A migration that changes the published tables stops Zero on purpose: the launcher logs
+A migration that takes away or alters a published column stops Zero on purpose, and so can one
+that adds to the published tables before Zero has started a second time on that database
+([ADR-0123](../adrs/adr-0123-add-to-live-sync-in-place.md)): the launcher logs
 `published tables changed: restarting to resync` and exits, so that the next start
 re-copies the replica. Locally nothing restarts it, so run `mise run dev:zero` again;
 until then pages read REST.
