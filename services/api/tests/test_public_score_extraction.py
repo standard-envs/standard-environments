@@ -93,6 +93,8 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
         "robo-swe": "bbc22b944fa353cdd5016d044b23b63d2af6329b",
         "robocode": "7dec3d08af944eed88f8529d030a5e531a21f5b2",
         "webarena-pro": "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0",
+        "whatworkedbench": "ddb68ea0f59965d2270b0334ed1fb1b4de56dd8c",
+        "wildbench": "d6b8dcaf377d173d031980f97c16e1a82618c03d",
     }
     assert [record["benchmark"] for record in records] == list(expected)
     for record in records:

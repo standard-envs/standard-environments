@@ -332,3 +332,44 @@ def test_longtail_swe_uses_agent_config_id_and_handles_null_resolved(
     assert record["runtime_unit"] is None
     assert report["unscored_rows"] == 1
     assert report["model_count"] == 2
+
+
+def test_whatworkedbench_averages_eight_measurement_attempts(tmp_path: Path) -> None:
+    """Keep failed submissions scored zero and exclude runs with other budgets."""
+    artifact = tmp_path / "agent_results.json"
+    rows = [
+        {
+            "instance": "co2",
+            "job_id": job,
+            "model": "deepseek-v4-pro",
+            "budget": budget,
+            "artifact_valid": valid,
+            "score": {"effect_recovery": score},
+        }
+        for job, budget, valid, score in (
+            ("co2_code_b4_r0", 4, True, 0.9),
+            ("co2_code_b8_r0_sched1", 8, False, 0.0),
+            ("main_co2_b8_r1", 8, False, 0.0),
+            ("main_co2_b8_r2", 8, True, 0.6),
+        )
+    ]
+    artifact.write_text(json.dumps(rows), encoding="utf-8")
+    export = extract_public_scores(get_public_score_source("whatworkedbench"), artifact)
+    record = json.loads(export.jsonl)
+    assert record["task_name"] == "co2"
+    assert record["per_model_scores"] == pytest.approx({"deepseek-v4-pro": 0.2})
+    assert json.loads(export.report_json)["excluded_rows"] == 1
+
+
+def test_wildbench_combines_model_files_and_scales_wb_scores(tmp_path: Path) -> None:
+    """Join model files by session and normalize the one-to-ten score."""
+    for model, score in (("alpha", "1"), ("beta", "7"), ("gamma", "10")):
+        row = {"session_id": "ae006110bb364606", "model_test": model, "score": score}
+        (tmp_path / f"{model}.json").write_text(json.dumps([row]), encoding="utf-8")
+    export = extract_public_scores(get_public_score_source("wildbench"), tmp_path)
+    record = json.loads(export.jsonl)
+    assert record["task_name"] == "ae006110bb364606"
+    assert record["per_model_scores"] == pytest.approx(
+        {"alpha": 0, "beta": 2 / 3, "gamma": 1}
+    )
+    assert json.loads(export.report_json)["multi_model_task_count"] == 1

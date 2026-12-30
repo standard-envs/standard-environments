@@ -53,6 +53,9 @@ def test_cli_benchmark_sources_lists_pinned_general_sources(
         "enterprise-bench-l1-l2-v2": "caaa5e633c8c2d9dfd346a339fe7f62a949754b8",
         "facebook/BigOBench": "bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9",
         "gaia": "b8292cc23aefaee94c94fc8ebff85ed51468c459",
+        "multiverse": "979f2b1f1404648eabd50f2f5b92f8a3011acf7c",
+        "screenspot-pro": "6b9262b785f66f5ba12ad4627dc36bbdfe874374",
+        "swtbench": "be12d4c8e7a5315a6bd60b0cad72736e96a4af3e",
     }
     assert [record["benchmark"] for record in records] == list(expected)
     for record in records:
@@ -678,3 +681,62 @@ def test_cli_extract_benchmark_error_paths_preserve_existing_files(
     )
     assert "field larger than field limit" in capsys.readouterr().err
     assert output.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_multiverse_scales_bare_validation_totals(tmp_path: Path) -> None:
+    """Use bare submission totals across validation settings."""
+    for model, harness, passed in (
+        ("A", "bare", 35),
+        ("B", "bare", 183),
+        ("C", "other", 200),
+    ):
+        submission = {
+            "entry": {"model": {"name": model}, "harness": harness},
+            "summary": {"Average": {"passed": passed, "scored": 400}},
+        }
+        (tmp_path / f"{model}-{harness}.json").write_text(
+            json.dumps(submission), encoding="utf-8"
+        )
+    export = extract_benchmark_public_scores(
+        get_benchmark_public_score_source("multiverse"), tmp_path
+    )
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.split_name == ""
+    assert record.per_model_scores == pytest.approx({"A": 0.0875, "B": 0.4575})
+
+
+def test_screenspot_pro_uses_overall_accuracy_by_model(tmp_path: Path) -> None:
+    """Read overall accuracy from each model entry."""
+    artifact = tmp_path / "screenspot_pro.json"
+    scores = {"avg": 0.85, "icon": 0.73, "text": 0.92}
+    artifact.write_text(
+        json.dumps({"A": {"results": {"overall": scores}}}), encoding="utf-8"
+    )
+    export = extract_benchmark_public_scores(
+        get_benchmark_public_score_source("screenspot-pro"), artifact
+    )
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.split_name == ""
+    assert record.per_model_scores == {"A": 0.85}
+
+
+def test_swtbench_filters_to_verified_and_groups_model_details(tmp_path: Path) -> None:
+    """Average verified success percentages for each published model label."""
+    artifact = tmp_path / "runs.csv"
+    artifact.write_text(
+        "table_type,emojis,model_name,model_details,success_rate,coverage_increase,date,data_mode\n"
+        "lite,,SWE-Agent+,GPT-4,18.5,27.6,2024-05-22,unittest\n"
+        "verified,,OpenHands,GPT-5,79.8,66.3,2025-08-22,unittest\n"
+        "verified,,OpenHands,GPT-5-mini,62.4,60.6,2025-08-22,unittest\n"
+        "verified,,DPIAgent,GPT-5,81.5,68.5,2026-10-23,unittest\n",
+        encoding="utf-8",
+    )
+    export = extract_benchmark_public_scores(
+        get_benchmark_public_score_source("swtbench"), artifact
+    )
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.split_name == ""
+    assert record.per_model_scores == pytest.approx(
+        {"GPT-5": 0.8065, "GPT-5-mini": 0.624}
+    )
+    assert json.loads(export.report_json)["excluded_rows"] == 1
