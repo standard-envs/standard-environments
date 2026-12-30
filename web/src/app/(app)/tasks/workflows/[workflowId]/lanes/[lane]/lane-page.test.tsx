@@ -147,15 +147,17 @@ function service(answer: Answer = doc()) {
     calls: [] as string[],
     sent: [] as [string, unknown][],
     deleted: [] as string[],
-    deleteReply: null as Answer | null,
+    deleteReply: null as Answer | Promise<Answer> | null,
     press: null as Answer | Promise<Answer> | null,
+    /** A read of the records waits for this before it answers. */
+    pause: undefined as Promise<void> | undefined,
     settings: { body: { format: 1, settings: [], setting_texts: [], setting_defaults: [] } } as Answer,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = String(input);
     if (raw.includes("/workflows/") && raw.includes("/lanes?lane=") && init?.method === "DELETE") {
       made.deleted.push(raw);
-      const reply = made.deleteReply;
+      const reply = made.deleteReply ? await made.deleteReply : null;
       if (!reply) return new Response(null, { status: 204 });
       if (reply.status === 0) throw new TypeError("Failed to fetch");
       return new Response(JSON.stringify(reply.body), { status: reply.status ?? 204 });
@@ -185,6 +187,7 @@ function service(answer: Answer = doc()) {
     if (path.includes("/credentials")) {
       return new Response(JSON.stringify(made.credentials), { status: made.credentialStatus });
     }
+    await made.pause;
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
   return made;
@@ -497,10 +500,96 @@ it("shows waiting reason, next-to-refine, unsent notice only on ended runs, and 
   expect(within(nightly).getByText(/192 trace files/)).toBeInTheDocument();
 
   const unsent = screen.getByRole("listitem", { name: "unsent" });
-  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
+  expect(within(unsent).getByRole("button", { name: "Send end report" })).toBeInTheDocument();
 
   const live = screen.getByRole("listitem", { name: "live" });
   expect(within(live).queryByText(/End report missing/)).not.toBeInTheDocument();
+});
+
+it.each([
+  { access: "owner", owner: USER, offered: true },
+  { access: "shared reader", owner: "someone-else", offered: false },
+])("offers Send end report to the $access on an ended run the service has no record of", async ({ owner, offered }) => {
+  const end = vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({ run_id: "r-2", ended_at: ago(120) });
+  const made = service(doc({ runs: [record("nightly")] }));
+  const { client } = setup({ setUp: true, owner, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  const ask = within(unsent).queryByRole("button", { name: "Send end report" });
+  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
+  if (!offered) {
+    expect(ask).not.toBeInTheDocument();
+    return;
+  }
+  await userEvent.click(ask as HTMLElement);
+  expect(within(unsent).getByText(/sends the missing end report/)).toBeInTheDocument();
+  let release!: () => void;
+  made.pause = new Promise<void>((done) => { release = done; });
+  const confirm = within(unsent).getAllByRole("button", { name: "Send end report" });
+  await userEvent.click(confirm[confirm.length - 1]);
+  await waitFor(() => expect(end).toHaveBeenCalledWith(WF, "control-plane", "unsent"));
+  expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
+  made.pause = undefined;
+  release();
+  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
+  expect(within(unsent).queryByText("End report missing")).not.toBeInTheDocument();
+  expect(within(unsent).queryByRole("button", { name: "Send end report" })).not.toBeInTheDocument();
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.workflow(USER, WF) });
+});
+
+it("keeps End report missing when the report fails to send", async () => {
+  vi.spyOn(runsApi, "endWorkflowRun").mockRejectedValue(new Error("down"));
+  service(doc({ runs: [record("nightly")] }));
+  setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  await userEvent.click(await within(unsent).findByRole("button", { name: "Send end report" }));
+  await userEvent.click(within(unsent).getAllByRole("button", { name: "Send end report" }).at(-1)!);
+  expect(await within(unsent).findByRole("alert")).toHaveTextContent("Could not send the end report.");
+  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
+  expect(within(unsent).queryByText("End report sent")).not.toBeInTheDocument();
+  expect(within(unsent).getByRole("button", { name: "Send end report" })).toBeInTheDocument();
+});
+
+it("brings Send end report back when the records still have no report", async () => {
+  vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({ run_id: "r-2", ended_at: ago(120) });
+  const made = service(doc({ runs: [record("nightly")] }));
+  const { client } = setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  await userEvent.click(await within(unsent).findByRole("button", { name: "Send end report" }));
+  await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
+  expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
+  // Another run's record changes nothing for this one.
+  made.answer = doc({ runs: [record("nightly"), record("other")] });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
+  });
+  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
+  // A read that had this run's record and a later one that lacks it bring the button back.
+  made.answer = doc({ runs: [record("nightly"), record("unsent")] });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
+  });
+  await waitFor(() => expect(within(unsent).queryByText("End report sent")).not.toBeInTheDocument());
+  made.answer = doc({ runs: [record("nightly")] });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
+  });
+  expect(await within(unsent).findByRole("button", { name: "Send end report" })).toBeInTheDocument();
+  expect(within(unsent).queryByText("End report sent")).not.toBeInTheDocument();
+});
+
+it("keeps Send end report off while the lane is being deleted", async () => {
+  const made = service(doc());
+  made.deleteReply = new Promise<Answer>(() => {});
+  setup({ setUp: true, runs: [makeLaneRun("r-2", "unsent")] });
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  const send = await within(unsent).findByRole("button", { name: "Send end report" });
+  expect(send).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete\u2026" }));
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(send).toBeDisabled());
 });
 
 it("sends refine and mark actions and offers plan links and build retries on level 3", async () => {
@@ -1202,7 +1291,7 @@ it("sends a true unsent run folder and seen round, guards double clicks, shows w
   });
 
   const unsent = await screen.findByRole("listitem", { name: "unsent" });
-  expect(await within(unsent).findByText(/End report missing/)).toBeInTheDocument();
+  expect(await within(unsent).findByRole("button", { name: "Send end report" })).toBeInTheDocument();
   expect(within(unsent).queryByRole("button", { name: /^Mark/ })).not.toBeInTheDocument();
 
   let answer!: (held: Answer) => void;
@@ -1235,7 +1324,7 @@ it.each([
   const made = service(doc({ runs: [record("nightly", { refined, actions: buttons() })] }));
   setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
   const nightly = await screen.findByRole("listitem", { name: "nightly" });
-  expect(await within(screen.getByRole("listitem", { name: "unsent" })).findByText(/End report missing/)).toBeInTheDocument();
+  expect(await within(screen.getByRole("listitem", { name: "unsent" })).findByRole("button", { name: "Send end report" })).toBeInTheDocument();
   expect(within(screen.getByRole("listitem", { name: "unsent" })).queryByRole("button", { name: /^Mark/ })).not.toBeInTheDocument();
   await userEvent.click(within(nightly).getByRole("button", { name }));
   expect(made.sent).toEqual([[`/refinement/workflows/${WF}/mark`, { lane: "control-plane", run: "f-nightly", refined: sent }]]);

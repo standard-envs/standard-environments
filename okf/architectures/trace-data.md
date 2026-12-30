@@ -1216,7 +1216,8 @@ The embedded picker offers Retry for repository list and tree read failures, inc
 a failed refresh with a cached list. Each setting draws from its record's type, label, help,
 placeholder and choices, so a new setting of a known type needs no change here; shared readers
 get no control and make zero writes. Target uses app-owned repository links at the requested scope only. Both workflow and lane cards embed
-`WorkflowRepository` for owner link, change and unlink controls and read-only shared display. Lane
+`WorkflowRepository` for owner link, change and unlink controls and read-only shared display. On the
+workflow control only, the owner also sees "Each lane needs its own repository link. A workflow link does not cover a lane."; a lane control and a shared reader show no such line (STA-1864). Lane
 scopes read `repositoryForLane`, show `"None linked for this lane."` when absent, and do not fall
 back to the workflow link (STA-1639). `linkWorkflowRepository` and `unlinkWorkflowRepository`
 (`web/src/data/workflow-runs-client.ts`) accept an optional `lane`, trim it with `trimLane`, refuse blank
@@ -2636,7 +2637,11 @@ session still sends are saved, ending it can start refinement if the lane is on,
 stays ended. `add_batch` clears `ended_at` only when a batch carries `reopen: true`, so a
 session that keeps sending without `reopen: true` leaves the run ended. Ending a run that
 already ended returns the first end time with no error, and records the run's one run-ended
-event if none was written yet (for example after a plain end or closing session).
+event if none was written yet (for example after a plain end or closing session). On a workflow's
+lane page, an ended run the service has no record of shows "End report missing", and the owner gets
+**Send end report** there (`EndRun` with `variant="report"`), which posts the same body, confirms with
+its own wording, and shows "End report sent" once the post succeeds (STA-1864). A second post records
+nothing new, since the run keeps one event.
 
 **Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
 run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so

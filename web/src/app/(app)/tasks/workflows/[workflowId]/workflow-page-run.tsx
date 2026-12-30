@@ -1,4 +1,8 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip } from "@/components/ui/chip";
@@ -6,7 +10,7 @@ import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
 import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
 import { EndRun } from "@/components/workflow-runs";
-import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecords } from "@/data/refinement-client";
+import { refinementKeys, type RefinementOutcomes, type RefinementRound, type RefinementRun, type WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
@@ -25,7 +29,7 @@ const GRADES = [
   ["wrong", "call struck", "calls struck", "Calls struck"],
 ] as const;
 
-/** One run row on level 3: time, status, link to level 4, figures, End run, and service records when present. */
+/** One run row on level 3: time, status, link to level 4, figures, End run or Send end report, and service records when present. */
 export function WorkflowPageRun({ run, records, owned, userId, linked, disabled = false }: {
   run: WorkflowRun;
   records: WorkflowRecords | null;
@@ -44,11 +48,19 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
     !record &&
     records !== null &&
     (records.workflow !== null || records.lanes.length > 0);
+  const [reportSent, setReportSent] = useState(false);
+  // A read that still has no report, after one that had it, was not kept.
+  const [hadRecord, setHadRecord] = useState(Boolean(record));
+  if (Boolean(record) !== hadRecord) {
+    setHadRecord(Boolean(record));
+    if (!record) setReportSent(false);
+  }
   const rounds = (records?.rounds ?? []).filter((round) => record?.rounds.includes(round.id));
   const newest = rounds.find((round) => round.id === record?.round);
   const earlier = rounds
     .filter((round) => round !== newest)
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const client = useQueryClient();
   const costs = formatWorkflowRunCostParts(run);
   if (formatWorkflowGatewayCost(run.gateway_cost) !== null) costs[0] = `gateway ${costs[0]}`;
   /** The owner's button on one round, where the round's record offers it. */
@@ -100,7 +112,23 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           {costs.map((part) => ` · ${part}`).join("")}
         </p>
       </details>
-      {unsent ? <p className="text-[11px] text-muted">End report missing</p> : null}
+      {unsent ? (
+        <p role={reportSent ? "status" : undefined} className={`flex flex-wrap items-center gap-2 text-[11px] ${reportSent ? "text-ok" : "text-muted"}`}>
+          {reportSent ? "End report sent" : "End report missing"}
+          {owned && !reportSent ? (
+            <EndRun
+              workflowId={run.workflow_id}
+              lane={run.lane}
+              name={run.name}
+              variant="report"
+              onSent={() => setReportSent(true)}
+              disabled={disabled}
+              /** Read the records again, so the row follows the report the service stored. */
+              onEnded={() => void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, run.workflow_id) })}
+            />
+          ) : null}
+        </p>
+      ) : null}
       {record?.waiting ? <p className="text-[11px] text-muted"><CreditRefusalText text={reasonText(record.waiting, linked)} /></p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}

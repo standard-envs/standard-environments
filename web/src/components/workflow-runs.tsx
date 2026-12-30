@@ -245,13 +245,21 @@ export function EndRun({
   name,
   onEnded,
   disabled = false,
+  variant = "end",
+  onSent,
 }: {
   workflowId: string;
   lane: string;
   name: string;
   onEnded?: () => void;
   disabled?: boolean;
+  /** The row keeps the sent state, so a records read does not wipe it. */
+  onSent?: () => void;
+  /** "end" closes an open run; "report" sends the end report for one that already ended. */
+  variant?: "end" | "report";
 }) {
+  const report = variant === "report";
+  const label = report ? "Send end report" : "End run";
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -264,6 +272,7 @@ export function EndRun({
     try {
       await endWorkflowRun(workflowId, lane, name);
       setConfirming(false);
+      if (report) onSent?.();
       onEnded?.();
     } catch {
       setFailed(true);
@@ -282,14 +291,16 @@ export function EndRun({
           if (!disabled) setConfirming(true);
         }}
       >
-        End run
+        {label}
       </button>
     );
   }
   return (
     <span className="ml-auto flex flex-wrap items-center gap-2">
       <span className="text-[11px] text-muted">
-        This closes the run here. It does not stop the agent: steps it still sends are saved. Ending it can start refinement if the lane is on.
+        {report
+          ? "This sends the missing end report for a run that already ended. It can start refinement if the lane is on."
+          : "This closes the run here. It does not stop the agent: steps it still sends are saved. Ending it can start refinement if the lane is on."}
       </span>
       <button
         type="button"
@@ -302,10 +313,10 @@ export function EndRun({
       >
         Cancel
       </button>
-      <button type="button" className="button-danger" disabled={busy || disabled} onClick={() => void confirm()}>
-        End run
+      <button type="button" className={report ? "button-primary" : "button-danger"} disabled={busy || disabled} onClick={() => void confirm()}>
+        {label}
       </button>
-      {failed ? <span role="alert" className="text-[11px] text-err">Could not end this run.</span> : null}
+      {failed ? <span role="alert" className="text-[11px] text-err">{report ? "Could not send the end report." : "Could not end this run."}</span> : null}
     </span>
   );
 }
