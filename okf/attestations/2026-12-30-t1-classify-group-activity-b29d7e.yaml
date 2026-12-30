@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/t1-classify-group-activity"
+  at: "2026-12-30T05:14:00.839505Z"
+  kind: reread
+  status: pass
+  method: "Read the task deletion and activity passages against _others, _shrink_run_groups, store_run_group and the summary and activity foreign keys and trigger. Did not review the rest of the note."
+  details: "The deletion section now describes how the activity row follows the group summary and where ownership is checked."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/t1-classify-group-activity"
+  at: "2026-12-30T05:17:00.017289Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission deletion diff and searched the dependent notes for run_group_activity, CHILDREN_OF_OWNERS, _shrink_run_groups and task_deletion.py. Read the worker startup match. Did not reread the notes in full."
+  details: "The task deletion registry now includes the activity row. Worker startup is unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/t1-classify-group-activity"
+  at: "2026-12-30T05:17:00.017289Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission deletion diff and searched the dependent notes for run_group_activity, CHILDREN_OF_OWNERS, _shrink_run_groups and task_deletion.py. Read the worker startup match. Did not reread the notes in full."
+  details: "The task deletion registry now includes the activity row. Worker startup is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/t1-classify-group-activity"
+  at: "2026-12-30T05:17:00.017289Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission deletion diff and searched the dependent notes for run_group_activity, CHILDREN_OF_OWNERS, _shrink_run_groups and task_deletion.py. Read the worker startup match. Did not reread the notes in full."
+  details: "The task deletion registry now includes the activity row. Worker startup is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t1-classify-group-activity"
+  at: "2026-12-30T05:17:00.017289Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission deletion diff and searched the dependent notes for run_group_activity, CHILDREN_OF_OWNERS, _shrink_run_groups and task_deletion.py. Read the worker startup match. Did not reread the notes in full."
+  details: "The task deletion registry now includes the activity row. Worker startup is unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/t1-classify-group-activity"
+  at: "2026-12-30T05:17:00.017289Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the run-submission deletion diff and searched the dependent notes for run_group_activity, CHILDREN_OF_OWNERS, _shrink_run_groups and task_deletion.py. Read the worker startup match. Did not reread the notes in full."
+  details: "The task deletion registry now includes the activity row. Worker startup is unchanged."
