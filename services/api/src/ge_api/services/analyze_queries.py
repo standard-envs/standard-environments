@@ -668,38 +668,46 @@ def _med(col: str) -> str:
     return f"percentile_cont(0.5) WITHIN GROUP (ORDER BY {col}) {filt}"
 
 
-#: Shared seat-metric aggregates over `trial_team_members` (`tm`) and
-#: `trial_actor_metric_projections` (`am`); never selects startup_error or trace paths.
-_SEAT_METRIC_SELECT = f"""
-       count(*) AS seat_trials, count(*) {_SCORED} AS scored_trials,
-       {_LIFE_SQL},
-       count(*) FILTER (WHERE tm.assigned IS TRUE) AS assigned_trials,
-       avg(tm.assignment_count) {_SCORED} AS assignment_count_mean,
-       avg(tm.n_steps) {_SCORED} AS n_steps_mean, avg(am.turns) {_SCORED} AS turns_mean,
+def _actor_metrics(*, step: bool) -> str:
+    """Share the actor measures, using whole-seat token fallbacks only for seats."""
+
+    def trials(column: str) -> str:
+        """An overflow bucket may have several measurements from the same trial."""
+        if step:
+            return f"count(DISTINCT o.trial_id) FILTER (WHERE am.{column} IS NOT NULL)"
+        return f"count(am.{column}) FILTER (WHERE o.outcome_class = 'scored')"
+
+    trial = "DISTINCT o.trial_id" if step else "*"
+    input_tokens = "am.n_input_tokens" if step else _TOK_IN
+    cache_tokens = "am.n_cache_tokens" if step else _TOK_CA
+    output_tokens = "am.n_output_tokens" if step else _TOK_OUT
+    return f"""
+       avg(am.turns) {_SCORED} AS turns_mean,
        avg(am.llm_calls) {_SCORED} AS llm_calls_mean,
        avg(am.truncated_turns) {_SCORED} AS truncated_turns_mean,
-       avg({_TOK_IN}) {_SCORED} AS input_tokens_mean,
-       avg({_TOK_CA}) {_SCORED} AS cached_tokens_mean,
+       avg({input_tokens}) {_SCORED} AS input_tokens_mean,
+       avg({cache_tokens}) {_SCORED} AS cached_tokens_mean,
        avg(am.n_cache_write_tokens) {_SCORED} AS cache_write_tokens_mean,
-       avg({_TOK_OUT}) {_SCORED} AS output_tokens_mean,
+       avg({output_tokens}) {_SCORED} AS output_tokens_mean,
        avg(am.n_reasoning_tokens) {_SCORED} AS reasoning_tokens_mean,
-       avg(GREATEST({_TOK_IN} - {_TOK_CA}, 0))
-         {_sf(f"{_TOK_IN} IS NOT NULL AND {_TOK_CA} IS NOT NULL")}
+       avg(GREATEST({input_tokens} - {cache_tokens}, 0))
+         {_sf(f"{input_tokens} IS NOT NULL AND {cache_tokens} IS NOT NULL")}
          AS uncached_input_tokens_mean,
-       avg({_TOK_CA}::double precision / {_TOK_IN})
-         {_sf(f"{_TOK_IN} > 0 AND {_TOK_CA} IS NOT NULL")} AS cache_hit_rate,
-       avg(am.n_reasoning_tokens::double precision / {_TOK_OUT})
-         {_sf(f"{_TOK_OUT} > 0 AND am.n_reasoning_tokens IS NOT NULL")}
+       avg({cache_tokens}::double precision / {input_tokens})
+         {_sf(f"{input_tokens} > 0 AND {cache_tokens} IS NOT NULL")} AS cache_hit_rate,
+       avg(am.n_reasoning_tokens::double precision / {output_tokens})
+         {_sf(f"{output_tokens} > 0 AND am.n_reasoning_tokens IS NOT NULL")}
          AS thinking_share,
        avg(am.cost_usd) {_SCORED} AS cost_usd_mean,
        sum(am.cost_usd) {_SCORED} AS cost_usd_total,
-       count(am.cost_usd) {_SCORED} AS cost_priced_trials,
+       {trials("cost_usd")} AS cost_priced_trials,
        avg(am.estimated_cost_usd) {_SCORED} AS estimated_cost_usd_mean,
        sum(am.estimated_cost_usd) {_SCORED} AS estimated_cost_usd_total,
-       count(am.estimated_cost_usd) {_SCORED} AS estimated_cost_trials,
-       count(*) {_sf("(am.cost_usd IS NOT NULL OR am.estimated_cost_usd IS NOT NULL)")}
+       {trials("estimated_cost_usd")} AS estimated_cost_trials,
+       count({trial})
+         {_sf("(am.cost_usd IS NOT NULL OR am.estimated_cost_usd IS NOT NULL)")}
          AS known_cost_trials,
-       count(*) {_sf("am.total_calls IS NULL")} AS unmeasured_call_trials,
+       count({trial}) {_sf("am.total_calls IS NULL")} AS unmeasured_call_trials,
        avg(COALESCE(am.cost_usd, am.estimated_cost_usd)) {_SCORED}
          AS effective_cost_usd_mean,
        sum(COALESCE(am.cost_usd, am.estimated_cost_usd)) {_SCORED}
@@ -708,19 +716,18 @@ _SEAT_METRIC_SELECT = f"""
          {_SCORED} AS known_cost_usd_total,
        sum(am.priced_calls) {_SCORED} AS priced_calls,
        sum(am.total_calls) {_SCORED} AS total_calls,
-       sum(tm.unpriced_requests) {_SCORED} AS unpriced_requests_total,
        avg(am.wall_seconds) {_SCORED} AS wall_seconds_mean,
        {_med("am.wall_seconds")} AS wall_seconds_median,
        avg(am.agent_seconds) {_SCORED} AS agent_seconds_mean,
        {_med("am.agent_seconds")} AS agent_seconds_median,
-       avg({_TOK_OUT}::double precision / am.agent_seconds)
-         {_sf(f"am.agent_seconds > 0 AND {_TOK_OUT} IS NOT NULL")}
+       avg({output_tokens}::double precision / am.agent_seconds)
+         {_sf(f"am.agent_seconds > 0 AND {output_tokens} IS NOT NULL")}
          AS output_tokens_per_second_mean,
        {_med("am.ttft_p50_ms")} AS ttft_p50_ms_median,
        avg(am.ttft_p50_ms) {_SCORED} AS ttft_p50_ms_mean,
        {_med("am.ttft_p90_ms")} AS ttft_p90_ms_median,
        avg(am.ttft_p90_ms) {_SCORED} AS ttft_p90_ms_mean,
-       count(am.ttft_p50_ms) {_SCORED} AS ttft_trials,
+       {trials("ttft_p50_ms")} AS ttft_trials,
        avg(am.tool_calls) {_SCORED} AS tool_calls_mean,
        avg(am.tool_errors) {_SCORED} AS tool_errors_mean,
        sum(am.tool_errors) {_SCORED} AS tool_errors_total,
@@ -739,7 +746,20 @@ _SEAT_METRIC_SELECT = f"""
        avg(am.mcp_calls) {_SCORED} AS mcp_calls_mean,
        avg(CASE WHEN am.mcp_calls = 0 THEN 0.0 ELSE {_MCP_USED} END)
          {_sf("am.status = 'available' AND am.mcp_calls IS NOT NULL")}
-         AS mcp_servers_used_mean,
+         AS mcp_servers_used_mean
+"""
+
+
+#: Shared seat-metric aggregates over `trial_team_members` (`tm`) and
+#: `trial_actor_metric_projections` (`am`); never selects startup_error or trace paths.
+_SEAT_METRIC_SELECT = f"""
+       count(*) AS seat_trials, count(*) {_SCORED} AS scored_trials,
+       {_LIFE_SQL},
+       count(*) FILTER (WHERE tm.assigned IS TRUE) AS assigned_trials,
+       avg(tm.assignment_count) {_SCORED} AS assignment_count_mean,
+       avg(tm.n_steps) {_SCORED} AS n_steps_mean,
+       sum(tm.unpriced_requests) {_SCORED} AS unpriced_requests_total,
+       {_actor_metrics(step=False)},
        avg(o.score_reward) {_SCORED} AS team_reward_mean
 """
 
@@ -977,3 +997,134 @@ SELECT config, seat_name,
  GROUP BY config, seat_name
  ORDER BY config, seat_name
 """
+
+#: 2026-12-29: two trials with 60 phases and four seats produced 600 actor rows.
+#: Keeping 50 names plus overflow reduced the board output to 255 rows.
+MAX_WORKFLOW_STEPS = 50
+
+#: Test the counted grade's verifier keys, since a root dimension can contain a slash.
+#: An oversized name cannot safely be split, so count such records per configuration.
+WORKFLOW_STEP_REWARDS = f"""
+rewards AS MATERIALIZED (
+  SELECT o.config, o.trial_id, graded.*
+    FROM o
+   CROSS JOIN LATERAL (
+     WITH names AS MATERIALIZED (
+       SELECT d.name, r.value
+         FROM trial_rewards r
+        CROSS JOIN LATERAL (VALUES ({_bounded_text("r.dimension")})) d(name)
+        WHERE r.trial_id = o.trial_id AND r.status = 'scored'
+          AND (d.name IS NULL OR strpos(d.name, '/') > 1)
+     ),
+     verifiers AS (
+       SELECT s->>'step_name' AS phase, s->'verifier_result'->'rewards' AS dimensions,
+              count(*) OVER (PARTITION BY s->>'step_name') AS occurrences
+         FROM trials t
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(t.harbor_payload->'step_results') = 'array'
+                 THEN t.harbor_payload->'step_results' ELSE '[]'::jsonb END
+        ) s
+        WHERE t.trial_id = o.trial_id
+          AND octet_length(s->>'step_name') <= {MAX_TEAM_TEXT_BYTES}
+          AND EXISTS (SELECT FROM names WHERE name IS NOT NULL)
+     )
+     SELECT n.name, n.value, v.phase
+       FROM names n
+       LEFT JOIN verifiers v ON v.phase = split_part(n.name, '/', 1)
+        AND v.occurrences = 1 AND jsonb_typeof(v.dimensions) = 'object'
+        AND v.dimensions ? substr(n.name, strpos(n.name, '/') + 1)
+   ) graded
+   WHERE o.outcome_class = 'scored'
+),
+oversized AS (
+  SELECT config, '' AS actor, count(*) AS oversized_reward_records FROM rewards
+   WHERE name IS NULL GROUP BY config
+),
+verified_rewards AS MATERIALIZED (
+  SELECT config, trial_id, phase,
+         substr(name, strpos(name, '/') + 1) AS dimension, value
+    FROM rewards WHERE phase IS NOT NULL
+)"""
+
+
+def _workflow_query(*, team: bool) -> str:
+    """Rank phases once per configuration for usage, seat usage and grades."""
+    seats = f"{_top_config_seats(for_roles=False)}," if team else ""
+    actors = "am.kind = 'phase'"
+    if team:
+        actors += f""" OR (
+          am.kind = 'step_seat'
+          AND (o.config, o.root_trial_id, {_bounded_text("am.actor")}) IN (
+            SELECT o.config, tm.trial_id, tm.seat_name
+              FROM o JOIN top_seats ts ON ts.config = o.config
+              JOIN trial_team_members tm
+                ON tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name
+          )
+        )"""
+    return f"""
+WITH {_TEAM_OUTCOMES},
+{seats}
+{WORKFLOW_STEP_REWARDS},
+phases AS MATERIALIZED (
+  SELECT o.config, o.trial_id, {_bounded_text("am.phase")} AS phase
+    FROM o JOIN trial_actor_metric_projections am ON am.trial_id = o.root_trial_id
+   WHERE o.outcome_class = 'scored' AND am.kind = 'phase'
+   UNION
+  SELECT config, trial_id, phase FROM verified_rewards
+),
+top_steps AS MATERIALIZED (
+  SELECT config, phase
+    FROM (
+      SELECT config, phase,
+             row_number() OVER (
+               PARTITION BY config ORDER BY count(*) DESC, phase COLLATE "C"
+             ) AS rn
+        FROM phases
+       WHERE phase IS NOT NULL
+       GROUP BY config, phase
+    ) ranked
+   WHERE rn <= {MAX_WORKFLOW_STEPS}
+),
+step_counts AS (
+  SELECT p.config, COALESCE(ts.phase, '') AS step, '' AS actor,
+         count(DISTINCT p.trial_id) AS phase_trials
+    FROM phases p
+    LEFT JOIN top_steps ts ON ts.config = p.config AND ts.phase = p.phase
+   GROUP BY 1, 2
+),
+step_dimensions AS (
+  SELECT r.config, COALESCE(ts.phase, '') AS step, r.dimension,
+         avg(r.value) AS mean, count(DISTINCT r.trial_id) AS n
+    FROM verified_rewards r
+    LEFT JOIN top_steps ts ON ts.config = r.config AND ts.phase = r.phase
+   GROUP BY 1, 2, 3
+),
+step_rewards AS (
+  SELECT config, step, '' AS actor,
+         jsonb_object_agg(dimension, jsonb_build_object('mean', mean, 'n', n))
+           AS dimensions
+    FROM step_dimensions GROUP BY config, step
+),
+step_metrics AS (
+  SELECT o.config, COALESCE(ts.phase, '') AS step,
+         {_bounded_text("am.actor")} AS actor,
+         count(DISTINCT o.trial_id) AS metric_trials,
+         {_actor_metrics(step=True)}
+    FROM o JOIN trial_actor_metric_projections am ON am.trial_id = o.root_trial_id
+    LEFT JOIN top_steps ts
+      ON ts.config = o.config AND ts.phase = {_bounded_text("am.phase")}
+   WHERE o.outcome_class = 'scored' AND ({actors})
+   GROUP BY 1, 2, 3
+)
+SELECT *, NULLIF(actor, '') AS seat_name,
+       COALESCE(phase_trials, metric_trials) AS trials
+  FROM step_counts
+  FULL JOIN step_metrics USING (config, step, actor)
+  LEFT JOIN step_rewards USING (config, step, actor)
+  FULL JOIN oversized USING (config, actor)
+ ORDER BY config, actor, (step = ''), step COLLATE "C"
+"""
+
+
+WORKFLOW_STEPS = _workflow_query(team=False)
+TEAM_STEP_SEATS = _workflow_query(team=True)

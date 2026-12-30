@@ -1190,7 +1190,9 @@ boards rebuild once; since 2026-12-22 (STA-1232) it includes `written_calls`, wh
 built after Tool calls and MCP calls took the counts Tools called lists. A board without the
 `tools_by_task` key (`TOOLS_BY_TASK`, STA-1307) is marked only when a run group's tasks have uneven
 repeats, read from its Tool calls cells: with even repeats both averages are equal (3 of 32 stored
-boards, read-only on production, 2026-12-22). Since 2026-12-22 (STA-1224)
+boards, read-only on production, 2026-12-22). The step check marks a board if its stored
+`workflow_modes` contains `multi_step` and it lacks `step_rollups`. A rebuild with declared steps
+writes the marker even if no phase rows have arrived yet (STA-1840-C). Since 2026-12-22 (STA-1224)
 the same query also marks a board whose stored
 `metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
 as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
@@ -2075,10 +2077,9 @@ reads it yet.
   multi-step boards also store sanitized `configurations[*].team` roster metadata and optional
   `workflow_modes` (derived from team detection and declared task steps `has_steps`, with no
   `trial_rewards` slash scan) in `["board"]`, plus unkeyed lazy document parts popped by
-  `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]`). No empty
+  `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]`, `["team_roles"]` and `["workflow_steps"]`). No empty
   placeholders remain in `["board"]` to overwrite these parts when earlier readers
-  assemble them during a rolling deploy. Workflow-step rollups
-  (`["workflow_steps", <config>]` and `team_seats[*].steps`) follow in `STA-1840-C`. Each seat inside
+  assemble them during a rolling deploy. Each seat inside
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
   unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
   rows per config before `GROUP BY` (`CROSS JOIN LATERAL` over `tm.trial_id = ANY(ct.trial_ids)`
@@ -2111,6 +2112,33 @@ reads it yet.
   names, identity fields, and labels via shared `leaderboard_workflows.safe_team_text` /
   `safe_team_labels` (dropping unsafe seat names, private paths, and secret markers), and no
   part holds `startup_error`, `trajectory_path`, or `trace_digest`.
+- A board reads steps when any selected task has `runtime_has_explicit_steps` or the
+  `multi-step` tag (STA-1840-C). Undeclared phase rows alone cannot trigger the read.
+  A plain single-agent board with a `judge/quality` reward runs zero actor queries.
+  The board combines phase names from scored runs with names from verified grade
+  dimensions. Each counted trial contributes once per name. The 50 most frequent names
+  per configuration stay separate, with ties broken in C order. Compressed run names
+  and those over 256 stored bytes go straight to overflow.
+- Usage, rewards and `team_seats[*].steps` share that ranking. The query groups excluded
+  records under an empty key. The board marks this group with `is_other: true` and calls
+  it `__other__`, or `Other / overflow` if a retained name trims to `__other__`.
+  Totals and means use the contributing records. Trial counts use distinct counted grades.
+  Step seats use the seat scan and join budgets above and must belong to the run's roster.
+  The same 2,048-byte actor document check applies to both step queries. Both lists trim
+  step and seat names and omit rows that fail the public text or 256-byte check.
+- Step dimensions come from scored `trial_rewards` on the counted grade, including a
+  Replace regrade. The nonempty prefix before the first slash must occur once as a
+  step name in that grade's `step_results`. Its verifier reward map must contain the
+  full suffix. A renamed step keeps its grade even without a matching run projection.
+  Only projections contribute usage and cost coverage. There is no dimension count limit.
+  The configuration's `oversized_reward_records` counts scored records whose flattened
+  names are compressed or exceed 256 stored bytes, including root keys that cannot
+  safely be classified. The field is absent at zero.
+- On benchmark and dataset REST reads, any hidden task removes
+  `workflow_steps`, each seat's `steps`, `step_rollups` and configuration
+  `oversized_reward_records` from the response. These figures pool trials across
+  tasks, including tasks that did not declare steps. A visible task with steps keeps the
+  `multi_step` mode, and ordinary seat metrics remain available.
 - When the seat query returns rows, `TEAM_ROLES` applies the same sample and cumulative
   join budgets as `TEAM_SEATS`. The role query omits the 100-seat display limit.
   It groups retained seats across configurations by role, labels, CLI, model and reasoning.
@@ -2210,8 +2238,10 @@ puts each document back on its row, with the matrix as rows.
 
 Since 2026-12-09 the REST read (`/custom-benchmarks/{benchmark_id}/analyze` and
 `/datasets/{dataset_id}/analyze` alike, through `_served`) decodes the board-wide part into
-Python objects on every read, and the `tasks` part only when a task or case is hidden; every
-other part stays text, with at most some string literals decoded. `read_texts` reads each part
+Python objects on every read and the `tasks` part when a task or case is hidden.
+With hidden tasks it splices off the event loop, decoding `team_seats` to remove
+step rows. The other parts stay text, with at most
+some string literals decoded. `read_texts` reads each part
 as `content::text`, and `assemble_text` splices those texts in `assemble`'s order. The
 board-wide part gets the viewer's `regrades`, `judging` and `invented_claims` in `stats`, its thin sectors trimmed,
 and loses the empty list it keeps for each split section with parts, so no key repeats. Any

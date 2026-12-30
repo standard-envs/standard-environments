@@ -1,0 +1,112 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:31.815389Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections on startup, lazy parts, ranking and measurements against analyze_queries.py, analyze_team.py, analyze_stats.py, analyze_parts.py and Zero queries.ts. Checked local PostgreSQL plans and counts. Did not reread unrelated sections."
+  details: "Recorded workflow step parts, reward provenance, overflow and selective startup repair."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:31.815389Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections on startup, lazy parts, ranking and measurements against analyze_queries.py, analyze_team.py, analyze_stats.py, analyze_parts.py and Zero queries.ts. Checked local PostgreSQL plans and counts. Did not reread unrelated sections."
+  details: "Recorded workflow step parts, reward provenance, overflow and selective startup repair."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:31.815389Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections on startup, lazy parts, ranking and measurements against analyze_queries.py, analyze_team.py, analyze_stats.py, analyze_parts.py and Zero queries.ts. Checked local PostgreSQL plans and counts. Did not reread unrelated sections."
+  details: "Recorded workflow step parts, reward provenance, overflow and selective startup repair."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:03:33.350646Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for workflow_steps, workflow_modes, step_rollups, team_seats, team_later, TEAM_SPLIT and oversized_reward_records. No matches. Did not read the full note."
+  details: "Dependency on analyze-board.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:08:43.489635Z"
+  kind: reread
+  status: pass
+  method: "Read the revised step paragraph against analyze_team._workflow_steps and leaderboard_workflows.safe_team_text. Did not reread unrelated sections."
+  details: "Both lists trim step and seat names and omit unsafe rows."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:55:41.591088Z"
+  kind: reread
+  status: pass
+  method: "Read revised startup, ranking and lazy parts sections against analyze_stats, analyze_queries, analyze_team, analyze_parts and Zero queries. Exercised old and current object and text assembly in both orders. Did not reread unrelated sections or repeat earlier seat-only measurements."
+  details: "TEAM_APART stores workflow_steps as one list across configurations with no board placeholder."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:55:41.591088Z"
+  kind: reread
+  status: pass
+  method: "Read revised startup, ranking and lazy parts sections against analyze_stats, analyze_queries, analyze_team, analyze_parts and Zero queries. Exercised old and current object and text assembly in both orders. Did not reread unrelated sections or repeat earlier seat-only measurements."
+  details: "TEAM_APART stores workflow_steps as one list across configurations with no board placeholder."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-29T22:55:41.591088Z"
+  kind: reread
+  status: pass
+  method: "Read revised startup, ranking and lazy parts sections against analyze_stats, analyze_queries, analyze_team, analyze_parts and Zero queries. Exercised old and current object and text assembly in both orders. Did not reread unrelated sections or repeat earlier seat-only measurements."
+  details: "TEAM_APART stores workflow_steps as one list across configurations with no board placeholder."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T07:29:26.488644Z"
+  kind: reread
+  status: pass
+  method: "Read the updated startup and step rules, board parts and ranking decisions against analyze_queries.py, analyze_stats.py, analyze_team.py, analyze_parts.py and Zero laterParts. Did not reread unrelated sections."
+  details: "Verified counted verifier names, shared ranking, collision labels and independent startup markers against the rebased code."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T07:29:26.488644Z"
+  kind: reread
+  status: pass
+  method: "Read the updated startup and step rules, board parts and ranking decisions against analyze_queries.py, analyze_stats.py, analyze_team.py, analyze_parts.py and Zero laterParts. Did not reread unrelated sections."
+  details: "Verified counted verifier names, shared ranking, collision labels and independent startup markers against the rebased code."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T07:29:26.488644Z"
+  kind: reread
+  status: pass
+  method: "Read the updated startup and step rules, board parts and ranking decisions against analyze_queries.py, analyze_stats.py, analyze_team.py, analyze_parts.py and Zero laterParts. Did not reread unrelated sections."
+  details: "Verified counted verifier names, shared ranking, collision labels and independent startup markers against the rebased code."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T07:46:26.776807Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide index in docs-authoring.md lines 122\u2013127 against docs_seed/analyze.json lines 20 and 84, the step ranking and reward queries and analyze_team._workflow_steps. Did not reread unrelated guide sections."
+  details: "The index points to analyze-metrics-workflow-api for matching step scores to seat usage and identifying overflow."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T08:05:01.046260Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden step rule and REST assembly in analyze-board.md, the Analyze index in docs-authoring.md and the workflow API guide block against analyze_stats.py 6214\u20136355 and analyze_parts.py 239\u2013267. Did not reread unrelated sections."
+  details: "Checked the hidden task flag, seat and workflow omissions, configuration counts and visible mode handling."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T08:05:01.046260Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden step rule and REST assembly in analyze-board.md, the Analyze index in docs-authoring.md and the workflow API guide block against analyze_stats.py 6214\u20136355 and analyze_parts.py 239\u2013267. Did not reread unrelated sections."
+  details: "Checked the hidden task flag, seat and workflow omissions, configuration counts and visible mode handling."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T09:01:34.197830Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden task paragraphs of analyze-board.md, guide index and workflow API block against analyze_stats.py 6213\u20136352, analyze_parts.py 238\u2013266 and the scored record grouping in analyze_queries.py. Did not reread unrelated sections."
+  details: "Checked that REST omits pooled step fields for any hidden task and uses visible step flags for the mode."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T09:01:34.197830Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden task paragraphs of analyze-board.md, guide index and workflow API block against analyze_stats.py 6213\u20136352, analyze_parts.py 238\u2013266 and the scored record grouping in analyze_queries.py. Did not reread unrelated sections."
+  details: "Checked that REST omits pooled step fields for any hidden task and uses visible step flags for the mode."

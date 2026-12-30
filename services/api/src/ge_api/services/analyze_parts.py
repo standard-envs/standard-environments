@@ -35,7 +35,7 @@ SPLIT: dict[str, tuple[str, ...]] = {
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
 #: Team sections stored as unkeyed lazy parts, hashed in `first_view.team_later`.
-TEAM_APART = ("team_seats", "team_seat_tasks", "team_roles")
+TEAM_APART = ("team_seats", "team_seat_tasks", "team_roles", "workflow_steps")
 REST = "board"
 
 
@@ -237,11 +237,11 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
 
 def assemble_text(
     parts: Iterable[tuple[str, str]],
-    edit: Callable[[list[Any], str], str],
+    edit: Callable[[list[Any], str], str | None],
     edit_rest: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> str:
-    """`assemble`'s document as JSON text spliced from the parts' stored texts, each
-    edited by `edit` given its name's fields, the board-wide part by `edit_rest`."""
+    """Splice the stored texts, omitting parts where `edit` returns None.
+    Apply `edit_rest` to the board-wide part."""
     rest: dict[str, Any] = {}
     sections: dict[str, list[tuple[str, str]]] = {}
     for name, text in parts:
@@ -250,8 +250,8 @@ def assemble_text(
         key = json.loads(name)
         if key[0] == REST:
             rest = json.loads(text)
-        else:
-            sections.setdefault(key[0], []).append((name, edit(key, text)))
+        elif (edited := edit(key, text)) is not None:
+            sections.setdefault(key[0], []).append((name, edited))
     # The rest keeps an empty list per split section; one with parts drops it, so no
     # key repeats.
     left_out = {*sections, FIRST_VIEW}

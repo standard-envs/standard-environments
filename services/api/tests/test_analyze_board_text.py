@@ -9,6 +9,8 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import pytest
+
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -525,6 +527,15 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
             "appearances": [{"role": "orchestrator", "seat_trials": 2}],
             "matched_substitutions": [],
         },
+        "workflow_steps": [
+            {
+                "config": "c1",
+                "step": "plan",
+                "trials": 2,
+                "dimensions": {HIDDEN: {"mean": 0.5, "n": 2}},
+            },
+            {"config": "c2", "step": "run", "trials": 1},
+        ],
         "team_seats": [
             {
                 "config": "c1",
@@ -550,12 +561,16 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     names, cases = {HIDDEN: "hidden task 1"}, {CASE: "hidden case 1"}
     texts = _texts(document)
     assert '["team_roles"]' in dict(texts)
+    assert [name for name, _ in texts if name.startswith('["workflow_steps"')] == [
+        '["workflow_steps"]'
+    ]
     body, _ = await _serve(monkeypatch, names, cases, texts)
     served = _loads(body)
     assert not {HIDDEN, CASE} & _strings(served)
     board = served["board"]
     assert board["workflow_modes"] == ["team"]
     assert board["team_roles"] == document["team_roles"]
+    assert "workflow_steps" not in board
     assert board["team_seats"] == document["team_seats"]
     assert board["team_seat_tasks"] == [
         {
@@ -592,3 +607,46 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     by_task = {t["task"]: t for t in vis_board["tasks"]}
     assert by_task[SEEN]["has_steps"] is True
     assert "has_steps" not in by_task["hidden task 1"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "declared", [(HIDDEN,), (SEEN, HIDDEN), (SEEN,)], ids=["hidden", "both", "visible"]
+)
+async def test_hidden_task_withholds_pooled_rollups(
+    monkeypatch: Any, declared: tuple[str, ...], reverse: bool
+) -> None:
+    """A hidden task can contribute steps without declaring them."""
+    seat = {"config": "c1", "seat_name": "lead", "seat_trials": 2}
+    step = {"step": "review", "trials": 1}
+    doc = _document() | {
+        "configurations": [{"key": "c1", "oversized_reward_records": 1}, {"key": "c2"}],
+        "workflow_modes": ["team", "multi_step"],
+        "step_rollups": True,
+        "workflow_steps": [
+            step | {"config": "c1", "dimensions": {"quality": {"mean": 0.5, "n": 1}}}
+        ],
+        "team_seats": [seat | {"steps": [step | {"cost_usd_total": 1.0}]}],
+    }
+    for task in doc["tasks"]:
+        if task["task"] in declared:
+            task["has_steps"] = True
+    names = {HIDDEN: "hidden task 1"}
+    parts = _texts(doc)
+    if reverse:
+        parts.reverse()
+    body, _ = await _serve(monkeypatch, names, {CASE: "hidden case 1"}, parts)
+    board = _loads(body)["board"]
+    assert "workflow_steps" not in board
+    assert "step_rollups" not in board
+    assert board["team_seats"] == [seat]
+    assert board["configurations"] == [{"key": "c1"}, {"key": "c2"}]
+    assert board["workflow_modes"] == (
+        doc["workflow_modes"] if SEEN in declared else ["team"]
+    )
+    assert len(board["cells"]) == 4
+
+    body, _ = await _serve(monkeypatch, {}, {}, parts)
+    board = _loads(body)["board"]
+    for key in ("workflow_steps", "step_rollups", "team_seats", "configurations"):
+        assert board[key] == doc[key]

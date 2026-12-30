@@ -171,6 +171,7 @@ async def test_non_team_board_issues_zero_team_queries_and_omits_team_later(
         for s in session.sqls
     )
     assert "workflow_modes" not in doc
+    assert "step_rollups" not in doc
     assert "team" not in doc["configurations"][0]
     for section in ("team_seats", "team_roles", "team_seat_tasks", "workflow_steps"):
         assert section not in doc
@@ -305,6 +306,7 @@ async def test_team_multistep_and_model_group_mixed_lineups_document_build(
     assert doc is not None
     assert doc["workflow_modes"] == ["team", "multi_step"]
     assert doc["team_comparisons"] is True
+    assert doc["step_rollups"] is True
     team_meta = doc["configurations"][0]["team"]
     assert team_meta["mixed_lineups"] is True
     assert team_meta["n_seats"] == 1
@@ -396,6 +398,7 @@ async def test_declared_multistep_tasks_preserve_multi_step_mode_without_phases(
     assert single_doc["workflow_modes"] == ["single", "multi_step"]
     assert single_doc["tasks"][0]["has_steps"] is True
     assert "workflow_steps" not in single_doc
+    assert single_doc["step_rollups"] is True
     assert "team_roles" not in single_doc
     assert q.TEAM_ROLES not in single_session.sqls
 
@@ -984,3 +987,133 @@ async def test_match_inputs_keep_whole_configs_in_key_order() -> None:
         ("c00000000", str(extra.trial_id)),
     ]
     assert "configuration" not in chosen["team_options"]["c000000c8"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("team", [False, True])
+async def test_workflow_rollups_follow_the_config_and_seat(
+    monkeypatch: pytest.MonkeyPatch, team: bool
+) -> None:
+    """Keep every reward dimension on the phase and separate its usage from a seat's."""
+    _patch_document_deps(monkeypatch)
+    digest = "sha256:" + "c" * 64
+    item = _leaderboard_row(
+        config_id=digest,
+        harness="team-harness" if team else "codex",
+        model_name=digest if team else "model",
+        provider="team-harness" if team else "openai",
+        trial_id=uuid4(),
+    )
+    key = analyze_stats.config_keys([digest])[digest]
+    dims = {f"check/{i}": {"mean": 0.12345678, "n": 1} for i in range(59)}
+    dims.update(reward={"mean": 0.75, "n": 2}, findings={"mean": 0, "n": 2})
+    phase = {
+        "config": key,
+        "step": "plan",
+        "seat_name": None,
+        "trials": 2,
+        "metric_trials": 2,
+        "dimensions": dims,
+        "oversized_reward_records": 3,
+        "ttft_p90_ms_median": 81.25,
+        "commands_mean": 3,
+        "skills_used_mean": 2,
+        "mcp_servers_used_mean": 1,
+        "estimated_cost_usd_total": 3.25,
+        "cost_usd_total": None,
+        "estimated_cost_trials": 1,
+        "known_cost_trials": 1,
+        "unmeasured_call_trials": 1,
+    }
+    overflow = {
+        "config": key,
+        "step": "",
+        "seat_name": None,
+        "trials": 2,
+        "metric_trials": 2,
+        "cost_usd_total": 20,
+        "cost_priced_trials": 2,
+        "known_cost_trials": 2,
+        "unmeasured_call_trials": 1,
+        "total_calls": 4,
+        "priced_calls": 4,
+        "output_tokens_mean": Decimal("55.5"),
+        "oversized_reward_records": 3,
+        "dimensions": {"reward": {"mean": 0.625, "n": 2}},
+    }
+    rows: list[dict[str, Any]] = [phase, overflow]
+    if team:
+        rows.extend(
+            {
+                "config": key,
+                "step": "",
+                "seat_name": seat,
+                "trials": 2,
+                "metric_trials": 2,
+                "ttft_p50_ms_median": time,
+                "cost_priced_trials": 1,
+                "estimated_cost_trials": 1,
+                "known_cost_trials": 2,
+                "unmeasured_call_trials": 2,
+            }
+            for seat, time in [("lead", 42), ("writer", 75)]
+        )
+    session = _RecordingSession(
+        {
+            "bool_or(COALESCE(t.runtime_has_explicit_steps": [
+                ("acme/t1", "acme", "t1", None, True, team)
+            ],
+            "AS team_reward_when_assigned": [
+                _row_ns({"config": key, "seat_name": seat, "seat_trials": 2})
+                for seat in ("lead", "writer")
+            ],
+            "top_steps AS": [_row_ns(row) for row in rows],
+        }
+    )
+    source = analyze_stats.BoardSource(
+        scope=cast(Any, None), runs=False, counted=sa.true()
+    )
+    _, _, doc, _ = await analyze_stats._document(
+        cast(Any, session),
+        source,
+        [item],
+        {"id": "g", "name": "G", "partition_id": "", "revision": None},
+    )
+    assert doc is not None and "workflow_steps" in doc
+    plan, rest = doc["workflow_steps"]
+    assert (plan["config"], plan["step"], plan["trials"]) == (key, "plan", 2)
+    assert len(plan["dimensions"]) == 61
+    assert plan["dimensions"]["check/58"] == {"mean": 0.123457, "n": 1}
+    assert (plan["reward_mean"], plan["reward_trials"], plan["findings_mean"]) == (
+        0.75,
+        2,
+        0,
+    )
+    assert doc["configurations"][0]["oversized_reward_records"] == 3
+    assert plan["cost_coverage"] == 0.5
+    assert "cost_coverage" not in rest
+    assert plan["ttft_p90_ms_median"] == 81.25
+    assert plan["estimated_cost_usd_total"] == 3.25 and "cost_usd_total" not in plan
+    assert (
+        plan["commands_mean"],
+        plan["skills_used_mean"],
+        plan["mcp_servers_used_mean"],
+    ) == (3, 2, 1)
+    assert (rest["step"], rest["trials"], rest["cost_usd_total"]) == (
+        "__other__",
+        2,
+        20,
+    )
+    assert rest["is_other"] is True
+    assert (rest["reward_mean"], rest["reward_trials"]) == (0.625, 2)
+    assert rest["output_tokens_mean"] == 55.5
+    if team:
+        lead, writer = doc["team_seats"]
+        assert lead["steps"][0]["cost_coverage"] == 1.0
+        assert lead["steps"][0]["step"] == "__other__"
+        assert lead["steps"][0]["ttft_p50_ms_median"] == 42
+        assert writer["steps"][0]["ttft_p50_ms_median"] == 75
+        assert "reward_mean" not in lead["steps"][0]
+    else:
+        assert "team_seats" not in doc
+        assert not any("trial_team_members" in sql for sql in session.sqls)

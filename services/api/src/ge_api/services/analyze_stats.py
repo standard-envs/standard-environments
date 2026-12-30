@@ -103,6 +103,7 @@ from ge_api.services.analyze_parts import (
     OWED,
     SCORE,
     SCORED,
+    TEAM_APART,
     TEAM_ROLES_PART,
     TEAM_SEATS_PART,
     CountedBy,
@@ -1160,6 +1161,12 @@ async def _team_sections(
                 ]
     if not seat_rows and not team_options and not has_steps:
         return None
+    step_rows = []
+    if has_steps:
+        sql = q.TEAM_STEP_SEATS if seat_rows else q.WORKFLOW_STEPS
+        step_rows = [
+            dict(r._mapping) for r in await session.execute(sa.text(sql), binds)
+        ]
     return await asyncio.to_thread(
         build_team_sections,
         configs_meta=chosen["meta"],
@@ -1170,6 +1177,7 @@ async def _team_sections(
         seat_rows=seat_rows,
         role_rows=role_rows,
         task_rows=task_rows,
+        step_rows=step_rows,
         has_steps=has_steps,
     )
 
@@ -1307,15 +1315,17 @@ async def _document(
                 team_info = team_sections["team_meta"].get(cfg_meta["key"])
                 if team_info is not None:
                     cfg_meta["team"] = team_info
+                if skipped := team_sections["oversized"].get(cfg_meta["key"]):
+                    cfg_meta["oversized_reward_records"] = skipped
             if team_sections["workflow_modes"] is not None:
                 document["workflow_modes"] = team_sections["workflow_modes"]
             if team_sections["team_seats"]:
-                document["team_seats"] = team_sections["team_seats"]
                 document[TEAM_COMPARISONS] = True
-            if team_sections["team_roles"]:
-                document["team_roles"] = team_sections["team_roles"]
-            if team_sections["team_seat_tasks"]:
-                document["team_seat_tasks"] = team_sections["team_seat_tasks"]
+            if has_steps:
+                document[STEP_ROLLUPS] = True
+            for section in TEAM_APART:
+                if team_sections[section]:
+                    document[section] = team_sections[section]
     # Up to a second of numpy work per group: off the event loop, so requests move.
     with pass_lap("statistics"):
         stats = await asyncio.to_thread(
@@ -3021,6 +3031,8 @@ BOARD_SECTIONS = (
 #: `BOARD_SECTIONS`: a board without it is wrong only where repeats are uneven.
 TOOLS_BY_TASK = "tools_by_task"
 TEAM_COMPARISONS = "team_comparisons"
+#: A declared multi-step board has tried the phase read, even before extraction.
+STEP_ROLLUPS = "step_rollups"
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
@@ -3090,6 +3102,10 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
                     ~holding(AnalyzeBoardPart.board_id, TEAM_ROLES_PART),
                     ~AnalyzeBoardPart.content.has_key(TEAM_COMPARISONS),
                 ),
+            ),
+            sa.and_(
+                ~AnalyzeBoardPart.content.has_key(STEP_ROLLUPS),
+                AnalyzeBoardPart.content["workflow_modes"].has_key("multi_step"),
             ),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
@@ -6195,8 +6211,12 @@ _SLASHED = re.compile(r'"[^"\\/]*(?:/|\\.)[^"\\]*(?:\\.[^"\\]*)*"')
 
 
 def _alias_edits(
-    names: dict[str, str], cases: dict[str, str], stats: dict[str, Any] | None
-) -> tuple[Callable[[list[Any], str], str], Callable[[dict[str, Any]], dict[str, Any]]]:
+    names: dict[str, str],
+    cases: dict[str, str],
+    stats: dict[str, Any] | None,
+) -> tuple[
+    Callable[[list[Any], str], str | None], Callable[[dict[str, Any]], dict[str, Any]]
+]:
     """`assemble_text`'s edits aliasing hidden tasks; for the board (`stats` set) they
     also rewrite its task fields, trim thin sectors and add the viewer's stats."""
     visible_steps = False
@@ -6207,15 +6227,22 @@ def _alias_edits(
         alias = names.get(json.loads(text) if "\\" in text else text[1:-1])
         return text if alias is None else json.dumps(alias)
 
-    def edit(key: list[Any], text: str) -> str:
-        """A part's stored text with hidden keys aliased, parsed only for the board's
-        task fields."""
+    def edit(key: list[Any], text: str) -> str | None:
+        """Alias hidden keys and omit pooled step data whenever any task is hidden."""
         nonlocal visible_steps
         if stats is not None and key[0] == "tasks" and (names or cases):
             aliased, visible_steps = _tasks_aliased(text, names, cases)
             return aliased
         if not names:
             return text
+        # A hidden trial can contribute steps even if its task never declared them.
+        if key[0] == "workflow_steps":
+            return None
+        if key[0] == "team_seats":
+            seats = json.loads(text)
+            for seat in seats:
+                seat.pop("steps", None)
+            return json.dumps(_relabel(seats, names), separators=(",", ":"))
         own = {k: json.dumps(k, ensure_ascii=False) for k in key[1:] if "/" in str(k)}
         # An escape, or a `/` outside the part's own keys, may belong to another task's
         # key, so then every literal holding either is decoded and compared.
@@ -6236,7 +6263,11 @@ def _alias_edits(
         # Review finding (parsing this part on every read keeps the stall) does not
         # hold: on a board of RandomBench's 6,172 parts it is 1.07 MB of 34.7 MB, and
         # the whole splice, this parse included, took 18-26 ms against the old 422 ms.
-        rest = _relabel(rest, names) if names else rest
+        if names:
+            rest = _relabel(rest, names)
+            rest.pop(STEP_ROLLUPS, None)
+            for config in rest.get("configurations", ()):
+                config.pop("oversized_reward_records", None)
         if names and not visible_steps and isinstance(rest.get("workflow_modes"), list):
             modes = [m for m in rest["workflow_modes"] if m != "multi_step"]
             if modes and modes != ["single"]:
@@ -6293,6 +6324,8 @@ async def _served(
     # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
     # under the same check.
+    if names:
+        return await asyncio.to_thread(_spliced, status, texts, names, cases)
     return _spliced(status, texts, names, cases)
 
 
@@ -6305,10 +6338,8 @@ def _spliced(
     """The board read's JSON: *status*'s fields, its board and judge pairing spliced
     from their parts' *texts*, hidden tasks aliased and the viewer's stats added."""
     stats = {k: status[k] for k in _VIEWER_STATS}
-    board = assemble_text(
-        texts.get(UUID(str(status["board_id"])), []),
-        *_alias_edits(names, cases, stats),
-    )
+    parts = texts.get(UUID(str(status["board_id"])), [])
+    board = assemble_text(parts, *_alias_edits(names, cases, stats))
     judge_id = status["judge_board_id"]
     judged = texts.get(UUID(str(judge_id))) if judge_id else None
     paired = (

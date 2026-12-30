@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 import sqlglot
 from sqlglot import exp
 from sqlglot.executor import execute
@@ -110,6 +111,26 @@ def _strings(value: Any) -> set[str]:
     return {value} if isinstance(value, str) else set()
 
 
+def test_workflow_steps_move_only_the_team_digest_and_reassemble() -> None:
+    """A step edit invalidates lazy team data even without a team roster."""
+    document = _base_document()
+    document["workflow_steps"] = [
+        {"config": "c1", "step": "run", "trials": 2},
+        {"config": "c2", "step": "plan", "trials": 1},
+    ]
+    parts = {p.part: p.content for p in split(document)}
+    assert '["workflow_steps"]' in parts
+    assert "workflow_steps" not in parts[BOARD_PART]
+    assert assemble(parts.items()) == assemble(reversed(parts.items())) == document
+    first = parts[BOARD_PART][FIRST_VIEW]
+    document["workflow_steps"][0]["trials"] = 3
+    updated = next(
+        p.content[FIRST_VIEW] for p in split(document) if p.part == BOARD_PART
+    )
+    assert updated["team_later"] != first["team_later"]
+    assert updated["later"] == first["later"]
+
+
 def test_team_apart_preserves_view_parts_and_rolling_deploy_assembly() -> None:
     """Unkeyed TEAM_APART parts omit REST placeholders so pre-PR readers assemble
     full multi-config team sections while VIEW_PARTS and first_view.later stay fixed."""
@@ -118,7 +139,12 @@ def test_team_apart_preserves_view_parts_and_rolling_deploy_assembly() -> None:
     team_parts = {p.part: p for p in split(team_doc)}
 
     assert VIEW_PARTS == (BOARD_PART, '["tasks"]')
-    assert TEAM_APART == ("team_seats", "team_seat_tasks", "team_roles")
+    assert TEAM_APART == (
+        "team_seats",
+        "team_seat_tasks",
+        "team_roles",
+        "workflow_steps",
+    )
     assert "team_later" not in base_parts[BOARD_PART].content[FIRST_VIEW]
     assert "team_later" in team_parts[BOARD_PART].content[FIRST_VIEW]
     assert "team_seats" not in team_parts[BOARD_PART].content
@@ -257,6 +283,48 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert "bool_and(tm.labels IS NULL OR (" in q.TEAM_SEATS
     assert "pg_column_compression(tm.seat_name) IS NULL" in q.TEAM_SEATS
     assert f"pg_column_size(tm.seat_name) <= {q.MAX_TEAM_TEXT_BYTES}" in q.TEAM_SEATS
+
+    for name in ("WORKFLOW_STEPS", "TEAM_STEP_SEATS"):
+        assert hasattr(q, name)
+        statement = getattr(q, name)
+        assert q.WORKFLOW_STEP_REWARDS in statement
+        assert set(sa.text(statement).compile().params) == {"configs", "trials"}
+        assert statement.count("top_steps AS MATERIALIZED") == 1
+        assert statement.count("LEFT JOIN top_steps ts") == 3
+        assert statement.count("COALESCE(ts.phase, '') AS step") == 3
+        ranking = 'PARTITION BY config ORDER BY count(*) DESC, phase COLLATE "C"'
+        assert ranking in statement
+        assert "WHERE rn <= 50" in statement
+        assert "count(DISTINCT o.trial_id) AS metric_trials" in statement
+        assert "avg(r.value) AS mean, count(DISTINCT r.trial_id) AS n" in statement
+        assert "r.trial_id = o.trial_id" in statement
+        assert "count(DISTINCT p.trial_id) AS phase_trials" in statement
+        assert "FULL JOIN step_metrics USING (config, step, actor)" in statement
+        assert "v.occurrences = 1" in statement and "v.dimensions ?" in statement
+        for col in ("am.phase", "r.dimension"):
+            assert f"pg_column_compression({col}) IS NULL" in statement
+            assert f"pg_column_size({col}) <= 256" in statement
+        for field in ("known_cost_trials", "unmeasured_call_trials"):
+            before, sep, _ = " ".join(statement.split()).partition(f") AS {field}")
+            assert sep
+            assert before.rsplit("count(", 1)[-1].startswith("DISTINCT o.trial_id)")
+        assert "LIMIT " not in statement.split("rewards AS MATERIALIZED", 1)[1]
+        if name == "TEAM_STEP_SEATS":
+            assert "LIMIT cb.max_scan" in statement
+            assert "WHERE cum_rows <= 160000" in statement
+            assert "r.rn <= 100" in statement
+        else:
+            assert "LIMIT " not in statement
+        assert "jsonb_each_text" not in statement
+        assert "jsonb_object_keys" not in statement
+        assert not any(field in statement for field in FORBIDDEN_SEAT_FIELDS)
+
+
+def test_step_seats_require_a_roster_entry_on_the_same_root() -> None:
+    """A trace can name a seat that belongs to a different trial in the pool."""
+    assert "trial_team_members" not in q.WORKFLOW_STEPS
+    assert "(o.config, o.root_trial_id," in q.TEAM_STEP_SEATS
+    assert "SELECT o.config, tm.trial_id, tm.seat_name" in q.TEAM_STEP_SEATS
 
 
 def test_seats_and_roles_read_precomputed_counts_without_map_iteration() -> None:
@@ -925,3 +993,27 @@ def test_substitutions_bound_candidates_and_matches_across_groups(sparse: bool) 
         "c00000014",
         "c0000001e",
     )
+
+
+def test_step_names_and_seats_use_public_team_text() -> None:
+    """Match a trimmed seat to its roster and omit unsafe names from both step lists."""
+    row = {"config": "c1", "step": " plan ", "trials": 1, "metric_trials": 1}
+    sections = build_team_sections(
+        configs_meta=[{"key": "c1"}],
+        team_options={},
+        seat_rows=[{"config": "c1", "seat_name": " lead ", "seat_trials": 1}],
+        task_rows=[],
+        role_rows=[],
+        step_rows=[
+            row | {"seat_name": None},
+            row | {"seat_name": " lead "},
+            row | {"seat_name": None, "step": "token=private"},
+            row | {"seat_name": "lead", "step": "/workspace/private"},
+            row | {"seat_name": "password=private", "step": "run"},
+        ],
+        has_steps=True,
+    )
+    assert [r["step"] for r in sections["workflow_steps"]] == ["plan"]
+    (lead,) = sections["team_seats"]
+    assert lead["seat_name"] == "lead"
+    assert [r["step"] for r in lead["steps"]] == ["plan"]

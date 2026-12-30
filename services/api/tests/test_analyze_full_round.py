@@ -1911,6 +1911,19 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     # wrong Tools called figure: every kind of board asks for both, joined by AND.
     assert built_doc["tools_by_task"] is True
     assert "tools_by_task" not in BOARD_SECTIONS
+    assert "step_rollups" not in BOARD_SECTIONS
+    for sql, params in captured_sql:
+        missing_steps = re.search(
+            r"NOT \(\(analyze_board_parts\.value \? %\((\w+)\)s\)\) AND "
+            r"\(analyze_board_parts\.value\[%\((\w+)\)s\] \? %\((\w+)\)s\)",
+            " ".join(sql.split()),
+        )
+        assert missing_steps is not None
+        assert [params[k] for k in missing_steps.groups()] == [
+            "step_rollups",
+            "workflow_modes",
+            "multi_step",
+        ]
     uneven = (
         r"NOT \(\(analyze_board_parts\.value \? %\((\w+)\)s\)\) AND \(EXISTS \(SELECT"
         r" analyze_board_cells\.config_key FROM analyze_board_cells"
