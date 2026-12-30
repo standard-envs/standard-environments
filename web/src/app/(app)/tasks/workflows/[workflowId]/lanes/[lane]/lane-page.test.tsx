@@ -147,7 +147,7 @@ function service(answer: Answer = doc()) {
     calls: [] as string[],
     sent: [] as [string, unknown][],
     deleted: [] as string[],
-    deleteReply: null as Answer | null,
+    deleteReply: null as Answer | Promise<Answer> | null,
     press: null as Answer | Promise<Answer> | null,
     /** A read of the records waits for this before it answers. */
     pause: undefined as Promise<void> | undefined,
@@ -157,7 +157,7 @@ function service(answer: Answer = doc()) {
     const raw = String(input);
     if (raw.includes("/workflows/") && raw.includes("/lanes?lane=") && init?.method === "DELETE") {
       made.deleted.push(raw);
-      const reply = made.deleteReply;
+      const reply = made.deleteReply ? await made.deleteReply : null;
       if (!reply) return new Response(null, { status: 204 });
       if (reply.status === 0) throw new TypeError("Failed to fetch");
       return new Response(JSON.stringify(reply.body), { status: reply.status ?? 204 });
@@ -538,6 +538,19 @@ it.each([
   expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.workflow(USER, WF) });
 });
 
+it("keeps End report missing when the report fails to send", async () => {
+  vi.spyOn(runsApi, "endWorkflowRun").mockRejectedValue(new Error("down"));
+  service(doc({ runs: [record("nightly")] }));
+  setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  await userEvent.click(await within(unsent).findByRole("button", { name: "Send end report" }));
+  await userEvent.click(within(unsent).getAllByRole("button", { name: "Send end report" }).at(-1)!);
+  expect(await within(unsent).findByRole("alert")).toHaveTextContent("Could not send the end report.");
+  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
+  expect(within(unsent).queryByText("End report sent")).not.toBeInTheDocument();
+  expect(within(unsent).getByRole("button", { name: "Send end report" })).toBeInTheDocument();
+});
+
 it("brings Send end report back when the records still have no report", async () => {
   vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({ run_id: "r-2", ended_at: ago(120) });
   const made = service(doc({ runs: [record("nightly")] }));
@@ -568,7 +581,7 @@ it("brings Send end report back when the records still have no report", async ()
 
 it("keeps Send end report off while the lane is being deleted", async () => {
   const made = service(doc());
-  made.deleteReply = new Promise(() => {}) as unknown as Answer;
+  made.deleteReply = new Promise<Answer>(() => {});
   setup({ setUp: true, runs: [makeLaneRun("r-2", "unsent")] });
   const unsent = await screen.findByRole("listitem", { name: "unsent" });
   const send = await within(unsent).findByRole("button", { name: "Send end report" });

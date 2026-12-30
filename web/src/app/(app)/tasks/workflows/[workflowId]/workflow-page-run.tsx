@@ -123,6 +123,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
               variant="report"
               onSent={() => setReportSent(true)}
               disabled={disabled}
+              /** Read the records again, so the row follows the report the service stored. */
               onEnded={() => void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, run.workflow_id) })}
             />
           ) : null}
