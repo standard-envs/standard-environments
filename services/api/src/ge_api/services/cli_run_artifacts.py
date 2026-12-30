@@ -831,20 +831,22 @@ def _analysis_indexes(
             "analyzer job references must be strings",
             singular_ref,
         )
-    if len(values) != len(set(cast(list[str], values))):
+    string_values = cast(list[str], values)
+    if len(string_values) != len(set(string_values)):
         seen: set[str] = set()
-        repeated = next(
-            value
-            for value in cast(list[str], values)
-            if value in seen or seen.add(value)
-        )
+        repeated = ""
+        for value in string_values:
+            if value in seen:
+                repeated = value
+                break
+            seen.add(value)
         raise _ArtifactRefError(
             "analyzer job references must be unique",
             repeated,
         )
     trial_ids: set[UUID] = set()
     indexes: list[_AnalysisIndex] = []
-    for value in values:
+    for value in string_values:
         try:
             indexes.append(
                 _analysis_index(
@@ -855,7 +857,7 @@ def _analysis_indexes(
                 )
             )
         except (OSError, ValueError) as exc:
-            raise _ArtifactRefError(str(exc), cast(str, value)) from exc
+            raise _ArtifactRefError(str(exc), value) from exc
     return tuple(indexes)
 
 
