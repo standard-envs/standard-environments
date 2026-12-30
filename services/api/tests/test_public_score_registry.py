@@ -91,7 +91,7 @@ def test_cad_silent_failure_filters_to_tool_use_passed(tmp_path: Path) -> None:
     )
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     report = json.loads(export.report_json)
-    assert record["task_name"] == "T1-bushing"
+    assert record["task_name"] == "t1-bushing"
     assert record["score_unit"] == "pass_rate"
     assert record["per_model_scores"] == {"claude-sonnet-4-6": 0.5}
     assert record["typical_runtime_sec"] is None
@@ -246,6 +246,47 @@ def test_robocode_filters_black_box_methods_and_aggregates_parquets(
     assert record["runtime_unit"] == "seconds"
     assert report["excluded_rows"] == 4
     assert report["model_count"] == 2
+
+
+def test_robocode_suffixes_only_the_variable_count_environments(
+    tmp_path: Path,
+) -> None:
+    """Append _generalized to variable-count envs and keep fixed-count envs bare."""
+    with duckdb.connect(":memory:") as con:
+        con.execute(
+            """
+            CREATE TABLE runs (
+                method_id VARCHAR, environment VARCHAR,
+                solve_rate DOUBLE, gen_wall_time_s DOUBLE
+            );
+            INSERT INTO runs VALUES
+                ('astra', 'clutteredretrieval2d', 0.4, 10.0),
+                ('astra', 'balancebeam3d', 0.6, 20.0);
+            """
+        )
+        con.execute(f"COPY runs TO '{tmp_path / 'astra.parquet'}' (FORMAT PARQUET)")
+    export = extract_public_scores(get_public_score_source("robocode"), tmp_path)
+    names = {json.loads(line)["task_name"] for line in export.jsonl.splitlines()}
+    assert names == {"clutteredretrieval2d_generalized", "balancebeam3d"}
+
+
+def test_appsci_bench_maps_l3_labels_and_leaves_other_levels(
+    tmp_path: Path,
+) -> None:
+    """Map an L3 display label to its slug and keep a non-L3 label unmapped."""
+    artifact = tmp_path / "results.csv"
+    artifact.write_text(
+        "Task,Model ,Task Accuracy,Valid/Invalid,User\n"
+        "Airline,m,0.8,VALID,L3\n"
+        "Airline,m,0.2,VALID,L1\n"
+        "Airline,m,0.9,INVALID,L3\n",
+        encoding="utf-8",
+    )
+    export = extract_public_scores(get_public_score_source("appsci-bench"), artifact)
+    names = {json.loads(line)["task_name"] for line in export.jsonl.splitlines()}
+    report = json.loads(export.report_json)
+    assert names == {"airline_rebooking-l3", "Airline"}
+    assert report["excluded_rows"] == 1
 
 
 def test_longtail_swe_uses_agent_config_id_and_handles_null_resolved(

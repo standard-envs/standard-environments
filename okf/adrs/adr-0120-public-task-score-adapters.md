@@ -41,7 +41,10 @@ retrieval, canonical task matching and storage.
 
 The `hf_github_per_task` adapter takes field mappings for JSON, JSONL, CSV,
 TSV and Parquet. A mapping can select a JSON array, include rows with named
-eligibility values, prepend a literal `task_id_prefix` to valid string task IDs,
+eligibility values, and transform a valid string task id in a fixed order:
+prepend a literal `task_id_prefix`, replace it through `task_id_map` (keyed by
+the id joined with `task_id_from_col` when that column is set, passing an
+absent key through unchanged), then fold it with `task_id_lowercase`. It can
 match files inside a directory with a relative POSIX `file_glob`,
 and identify a measured duration column and unit.
 `harbor_parity` also reads Harbor trial results and job directories. It uses
@@ -89,7 +92,10 @@ execute mode bits of an existing regular file.
 
 HumanEvalFix supplies one native Harbor trial with measured agent execution.
 AppSci scores use the published valid-trial status and leave task runtime
-unknown. Robo-SWE uses the complete-cycle resolved outcomes and measured
+unknown. Its `Task` display label joined with the `User` column maps the 7
+`L3` rows to canonical slugs (`Airline|L3` to `airline_rebooking-l3` and the
+6 others); a row at another level keeps its display label.
+Robo-SWE uses the complete-cycle resolved outcomes and measured
 `trial_seconds`. The same model ID groups that model's effort profiles.
 
 Five more general single-file sources are registered from full pinned
@@ -101,8 +107,8 @@ artifacts:
   aliases explicitly, with no agent timing.
 - `cad-silent-failure-bench` filters `primary_population.jsonl` to
   `condition = "tool_use"` (matching `cad-measure` feedback) and uses `passed`
-  as `pass_rate` with no runtime column; `task_id` matches `source_task_id`
-  casing (`T1-bushing`).
+  as `pass_rate` with no runtime column; `task_id_lowercase` folds the
+  uppercase tier prefix (`T1-bushing` becomes `t1-bushing`).
 - `distdebug-bench` reads `data/attempts.parquet` using `block_coverage`
   (`normalized_0_1`), `config` as the model key (keeping harness runs
   separate), and measured `duration_seconds`.
@@ -146,11 +152,10 @@ Two verified multi-file general Parquet sources are registered:
   black-box AgenticGenPlan runs (`astra`, `opus5`, `opus55`, `sol`) and
   excluding white-box `*-source`, `llmgenplan`, and `planner` (empty `model`).
   It uses `method_id` as the model key, `solve_rate` as `normalized_0_1`, and
-  `gen_wall_time_s` in seconds (550/560 positive, 10 null). It keeps raw
-  `environment` as the task key; downstream canonical matching appends
-  `_generalized` to the 22 variable-object-count environments (leaving
-  `balancebeam3d`, `basemotion3d`, `dynpusht2d`, `pushpullhook2d`,
-  `rearrange3d`, and `sweepintodrawer3d` unchanged).
+  `gen_wall_time_s` in seconds (550/560 positive, 10 null). `task_id_map`
+  appends `_generalized` to the 22 variable-object-count environments and
+  leaves the 6 fixed-count environments (`balancebeam3d`, `basemotion3d`,
+  `dynpusht2d`, `pushpullhook2d`, `rearrange3d`, `sweepintodrawer3d`) unchanged.
 
 Three multi-file general candidates are skipped to avoid bespoke decoders:
 

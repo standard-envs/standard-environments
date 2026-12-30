@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "grok/sta-1350-registry-task-map"
+  at: "2026-12-30T18:42:33.471476Z"
+  kind: reread
+  status: pass
+  method: "re-read adr-0120 in full against public_score_adapters.py PublicScoreFieldMap and _transform_task_id and the three registry entries; did not re-read the notes adr-0120 links"
+  details: "task id order is prefix, then task_id_map keyed with task_id_from_col, then lowercase; cad folds case, robocode maps 22 envs, appsci maps 7 L3 labels"
