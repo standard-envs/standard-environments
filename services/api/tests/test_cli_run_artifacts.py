@@ -2187,6 +2187,122 @@ def test_misbound_redundant_analyzer_attempt_does_not_block_complete_evidence(
     assert inventory.issues == ()
 
 
+def test_escaping_analyze_job_reports_its_own_ref(tmp_path: Path) -> None:
+    """A run_evidence_invalid from an analyzer ref names that ref."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    escaped = "jobs/example/analyze/run-1/../../outside"
+    run["analyze_job"] = escaped
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "artifact reference must be an exact relative path"
+    assert issue.artifact_ref == escaped
+
+
+def test_escaping_analyze_jobs_entry_reports_that_entry(tmp_path: Path) -> None:
+    """Only the escaping entry of analyze_jobs is named, not the source job."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    escaped = "jobs/example/analyze/run-1/../../outside"
+    run.pop("analyze_job")
+    run["analyze_jobs"] = ["jobs/example/analyze/run-1", escaped]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "artifact reference must be an exact relative path"
+    assert issue.artifact_ref == escaped
+
+
+def test_symlinked_analyze_job_reports_its_own_ref(tmp_path: Path) -> None:
+    """A symlink that leaves the jobs root is blamed on the analyzer ref."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    outside = tmp_path / "outside-analyze"
+    (jobs_root / "example/analyze/run-1").rename(outside)
+    (jobs_root / "example/analyze/run-1").symlink_to(outside, target_is_directory=True)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "artifact reference escapes its configured root"
+    assert issue.artifact_ref == "jobs/example/analyze/run-1"
+
+
+def test_missing_analyzer_ref_keeps_the_source_job_ref(tmp_path: Path) -> None:
+    """A run with no analyzer reference stays anchored to its source job."""
+    catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    verification["runs"][0].pop("analyze_job")
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "accepted run has no exact analyzer job reference"
+    assert issue.artifact_ref == source_ref
+
+
+def test_repeated_analyze_jobs_entry_names_the_repeated_entry(
+    tmp_path: Path,
+) -> None:
+    """A repeated analyze_jobs entry is named, not the source job."""
+    catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    repeated = "jobs/example/analyze/run-1"
+    run.pop("analyze_job")
+    run["analyze_jobs"] = [repeated, repeated]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analyzer job references must be unique"
+    assert issue.artifact_ref == repeated
+    assert issue.artifact_ref != source_ref
+
+
+def test_non_string_analyze_jobs_entry_keeps_the_source_job_ref(
+    tmp_path: Path,
+) -> None:
+    """A non-string analyze_jobs entry has no ref of its own to report."""
+    catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run.pop("analyze_job")
+    run["analyze_jobs"] = ["jobs/example/analyze/run-1", 5]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analyzer job references must be strings"
+    assert issue.artifact_ref == source_ref
+
+
 def test_unknown_analyzer_target_invalidates_selected_evidence(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     verification_path = catalog_root / "example/verification.json"
