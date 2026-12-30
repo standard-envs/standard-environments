@@ -47,6 +47,15 @@ from ge_core.harbor.team_evidence import (
     step_records,
 )
 
+#: A trace whose tokens are all 0, which is no count, beside a number of cache writes.
+NO_COUNT = {
+    **_trace("codex", LISTED, _turn(10)),
+    "final_metrics": {
+        "total_prompt_tokens": 0,
+        "total_completion_tokens": 0,
+        "extra": {"total_cache_write_input_tokens": 3},
+    },
+}
 DEV_BUILD_UNPRICED = _trace(
     "codex", LISTED, _turn(10, metrics=_usage(100, 10)), _turn(40, metrics=_usage(9, 1))
 )
@@ -57,8 +66,9 @@ DEV_BUILD_UNPRICED = _trace(
     [
         ({"unpriced": 1}, (None, None, 2, 3, 0.2)),
         ({"unpriced": 3, "usd": 0}, (None, None, 0, 3, None)),
+        ({"unpriced": None}, (None, None, 0, 3, None)),
     ],
-    ids=["part priced", "none priced"],
+    ids=["part priced", "none priced", "not told"],
 )
 def test_a_hub_counts_the_calls_of_a_seat_that_left_no_trace(
     tmp_path: Path, entry: dict[str, Any], counted: tuple[Any, ...]
@@ -121,8 +131,17 @@ async def test_seat_files_beside_a_steps_folder_keep_their_hub_and_session(
         (None, {"input": 100, "output": 10}, None),
         # More than the trace's whole input cannot be part of it.
         (DEV_CHECK, {**_tokens(100, 10), "cache_write": 701}, None),
+        # Its tokens are the hub's, so its writes are too.
+        (NO_COUNT, {**_tokens(100, 10), "cache_write": 7}, 7),
     ],
-    ids=["trace says none", "hub alone", "one bucket", "never recorded", "past input"],
+    ids=[
+        "trace says none",
+        "hub alone",
+        "one bucket",
+        "never recorded",
+        "past input",
+        "trace of zeros",
+    ],
 )
 def test_cache_writes_come_from_the_hub_only_where_it_counted_them(
     tmp_path: Path, trace: Any, tokens: dict[str, int], written: int | None
@@ -396,10 +415,42 @@ def test_a_message_log_is_read_only_where_it_can_change_an_answer(
     payload = _second_step(tmp_path / "idle", logs)
     # A step with no log keeps none of the messages from the step after it.
     payload["step_results"].insert(1, {"step_name": "none"})
+    third = {f"steps/c/agent/hub/{name}.json": body for name, body in logs.items()}
+    _write(tmp_path / "idle", third)
+    payload["step_results"].append({"step_name": "c"})
     rows = _extract(tmp_path / "idle", step_records(payload), seats=seats)
     assert rows[("", "dev")]["n_input_tokens"] == 400
+    # No new message names the lead, whose launch alone says that it worked.
+    assert ("b", "lead") in rows
     found = {name: n for name, n in read.items() if name.endswith("messages.json")}
-    assert found == {f"steps/{step}/agent/hub/messages.json": 1 for step in "ab"}
+    assert found == {f"steps/{step}/agent/hub/messages.json": 1 for step in "abc"}
+
+
+@pytest.mark.parametrize(
+    "left", [{"trajectory.json": b"{"}, {CODEX: _codex(100)}], ids=["trace", "session"]
+)
+def test_what_an_idle_seat_left_in_a_step_shows_that_it_worked(
+    tmp_path: Path, left: dict[str, Any]
+) -> None:
+    """The hub never saw the calls of a seat that went past it, and its own files hold
+    work that the total then lacks."""
+    logs = {"lifecycle": {"seats": {"dev": IDLE}}, "usage": {}}
+    payload = _second_step(tmp_path, logs)
+    _write(tmp_path, {f"steps/b/agent/dev/{name}": body for name, body in left.items()})
+    rows = _extract(tmp_path, step_records(payload))
+    assert ("b", "dev") in rows
+    assert rows[("", "dev")]["n_input_tokens"] is None
+
+
+def test_a_step_that_the_result_lacks_comes_after_those_it_names(
+    tmp_path: Path,
+) -> None:
+    """A run stopped in a step has no result of it. Its messages repeat the steps
+    before, and none of those says that a seat worked in it."""
+    logs = {"lifecycle": {"seats": {"dev": IDLE}}, "messages": SAID, "usage": {}}
+    payload = _second_step(tmp_path, logs)
+    payload["step_results"].pop()
+    assert _both(tmp_path, payload) == (WHOLE, WHOLE, False)
 
 
 def test_steps_that_no_result_names_are_taken_in_the_order_they_started(
@@ -528,7 +579,7 @@ def test_a_logged_call_is_priced_by_its_vendor_and_a_refused_one_is_free(
 
 
 def test_a_recorded_cost_wins_over_the_log_and_a_refused_call_is_no_call(
-    tmp_path: Path,
+    tmp_path: Path, read: Counter[str]
 ) -> None:
     """The trace's own amount is what `trial_team_members` stores. A seat whose every
     call was refused is known to have paid for none."""
@@ -538,7 +589,11 @@ def test_a_recorded_cost_wins_over_the_log_and_a_refused_call_is_no_call(
     ]
     log = {"agent/hub/model_calls.json": calls}
     _write(tmp_path, {**_one_seat("dev", DEV_BUILD), **log})
+    _extract(tmp_path)
+    # Pricing its calls would spend the budget on an amount that is known.
+    assert "agent/hub/model_calls.json" not in read
     rows = _extract(tmp_path, seats=("dev", "qa", "idle"))
+    assert read["agent/hub/model_calls.json"] == 1
     assert _picked(rows[("", "dev")], *COST) == (0.75, None, 2, 2)
     assert _picked(rows[("", "qa")], *COST) == (None, None, 0, 0)
     assert _picked(rows[("", "idle")], *COST) == (None, None, None, None)

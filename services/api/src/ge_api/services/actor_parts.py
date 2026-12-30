@@ -157,7 +157,7 @@ def _total(parts: Collection[_Part]) -> _Part:
     for part in parts:
         if made := part.cost != none or (part.worked and not part.counted):
             called.append(part)
-        if made or (part.worked and (part.timed is None or part.timed.calls)):
+        if made or part.timed is None or part.timed.calls:
             timed.append(part.timed if part.timed and part.timed.calls else None)
     return _Part(
         figures,

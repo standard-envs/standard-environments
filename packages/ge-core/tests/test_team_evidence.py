@@ -10,7 +10,9 @@ from typing import Any
 import pytest
 
 from ge_core.harbor.team_evidence import (
+    MessageLog,
     PlannedSeatSpec,
+    StepRecords,
     TeamMemberEvidence,
     merge_team_member_evidence,
     parse_team_evidence,
@@ -1219,6 +1221,24 @@ def test_a_planned_seat_that_only_a_message_names_is_no_missing_trace(
     assert states["guest"] == ("unknown", True)
     assert states["quiet"] == ("unassigned", False)
     assert found.usage is not None and found.usage.untraced_seats == 0
+
+
+@pytest.mark.parametrize(
+    ("usage", "traced", "counts"),
+    [
+        ({"agents": {"dev": {"tokens": {"input": 5}}}}, {}, True),
+        ({}, {"dev": None}, True),
+        ({"agents": {"dev": {"tokens": {}}}}, {}, False),
+    ],
+    ids=["tokens and no request", "a trace with no turns", "neither"],
+)
+def test_a_step_counts_for_a_seat_whose_calls_show_whatever_its_record_says(
+    usage: dict[str, Any], traced: dict[str, int | None], counts: bool
+) -> None:
+    """The launcher writes a seat's record, and can miss that it ran."""
+    life = {"seats": {"dev": {"status": "unassigned"}}}
+    records = StepRecords(life, usage, None, traced, MessageLog())
+    assert records.activity("dev").counts == counts
 
 
 @pytest.mark.parametrize("key", ["reasoning", "effort", "reasoning_effort"])
