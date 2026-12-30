@@ -62,11 +62,11 @@ keeping its authorization, ordering, totals and the difference between a known
 empty result and a missing one. The write itself stays the API's: the same
 transaction commits the row and its acknowledgement.
 
-Code rules 10–13 apply as written. A page waits for an event
-([live events](../architectures/live-events.md), lines 182–215), the only
-recurring recovery is the one shared batched reconcile, a new cap needs a
+Code rules 10–13 in CLAUDE.md apply as written: a page waits for an event, the
+only recurring recovery is the one shared batched reconcile, a new cap needs a
 recorded incident, and no API or worker process holds application data in
-memory across requests.
+memory across requests. The browser's event path is in
+[live events](../architectures/live-events.md), "Rules this sets for users".
 
 ## Existing contracts this keeps
 

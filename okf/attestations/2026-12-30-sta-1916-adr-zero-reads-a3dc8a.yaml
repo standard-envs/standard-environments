@@ -15,10 +15,10 @@
   at: "2026-12-30T00:28:38.169360Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: both notes name zero-display-sync.md as a source, and this diff adds one related link there. Searched each for zero-display-sync and read campaigns.md lines 1-15 and 160-170 plus the research note frontmatter. Did not reread either note."
+  method: "Dependency-only: both notes name zero-display-sync.md as a source, and this diff adds one related link there. Read campaigns.md lines 1-20 and 155-174 and the research note lines 1-30 on 2026-12-30 after the first stamp. Did not reread the rest of either note."
 - note: "okf/research/zero-comparison-2026-10-20.md"
   by: "grok/sta-1916-adr-zero-reads"
   at: "2026-12-30T00:28:38.169360Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: both notes name zero-display-sync.md as a source, and this diff adds one related link there. Searched each for zero-display-sync and read campaigns.md lines 1-15 and 160-170 plus the research note frontmatter. Did not reread either note."
+  method: "Dependency-only: both notes name zero-display-sync.md as a source, and this diff adds one related link there. Read campaigns.md lines 1-20 and 155-174 and the research note lines 1-30 on 2026-12-30 after the first stamp. Did not reread the rest of either note."
