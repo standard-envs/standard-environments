@@ -22,13 +22,27 @@
   by: "grok/sta-1953-triggers-docs"
   at: "2026-12-30T21:25:58.345974Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "read docs-authoring.md lines 108-113 and 965-976 and adr-0090 lines 100-119, then git diff d5d82958c HEAD of sandboxes.json, at HEAD 280484ddb"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: stamp predates the rebase and the review fixes\nRetracted before the final read."
 - note: "okf/adrs/adr-0090-sandboxes.md"
   by: "grok/sta-1953-triggers-docs"
   at: "2026-12-30T21:25:58.345974Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "read docs-authoring.md lines 108-113 and 965-976 and adr-0090 lines 100-119, then git diff d5d82958c HEAD of sandboxes.json, at HEAD 280484ddb"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: stamp predates the rebase and the review fixes\nRetracted before the final read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1953-triggers-docs"
+  at: "2026-12-30T21:35:06.090105Z"
+  kind: reread
+  status: pass
+  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 at 6bd8d5491"
+  details: "Command trigger form labels, saved prompt as each press base, extra text joined by one space, and typing kept until acknowledgement"
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "grok/sta-1953-triggers-docs"
+  at: "2026-12-30T21:35:06.090105Z"
+  kind: reread
+  status: pass
+  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 at 6bd8d5491"
+  details: "Command trigger form labels, saved prompt as each press base, extra text joined by one space, and typing kept until acknowledgement"
