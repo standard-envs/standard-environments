@@ -2061,6 +2061,10 @@ digest, SSH CA key version and baker version against the
 
 - `accepted` means Cloud Run accepted the update. Use the operation and dispatch ID
   to check execution logs and the two bake alerts above.
+- Cloud Run can report the `linux/amd64` child digest of the pinned control-plane
+  index. For an otherwise confirmed result, Deploy reads the pinned index from
+  Artifact Registry to verify that child. If it cannot verify the image, the
+  result cannot populate the deployer's confirmed-input cache.
 - `busy` or `queued` leaves the active execution running. Deploy clears the shared
   request when it queues a replacement. For `ambiguous`, inspect the job's latest
   execution and journal owner before retrying.

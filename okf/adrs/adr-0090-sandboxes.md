@@ -382,9 +382,11 @@ Deploy keeps its queue, dispatch, release order, rollback and input cache in
 `sandbox-base/state.json` carries the controller request, owner, cleanup and result.
 To confirm a submitting or submitted dispatch that has not been rolled back, Deploy
 matches the result's dispatch ID, execution name and action (`promoted` or `noop`).
-Cloud Run must report the pinned image with that ID as its sole argument, a completion
-time, a successful Completed condition or a positive success count, and zero failed
-and cancelled tasks. Deploy copies the confirmed inputs from its own dispatch record.
+Cloud Run must report that ID as its sole argument, a completion time, a successful
+Completed condition or a positive success count, and zero failed and cancelled tasks.
+Deploy accepts the pinned image reference or the sole `linux/amd64` image manifest
+in the same repository whose parent index bytes hash to the dispatch pin.
+Deploy copies the confirmed inputs from its own dispatch record.
 
 ## Alternatives considered
 

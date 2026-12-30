@@ -6,6 +6,7 @@ import ast
 import base64
 import copy
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -58,6 +59,14 @@ SHELL_REF_RE = re.compile(
 )
 CONTROL_PLANE_REF_RE = re.compile(
     r"[a-z0-9-]+-docker\.pkg\.dev/[^@\s]+/control-plane@sha256:[0-9a-f]{64}"
+)
+_IMAGE_INDEX_TYPES = (
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+)
+_IMAGE_MANIFEST_TYPES = (
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
 )
 SHA40_RE = re.compile(r"[0-9a-f]{40}")
 RELEASE_ID_RE = re.compile(r"[1-9][0-9]*-[1-9][0-9]*")
@@ -133,7 +142,7 @@ def redact(text: str) -> str:
 
 
 class GcpHttp:
-    """Stdlib urllib transport for GCS JSON v1, Cloud Run v2, and Compute v1."""
+    """Stdlib HTTP transport for GCS, Cloud Run, Compute and Artifact Registry."""
 
     def __init__(
         self,
@@ -150,10 +159,12 @@ class GcpHttp:
         self._cmp = compute_url.rstrip("/")
 
     def _req(
-        self, method: str, url: str, body: bytes | None = None
+        self, method: str, url: str, body: bytes | None = None, *, accept: str = ""
     ) -> tuple[dict[str, str], bytes]:
         """Send one authenticated HTTP request and map errors cleanly."""
         hdrs = {"Authorization": f"Bearer {self._tok}"}
+        if accept:
+            hdrs["Accept"] = accept
         if body is not None:
             hdrs["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
@@ -250,6 +261,50 @@ class GcpHttp:
             raise DispatchError("invalid execution name")
         base = f"{self._run}/v2/projects/{project}/locations/{region}/jobs/{job}"
         return self._json("GET", f"{base}/executions/{short}")
+
+    def matches_execution_image(self, pinned: str, reported: object) -> bool:
+        """Match an execution image to the pinned index's linux/amd64 child."""
+        if not (
+            isinstance(reported, str)
+            and CONTROL_PLANE_REF_RE.fullmatch(reported)
+            and CONTROL_PLANE_REF_RE.fullmatch(pinned)
+        ):
+            return False
+        repository, digest = pinned.split("@")
+        actual_repo, actual_digest = reported.split("@")
+        if actual_repo != repository:
+            return False
+        host, path = repository.split("/", 1)
+        path = urllib.parse.quote(path, safe="/")
+        url = f"https://{host}/v2/{path}/manifests/{digest}"
+        try:
+            _, body = self._req("GET", url, accept=", ".join(_IMAGE_INDEX_TYPES))
+            if f"sha256:{hashlib.sha256(body).hexdigest()}" != digest:
+                return False
+            index = json.loads(body)
+        except (DispatchError, OSError, ValueError, http.client.HTTPException):
+            return False
+        if (
+            not isinstance(index, dict)
+            or index.get("mediaType") not in _IMAGE_INDEX_TYPES
+        ):
+            return False
+        manifests = index.get("manifests")
+        if not isinstance(manifests, list):
+            return False
+        matches = [
+            entry
+            for entry in manifests
+            if isinstance(entry, dict)
+            and isinstance(platform := entry.get("platform"), dict)
+            and platform.get("os") == "linux"
+            and platform.get("architecture") == "amd64"
+        ]
+        return (
+            len(matches) == 1
+            and matches[0].get("digest") == actual_digest
+            and matches[0].get("mediaType") in _IMAGE_MANIFEST_TYPES
+        )
 
 
 class ScriptReleaseHistory:

@@ -149,14 +149,16 @@ def update(
             previous = record.generation
 
 
-def _confirmed(active: Record, result: Record, name: str, execution: Record) -> bool:
+def _confirmed(
+    active: Record, result: Record, name: str, execution: Record, gcp: Any
+) -> bool:
     """Match a controller result to a completed run of our pinned image."""
     containers = execution.get("template", {}).get("containers", [])
     completed = any(
         c.get("type") == "Completed" and c.get("state") == "CONDITION_SUCCEEDED"
         for c in execution.get("conditions", [])
     )
-    return bool(
+    if not (
         active.get("status") in ("submitted", "submitting")
         and not active.get("rolled_back")
         and result.get("dispatch_id") == active["dispatch_id"]
@@ -164,11 +166,13 @@ def _confirmed(active: Record, result: Record, name: str, execution: Record) -> 
         and result.get("action") in ("promoted", "noop")
         and containers
         and containers[0].get("args") == [active["dispatch_id"]]
-        and containers[0].get("image") == active["control_plane"]
         and execution.get("completionTime")
         and (completed or execution.get("succeededCount", 0) >= 1)
         and execution.get("failedCount", 0) == execution.get("cancelledCount", 0) == 0
-    )
+    ):
+        return False
+    pinned, image = active["control_plane"], containers[0].get("image")
+    return image == pinned or bool(gcp.matches_execution_image(pinned, image))
 
 
 def busy(
@@ -257,7 +261,9 @@ def busy(
                 raise DispatchError("journal changed owner")
 
         update(gcp.read_state, gcp.write_state, bucket, release)
-    if not settled and _confirmed(active, journal.get("result") or {}, name, execution):
+    if not settled and _confirmed(
+        active, journal.get("result") or {}, name, execution, gcp
+    ):
         state["last_confirmed"] = active.copy()
     return False
 
