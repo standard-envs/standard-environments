@@ -11,7 +11,7 @@ import { ApiRequestError } from "@/data/client";
 import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
 import { docsEditorHref, docsEditorReturn } from "@/lib/docs-editor-return";
-import { DOCS_TARGETS, RETIRED_DOCS_LINKS, docsTargetAccessible, docsTargetHostsPath } from "@/lib/docs-targets";
+import { DOCS_TARGETS, RETIRED_DOCS_LINKS, docsAppRoute, docsTargetAccessible, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks, docsInlineText } from "./docs-blocks";
@@ -52,14 +52,6 @@ function docsOutline(blocks: DocsBlock[]): DocsBlock[] {
 /** Preserve browser behavior for modified or non-primary link clicks. */
 function ordinaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
   return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-}
-
-/** Identify the app route without reader-owned documentation query parameters. */
-function appRouteKey(pathname: string, search: URLSearchParams): string {
-  const params = new URLSearchParams(search.toString());
-  params.delete("docs"); params.delete("docsBlock");
-  const query = params.toString();
-  return query ? `${pathname}?${query}` : pathname;
 }
 
 /** Capture only a single document block so quote offsets remain unambiguous. */
@@ -238,7 +230,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const replacementTarget = retiredLink ? DOCS_TARGETS.find(/** Match the registered replacement target. */ (target) => target.key === retiredLink.replacement.targetKey) : undefined;
   const replacementBinding = retiredLink ? tree.data?.find(/** Find the published guide holding the replacement passage. */ (page) => page.slug === retiredLink.replacement.slug)?.targets.find(/** Require the published replacement passage binding. */ (target) => target.key === retiredLink.replacement.targetKey && target.block_id === retiredLink.replacement.blockId) : undefined;
   const replacementAccessible = replacementTarget ? docsTargetAccessible(replacementTarget.key, { isAdmin, isOwner, canWrite }) : false;
-  const appRoute = appRouteKey(pathname, appSearch);
+  const appRoute = docsAppRoute(pathname, appSearch);
   const lastAppRoute = useRef<string | undefined>(undefined);
   const retiredTransition = useRef<{ link: (typeof RETIRED_DOCS_LINKS)[number]; replace: boolean } | undefined>(undefined);
   const selectDocsPassage = docs.select;

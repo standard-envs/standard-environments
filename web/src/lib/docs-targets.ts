@@ -114,6 +114,14 @@ const TARGETS = [
   { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
 ] as const;
 
+/** Identify the app route without the reader-owned `docs` and `docsBlock` parameters. */
+export function docsAppRoute(pathname: string, search: URLSearchParams | string): string {
+  const params = new URLSearchParams(typeof search === "string" ? search : search.toString());
+  params.delete("docs"); params.delete("docsBlock");
+  const query = params.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
 /** Read the section named by a target href's query string. */
 function targetSection(href: string): string | null {
   const query = href.includes("?") ? href.slice(href.indexOf("?") + 1).split("#", 1)[0] : "";

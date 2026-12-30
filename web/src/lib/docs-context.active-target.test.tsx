@@ -365,6 +365,41 @@ it("switches the real reader from an automatic fallback when the active panel mo
   }
 });
 
+it("preserves an automatic opening guide when Follow is off and the app section changes", /** Keep an automatic opening selection across app navigation while Follow is off. */ async () => {
+  const { DocsProvider: SettingsProvider, useDocs } = await loadSandboxDocs();
+  try {
+    const { DocsReader } = await import("../components/docs/docs-reader");
+    navigation.pathname = "/settings";
+    window.history.replaceState(null, "", "/settings?section=api-keys");
+    localStorage.setItem("ge.docs.open", "true");
+    localStorage.setItem("ge.docs.follow", "false");
+    const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+    try {
+      const keysSummary = readerSummary("settings-credentials", "Credentials", [{ key: "settings-api-keys", block_id: "api-keys" }]);
+      const profileSummary = readerSummary("credentials", "Settings", [{ key: "settings-profile", block_id: "profile" }]);
+      reader.pages.mockResolvedValue({ items: [keysSummary, profileSummary], total: 2, offset: 0, limit: 100 });
+      reader.page.mockImplementation(/** Read either Settings guide. */ async (slug: string) => slug === "settings-credentials" ? { ...keysSummary, blocks: [] } : { ...profileSummary, blocks: [] });
+      /** Render the selected guide and both Settings section targets. */
+      function SettingsWorkspace() {
+        const docs = useDocs();
+        return <><span data-testid="selected-slug">{docs.selectedSlug ?? "none"}</span><div data-docs-target="settings-api-keys" tabIndex={-1}>API keys</div><div data-docs-target="settings-profile" tabIndex={-1}>Profile</div><DocsReader slug={docs.selectedSlug} /></>;
+      }
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const view = render(<QueryClientProvider client={client}><SettingsProvider><SettingsWorkspace /></SettingsProvider></QueryClientProvider>);
+      await waitFor(/** Wait for the Settings API keys opening guide. */ () => expect(screen.getByTestId("selected-slug")).toHaveTextContent("settings-credentials"));
+      navigation.pathname = "/settings";
+      window.history.replaceState(null, "", "/settings?section=profile");
+      view.rerender(<QueryClientProvider client={client}><SettingsProvider><SettingsWorkspace /></SettingsProvider></QueryClientProvider>);
+      await act(/** Flush the app navigation effects. */ async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(screen.getByTestId("selected-slug")).toHaveTextContent("settings-credentials");
+    } finally {
+      rects.mockRestore();
+    }
+  } finally {
+    unloadSandboxDocs();
+  }
+});
+
 it.each([true, false])("keeps the explicit guide while the active tab target follows only with Follow %s", /** Follow the focused active target only when Follow is enabled. */ async (follow) => {
   const { DocsProvider: SandboxProvider, useDocs } = await loadSandboxDocs();
   try {

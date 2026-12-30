@@ -169,7 +169,7 @@ precedence over unrelated controls, and a last focused or clicked control wins o
 when it matches that active section and tab (or no active target matches). The task section named by
 `?view=` or `?file=` still wins within candidates. A target that mounts later (for example a lazy panel)
 refreshes the opening context until an explicit guide is chosen; an automatic opening-context selection
-stays refreshable while a manual or URL selection stops it, and the workspace's own modal `inert` state does not hide its controls.
+stays refreshable while the app route (pathname plus non-docs query) is unchanged, a manual or URL selection stops it, and navigating to another app route with Follow off pins the selected guide. The workspace's own modal `inert` state does not hide its controls.
 The observer reacts to target changes and `hidden`, `inert` or `aria-hidden` updates, not class or style changes. With Follow enabled, reopening after focusing a different contextual control selects
 its bound guide. Follow disabled preserves the selected guide; explicit guide links
 and manual selections take precedence over captured context. Programmatic reveal
