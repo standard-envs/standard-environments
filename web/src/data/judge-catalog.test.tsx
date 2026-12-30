@@ -5,7 +5,7 @@ import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import type { AgentRosterEntry } from "@/contracts";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./client";
 import type { JudgeSourceCatalog } from "./client";
 import { queryKeys, useAgentRoster, useJudgeCatalog, usePickerRoster, useVault } from "./hooks";
@@ -43,6 +43,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 it("re-reads a fresh judge credential when its listing is stored, never on a timer", async () => {
   const fetch = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValueOnce([pending]).mockResolvedValue([live]);
   const view = fixture();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(view.result.current.data?.[0].reason).toBe("listing");
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -59,6 +60,7 @@ it("re-reads a fresh judge credential when its listing is stored, never on a tim
 it.each(["credential_unusable", "provider_unavailable"])("stops waiting on a terminal provider result: %s", async (reason) => {
   const fetch = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValueOnce([pending]).mockResolvedValue([{ ...pending, reason }]);
   const view = fixture();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { emitChange(["listings:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -71,6 +73,7 @@ it.each(["credential_unusable", "provider_unavailable"])("stops waiting on a ter
 it("keeps waiting through a failed re-read and recovers on explicit retry", async () => {
   const fetch = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValueOnce([pending]).mockRejectedValueOnce(new Error("offline")).mockResolvedValue([live]);
   const view = fixture();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { emitChange(["listings:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -83,6 +86,7 @@ it("keeps waiting through a failed re-read and recovers on explicit retry", asyn
 it("bounds listing waits and resets them for retry and a changed credential", async () => {
   const fetch = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([pending]);
   const view = fixture();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS); });
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(true);
@@ -95,7 +99,11 @@ it("bounds listing waits and resets them for retry and a changed credential", as
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "listings:contributor", "platform_models"]);
   expect(fetch).toHaveBeenCalledTimes(2);
+  // The stream reopened to add listings:, so confirm readiness on the new stream.
+  await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(1); });
   view.rerender({ credential: "key-2" });
+  // Switching off a pending credential drops listings: and reopens the stream.
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(false);
   expect(fetch.mock.calls.at(-1)?.[1]).toBe("key-2");
@@ -167,7 +175,7 @@ it("reports the judge level the control shows: the catalog's default until one i
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   const { client, Wrapper } = liveWrapper();
   const view = renderHook(() => useJudgeSetup("contributor"), { wrapper: Wrapper });
-  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); });
   act(() => { view.result.current.pickJudgeBackend("claude-code"); });
   act(() => { view.result.current.pickJudgeModel("claude-sonnet-5-5"); });
   expect(view.result.current.judgeEffort).toBe("high");
@@ -182,13 +190,14 @@ it("re-reads the judge catalog and the roster when a self-hosted re-probe is sto
   const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
   const { client, Wrapper } = liveWrapper();
   const view = renderHook(() => [useJudgeCatalog("contributor"), useAgentRoster("contributor")], { wrapper: Wrapper });
-  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); await vi.advanceTimersByTimeAsync(1); });
   expect(judges).toHaveBeenCalledTimes(1);
-  expect(roster).toHaveBeenCalledTimes(1);
+  // useAgentRoster is not gated on stream ready yet, so ready triggers a catch-up re-read.
+  expect(roster).toHaveBeenCalledTimes(2);
   expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "platform_models"]);
   await act(async () => { emitChange(["endpoints:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(judges).toHaveBeenCalledTimes(2);
-  expect(roster).toHaveBeenCalledTimes(2);
+  expect(roster).toHaveBeenCalledTimes(3);
   view.unmount(); client.clear();
 });
 
@@ -210,6 +219,8 @@ it("re-reads a passive same-owner roster and judge catalog on its credential eve
   });
   const roster = vi.spyOn(api, "fetchAgentVerdicts")
     .mockResolvedValueOnce(rosterResult("old-agent"))
+    // useAgentRoster is not gated on stream ready yet, so ready consumes one catch-up read.
+    .mockResolvedValueOnce(rosterResult("old-agent"))
     .mockResolvedValueOnce(rosterResult("fresh-agent"));
   const judges = vi.spyOn(api, "fetchJudgeCatalog")
     .mockResolvedValueOnce([{ ...live, models: [{ slug: "old-model", efforts: [] }] }])
@@ -221,8 +232,8 @@ it("re-reads a passive same-owner roster and judge catalog on its credential eve
   }), { wrapper: Wrapper });
 
   try {
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(roster).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); await vi.advanceTimersByTimeAsync(1); });
+    expect(roster).toHaveBeenCalledTimes(2);
     expect(judges).toHaveBeenCalledTimes(1);
     expect(view.result.current.roster.data?.verdicts[0]?.name).toBe("old-agent");
     expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("old-model");
@@ -231,7 +242,7 @@ it("re-reads a passive same-owner roster and judge catalog on its credential eve
       emitChange(["credentials:another-user"]);
       await vi.advanceTimersByTimeAsync(1);
     });
-    expect(roster).toHaveBeenCalledTimes(1);
+    expect(roster).toHaveBeenCalledTimes(2);
     expect(judges).toHaveBeenCalledTimes(1);
     expect(view.result.current.roster.data?.verdicts[0]?.name).toBe("old-agent");
     expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("old-model");
@@ -241,7 +252,7 @@ it("re-reads a passive same-owner roster and judge catalog on its credential eve
       await vi.advanceTimersByTimeAsync(1);
     });
     expect(judges).toHaveBeenCalledTimes(2);
-    expect(roster).toHaveBeenCalledTimes(2);
+    expect(roster).toHaveBeenCalledTimes(3);
     expect(view.result.current.roster.data?.verdicts[0]?.name).toBe("fresh-agent");
     expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("fresh-model");
   } finally {
@@ -261,6 +272,8 @@ it("refreshes selected agent and judge models when their credential changes", as
   });
   const agents = vi.spyOn(api, "fetchAgentModels")
     .mockResolvedValueOnce(agentRow("old-agent-model"))
+    // usePickerRoster is not gated on stream ready yet, so ready consumes one catch-up read.
+    .mockResolvedValueOnce(agentRow("old-agent-model"))
     .mockResolvedValueOnce(agentRow("new-agent-model"));
   const judges = vi.spyOn(api, "fetchJudgeCatalog")
     .mockResolvedValueOnce([{ ...live, models: [{ slug: "old-judge-model", efforts: [] }] }])
@@ -271,7 +284,7 @@ it("refreshes selected agent and judge models when their credential changes", as
     judges: useJudgeCatalog("contributor", "key-1"),
   }), { wrapper: Wrapper });
   try {
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.agents.rows.get("codex")?.modelCatalog.choices).toEqual(["old-agent-model"]);
     expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("old-judge-model");
     expect(agents.mock.calls[0]?.[4]).toEqual(["key-1"]);
@@ -279,9 +292,9 @@ it("refreshes selected agent and judge models when their credential changes", as
     await act(async () => { emitChange(["credentials:contributor"]); await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.agents.rows.get("codex")?.modelCatalog.choices).toEqual(["new-agent-model"]);
     expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("new-judge-model");
-    expect(agents).toHaveBeenCalledTimes(2);
+    expect(agents).toHaveBeenCalledTimes(3);
     expect(judges).toHaveBeenCalledTimes(2);
-    expect(agents.mock.calls[1]?.[4]).toEqual(["key-1"]);
+    expect(agents.mock.calls[2]?.[4]).toEqual(["key-1"]);
     expect(judges.mock.calls[1]?.[1]).toBe("key-1");
   } finally {
     view.unmount();
@@ -295,12 +308,13 @@ it("re-reads the judge catalog and the roster when a platform listing refresh la
   const roster = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
   const { client, Wrapper } = liveWrapper();
   const view = renderHook(() => [useJudgeCatalog("contributor"), useAgentRoster("contributor")], { wrapper: Wrapper });
-  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); await vi.advanceTimersByTimeAsync(1); });
   expect(judges).toHaveBeenCalledTimes(1);
-  expect(roster).toHaveBeenCalledTimes(1);
+  // useAgentRoster is not gated on stream ready yet, so ready triggers a catch-up re-read.
+  expect(roster).toHaveBeenCalledTimes(2);
   await act(async () => { emitChange(["platform_models"]); await vi.advanceTimersByTimeAsync(1); });
   expect(judges).toHaveBeenCalledTimes(2);
-  expect(roster).toHaveBeenCalledTimes(2);
+  expect(roster).toHaveBeenCalledTimes(3);
   view.unmount(); client.clear();
 });
 
@@ -319,4 +333,110 @@ it("re-reads the settings vault's roster on an endpoint or platform listing even
   await act(async () => { emitChange(["platform_models"]); await vi.advanceTimersByTimeAsync(1); });
   expect(roster).toHaveBeenCalledTimes(3);
   view.unmount(); client.clear();
+});
+
+it("holds the first judge catalog read until stream ready so a 600 ms open fires one GET", async () => {
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const start = Date.now();
+  const calls: number[] = [];
+  const judges = vi.spyOn(api, "fetchJudgeCatalog").mockImplementation(() => {
+    calls.push(Date.now() - start);
+    return new Promise((resolve) => {
+      setTimeout(() => resolve([live]), 600);
+    });
+  });
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => useJudgeSetup("contributor"), { wrapper: Wrapper });
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(view.result.current.judgeCatalogLoading).toBe(true);
+    expect(view.result.current.judgeCatalogRefusal).toBe("Wait for the judge catalog to load.");
+    expect(judges).toHaveBeenCalledTimes(0);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(70); markReady(); await vi.advanceTimersByTimeAsync(1); });
+    expect(judges).toHaveBeenCalledTimes(1);
+    expect(calls[0]).toBeGreaterThanOrEqual(170);
+    expect(view.result.current.judgeCatalogLoading).toBe(true);
+    expect(view.result.current.judgeCatalogRefusal).toBe("Wait for the judge catalog to load.");
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(judges).toHaveBeenCalledTimes(1);
+    expect(view.result.current.judgeCatalogLoading).toBe(false);
+    expect(view.result.current.judgeCatalogRefusal).toBeNull();
+    expect(view.result.current.judgeSources[0]?.models).toEqual(live.models);
+
+    await act(async () => { emitChange(["endpoints:contributor"]); await vi.advanceTimersByTimeAsync(650); });
+    expect(judges).toHaveBeenCalledTimes(2);
+    await act(async () => { emitChange(["credentials:contributor"]); await vi.advanceTimersByTimeAsync(650); });
+    expect(judges).toHaveBeenCalledTimes(3);
+    await act(async () => { emitChange(["platform_models"]); await vi.advanceTimersByTimeAsync(650); });
+    expect(judges).toHaveBeenCalledTimes(4);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("reports loading while a picked credential catalog waits for stream ready and while retrying an error", async () => {
+  const usable = {
+    id: "key-1",
+    provider: "anthropic",
+    kind: "api_key" as const,
+    label: "Key 1",
+    usable: true,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    lastFour: "1234",
+    status: "active" as const,
+  };
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([usable] as unknown as Awaited<ReturnType<typeof api.fetchCredentials>>);
+  vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  let resolveRetry: ((rows: JudgeSourceCatalog[]) => void) | undefined;
+  const judges = vi.spyOn(api, "fetchJudgeCatalog")
+    .mockRejectedValueOnce(new Error("boom"))
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve; }))
+    .mockResolvedValue([live]);
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => useJudgeSetup("contributor"), { wrapper: Wrapper });
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); markReady(); await vi.advanceTimersByTimeAsync(1); });
+    expect(judges).toHaveBeenCalledTimes(1);
+    expect(view.result.current.judgeCatalogLoading).toBe(false);
+    expect(view.result.current.judgeCatalogError?.message).toBe("boom");
+    expect(view.result.current.judgeCatalogRefusal).toBe("Retry the judge catalog before launching.");
+
+    let retryPromise: Promise<unknown> | undefined;
+    await act(async () => {
+      retryPromise = view.result.current.retryJudgeCatalog();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(view.result.current.judgeCatalogLoading).toBe(true);
+    expect(view.result.current.judgeCatalogRefusal).toBe("Wait for the judge catalog to load.");
+
+    await act(async () => {
+      resolveRetry?.([live]);
+      await retryPromise;
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(view.result.current.judgeCatalogLoading).toBe(false);
+    expect(view.result.current.judgeCatalogRefusal).toBeNull();
+
+    // Selecting the backend picks key-1, whose first cold read starts only after its microtask/ready release.
+    act(() => { view.result.current.pickJudgeBackend("claude-code"); });
+    expect(view.result.current.judgeCredentialId).toBe("key-1");
+    expect(view.result.current.judgeCatalogLoading).toBe(true);
+    expect(view.result.current.judgeCatalogRefusal).toBe("Wait for the judge catalog to load.");
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.judgeCatalogLoading).toBe(false);
+    expect(view.result.current.judgeCatalogRefusal).toBeNull();
+    expect(judges.mock.calls.at(-1)?.[1]).toBe("key-1");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
 });
