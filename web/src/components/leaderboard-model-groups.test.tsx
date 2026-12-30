@@ -290,6 +290,33 @@ it("offers a group round's Complete only to a reader who may run the benchmark, 
   expect(within(dataset).getByRole("button", { name: "Complete this round (1 task)" })).toBeEnabled();
 });
 
+it("keeps the requested ascending score order within a role, including unfinished groups", async () => {
+  modelUrl();
+  window.history.replaceState(null, "", "/?group_by=role&leaderboard_models_sort=mean_score%3Adesc");
+  const workflows = { modes: ["team"], roles: ["builder"], label_keys: [], steps: [], counts: { team: 3 } };
+  const team = { label: "Builder lineup", seats: [{ name: "builder-01", role: "builder" }] };
+  const high = row({ rank: 1, mean_score: 0.8, competitor_kind: "team", team });
+  const low = row({ model_group_id: SECOND, model_group_name: "Lower score", rank: 2, mean_score: 0.4, competitor_kind: "team", team });
+  const unfinished = row({ model_group_id: ID, model_group_name: "Unfinished", rank: null, mean_score: 0.2,
+    completed_rounds: 0, covered_tasks: 1, unfinished: true, competitor_kind: "team", team });
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings")) return settings({ workflows });
+    const ascending = new URL(url, "http://localhost").searchParams.get("sort") === "mean_score:asc";
+    return page({ workflows, items: ascending ? [unfinished, low, high] : [high, low, unfinished], total: 3, incomplete: [unfinished] });
+  });
+
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  fireEvent.click(within(table).getByRole("button", { name: "Mean score, sorted descending" }));
+  await waitFor(() => {
+    const sortedTable = within(screen.getByRole("table", { name: "Ranked configurations" }));
+    const role = sortedTable.getByRole("rowheader", { name: "builder · 1 lineup" }).closest("tbody")!;
+    const names = within(role).getAllByRole("row").slice(1).map((entry) => within(entry).getAllByRole("cell")[1].textContent);
+    expect(sortedTable.getByRole("button", { name: "Mean score, sorted ascending" }).closest("th")).toHaveAttribute("aria-sort", "ascending");
+    expect(names).toEqual(["Unfinished", "Lower score", "Reliable model"]);
+  });
+  expect(setupReads(fetch).some(([url]) => new URL(String(url), "http://localhost").searchParams.get("sort") === "mean_score:asc")).toBe(true);
+});
+
 it("keeps a ranked mean at four digits when an unranked group's mean so far matches it", /** Only ranks share a displayed mean; an unfinished row holds none. */ async () => {
   modelUrl();
   const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, completed_rounds: 0, covered_tasks: 1, pass_at_k: {}, unfinished: true });

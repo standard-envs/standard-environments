@@ -37,6 +37,7 @@ export function WorkflowTableRows<T>({ rows, competitor, render, groupBy, step, 
           {group.key === "unscored" && groupBy === "score_bucket" ? "Unscored" : group.key}
           {` · ${lineups} ${lineups === 1 ? "lineup" : "lineups"}`}
         </th></tr>
+        {/* Restore the requested page order inside the bucket, including unfinished rows. */}
         {group.rows.sort((a, b) => a.index - b.index).map(({ row, index }) => render(row, index))}
       </tbody>;
     })}
