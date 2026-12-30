@@ -12,7 +12,11 @@ import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-roun
 import { EndRun } from "@/components/workflow-runs";
 import { refinementKeys, type RefinementOutcomes, type RefinementRound, type RefinementRun, type WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
-import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
+import {
+  formatWorkflowGatewayCost,
+  formatWorkflowRunCostParts,
+  formatWorkflowRunDuration,
+} from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 
 import { workflowRoundHref, workflowRunHref } from "../workflow-addresses";
@@ -63,6 +67,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
   const client = useQueryClient();
   const costs = formatWorkflowRunCostParts(run);
   if (formatWorkflowGatewayCost(run.gateway_cost) !== null) costs[0] = `gateway ${costs[0]}`;
+  const duration = formatWorkflowRunDuration(run);
   /** The owner's button on one round, where the round's record offers it. */
   const retry = (round: RefinementRound) =>
     owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} disabled={disabled} /> : null;
@@ -102,14 +107,17 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           <RunActions userId={userId} run={run} record={record} disabled={disabled} />
         ) : null}
       </div>
+      <p className="min-w-0 break-words font-mono text-[10.5px] text-faint">
+        {duration !== null ? `${duration} · ` : ""}
+        {counted(run.session_count, "session")}
+        {run.total_tokens !== null ? ` · ${run.total_tokens.toLocaleString()} tokens` : ""}
+        {costs.map((part) => ` · ${part}`).join("")}
+      </p>
       <details className="text-[11px]">
         <summary className="cursor-pointer text-accent">Usage</summary>
-        <p className="font-mono text-[10.5px] text-faint">
+        <p className="min-w-0 break-words font-mono text-[10.5px] text-faint">
           {formatViewerTimestamp(run.ended_at ?? run.started_at)}
           {run.ended_at === null ? ` · updated ${formatViewerTimestamp(run.last_event_at)}` : ""}
-          {` · ${counted(run.session_count, "session")}`}
-          {run.total_tokens !== null ? ` · ${run.total_tokens.toLocaleString()} tokens` : ""}
-          {costs.map((part) => ` · ${part}`).join("")}
         </p>
       </details>
       {unsent ? (

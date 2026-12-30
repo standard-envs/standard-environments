@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1933-run-row-header-duration-usage"
+  at: "2026-12-30T19:39:44.390669Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1400-1520 and 2630-2780 and checked edited run-row and run-header paragraphs against retained-metrics.ts, workflow-page-run.tsx, and workflow-run.tsx; rest of file was not re-read."
+  details: "Updated level-3 run row and level-4 run header descriptions for visible run length (formatWorkflowRunDuration/formatDuration), session count, tokens, and cost, keeping Usage for full local timestamps (STA-1933)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1933-run-row-header-duration-usage"
+  at: "2026-12-30T19:39:46.602324Z"
+  kind: reread
+  status: pass
+  method: "Read lines 78-90 and 380-405 and checked edited level-3 run row summary against tasks.json (tasks-agent-traces-live-run-p, tasks-agent-traces-workflow-page-status-p) and test_docs_seed_content.py; rest of file was not re-read."
+  details: "Updated level-3 run row summary for visible length, session count, tokens, and cost plus Usage disclosure for full local timestamps (STA-1933)."

@@ -257,9 +257,44 @@ it("keeps the ended time relative when a run has ended", async () => {
     vi.fn(async () => Response.json(makeRun({ ended_at: endedAt }))),
   );
   renderRun();
-  expect(await screen.findByText(/^2026-12-2[12] · 1 session/)).toHaveTextContent(
-    "ended 2m ago",
+  const header = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(header).toHaveTextContent("5:00 · ended 2m ago");
+});
+
+it("shows open run length from last_event_at and omits invalid or reversed lengths", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(
+        makeRun({
+          started_at: "2026-12-22T00:00:00Z",
+          last_event_at: "2026-12-22T01:45:00Z",
+          ended_at: null,
+        }),
+      ),
+    ),
   );
+  renderRun();
+  const openHeader = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(openHeader).toHaveTextContent("estimated $0.04 · 1:45:00 · updated ");
+
+  cleanup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(
+        makeRun({
+          started_at: "2026-12-22T02:00:00Z",
+          last_event_at: "2026-12-22T01:00:00Z",
+          ended_at: "2026-12-22T01:30:00Z",
+        }),
+      ),
+    ),
+  );
+  renderRun();
+  const badHeader = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(badHeader).not.toHaveTextContent(/NaN|-\d+:\d+/);
+  expect(badHeader).toHaveTextContent(/estimated \$0\.04 · ended /);
 });
 
 it("shows each session's last event date and clock time in the sessions list", async () => {

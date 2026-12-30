@@ -364,6 +364,7 @@ def test_tasks_guide_describes_live_workflow_run_page():
     assert "Loading workflow run…" in run
     assert "This workflow run was not found." in run
     assert "Could not load this workflow run." in run
+    assert "its length (from start to end, or to its last event while open)" in run
     assert "?session=<session_id>" in sessions
     assert "later run updates do not switch your selected lane" in sessions
     assert "once it finishes and is stored, not token by token" in stream
@@ -2316,7 +2317,8 @@ def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
         _block("tasks", "tasks-agent-traces-workflow-page-status-p")["content"]
     )
     for phrase in (
-        "Open Usage to see the full local time",
+        "lists its length (from start to end, or to its last event while open)",
+        "Open Usage to see the full local time and the last update for an open run.",
         "available gateway and estimated costs",
         "Status follows this order:",
         "Importing the run's traces",

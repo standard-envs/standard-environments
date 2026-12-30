@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { formatUsd } from "@/lib/utils";
+import { formatDuration, formatUsd } from "@/lib/utils";
 import type { GatewayCostSummary, RetainedMetrics } from "@/contracts";
 
 export type { RetainedMetrics } from "@/contracts";
@@ -71,6 +71,18 @@ export function formatWorkflowRunCostParts(run: {
   return run.estimated_cost_usd !== null
     ? [`estimated ${formatRecordedCost(run.estimated_cost_usd)}`]
     : [];
+}
+
+/** Format run length from start to end (or last event when open); null when invalid or negative. */
+export function formatWorkflowRunDuration(run: {
+  readonly started_at: string;
+  readonly ended_at: string | null;
+  readonly last_event_at: string;
+}): string | null {
+  const start = Date.parse(run.started_at);
+  const end = Date.parse(run.ended_at ?? run.last_event_at);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
+  return formatDuration(end - start);
 }
 
 /** Format a retained cost: an estimate prints bare like a recorded total, with optional coverage. */

@@ -3,6 +3,7 @@ import {
   formatMeasuredUsage,
   formatWorkflowGatewayCost,
   formatWorkflowRunCostParts,
+  formatWorkflowRunDuration,
   leaderboardRetainedCostLabel,
   retainedCostLabel,
   retainedMetricsSchema,
@@ -221,5 +222,69 @@ describe("workflow gateway cost formatting", () => {
       }),
     ).toEqual(["estimated $0.00"]);
     expect(formatWorkflowRunCostParts({ estimated_cost_usd: null })).toEqual([]);
+  });
+});
+
+describe("workflow run duration formatting", () => {
+  it("uses ended_at for closed runs and last_event_at for open runs via formatDuration", () => {
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "2026-12-26T02:00:00Z",
+        last_event_at: "2026-12-26T03:45:00Z",
+        ended_at: "2026-12-26T03:30:00Z",
+      }),
+    ).toBe("1:30:00");
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "2026-12-26T02:00:00Z",
+        last_event_at: "2026-12-26T03:45:00Z",
+        ended_at: null,
+      }),
+    ).toBe("1:45:00");
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "2026-12-26T02:00:00Z",
+        last_event_at: "2026-12-27T05:03:05Z",
+        ended_at: null,
+      }),
+    ).toBe("27:03:05");
+  });
+
+  it("handles zero duration and returns null for negative or invalid timestamps", () => {
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "2026-12-26T02:00:00Z",
+        last_event_at: "2026-12-26T02:00:00Z",
+        ended_at: "2026-12-26T02:00:00Z",
+      }),
+    ).toBe("0ms");
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "2026-12-26T02:00:00Z",
+        last_event_at: "2026-12-26T01:59:59Z",
+        ended_at: null,
+      }),
+    ).toBeNull();
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "2026-12-26T02:00:00Z",
+        last_event_at: "2026-12-26T03:00:00Z",
+        ended_at: "2026-12-26T01:59:00Z",
+      }),
+    ).toBeNull();
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "not-a-date",
+        last_event_at: "2026-12-26T03:00:00Z",
+        ended_at: null,
+      }),
+    ).toBeNull();
+    expect(
+      formatWorkflowRunDuration({
+        started_at: "2026-12-26T02:00:00Z",
+        last_event_at: "invalid",
+        ended_at: null,
+      }),
+    ).toBeNull();
   });
 });

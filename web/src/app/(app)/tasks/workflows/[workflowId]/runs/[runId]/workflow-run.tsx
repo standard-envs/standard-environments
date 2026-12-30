@@ -27,7 +27,11 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useMarkContent } from "@/lib/page-reads";
-import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
+import {
+  formatWorkflowGatewayCost,
+  formatWorkflowRunCostParts,
+  formatWorkflowRunDuration,
+} from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
@@ -252,6 +256,7 @@ function WorkflowRunBody({
   if (!run.data) return <StatusLine text="Loading workflow run…" />;
 
   const sourceUrl = safeSourceUrl(run.data.source_url);
+  const duration = formatWorkflowRunDuration(run.data);
   const rows = sessionRows(
     stream.sessionState
       ? sessions.map((session) =>
@@ -296,7 +301,7 @@ function WorkflowRunBody({
           <h1 className="text-[15px] font-medium">{run.data.name}</h1>
           <RunStatusChip ended={run.data.ended_at !== null} />
           {collected ? <span className="font-mono text-[10.5px] text-muted">{run.data.lane}</span> : null}
-          <span className="font-mono text-[10.5px] text-faint">
+          <span className="min-w-0 break-words font-mono text-[10.5px] text-faint">
             {formatViewerDate(run.data.started_at)}
             {" · "}
             {run.data.session_count === 1 ? "1 session" : `${run.data.session_count} sessions`}
@@ -306,6 +311,7 @@ function WorkflowRunBody({
               ? ` · ${run.data.total_tokens.toLocaleString()} tokens`
               : ""}
             {formatWorkflowRunCostParts(run.data).map((part) => ` · ${part}`).join("")}
+            {duration !== null ? ` · ${duration}` : ""}
             {" · "}
             {run.data.ended_at
               ? `ended ${formatRelative(run.data.ended_at)}`
