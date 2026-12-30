@@ -1,0 +1,73 @@
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:37:22.673019Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Run scores passages with HeldRounds.tasks_for_access, member_task, stored coverage, the worker's audience loop, watches, startup query and the existing Zero read. Other sections were not reverified."
+  details: "Explain individual stored grants, task checks against the launched slot, account withdrawal and recovery of missing share grants."
+- note: "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:37:22.673019Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Run scores passages with HeldRounds.tasks_for_access, member_task, stored coverage, the worker's audience loop, watches, startup query and the existing Zero read. Other sections were not reverified."
+  details: "Explain individual stored grants, task checks against the launched slot, account withdrawal and recovery of missing share grants."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:37:22.673019Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Run scores passages with HeldRounds.tasks_for_access, member_task, stored coverage, the worker's audience loop, watches, startup query and the existing Zero read. Other sections were not reverified."
+  details: "Explain individual stored grants, task checks against the launched slot, account withdrawal and recovery of missing share grants."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:37:22.673019Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Run scores passages with HeldRounds.tasks_for_access, member_task, stored coverage, the worker's audience loop, watches, startup query and the existing Zero read. Other sections were not reverified."
+  details: "Explain individual stored grants, task checks against the launched slot, account withdrawal and recovery of missing share grants."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:37:22.673019Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Run scores passages with HeldRounds.tasks_for_access, member_task, stored coverage, the worker's audience loop, watches, startup query and the existing Zero read. Other sections were not reverified."
+  details: "Explain individual stored grants, task checks against the launched slot, account withdrawal and recovery of missing share grants."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:37:27.486406Z"
+  kind: reread
+  status: pass
+  method: "Read the Run scores passage against custom-benchmarks.json and the worker and route checks. Other guides and sections were not reverified."
+  details: "The guide describes the individual recipient check and access to changed versions."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:41:46.036412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Run scores, stored_benchmark_rounds, benchmark_rounds, tasks_for_access, member_task, authorizedRounds and priority 3. No matches. These notes depend on changed notes and were not otherwise read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:41:46.036412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Run scores, stored_benchmark_rounds, benchmark_rounds, tasks_for_access, member_task, authorizedRounds and priority 3. No matches. These notes depend on changed notes and were not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:41:46.036412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Run scores, stored_benchmark_rounds, benchmark_rounds, tasks_for_access, member_task, authorizedRounds and priority 3. No matches. These notes depend on changed notes and were not otherwise read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:41:46.036412Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Run scores, stored_benchmark_rounds, benchmark_rounds, tasks_for_access, member_task, authorizedRounds and priority 3. No matches. These notes depend on changed notes and were not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-870-fix-sharee"
+  at: "2026-12-30T19:41:49.395067Z"
+  kind: reread
+  status: pass
+  method: "Compared the rounds and stored task checks at lines 190\u2013218 and 2298\u20132311 against checked_stored_rounds, viewer_may_read_stored_page, member_task and the worker. No other section reverified."
+  details: "The public check and separation of counted versions still apply. ADR-0126 describes individual grants."
