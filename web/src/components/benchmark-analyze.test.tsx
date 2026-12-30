@@ -45,7 +45,7 @@ function ownReads() {
 it("uses complete Zero rows and checks the submitter without an ownership GET", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   synced.runGroups = RECORDED_RUN_GROUPS.map((groupId, index) => ({
-    groupId, summary: { group_id: groupId, submitted_by: index === 0 ? "foreign-owner" : "dev-contributor" },
+    groupId, submittedBy: index === 0 ? "foreign-owner" : "dev-contributor", active: false,
   }));
   mount("custom");
   await openAnalyze();
