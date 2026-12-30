@@ -1007,10 +1007,12 @@ own (`_starts_work`) and emits the caller's `refinement_evals` notice.
 The tab keeps the draft, the exact request sent and the started child for each viewer and eval,
 and checks each saved field on reload. A damaged field falls back to its empty value; a draft
 without a readable request ID starts afresh. Editing a pick or a limit gives the draft a new
-request ID, and so does a refused first press. A request without an answer stays until it gets
-one or the user presses **Start over**, also when repeating it is refused. A kept request or
-child shows even while the form cannot be read; a 404 hides the panel. After a child has
-started, **Resume again** offers the form again with a new request ID.
+request ID, and so does a refused first press. An edit also clears the refusal shown. A pick that
+is no longer offered shows as Unavailable and blocks submission until the owner chooses again.
+A request without an answer stays until it gets one or the user presses **Start over**, also
+when repeating it is refused. A kept request or child shows even while the form cannot be read;
+a 404 hides the panel. After a child has started, **Resume again** offers the form again with a
+new request ID.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the

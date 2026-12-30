@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { createQueryClient } from "@/lib/query-client";
 
 import { EVAL, evalDocument } from "../eval-records.test-support";
 import { EvalPageView } from "./eval-page";
@@ -100,12 +101,14 @@ function setup({
   resumeBody = resumePayload(),
   credentials = () => Response.json(credentialsBody()),
   onResume,
+  queryClient,
 }: {
   evalOverrides?: Record<string, unknown>;
   resumeStatus?: number;
   resumeBody?: unknown;
   credentials?: (lane: string | null) => Response | Promise<Response>;
   onResume?: (body: Record<string, unknown>) => Response | Promise<Response>;
+  queryClient?: ReturnType<typeof createQueryClient>;
 } = {}) {
   const sent: Record<string, unknown>[] = [];
   const state = { resumeStatus, resumeBody, credentials };
@@ -136,7 +139,7 @@ function setup({
     if (pathname.endsWith(`/refinement/workflows/${WORKFLOW}/credentials`)) return state.credentials(searchParams.get("lane"));
     throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
   }));
-  const { client, Wrapper } = liveWrapper();
+  const { client, Wrapper } = liveWrapper(queryClient);
   render(<EvalPageView evalId={EVAL} />, { wrapper: Wrapper });
   return { client, sent, state };
 }
@@ -507,6 +510,45 @@ it("sends a new id after a refused first press, so a pick withdrawn since can't 
   expect(sent[1].id).not.toBe(sent[0].id);
 });
 
+it("holds a pick withdrawn during a refused press, though the sign-ins were just read and no live event comes", async () => {
+  const user = userEvent.setup();
+  const { sent, state } = setup({
+    queryClient: createQueryClient(),
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => {
+      state.credentials = () => Response.json(credentialsBody({
+        credentials: [{ credential_id: FIRST_KEY, label: "First", kind: "oauth_subscription", provider: "openai" }],
+      }));
+      return new Response(JSON.stringify({ detail: "This key can't be used." }), { status: 409 });
+    },
+  });
+  await user.selectOptions(await screen.findByLabelText("Builder sign-in or key"), SECOND_KEY);
+  expect(screen.getByRole("option", { name: /^Second/ })).toBeInTheDocument();
+  await user.click(await ready("Resume mapping"));
+  await screen.findByText("This key can't be used.");
+  expect(await screen.findByText("Choose an available sign-in or key.")).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /^Second/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resume mapping" })).toBeDisabled();
+  expect(sent).toHaveLength(1);
+});
+
+it.each([
+  ["pick", (user: ReturnType<typeof userEvent.setup>) => user.selectOptions(screen.getByLabelText("Builder sign-in or key"), SECOND_KEY)],
+  ["limit", (user: ReturnType<typeof userEvent.setup>) => user.clear(screen.getByLabelText("Map workflow"))],
+] as const)("takes a refusal away once a %s is edited, since it was about the earlier request", async (_, change) => {
+  const user = userEvent.setup();
+  setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => new Response(JSON.stringify({ detail: "This key can't be used." }), { status: 409 }),
+  });
+  await user.click(await ready("Resume mapping"));
+  await screen.findByText("This key can't be used.");
+  await ready("Resume mapping");
+  await change(user);
+  expect(screen.queryByText("This key can't be used.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resume mapping" })).toBeEnabled();
+});
+
 it("keeps the unanswered request when repeating it is refused, and says why", async () => {
   const user = userEvent.setup();
   const answers = [503, 409, 200];
@@ -563,12 +605,17 @@ it("resumes on the saved sign-ins when the form names no workflow", async () => 
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 });
 
-it("shows a saved pick that is no longer offered as not picked, and doesn't send it", async () => {
+it("holds Resume on a saved pick that is no longer offered, until the owner chooses again", async () => {
   const user = userEvent.setup();
   const gone = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   window.sessionStorage.setItem(SLOT, JSON.stringify({ id: SAVED_ID, values: {}, picks: { builder: gone }, submitted: null, startedId: null }));
   const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }) });
-  expect(await screen.findByLabelText("Builder sign-in or key")).toHaveDisplayValue("Your default: First");
+  const select = await screen.findByLabelText("Builder sign-in or key");
+  expect(select).toHaveDisplayValue("Unavailable");
+  expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resume mapping" })).toBeDisabled();
+  await user.selectOptions(select, "");
+  expect(screen.queryByRole("option", { name: "Unavailable" })).not.toBeInTheDocument();
   await user.click(await ready("Resume mapping"));
-  await waitFor(() => expect(sent).toEqual([{ id: SAVED_ID }]));
+  await waitFor(() => expect(sent).toEqual([{ id: expect.any(String) }]));
 });

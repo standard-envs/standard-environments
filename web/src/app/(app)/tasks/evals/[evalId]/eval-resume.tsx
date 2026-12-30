@@ -137,8 +137,6 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
   useEffect(() => store(slot, kept), [slot, kept]);
   /** Change what is kept. */
   const change = (patch: Partial<Kept>) => update((was) => ({ ...was, ...patch }));
-  /** Change what will be sent, under a new id: the service answers a known id with the eval it already started. */
-  const edit = (patch: Partial<Kept>) => change({ ...patch, id: crypto.randomUUID() });
   const client = useQueryClient();
   const action = form.actions.find((each) => each.id === "resume");
   const canOffer = Boolean(action && form.warning && !form.refused);
@@ -164,8 +162,17 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
         update((was) => (was.submitted?.id === sent.id ? { ...was, id: nextId, submitted: null } : was));
       }
       void client.invalidateQueries({ queryKey: refinementKeys.evalResumeForm(userId, evalId) });
+      // The live reads stop while a request is out, so a key withdrawn meanwhile may still be listed.
+      void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId ?? "") });
     },
   });
+
+  /** Change what will be sent, under a new id: the service answers a known id with the eval it already started.
+   *  A refusal shown was about the earlier request, so it goes. */
+  const edit = (patch: Partial<Kept>) => {
+    resume.reset();
+    change({ ...patch, id: crypto.randomUUID() });
+  };
 
   const orderedRoles = form.roles
     ? [
@@ -177,11 +184,13 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     const { cli, model, effort } = form.roles![name];
     const cliName = CLI_LABELS[cli] ?? plain(cli);
     const signIn = signInOf(credentials.data, { role: name, cli, cliName, lane, workflowName: workflowName ?? "this workflow" });
-    const picked = signIn?.offered.find((each) => each.credential_id === kept.picks[name])?.credential_id ?? "";
+    const picked = (signIn && kept.picks[name]) ?? "";
+    const gone = Boolean(picked && !signIn?.offered.some((each) => each.credential_id === picked));
+    const problem = gone ? "Choose an available sign-in or key." : picked ? null : signIn?.problem;
     const runsOn = [cliName, model, effort].filter(Boolean).join(" · ");
-    return { name, label: ROLE_LABELS[name] ?? plain(name), runsOn, signIn, picked };
+    return { name, label: ROLE_LABELS[name] ?? plain(name), runsOn, signIn, picked, gone, problem };
   });
-  const missing = roleRows.flatMap(({ label, signIn, picked }) => (!picked && signIn?.problem ? [label.toLowerCase()] : []));
+  const missing = roleRows.flatMap(({ label, problem }) => (problem ? [label.toLowerCase()] : []));
   const fields = form.fields.filter((field) => LIMIT_FIELDS.has(field.name));
   const fieldProblems = fields.flatMap((field) => {
     const raw = kept.values[field.name];
@@ -294,7 +303,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
                 <Failure text="Could not load your sign-ins and keys." onRetry={() => void credentials.refetch()} />
               ) : null}
               <ul className="divide-y divide-border">
-                {roleRows.map(({ name, label, runsOn, signIn, picked }) => (
+                {roleRows.map(({ name, label, runsOn, signIn, picked, gone, problem }) => (
                   <li key={name} className="grid gap-2 py-2 sm:grid-cols-[5rem_minmax(0,1fr)_minmax(11rem,14rem)] sm:items-center">
                     <span className="font-medium">{label}</span>
                     <span className="min-w-0 break-words text-muted">{runsOn}</span>
@@ -306,6 +315,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
                         onChange={(event) => edit({ picks: { ...kept.picks, [name]: event.target.value } })}
                       >
                         <option value="">{signIn.unpicked}</option>
+                        {gone ? <option value={picked} disabled>Unavailable</option> : null}
                         {signIn.offered.map((each) => (
                           <option key={each.credential_id} value={each.credential_id}>
                             {credentialLabel(each)}
@@ -315,8 +325,8 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
                     ) : picking && credentials.isPending ? (
                       <span className="font-mono text-[11px] text-faint">Loading sign-ins…</span>
                     ) : null}
-                    {signIn?.problem && !picked ? (
-                      <p className="text-[11.5px] text-warn sm:col-span-2 sm:col-start-2">{signIn.problem}</p>
+                    {problem ? (
+                      <p className="text-[11.5px] text-warn sm:col-span-2 sm:col-start-2">{problem}</p>
                     ) : null}
                   </li>
                 ))}

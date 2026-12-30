@@ -1,0 +1,6 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1898-creds"
+  at: "2026-12-30T09:44:56.416147Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on what the Resume panel's tab keeps against ResumePanel in eval-resume.tsx (edit, the mutation's handlers, roleRows, blocked, EvalResume's 404). Other sections were not rechecked."
