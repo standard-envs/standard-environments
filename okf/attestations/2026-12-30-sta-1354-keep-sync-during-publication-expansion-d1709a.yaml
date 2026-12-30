@@ -82,3 +82,10 @@
   status: pass
   method: "Read the sentences on an in-place change and a copy that lost its permissions against converge and revoke_statements in zero_publication.py and the back-to-back converge run. The rest of the note was not re-read."
   details: "STA-1354: how to repair added data that never copied."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:01:00.917047Z"
+  kind: reread
+  status: pass
+  method: "Read the new consequence on late updates against the four paired runs and the 51 s copy run recorded for this ticket on 2026-12-30. The other sections are unchanged since the previous reread."
+  details: "STA-1354: updates can arrive late while Zero copies."
