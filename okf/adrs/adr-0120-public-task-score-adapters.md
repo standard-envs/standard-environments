@@ -124,6 +124,11 @@ artifacts:
   `valid_grade = true`, so no eligibility filter is needed. No numeric runtime
   column is published.
 
+`whatworkedbench` reads `results/agent_results.json` and selects the
+`job_id` values for the eight-measurement budget. It averages
+`score.effect_recovery` by `instance` and `model`, including published
+zeros for failed submissions. The artifact covers six of 36 workflows.
+
 `goldibench` (`episodes_paper.parquet`) is skipped: its `task_id` values
 (`b000`, ...) collide across apps and levels against canonical IDs
 (`b1-blender-b000-L1`, ...), program-channel rows lack `seconds` while GUI
@@ -157,10 +162,14 @@ Two verified multi-file general Parquet sources are registered:
   leaves the 6 fixed-count environments (`balancebeam3d`, `basemotion3d`,
   `dynpusht2d`, `pushpullhook2d`, `rearrange3d`, `sweepintodrawer3d`) unchanged.
 
-Three multi-file general candidates are skipped to avoid bespoke decoders:
+`wildbench` reads the `*.json` files under
+`eval_results/v2.0625/score.v2/eval=gpt-4o-2024-05-13`. It groups
+`score` by `session_id` and `model_test` and scales the 1–10 range to [0, 1].
 
-- `multiverse` (`submissions/v1.1.0/*.json`): `tasks` is a nested dict keyed
-  by task ID with the model ID only at top-level `entry.id`.
+The task registry omits three sources that require different decoders.
+
+- `multiverse` stores task IDs as keys under `tasks` and model names in
+  `entry.model.name` outside that object. The benchmark adapter reads totals.
 - `dolphinbench` (`results/<harness>/<model>/<memory>/<persona>/tests.json`):
   harness, model, memory, and persona appear only in directory path segments,
   and `tests[].id` omits the persona prefix.
@@ -196,8 +205,7 @@ plus optional split rows, no `task_name`) directly consumable by
 names: each entry becomes one row carrying its key as `model`, and the flag
 rejects a `records_key` or a file that is not JSON or YAML.
 
-Four verified general benchmark-level sources are registered from full pinned
-artifacts:
+The benchmark registry uses these pinned artifacts.
 
 - `facebook/BigOBench` reads `docs/data/model_results_for_leaderboard.json`
   (`bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9`) with `model_key_is_row_key`,
@@ -221,6 +229,13 @@ artifacts:
   two blank-model rows (`skip_blank_models = True`), averages duplicate model
   submissions, and emits `split_name = ""` alongside `level1`, `level2`, and
   `level3` with no runtime column.
+- `multiverse` reads `submissions/v1.1.0/*-bare.json` and divides
+  `summary.Average.passed` by 400 validation tasks for each `entry.model.name`.
+- `screenspot-pro` reads `results.overall.avg` from each model key in
+  `results/screenspot_pro.json`.
+- `swtbench` selects `table_type = "verified"` in `docs/runs.csv` and divides
+  `success_rate` by 100. It averages rows with the same `model_details`
+  label across methods. These labels include configuration variants.
 
 Six general candidates were audited and skipped:
 

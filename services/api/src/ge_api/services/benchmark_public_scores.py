@@ -605,6 +605,12 @@ _AGENTVQA_REVISION = "f3f353d887b1b2c5e683dd983ff2da379e3b82a7"
 _AGENTVQA_RESULTS = "docs/assets/results.csv"
 _BIGOBENCH_REVISION = "bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9"
 _BIGOBENCH_RESULTS = "docs/data/model_results_for_leaderboard.json"
+_MULTIVERSE_REVISION = "979f2b1f1404648eabd50f2f5b92f8a3011acf7c"
+_MULTIVERSE_RESULTS = "submissions/v1.1.0"
+_SCREENSPOT_PRO_REVISION = "6b9262b785f66f5ba12ad4627dc36bbdfe874374"
+_SCREENSPOT_PRO_RESULTS = "results/screenspot_pro.json"
+_SWTBENCH_REVISION = "be12d4c8e7a5315a6bd60b0cad72736e96a4af3e"
+_SWTBENCH_RESULTS = "docs/runs.csv"
 
 BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
     (
@@ -706,6 +712,60 @@ BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
                 },
                 score_scale=ScoreScale(0.0, 1.0),
                 skip_blank_models=True,
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="multiverse",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://github.com/multiverse-benchmark/multiverse-benchmark.github.io/"
+                f"tree/{_MULTIVERSE_REVISION}/{_MULTIVERSE_RESULTS}"
+            ),
+            source_revision=_MULTIVERSE_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_MULTIVERSE_RESULTS,
+            notes="Bare harness results on 400 MultiVerse v1.1.0 validation tasks.",
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="entry.model.name",
+                score_col="summary.Average.passed",
+                score_scale=ScoreScale(0.0, 400.0),
+                file_glob="*-bare.json",
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="screenspot-pro",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://raw.githubusercontent.com/gui-agent/grounding-leaderboard/"
+                f"{_SCREENSPOT_PRO_REVISION}/{_SCREENSPOT_PRO_RESULTS}"
+            ),
+            source_revision=_SCREENSPOT_PRO_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_SCREENSPOT_PRO_RESULTS,
+            notes="Overall ScreenSpot-Pro accuracy by leaderboard entry.",
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="model",
+                score_col="results.overall.avg",
+                model_key_is_row_key=True,
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="swtbench",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://raw.githubusercontent.com/logic-star-ai/swt-bench/"
+                f"{_SWTBENCH_REVISION}/{_SWTBENCH_RESULTS}"
+            ),
+            source_revision=_SWTBENCH_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_SWTBENCH_RESULTS,
+            notes="Verified success percentages averaged by model_details.",
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="model_details",
+                score_col="success_rate",
+                score_scale=ScoreScale(0.0, 100.0),
+                eligibility_col="table_type",
+                eligible_values=frozenset({"verified"}),
             ),
         ),
     )

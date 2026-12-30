@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/sta-1350-scores-wave-3"
+  at: "2026-12-30T21:48:34.697222Z"
+  kind: reread
+  status: pass
+  method: "Compared the task and benchmark registry entries, adapter field selection, scales, and CLI input paths with the five pinned artifacts, extraction fixtures and settings-admin guide. Rechecked the source sections of ADR-0120. Did not reverify storage or rollups."

@@ -14,6 +14,7 @@ from ge_api.services.public_score_adapters import (
     PublicScoreFieldMap,
     PublicScoreSource,
     RuntimeUnit,
+    ScoreScale,
     ScoreUnit,
     resolve_public_score_adapter,
 )
@@ -92,6 +93,8 @@ _LONGTAIL_SWE_REVISION = "dfd6075c56b7841b9c254cc70a57e39c1df0076c"
 _OTEL_REVISION = "e2c2b1e7e8e8652db00577155494d7404852a625"
 _ROBOCODE_REVISION = "7dec3d08af944eed88f8529d030a5e531a21f5b2"
 _WEBARENA_PRO_REVISION = "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0"
+_WHATWORKED_REVISION = "ddb68ea0f59965d2270b0334ed1fb1b4de56dd8c"
+_WILDBENCH_REVISION = "d6b8dcaf377d173d031980f97c16e1a82618c03d"
 _BIGCODEBENCH_HARD_RESULTS = (
     "adapters/bigcodebench_hard/results_collection/"
     "result_harbor_trial1_2025-12-24__14-21-58.json"
@@ -135,6 +138,25 @@ _ROBOCODE_VARIABLE_ENVS = (
     "transport3d",
 )
 _WEBARENA_PRO_RESULTS = "metadata/selected.jsonl"
+_WHATWORKED_RESULTS = "results/agent_results.json"
+_WILDBENCH_RESULTS = "eval_results/v2.0625/score.v2/eval=gpt-4o-2024-05-13"
+# Eligibility uses strings, so select the eight-measurement budget by job ID.
+_WHATWORKED_JOBS = frozenset(
+    job
+    for task in ("astronaut", "co2", "concrete", "scifact", "spambase", "wine")
+    for job in (
+        f"{task}_code_b8_r0",
+        f"{task}_code_b8_r1",
+        f"main_{task}_b8_r1",
+        f"main_{task}_b8_r2",
+    )
+) | frozenset(
+    {
+        "astronaut_code_b8_r0_sched1",
+        "co2_code_b8_r0_sched1",
+        "scifact_code_b8_r0_sched1",
+    }
+)
 _BIGCODEBENCH_HARD_TASKS = {
     "bigcodebench_1003__mhTpGxY": "bigcodebench_1003",
     "bigcodebench_1004__MD2W9dr": "bigcodebench_1004",
@@ -493,6 +515,44 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 model_col="model",
                 score_col="reward",
                 task_id_prefix="test-",
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="whatworkedbench",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://raw.githubusercontent.com/EthanNing/WhatWorkedBench/"
+                f"{_WHATWORKED_REVISION}/{_WHATWORKED_RESULTS}"
+            ),
+            source_revision=_WHATWORKED_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_WHATWORKED_RESULTS,
+            notes="Effect recovery over eight-measurement runs on six workflows.",
+            field_map=PublicScoreFieldMap(
+                task_id_col="instance",
+                model_col="model",
+                score_col="score.effect_recovery",
+                eligibility_col="job_id",
+                eligible_values=_WHATWORKED_JOBS,
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="wildbench",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://github.com/allenai/WildBench/tree/"
+                f"{_WILDBENCH_REVISION}/{_WILDBENCH_RESULTS}"
+            ),
+            source_revision=_WILDBENCH_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_WILDBENCH_RESULTS,
+            notes="WB-Score (1–10) by session, judged by GPT-4o 2024-05-13.",
+            field_map=PublicScoreFieldMap(
+                task_id_col="session_id",
+                model_col="model_test",
+                score_col="score",
+                score_scale=ScoreScale(1.0, 10.0),
+                file_glob="*.json",
             ),
         ),
     )
