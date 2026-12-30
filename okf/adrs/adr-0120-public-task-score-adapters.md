@@ -148,12 +148,31 @@ Two more general single-file sources are registered from full pinned artifacts:
   tasks), using `score` (`normalized_0_1`) for single model
   `minimax/minimax-m3` and `durationMs` in milliseconds.
 
-`tau2-bench-v2`, `tau3-bench`, `vals-ai/finance-agent-benchmark`, and
-`openai/simpleqa` are deferred from Wave 4: `tau2`/`tau3` match 201/278 IDs
-via slugify+lowercase while 77 long telecom IDs truncate at 85-86 characters
-plus `-` and `sha1(raw_without_telecom_prefix)[:8]`, and `finance-agent` /
-`simpleqa` summary JSON aliases include random 7-character Harbor suffixes
-without runtimes while `_harbor_trial` does not apply `task_by_trial`.
+Five more general sources are registered from the same pinned artifacts:
+
+- `tau2-bench-v2` and `tau3-bench` share `AgentSuite/tau2-bench-trajectories`
+  at `07264f1d253a618fc20966670eddc44246212916` (`*.jsonl`), reading
+  `eval_result.score` as `pass_rate` and `meta.duration_seconds`. Twenty of the
+  30 model files carry `meta.task_id`; the other ten store a bare number in
+  `meta.id` and omit `meta.task_id`, and `skip_missing_task_id` drops them.
+  The map joins `meta.task_id` and `task_name` and spells the Dev id with the
+  generator's slug rule, including the sha1 suffix on the long telecom ids,
+  covering the 278 airline, retail and telecom tasks. The 97 banking tasks are
+  absent. Dev stores distinct task UUIDs and digests for the two publications.
+- `finance-agent-benchmark` reads the `trial1` job directory of
+  `harborframework/parity-experiments` at
+  `9e2aebde419579e58d7183136184b0071faac3a3` (50/50 tasks,
+  `openai/gpt-5.2-2025-12-11`, `agent_execution` timing). `task_by_trial` maps
+  `financeagent-0..49` to Dev `0..49` on native trial results.
+- `research-code-bench` reads that pin's
+  `adapters/research-code-bench/harbor_parity` directory. All six job
+  directories under it store the untruncated `task_name`: three `gpt-4.1-mini`
+  runs and three `gpt-4o-mini` runs. A directory with no `*/result.json` falls
+  back to `**/result.json`. Repeated trials of one task average, so the score
+  unit is `pass_rate`.
+- `simpleqa` reads that pin's `simpleqa-parity-claude-opus4-6-trial1` job
+  directory (50 of 4,326 tasks, `claude-opus-4-6`, `agent_execution` timing).
+  `task_by_trial` maps `simpleqa-0..49` to `simpleqa-0000..0049`.
 
 `goldibench` (`episodes_paper.parquet`) is skipped: its `task_id` values
 (`b000`, ...) collide across apps and levels against canonical IDs

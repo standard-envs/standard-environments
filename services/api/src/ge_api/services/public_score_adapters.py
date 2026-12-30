@@ -259,6 +259,7 @@ class PublicScoreFieldMap:
     task_id_from_sep: str | None = None
     task_id_slugify: bool = False
     task_id_lowercase: bool = False
+    skip_missing_task_id: bool = False
     file_glob: str | None = None
 
     def __post_init__(self) -> None:
@@ -472,6 +473,11 @@ def _mapped_rows(
     """Extract fields from a mapped source and mark ineligible observations."""
     for file_path in _resolve_mapped_paths(path, mapping):
         for row in _file_rows(file_path, mapping.records_key):
+            if mapping.skip_missing_task_id and _missing(
+                _value(row, mapping.task_id_col)
+            ):
+                yield None
+                continue
             if mapping.eligibility_col is not None:
                 eligibility = _value(row, mapping.eligibility_col)
                 if (
@@ -515,7 +521,9 @@ def _harbor_runtime(row: _Row) -> float | None:
         raise ValueError("agent_execution requires compatible ISO timestamps") from exc
 
 
-def _harbor_trial(row: _Row, reward_name: str) -> _ScoreRow | None:
+def _harbor_trial(
+    row: _Row, reward_name: str, options: HarborScoreOptions
+) -> _ScoreRow | None:
     """Extract the recorded model, verifier reward and measured agent duration."""
     if row.get("reward_valid") is False:
         return None
@@ -547,8 +555,11 @@ def _harbor_trial(row: _Row, reward_name: str) -> _ScoreRow | None:
         provider = _value(row, "agent_info.model_info.provider")
         if isinstance(model, str) and isinstance(provider, str) and provider:
             model = f"{provider}/{model}"
+    task = row.get("task_name")
+    if isinstance(task, str):
+        task = options.task_by_trial.get(task, task)
     return _ScoreRow(
-        row.get("task_name"),
+        task,
         model,
         score,
         _harbor_runtime(row) if not _missing(score) else None,
@@ -589,7 +600,10 @@ def _harbor_rows(
     options = harbor or HarborScoreOptions()
     reward_name = _label(options.reward_name, "reward_name")
     if path.is_dir():
-        trials = sorted(path.glob("*/result.json"))
+        # A job dir holds trial/result.json; a collection of jobs is one level deeper.
+        trials = sorted(path.glob("*/result.json")) or sorted(
+            path.glob("**/result.json")
+        )
         for file in trials or [path / "result.json"]:
             yield from _harbor_rows(file, options)
         return
@@ -597,11 +611,13 @@ def _harbor_rows(
         trials_data = row.get("trial_results")
         if trials_data is not None and trials_data != []:
             for trial in _array(trials_data, "trial_results"):
-                yield _harbor_trial(_object(trial, "trial result"), reward_name)
+                yield _harbor_trial(
+                    _object(trial, "trial result"), reward_name, options
+                )
         elif "stats" in row:
             yield from _harbor_summary(row, options)
         elif "task_name" in row:
-            yield _harbor_trial(row, reward_name)
+            yield _harbor_trial(row, reward_name, options)
         else:
             raise ValueError("expected a structured Harbor job or trial result")
 

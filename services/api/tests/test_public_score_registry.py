@@ -448,3 +448,119 @@ def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
     assert record["runtime_field_name"] == "durationMs"
     assert record["runtime_unit"] == "milliseconds"
     assert report["excluded_rows"] == 2
+
+
+def _harbor_trial(task: str, model: str, reward: float) -> str:
+    """One Harbor trial result.json with a one-second agent execution."""
+    return json.dumps(
+        {
+            "task_name": task,
+            "config": {"agent": {"model_name": model}},
+            "verifier_result": {"rewards": {"reward": reward}},
+            "agent_execution": {
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "finished_at": "2026-01-01T00:00:01+00:00",
+            },
+        }
+    )
+
+
+def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
+    """Replace the meta.id underscore and keep duration_seconds across jsonl files."""
+    artifact = tmp_path / "trajectories"
+    artifact.mkdir()
+    row = {
+        "task_name": "airline",
+        "meta": {"task_id": "0", "duration_seconds": 12.5},
+        "model_path": "org/model-a",
+        "eval_result": {"score": 1.0},
+    }
+    (artifact / "a.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    row["model_path"] = "org/model-b"
+    row["eval_result"] = {"score": 0.0}
+    row["meta"] = {"duration_seconds": 9.0}
+    (artifact / "b.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    export = extract_public_scores(get_public_score_source("tau2-bench-v2"), artifact)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "airline-0"
+    assert record["per_model_scores"] == {"org/model-a": 1.0}
+    assert record["typical_runtime_sec"] == 12.5
+    assert json.loads(export.report_json)["excluded_rows"] == 1
+
+
+def test_tau3_bench_uses_the_same_id_mapping(tmp_path: Path) -> None:
+    """tau3-bench reads the same trajectories and maps meta.id the same way."""
+    artifact = tmp_path / "trajectories"
+    artifact.mkdir()
+    (artifact / "a.jsonl").write_text(
+        json.dumps(
+            {
+                "task_name": "retail",
+                "meta": {"task_id": "12", "duration_seconds": 3.0},
+                "model_path": "org/model-a",
+                "eval_result": {"score": 1.0},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    export = extract_public_scores(get_public_score_source("tau3-bench"), artifact)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "retail-12"
+    assert record["typical_runtime_sec"] == 3.0
+
+
+def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:
+    """Drop the financeagent- prefix and time the trial from agent_execution."""
+    trial = tmp_path / "trial1" / "financeagent-0__abc"
+    trial.mkdir(parents=True)
+    (trial / "result.json").write_text(
+        _harbor_trial("financeagent-0", "openai/gpt-5.2-2025-12-11", 1.0),
+        encoding="utf-8",
+    )
+    export = extract_public_scores(
+        get_public_score_source("finance-agent-benchmark"), tmp_path / "trial1"
+    )
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "0"
+    assert record["per_model_scores"] == {"openai/gpt-5.2-2025-12-11": 1.0}
+    assert record["typical_runtime_sec"] == 1.0
+
+
+def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
+    """Read result.json two directories down when the job holds no direct trials."""
+    for job, model in (("job-a", "openai/gpt-4.1-mini"), ("job-b", "gpt-4o-mini")):
+        trial = tmp_path / "harbor_parity" / job / f"{model}-trial"
+        trial.mkdir(parents=True)
+        (trial / "result.json").write_text(
+            _harbor_trial("paper_task_1", model, 1.0), encoding="utf-8"
+        )
+    repeat = tmp_path / "harbor_parity" / "job-a" / "repeat"
+    repeat.mkdir()
+    (repeat / "result.json").write_text(
+        _harbor_trial("paper_task_1", "openai/gpt-4.1-mini", 0.0), encoding="utf-8"
+    )
+    export = extract_public_scores(
+        get_public_score_source("research-code-bench"), tmp_path / "harbor_parity"
+    )
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "paper_task_1"
+    assert record["per_model_scores"]["openai/gpt-4.1-mini"] == 0.5
+    assert record["per_model_scores"]["gpt-4o-mini"] == 1.0
+    assert record["typical_runtime_sec"] == 1.0
+
+
+def test_simpleqa_pads_task_ids(tmp_path: Path) -> None:
+    """Map simpleqa-N to the zero-padded Dev source_task_id."""
+    trial = tmp_path / "job" / "simpleqa-7__abc"
+    trial.mkdir(parents=True)
+    (trial / "result.json").write_text(
+        _harbor_trial("simpleqa-7", "anthropic/claude-opus-4-6", 1.0),
+        encoding="utf-8",
+    )
+    export = extract_public_scores(
+        get_public_score_source("simpleqa"), tmp_path / "job"
+    )
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "simpleqa-0007"
+    assert record["typical_runtime_sec"] == 1.0
