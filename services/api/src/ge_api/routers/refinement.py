@@ -1764,6 +1764,7 @@ async def _eval_press(
     *,
     claim: OwnedWorkflows | None = None,
     missing: str = NO_SUCH_EVAL,
+    team_problems: bool = False,
 ) -> dict[str, Any]:
     """One press on the caller's own eval, and its pages told once."""
     told = False
@@ -1783,6 +1784,7 @@ async def _eval_press(
         tell,
         unhurried=_starts_work(action, body),
         missing=missing,
+        team_problems=team_problems,
     )
     # An answer may name no change for an eval, which has no workflow, so the pages
     # are told here, unless the answer's own naming already told them.
@@ -2224,21 +2226,15 @@ async def put_staged_setting(
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
-@router.get(
-    "/workflows/{workflow_id}/rounds/{round_id}/eval-form",
-    response_model=dict[str, Any],
-    summary="What the form that starts an eval of one plan shows",
-)
-async def get_eval_form(
+async def _require_owner_eval_read(
     workflow_id: UUID,
-    round_id: Annotated[str, Depends(_round_id)],
+    round_id: str,
     workflow: OneWorkflow,
     principal: CurrentUser,
     session: DbSession,
     refinement: Refinement,
-) -> dict[str, Any]:
-    """The service's form for the plan, for the workflow's owner alone, who is the one
-    an eval spends for."""
+) -> None:
+    """Keep the eval form and preview to the owner and hide deleting rounds."""
     if principal.user_id != workflow.owner_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
     deleting = await open_lane_removals(session, workflow_id)
@@ -2254,11 +2250,106 @@ async def get_eval_form(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=NO_SUCH_PLAN,
         )
+
+
+@router.get(
+    "/workflows/{workflow_id}/rounds/{round_id}/eval-form",
+    response_model=dict[str, Any],
+    summary="What the form that starts an eval of one plan shows",
+)
+async def get_eval_form(
+    workflow_id: UUID,
+    round_id: Annotated[str, Depends(_round_id)],
+    workflow: OneWorkflow,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Read the eval form of the plan for the workflow's owner."""
+    await _require_owner_eval_read(
+        workflow_id, round_id, workflow, principal, session, refinement
+    )
     return await refinement.read(
         principal.user_id,
         workflow,
         f"/v1/rounds/{round_id}/eval-form",
         missing=NO_SUCH_PLAN,
+    )
+
+
+class EvalTeamPlugin(BaseModel):
+    """A plugin alias and its linked repository-relative folder."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Typed
+    source: Typed
+
+
+class EvalTeamMember(BaseModel):
+    """An editable group member in the refinement service's wire shape."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Typed
+    cli: Typed
+    seat: Typed = ""
+    model: Typed = ""
+    reasoning: Typed = ""
+    plugins: Typed = ""
+    start: Typed = "now"
+    may_message: Typed = ""
+    role: Typed = ""
+    command: Typed = ""
+    ends_run: StrictBool = False
+
+
+class EvalTeamOverrides(BaseModel):
+    """The team sections replaced for this eval."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugins: list[EvalTeamPlugin] | None = None
+    members: list[EvalTeamMember] | None = None
+    timeout_sec: StrictInt | None = None
+    setup_timeout_sec: StrictInt | None = None
+
+
+class EvalTeamCheck(BaseModel):
+    """Check a draft against the round's published revision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    commit: Text
+    team_overrides: EvalTeamOverrides | None = None
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/team-check",
+    response_model=dict[str, Any],
+    summary="Check a team eval draft and preview its member commands",
+    responses={**_WORKFLOW_NOT_FOUND, **_REFUSED},
+)
+async def check_eval_team(
+    workflow_id: UUID,
+    round_id: Annotated[str, Depends(_round_id)],
+    sent: EvalTeamCheck,
+    workflow: OneWorkflow,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Read the service's linked plugins, draft problems and effective commands."""
+    await _require_owner_eval_read(
+        workflow_id, round_id, workflow, principal, session, refinement
+    )
+    return await refinement.read(
+        principal.user_id,
+        workflow,
+        f"/v1/rounds/{round_id}/team-check",
+        missing=NO_SUCH_PLAN,
+        refusable=True,
+        body=sent.model_dump(exclude_none=True, exclude_unset=True),
     )
 
 
@@ -2291,6 +2382,7 @@ class EvalStart(BaseModel):
     map_only: StrictBool | None = None
     state_pack: Text | None = None
     base: Text | None = None
+    team_overrides: EvalTeamOverrides | None = None
     values: dict[str, StrictBool | StrictInt | StrictStr | None] = {}
 
 
@@ -2298,7 +2390,15 @@ class EvalStart(BaseModel):
     "/workflows/{workflow_id}/rounds/{round_id}/evals",
     response_model=dict[str, Any],
     summary="Start an eval of one plan on the sign-ins or keys picked for it",
-    responses=_REFUSED,
+    responses={
+        **_REFUSED,
+        422: {
+            "description": (
+                "Invalid request or refused value. A team draft refusal has "
+                "`detail.summary` and indexed `detail.problems`."
+            )
+        },
+    },
 )
 async def start_refinement_eval(
     workflow_id: UUID,
@@ -2338,13 +2438,17 @@ async def start_refinement_eval(
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     except RefinementRefused as exc:
-        # Review note: a sentence, as this route's other refusals are; no code is read.
+        # Credential refusals keep their sentence detail.
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.commit()
     # Review note: `values` is the owner's own, who may set `map_only` outright as well;
     # the service checks what it is sent.
     form = {
-        **{key: value for key, value in sent.values.items() if key != "variation_of"},
+        **{
+            key: value
+            for key, value in sent.values.items()
+            if key not in ("variation_of", "team_overrides")
+        },
         **(
             {"variation_of": sent.variation_of} if sent.variation_of is not None else {}
         ),
@@ -2360,6 +2464,10 @@ async def start_refinement_eval(
         **({} if sent.map_only is None else {"map_only": sent.map_only}),
         **sent.model_dump(include={"state_pack", "base"}, exclude_none=True),
     }
+    if sent.team_overrides is not None:
+        form["team_overrides"] = sent.team_overrides.model_dump(
+            exclude_none=True, exclude_unset=True
+        )
     return await _eval_press(
         principal.user_id,
         session,
@@ -2369,4 +2477,5 @@ async def start_refinement_eval(
         form,
         claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
         missing=NO_SUCH_PLAN,
+        team_problems=sent.team_overrides is not None,
     )

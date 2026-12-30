@@ -1585,6 +1585,18 @@ No state pack, a missing offer or a skill eval leaves both fields out. The app p
 the selection to `POST /v1/evals` and returns the service's 422 sentence for an
 unoffered pack or a mismatched base.
 
+**Edit team** opens the hosted MAC draft (STA-1887). The session-authenticated
+`POST .../rounds/{round}/team-check` shares the eval form's owner and deleting-lane checks.
+It sends the published commit and optional typed `team_overrides` to the refinement service
+as a read. The response supplies linked folder choices and, for a valid draft, the editable
+roster and effective commands. **Check team** reads the current draft. Indexed issues appear
+in their plugin or member row, and limit issues appear by the corresponding input.
+The tab keeps changed sections in the viewer, workflow and round slot with their source commit.
+**Start over** clears the draft. **Map the workflow** sends those sections with `map_only: true` and the companion
+validates them before queueing. Its indexed Start refusals are also shown by row. A service that
+cannot return an editable base leaves the saved-team path available for untouched forms.
+See [ADR-0128](../adrs/adr-0128-hosted-eval-team-drafts.md).
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 
 Group and folder responses omit all CAS digests. Group reads build and encode the

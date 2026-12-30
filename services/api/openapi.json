@@ -12066,6 +12066,16 @@
             ],
             "title": "State Pack"
           },
+          "team_overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvalTeamOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "use_refinement_rubric": {
             "title": "Use Refinement Rubric",
             "type": "boolean"
@@ -12112,6 +12122,187 @@
           "use_refinement_rubric"
         ],
         "title": "EvalStart",
+        "type": "object"
+      },
+      "EvalTeamCheck": {
+        "additionalProperties": false,
+        "description": "Check a draft against the round's published revision.",
+        "properties": {
+          "commit": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Commit",
+            "type": "string"
+          },
+          "team_overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvalTeamOverrides"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "commit"
+        ],
+        "title": "EvalTeamCheck",
+        "type": "object"
+      },
+      "EvalTeamMember": {
+        "additionalProperties": false,
+        "description": "An editable group member in the refinement service's wire shape.",
+        "properties": {
+          "cli": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Cli",
+            "type": "string"
+          },
+          "command": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "Command",
+            "type": "string"
+          },
+          "ends_run": {
+            "default": false,
+            "title": "Ends Run",
+            "type": "boolean"
+          },
+          "may_message": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "May Message",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "plugins": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "Plugins",
+            "type": "string"
+          },
+          "reasoning": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "Reasoning",
+            "type": "string"
+          },
+          "role": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "Role",
+            "type": "string"
+          },
+          "seat": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "Seat",
+            "type": "string"
+          },
+          "start": {
+            "default": "now",
+            "pattern": "^[^\\x00]*$",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "cli"
+        ],
+        "title": "EvalTeamMember",
+        "type": "object"
+      },
+      "EvalTeamOverrides": {
+        "additionalProperties": false,
+        "description": "The team sections replaced for this eval.",
+        "properties": {
+          "members": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EvalTeamMember"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members"
+          },
+          "plugins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/EvalTeamPlugin"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugins"
+          },
+          "setup_timeout_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Timeout Sec"
+          },
+          "timeout_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Sec"
+          }
+        },
+        "title": "EvalTeamOverrides",
+        "type": "object"
+      },
+      "EvalTeamPlugin": {
+        "additionalProperties": false,
+        "description": "A plugin alias and its linked repository-relative folder.",
+        "properties": {
+          "name": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "title": "EvalTeamPlugin",
         "type": "object"
       },
       "EvalTreeFileRead": {
@@ -58837,7 +59028,7 @@
     },
     "/refinement/workflows/{workflow_id}/rounds/{round_id}/eval-form": {
       "get": {
-        "description": "The service's form for the plan, for the workflow's owner alone, who is the one\nan eval spends for.",
+        "description": "Read the eval form of the plan for the workflow's owner.",
         "operationId": "getEvalForm",
         "parameters": [
           {
@@ -58951,7 +59142,7 @@
             "description": "The service refuses this as things stand"
           },
           "422": {
-            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+            "description": "Invalid request or refused value. A team draft refusal has `detail.summary` and indexed `detail.problems`."
           },
           "503": {
             "description": "Refinement is unavailable"
@@ -59321,6 +59512,73 @@
           }
         },
         "summary": "Send a lane's reviewed plan to its group's master",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/rounds/{round_id}/team-check": {
+      "post": {
+        "description": "Read the service's linked plugins, draft problems and effective commands.",
+        "operationId": "checkEvalTeam",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalTeamCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Checkevalteam",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Check a team eval draft and preview its member commands",
         "tags": [
           "refinement"
         ]

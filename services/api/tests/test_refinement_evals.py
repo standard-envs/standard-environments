@@ -454,6 +454,7 @@ async def test_only_a_decision_that_starts_a_machine_is_waited_for(
 
 
 FORM = f"/refinement/workflows/{WORKFLOW}/rounds/{ROUND}/eval-form"
+TEAM_CHECK = f"/refinement/workflows/{WORKFLOW}/rounds/{ROUND}/team-check"
 START = f"/refinement/workflows/{WORKFLOW}/rounds/{ROUND}/evals"
 FORM_ID = UUID(int=99)
 SIGN_IN = CredentialKind.OAUTH_SUBSCRIPTION
@@ -692,6 +693,77 @@ async def test_a_team_s_build_starts_nothing_on_a_pick_that_cannot_run_a_role(
     assert (form.calls, _kept(form)) == ([], [])
 
 
+async def test_team_check_reads_indexed_problems_without_saving(form: Presses) -> None:
+    """Break: the draft preview loses its row diagnostics or emits an eval notice."""
+    draft = {
+        "commit": "abc1234",
+        "team_overrides": {
+            "members": [{"name": "worker", "cli": "script", "command": "", "seat": ""}]
+        },
+    }
+    problem = {
+        "field": "members.command",
+        "row": 0,
+        "code": "command_missing",
+        "summary": "Enter a command for this script member.",
+    }
+    check = {
+        "format": 1,
+        "team_check": {
+            "linked_plugins": [{"name": "shop", "source": "plugins/shop"}],
+            "draft": None,
+            "problems": [problem],
+            "commands": [],
+        },
+    }
+    form.answer = lambda _request: httpx.Response(200, json=check)
+
+    answer = await form.press(OWNER, TEAM_CHECK, draft)
+
+    assert (answer.status_code, answer.json()) == (200, check)
+    (call,) = form.calls
+    assert (call.method, call.url.path, json.loads(call.content)) == (
+        "POST",
+        f"/v1/rounds/{ROUND}/team-check",
+        draft,
+    )
+    assert _claim(call)["workflows"] == [str(WORKFLOW)]
+    assert form.store.log == ["commit", "commit", "call"]
+
+
+async def test_a_team_start_keeps_the_service_s_indexed_refusal(form: Presses) -> None:
+    """Break: Start drops its typed overrides or the owning row of a refusal."""
+    overrides = {
+        "plugins": [{"name": "shop", "source": "plugins/shop"}],
+        "members": [{"name": "lead", "cli": "codex", "role": "", "may_message": ""}],
+        "setup_timeout_sec": 180,
+    }
+    problem = {
+        "field": "plugins.source",
+        "row": 0,
+        "code": "unlinked_plugin",
+        "summary": "Choose a folder from this round's linked plugins.",
+    }
+    summary = "Check the team draft before starting the eval."
+    form.answer = lambda _request: httpx.Response(
+        422, json={"error": "team_overrides", "summary": summary, "problems": [problem]}
+    )
+    sent = _sent(builder=_role("codex")) | {
+        "folder": "plugins/shop",
+        "map_only": True,
+        "values": {"type": "mac"},
+        "team_overrides": overrides,
+    }
+
+    answer = await form.press(OWNER, START, sent)
+
+    assert (answer.status_code, answer.json()) == (
+        422,
+        {"detail": {"summary": summary, "problems": [problem]}},
+    )
+    assert json.loads(form.calls[0].content)["team_overrides"] == overrides
+
+
 @pytest.mark.parametrize(("status", "answered"), [(409, 409), (422, 422), (500, 503)])
 async def test_a_start_keeps_its_pick_whatever_the_service_answers(
     form: Presses, status: int, answered: int
@@ -803,10 +875,11 @@ async def test_only_the_owner_reads_the_form_or_starts_an_eval(
 ) -> None:
     """Break: someone the workflow is shared with spending on it, or seeing its form."""
     read = await form.get(who, FORM)
+    preview = await form.press(who, TEAM_CHECK, {"commit": "abc1234"})
     started = await form.press(who, START, _sent(builder=_role("codex")))
     hidden = (404, {"detail": "Workflow not found"})
-    assert (read.status_code, read.json()) == hidden
-    assert (started.status_code, started.json()) == hidden
+    for answer in (read, preview, started):
+        assert (answer.status_code, answer.json()) == hidden
     assert (form.calls, _kept(form)) == ([], [])
 
 

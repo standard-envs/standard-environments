@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
-import { DatasetRequestError, datasetJson } from "./dataset-client";
+import { DatasetRequestError, datasetJson, errorDetail } from "./dataset-client";
 
 // The refinement service's records become front-end types here and nowhere else (ADR-0086).
 // A field a page doesn't read is dropped, and a status it doesn't know stays as its word.
@@ -2436,6 +2436,63 @@ export async function fetchEvalForm(workflowId: string, roundId: string, signal?
   return evalFormSchema.parse(await datasetJson(path, signal)).form;
 }
 
+const evalTeamPluginSchema = z.object({ name: z.string(), source: z.string() });
+const evalTeamMemberSchema = z.object({
+  name: z.string(),
+  cli: z.string(),
+  seat: z.string(),
+  model: z.string(),
+  reasoning: z.string(),
+  plugins: z.string(),
+  start: z.string(),
+  may_message: z.string(),
+  role: z.string(),
+  command: z.string(),
+  ends_run: z.boolean(),
+});
+const evalTeamDraftSchema = z.object({
+  plugins: z.array(evalTeamPluginSchema),
+  members: z.array(evalTeamMemberSchema),
+  timeout_sec: z.number().int().nullable(),
+  setup_timeout_sec: z.number().int().nullable(),
+});
+const evalTeamProblemSchema = z.object({
+  field: z.string(),
+  row: countSchema.nullable(),
+  code: z.string(),
+  summary: z.string(),
+});
+const evalTeamCheckSchema = z.object({
+  team_check: z.object({
+    linked_plugins: z.array(evalTeamPluginSchema),
+    draft: evalTeamDraftSchema.nullable(),
+    problems: z.array(evalTeamProblemSchema),
+    commands: z.array(z.object({
+      row: countSchema,
+      kind: z.enum(["harness", "generic", "script"]),
+      command: z.string().nullable(),
+    })),
+  }),
+});
+
+export type EvalTeamMember = z.infer<typeof evalTeamMemberSchema>;
+export type EvalTeamOverrides = Partial<z.infer<typeof evalTeamDraftSchema>>;
+export type EvalTeamProblem = z.infer<typeof evalTeamProblemSchema>;
+export type EvalTeamCheck = z.infer<typeof evalTeamCheckSchema>["team_check"];
+
+/** Validate a team's draft and read the effective commands without starting an eval. */
+export async function checkEvalTeam(
+  workflowId: string,
+  roundId: string,
+  commit: string,
+  overrides?: EvalTeamOverrides,
+  signal?: AbortSignal,
+): Promise<EvalTeamCheck> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/team-check`;
+  const body = { commit, ...(overrides ? { team_overrides: overrides } : {}) };
+  return evalTeamCheckSchema.parse(await datasetJson(path, signal, false, "POST", body)).team_check;
+}
+
 /** An eval as its form asks for it. `id` is the page's own, so the same form sent twice starts one eval. */
 export interface EvalStartRequest {
   readonly id: string;
@@ -2449,16 +2506,45 @@ export interface EvalStartRequest {
   readonly map_only?: boolean;
   readonly state_pack?: string;
   readonly base?: string;
+  readonly team_overrides?: EvalTeamOverrides;
   /** Visible variation settings and edits, keyed by field name. */
   readonly values: Readonly<Record<string, string | number | boolean>>;
 }
 
 const startedSchema = z.object({ evals: z.array(z.object({ id: z.string() })).min(1) });
+const teamRefusalSchema = z.object({
+  detail: z.object({ summary: z.string(), problems: z.array(evalTeamProblemSchema) }),
+});
+
+/** A team draft refused at Start, with problems for the submitted rows. */
+export class EvalTeamStartError extends DatasetRequestError {
+  /** Use the same status and message shape as other Start refusals. */
+  constructor(summary: string, readonly problems: EvalTeamProblem[]) {
+    super(summary, 422);
+  }
+}
 
 /** Start the eval of a round, and give its id. */
 export async function startEval(workflowId: string, roundId: string, form: EvalStartRequest): Promise<string> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/evals`;
-  return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
+  if (!form.team_overrides) {
+    return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
+  }
+  // Team refusals need the indexed detail that datasetJson reduces to a sentence.
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(form),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const refused = teamRefusalSchema.safeParse(payload);
+    if (response.status === 422 && refused.success) {
+      throw new EvalTeamStartError(refused.data.detail.summary, refused.data.detail.problems);
+    }
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  return startedSchema.parse(payload).evals[0].id;
 }
 
 const fixedEvalRoleSchema = z.object({

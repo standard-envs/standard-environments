@@ -14,6 +14,7 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import {
   agentSettingOf,
   appCli,
+  EvalTeamStartError,
   fetchEvalForm,
   fetchRefinementSettings,
   fetchRoundPlan,
@@ -27,6 +28,7 @@ import {
   type EvalFormRole,
   type EvalStartRequest,
   type EvalTeam,
+  type EvalTeamOverrides,
   type EvalVariation,
   type PluginPick,
   type RefinementCredentials,
@@ -44,6 +46,7 @@ import { WorkflowFolder } from "../../../workflow-page";
 import { pressFailure, pressRefused } from "../../../workflow-run-actions";
 import { planTitle } from "../plan-group";
 import { EvalRoleField, MODEL_EFFORT_GRID, ROLE_ROW_GRID, signInOf, type RoleAgent } from "./eval-role-field";
+import { TeamEditor, teamTiming } from "./team-editor";
 
 const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
 const MAP = "Map the workflow";
@@ -63,10 +66,11 @@ const REVIEWED = ["check", "analyze"];
 const STAGE_LIMITS = ["plan_timeout_minutes", "create_timeout_minutes", "repair_timeout_minutes", "review_timeout_minutes"];
 /** Brief textareas shown side-by-side in a responsive 2-column row. */
 const BRIEF_PAIR = ["scenarios", "success_criteria"];
+const TEAM_TIMEOUT = "team_timeout_minutes";
 /** What only a task has: a map reads the team and writes none. */
 const TASK_ONLY = ["max_tasks", "repair_rounds", "lint", "check", "analyze"];
 /** The time limits a map takes: the builder's, the team's and the mapping one. */
-const MAP_LIMITS = ["builder_timeout_minutes", "team_timeout_minutes", "map_timeout_minutes"];
+const MAP_LIMITS = ["builder_timeout_minutes", TEAM_TIMEOUT, "map_timeout_minutes"];
 /** Whether a map takes this field. */
 const mapUses = (name: string) => (name.endsWith("_timeout_minutes") ? MAP_LIMITS.includes(name) : !TASK_ONLY.includes(name));
 
@@ -116,6 +120,7 @@ interface Kept {
   readonly rubric: boolean | null;
   readonly sameSolver: boolean;
   readonly statePack?: string;
+  readonly teamDraft?: { commit: string; overrides: EvalTeamOverrides };
 }
 
 /** A form nobody has touched. */
@@ -394,6 +399,9 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   // Review note: a service that offers no build only maps, and a build is never taken from what it leaves out.
   // `team.map_only` says nothing more: every service version has sent true.
   const maps = Boolean(team) && !building;
+  const commit = form.source.commit;
+  const savedTeam = kept.teamDraft;
+  const draft = maps && savedTeam?.commit === commit ? savedTeam?.overrides : undefined;
   const visible = form.fields.filter(
     (field) =>
       (!field.only_with || valueOf(field.only_with.field) === field.only_with.value) &&
@@ -401,7 +409,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       // The engine ignores the solver's limit for a team.
       !(team && field.name === "solver_timeout_minutes"),
   );
+  const teamLimit = maps && commit ? visible.find((field) => field.name === TEAM_TIMEOUT) : undefined;
+  const timing = teamTiming(draft, teamLimit, valueOf(TEAM_TIMEOUT));
+  const overrides = draft ? timing.overrides : undefined;
   const needsLimit = Boolean(team) && form.runs.length === 1 && form.runs[0].needs_time_limit;
+  const limit = teamLimit ? timing.overrides?.timeout_sec : valueOf(TEAM_TIMEOUT);
   const folder = team ? (team.folder ?? "") : (form.cut && kept.extra.trim()) || picked;
   const rubric = form.rubric.available && (kept.rubric ?? seed?.use_refinement_rubric ?? form.rubric.default);
 
@@ -458,15 +470,16 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
       return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];
     }),
-    ...(needsLimit && !valueOf("team_timeout_minutes") ? ["a team time limit"] : []),
+    ...(needsLimit && timing.valid && !limit ? ["a team time limit"] : []),
   ];
-  const typed = Boolean(kept.extra.trim() && kept.extra !== seed?.folder) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
+  const typed = Boolean(kept.teamDraft || (kept.extra.trim() && kept.extra !== seed?.folder)) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
   useLeaveGuard(typed, LEAVE);
 
   /** Build the request from visible edits and seeded variation values, skipping empty strings and unset fields. */
   function sent(): EvalStartRequest {
     const submitted: Record<string, string | number | boolean> = {};
     for (const field of visible) {
+      if (overrides && field.name === TEAM_TIMEOUT) continue;
       const value = values[field.name];
       if (value === undefined || value === "") continue;
       submitted[field.name] = field.type === "number" ? Number(value) : value;
@@ -476,7 +489,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
     return {
       id: building ? kept.buildId : kept.id,
       // An empty commit is never sent: the service refuses an unpublished build, so its form has no Start.
-      commit: form.source.commit ?? "",
+      commit: commit ?? "",
       folder,
       roles: Object.fromEntries(
         roles.map(({ role, agent, credential }) => [
@@ -488,6 +501,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       ...(team ? { map_only: maps } : {}),
       ...(seed ? { variation_of: seed.variation_of } : {}),
       ...(pack ? { state_pack: pack.id, base: pack.base } : {}),
+      ...(overrides ? { team_overrides: overrides } : {}),
       values: submitted,
     };
   }
@@ -505,20 +519,30 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const texts = visible.filter((field) => field.type === "long_text");
   const pairTexts = texts.filter((field) => BRIEF_PAIR.includes(field.name));
   const soloTexts = texts.filter((field) => !BRIEF_PAIR.includes(field.name));
-  // A limit the start needs is shown with the other fields, not under "Time limits".
-  const limits = visible.filter((field) => field.name.endsWith("_timeout_minutes") && !(needsLimit && field.name === "team_timeout_minutes"));
+  const legacyLimit = teamLimit ? (
+    <div className="space-y-1">
+      {control(teamLimit)}
+      {timing.minuteProblem ? <p role="alert" className="text-[12px] text-err">{timing.minuteProblem}</p> : null}
+    </div>
+  ) : null;
+  const limits = visible.filter((field) => field.name.endsWith("_timeout_minutes") && field !== teamLimit && !(needsLimit && field.name === TEAM_TIMEOUT));
   const limitHint = stageLimitsHint(form, limits);
   const gates = visible.filter((field) => field.type === "boolean");
-  const rest = visible.filter((field) => !texts.includes(field) && !limits.includes(field) && !gates.includes(field));
+  const rest = visible.filter((field) => field !== teamLimit && !texts.includes(field) && !limits.includes(field) && !gates.includes(field));
   const countsText = prefillSummary(form.counts);
   const sections = sectionLine(form.rubric.sections);
   const hasSource = Boolean(form.source.repository && form.source.commit);
   const startable = form.actions.some((action) => action.id === "start");
+  const canStart = startable && !missing.length && !starting && timing.valid;
   const button = building ? BUILD : maps ? MAP : "Start eval";
   const error = start.error;
   const mapped = start.variables?.map_only;
   /** What the button that was pressed is called, whatever the form has changed to since. */
   const pressed = mapped === undefined ? "Start" : mapped ? MAP : BUILD;
+  const teamProblems = error instanceof EvalTeamStartError
+    && start.variables?.commit === commit
+    && JSON.stringify(start.variables.team_overrides) === JSON.stringify(overrides)
+    ? error.problems : undefined;
   let failed: string | null = null;
   if (error) {
     const status = error instanceof DatasetRequestError ? error.status : undefined;
@@ -531,7 +555,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (startable && !missing.length && !starting) start.mutate(sent());
+        if (canStart) start.mutate(sent());
       }}
     >
       <header className="space-y-1.5 border-b border-border px-4 py-3">
@@ -694,6 +718,24 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
               ) : null}
             </div>
           ) : null}
+          {maps && commit ? (
+            <TeamEditor
+              key={`${kept.id} ${commit}`}
+              userId={userId}
+              workflowId={workflowId}
+              roundId={roundId}
+              commit={commit}
+              disabled={starting}
+              draft={draft}
+              timing={timing}
+              legacyLimit={legacyLimit}
+              startProblems={teamProblems}
+              onEdit={(patch) => {
+                if (start.error instanceof EvalTeamStartError) start.reset();
+                change({ teamDraft: { commit, overrides: { ...draft, ...patch } } });
+              }}
+            />
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             {rest.map((field) => control(field))}
             {form.team?.reason ? <p className="text-[11.5px] text-muted sm:col-span-2">{form.team.reason.summary}</p> : null}
@@ -726,7 +768,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             <MachineCost id="eval-cost" what={building ? "This map and build" : "This eval"} />
             {failed ? <p role="alert" className="text-[12px] text-err"><CreditRefusalText text={failed} /></p> : null}
             <div className="flex flex-wrap items-center gap-3">
-              <button type="submit" className="button-primary" disabled={missing.length > 0 || starting} aria-describedby="eval-cost">
+              <button type="submit" className="button-primary" disabled={!canStart} aria-describedby="eval-cost">
                 {starting ? "Starting…" : button}
               </button>
               {missing.length ? <p className="text-[11.5px] text-warn">Choose {listed(missing)}.</p> : null}

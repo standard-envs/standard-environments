@@ -68,7 +68,7 @@ function formDoc({ folders = ["skills/deploy"], rubric = true, team = undefined 
       fields: [
         field("scenarios", "long_text", "Scenarios", null),
         field("type", "choice", "Task type", "single", { choices: [{ value: "single", label: "Single" }, ...(mac ? [{ value: "mac", label: "MAC team" }] : [])] }),
-        ...(mac ? [field("team_timeout_minutes", "number", "Team time limit", null, { minimum: 1, only_with: { field: "type", value: "mac" } })] : []),
+        ...(mac ? [field("team_timeout_minutes", "number", "Team time limit", null, { minimum: 1, maximum: 1440, only_with: { field: "type", value: "mac" } })] : []),
         field("max_tasks", "number", "Tasks per source", null, { minimum: 1 }),
         field("check", "boolean", "Check", true),
         field("analyze", "boolean", "Analyze", true),
@@ -116,6 +116,8 @@ function app(form = formDoc(), settings: object[] = []) {
     settings,
     /** What each next start answers, in order; the last one stays. */
     answers: [STARTED] as Answer[],
+    /** The preview response for the entered draft. */
+    teamCheck: undefined as ((body: Record<string, unknown>) => Answer) | undefined,
     /** What the sign-ins read answers, and what it waits for first. */
     keys: KEYS as object,
     unanswered: undefined as Promise<void> | undefined,
@@ -140,6 +142,9 @@ function app(form = formDoc(), settings: object[] = []) {
       } } };
     }
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
+    else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/team-check`) && made.teamCheck) {
+      answer = made.teamCheck(JSON.parse(String(init?.body)));
+    }
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
       answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", group: null, sources: [], status: "done", stages: [], failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
     } else if (pathname.endsWith(`${workflow}/settings`)) answer = { body: { settings: made.settings, setting_texts: [] } };
@@ -342,6 +347,79 @@ it.each(["cleared", "withdrawn", "skill"])("omits the starting state and base af
   await waitFor(() => expect(made.sent).toHaveLength(1));
   expect(made.sent[0]).not.toHaveProperty("state_pack");
   expect(made.sent[0]).not.toHaveProperty("base");
+});
+
+it("checks the edited member, shows its row problem and submits its typed override for the map", async () => {
+  const doc = buildDoc();
+  doc.form.folders = [];
+  doc.form.runs = [{ lane: "web", run: "run-1", seconds: 120, needs_time_limit: false }];
+  Object.assign(doc.form, { state_packs: [opening] });
+  const made = app(doc);
+  const plugin = { name: "shop", source: "plugins/shop" };
+  const member = { name: "build", cli: "script", model: "", reasoning: "", seat: "", plugins: "shop", start: "now", may_message: "", role: "", command: "echo ready", ends_run: false };
+  const problem = { field: "members.may_message", row: 0, code: "recipient_unknown", summary: "Choose a recipient listed in this draft." };
+  const startProblem = { field: "members.plugins", row: 0, code: "plugin_cli", summary: "Choose a plugin that declares how to load this CLI." };
+  made.answers = [{ status: 422, body: { detail: { summary: "Check the draft.", problems: [startProblem] } } }];
+  made.teamCheck = ({ team_overrides }) => {
+    const edited = (team_overrides as { members?: (typeof member)[] } | undefined)?.members?.[0] ?? member;
+    const invalid = edited.may_message === "missing";
+    return { body: { format: 1, team_check: {
+      linked_plugins: [plugin],
+      draft: invalid ? null : { plugins: [plugin], members: [edited], timeout_sec: 120, setup_timeout_sec: null },
+      problems: invalid ? [problem] : [],
+      commands: invalid ? [] : [{ row: 0, kind: "script", command: edited.command }],
+    } } };
+  };
+  renderForm();
+  const minutes = await screen.findByLabelText("Team time limit", { exact: true });
+  fireEvent.change(minutes, { target: { value: "1.01" } });
+  await userEvent.click(await screen.findByRole("button", { name: "Edit team" }));
+  const row = await screen.findByRole("group", { name: "Member 1" });
+  const routing = within(row).getByLabelText("May message");
+  const map = screen.getByRole("button", { name: "Map the workflow" });
+  const correction = screen.getByLabelText("Team time limit", { exact: true });
+  expect(correction).toHaveValue(1.01);
+  for (const value of ["1.01", "0.1", "1441"]) {
+    fireEvent.change(correction, { target: { value } });
+    expect(screen.getByRole("button", { name: "Check team" })).toBeDisabled();
+    expect(map).toBeDisabled();
+    fireEvent.submit(map.closest("form")!);
+    expect(made.sent).toHaveLength(0);
+  }
+  fireEvent.change(correction, { target: { value: "2" } });
+  expect(screen.getByLabelText("Team time limit (seconds)")).toHaveValue(120);
+  for (const label of ["Team time limit (seconds)", "Setup time limit (seconds)"]) {
+    const limit = screen.getByLabelText(label);
+    fireEvent.change(limit, { target: { value: "1.5" } });
+    expect(screen.getByRole("button", { name: "Check team" })).toBeDisabled();
+    expect(map).toBeDisabled();
+    fireEvent.submit(map.closest("form")!);
+    expect(made.sent).toHaveLength(0);
+    fireEvent.change(limit, { target: { value: "" } });
+  }
+  fireEvent.change(routing, { target: { value: "missing" } });
+  expect(within(row).queryByText("Effective command")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Check team" }));
+  expect(await within(row).findByText(problem.summary)).toBeVisible();
+  fireEvent.change(routing, { target: { value: "*" } });
+  await userEvent.click(screen.getByRole("button", { name: "Check team" }));
+  expect(await within(row).findByText("echo ready", { selector: "pre" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Starting state"), { target: { value: "opening" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  expect(screen.queryByRole("group", { name: "Member 1" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit team" })).toBeNull();
+  expect(screen.getByLabelText("Team time limit", { exact: true })).toHaveValue(2);
+  fireEvent.click(screen.getByRole("radio", { name: "Map the workflow" }));
+  const restoredRow = await screen.findByRole("group", { name: "Member 1" });
+  expect(within(restoredRow).getByLabelText("May message")).toHaveValue("*");
+  await userEvent.click(screen.getByRole("button", { name: "Map the workflow" }));
+  await waitFor(() => expect(made.sent[0]).toMatchObject({
+    map_only: true,
+    state_pack: "opening",
+    base: "rex-agent-teams",
+    team_overrides: { members: [{ ...member, may_message: "*" }] },
+  }));
+  expect(await within(restoredRow).findByText(startProblem.summary)).toBeVisible();
 });
 
 it("shows only the service's reason when the refinement has no team", async () => {
