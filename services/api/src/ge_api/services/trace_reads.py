@@ -55,7 +55,27 @@ class WorkflowRunGatewayCost(WorkflowGatewayCost):
     unmatched_estimated_cost_usd: float | None
 
 
-class WorkflowRunRead(BaseModel):
+class WorkflowSessionTotals(BaseModel):
+    """Usage and the number of sessions contributing to the estimate."""
+
+    total_sessions: int
+    priced_sessions: int
+    step_count: int
+    total_tokens: int | None
+    estimated_cost_usd: float | None = None
+
+
+class WorkflowAgentRead(WorkflowSessionTotals):
+    """A seat's sessions in start order, grouped by CLI when the seat is absent."""
+
+    label: str
+    seat: str | None
+    session_ids: list[UUID]
+    started_at: datetime
+    last_activity_at: datetime
+
+
+class WorkflowRunRead(WorkflowSessionTotals):
     """One live workflow run and summed counts across its sessions."""
 
     run_id: UUID
@@ -68,9 +88,6 @@ class WorkflowRunRead(BaseModel):
     last_event_at: datetime
     ended_at: datetime | None
     session_count: int
-    step_count: int
-    total_tokens: int | None
-    estimated_cost_usd: float | None = None
     gateway_cost: WorkflowRunGatewayCost | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -124,9 +141,10 @@ class WorkflowSessionRead(BaseModel):
 
 
 class WorkflowRunDetailRead(WorkflowRunRead):
-    """One workflow run with its sessions ordered oldest start first."""
+    """One run with sessions in start order and agents in first appearance order."""
 
     sessions: list[WorkflowSessionRead]
+    agents: list[WorkflowAgentRead]
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,10 +345,7 @@ async def _gateway_costs(
 
 def _run_read(
     run: TraceRun,
-    session_count: int,
-    step_count: int,
-    total_tokens: int | None,
-    estimated_cost_usd: float | None = None,
+    totals: WorkflowSessionTotals,
     *,
     gateway_cost: WorkflowRunGatewayCost | None = None,
 ) -> WorkflowRunRead:
@@ -345,10 +360,8 @@ def _run_read(
         started_at=run.started_at,
         last_event_at=run.last_event_at,
         ended_at=run.ended_at,
-        session_count=session_count,
-        step_count=step_count,
-        total_tokens=total_tokens,
-        estimated_cost_usd=estimated_cost_usd,
+        session_count=totals.total_sessions,
+        **totals.model_dump(),
         gateway_cost=gateway_cost,
     )
 
@@ -439,9 +452,9 @@ async def list_workflow_runs(
     return await _run_reads(session, principal, owned, runs)
 
 
-def _last_activity(run: WorkflowRunRead) -> datetime:
-    """The later of the run's last event and its end; a batch can follow the end."""
-    return max(run.last_event_at, run.ended_at or run.last_event_at)
+def _last_activity(row: WorkflowRunRead | WorkflowSessionRead) -> datetime:
+    """A batch can arrive after the run or session ends."""
+    return max(row.last_event_at, row.ended_at or row.last_event_at)
 
 
 async def list_workflow_lanes(
@@ -506,12 +519,7 @@ async def _run_reads(
                 sa.func.coalesce(sa.func.sum(TraceSession.step_count), 0),
                 sa.func.sum(TraceSession.total_tokens),
                 sa.func.sum(sa.cast(TraceSession.estimated_cost_usd, sa.Numeric)),
-                sa.func.bool_or(
-                    sa.and_(
-                        TraceSession.last_batch > 0,
-                        TraceSession.estimated_cost_usd.is_(None),
-                    )
-                ),
+                sa.func.count(TraceSession.estimated_cost_usd),
                 *projection,
             )
             .where(TraceSession.run_id.in_(run_ids))
@@ -526,23 +534,54 @@ async def _run_reads(
             {row[0]: [_CostSession(*values) for values in row[-1]] for row in grouped},
         )
     counts = {
-        run_id: (
-            int(sessions),
-            int(steps),
-            int(tokens) if tokens is not None else None,
-            None
-            if unpriced
-            else _finite_total([float(cost)] if cost is not None else []),
+        run_id: WorkflowSessionTotals(
+            total_sessions=int(sessions),
+            priced_sessions=int(priced),
+            step_count=int(steps),
+            total_tokens=int(tokens) if tokens is not None else None,
+            estimated_cost_usd=_finite_total([float(cost)] if cost is not None else []),
         )
-        for run_id, sessions, steps, tokens, cost, unpriced, *_ in grouped
+        for run_id, sessions, steps, tokens, cost, priced, *_ in grouped
     }
+    empty = _session_totals([])
     return [
         _run_read(
             run,
-            *counts.get(run.run_id, (0, 0, None, None)),
+            counts.get(run.run_id, empty),
             gateway_cost=costs.runs.get(run.run_id),
         )
         for run in runs
+    ]
+
+
+def _session_totals(sessions: list[WorkflowSessionRead]) -> WorkflowSessionTotals:
+    """Sum reported values, counting a zero estimate as priced."""
+    tokens = [s.total_tokens for s in sessions if s.total_tokens is not None]
+    costs = [s.estimated_cost_usd for s in sessions if s.estimated_cost_usd is not None]
+    return WorkflowSessionTotals(
+        total_sessions=len(sessions),
+        priced_sessions=len(costs),
+        step_count=sum(s.step_count for s in sessions),
+        total_tokens=sum(tokens) if tokens else None,
+        estimated_cost_usd=_finite_total(costs),
+    )
+
+
+def _agent_reads(sessions: list[WorkflowSessionRead]) -> list[WorkflowAgentRead]:
+    """Keep session order and separate seats from CLIs with the same name."""
+    groups: dict[tuple[str | None, str], list[WorkflowSessionRead]] = defaultdict(list)
+    for session in sessions:
+        groups[session.seat, session.seat or session.cli].append(session)
+    return [
+        WorkflowAgentRead(
+            label=label,
+            seat=seat,
+            session_ids=[s.session_id for s in chain],
+            started_at=chain[0].started_at,
+            last_activity_at=max(map(_last_activity, chain)),
+            **_session_totals(chain).model_dump(),
+        )
+        for (seat, label), chain in groups.items()
     ]
 
 
@@ -595,26 +634,14 @@ async def read_workflow_run(
         )
         for row in rows
     ]
-    step_count = sum(row.step_count for row in rows)
-    token_values = [row.total_tokens for row in rows if row.total_tokens is not None]
-    total_tokens = sum(token_values) if token_values else None
-    unpriced = any(
-        row.last_batch > 0 and row.estimated_cost_usd is None for row in rows
-    )
-    costs = [
-        row.estimated_cost_usd for row in rows if row.estimated_cost_usd is not None
-    ]
-    estimated_cost = None if unpriced else _finite_total(costs)
     return WorkflowRunDetailRead(
         **_run_read(
             run,
-            len(rows),
-            step_count,
-            total_tokens,
-            estimated_cost,
+            _session_totals(sessions),
             gateway_cost=gateway.runs.get(run_id),
         ).model_dump(),
         sessions=sessions,
+        agents=_agent_reads(sessions),
     )
 
 

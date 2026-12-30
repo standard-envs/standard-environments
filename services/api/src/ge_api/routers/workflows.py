@@ -638,7 +638,7 @@ async def get_workflow_run(
     principal: CurrentUser,
     session: DbSession,
 ) -> WorkflowRunDetailRead:
-    """Return one run and its sessions oldest start first for an authorized reader."""
+    """Return sessions oldest first and agents in order of their first session."""
     try:
         return await trace_reads.read_workflow_run(
             session, principal, workflow_id, run_id

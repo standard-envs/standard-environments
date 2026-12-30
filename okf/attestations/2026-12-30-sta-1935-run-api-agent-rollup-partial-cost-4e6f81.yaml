@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:42:18.367049Z"
+  kind: reread
+  status: pass
+  method: "Compared the workflow reads and gateway sections with trace_reads.py, routers/workflows.py and trace_ingest.py. Other tracing paths were not reverified."
+  details: "Detail groups ordered sessions by seat or CLI. Runs and agents report known estimates and the number of priced sessions."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:42:18.367049Z"
+  kind: reread
+  status: pass
+  method: "Compared the workflow reads and gateway sections with trace_reads.py, routers/workflows.py and trace_ingest.py. Other tracing paths were not reverified."
+  details: "Detail groups ordered sessions by seat or CLI. Runs and agents report known estimates and the number of priced sessions."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:50:40.534773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for workflow response models, getWorkflowRun and the session coverage fields. Read the OpenAPI diff, inventory entries and workflow storage paragraph. Did not reread the remaining sections."
+  details: "The shared OpenAPI document adds workflow response fields. Operation names, paths and summaries are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:50:40.534773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for workflow response models, getWorkflowRun and the session coverage fields. Read the OpenAPI diff, inventory entries and workflow storage paragraph. Did not reread the remaining sections."
+  details: "The shared OpenAPI document adds workflow response fields. Operation names, paths and summaries are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:50:40.534773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for workflow response models, getWorkflowRun and the session coverage fields. Read the OpenAPI diff, inventory entries and workflow storage paragraph. Did not reread the remaining sections."
+  details: "The shared OpenAPI document adds workflow response fields. Operation names, paths and summaries are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:50:40.534773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for workflow response models, getWorkflowRun and the session coverage fields. Read the OpenAPI diff, inventory entries and workflow storage paragraph. Did not reread the remaining sections."
+  details: "The shared OpenAPI document adds workflow response fields. Operation names, paths and summaries are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:50:40.534773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for workflow response models, getWorkflowRun and the session coverage fields. Read the OpenAPI diff, inventory entries and workflow storage paragraph. Did not reread the remaining sections."
+  details: "The shared OpenAPI document adds workflow response fields. Operation names, paths and summaries are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:50:40.534773Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for workflow response models, getWorkflowRun and the session coverage fields. Read the OpenAPI diff, inventory entries and workflow storage paragraph. Did not reread the remaining sections."
+  details: "The shared OpenAPI document adds workflow response fields. Operation names, paths and summaries are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:51:08.563723Z"
+  kind: reread
+  status: pass
+  method: "Read the Live workflow runs entry against the heading and tasks-agent-traces-run-agents block in tasks.json. Other guide sections were outside this check."
+  details: "The Hub guide explains how to follow session_ids and compare priced_sessions with total_sessions."
