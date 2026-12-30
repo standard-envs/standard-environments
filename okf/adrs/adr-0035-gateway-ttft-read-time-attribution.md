@@ -112,14 +112,16 @@ role's `route_id` as the call's `job_id`. The reader applies the trial attributi
 above to each route and groups by route and trial, keeping seats separate even when they
 share a model and session name.
 
-`member_session_ttft` applies the member's CLI reader to files under `agent/<name>/`
-or `steps/<step>/agent/<name>/`. Pi needs gateway timing. Its saved stream in
+`seat_session_calls` applies the member's CLI reader to files under `agent/<name>/`
+or `steps/<step>/agent/<name>/`, and `pooled_ttft` takes the percentiles over the calls of
+all its steps. Pi needs gateway timing. Its saved stream in
 `packages/ge-core/tests/fixtures/pi-stream.jsonl` repeats each assistant message's
 timestamp at the start and end and has no first-token event.
 
 The gateway's pair is kept in `trial_actor_metric_projections`. When the score drain projects a trial's job,
-`refresh_seat_ttft` puts it in the columns of each `seat` row that has one, sets `ttft_source` to `gateway`, and
-empties the columns of a seat whose calls are gone. The session's pair is not stored until STA-1839-C. A
+`refresh_seat_ttft` puts it in the columns of each `seat` row that has one and sets `ttft_source` to `gateway`.
+The session's pair is stored in the row's `document.metrics` and shown, as `session`, while the seat has no
+gateway pair. A `step_seat` row, and the `phase` row of a lone agent's step, show the session's alone. A
 late call is seen through two triggers on `gateway_call_records`, for an insert and for an update, which find
 the job through the call's `seat/<name>` route. As for a trial, no trigger fires when calls expire or are deleted:
 the pair stays until the job is next projected. A late call never changes a stored cost.

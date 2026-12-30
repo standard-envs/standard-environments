@@ -154,7 +154,7 @@ from ge_core.live_trajectory import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
+from ge_core.storage_stream import CorruptObject, ReadBudget, TooLarge, read_exactly
 from ge_core.tar_stream import TarMemberSizeMismatch, tar_gz
 
 logger = logging.getLogger(__name__)
@@ -1313,6 +1313,66 @@ def _step_entries(resolved: ResolvedTrialArtifacts, names: set[str]) -> list[_En
     ]
 
 
+#: What listing a folder and each name in it count as: 20 us and 0.8, where 1 KiB of a
+#: session takes 76 (2026-12-30).
+LIST_FOLDER_BYTES, LIST_NAME_BYTES = 512, 16
+
+
+def agent_paths(
+    resolved: ResolvedTrialArtifacts,
+    budget: ReadBudget | None = None,
+    homes: Iterable[tuple[str, ...]] = (("agent",), ("steps",)),
+) -> Iterator[str]:
+    """The path in the trial of each file under `agent/` and `steps/`, or on disk under
+    *homes* alone, following no link and charged to *budget*. Blocking."""
+    if resolved.tree is not None:
+        base = PurePosixPath(resolved.trial_dir).as_posix() + "/"
+        for path in resolved.tree.entries:
+            if path.startswith((f"{base}agent/", f"{base}steps/")):
+                if budget is not None:
+                    budget.take(LIST_NAME_BYTES)
+                yield path.removeprefix(base)
+        return
+    for home in homes:
+        opened: list[int] = []
+        with suppress(OSError):
+            try:
+                opened.append(os.open(resolved.trial_dir, _directory_flags()))
+                for name in home:
+                    folder = os.open(name, _directory_flags(), dir_fd=opened[-1])
+                    opened.append(folder)
+                if budget is not None:
+                    budget.take(LIST_FOLDER_BYTES)
+                yield from _folder_paths(opened[-1], "/".join(home), budget)
+            finally:
+                for folder in opened:
+                    os.close(folder)
+
+
+def _folder_paths(opened: int, folder: str, budget: ReadBudget | None) -> Iterator[str]:
+    """The path of each file under the *opened* folder. Each entry is charged before the
+    next one is read, a folder that is listed too also for that."""
+    below: list[str] = []
+    deeper = folder.count("/") + 1 < _MAX_RUN_DEPTH
+    with os.scandir(opened) as entries:
+        for entry in entries:
+            nested = entry.is_dir(follow_symlinks=False)
+            if budget is not None:
+                listed = nested and deeper
+                budget.take(LIST_NAME_BYTES + LIST_FOLDER_BYTES * listed)
+            if not nested:
+                yield f"{folder}/{entry.name}"
+            elif deeper:
+                below.append(entry.name)
+    for name in below:
+        with suppress(OSError):
+            inner = os.open(name, _directory_flags(), dir_fd=opened)
+            try:
+                yield from _folder_paths(inner, f"{folder}/{name}", budget)
+            finally:
+                os.close(inner)
+
+
 def agent_files(
     resolved: ResolvedTrialArtifacts,
     step_names: list[str] | None,
@@ -1328,45 +1388,52 @@ def agent_files(
     else:
         homes = [entry.segments for entry in _agent_trajectory_entries(resolved)]
     found: dict[tuple[str, ...], list[str]] = {home: [] for home in homes}
-    base = PurePosixPath(resolved.trial_dir).as_posix() + "/"
-    if resolved.tree is None:
-        for home, files in found.items():
-            top = base + "/".join(home)
-            for folder, _, names in os.walk(top):
-                inside = (os.path.relpath(f"{folder}/{name}", top) for name in names)
-                files.extend(filter(pattern.fullmatch, inside))
-    else:
-        depth = max(map(len, found), default=0)
-        for path in resolved.tree.entries:
-            if path.startswith(base):
-                *folders, file = path[len(base) :].split("/", depth)
-                if tuple(folders) in found and pattern.fullmatch(file):
-                    found[tuple(folders)].append(file)
+    depth = max(map(len, found), default=0)
+    for path in agent_paths(resolved, homes=found):
+        *folders, file = path.split("/", depth)
+        if tuple(folders) in found and pattern.fullmatch(file):
+            found[tuple(folders)].append(file)
     for home, files in found.items():
-        for file in files:
-            *folders, filename = file.split("/")
-            entry = _Entry(
-                name="/".join((*home, file)),
-                kind="agent-session",
-                root=resolved.trial_dir,
-                segments=(*home, *folders),
-                filename=filename,
-                tree=resolved.tree,
-            )
-            yield [
-                _read_whole(replace(entry, filename=filename + suffix), max_bytes)
-                for suffix in suffixes
-            ]
+        yield from _read_agent_files(resolved, home, files, suffixes, max_bytes)
 
 
-def _read_whole(entry: _Entry, max_bytes: int) -> bytes:
+def _read_agent_files(
+    resolved: ResolvedTrialArtifacts,
+    home: tuple[str, ...],
+    files: Iterable[str],
+    suffixes: tuple[str, ...],
+    max_bytes: int,
+    budget: ReadBudget | None = None,
+) -> Iterator[list[bytes]]:
+    """The bytes of each of *files* under *home*, once per suffix."""
+    for file in files:
+        *folders, filename = file.split("/")
+        entry = _Entry(
+            name="/".join((*home, file)),
+            kind="agent-session",
+            root=resolved.trial_dir,
+            segments=(*home, *folders),
+            filename=filename,
+            tree=resolved.tree,
+        )
+        yield [
+            _read_whole(replace(entry, filename=filename + suffix), max_bytes, budget)
+            for suffix in suffixes
+        ]
+
+
+def _read_whole(
+    entry: _Entry, max_bytes: int, budget: ReadBudget | None = None
+) -> bytes:
     """An entry's bytes, empty when it is absent or unsafe; a ValueError when it is
-    over *max_bytes* or changed during the read."""
+    over *max_bytes* or the *budget*, or changed during the read."""
     if (opened := _open_entry(entry)) is None:
         return b""
     with opened:
         if opened.size > max_bytes:
             raise TooLarge("agent_file_limit")
+        if budget is not None:
+            budget.take(max(opened.size, budget.least))
         data = opened.read_exact()
     if data is None:
         raise ValueError("agent file changed while it was read")

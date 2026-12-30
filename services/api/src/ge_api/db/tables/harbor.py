@@ -450,8 +450,8 @@ class TrialActorMetricProjection(Base):
     n_reasoning_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     wall_seconds: Mapped[float | None] = mapped_column(sa.Float)
     agent_seconds: Mapped[float | None] = mapped_column(sa.Float)
-    #: The gateway's pair for a seat while its calls are kept, written by the score
-    #: drain; the session's is not stored until STA-1839-C (ADR-0035).
+    #: The pair of the saved sessions, pooled over a seat's steps. The score drain shows
+    #: a seat the gateway's while its calls are kept (ADR-0035).
     ttft_p50_ms: Mapped[float | None] = mapped_column(sa.Float)
     ttft_p90_ms: Mapped[float | None] = mapped_column(sa.Float)
     ttft_source: Mapped[str | None] = mapped_column(sa.Text)
@@ -462,7 +462,7 @@ class TrialActorMetricProjection(Base):
     tool_errors: Mapped[int | None] = mapped_column(sa.Integer)
     skill_calls: Mapped[int | None] = mapped_column(sa.Integer)
     mcp_calls: Mapped[int | None] = mapped_column(sa.Integer)
-    #: A step's own reward; no step is stored until STA-1839-C.
+    #: A step's own reward.
     score: Mapped[float | None] = mapped_column(sa.Float)
     document: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 

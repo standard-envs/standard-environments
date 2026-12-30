@@ -18,6 +18,8 @@ sources:
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/tests/test_analyze_team_parts.py"
   - "services/api/tests/test_analyze_team_document.py"
+  - "services/api/src/ge_api/services/actor_parts.py"
+  - "services/api/src/ge_api/services/team_hub.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
@@ -46,7 +48,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 1. Seat writes mark boards | [STA-1838](https://linear.app/standard-environments/issue/STA-1838) | built |
 | 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | PR 03 built lineup identity. PR #5062 records package funding and displays inferred run-group rosters. Package scoring admission and historical backfill are tracked in `STA-1837-C`. |
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
-| 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | seats built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b. Steps are tracked in STA-1839-C |
+| 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b, steps, the hub's call log and session files in PR 04c. The hub's seat records are tracked in STA-1839-D |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | built (PR 06: roster, `team_seats`, `team_seat_tasks`; PR 06b adds substitutions and bounded skill/MCP name maps; `workflow_steps` & `team_seats[*].steps` in `STA-1840-C`; `team_roles` in `STA-1840-D`) |
 | 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero are built. Standard and Model groups display rosters and workflow filters. Analyze workflow views follow in PR 09. |
 
@@ -79,10 +81,14 @@ they were.
    queue reads the files once and stores the figures. First-token times come from the seat's own gateway
    route, or from its session files. A cost estimated from the catalog is stored apart from the measured
    `cost_usd`, with how many calls each covers. The rows are in `trial_actor_metric_projections`, one for each
-   seat ([prepared display reads](../architectures/prepared-display-reads.md)). A row for each step and for each
-   seat in one step follows in STA-1839-C, and so do the figures of seats that ran in steps, the first-token
-   times from a seat's session files, and all that a team's hub files give: wall time, and the tokens, cost and
-   calls that a seat's own trace lacks.
+   seat, each step and each seat in one step
+   ([prepared display reads](../architectures/prepared-display-reads.md)). A seat that ran in steps is the sum of
+   its steps, with its first-token percentiles taken over all their calls, and has no total when one step cannot
+   be read. A team's call log prices the calls of a seat whose trace recorded no cost. The hub's own record of its
+   seats, with their wall time and which were idle, follows in STA-1839-D: until then a seat that left nothing in
+   a step with hub logs has no total. One trial's call logs and session files are read under one budget of 128 MiB, so a very large trial loses
+   some of these figures and does not hold the queue: 2 GiB of sessions took 67 to 156 s, and a full budget
+   about 12 s, or up to 22 s on a busy host (synthetic files, 2026-12-29 and 2026-12-30).
 5. **The figures are parts of the board.** A rebuild reads the seat rows in its read phase, outside any
    write transaction, and stores `["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]`
    beside the parts of [ADR-0089](adr-0089-analyze-first-view-parts.md).
