@@ -8,6 +8,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
+import sqlglot
+from sqlglot import exp
+from sqlglot.executor import execute
+
 from ge_api.services import analyze_queries as q
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -22,6 +26,7 @@ from ge_api.services.analyze_parts import (
 from ge_api.services.analyze_team import (
     FORBIDDEN_SEAT_FIELDS,
     build_config_team_meta,
+    build_team_roles,
     build_team_seat_tasks,
     build_team_sections,
     extract_team_option,
@@ -107,7 +112,7 @@ def test_team_apart_preserves_view_parts_and_rolling_deploy_assembly() -> None:
     team_parts = {p.part: p for p in split(team_doc)}
 
     assert VIEW_PARTS == (BOARD_PART, '["tasks"]')
-    assert TEAM_APART == ("team_seats", "team_seat_tasks")
+    assert TEAM_APART == ("team_seats", "team_seat_tasks", "team_roles")
     assert "team_later" not in base_parts[BOARD_PART].content[FIRST_VIEW]
     assert "team_later" in team_parts[BOARD_PART].content[FIRST_VIEW]
     assert "team_seats" not in team_parts[BOARD_PART].content
@@ -152,10 +157,42 @@ def test_team_apart_preserves_view_parts_and_rolling_deploy_assembly() -> None:
     assert assembled["team_seat_tasks"] == team_doc["team_seat_tasks"]
 
 
+def test_role_changes_move_the_team_digest_but_keep_the_first_view_small() -> None:
+    """Roles travel separately and a role-only change invalidates the team digest."""
+    doc = _team_document()
+    doc["team_roles"] = {
+        "appearances": [
+            {
+                "role": "orchestrator",
+                "labels": {"rung": "HIGH"},
+                "cli": "codex",
+                "model": "astra",
+                "reasoning": "high",
+                "lineups": 1,
+                "seat_instances": 1,
+                "seat_trials": 2,
+            }
+        ],
+        "matched_substitutions": [],
+    }
+    parts = {p.part: p for p in split(doc)}
+    assert '["team_roles"]' in parts
+    assert "team_roles" not in parts[BOARD_PART].content
+    assert parts['["team_roles"]'].content == doc["team_roles"]
+    assert assemble((p.part, p.content) for p in parts.values()) == doc
+    before = parts[BOARD_PART].content[FIRST_VIEW]
+    changed = copy.deepcopy(doc)
+    changed["team_roles"]["appearances"][0]["role"] = "reviewer"
+    after = {p.part: p for p in split(changed)}[BOARD_PART].content[FIRST_VIEW]
+    assert before["team_later"] != after["team_later"]
+    assert before["later"] == after["later"]
+    assert VIEW_PARTS == (BOARD_PART, '["tasks"]')
+
+
 def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     """Team SQL joins on root_trial_id, enforces strict am.cost_usd, reads precomputed
     scalar counts, uses canonical drift rules, and caps TEAM_SEAT_TASKS board-wide."""
-    for sql in (q.TEAM_SEATS, q.TEAM_SEAT_TASKS):
+    for sql in (q.TEAM_SEATS, q.TEAM_SEAT_TASKS, q.TEAM_ROLES):
         assert "CAST(:configs AS text[])" in sql
         assert "CAST(:trials AS uuid[])" in sql
         assert "o.root_trial_id" in sql
@@ -164,10 +201,8 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert "DISTINCT ON (m.config, t.root_trial_id)" in q.TEAM_SEATS
     assert "tm.cost_usd" not in q.TEAM_SEATS
     assert "tm.cost_usd" not in q.TEAM_SEAT_TASKS
-    assert "jsonb_each_text" not in q.TEAM_SEATS
-    assert "jsonb_object_keys" not in q.TEAM_SEATS
-    for key in ("commands_total", "skills_used", "mcp_servers_used"):
-        assert f"am.document->'metrics'->'{key}'->>'value'" in q.TEAM_SEATS
+    assert "tm.cost_usd" not in q.TEAM_ROLES
+    assert "avg(am.cost_usd)" in q.TEAM_ROLES
 
     # Canonical seat_drifted SQL equivalence: CLI aliases, model suffix, reasoning set.
     assert "THEN 'claude-code'" in q.TEAM_SEATS
@@ -179,8 +214,6 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert "has_planned_cli" in q.TEAM_SEATS
     assert "has_planned_model" in q.TEAM_SEATS
     assert "has_planned_reasoning" in q.TEAM_SEATS
-    assert "known_cost_trials" in q.TEAM_SEATS
-    assert "WHERE o.outcome_class = 'scored' AND am.total_calls IS NULL" in q.TEAM_SEATS
 
     # O(1) streaming consensus (no count(DISTINCT ...) on metadata) + inline doc guard.
     assert "count(DISTINCT " not in q.TEAM_SEATS.split("SELECT o.config,", 1)[1]
@@ -217,6 +250,146 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert "bool_and(tm.labels IS NULL OR (" in q.TEAM_SEATS
     assert "pg_column_compression(tm.seat_name) IS NULL" in q.TEAM_SEATS
     assert f"pg_column_size(tm.seat_name) <= {q.MAX_TEAM_TEXT_BYTES}" in q.TEAM_SEATS
+
+
+def test_seats_and_roles_read_precomputed_counts_without_map_iteration() -> None:
+    """Seats and roles read the three counts from the actor's metric values."""
+    for query in (q.TEAM_SEATS, q.TEAM_ROLES):
+        assert "jsonb_each_text" not in query
+        assert "jsonb_object_keys" not in query
+        assert "known_cost_trials" in query
+        assert "WHERE o.outcome_class = 'scored' AND am.total_calls IS NULL" in query
+        assert "unmeasured_call_trials" in query
+        for key in ("commands_total", "skills_used", "mcp_servers_used"):
+            assert f"am.document->'metrics'->'{key}'->>'value'" in query
+
+
+def test_role_projection_bounds_every_identity_before_grouping() -> None:
+    """Evaluate the emitted projection with storage metadata supplied as columns."""
+    assert hasattr(q, "TEAM_ROLES")
+    statement = sqlglot.parse_one(q.TEAM_ROLES, read="postgres")
+    ctes = {cte.alias: cte.this for cte in statement.find_all(exp.CTE)}
+    assert "raw_members" in ctes
+    raw = ctes["raw_members"]
+    keys = ("seat_name", "role", "cli", "model", "reasoning", "labels")
+    fields = {e.alias_or_name: e for e in raw.expressions}
+    projection = sqlglot.select(*(fields[k] for k in keys)).from_("tm")
+    projection.set("where", raw.args.get("where"))
+    # The executor lacks PostgreSQL's JSONB cast. Compare the empty map as JSON text.
+    for cast_node in projection.find_all(exp.Cast):
+        cast_node.replace(cast_node.this)
+    for func in projection.find_all(exp.Anonymous):
+        name = func.expressions[0].name
+        func.replace(exp.column(f"{name}_{func.name}", table="tm"))
+
+    columns = ["seat_name", "role", "labels"]
+    for key in ("cli", "model", "reasoning"):
+        columns.extend((f"planned_{key}", f"observed_{key}"))
+    member: dict[str, Any] = {name: name for name in columns}
+    for name in columns:
+        member[f"{name}_pg_column_compression"] = None
+        member[f"{name}_pg_column_size"] = 1024 if name == "labels" else 256
+    expected = [
+        "seat_name",
+        "role",
+        "planned_cli",
+        "planned_model",
+        "planned_reasoning",
+        "labels",
+    ]
+    inputs, outputs = [member], [tuple(expected)]
+    for name in columns:
+        key = name.split("_", 1)[-1] if name != "seat_name" else name
+        for suffix, value in (
+            ("compression", "pglz"),
+            ("size", 1025 if key == "labels" else 257),
+        ):
+            row = member | {f"{name}_pg_column_{suffix}": value}
+            if name.startswith("observed_"):
+                row[f"planned_{key}"] = None
+            inputs.append(row)
+            if name != "seat_name":
+                result = expected.copy()
+                fallback = f"observed_{key}" if name.startswith("planned_") else ""
+                result[keys.index(key)] = "{}" if key == "labels" else fallback
+                outputs.append(tuple(result))
+    assert execute(projection, tables={"tm": inputs}).rows == outputs
+
+
+def test_role_members_use_board_budgets_without_the_display_limit() -> None:
+    """Budget candidate names and joined rows before ranking role identities."""
+    sql = " ".join(q.TEAM_ROLES.split())
+    before, members = sql.split("raw_members AS MATERIALIZED", 1)
+    assert "LEAST(4000, 64000 / GREATEST(count(*)::integer, 1))" in before
+    assert "ORDER BY tm.trial_id, tm.seat_name LIMIT cb.max_scan" in before
+    assert 'sum(c.cfg_trials) OVER ( ORDER BY r.rn, r.config COLLATE "C"' in before
+    assert "WHERE cum_rows <= 160000" in before
+    assert "r.rn <= 100" not in before
+    assert "r.rn <= 100" in q.TEAM_SEATS
+    assert "JOIN top_seats ts ON ts.config = o.config" in members
+    assert "tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name" in members
+
+
+def test_role_drift_preserves_unknown_and_proven_mismatches() -> None:
+    """Keep uncertain drift distinct from both a match and a proven mismatch."""
+    rows = [
+        {"role": "worker", "model": model, "drifted": drift, "seat_trials": 1}
+        for model, drift in (("a", None), ("b", False), ("c", True))
+    ]
+    appearances = build_team_roles(rows)["appearances"]
+    assert [r.get("drifted", "missing") for r in appearances] == [None, False, True]
+    assert q._DRIFT_PROVEN in q.TEAM_ROLES
+    assert q._DRIFT_UNKNOWN in q.TEAM_ROLES
+    assert "ELSE false END AS drifted" in q.TEAM_ROLES
+
+
+def test_roles_rank_complete_identities_and_count_run_metrics_once() -> None:
+    """Count overlapping groups separately for coverage and once for run metrics."""
+    assert hasattr(q, "TEAM_ROLES")
+    sql = " ".join(q.TEAM_ROLES.split())
+    assert sql.count("JOIN trial_team_members") == 1
+    # With the two storage predicates directly in WHERE, PostgreSQL 18 estimated
+    # 7 of 4,000 seats and rescanned the deduplicated roots for every seat.
+    assert "WHERE CASE WHEN pg_column_compression(tm.seat_name)" in sql
+    assert "THEN tm.seat_name END IS NOT NULL" in sql
+    assert "DISTINCT ON (m.config, t.root_trial_id)" in sql
+    assert "DISTINCT ON (o.root_trial_id)" in sql
+    assert "count(DISTINCT config) AS lineups" in sql
+    assert "count(DISTINCT (config, seat_name)) AS seat_instances" in sql
+    assert "GROUP BY role, labels, cli, model, reasoning" in sql
+    assert 'ORDER BY count(*) DESC, role COLLATE "C"' in sql
+    assert 'labels::text COLLATE "C" LIMIT 200 )' in sql
+    # Overlapping configurations may retain different seats under the join budget.
+    assert "DISTINCT ON (root_trial_id, seat_name) * FROM raw_members" in sql
+    assert "FROM o_dedup o JOIN run_members tm USING (root_trial_id)" in sql
+    # Filtering after deduplication caused 4,000 grade rescans on PostgreSQL 18.
+    members = sql.split("run_members AS (", 1)[1].split("role_metrics AS (", 1)[0]
+    assert "JOIN top_groups tg USING (role, labels, cli, model, reasoning)" in members
+    assert "ORDER BY root_trial_id, seat_name, config" in members
+    assert (
+        "am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name"
+        in sql
+    )
+
+
+def test_role_appearances_keep_public_metrics_and_remove_private_text() -> None:
+    """Filter private identifiers and label entries without losing measured values."""
+    row = {
+        "role": "/home/worker/run",
+        "labels": {"rung": "HIGH", "project": "/tmp/job", "prompt": "internal"},
+        "cli": "codex",
+        "model": "token=example",
+        "reasoning": "high",
+        "lineups": 2,
+        "seat_instances": 3,
+        "seat_trials": 4,
+    }
+    (item,) = build_team_roles([row])["appearances"]
+    assert item["role"] is None
+    assert item["model"] is None
+    assert item["labels"] == {"rung": "HIGH"}
+    assert (item["cli"], item["reasoning"]) == ("codex", "high")
+    assert (item["lineups"], item["seat_instances"], item["seat_trials"]) == (2, 3, 4)
 
 
 def test_measured_cost_and_coverage_handle_estimates_and_unmeasured_calls() -> None:
@@ -267,6 +440,26 @@ def test_measured_cost_and_coverage_handle_estimates_and_unmeasured_calls() -> N
     assert seats["lead"]["cost_coverage"] == 1.0
     assert "cost_coverage" not in seats["dev"]
     assert seats["qa"]["cost_coverage"] == 0.6
+    role = {
+        "role": "worker",
+        "labels": {},
+        "cli": "codex",
+        "model": "astra",
+        "reasoning": "high",
+        "lineups": 2,
+        "seat_instances": 2,
+        "seat_trials": 2,
+        "scored_trials": 2,
+        "cost_priced_trials": 1,
+        "estimated_cost_trials": 1,
+        "known_cost_trials": 2,
+        "unmeasured_call_trials": 2,
+    }
+    (appearance,) = build_team_roles([role])["appearances"]
+    assert appearance["cost_coverage"] == 1.0
+    role.update(priced_calls=4, total_calls=4, unmeasured_call_trials=1)
+    (partial,) = build_team_roles([role])["appearances"]
+    assert "cost_coverage" not in partial
 
 
 def test_build_config_team_meta_distinguishes_absent_vs_conflicting_plans() -> None:
@@ -508,6 +701,18 @@ def test_team_parts_strip_forbidden_fields_private_paths_and_secrets() -> None:
                 "effective_cost_usd_total": Decimal("1.0"),
             },
         ],
+        role_rows=[
+            {
+                "role": "/home/user/proj",
+                "labels": {"rung": "HIGH", "api_key": "123"},
+                "cli": "claude-code",
+                "model": "claude-opus-4-6",
+                "reasoning": "",
+                "lineups": 1,
+                "seat_instances": 1,
+                "seat_trials": 2,
+            }
+        ],
         task_rows=[
             {
                 "config": "c1",
@@ -535,6 +740,10 @@ def test_team_parts_strip_forbidden_fields_private_paths_and_secrets() -> None:
     assert [s["seat_name"] for s in sections["team_seats"]] == ["lead"]
     assert sections["team_seats"][0]["cost_share"] == 1.0
     assert list(sections["team_seat_tasks"][0]["seats"]) == ["lead"]
+    (role,) = sections["team_roles"]["appearances"]
+    assert role["role"] is None
+    assert role["labels"] == {"rung": "HIGH"}
+    assert role["model"] == "claude-opus-4-6"
     seen = _strings(sections)
     assert not (FORBIDDEN_SEAT_FIELDS & seen)
     assert not ({secret_err, secret_path, secret_digest} & seen)

@@ -1899,9 +1899,9 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     assert "!(exists(@.points))" in str(group_ds_params.values())
     # A board stored while the registry gave a time's mean lacks these `metrics` rows. A
     # plain `contains`, without the NOT, would mark each rebuilt board instead.
-    held = r"NOT \(\(analyze_board_parts\.value\[%\((\w+)\)s\] @> %\((\w+)\)s"
+    median_check = r"NOT \(\(analyze_board_parts\.value\[%\((\w+)\)s\] @> %\((\w+)\)s"
     for sql, params in captured_sql:
-        found = re.search(held, sql)
+        found = re.search(median_check, sql)
         assert found is not None
         assert params[found[1]] == "metrics"
         rows = params[found[2]]
@@ -1923,6 +1923,20 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
         asked = re.search(uneven, " ".join(sql.split()))
         assert asked is not None
         assert [params[asked[i]] for i in (1, 2)] == ["tools_by_task", "tool_calls"]
+    # A board with seat parts needs the role rollup once, across both setup kinds too.
+    held_parts = (
+        r"\(SELECT analyze_board_parts\.board_id FROM analyze_board_parts "
+        r"WHERE analyze_board_parts\.part IN \(__\[POSTCOMPILE_(\w+)\]\)\)"
+    )
+    missing_roles = (
+        rf"OR analyze_board_parts\.board_id IN {held_parts} AND "
+        rf"\(analyze_board_parts\.board_id NOT IN {held_parts}\)"
+    )
+    for sql, params in captured_sql:
+        repair = re.search(missing_roles, " ".join(sql.split()))
+        assert repair is not None
+        assert params[repair[1]] == ['["team_seats"]']
+        assert params[repair[2]] == ['["team_roles"]']
     unnamed = "$.configurations[*] ? (!(exists(@.replaced)) || !(exists(@.relaunched)))"
     assert unnamed in group_ds_params.values()
     assert "analyze_model_stats" in captured_sql[1][0]

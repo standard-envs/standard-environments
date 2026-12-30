@@ -2067,11 +2067,11 @@ reads it yet.
   multi-step boards also store sanitized `configurations[*].team` roster metadata and optional
   `workflow_modes` (derived from team detection and declared task steps `has_steps`, with no
   `trial_rewards` slash scan) in `["board"]`, plus unkeyed lazy document parts popped by
-  `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]`, with no empty REST placeholders so
-  pre-PR rolling-deploy readers assemble full multi-config lists without racing). Cross-lineup
-  role rollups (`["team_roles"]`) are tracked in `STA-1840-D`, Matched Substitutions and
-  bounded per-seat skill/MCP name maps in `STA-1840-B`, and workflow-step rollups
-  (`["workflow_steps", <config>]` and `team_seats[*].steps`) in `STA-1840-C`. Each seat inside
+  `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]`). No empty
+  placeholders remain in `["board"]` to overwrite these parts when earlier readers
+  assemble them during a rolling deploy. Matched Substitutions and bounded per-seat
+  skill/MCP name maps follow in `STA-1840-B`. Workflow-step rollups
+  (`["workflow_steps", <config>]` and `team_seats[*].steps`) follow in `STA-1840-C`. Each seat inside
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
   unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
   rows per config before `GROUP BY` (`CROSS JOIN LATERAL` over `tm.trial_id = ANY(ct.trial_ids)`
@@ -2104,11 +2104,28 @@ reads it yet.
   names, identity fields, and labels via shared `leaderboard_workflows.safe_team_text` /
   `safe_team_labels` (dropping unsafe seat names, private paths, and secret markers), and no
   part holds `startup_error`, `trajectory_path`, or `trace_digest`.
+- When the seat query returns rows, `TEAM_ROLES` applies the same sample and cumulative
+  join budgets as `TEAM_SEATS`. The role query omits the 100-seat display limit.
+  It groups retained seats across configurations by role, labels, CLI, model and reasoning.
+  Before grouping, it skips compressed seat names and those over 256 stored bytes. It treats role
+  and planned or observed runtime fields outside the same bounds as missing. Each runtime
+  field uses the plan first, then the observation. Missing fields group with empty strings.
+  Compressed label maps and maps over 1,024 stored bytes group with the empty map.
+  The query keeps up to 200 groups by descending seat count across configurations.
+  Ties use role, CLI, model, reasoning and label text in C collation order.
+  `lineups` counts distinct configurations and `seat_instances` counts distinct
+  configuration and seat-name pairs within each group. Each retained seat contributes
+  metrics once per root trial, even when overlapping configurations retain different
+  seats. Role and seat rollups use the same rules for `drifted`, cost coverage and TTFT.
+  The `["team_roles"]` part holds these appearances and contributes to `first_view.team_later`.
+  For Standard and Model groups on benchmarks and datasets, the startup pass requests
+  a rebuild when a board has a `["team_seats"]` part but lacks `["team_roles"]`.
 
-Neither is part of the document. `document_parts` leaves the values parts out of every
-document read, and `assemble` and `assemble_text` drop both. `_stored_digests` does list the values
-parts, so a rebuild deletes one its document no longer gives, and a worker from before this
-change deletes them all. A judge pairing has no `cells` and stores neither.
+The document includes the team parts. `document_parts` leaves the values parts out of every
+document read, and `assemble` and `assemble_text` omit the values and `first_view`.
+`_stored_digests` does list the values parts, so a rebuild deletes one its document no longer
+gives, and a worker from before this change deletes them all. A judge pairing has no `cells`
+and stores neither.
 
 Leaderboard evidence lives beside those document parts as `["pageEvidence", <page_id>,
 <row identity>]`. The refresh replaces only this namespace and a document refresh leaves
