@@ -1,13 +1,22 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Chip } from "@/components/ui/chip";
 import { counted, Failure } from "@/components/workflow-refinement";
-import { type EvalMap, fetchEvalMap, refinementKeys } from "@/data/refinement-client";
+import { DatasetRequestError } from "@/data/dataset-client";
+import {
+  type EvalBuildForm,
+  type EvalMap,
+  fetchEvalBuildForm,
+  fetchEvalMap,
+  refinementKeys,
+} from "@/data/refinement-client";
 
 import { plain } from "../../evals-list";
+import { evalFormHref } from "../../workflows/workflow-addresses";
 
 /** The sections in the local page's words, drawn in this order; an unknown one follows, as it is.
  *  Maps, so a code such as `toString` is unknown here too. */
@@ -27,32 +36,70 @@ const BASIS_WORDS = new Map([["observed", "Observed"], ["configured", "Configure
 const needsWork = (fact: EvalMap["facts"][number]) => fact.support !== "workflow" && fact.support !== "harness";
 
 /** An eval's map, read under the eval's key so its notice reads it again. */
-export function WorkflowMap({ userId, evalId }: { userId: string; evalId: string }) {
+export function WorkflowMap({ userId, evalId, canBuildFromMap = false }: {
+  userId: string;
+  evalId: string;
+  /** True only for a completed map-only eval that may offer Build from this map. */
+  canBuildFromMap?: boolean;
+}) {
   const read = useQuery({
     queryKey: [...refinementKeys.eval(userId, evalId), "map"],
     queryFn: ({ signal }) => fetchEvalMap(evalId, signal),
   });
+  const buildForm = useQuery({
+    queryKey: refinementKeys.evalBuildForm(userId, evalId),
+    queryFn: ({ signal }) => fetchEvalBuildForm(evalId, signal),
+    enabled: canBuildFromMap && Boolean(read.data),
+  });
+  const buildError =
+    buildForm.isError && !(buildForm.error instanceof DatasetRequestError && buildForm.error.status === 404);
   return (
     <>
       {read.isError ? <Failure text="Could not load the map." onRetry={() => void read.refetch()} /> : null}
       {read.isPending ? <p role="status" className="font-mono text-[11px] text-faint">Loading map…</p> : null}
-      {read.data ? <MapView map={read.data} /> : null}
+      {read.data ? (
+        <MapView
+          evalId={evalId}
+          map={read.data}
+          buildForm={canBuildFromMap ? buildForm.data : undefined}
+          buildError={canBuildFromMap && buildError ? () => void buildForm.refetch() : undefined}
+        />
+      ) : null}
     </>
   );
 }
 
 /** Where the run started, the gym, what needs work, and the rest in closed sections. Every text is the mapper's. */
-function MapView({ map }: { map: EvalMap }) {
+function MapView({ evalId, map, buildForm, buildError }: {
+  evalId: string;
+  map: EvalMap;
+  buildForm?: EvalBuildForm;
+  buildError?: () => void;
+}) {
   const { files, members, facts, open_questions: questions } = map;
   const needs = facts.filter(needsWork);
   const unknown = facts.map((fact) => fact.section).filter((section) => !SECTION_WORDS.has(section));
   const sections = [...SECTION_WORDS.keys(), ...new Set(unknown)];
+  const canStart = Boolean(
+    buildForm?.actions.some((action) => action.id === "start") && buildForm.workflow && buildForm.round,
+  );
   return (
     <section aria-label="Workflow map" className="surface-card space-y-2 px-4 py-3 text-[12px]">
-      <p className="flex flex-wrap items-center gap-2">
-        <span>{`${counted(members.length, "member")} · ${counted(map.events, "event")} · ${files.cited} of ${files.total} entry files cited`}</span>
-        {map.needs_git_history ? <Chip tone="warn">Needs Git history</Chip> : null}
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <span>{`${counted(members.length, "member")} · ${counted(map.events, "event")} · ${files.cited} of ${files.total} entry files cited`}</span>
+          {map.needs_git_history ? <Chip tone="warn">Needs Git history</Chip> : null}
+        </p>
+        {canStart && buildForm?.workflow ? (
+          <Link className="button-primary" href={evalFormHref(buildForm.workflow, buildForm.round, evalId)}>
+            Build from this map
+          </Link>
+        ) : null}
+      </div>
+      {buildForm?.refused ? <p className="break-words text-warn">{buildForm.refused.summary}</p> : null}
+      {buildError ? (
+        <Failure text="Could not check whether this map can be built from." onRetry={buildError} />
+      ) : null}
       <Start start={map.start} />
       {map.gym ? <Gym gym={map.gym} /> : null}
       {map.outlook ? <Outlook outlook={map.outlook} /> : null}

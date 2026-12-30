@@ -30,4 +30,5 @@ it("adds the fixed source marker only when requested and keeps evalFormHref plai
   expect(workflowRoundHref(WF, ROUND, "refinements")).toBe(`/tasks/workflows/${WF}/rounds/${ROUND}?from=refinements`);
   expect(workflowRoundHref(WF, ROUND, "https://evil.example" as never)).toBe(`/tasks/workflows/${WF}/rounds/${ROUND}`);
   expect(evalFormHref(WF, ROUND)).toBe(`/tasks/workflows/${WF}/rounds/${ROUND}/eval`);
+  expect(evalFormHref(WF, ROUND, "eval-map-1")).toBe(`/tasks/workflows/${WF}/rounds/${ROUND}/eval?map=eval-map-1`);
 });

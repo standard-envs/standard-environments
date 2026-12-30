@@ -2479,3 +2479,194 @@ async def start_refinement_eval(
         missing=NO_SUCH_PLAN,
         team_problems=sent.team_overrides is not None,
     )
+
+
+def _round_workflow_id(
+    document: dict[str, Any], round_id: str, allowed: tuple[UUID, ...]
+) -> UUID | None:
+    """Extract the owning workflow UUID for *round_id* from a round document."""
+    for one in document.get("rounds") or ():
+        if not isinstance(one, dict) or one.get("id") != round_id:
+            continue
+        raw = one.get("workflow")
+        if not isinstance(raw, str):
+            return None
+        try:
+            workflow_id = UUID(raw)
+        except ValueError:
+            return None
+        return workflow_id if workflow_id in allowed else None
+    return None
+
+
+async def _owned_eval_build_form(
+    session: DbSession,
+    principal: CurrentUser,
+    refinement: Refinement,
+    eval_id: str,
+) -> tuple[dict[str, Any], UUID, str, dict[str, Any] | None, set[str]]:
+    """Read *eval_id*'s build form across owned claims and resolve its workflow."""
+    readable = await readable_workflow_owners(session, principal)
+    await session.commit()
+    for part in for_claims(row for row in readable if row[0] == principal.user_id):
+        try:
+            document = await refinement.read(
+                principal.user_id,
+                part,
+                f"/v1/evals/{eval_id}/build-form",
+                missing=NO_SUCH_EVAL,
+            )
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+            continue
+        build_form = document.get("build_form")
+        round_id = build_form.get("round") if isinstance(build_form, dict) else None
+        if not isinstance(round_id, str) or not re.fullmatch(ROUND_ID, round_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+        round_doc: dict[str, Any] | None = None
+        if len(part.workflow_ids) == 1:
+            workflow_id = part.workflow_ids[0]
+        else:
+            round_doc = await refinement.read(
+                principal.user_id,
+                part,
+                f"/v1/rounds/{round_id}",
+                missing=NO_SUCH_EVAL,
+            )
+            resolved = _round_workflow_id(round_doc, round_id, part.workflow_ids)
+            if resolved is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+            workflow_id = resolved
+        deleting = await open_lane_removals(session, workflow_id)
+        await session.commit()
+        return document, workflow_id, round_id, round_doc, deleting
+    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+
+
+@router.get(
+    "/evals/{eval_id}/build-form",
+    response_model=dict[str, Any],
+    summary="What the form that builds an eval from a saved map shows",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_build_form(
+    eval_id: EvalId,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The service's build-from-map form for *eval_id* with its owning workflow id."""
+    document, workflow_id, round_id, round_doc, deleting = await _owned_eval_build_form(
+        session, principal, refinement, eval_id
+    )
+    if deleting:
+        if round_doc is None:
+            await _check_round_not_deleting(
+                refinement,
+                principal.user_id,
+                OwnedWorkflows(principal.user_id, (workflow_id,)),
+                workflow_id,
+                round_id,
+                deleting,
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=NO_SUCH_EVAL,
+                missing=NO_SUCH_EVAL,
+            )
+        elif _round_document_hides_lane(round_doc, workflow_id, deleting):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    document.pop("workflow", None)
+    document["workflow"] = str(workflow_id)
+    return document
+
+
+class EvalBuildFromMap(BaseModel):
+    """Build-only settings and roles for building an eval from a saved workflow map."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    roles: dict[RoleName, EvalRole]
+    builder_timeout_minutes: StrictInt | None = None
+    plan_timeout_minutes: StrictInt | None = None
+    create_timeout_minutes: StrictInt | None = None
+    repair_timeout_minutes: StrictInt | None = None
+    review_timeout_minutes: StrictInt | None = None
+    image_timeout_minutes: StrictInt | None = None
+    verifier_timeout_minutes: StrictInt | None = None
+    max_tasks: StrictInt | None = None
+    repair_rounds: StrictInt | None = None
+    lint: StrictBool | None = None
+    check: StrictBool | None = None
+    analyze: StrictBool | None = None
+
+
+@router.post(
+    "/evals/{eval_id}/build",
+    response_model=dict[str, Any],
+    summary="Build an eval from one of the caller's completed workflow maps",
+    responses={**_REFUSED, **_NO_EVAL},
+)
+async def build_refinement_eval_from_map(
+    eval_id: EvalId,
+    sent: EvalBuildFromMap,
+    principal: SessionUser,
+    gateway: GatewayAvailable,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Save per-eval credential picks and forward build-only fields to the service."""
+    (
+        _document,
+        workflow_id,
+        round_id,
+        round_doc,
+        deleting,
+    ) = await _owned_eval_build_form(session, principal, refinement, eval_id)
+    if deleting:
+        if round_doc is None:
+            await _check_round_not_deleting(
+                refinement,
+                principal.user_id,
+                OwnedWorkflows(principal.user_id, (workflow_id,)),
+                workflow_id,
+                round_id,
+                deleting,
+                status_code=status.HTTP_409_CONFLICT,
+                detail=LANE_DELETING,
+                missing=NO_SUCH_EVAL,
+            )
+        elif _round_document_hides_lane(round_doc, workflow_id, deleting):
+            raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
+    try:
+        await require_owned_folder(session, principal, workflow_id)
+        await save_eval_choices(
+            session,
+            principal.user_id,
+            workflow_id,
+            sent.id,
+            {name: (role.cli, role.credential_id) for name, role in sent.roles.items()},
+            gateway=gateway,
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL) from exc
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await session.commit()
+    form = {
+        **sent.model_dump(mode="json", exclude={"roles"}, exclude_none=True),
+        "roles": {
+            name: role.model_dump(exclude={"credential_id"})
+            for name, role in sent.roles.items()
+        },
+    }
+    return await _eval_press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/evals/{eval_id}/build",
+        "evals",
+        form,
+        claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
+        missing=NO_SUCH_EVAL,
+    )

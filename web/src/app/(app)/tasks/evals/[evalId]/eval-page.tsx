@@ -265,7 +265,9 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
       ) : null}
       {record.status === "done" && record.mapOnly ? <p className="text-[12.5px] text-muted">Workflow mapped. No tasks.</p> : null}
       {record.stages.length > 0 ? <Stages stages={record.stages} /> : null}
-      {(record.mapOnly && !isGoing(record)) || record.status === "failed" ? <WorkflowMap userId={userId} evalId={record.id} /> : null}
+      {(record.mapOnly && !isGoing(record)) || record.status === "failed" ? (
+        <WorkflowMap userId={userId} evalId={record.id} canBuildFromMap={record.mapOnly && record.status === "done"} />
+      ) : null}
       {record.type === "mac" && !record.mapOnly && (record.status === "failed" || record.status === "cancelled") ? (
         <EvalRetry userId={userId} evalId={record.id} />
       ) : null}

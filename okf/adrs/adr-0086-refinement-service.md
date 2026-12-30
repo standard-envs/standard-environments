@@ -114,9 +114,15 @@ checks the offer and base when the eval starts.
 
 STA-1442 adds the owner's read of the map an eval made of its workflow. The page draws a saved
 map for an ended map-only eval or a failed eval, with setup and trial outlook when supplied
-(STA-1866). The app keeps no copy of the record format's definition
-as a file (decision 5); the pages' schemas in `web/src/data/refinement-client.ts` are what it
-keeps of it.
+(STA-1866). STA-1886 adds owner-only `GET /refinement/evals/{eval_id}/build-form` and
+`POST /refinement/evals/{eval_id}/build`, resolving the parent eval's owning workflow from
+caller-owned claims (and `/v1/rounds/{round_id}` when needed), saving per-eval role credentials
+under that workflow, and accepting only the action UUID, roles, and the 12 build-only fields
+while keeping live team trials off. The map card links completed map-only evals to
+`/tasks/workflows/{workflowId}/rounds/{roundId}/eval?map={evalId}` with locked plain-text mapped
+inputs and an isolated per-map session draft key. The app keeps no copy of the record format's
+definition as a file (decision 5); the pages' schemas in `web/src/data/refinement-client.ts` are
+what it keeps of it.
 
 [STA-1896](https://linear.app/standard-environments/issue/STA-1896) lets the owner choose, for a
 team's eval, between mapping its workflow and building from a fresh map. The service offers the two
