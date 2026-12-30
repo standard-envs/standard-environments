@@ -202,7 +202,8 @@ row is stored, and each seat's row has no figures. The same holds when the listi
   `wall_seconds` runs from the agent's start to the verifier's end. `score` is picked from the step's own dimensions in
   `trial_rewards` as the leaderboard picks it (`pick_reward`): its `reward`, else the highest.
 - A lone agent's calls are priced by the rates frozen with its job: its own-key route's, else those of the
-  admitted model, picked as `estimate_retained_cost` picks them. They have no fee for a request.
+  admitted model, picked as `estimate_retained_cost` picks them. They have no fee for a request, which the
+  trial's own estimate leaves out too.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
@@ -228,10 +229,11 @@ row is stored, and each seat's row has no figures. The same holds when the listi
   estimate that its CLI sealed, which stays in `estimated_cost_usd`. A log that is not whole is left out. A call
   that the hub refused, or that names no model, costs nothing and is not counted.
 - One preparation reads at most 128 MiB of call logs and session files (`READ_BYTES`), every call log before any
-  session, and a step's files in the order of their names. On a local disk the listing counts too, as 512 bytes for a folder and 16
-  for a name (`agent_paths`); it follows no link and stops 16 folders deep, as the run folder does. A file counts as
-  at least 64 KiB, and pricing a logged call as 1 KiB. Past that, a session or log counts
-  as one that cannot be read. One file may have 64 MiB (`MAX_METRIC_FOLD_BYTES`).
+  session, and a step's files in the order of their names. The listing counts too (`agent_paths`): 16 bytes for each name
+  under `agent/` and `steps/`, charged before the next one is read, and on a local disk 512 more for a folder. There it
+  follows no link and stops 16 folders deep, as the run folder does. A file counts as at least 64 KiB, and pricing a
+  logged call as 1 KiB. Past that, a session or log counts as one that cannot be read. One file may have 64 MiB
+  (`MAX_METRIC_FOLD_BYTES`).
 - LiteLLM's bundled list prices a call before OpenRouter's flat one does. No list prices a call of a model that
   the first one knows when the call lacks what its rates need: a cached or written count that has its own rate,
   the prompt of each request when their sum passes a long-context limit, or the time of an off-peak price where

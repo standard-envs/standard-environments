@@ -1313,34 +1313,64 @@ def _step_entries(resolved: ResolvedTrialArtifacts, names: set[str]) -> list[_En
     ]
 
 
-#: What listing a folder and each name in it count as: 28 us and 0.6, where 1 KiB of a
+#: What listing a folder and each name in it count as: 20 us and 0.8, where 1 KiB of a
 #: session takes 76 (2026-12-30).
 LIST_FOLDER_BYTES, LIST_NAME_BYTES = 512, 16
 
 
 def agent_paths(
-    resolved: ResolvedTrialArtifacts, budget: ReadBudget | None = None
+    resolved: ResolvedTrialArtifacts,
+    budget: ReadBudget | None = None,
+    homes: Iterable[tuple[str, ...]] = (("agent",), ("steps",)),
 ) -> Iterator[str]:
-    """The path in the trial of each file kept, or on disk each one under `agent/` and
-    `steps/`, following no link and charged to *budget*. Blocking."""
+    """The path in the trial of each file under `agent/` and `steps/`, or on disk under
+    *homes* alone, following no link and charged to *budget*. Blocking."""
     if resolved.tree is not None:
         base = PurePosixPath(resolved.trial_dir).as_posix() + "/"
-        tree = resolved.tree.entries
-        yield from (path.removeprefix(base) for path in tree if path.startswith(base))
+        for path in resolved.tree.entries:
+            if path.startswith((f"{base}agent/", f"{base}steps/")):
+                if budget is not None:
+                    budget.take(LIST_NAME_BYTES)
+                yield path.removeprefix(base)
         return
-    for top in ("agent", "steps"):
+    for home in homes:
+        opened: list[int] = []
         with suppress(OSError):
-            root = os.open(resolved.trial_dir, _directory_flags())
             try:
-                for folder, folders, names, _ in os.fwalk(top, dir_fd=root):
-                    if budget is not None:
-                        listed = len(folders) + len(names)
-                        budget.take(LIST_FOLDER_BYTES + LIST_NAME_BYTES * listed)
-                    if folder.count("/") + 1 >= _MAX_RUN_DEPTH:
-                        folders.clear()
-                    yield from (f"{folder}/{name}" for name in names)
+                opened.append(os.open(resolved.trial_dir, _directory_flags()))
+                for name in home:
+                    folder = os.open(name, _directory_flags(), dir_fd=opened[-1])
+                    opened.append(folder)
+                if budget is not None:
+                    budget.take(LIST_FOLDER_BYTES)
+                yield from _folder_paths(opened[-1], "/".join(home), budget)
             finally:
-                os.close(root)
+                for folder in opened:
+                    os.close(folder)
+
+
+def _folder_paths(opened: int, folder: str, budget: ReadBudget | None) -> Iterator[str]:
+    """The path of each file under the *opened* folder. Each entry is charged before the
+    next one is read, a folder also for its own listing."""
+    below: list[str] = []
+    with os.scandir(opened) as entries:
+        for entry in entries:
+            nested = entry.is_dir(follow_symlinks=False)
+            if budget is not None:
+                budget.take(LIST_NAME_BYTES + LIST_FOLDER_BYTES * nested)
+            if nested:
+                below.append(entry.name)
+            else:
+                yield f"{folder}/{entry.name}"
+    if folder.count("/") + 1 >= _MAX_RUN_DEPTH:
+        return
+    for name in below:
+        with suppress(OSError):
+            inner = os.open(name, _directory_flags(), dir_fd=opened)
+            try:
+                yield from _folder_paths(inner, f"{folder}/{name}", budget)
+            finally:
+                os.close(inner)
 
 
 def agent_files(
@@ -1359,7 +1389,7 @@ def agent_files(
         homes = [entry.segments for entry in _agent_trajectory_entries(resolved)]
     found: dict[tuple[str, ...], list[str]] = {home: [] for home in homes}
     depth = max(map(len, found), default=0)
-    for path in agent_paths(resolved):
+    for path in agent_paths(resolved, homes=found):
         *folders, file = path.split("/", depth)
         if tuple(folders) in found and pattern.fullmatch(file):
             found[tuple(folders)].append(file)

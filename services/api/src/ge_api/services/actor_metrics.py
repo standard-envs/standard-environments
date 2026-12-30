@@ -614,6 +614,8 @@ async def _frozen_route(
         and cache.rates.get(canonical_model(other, vendor) or "") is price
     }
     fresh, output, read, write = price
+    # Review finding (`request_cost` is left out) shown invalid: the trial's estimate
+    # leaves it out too, so with it the steps would add up to more than their trial.
     return JobGatewayRoute(
         model=model,
         **names,

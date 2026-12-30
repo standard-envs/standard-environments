@@ -14,11 +14,11 @@
   details: "STA-1839-C: the session's pair is stored and shown while a seat has no gateway pair."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-c-step-seat-metrics"
-  at: "2026-12-30T03:29:50.433526Z"
+  at: "2026-12-30T04:54:21.330255Z"
   kind: reread
   status: pass
-  method: "Read the section on seat and step metrics, except its last paragraphs on revisions and backfill, after merging it with STA-1840's text, against _document_figures, _compact_actor_document and ActorPass.row in actor_metrics.py and _merged_document in actor_parts.py; then its bullet on status after its last edit, against ActorPass.observe. actor_rows, PartReader, agent_paths and list_agent_files were read before the rebase, which did not change them. The rest of the note was not re-read."
-  details: "STA-1839-C on top of STA-1840: rows for each step and each seat of a step; the stored summary also keeps the session's first-token pair; a skill or server used in several steps counts once; a trace that says it covers a part of its run is unread."
+  method: "Read the section on seat and step metrics up to its bullet on status. After their last edit, its bullet on the read budget was checked against agent_paths, _folder_paths and agent_files in trial_artifacts.py and list_agent_files in agent_files.py, and its bullet on a lone agent's rates against _frozen_route in actor_metrics.py and estimate_retained_cost in retained_metrics.py. The section's other bullets were checked at the previous stamp against code this change leaves alone. The rest of the note was not re-read."
+  details: "STA-1839-C: the listing is charged for each name before the next is read, in a stored tree too; the step rates leave out the request fee as the trial's own estimate does. Before that, on top of STA-1840: rows for each step and each seat of a step, the stored summary's first-token pair, skills and servers counted once, a partial trace unread."
 - note: "okf/adrs/adr-0111-team-agent-analytics.md"
   by: "claude/sta-1839-c-step-seat-metrics"
   at: "2026-12-30T03:21:20.052368Z"

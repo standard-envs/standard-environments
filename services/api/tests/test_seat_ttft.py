@@ -1,9 +1,10 @@
 """Seat routes and member sessions keep their own time to first token."""
 
+import os
 import re
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -194,8 +195,92 @@ def test_a_lone_agents_sessions_are_not_looked_for_through_a_link(
     for steps, found in ((None, 1), (["one"], 1), (["two"], 0)):
         read = trial_artifacts.agent_files(resolved, steps, pattern, ("",), 1 << 20)
         assert len([*read]) == found
-    (trial / "steps").rename(tmp_path / "moved")
+    moved = tmp_path / "moved"
+    (trial / "steps").rename(moved)
     assert not [*trial_artifacts.agent_files(resolved, None, pattern, ("",), 1 << 20)]
+    for linked, target in (("steps", moved), ("steps/one", moved / "one")):
+        (trial / linked).symlink_to(target, target_is_directory=True)
+        read = trial_artifacts.agent_files(resolved, ["one"], pattern, ("",), 1 << 20)
+        assert not [*read]
+        (trial / linked).unlink()
+        (trial / "steps").mkdir(exist_ok=True)
+
+
+class _Scan:
+    """`os.scandir` that notes each name it hands over."""
+
+    real = staticmethod(os.scandir)
+    seen: list[str]
+
+    def __init__(self, folder: Any) -> None:
+        """Open *folder*."""
+        self.entries = self.real(folder)
+
+    def __enter__(self) -> Self:
+        """Itself."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Close the folder."""
+        self.entries.close()
+
+    def __iter__(self) -> Any:
+        """Note each name as it is read."""
+        for entry in self.entries:
+            self.seen.append(entry.name)
+            yield entry
+
+
+def test_a_broad_folder_is_read_no_further_than_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """500,000 names took 29 MB before a budget of 1,000 refused them (2026-12-30)."""
+    pattern = session_ttft.SESSION_READERS["codex"].pattern
+    for n in range(200):
+        (tmp_path / "agent" / f"folder{n}").mkdir(parents=True)
+        (tmp_path / "agent" / f"file{n}").touch()
+    seen: list[str] = []
+    monkeypatch.setattr(_Scan, "seen", seen, raising=False)
+    monkeypatch.setattr(os, "scandir", _Scan)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "codex")
+    budget = ReadBudget(512 + 20 * 16)
+    for most in (21, 0):
+        seen.clear()
+        with pytest.raises(TooLarge):
+            agent_files.list_agent_files(resolved, pattern, budget)
+        assert len(seen) <= most
+
+
+def test_a_lone_agents_sessions_are_looked_for_in_its_steps_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folders beside a step's `agent/` can hold a whole repository."""
+    pattern = session_ttft.SESSION_READERS["codex"].pattern
+    for home in ("agent", "steps/one/agent", "steps/one/verifier", "steps/two/agent"):
+        _session(tmp_path / home)
+    seen: list[str] = []
+    monkeypatch.setattr(_Scan, "seen", seen, raising=False)
+    monkeypatch.setattr(os, "scandir", _Scan)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "codex")
+    steps = ["one", "one", "gone", ".."]
+    read = trial_artifacts.agent_files(resolved, steps, pattern, ("",), 1 << 20)
+    assert len([*read]) == 1
+    assert seen == CODEX.split("/")
+
+
+def test_a_stored_listing_is_charged_for_each_name() -> None:
+    """The same trial has one budget on a disk and in a bucket."""
+    names = ["agent/a", "steps/one/agent/b", "steps/one/verifier/c", "agents/d", "e"]
+    trial = PurePosixPath("trial")
+    entries: dict[str, Any] = dict.fromkeys(f"trial/{name}" for name in names)
+    tree = StoredTree(LocalFileStorage(Path("unused")), entries)
+    resolved = ResolvedTrialArtifacts(uuid4(), trial, trial, "codex", tree)
+    pattern = session_ttft.SESSION_READERS["codex"].pattern
+    budget = ReadBudget(3 * 16)
+    agent_files.list_agent_files(resolved, pattern, budget)
+    assert budget.left == 0
+    with pytest.raises(TooLarge):
+        agent_files.list_agent_files(resolved, pattern, ReadBudget(3 * 16 - 1))
 
 
 def test_files_are_listed_in_one_order_wherever_they_are_kept() -> None:
