@@ -1,4 +1,4 @@
-"""Dependencies of the signed-in Run scores answer, including denied evidence."""
+"""Dependencies of Run scores answers, including denied evidence."""
 
 from uuid import UUID
 
@@ -14,11 +14,11 @@ _MEMBERS = " UNION ALL ".join(
     for table in MEMBERSHIP_TABLES
 )
 _SHARED = " UNION ALL ".join(
-    f"SELECT m.group_id FROM jobs JOIN {table.__tablename__} m USING(job_id)"
+    f"SELECT m.group_id FROM watched_jobs JOIN {table.__tablename__} m USING(job_id)"
     for table in MEMBERSHIP_TABLES
 )
 
-# Match both sides of the pass-three endpoints in revision 870a4f16be37.
+# Match both sides of the pass-three endpoints for public and authorized pages.
 # Do not filter to visible groups, settled jobs or currently eligible trials.
 _INPUTS = sa.text(f"""
 WITH RECURSIVE
@@ -26,7 +26,8 @@ header AS (
     SELECT * FROM stored_benchmark_rounds WHERE benchmark_id = :benchmark
 ),
 owner_account AS (
-    SELECT owner_id FROM custom_benchmarks WHERE benchmark_id = :benchmark
+    SELECT owner_id, organization_id FROM custom_benchmarks
+    WHERE benchmark_id = :benchmark
 ),
 runs(group_id) AS (
     SELECT group_id FROM run_groups WHERE custom_benchmark_id = :benchmark
@@ -66,22 +67,28 @@ jobs(job_id) AS (
     ) parent(id)
     WHERE parent.id IS NOT NULL
 ),
-related(group_id) AS (
-    SELECT group_id FROM runs UNION ({_SHARED})
-),
 sources(trial_id) AS (
     SELECT trial_id FROM evidence
     UNION SELECT retry_of_trial_id FROM jobs JOIN job_submissions USING(job_id)
 ),
 regrades AS (
-    SELECT job_id FROM sources JOIN job_submissions ON retry_of_trial_id = trial_id
+    SELECT job_id, source_agent_job_id FROM sources
+    JOIN job_submissions ON retry_of_trial_id = trial_id
+),
+watched_jobs(job_id) AS (
+    SELECT job_id FROM jobs
+    UNION SELECT job_id FROM regrades
+    UNION SELECT source_agent_job_id FROM regrades WHERE source_agent_job_id IS NOT NULL
+),
+related(group_id) AS (
+    SELECT group_id FROM runs UNION ({_SHARED})
 ),
 named(task_id) AS (
     SELECT unnest(task_ids) FROM header
     UNION SELECT task_id FROM members
     UNION SELECT task_id FROM slots
     UNION SELECT task_id FROM related JOIN run_group_tasks USING(group_id)
-    UNION SELECT task_id FROM jobs JOIN job_submissions USING(job_id)
+    UNION SELECT task_id FROM watched_jobs JOIN job_submissions USING(job_id)
     UNION SELECT task_id FROM sources JOIN trials USING(trial_id)
     UNION SELECT task_id FROM custom_benchmark_tasks WHERE benchmark_id = :benchmark
 ),
@@ -100,8 +107,14 @@ inputs(kind, source_id) AS (
         FROM analyze_judge_stats WHERE benchmark_id = :benchmark
     UNION ALL SELECT 'group', group_id FROM related
     UNION ALL SELECT 'slot', slot_id FROM slots
-    UNION ALL SELECT 'job', job_id FROM jobs
-    UNION ALL SELECT 'job', job_id FROM regrades
+    UNION ALL SELECT 'job', job_id FROM watched_jobs
+    UNION ALL SELECT 'organization', organization_id FROM owner_account
+    UNION ALL SELECT 'organization', organization_id FROM related
+        JOIN run_groups USING(group_id)
+    UNION ALL SELECT 'organization', organization_id FROM watched_jobs
+        JOIN job_submissions USING(job_id)
+    UNION ALL SELECT 'organization', organization_id FROM versions
+        JOIN tasks USING(task_id)
     UNION ALL SELECT 'trial', trial_id FROM sources
     UNION ALL SELECT 'trial', trial_id FROM regrades JOIN trials USING(job_id)
     UNION ALL SELECT 'task', task_id FROM versions

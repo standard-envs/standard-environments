@@ -7,6 +7,7 @@ tags: [adr, database, postgres, triggers, locking, campaigns, leaderboard]
 status: stable
 timestamp: "2026-12-16"
 sources:
+  - "services/api/migrations/versions/20261230_authorized_benchmark_rounds.py"
   - "services/api/src/ge_api/services/harbor_dataset_publish.py"
   - "services/api/src/ge_api/services/analysis_deletion.py"
   - "services/api/src/ge_api/services/gate.py"
@@ -75,11 +76,12 @@ later locks and writes, breaking the commit-end lock order.
      `stored_dataset_rounds_pending` once, locking `stored_dataset_rounds` in
      `ORDER BY dataset_id FOR UPDATE` and never writing `analyze_board_parts` (ADR-0053). The
      STA-868A and STA-1024-A markers advance to pass 3.
-   - **Pass 3 (custom benchmark revisions and public rounds):** The marker step
+   - **Pass 3 (custom benchmark revisions and rounds):** The marker step
      upserts FK-free `run_group_revisions` in ascending `group_id` order. In that
      same function, pending rounds changes then take transaction advisory lock
-     `(870, 1)`. A separate READ COMMITTED statement withdraws matching grants
-     and replaces their requests, even for access changes that queued no revision
+     `(870, 1)`. A separate READ COMMITTED statement withdraws matching public
+     and audience-specific rounds grants together and replaces their requests,
+     even for access changes that queued no revision
      ([ADR-0126](adr-0126-public-custom-benchmark-rounds.md)).
    - **Pass 4 (campaign viewers, STA-1024-A):** One deferred pass acquires
      distinct transaction advisory locks for affected `(campaign_id, user_id)` pairs in numeric

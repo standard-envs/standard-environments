@@ -139,6 +139,29 @@ class PublicBenchmarkRounds(Base):
     request_seq: Mapped[int] = mapped_column(sa.BigInteger)
 
 
+class AuthorizedBenchmarkRounds(Base):
+    """One complete Run scores answer for a benchmark and audience key."""
+
+    __tablename__ = "authorized_benchmark_rounds"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "(priority = 4) = (organization_id IS NOT NULL)", name="organization_grant"
+        ),
+    )
+
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    priority: Mapped[int] = mapped_column(sa.SmallInteger)
+    page_version: Mapped[UUID] = mapped_column(
+        sa.Uuid, server_default=sa.text("gen_random_uuid()")
+    )
+    answer: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    organization_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    generation: Mapped[int] = mapped_column(sa.BigInteger)
+    computed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    request_seq: Mapped[int] = mapped_column(sa.BigInteger)
+
+
 class PublicBenchmarkRoundAsk(Base):
     """The outstanding request for a benchmark, replaced even on a second withdrawal."""
 
