@@ -89,3 +89,10 @@
   status: pass
   method: "Read the new consequence on late updates against the four paired runs and the 51 s copy run recorded for this ticket on 2026-12-30. The other sections are unchanged since the previous reread."
   details: "STA-1354: updates can arrive late while Zero copies."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:07:41.904796Z"
+  kind: reread
+  status: pass
+  method: "Read the consequence on late updates against every 100,000-row run recorded for this ticket on 2026-12-30, five of them beside a full copy. The other sections are unchanged since the previous reread."
+  details: "STA-1354: the measured delay range while Zero copies."

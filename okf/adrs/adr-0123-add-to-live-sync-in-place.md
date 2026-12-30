@@ -72,10 +72,10 @@ grants do not allow.
   before the launcher that opens the schema. So does one after a Zero upgrade that changes its
   schema version, until the launcher has started once more.
 - Updates can arrive late while Zero copies, because copied rows and live changes share one stream.
-  At 100,000 rows in each of two tables on a busy test machine (2026-12-30) the worst delay was
-  0.3 to 1.0 s in four runs beside a full copy, which refused connections for 5.7 to 10.5 s and
-  was about 12 s late in the three where that was measured. The slowest other run, whose copy
-  took 51 s, was 11.2 s late.
+  At 100,000 rows in each of two tables on a busy test machine (2026-12-30) the worst delay per
+  run ranged from 0.3 to 11.2 s, and the longest was in the run with the slowest copy (51 s). None
+  refused a connection. Full copies run beside five of them refused connections for 5.7 to 10.5 s
+  and were 10.2 to 12.2 s late in the four where that was measured.
 - A migrate run takes the permissions back even if the copy has not started or has to retry.
   The added data then stays missing while the rest of sync runs, until the generation moves
   (`okf/runbooks/approved-database-migrations.md` has the statements). Measured at 100,000 rows
