@@ -110,27 +110,48 @@ async def read_workflow_refinement(
     )
 
 
+async def repository_target(
+    session: AsyncSession, workflow_id: UUID, lane: str
+) -> tuple[RepoSource, WorkflowLaneRepository | WorkflowRepository] | None:
+    """Resolve a validated lane override first, then the workflow default."""
+    if lane:
+        override = (
+            await session.execute(
+                sa.select(RepoSource, WorkflowLaneRepository)
+                .join(
+                    WorkflowLaneRepository,
+                    WorkflowLaneRepository.source_id == RepoSource.source_id,
+                )
+                .where(
+                    WorkflowLaneRepository.workflow_id == workflow_id,
+                    WorkflowLaneRepository.lane == lane,
+                )
+            )
+        ).one_or_none()
+        if override is not None:
+            return override[0], override[1]
+    default = (
+        await session.execute(
+            sa.select(RepoSource, WorkflowRepository)
+            .join(
+                WorkflowRepository, WorkflowRepository.source_id == RepoSource.source_id
+            )
+            .where(WorkflowRepository.workflow_id == workflow_id)
+        )
+    ).one_or_none()
+    return (default[0], default[1]) if default is not None else None
+
+
 async def read_lane_repository(
     session: AsyncSession, principal: Principal, workflow: TraceFolder, lane: str
 ) -> WorkflowRepositoryRead | None:
-    """One lane's explicit link for an authorized *workflow*; never falls back to the
-    workflow link."""
-    cleaned = clean_lane(lane)
-    found = (
-        await session.execute(
-            sa.select(WorkflowLaneRepository, RepoSource.full_name)
-            .join(RepoSource, RepoSource.source_id == WorkflowLaneRepository.source_id)
-            .where(
-                WorkflowLaneRepository.workflow_id == workflow.folder_id,
-                WorkflowLaneRepository.lane == cleaned,
-            )
-        )
-    ).one_or_none()
+    """The effective link for one lane of an authorized workflow."""
+    found = await repository_target(session, workflow.folder_id, clean_lane(lane))
     if found is None:
         return None
-    link, full_name = found
+    source, link = found
     return _repository_read(
-        link, full_name, owned=workflow.owner_id == principal.user_id
+        link, source.full_name, owned=workflow.owner_id == principal.user_id
     )
 
 

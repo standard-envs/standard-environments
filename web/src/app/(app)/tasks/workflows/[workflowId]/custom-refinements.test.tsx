@@ -91,7 +91,7 @@ it("says why a request has no round, and Try again sends it under its own id", a
 it("uses each custom request's lane for a repository reason", async () => {
   const waiting = { code: "repository", summary: "The linked repository can't be reached." };
   service({ [PATH]: listed([record("mac", { waiting }), record("linux", { lane: "linux", waiting })]) });
-  renderCard();
+  renderCard({ repository: null, lane_repositories: new Map([["mac", REPOSITORY]]) });
 
   const mac = (await screen.findByText("Asked in mac")).closest("li")!;
   const linux = (await screen.findByText("Asked in linux")).closest("li")!;
@@ -295,17 +295,17 @@ it("renders one Start again button when a plan_failed row also gets a 409 from T
   expect(screen.getByText("Could not save the new draft in this tab.")).toBeVisible();
 });
 
-it("keeps unlinked lane wording without falling back to the workflow link on a 409 row", async () => {
+it("shows the service reason for an inherited link and handles a later 409", async () => {
   const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
   const waiting = { code: "repository", summary: "The linked repository can't be reached." };
   const made = service({ [PATH]: listed([record("a1", { waiting, actions: [tryAgain] })]) }, [
-    Response.json({ detail: "Link a repository to this lane first." }, { status: 409 }),
+    Response.json({ detail: "Link a repository to the workflow or this lane first." }, { status: 409 }),
   ]);
   renderCard({ repository: REPOSITORY, lane_repositories: new Map() });
 
-  expect(await screen.findByText("No repository is linked.")).toBeVisible();
+  expect(await screen.findByText(waiting.summary)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Link a repository to this lane first.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Link a repository to the workflow or this lane first.");
   await userEvent.click(screen.getByRole("button", { name: "Start again" }));
   expect(made.sent).toHaveLength(1);
   const fresh = restoreDraft(USER, WF);

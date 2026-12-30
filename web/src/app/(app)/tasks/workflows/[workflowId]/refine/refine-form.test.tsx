@@ -124,18 +124,15 @@ it("keeps Start off until there is a run, and a goal or what went wrong", async 
   expect(start).toBeEnabled();
 });
 
-it.each([undefined, {}])("does not use a workflow-only link when lane links are %j", async (lane_repositories) => {
-  const { sent } = renderForm([], { links: { repository: WORKFLOW_REPO, lane_repositories } });
+it.each([undefined, {}])("uses the workflow link when lane links are %j", async (lane_repositories) => {
+  const { sent } = renderForm([{ status: 200, body: {} }], { links: { repository: WORKFLOW_REPO, lane_repositories } });
   await pickLane("mac");
   type("Goal", "Faster reviews");
-
+  expect(screen.getByText("acme/workflow · checkout")).toBeVisible();
   const start = screen.getByRole("button", { name: "Start" });
-  expect(start).toBeDisabled();
-  expect(screen.getByText("None linked")).toBeVisible();
-  expect(screen.getByText("Link a repository to this lane first.")).toBeVisible();
-  expect(screen.queryByText(/acme\/workflow/)).toBeNull();
-  await act(async () => { fireEvent.submit(start.closest("form")!); });
-  expect(sent).toEqual([]);
+  expect(start).toBeEnabled();
+  await userEvent.click(start);
+  await waitFor(() => expect(sent).toMatchObject([{ lane: "mac", run: "f-nightly", goal: "Faster reviews" }]));
 });
 
 it("switches between identically named runs by exact lane, including object property names", async () => {
@@ -168,6 +165,10 @@ it("checks an off-page saved selection against refreshed links and isolates the 
   expect(start).toBeEnabled();
 
   links.lane_repositories = {};
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folder(USER, WF) }); });
+  expect(await screen.findByText("acme/workflow · checkout")).toBeVisible();
+  expect(start).toBeEnabled();
+  links.repository = null;
   await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folder(USER, WF) }); });
   expect(await screen.findByText("None linked")).toBeVisible();
   expect(start).toBeDisabled();
@@ -312,8 +313,8 @@ it("treats a 200 response carrying plan_at_work as accepted rather than a 409 co
   expect(restoreDraft(USER, WF).id).not.toBe(firstId);
 });
 
-it("allows Start again after a 409 when the lane link is cleared without falling back to the workflow link", async () => {
-  const links: Links = { repository: WORKFLOW_REPO, lane_repositories: { mac: MAC_REPO } };
+it("allows Start again after a 409 when clearing the only link leaves no target", async () => {
+  const links: Links = { repository: null, lane_repositories: { mac: MAC_REPO } };
   const { client, sent } = renderForm([{ status: 409, body: { detail: "different repository" } }], { links });
   await pickLane("mac");
   type("Goal", "Faster reviews");
@@ -326,7 +327,7 @@ it("allows Start again after a 409 when the lane link is cleared without falling
   links.lane_repositories = {};
   await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folder(USER, WF) }); });
   expect(await screen.findByText("None linked")).toBeVisible();
-  expect(screen.getByText("Link a repository to this lane first.")).toBeVisible();
+  expect(screen.getByText("Link a repository to the workflow or this lane first.")).toBeVisible();
   expect(screen.queryByText(/acme\/workflow/)).toBeNull();
   expect(start).toBeDisabled();
 

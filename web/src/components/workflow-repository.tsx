@@ -296,12 +296,13 @@ function activeSourceId(
   return sources.some((source) => source.source_id === sourceId) ? sourceId : "";
 }
 
-/** The repository and folder a workflow or explicit lane is linked to; its owner can link, change or unlink it. */
+/** Show the effective target and let the owner edit the selected scope. */
 export function WorkflowRepository({
   workflowId,
   userId,
   lane,
   repository,
+  inherited = false,
   owned,
   embedded = false,
   canWrite,
@@ -313,6 +314,7 @@ export function WorkflowRepository({
   /** Explicit lane name for lane-scoped controls; undefined for workflow-wide scope. */
   lane?: string;
   repository: LinkedRepository | null;
+  inherited?: boolean;
   owned: boolean;
   /** Use the setting row’s label and offer Retry on failed repository reads inside the card. */
   embedded?: boolean;
@@ -330,6 +332,7 @@ export function WorkflowRepository({
       userId={userId}
       lane={lane}
       repository={repository}
+      inherited={inherited}
       owned={owned}
       embedded={embedded}
       canWrite={canWrite}
@@ -345,6 +348,7 @@ function WorkflowRepositoryScope({
   userId,
   lane,
   repository,
+  inherited,
   owned,
   embedded,
   canWrite,
@@ -355,6 +359,7 @@ function WorkflowRepositoryScope({
   userId: string;
   lane?: string;
   repository: LinkedRepository | null;
+  inherited: boolean;
   owned: boolean;
   embedded: boolean;
   canWrite?: () => boolean;
@@ -500,13 +505,16 @@ function WorkflowRepositoryScope({
             {lane !== undefined ? "None linked for this lane." : "None linked."}
           </span>
         )}
+        {lane !== undefined && repository ? (
+          <span className="text-[11px] text-accent">{inherited ? "Inherited from workflow" : "Lane override"}</span>
+        ) : null}
         {owned ? (
           <button type="button" className="button-secondary" aria-expanded={picking} onClick={togglePicker}>
             {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
-            {picking ? "Cancel" : repository ? "Change" : "Link a repository"}
+            {picking ? "Cancel" : inherited ? "Override" : repository ? "Change" : "Link a repository"}
           </button>
         ) : null}
-        {owned && repository ? (
+        {owned && repository && !inherited ? (
           <button type="button" className="button-secondary" disabled={saving} onClick={/** Remove the link. */ () => submit(null)}>
             Unlink
           </button>
@@ -514,8 +522,11 @@ function WorkflowRepositoryScope({
       </div>
       {lane === undefined && owned ? (
         <p className="text-[11px] text-muted">
-          Each lane needs its own repository link. A workflow link does not cover a lane.
+          Lanes use this repository and folder unless they have an override.
         </p>
+      ) : null}
+      {lane !== undefined && owned && repository && !inherited ? (
+        <p className="text-[11px] text-muted">Unlink restores the workflow target if set. Otherwise this lane has no target.</p>
       ) : null}
       {error ? <SettingFailure field="Target" text={error} /> : null}
       {picking ? (

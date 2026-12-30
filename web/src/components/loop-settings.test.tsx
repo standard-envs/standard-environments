@@ -603,7 +603,7 @@ it("enforces owner vs shared-reader boundaries and keeps Target + Retry usable w
   expect(screen.getByText("Claude Code")).not.toBeVisible();
   toggle();
   expect(screen.getByText("Claude Code")).toBeVisible();
-  expect(screen.getByText("Lanes inherit these except Target.")).toBeVisible();
+  expect(screen.getByText("Lanes inherit these settings unless overridden.")).toBeVisible();
   expect(screen.queryByText(/You can override them/)).toBeNull();
   expect(screen.queryAllByRole("combobox")).toEqual([]);
   expect(shared.credReads).toBe(0);
@@ -888,7 +888,7 @@ it.each([undefined, "control-plane"])("starts unlinked inline settings closed fo
   expect(await within(card).findByRole("group", { name: "Target" })).toBeVisible();
 });
 
-it("keeps an unlinked lane on its own Link a repository control without falling back to the workflow link", async () => {
+it("shows the inherited repository and offers a lane override without Unlink", async () => {
   stubService(
     serviceDoc({
       lane: "control-plane",
@@ -907,18 +907,17 @@ it("keeps an unlinked lane on its own Link a repository control without falling 
   toggle("Loop settings for control-plane");
 
   const target = await screen.findByRole("group", { name: "Target" });
-  expect(within(target).getByText("None linked for this lane.")).toBeInTheDocument();
-  expect(within(target).queryByText(/acme\/toolkit/)).toBeNull();
-  expect(within(target).queryByText("Workflow's")).toBeNull();
-  expect(within(target).getByRole("button", { name: "Link a repository" })).toBeInTheDocument();
-  expect(within(target).queryByRole("button", { name: /Change|Unlink/ })).toBeNull();
-  expect(screen.getByText("Empty fields inherit from Rex lanes, except Target.")).toBeVisible();
-  expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
+  expect(within(target).getByText("acme/toolkit · skills")).toBeVisible();
+  expect(within(target).getByText("Inherited from workflow")).toBeVisible();
+  expect(within(target).getByRole("button", { name: "Override" })).toBeVisible();
+  expect(within(target).queryByRole("button", { name: "Unlink" })).toBeNull();
+  expect(screen.getByText("Empty fields inherit from Rex lanes.")).toBeVisible();
+  expect(screen.getByText(/Target acme\/toolkit \/ skills/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
   toggle("Loop settings for control-plane");
   expect(screen.getByRole("heading", { level: 2 })).toHaveAccessibleName(
-    "Loop settings for control-plane No target: runs wait · stops at The plan, for you to review",
+    "Loop settings for control-plane Target acme/toolkit / skills · stops at The plan, for you to review",
   );
 });
 
@@ -1045,13 +1044,13 @@ it("ignores stale historical service target records when no app repository is li
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
-  expect(screen.getByText("Lanes inherit these except Target.")).toBeVisible();
+  expect(screen.getByText("Lanes inherit these settings unless overridden.")).toBeVisible();
   wfView.unmount();
 
   renderCard(
     {
       refinement: {
-        repository: { source_id: "src-1", full_name: "acme/toolkit", folder: "skills", linked_at: "2026-12-25T10:00:00Z" },
+        repository: null,
       },
     },
     "control-plane",
@@ -1065,7 +1064,7 @@ it("ignores stale historical service target records when no app repository is li
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
-  expect(screen.getByText(/except Target/)).toBeInTheDocument();
+  expect(screen.getByText("Empty fields inherit from Rex lanes.")).toBeInTheDocument();
 });
 
 it("keeps a later effort refusal visible without stranding local picks after earlier serialized agent saves succeed", async () => {
@@ -3920,7 +3919,19 @@ it("delivers one unified late-batch outcome across ViewerQueryClient replacement
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("uses explicit lane_repositories for lane summary and owner Target controls while keeping shared readers read-only and blocking workflow fallback or picker crossover", async () => {
+it("keeps an explicit override removable when it matches the workflow target", async () => {
+  stubService(serviceDoc({ lane: "mac" }));
+  const repo = { source_id: "src-wf", full_name: "acme/workflow", folder: "tools", linked_at: "2026-12-26T00:00:00Z" };
+  renderCard({ refinement: { repository: repo, lane_repositories: new Map([["mac", repo]]) } }, "mac");
+  toggle("Loop settings for mac");
+  const group = await screen.findByRole("group", { name: "Target" });
+  expect(group).toHaveTextContent("Lane override");
+  const target = within(group);
+  expect(target.getByRole("button", { name: "Unlink" })).toBeEnabled();
+  expect(target.getByText("Unlink restores the workflow target if set. Otherwise this lane has no target.")).toBeVisible();
+});
+
+it("uses explicit lane_repositories for lane summary and owner Target controls while keeping shared readers read-only and isolating the picker across scopes", async () => {
   const user = userEvent.setup();
   const wfRepo = { source_id: "src-wf", full_name: "acme/workflow-repo", folder: "wf", linked_at: "2026-12-26T00:00:00Z" };
   const laneRepo = { source_id: "src-lane", full_name: "acme/lane-repo", folder: "skills", linked_at: "2026-12-26T00:00:00Z" };
@@ -3969,15 +3980,15 @@ it("uses explicit lane_repositories for lane summary and owner Target controls w
   expect(within(sharedTarget).queryByRole("button")).toBeNull();
   cleanup();
 
-  // Unlinked sibling lane keeps absent wording and never falls back to workflow or another lane.
+  // The sibling inherits the workflow target, even with an override on mac.
   stubService(serviceDoc({ lane: "linux" }));
   renderCard({ refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) } }, "linux");
-  const unlinkedSection = await screen.findByRole("region", { name: "Loop settings for linux" });
-  expect(unlinkedSection.querySelector("details")).not.toHaveAttribute("open");
-  expect(within(unlinkedSection).getByText(/No target: runs wait/)).toBeVisible();
+  const sibling = await screen.findByRole("region", { name: "Loop settings for linux" });
+  expect(sibling.querySelector("details")).not.toHaveAttribute("open");
+  expect(within(sibling).getByText(/Target acme\/workflow-repo \/ wf/)).toBeVisible();
   toggle("Loop settings for linux");
-  expect(within(unlinkedSection).getByText("None linked for this lane.")).toBeVisible();
-  expect(within(unlinkedSection).queryByText(/acme\/workflow-repo|acme\/lane-repo/)).toBeNull();
+  expect(within(sibling).getByText("acme/workflow-repo · wf")).toBeVisible();
+  expect(within(sibling).queryByText(/acme\/lane-repo/)).toBeNull();
 });
 
 it.each(["initial", "empty refresh"])("retries a folded Target source failure on %s without another write", async (stage) => {
@@ -4220,6 +4231,8 @@ it("stages owner edits across workflow and lane while off and keeps shared reade
   });
   const laneOwnerCard = await screen.findByRole("region", { name: "Loop settings for mac" });
   fireEvent.click(laneOwnerCard.querySelector("summary")!);
+  expect(within(laneOwnerCard).getByText("acme/toolkit · agents")).toBeVisible();
+  expect(within(laneOwnerCard).getByText("Inherited from workflow")).toBeVisible();
   const laneBrief = within(await within(laneOwnerCard).findByRole("group", { name: "Brief" })).getByRole("textbox");
   await waitFor(() => expect(laneBrief).toHaveAttribute("placeholder", "Focus on staged settings."));
   fireEvent.change(laneBrief, { target: { value: "Mac lane brief." } });
@@ -4229,13 +4242,18 @@ it("stages owner edits across workflow and lane while off and keeps shared reade
   // 4. Shared reader lane off-mode: strictly read-only, zero /staged-settings or /credentials requests.
   shared = true;
   reads.length = 0;
-  render(<LoopSettingsCard folder={folder({ owner_id: "owner-other", refinement: null })} userId={USER} lane="mac" credentialMode="summary" />, {
+  const sharedLinks = { repository: { ...repository, source_id: null }, lane_repositories: new Map() };
+  render(<LoopSettingsCard folder={folder({ owner_id: "owner-other", refinement: null, repository_links: sharedLinks })} userId={USER} lane="mac" credentialMode="summary" />, {
     wrapper: liveWrapper().Wrapper,
   });
   const laneCard = await screen.findByRole("region", { name: "Loop settings for mac" });
   expect(laneCard.querySelector("details")!).not.toHaveAttribute("open");
   expect(within(laneCard.querySelector("summary")!).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
   fireEvent.click(laneCard.querySelector("summary")!);
+  const sharedTarget = within(within(laneCard).getByRole("group", { name: "Target" }));
+  expect(sharedTarget.getByText("Inherited from workflow")).toBeVisible();
+  expect(sharedTarget.getByText("acme/toolkit · agents")).toBeVisible();
+  expect(sharedTarget.queryByRole("button")).toBeNull();
   expect(within(within(laneCard).getByRole("group", { name: "Brief" })).getByText("Default")).toBeInTheDocument();
   expect(within(laneCard).queryAllByRole("combobox")).toEqual([]);
   expect(within(laneCard).queryAllByRole("textbox")).toEqual([]);

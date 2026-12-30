@@ -1410,9 +1410,10 @@ it.each([
 });
 
 it.each([
-  [false, "No repository is linked."],
-  [true, "The linked repository can't be reached."],
-])("words an unusable repository on both waiting runs and failed rounds by whether one is linked (%s)", async (linked, words) => {
+  [false, false, "No repository is linked."],
+  [false, true, "The linked repository can't be reached."],
+  [true, false, "The linked repository can't be reached."],
+])("words an unusable repository on both waiting runs and failed rounds with lane %s and workflow %s links", async (linked, workflowLinked, words) => {
   const unreachable = { code: "repository", summary: "The linked repository can't be reached." };
   service(doc({
     runs: [
@@ -1421,7 +1422,7 @@ it.each([
     ],
     rounds: [round("r1", { status: "build_failed", failure: unreachable })],
   }));
-  setup({ setUp: true, linked, workflowLinked: !linked, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "built")] });
+  setup({ setUp: true, linked, workflowLinked, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "built")] });
   expect(await within(await screen.findByRole("listitem", { name: "nightly" })).findByText(words)).toBeInTheDocument();
   expect(within(screen.getByRole("listitem", { name: "built" })).getByText(words)).toBeInTheDocument();
 });
@@ -1543,12 +1544,12 @@ it("mounts editable Loop settings, lane Target, and Database on level 3 before s
   expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
 });
 
-it("passes exact escaped lane scope to Loop settings on level 3 with no workflow repository fallback", async () => {
+it("passes exact escaped lane scope to Loop settings on level 3 while inheriting the workflow repository", async () => {
   const made = service();
   setup({ lane: "a%20b", setUp: true, workflowLinked: true, linked: false });
 
   const card = await screen.findByRole("region", { name: "Loop settings for a%20b" });
-  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("None linked for this lane.")).toBeInTheDocument();
+  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("acme/skills · whole repository")).toBeInTheDocument();
   await waitFor(() => expect(made.calls).toContain(`/refinement/workflows/${WF}/settings?lane=a%2520b`));
   expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
 });

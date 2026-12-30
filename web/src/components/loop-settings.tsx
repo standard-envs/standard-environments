@@ -316,7 +316,6 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   );
   const [clearingStaged, setClearingStaged] = useState<ReadonlySet<string>>(() => new Set());
   const [clearStagedErrors, setClearStagedErrors] = useState<Readonly<Record<string, string>>>({});
-  // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
   const scopeLinks = workflowLinks(folder);
   const scopeRepository = lane !== undefined ? repositoryForLane(scopeLinks, lane) : (scopeLinks?.repository ?? null);
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
@@ -789,6 +788,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
           userId={userId}
           lane={lane}
           repository={scopeRepository}
+          inherited={lane !== undefined && Boolean(scopeRepository) && !scopeLinks?.lane_repositories?.has(lane)}
           owned={owned}
           embedded
           canWrite={viewerStillActive}
@@ -934,8 +934,8 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
         <div className="px-4 py-3">
           <p className="mb-1 text-[11.5px] text-muted">
             {lane
-              ? `Empty fields inherit from ${folder.name}, except Target.`
-              : "Lanes inherit these except Target."}
+              ? `Empty fields inherit from ${folder.name}.`
+              : "Lanes inherit these settings unless overridden."}
           </p>
           {!accessLost && ((serviceOn && !settings.data && !settings.isError) || (!serviceOn && owned && staged.data === undefined && !staged.isError)) ? (
             <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p>

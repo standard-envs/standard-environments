@@ -130,9 +130,9 @@ export function workflowLinks(
   return folder.repository_links ?? folder.refinement ?? null;
 }
 
-/** The repository linked to the exact saved lane name. */
+/** The exact lane override takes precedence over the workflow repository. */
 export function repositoryForLane(refinement: TraceFolderDetail["refinement"], lane: string): LinkedRepository | null {
-  return refinement?.lane_repositories?.get(lane) ?? null;
+  return refinement?.lane_repositories?.get(lane) ?? refinement?.repository ?? null;
 }
 
 /** Query keys for the caller's trace folders, one folder, one group and one lane's playback. */

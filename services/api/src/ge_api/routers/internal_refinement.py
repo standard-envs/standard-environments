@@ -390,7 +390,7 @@ async def workflow_token(
     response: Response,
     body: WorkflowTokenAsk | None = None,
 ) -> WorkflowRepositoryToken:
-    """A read token for the exact workflow or lane repository, with pull access."""
+    """A read token with pull access for the lane override or workflow default."""
     response.headers["Cache-Control"] = "no-store"
     asked = body or WorkflowTokenAsk()
     try:

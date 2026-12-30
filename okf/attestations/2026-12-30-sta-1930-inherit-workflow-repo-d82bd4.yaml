@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "codex/sta-1930"
+  at: "2026-12-30T19:55:06.626160Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed repository sections against the API lookup, admission, token and custom start callers, link writes, source deletion, folder response, Target controls and Tasks guide. Unrelated sections were not reviewed."
+  details: "STA-1930 makes a lane without an override use the workflow repository and folder. Clearing the override restores any workflow link."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1930"
+  at: "2026-12-30T19:55:06.626160Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed repository sections against the API lookup, admission, token and custom start callers, link writes, source deletion, folder response, Target controls and Tasks guide. Unrelated sections were not reviewed."
+  details: "STA-1930 makes a lane without an override use the workflow repository and folder. Clearing the override restores any workflow link."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1930"
+  at: "2026-12-30T19:55:06.626160Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed repository sections against the API lookup, admission, token and custom start callers, link writes, source deletion, folder response, Target controls and Tasks guide. Unrelated sections were not reviewed."
+  details: "STA-1930 makes a lane without an override use the workflow repository and folder. Clearing the override restores any workflow link."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1930"
+  at: "2026-12-30T19:55:06.626160Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed repository sections against the API lookup, admission, token and custom start callers, link writes, source deletion, folder response, Target controls and Tasks guide. Unrelated sections were not reviewed."
+  details: "STA-1930 makes a lane without an override use the workflow repository and folder. Clearing the override restores any workflow link."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1930"
+  at: "2026-12-30T19:55:06.626160Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed repository sections against the API lookup, admission, token and custom start callers, link writes, source deletion, folder response, Target controls and Tasks guide. Unrelated sections were not reviewed."
+  details: "STA-1930 makes a lane without an override use the workflow repository and folder. Clearing the override restores any workflow link."

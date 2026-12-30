@@ -1189,7 +1189,7 @@ async def start_custom_refinement(
         except RefinementRefused:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                "Link a repository to this lane first.",
+                "Link a repository to the workflow or this lane first.",
             ) from None
         return {
             **await _run_facts(session, workflow_id, sent),

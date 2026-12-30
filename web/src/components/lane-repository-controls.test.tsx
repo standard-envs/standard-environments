@@ -501,12 +501,12 @@ it("keeps direct LoopSettingsCard refused during reverse partial recovery (setti
   expect(within(restored).getByText("acme/alpha · skills")).toBeInTheDocument();
 });
 
-it("says a workflow link covers no lane, and only on the workflow control", () => {
+it("explains inheritance on the owner workflow control", () => {
   const client = createQueryClient();
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  const note = "Each lane needs its own repository link. A workflow link does not cover a lane.";
+  const note = "Lanes use this repository and folder unless they have an override.";
   const view = render(
     <div>
       <div data-testid="workflow"><WorkflowRepository workflowId={WORKFLOW} userId={OWNER} repository={WF_LINK} owned /></div>
@@ -839,7 +839,7 @@ it("distinguishes PUT Workflow not found 404 from missing-source 404, keeps tree
         return Response.json(ALPHA_OWN_LINK);
       }
       if (path === `/trace-folders/${WORKFLOW}`) {
-        return Response.json(folderWire({ laneRepositories: laneLinks }));
+        return Response.json(folderWire({ repository: null, laneRepositories: laneLinks }));
       }
       if (path.startsWith(`/refinement/workflows/${WORKFLOW}/settings`)) {
         return Response.json(settingsDoc("runless-lane"));
@@ -1037,12 +1037,13 @@ it("handles overlapping subfolder choices, independent clearing, PARITY-TARGET v
   expect(within(sameBaseCard).queryByText("acme/wf · packages/a/skills")).toBeNull();
   sameBaseView.unmount();
 
-  // 3. Unlinked lane never falls back to workflow link even though workflow is linked.
+  // 3. A lane with no override inherits the workflow folder.
   const unlinkedView = render(<WorkflowLaneView workflowId={WORKFLOW} lane="lane-unlinked" />, { wrapper: liveWrapper().Wrapper });
   const unlinkedCard = await screen.findByRole("region", { name: "Loop settings for lane-unlinked" });
-  expect(within(unlinkedCard).getByText("None linked for this lane.")).toBeInTheDocument();
-  expect(within(unlinkedCard).getByRole("button", { name: "Link a repository" })).toBeInTheDocument();
-  expect(within(unlinkedCard).queryByText(/acme\/wf/)).toBeNull();
+  ensureExpanded(unlinkedCard);
+  expect(within(unlinkedCard).getByText("acme/wf · skills")).toBeVisible();
+  expect(within(unlinkedCard).getByRole("button", { name: "Override" })).toBeVisible();
+  expect(within(unlinkedCard).queryByRole("button", { name: "Unlink" })).toBeNull();
   unlinkedView.unmount();
 
   // 4. Clearing lane-own leaves workflow and lane-same-base intact, and updates RefineFormView live.
@@ -1050,20 +1051,22 @@ it("handles overlapping subfolder choices, independent clearing, PARITY-TARGET v
   const clearCard = await screen.findByRole("region", { name: "Loop settings for lane-own" });
   ensureExpanded(clearCard);
   await user.click(within(clearCard).getByRole("button", { name: "Unlink" }));
-  expect(await within(clearCard).findByText("None linked for this lane.")).toBeInTheDocument();
+  expect(await within(clearCard).findByText("acme/wf · skills")).toBeVisible();
+  expect(within(clearCard).getByText("Inherited from workflow")).toBeVisible();
+  expect(within(clearCard).queryByRole("button", { name: "Unlink" })).toBeNull();
   expect(writes).toEqual([["DELETE", `/workflows/${WORKFLOW}/repository?lane=lane-own`]]);
   expect(wfLink).toEqual(WF_LINK);
   expect(repositoryForLane({ repository: wfLink, lane_repositories: new Map(Object.entries(laneLinks)) }, "lane-same-base")).toEqual(BETA_LINK);
   clearView.unmount();
 
-  // 5. RefineFormView shows None linked for cleared lane-own, full path for lane-same-base, and disables Start without link.
+  // 5. The form uses the workflow for lane-own and keeps the other override.
   const formView = render(<RefineFormView workflowId={WORKFLOW} draftWorkflowId={WORKFLOW} />, { wrapper: liveWrapper().Wrapper });
   const runSelect = await screen.findByLabelText("Run");
   await screen.findByRole("option", { name: /lane-own · run-a/ });
   await user.selectOptions(runSelect, JSON.stringify(["lane-own", "run-a"]));
-  expect(screen.getByText("None linked")).toBeInTheDocument();
-  expect(screen.getByText("Link a repository to this lane first.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  expect(screen.getByText("acme/wf · skills")).toBeVisible();
+  await user.type(screen.getByLabelText("Goal"), "Review");
+  expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
   await user.selectOptions(runSelect, JSON.stringify(["lane-same-base", "run-b"]));
   expect(screen.getByText("acme/wf · packages/b/skills")).toBeInTheDocument();
   formView.unmount();
@@ -1155,7 +1158,7 @@ it("serializes slow PUT followed by remount + DELETE across ViewerQueryClient re
   await act(async () => {
     releasePut(Response.json(BETA_OWN_LINK));
   });
-  expect(await within(second).findByText("None linked for this lane.")).toBeInTheDocument();
+  expect(await within(second).findByText("Inherited from workflow")).toBeInTheDocument();
   expect(order).toEqual(["PUT:start", "PUT:end", "DELETE"]);
 });
 

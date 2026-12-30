@@ -38,6 +38,7 @@ from repo_sources_api_support import (
 from sqlalchemy.dialects import postgresql
 
 from ge_api import deps
+from ge_api.db.base import Base
 from ge_api.db.tables import (
     ComputeUsageAttempt,
     RefinementJob,
@@ -589,7 +590,7 @@ async def test_a_deleted_workflow_ends_push_tokens_and_unlinking_does_not(
     assert (await call(path, {"access": "read"}, **ask)).status_code == 200
 
 
-def _rewrite(store: Store, entity: type, **values: Any) -> None:
+def _rewrite(store: Store, entity: type[Base], **values: Any) -> None:
     """Commit new *values* to the first row of *entity*; a request that read the old row
     still holds that one."""
     old = store.of(entity)[0]
@@ -757,16 +758,32 @@ async def test_internal_repository_routes_reject_incomplete_or_boolean_target(
     assert github.asked == []
 
 
-async def test_new_rounds_and_read_tokens_do_not_fall_back_to_another_scope(
-    store, github, call, lane_link
+@pytest.mark.parametrize("path", [FLOW_TOKEN, "/jobs"])
+async def test_new_rounds_and_read_tokens_inherit_the_workflow(
+    store, github, call, path
 ):
-    """An exact lane works, another lane with no link gets no access."""
-    for path, body in ((FLOW_TOKEN, {}), ("/jobs", _asked())):
-        refuse = await call(path, body | {"lane": "weekly"})
-        assert _code(refuse) == (409, "no_repository")
+    """A lane without an override checks the expectation against the workflow link."""
+    body = {"lane": "weekly"} if path == FLOW_TOKEN else _asked(lane="weekly")
+    default = store.of(WorkflowRepository)[0]
+    store.rows.remove(default)
+    assert _code(await call(path, body)) == (409, "no_repository")
+    store.rows.append(default)
+    stale = EXPECTED_LINK | {"folder": "old"}
+    refuse = await call(path, body | {"expected_repository": stale})
+    assert _code(refuse) == (409, "repository_changed")
     assert github.asked == []
     assert store.of(RefinementRound) == []
 
+    answer = await call(path, body | {"expected_repository": EXPECTED_LINK})
+    assert (answer.status_code, answer.json()["repository_id"]) == (200, OLLAMA)
+    if path == "/jobs":
+        assert store.of(RefinementRound)[0].lane == "weekly"
+
+
+async def test_new_rounds_and_read_tokens_respect_lane_overrides(
+    store, github, call, lane_link
+):
+    """An explicit lane wins even when the workflow links to another repository."""
     read = await call(FLOW_TOKEN, {"lane": lane_link.lane})
     admitted = await call("/jobs", _asked(lane=lane_link.lane))
     for answer in (read, admitted):

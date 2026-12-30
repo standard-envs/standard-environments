@@ -39,8 +39,6 @@ from ge_api.db.tables import (
     TraceRun,
     UserCredential,
     UserPluginCredential,
-    WorkflowLaneRepository,
-    WorkflowRepository,
 )
 from ge_api.services.credentials import credential_health
 from ge_api.services.data_removals import has_blocking_lane_removal
@@ -79,6 +77,7 @@ from ge_api.services.workflow_repositories import (
     GithubRepositoryId,
     RepositoryFolder,
     TargetLane,
+    repository_target,
     target_lane,
 )
 from ge_api.settings import ApiSettings
@@ -1224,37 +1223,15 @@ async def tell_of_job_changes(
 async def linked_repository(
     session: AsyncSession, workflow_id: UUID, lane: str = ""
 ) -> tuple[RepoSource, str]:
-    """The repository and folder explicitly linked to *workflow_id* or its *lane*;
-    never falls back from a lane to the workflow."""
+    """The lane override or workflow default, required for a new round."""
     cleaned = target_lane(lane)
-    if cleaned:
-        statement = (
-            sa.select(RepoSource, WorkflowLaneRepository.folder)
-            .join(
-                WorkflowLaneRepository,
-                WorkflowLaneRepository.source_id == RepoSource.source_id,
-            )
-            .where(
-                WorkflowLaneRepository.workflow_id == workflow_id,
-                WorkflowLaneRepository.lane == cleaned,
-            )
-        )
-    else:
-        statement = (
-            sa.select(RepoSource, WorkflowRepository.folder)
-            .join(
-                WorkflowRepository,
-                WorkflowRepository.source_id == RepoSource.source_id,
-            )
-            .where(WorkflowRepository.workflow_id == workflow_id)
-        )
-    row = (await session.execute(statement)).one_or_none()
+    row = await repository_target(session, workflow_id, cleaned)
     if row is None:
         subject = "this lane" if cleaned else "this workflow"
         raise RefinementRefused(
             "no_repository", f"{subject} is not linked to a repository"
         )
-    return row[0], row[1]
+    return row[0], row[1].folder
 
 
 async def _kept(

@@ -68,13 +68,13 @@ def linked(workflow_linked: Presses) -> Presses:
 
 
 async def test_a_press_sends_the_typed_words_with_the_apps_own_facts(
-    linked: Presses,
+    workflow_linked: Presses,
 ) -> None:
-    """Break: the run's facts or the linked folder left out, or a text changed."""
-    answer = await linked.press(OWNER, CUSTOM, TYPED)
+    """Forward the inherited repository and folder with the original lane and text."""
+    answer = await workflow_linked.press(OWNER, CUSTOM, TYPED)
 
     assert answer.status_code == 200
-    (call,) = linked.calls
+    (call,) = workflow_linked.calls
     assert (call.method, str(call.url)) == ("POST", ADDRESS)
     assert json.loads(call.content) == {
         **TYPED,
@@ -120,12 +120,12 @@ async def test_a_folder_named_by_the_browser_is_not_sent_on(linked: Presses) -> 
     assert (answer.status_code, linked.calls) == (422, [])
 
 
-async def test_a_lane_with_no_repository_says_so(workflow_linked: Presses) -> None:
-    """An unlinked lane cannot start even when its workflow has a link."""
-    answer = await workflow_linked.press(OWNER, CUSTOM, TYPED)
-    assert (answer.status_code, answer.json(), workflow_linked.calls) == (
+async def test_a_lane_with_no_repository_says_so(world: Presses) -> None:
+    """Neither the lane nor the workflow has a link to start with."""
+    answer = await world.press(OWNER, CUSTOM, TYPED)
+    assert (answer.status_code, answer.json(), world.calls) == (
         409,
-        {"detail": "Link a repository to this lane first."},
+        {"detail": "Link a repository to the workflow or this lane first."},
         [],
     )
 

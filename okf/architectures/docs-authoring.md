@@ -308,7 +308,7 @@ It also documents the round detail API and when it returns the original reposito
 Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403, updated in STA-1753) says who can start
 a refinement from the workflow header, when the Custom refinements card appears (only when rows exist, loading, or on error), what to fill in and what keeps Start off, what starting one is charged
 to, that it stops at its plan, what a row shows and offers, and who can read the typed text.
-STA-1637 describes the form's selected lane repository and the warning when that lane has no link.
+STA-1930 explains how Start uses the lane override or workflow link and when it stays disabled.
 STA-1690 adds conflict recovery with `Start again` on the form and saved row, keeping
 normal retries on the original request, warning before replacing different form text,
 handling failed tab storage writes in place, and leaving HTTP status and UUID details
@@ -350,14 +350,12 @@ workflow (.zip) (renamed from Download in STA-1772, and moved into the Level 2 h
 in STA-1779) saves, which covered `live/` raw step
 batches are omitted for ended runs, what else is left out and what a download that breaks
 off shows.
-Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) says the link
-shows only where the refinement service is turned on and that only the workflow's owner
-changes it. It covers picking a folder or the whole repository, a file list GitHub cuts
+Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) explains how the workflow owner
+can set the link in Loop settings before refinement is on. It covers picking a folder or the whole repository, a file list GitHub cuts
 short, what removes the link, the reasons shown when folders cannot be listed, and the
 `PUT` and `DELETE` requests. STA-1637 adds the optional lane query and explains which
-repository fields folder detail returns to owners and shared viewers. STA-1639 adds
-owner lane Target controls in Loop settings (`"None linked for this lane."` when absent,
-no workflow fallback). It notes that `se` uploads stay independent and a saved link does
+repository fields folder detail returns to owners and shared viewers. STA-1930 explains how lanes
+inherit the workflow target and what happens when a link is removed. It notes that `se` uploads stay independent and a saved link does
 not grant GitHub PR permission.
 `test_docs_seed_content.py` holds its labels and messages to
 the page's and the API's code.
@@ -450,8 +448,7 @@ Target, and Database, which works before switch-on; live service settings after 
 only for saved overrides, and the owner session-retention disclosure inside the expanded footer)
 and on the standalone settings route (open by default with breadcrumbs), with inline cards closed initially, how to
 retry a failed read while closed, who sees controls, owner link/change/unlink controls and
-read-only viewer display for scope-only app-linked Target (`"None linked for this lane."`
-with no workflow fallback on a lane), `Skills and plugins to bundle` (`extras` repository-root-relative folders,
+read-only viewer display for inherited Target and lane overrides, `Skills and plugins to bundle` (`extras` repository-root-relative folders,
 independent of Target's link scope), how setting lists, repository/legacy pickers and typed boxes
 save and report refusal sentences on the bottom status line, linked `Agent CLI`/`Model`/`Effort`
 ordering and refusal handling (with legacy combined agent reset support), and placeholder or

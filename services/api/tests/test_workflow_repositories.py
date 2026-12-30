@@ -538,11 +538,8 @@ async def test_an_unreadable_repository_says_why(call, recorded_source, route, s
     assert answer.json()["detail"]
 
 
-async def test_lane_link_stored_replaced_and_cleared_without_workflow_fallback(
-    store,
-):
-    """Two lanes keep separate links without changing the workflow default, and an
-    absent or cleared lane never falls back to the workflow's repository."""
+async def test_lane_link_overrides_then_inherits_the_workflow(store):
+    """Clearing an override restores the workflow link until it too is removed."""
     workflow = _workflow(WORKFLOW, OWNER)
     await workflow_repositories.link_workflow_repository(
         store,
@@ -594,15 +591,17 @@ async def test_lane_link_stored_replaced_and_cleared_without_workflow_fallback(
             )
         ).keys()
     ) == ["linux", "mac"]
-    assert (
-        await workflow_repositories.read_lane_repository(
-            store, OWNER, workflow, "staging"
-        )
-        is None
+    inherited = await workflow_repositories.read_lane_repository(
+        store, SHAREE, workflow, "staging"
     )
-    with pytest.raises(RefinementRefused) as missing:
-        await refinement_jobs.linked_repository(store, WORKFLOW, lane="staging")
-    assert missing.value.code == "no_repository"
+    assert inherited is not None
+    assert (inherited.full_name, inherited.folder, inherited.source_id) == (
+        "acme/evals",
+        "root",
+        None,
+    )
+    source, folder = await refinement_jobs.linked_repository(store, WORKFLOW, "staging")
+    assert (source.source_id, folder) == (SOURCE, "root")
     await workflow_repositories.unlink_workflow_repository(
         store, OWNER, WORKFLOW, lane="mac"
     )
@@ -612,13 +611,13 @@ async def test_lane_link_stored_replaced_and_cleared_without_workflow_fallback(
         store, OWNER, WORKFLOW, lane="mac"
     )
     assert store.log == [*before_second_clear, "write"]
-    assert (
-        await workflow_repositories.read_lane_repository(store, OWNER, workflow, "mac")
-        is None
+    restored = await workflow_repositories.read_lane_repository(
+        store, OWNER, workflow, "mac"
     )
-    with pytest.raises(RefinementRefused) as cleared:
-        await refinement_jobs.linked_repository(store, WORKFLOW, lane="mac")
-    assert cleared.value.code == "no_repository"
+    assert restored is not None
+    assert (restored.source_id, restored.folder) == (SOURCE, "root")
+    source, folder = await refinement_jobs.linked_repository(store, WORKFLOW, "mac")
+    assert (source.source_id, folder) == (SOURCE, "root")
     linux_source, linux_folder = await refinement_jobs.linked_repository(
         store, WORKFLOW, lane="linux"
     )
@@ -632,6 +631,15 @@ async def test_lane_link_stored_replaced_and_cleared_without_workflow_fallback(
     with pytest.raises(RefinementRefused) as no_default:
         await refinement_jobs.linked_repository(store, WORKFLOW)
     assert no_default.value.code == "no_repository"
+    assert (
+        await workflow_repositories.read_lane_repository(store, OWNER, workflow, "mac")
+        is None
+    )
+    with pytest.raises(RefinementRefused) as missing:
+        await refinement_jobs.linked_repository(store, WORKFLOW, "mac")
+    assert missing.value.code == "no_repository"
+    source, folder = await refinement_jobs.linked_repository(store, WORKFLOW, "linux")
+    assert (source.source_id, folder) == (NEW_SOURCE, "linux")
     assert store.lane_links == [(WORKFLOW, "linux", NEW_SOURCE, "linux")]
 
 
@@ -759,8 +767,8 @@ async def test_read_lane_repository_refuses_empty_lane(store):
 async def test_removing_a_source_notifies_each_workflow_once_across_default_and_lanes(
     store,
 ):
-    """Deleting a source notifies each linked workflow once across both tables, leaves
-    disconnected lanes unlinked with no fallback, and disconnects pinned rounds."""
+    """Deleting a source notifies each linked workflow once across both tables, restores
+    any remaining workflow default for new rounds, and disconnects pinned rounds."""
     both_wf = _workflow(UUID(int=20), OWNER)
     third_wf = _workflow(UUID(int=21), OWNER)
     store.rows += [both_wf, third_wf]
@@ -838,10 +846,8 @@ async def test_removing_a_source_notifies_each_workflow_once_across_default_and_
     ]
     assert store.links == [(WORKFLOW, NEW_SOURCE, "other")]
     assert store.lane_links == [(third_wf.folder_id, "ci", NEW_SOURCE, "")]
-    # Workflow default is still NEW_SOURCE, yet disconnected lane "mac" has NO fallback.
-    with pytest.raises(RefinementRefused) as after_disconnect:
-        await refinement_jobs.linked_repository(store, WORKFLOW, lane="mac")
-    assert after_disconnect.value.code == "no_repository"
+    source, folder = await refinement_jobs.linked_repository(store, WORKFLOW, "mac")
+    assert (source.source_id, folder) == (NEW_SOURCE, "other")
     with pytest.raises(RefinementRefused) as both_default_gone:
         await refinement_jobs.linked_repository(store, both_wf.folder_id)
     assert both_default_gone.value.code == "no_repository"
@@ -884,9 +890,6 @@ async def test_linking_repository_to_deleting_lane_returns_409(
     monkeypatch.setattr(workflow_repositories, "notify_trace_folder", notify)
     app = FastAPI()
     app.include_router(workflows.router)
-    app.state.api_settings = ApiSettings(
-        _env_file=None, refinement_service_url=SERVICE_URL
-    )
     app.dependency_overrides[deps.get_current_user] = lambda: OWNER
     app.dependency_overrides[deps.get_session] = lambda: store
     body = {"source_id": str(SOURCE), "folder": "apps/mac"}
