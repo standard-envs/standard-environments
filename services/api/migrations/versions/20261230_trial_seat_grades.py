@@ -40,11 +40,11 @@ _SOURCES = {
 def _member_triggers(score_columns: str, live_columns: tuple[str, ...]) -> None:
     """Replace the existing member update triggers with the supplied columns."""
     op.execute("DROP TRIGGER IF EXISTS score_refresh_update ON trial_team_members")
-    op.execute(
+    op.execute(  # bounded: replace one member score trigger with fixed columns.
         _CREATE("trial_team_members", "UPDATE", _UPDATE_ROWS, _TRIAL_JOB, score_columns)
     )
     op.execute("DROP TRIGGER IF EXISTS live_change_update ON trial_team_members")
-    op.execute(_LIVE_UPDATE(live_columns))
+    op.execute(_LIVE_UPDATE(live_columns))  # bounded: replace one notice trigger.
 
 
 def upgrade() -> None:
@@ -115,10 +115,12 @@ def upgrade() -> None:
     _member_triggers(f"{_OLD_SCORE}, {', '.join(_ACTIVITY)}", (*_OLD_LIVE, *_ACTIVITY))
     for table, columns in _SOURCES.items():
         for event, rows in _EVENTS:
-            op.execute(
+            op.execute(  # bounded: drop one trigger on a fixed source table.
                 f"DROP TRIGGER IF EXISTS score_refresh_{event.lower()} ON {table}"
             )
-            op.execute(_CREATE(table, event, rows, _GRADE_JOB, columns))
+            op.execute(  # bounded: create one trigger on a fixed source table.
+                _CREATE(table, event, rows, _GRADE_JOB, columns)
+            )
     with op.get_context().autocommit_block():
         op.execute(f"ALTER TABLE trial_team_members VALIDATE CONSTRAINT {_CHECK}")
 
@@ -128,7 +130,7 @@ def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '2s'")
     for table in reversed(_SOURCES):
         for event, _rows in _EVENTS:
-            op.execute(
+            op.execute(  # bounded: drop one trigger on a fixed source table.
                 f"DROP TRIGGER IF EXISTS score_refresh_{event.lower()} ON {table}"
             )
     _member_triggers(_OLD_SCORE, _OLD_LIVE)
