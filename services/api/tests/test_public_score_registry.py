@@ -466,7 +466,7 @@ def _harbor_trial(task: str, model: str, reward: float) -> str:
 
 
 def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
-    """Replace the meta.id underscore and keep duration_seconds across jsonl files."""
+    """Map meta.task_id plus the domain, and skip a row that omits the id."""
     artifact = tmp_path / "trajectories"
     artifact.mkdir()
     row = {
@@ -489,7 +489,7 @@ def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
 
 
 def test_tau3_bench_uses_the_same_id_mapping(tmp_path: Path) -> None:
-    """tau3-bench reads the same trajectories and maps meta.id the same way."""
+    """tau3-bench reads the same trajectories and maps the joined id the same way."""
     artifact = tmp_path / "trajectories"
     artifact.mkdir()
     (artifact / "a.jsonl").write_text(
@@ -508,6 +508,53 @@ def test_tau3_bench_uses_the_same_id_mapping(tmp_path: Path) -> None:
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     assert record["task_name"] == "retail-12"
     assert record["typical_runtime_sec"] == 3.0
+
+
+def test_tau_long_telecom_id_keeps_its_hash_and_unknown_keys_pass_through(
+    tmp_path: Path,
+) -> None:
+    """Hash the long telecom ids, and leave a key the map does not hold as-is."""
+    artifact = tmp_path / "trajectories"
+    artifact.mkdir()
+    rows = [
+        {
+            "task_name": "telecom",
+            "meta": {
+                "task_id": (
+                    "[mms_issue]airplane_mode_on|bad_network_preference|"
+                    "bad_wifi_calling|break_apn_mms_setting|"
+                    "break_app_both_permissions|data_mode_off|"
+                    "data_usage_exceeded|unseat_sim_card|"
+                    "user_abroad_roaming_disabled_on[PERSONA:Hard]"
+                ),
+                "duration_seconds": 4.0,
+            },
+            "model_path": "org/model-a",
+            "eval_result": {"score": 1.0},
+        },
+        {
+            "task_name": "airline",
+            "meta": {"task_id": "9999", "duration_seconds": 2.0},
+            "model_path": "org/model-a",
+            "eval_result": {"score": 0.0},
+        },
+    ]
+    (artifact / "a.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    export = extract_public_scores(get_public_score_source("tau2-bench-v2"), artifact)
+    records = {
+        record["task_name"]: record
+        for record in (json.loads(line) for line in export.jsonl.splitlines())
+    }
+    assert (
+        records[
+            "telecom-mms-issue-airplane-mode-on-bad-network-preference-bad-wifi-"
+            "calling-break-apn-m-c80b3b90"
+        ]["per_model_scores"]["org/model-a"]
+        == 1.0
+    )
+    assert records["9999airline"]["per_model_scores"]["org/model-a"] == 0.0
 
 
 def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:
