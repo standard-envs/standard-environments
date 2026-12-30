@@ -486,6 +486,7 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroAgentVerdicts("alice", false, true);
     zeroReads.useZeroAgentVerdicts("alice", true, true);
     zeroReads.useZeroAgentPickCards("alice", true);
+    zeroReads.useZeroJudgeSources("alice");
     zeroReads.useZeroVaultCredentials("alice");
     zeroReads.useZeroVaultEndpoints("alice");
     zeroReads.useZeroVaultOptions(true);

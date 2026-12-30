@@ -69,3 +69,16 @@ it("leaves the read to REST while the replica is disconnected", async () => {
     expect(screen.getByTestId("cards")).toHaveTextContent("rest");
   } finally { view.unmount(); }
 });
+
+it("keeps the cards' date when a card mark alone re-sends the marker row", async () => {
+  const view = await mount();
+  try {
+    act(() => sync.listeners[0](CLEAN, "complete"));
+    act(() => vi.advanceTimersByTime(500));
+    // Zero edits the marker row and keeps its `cards` array; a later GET must stay newer than these cards.
+    act(() => sync.listeners[0]([{ ...CLEAN[0], cardsVersion: "mark" }], "complete"));
+    expect(screen.getByTestId("cards")).toHaveTextContent("codex at 1000");
+    act(() => sync.listeners[0]([{ ...CLEAN[0], cards: [{ userId: "alice", harness: "goose", card: {} }] }], "complete"));
+    expect(screen.getByTestId("cards")).toHaveTextContent("goose at 1500");
+  } finally { view.unmount(); }
+});

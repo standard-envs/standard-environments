@@ -445,7 +445,7 @@ with no usable models fails before gateway writes so a transient empty response
 cannot erase the retained roster. Display names use the model ID rather than
 provider-authored labels, and the decoded response is rejected if any field
 reflects the known operator key.
-The judge picker (`GET /judges/models`) lists these same tagged rows for a
+The judge picker (its stored rows, or `GET /judges/models`) lists these same tagged rows for a
 gateway-billed judge row and, since ticket 441, never fetches the caller's
 own account catalog for it. `judge_billed_by_platform_gateway`
 (`model_providers.py`) is the one predicate for "the platform pays for this

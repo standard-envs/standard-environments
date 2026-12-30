@@ -852,21 +852,56 @@ export function useZeroAgentVerdicts(userId: string, plugin: boolean, enabled = 
 export type ZeroAgentPickCards = Row<typeof schema.tables.agentVerdictViewers> & {
   readonly cards: readonly Row<typeof schema.tables.agentPickCards>[]; readonly arrivedAt: number };
 
-/** Open the account's clean marker with its plugin-pick cards as one replica view. */
-const openPickCards = (zero: Zero<Schema>) => zero.materialize(queries.agentPickCards.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
-/** Copy the cards while the view is live, dated as they land. */
-const pickPickCards = (row: ZeroAgentPickCards): ZeroAgentPickCards => ({ ...row, cards: [...(row.cards ?? [])], arrivedAt: Date.now() });
+/** Open the account's clean marker with its plugin-pick cards as one replica view, dating the cards as they land.
+ *  A `cards_version` mark re-sends the row with the same `cards` array, so old cards keep their date. */
+const openPickCards = (zero: Zero<Schema>): FileView => {
+  const view = zero.materialize(queries.agentPickCards.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
+  let landed: { cards: unknown; at: number } | undefined;
+  return {
+    /** Pass each answer on with the date its cards landed. */
+    addListener: (listener) => view.addListener((rows, resultType) => {
+      listener([...(rows as Iterable<ZeroAgentPickCards>)].map((row) => {
+        if (!landed || landed.cards !== row.cards) landed = { cards: row.cards, at: Date.now() };
+        return { ...row, arrivedAt: landed.at };
+      }), resultType);
+      if ([...(rows as Iterable<unknown>)].length === 0) landed = undefined;
+    }),
+    /** Release the underlying materialized query. */
+    destroy: () => view.destroy(),
+  };
+};
+/** Copy the cards while the view is live. */
+const pickPickCards = (row: ZeroAgentPickCards): ZeroAgentPickCards => ({ ...row, cards: [...(row.cards ?? [])] });
 /** Wait for a clean card marker. An empty workflow result also withdraws the previous row. */
 export function useZeroAgentPickCards(userId: string, enabled: boolean, workflow = false) {
+  return useZeroCleanMarker(userId, openPickCards, pickPickCards, enabled, workflow, "agentPickCards.own");
+}
+
+/** Rows read through the account's clean marker; a marked one waits for its rebuild up to the deadline.
+ *  With *withdraws*, an empty answer also withdraws the rows shown and any earlier REST answer. */
+function useZeroCleanMarker<Row>(userId: string, open: (zero: Zero<Schema>) => FileView, pick: (row: Row) => Row, enabled: boolean, withdraws: boolean, read: string) {
   const providerRevokedAt = useZeroReadRevokedAt();
-  const rows = useZeroRows(userId, openPickCards, pickPickCards, !!userId && enabled,
-    { emptyIsAnswer: true, fallbackOnDisconnect: true, scopeToListener: workflow, read: "agentPickCards.own" });
+  const rows = useZeroRows(userId, open, pick, !!userId && enabled,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, scopeToListener: withdraws, read });
   const marked = Array.isArray(rows) && rows.length === 0;
-  const rebuilding = workflow && isZeroRevoked(rows) && providerRevokedAt === undefined;
+  const rebuilding = withdraws && isZeroRevoked(rows) && providerRevokedAt === undefined;
   const pending = useZeroPendingDeadline(marked || rebuilding ? ZERO_PENDING : undefined,
-    `agent-pick-cards:${workflow}:${userId}`, false, "agentPickCards.own");
+    `${read}:${withdraws}:${userId}`, false, read);
   if (rebuilding) return { ...rows, rebuilding: pending === ZERO_PENDING };
   return marked ? pending : rows;
+}
+
+/** An account's marker, clear of both marks, with its judge sources and the trial verdicts asking for a re-probe. */
+export type ZeroJudgeSources = ZeroAgentVerdictViewer & {
+  readonly judgeSources: readonly (Row<typeof schema.tables.judgeSources> & { readonly sharedModels?: Row<typeof schema.tables.judgeSharedModels> })[] };
+/** Open the account's clear marker with its judge sources as one replica view. */
+const openJudgeSources = (zero: Zero<Schema>) => zero.materialize(queries.judgeSources.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
+/** Copy the related rows while the view is live. */
+const pickJudgeSources = (row: ZeroJudgeSources): ZeroJudgeSources =>
+  ({ ...row, judgeSources: [...(row.judgeSources ?? [])], verdicts: [...(row.verdicts ?? [])] });
+/** The viewer's stored judge sources; either mark withdraws them until the rebuild lands. */
+export function useZeroJudgeSources(userId: string) {
+  return useZeroCleanMarker(userId, openJudgeSources, pickJudgeSources, true, true, "judgeSources.own");
 }
 
 /** Open the signed-in account's live credential rows. */

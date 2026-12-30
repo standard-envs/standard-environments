@@ -122,5 +122,8 @@ for stored data is a migration, measured on its own path before it moves, and
 it lands under this rule rather than under a new exception.
 
 STA-1920 P2 stores [judge sources](../schemas/agent-roster.md#stored-judge-sources-sta-1920-p2)
-from the same builder as REST. The browser continues using the API while the
-Zero reader and its authorization are prepared.
+from the same builder as REST. STA-1920 P3 moves the judge picker to them:
+`judgeSources.own` returns the token owner's rows while both of the account's
+rebuild marks are clear, and `GET /judges/models` answers when Zero has no whole
+catalog ([zero display sync](../architectures/zero-display-sync.md)). While Zero
+answers, the endpoint re-probe that GET queued goes through `POST /agents/reprobe`.

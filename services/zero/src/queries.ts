@@ -939,6 +939,14 @@ export const coreQueryDefinitions = {
     own: defineQuery(viewerArgs, /** Read the viewer's cards while their marker is clean; revoking a key dirties it in the same commit. */ ({ctx}) =>
       zql.agentVerdictViewers.where('userId', ctx.userId).where('dirtyVersion', 'IS', null).related('cards')),
   },
+  judgeSources: {
+    // Both marks: a changed list sets only `cards_version`, and one rebuild clears each mark with the judge rows it wrote.
+    own: defineQuery(viewerArgs, /** Read the viewer's judge sources while both marks are clear, with the trial verdicts asking for an endpoint re-probe. */ ({ctx}) =>
+      zql.agentVerdictViewers.where('userId', ctx.userId).where('dirtyVersion', 'IS', null).where('cardsVersion', 'IS', null)
+        .related('judgeSources', /** Provider order, each source with the shared list it names. */ sources => sources
+          .orderBy('credentialKey', 'asc').orderBy('position', 'asc').related('sharedModels'))
+        .related('verdicts', /** Only what the REST read would re-probe. */ rows => rows.where('context', 'trial').where('reprobeDue', true))),
+  },
   vault: {
     endpoints: defineQuery(viewerArgs, /** Read the verified owner's live endpoints in REST order. */ ({ctx}) => zql.vaultEndpoints.where('userId', ctx.userId).where('revokedAt', 'IS', null)
       .orderBy('createdAt', 'asc').orderBy('endpointId', 'asc')),

@@ -1128,10 +1128,11 @@ whose catalog is unavailable for any reason (`rejected_elsewhere`), it
 re-enumerates with the launching credential itself (PR 391 r3) and rechecks
 that credential's health after the fetch (`selected_account_catalog`). Before, only a
 401-style refusal triggered this, so an Anthropic organization key's 400 refused
-subscription launches. The launcher's judge picker asks `/judges/models` with its
-picked judge credential (`credential_id`) for the same reason, and that
+subscription launches. The launcher's judge picker shows its picked judge
+credential's stored rows for the same reason, read through Zero, or asks
+`/judges/models` with `credential_id` when Zero has no whole catalog (STA-1920 P3). That
 listing gates launch while it loads or fails, like the unscoped one.
-`useJudgeCatalog` holds each cold read for up to one second until the live stream reports
+`useJudgeCatalog` holds each cold REST read for up to one second until the live stream reports
 ready for `credentials`, `endpoints` and `platform_models` (`useLeaderboardRestEnabled`),
 keeping `catchUp: true` so changes committed before `ready` still re-read. While a cold
 plain or picked listing has no data and no error (or while a plain retry is fetching),

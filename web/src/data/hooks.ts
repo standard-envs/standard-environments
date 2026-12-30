@@ -1,6 +1,6 @@
 "use client";
 
-import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetRoundMembers, useZeroDatasetRounds, useZeroDatasetSearchWords, useZeroDatasets, useZeroReadRevokedAt, useZeroTaskDisplay, useZeroTaskFacets, type ZeroDatasetRounds } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetRoundMembers, useZeroDatasetRounds, useZeroDatasetSearchWords, useZeroDatasets, useZeroJudgeSources, useZeroReadRevokedAt, useZeroTaskDisplay, useZeroTaskFacets, type ZeroAgentVerdict, type ZeroDatasetRounds } from "@/lib/zero-reads";
 import { startLeaderboardRead } from "./leaderboard-filters";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { selectZeroIncompleteRow, selectZeroRounds, selectedZeroRoundsToPage } from "@/lib/zero-dataset-rounds";
@@ -1252,7 +1252,72 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
 const REPROBE_ATTEMPTS = 3;
 
 // Review finding (PR #3475): this hook owns the re-probe lifecycle so a viewer or authorization change
-// resets the request and its event queue with the roster that observed it.
+// resets the request and its event queue with the reader that observed it.
+/** Ask once for a re-probe of the viewer's stale endpoints when a trial verdict newly says one is due.
+ *  A failed request backs off; *scope* and *revokedAt* bind the episode to one reader and authorization. */
+function useEndpointReprobe(scope: string, verdicts: readonly ZeroAgentVerdict[] | undefined, enabled: boolean, revokedAt: number | undefined): void {
+  const reprobe = useRef<{ scope: string; enabled: boolean; revokedAt?: number; active: boolean;
+    status: "idle" | "pending" | "done" | "exhausted"; latest: string; exhaustedAt: string; attempts: number;
+    stale: Set<string>; queued: Set<string>;
+    timer?: ReturnType<typeof setTimeout> }>(null);
+  useEffect(/** Bind the reprobe lifecycle to the viewer and authorization epoch. */ () => {
+    const previous = reprobe.current;
+    const state = previous && previous.scope === scope && previous.enabled === enabled && previous.revokedAt === revokedAt
+      ? previous : { scope, enabled, revokedAt, active: true, status: "idle" as const,
+      latest: "", exhaustedAt: "", attempts: 0, stale: new Set<string>(), queued: new Set<string>(),
+      timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    state.active = true;
+    reprobe.current = state;
+    return () => {
+      state.active = false;
+      if (state.timer !== undefined) {
+        clearTimeout(state.timer);
+        state.timer = undefined;
+        state.status = "exhausted";
+        state.exhaustedAt = state.latest;
+      }
+    };
+  }, [scope, enabled, revokedAt]);
+  useEffect(/** Reprobe newly stale trial rows without polling unchanged state. */ () => {
+    const state = reprobe.current;
+    // Review finding (PR #3475): the publisher writes reprobe_due only for trial rows;
+    // test_only_self_hosted_trial_rows_ask_for_a_reprobe covers both contexts.
+    if (!verdicts || !enabled || !state || state.scope !== scope || state.revokedAt !== revokedAt) return;
+    const signature = JSON.stringify(verdicts);
+    state.latest = signature;
+    const stale = new Set(verdicts.filter(/** Keep rows asking for a probe. */ (row) => row.reprobeDue)
+      .map(/** Identify each stale harness. */ (row) => row.harness));
+    const newlyStale = [...stale].filter(/** Keep new stale episodes. */ (harness) => !state.stale.has(harness));
+    state.stale = stale;
+    for (const harness of state.queued) if (!stale.has(harness)) state.queued.delete(harness);
+    if (state.status === "pending") { for (const harness of newlyStale) state.queued.add(harness); return; }
+    if (stale.size === 0 || (state.status === "done" && newlyStale.length === 0)
+      || (state.status === "exhausted" && state.exhaustedAt === signature && newlyStale.length === 0)) return;
+    // polling-allowed: retry useEndpointReprobe.attempt 2026-12-04 ruling permits failure-only backoff.
+    /** Retry only a failed request, leaving no timer after success or exhaustion. */
+    const attempt = () => {
+      state.attempts += 1;
+      void api.reprobeAgentEndpoints().then(/** Dispatch any new stale event observed during the request. */ () => {
+        if (!state.active) return;
+        state.status = "done";
+        if (state.queued.size > 0) start();
+      }).catch(/** Back off only after failure, then leave the request exhausted. */ () => {
+        if (!state.active) return;
+        if (state.attempts >= REPROBE_ATTEMPTS) {
+          state.status = "exhausted";
+          state.exhaustedAt = state.latest;
+          if (state.queued.size > 0) start();
+          return;
+        }
+        state.timer = setTimeout(/** Clear the fired timer before retrying. */ () => { state.timer = undefined; attempt(); }, 1000 * 2 ** (state.attempts - 1));
+      });
+    };
+    /** Start one request sequence for a newly observed stale event. */
+    const start = () => { state.status = "pending"; state.attempts = 0; state.queued.clear(); attempt(); };
+    start();
+  }, [verdicts, enabled, scope, revokedAt]);
+}
+
 /** The viewer's verdicts from Zero, or the event-backed REST read when Zero cannot answer. */
 export function useAgentRoster(devUserId: string, pluginPicks = false, enabled = true) {
   const queryClient = useQueryClient();
@@ -1333,66 +1398,7 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
   const marker = fromZero && !refused ? rows[0] : undefined;
   const data = useMemo(/** Decode the current stored verdicts once per marker. */ () => marker
     ? api.agentVerdictsFromWire(marker.verdicts.map(/** Extract the REST-shaped verdict. */ (row) => row.verdict)) : undefined, [marker]);
-  const reprobe = useRef<{ scope: string; enabled: boolean; revokedAt?: number; active: boolean;
-    status: "idle" | "pending" | "done" | "exhausted"; latest: string; exhaustedAt: string; attempts: number;
-    stale: Set<string>; queued: Set<string>;
-    timer?: ReturnType<typeof setTimeout> }>(null);
-  useEffect(/** Bind the reprobe lifecycle to the viewer and authorization epoch. */ () => {
-    const previous = reprobe.current;
-    const state = previous && previous.scope === scope && previous.enabled === enabled && previous.revokedAt === revokedAt
-      ? previous : { scope, enabled, revokedAt, active: true, status: "idle" as const,
-      latest: "", exhaustedAt: "", attempts: 0, stale: new Set<string>(), queued: new Set<string>(),
-      timer: undefined as ReturnType<typeof setTimeout> | undefined };
-    state.active = true;
-    reprobe.current = state;
-    return () => {
-      state.active = false;
-      if (state.timer !== undefined) {
-        clearTimeout(state.timer);
-        state.timer = undefined;
-        state.status = "exhausted";
-        state.exhaustedAt = state.latest;
-      }
-    };
-  }, [scope, enabled, revokedAt]);
-  useEffect(/** Reprobe newly stale trial rows without polling unchanged state. */ () => {
-    const state = reprobe.current;
-    // Review finding (PR #3475): the publisher writes reprobe_due only for trial rows;
-    // test_only_self_hosted_trial_rows_ask_for_a_reprobe covers both contexts.
-    if (!marker || pluginPicks || !enabled || !state || state.scope !== scope || state.revokedAt !== revokedAt) return;
-    const signature = JSON.stringify(marker.verdicts);
-    state.latest = signature;
-    const stale = new Set(marker.verdicts.filter(/** Keep rows asking for a probe. */ (row) => row.reprobeDue)
-      .map(/** Identify each stale harness. */ (row) => row.harness));
-    const newlyStale = [...stale].filter(/** Keep new stale episodes. */ (harness) => !state.stale.has(harness));
-    state.stale = stale;
-    for (const harness of state.queued) if (!stale.has(harness)) state.queued.delete(harness);
-    if (state.status === "pending") { for (const harness of newlyStale) state.queued.add(harness); return; }
-    if (stale.size === 0 || (state.status === "done" && newlyStale.length === 0)
-      || (state.status === "exhausted" && state.exhaustedAt === signature && newlyStale.length === 0)) return;
-    // polling-allowed: retry useAgentRoster.attempt 2026-12-04 ruling permits failure-only backoff.
-    /** Retry only a failed request, leaving no timer after success or exhaustion. */
-    const attempt = () => {
-      state.attempts += 1;
-      void api.reprobeAgentEndpoints().then(/** Dispatch any new stale event observed during the request. */ () => {
-        if (!state.active) return;
-        state.status = "done";
-        if (state.queued.size > 0) start();
-      }).catch(/** Back off only after failure, then leave the request exhausted. */ () => {
-        if (!state.active) return;
-        if (state.attempts >= REPROBE_ATTEMPTS) {
-          state.status = "exhausted";
-          state.exhaustedAt = state.latest;
-          if (state.queued.size > 0) start();
-          return;
-        }
-        state.timer = setTimeout(/** Clear the fired timer before retrying. */ () => { state.timer = undefined; attempt(); }, 1000 * 2 ** (state.attempts - 1));
-      });
-    };
-    /** Start one request sequence for a newly observed stale event. */
-    const start = () => { state.status = "pending"; state.attempts = 0; state.queued.clear(); attempt(); };
-    start();
-  }, [marker, pluginPicks, enabled, scope, revokedAt]);
+  useEndpointReprobe(scope, pluginPicks ? undefined : marker?.verdicts, enabled, revokedAt);
   if (fromZero && !refused) return { ...query, data, error: null, status: "success" as const, isSuccess: true,
     isError: false, isPending: false, isLoading: false, isFetching: false, isFetched: true, fallbackEvents };
   if (refused) {
@@ -1742,38 +1748,55 @@ export function useVersionFallbackRows(
   }));
 }
 
-/** Account judge catalogs re-read when the main VM stores a listing, with a bounded wait per credential. */
-export function useJudgeCatalog(devUserId: string, credentialId = "") {
+/** Account judge catalogs from the viewer's stored rows, or from REST when Zero has no whole answer,
+ *  with a bounded wait per credential for a listing the main VM has yet to store. */
+export function useJudgeCatalog(devUserId: string, credentialId = "", asksReprobe = credentialId === "") {
+  const queryClient = useQueryClient();
   const key = JSON.stringify([devUserId, credentialId]);
   const [wait, setWait] = useState<{
     key: string; since: number; stalled: boolean;
   } | null>(null);
-  const catalogKey = queryKeys.judgeCatalog(devUserId, credentialId);
+  const catalogKey = useMemo(() => queryKeys.judgeCatalog(devUserId, credentialId), [credentialId, devUserId]);
   const subjects = useMemo(
     () => [liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId), liveSubject.platformModels]
       .filter((subject): subject is string => Boolean(subject)),
     [devUserId],
   );
+  const stored = useZeroJudgeSources(devUserId);
+  const marker = Array.isArray(stored) && stored[0]?.userId === devUserId ? stored[0] : undefined;
+  const sources = useMemo(() => marker && api.judgeCatalogFromStored(marker.judgeSources, credentialId), [credentialId, marker]);
+  // The form's default read asks for the re-probe the GET made; its picked read, plain too with no key picked, would repeat it.
+  useEndpointReprobe(`judges:${devUserId}`, marker?.verdicts, asksReprobe, useZeroReadRevokedAt());
+  const withdrawal = isZeroRevoked(stored) ? stored : undefined;
+  const waiting = stored === ZERO_PENDING || (withdrawal !== undefined && "rebuilding" in withdrawal && withdrawal.rebuilding === true);
+  const fromZero = sources !== undefined;
+  const fallback = !waiting && !fromZero;
   // A self-hosted re-probe or a platform listing refresh finishes after the read returns; either event re-reads every judge catalog.
-  useLiveSubjects(subjects, queryKeys.judgeCatalog(devUserId));
-  const enabled = useLeaderboardRestEnabled({
+  useLiveSubjects(fromZero ? [] : subjects, queryKeys.judgeCatalog(devUserId));
+  const restReady = useLeaderboardRestEnabled({
     key: hashKey(catalogKey),
     scope: hashKey(catalogKey),
     subject: subjects,
-    enabled: true,
+    enabled: fallback,
     eligible: true,
     hasRow: false,
   });
-  const query = useQuery({
+  const handoff = useZeroFallbackBoundary(catalogKey, fromZero, fallback);
+  const { rest, gate, resetting } = useZeroRestQuery({
     queryKey: catalogKey,
     queryFn: ({ signal }) => api.fetchJudgeCatalog(signal, credentialId),
-    enabled,
     staleTime: 60_000,
-  });
-  const pending = query.data?.some((source) => source.reason === "listing") ?? false;
-  useLiveSubjects([pending && !(wait?.key === key && wait.stalled) && liveSubject.listings(devUserId)], catalogKey);
+  }, { enabled: true, fromZero, fallback: restReady, revokedAt: withdrawal?.zeroReadRevokedAt ?? handoff });
+  const showReplica = fromZero && !gate.refusalError && !resetting;
+  useEffect(/** Abort an obsolete fallback when Zero answers the same key. */ () => {
+    if (showReplica && rest.isFetching) void queryClient.cancelQueries({ queryKey: catalogKey, exact: true });
+  }, [catalogKey, queryClient, rest.isFetching, showReplica]);
+  const shown = showReplica ? sources : waiting || gate.maskCachedData ? undefined : rest.data;
+  const pending = shown?.some((source) => source.reason === "listing") ?? false;
+  useLiveSubjects([!fromZero && pending && !(wait?.key === key && wait.stalled) && liveSubject.listings(devUserId)], catalogKey);
   useEffect(() => {
-    if ((!pending && wait !== null) || (pending && wait?.key !== key)) {
+    // A rebuild hides the rows for a moment; the wait it interrupts keeps its start.
+    if ((!pending && shown !== undefined && wait !== null) || (pending && wait?.key !== key)) {
       const timer = setTimeout(() => {
         setWait(pending ? { key, since: Date.now(), stalled: false } : null);
       }, 0);
@@ -1784,19 +1807,24 @@ export function useJudgeCatalog(devUserId: string, credentialId = "") {
       setWait((current) => current?.key === key ? { ...current, stalled: true } : current);
     }, Math.max(0, wait.since + LISTING_DEADLINE_MS - Date.now()));
     return () => clearTimeout(timer);
-  }, [key, pending, wait]);
+  }, [key, pending, shown, wait]);
   const data = useMemo(() => {
-    if (!pending || !wait || wait.key !== key) return query.data;
-    return query.data?.map((source) => source.reason === "listing"
+    if (!pending || !wait || wait.key !== key) return shown;
+    return shown?.map((source) => source.reason === "listing"
       ? { ...source, listingWait: { since: wait.since, stalled: wait.stalled } }
       : source);
-  }, [key, pending, query.data, wait]);
-  /** An explicit retry starts a fresh bounded wait for this credential. */
-  const refetch: typeof query.refetch = (options) => {
+  }, [key, pending, shown, wait]);
+  /** An explicit retry starts a fresh bounded wait for this credential; Zero's rows are already current. */
+  const refetch = async (): Promise<void> => {
     setWait({ key, since: Date.now(), stalled: false });
-    return query.refetch(options);
+    if (!showReplica) await rest.refetch();
   };
-  return { ...query, data, refetch };
+  return {
+    data,
+    error: showReplica || waiting ? null : rest.error ?? (gate.refusalError instanceof Error ? gate.refusalError : null),
+    isFetching: !showReplica && rest.isFetching,
+    refetch,
+  };
 }
 
 export interface NavigationIntents {
