@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0125: Authorized Analyze board grants for non-public and proof-failed benchmarks"
-description: "Store per-audience Analyze board grants and non-grant outcomes in additive composite-key tables (analyze_board_grants, analyze_board_states) settled in ADR-0054 pass five, starting with owner (user:<owner_id>) and admin (audience:evidence) writers without altering public_analyze_boards or Zero's publication."
+description: "Store per-audience Analyze board grants and non-grant outcomes in additive composite-key tables (analyze_board_grants, analyze_board_states) settled in ADR-0054 pass five, covering the owner, administrators, direct shares and shared organizations."
 resource: "services/api/src/ge_api/services/authorized_analyze_grants.py"
 tags: [adr, database, postgres, triggers, locking, analyze, zero]
 status: stable
@@ -13,6 +13,7 @@ sources:
   - "services/api/src/ge_api/services/public_analyze_inputs.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
+  - "services/api/migrations/versions/20261230_shared_analyze_grants.py"
   - "services/api/tests/test_authorized_analyze_grants.py"
   - "services/api/tests/test_authorized_analyze_read.py"
   - "services/api/tests/test_public_analyze_boards.py"
@@ -39,7 +40,7 @@ links:
 [ADR-0061](adr-0061-public-analyze-boards.md) serves live public custom benchmarks that pass
 shared-reader proof through `public_analyze_boards` and `public_analyze_states` under
 `audience:signed_in`. Private, shared, organization, archived, and public-proof-failed custom
-benchmarks still compute `/analyze/status` on REST, and non-owner readers also fetch `/analyze`
+benchmarks previously computed `/analyze/status` on REST, and non-owner readers also fetched `/analyze`
 over REST because `analyze_board_keys` holds keys only for the benchmark owner. Altering the
 primary key of `public_analyze_boards` in place would break in-flight tabs and force a full Zero
 resync even after `STA-1354`.
@@ -57,9 +58,13 @@ resync even after `STA-1354`.
 2. **Bounded audience keys and priority order.** PR 1 (`STA-1034-G1`) writes priority `1`
    (`user:<owner_id>`, skipped when `users.is_active` is false) and priority `2`
    (`audience:evidence`, using a fresh admin stand-in) for every live (`deletion_started_at IS
-   NULL`) custom benchmark board not granted in `public_analyze_boards`. Later slices add
-   priority `3` (`bench:<benchmark_id>`) and priority `4` (`member:<org_id>`), with `bench_owner:`
-   exclusion in Zero queries so an owner never falls through to a sharee or member row.
+   NULL`) custom benchmark board not granted in `public_analyze_boards`. STA-1034-G3 adds
+   priority `3` (`bench:<benchmark_id>`) when a View or Edit share exists and priority `4`
+   (`org_member:<org_id>`) when the benchmark belongs to a shared organization and is unarchived.
+   Each check uses a fresh contributor with just that read share or membership. Cached trial and
+   report statements bind the audience id on each call. A grant requires access to the selected
+   board's trials and runs, including any paired judge, with no covered task requiring an alias.
+   Grades and reports count according to that audience's access.
 3. **Shared selection, eligibility, and intrinsic status computation.**
    `analyze_stats._resolve_benchmark_board` resolves viewer-independent board selection, judge
    pairing, and pending status once per board, while `analyze_stats._authorize_benchmark_board`
@@ -81,11 +86,12 @@ resync even after `STA-1354`.
    - Full withdrawals (`t.withdraw`, including `deletion_started_at`, `owner_id`, `organization_id`,
      and `visibility`) delete matching rows from `public_analyze_boards`, `public_analyze_states`,
      `analyze_board_grants`, and `analyze_board_states`.
-   - `archived_at`-only updates (`t.archived`) withdraw `public_analyze_boards` and
-     `public_analyze_states`, withdraw `member:*` rows on the archived benchmark's own boards
-     (`owner_kind = 'benchmark' AND owner_id = ANY(archived_ids)`), withdraw all rows on other
-     benchmarks' boards watching the archived benchmark, and keep `user:*`, `bench:*`, and
-     `audience:evidence` rows on the archived benchmark's own boards.
+   - A change to `archived_at` withdraws public grants and states. Revision `1034b6d2a8c3`
+     removes `org_member:*` grants and waits on the benchmark's own boards
+     (`owner_kind = 'benchmark' AND owner_id = ANY(archived_ids)`). Archive alone preserves
+     their `user:*`, `bench:*` and `audience:evidence` grants. Other boards watching that
+     benchmark lose their grants and states. A simultaneous rebuild creates no wait for the
+     withdrawn organization grant.
    - Rebuilds without withdrawal swap deleted `analyze_board_grants` rows into
      `analyze_board_states(waiting=true)` per `(board_id, key)`.
    - `public_analyze_access` bumps on `t.withdraw OR t.rebuilt OR t.archived OR a.added`, and
@@ -102,10 +108,12 @@ resync even after `STA-1354`.
    revoked recipient that actually reference the shared benchmark. When a live public board first
    fails public proof without those watches, `drain_public_asks` stores
    `public_analyze_states(waiting=false)` and keeps its ask so the next pass registers the
-   watches before granting `analyze_board_grants`. Backfill asks are seeded by
-   `authorized_analyze_grants.seed_missing_authorized_asks` on `_public_asks` worker startup (not
-   in the migration) so an older worker running between `migrate-database.yml` and `deploy.yml`
-   cannot consume and discard the backfill before the new worker starts.
+   watches before granting `analyze_board_grants`. Share or membership removal updates the
+   affected reader's `users.permissions` at commit. Other holders can keep using the same grant.
+   The worker removes the direct grant when it processes the last share's removal.
+   At `_public_asks` startup, `seed_missing_authorized_asks` queues a non-deleting custom board
+   without a public grant if the admin key or an eligible share or member key has neither a grant
+   nor a state. This covers boards the previous worker already answered before deployment.
 6. **Zero, REST, and web delivery (`STA-1034-G2`).**
    - `services/zero/src/schema.ts` and `services/zero/publication.json` publish
      `analyze_board_grants` (relating `boardId` and `judgeBoardId` to `analyzeBoardParts`) and
@@ -120,8 +128,9 @@ resync even after `STA-1354`.
      `_authorized_document` behind `_public_status`/`_public_document` (skipping public lookup when
      the loaded benchmark row is not live public), applying the identical `_authorized_grant_keys`
      exclusion and `(priority ASC, key ASC) LIMIT 1` order. Pending `public_analyze_asks` returns
-     in `_authorized_status` are gated to `_authorized_grant_audience` (active owner or admin) so
-     sharees and organization members do not wait on asks before `STA-1034-G3` writes their rows.
+     in `_authorized_status` require `include_pending` and a non-deleting benchmark. After owner
+     exclusion, `_authorized_grant_audience` accepts the owner's user key, the evidence key, the
+     exact share key or the matching organization key on an unarchived benchmark.
    - `web/src/lib/zero-reads.tsx` (`useZeroAnalyzeGrant`, `grantSelection`, `useZeroLaterParts`
      `"authorized"` channel), `web/src/data/analyze-board.ts` (`include_pending=true` for all custom
      benchmarks), and `web/src/components/analyze-board/analyze-board.tsx` read `public_*` first on
@@ -137,6 +146,7 @@ resync even after `STA-1354`.
 - PR 2 (`STA-1034-G2`) adds `analyze_board_grants` and `analyze_board_states` to Zero's publication
   (additive in-place via [ADR-0123](adr-0123-add-to-live-sync-in-place.md)), exposes
   `analyzeBoards.grant*`, wires REST compatibility reads, and enables browser delivery for owners
-  and admins on non-public and proof-failed custom benchmarks. Shared-benchmark (`bench:<id>`),
-  organization-member (`org_member:<org_id>`), and dataset (`owner_kind = 'dataset'`) writers follow
-  in `STA-1034-G3` and `STA-1034-G4` with no further Zero publication change.
+  and admins on non-public and proof-failed custom benchmarks.
+- PR 3 (`STA-1034-G3`) corrects the archive comparisons before the worker writes share and
+  organization grants. It uses the existing Zero queries and publication. Dataset grants
+  (`owner_kind = 'dataset'`) follow in `STA-1034-G4`.

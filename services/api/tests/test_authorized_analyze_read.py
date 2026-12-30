@@ -330,17 +330,32 @@ async def test_authorized_default_partition_checks_picked_board_ask_for_owner(
     assert f"public_analyze_asks.board_id IN ('{BOARD}')" in _sql(session.statements[1])
 
 
-async def test_sharee_is_not_answered_pending_on_ask_before_g3_writes_sharee_rows(
+def test_pending_audience_requires_an_exact_share_or_live_membership() -> None:
+    """A key for another benchmark or an archived organization cannot promise a row."""
+    bench = _benchmark()
+    bench.organization_id = uuid4()
+    share = f"bench:{bench.benchmark_id}"
+    member = f"org_member:{bench.organization_id}"
+    eligible = analyze_stats._authorized_grant_audience
+    assert not eligible(SHAREE, bench, [f"bench:{uuid4()}", f"org_member:{uuid4()}"])
+    assert eligible(SHAREE, bench, [share])
+    assert eligible(SHAREE, bench, [member])
+    bench.archived_at = SEEN
+    assert not eligible(SHAREE, bench, [member])
+    assert eligible(SHAREE, bench, [share])
+    bench.deletion_started_at = SEEN
+    assert not eligible(SHAREE, bench, [share])
+
+
+async def test_unrelated_share_does_not_wait_for_another_benchmark(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A non-owner sharee falls through instead of pending on an ask before G3."""
+    """An unrelated share cannot defer the checked read."""
     bench = _benchmark(visibility="private")
     monkeypatch.setattr(
         analyze_stats,
         "viewer_run_keys",
-        AsyncMock(
-            return_value=[f"user:{SHAREE.user_id}", f"bench:{bench.benchmark_id}"]
-        ),
+        AsyncMock(return_value=[f"user:{SHAREE.user_id}", f"bench:{uuid4()}"]),
     )
     checked = AsyncMock(return_value=(None, None, None, False))
     status = AsyncMock(return_value=_stored())

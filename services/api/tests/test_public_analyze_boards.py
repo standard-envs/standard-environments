@@ -939,7 +939,8 @@ def _installed(monkeypatch: pytest.MonkeyPatch, step: str = "") -> dict[str, str
         monkeypatch.setattr(op, name, MagicMock())
     versions = Path(__file__).parents[1] / "migrations/versions"
     for path in sorted(versions.glob("*.py")):
-        if "public_analyze_pending" in path.read_text():
+        source = path.read_text()
+        if "public_analyze_pending" in source or "settle_public_analyze" in source:
             revision = run_path(str(path))
             revision["upgrade"]()
             if path.name == step:
@@ -1220,6 +1221,7 @@ def test_only_a_figures_only_change_to_a_standing_ask_leaves_access_alone(
         "20261224_public_analyze_rebuild_waits.py",
         "20261224_public_analyze_settle_access.py",
         "20261230_authorized_analyze_board_grants.py",
+        "20261230_shared_analyze_grants.py",
     ],
 )
 def test_a_settlement_downgrade_restores_each_installed_body(
@@ -1233,6 +1235,7 @@ def test_a_settlement_downgrade_restores_each_installed_body(
         "20261224_public_analyze_rebuild_waits.py",
         "20261224_public_analyze_settle_access.py",
         "20261230_authorized_analyze_board_grants.py",
+        "20261230_shared_analyze_grants.py",
     )
     # A revision is taken down only once those after it are.
     hidden = set(chain[chain.index(name) + 1 :])

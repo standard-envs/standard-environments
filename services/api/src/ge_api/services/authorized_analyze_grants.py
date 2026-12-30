@@ -19,13 +19,18 @@ from ge_api.db.tables import (
     CustomBenchmark,
     User,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import analyze_stats
-from ge_api.services.run_visibility import EVIDENCE_KEY
+from ge_api.services.organization_access import shared_organization
+from ge_api.services.run_visibility import EVIDENCE_KEY, MEMBER_KEY
+from ge_api.services.task_access import AudiencePrincipal
 from ge_core.ports.identity import Principal, Role
 
 #: Deterministic audience priorities in `analyze_board_grants` / `analyze_board_states`.
 GRANT_PRIORITY_OWNER = 1
 GRANT_PRIORITY_ADMIN = 2
+GRANT_PRIORITY_SHARE = 3
+GRANT_PRIORITY_MEMBER = 4
 
 
 async def is_default_group(
@@ -133,8 +138,7 @@ async def authorized_answers(
     session: AsyncSession,
     board_ids: Collection[UUID],
 ) -> tuple[list[AnalyzeBoardGrant], list[AnalyzeBoardState]]:
-    """Compute owner (`user:<owner>`) and admin (`audience:evidence`) grants for custom
-    boards outside `public_analyze_boards`, sharing selection and intrinsic reads."""
+    """Prove each audience against the same selection and intrinsic reads."""
     # Review finding (PR #5142, cross-board batch SQL across board_ids) declined per
     # Evidence rule 4: no slow drain measured; runs outside lock (1034, 1) (cf. #3005).
     targets = list(board_ids)
@@ -144,9 +148,13 @@ async def authorized_answers(
     grants: list[AnalyzeBoardGrant] = []
     states: list[AnalyzeBoardState] = []
     defaults: dict[tuple[UUID, UUID], UUID | None] = {}
+    has_share = sa.exists().where(
+        CustomBenchmarkShare.benchmark_id == CustomBenchmark.benchmark_id
+    )
+    shared_org = shared_organization(CustomBenchmark.organization_id)
     for table in (AnalyzeGroupStats, AnalyzeModelStats):
         query = (
-            sa.select(table, CustomBenchmark, User)
+            sa.select(table, CustomBenchmark, User, has_share, shared_org)
             .join(CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id)
             .outerjoin(User, User.user_id == CustomBenchmark.owner_id)
             .where(
@@ -154,7 +162,7 @@ async def authorized_answers(
                 CustomBenchmark.deletion_started_at.is_(None),
             )
         )
-        for row, benchmark, owner in await session.execute(query):
+        for row, benchmark, owner, shared, team in await session.execute(query):
             group = row if isinstance(row, AnalyzeGroupStats) else None
             setup = row.settings_id if isinstance(row, AnalyzeModelStats) else None
             default = (
@@ -172,6 +180,30 @@ async def authorized_answers(
                     )
                 )
             audiences.append((GRANT_PRIORITY_ADMIN, EVIDENCE_KEY, admin_viewer))
+            if shared:
+                audiences.append(
+                    (
+                        GRANT_PRIORITY_SHARE,
+                        f"bench:{benchmark.benchmark_id}",
+                        AudiencePrincipal(
+                            user_id=f"stand-in:{uuid4()}",
+                            role=Role.CONTRIBUTOR,
+                            granted_benchmark_id=benchmark.benchmark_id,
+                        ),
+                    )
+                )
+            if team and benchmark.archived_at is None:
+                audiences.append(
+                    (
+                        GRANT_PRIORITY_MEMBER,
+                        f"{MEMBER_KEY}{benchmark.organization_id}",
+                        AudiencePrincipal(
+                            user_id=f"stand-in:{uuid4()}",
+                            role=Role.CONTRIBUTOR,
+                            member_organization_id=benchmark.organization_id,
+                        ),
+                    )
+                )
             try:
                 resolved = await analyze_stats._resolve_benchmark_board(
                     session,
@@ -357,22 +389,37 @@ async def persist_authorized_grants(
 
 
 #: Startup backfill SQL so asks survive a migrate-before-deploy rollout cleanly.
-_SEED_MISSING_ASKS = """
+_SEED_MISSING_ASKS = f"""
 INSERT INTO public_analyze_asks (board_id)
-SELECT m.board_id FROM (
+SELECT DISTINCT m.board_id FROM (
     SELECT board_id, benchmark_id FROM analyze_group_stats
     UNION ALL SELECT board_id, benchmark_id FROM analyze_model_stats
 ) m
 JOIN custom_benchmarks b USING (benchmark_id)
+CROSS JOIN LATERAL (
+    SELECT '{EVIDENCE_KEY}' AS key
+    UNION ALL SELECT 'bench:' || b.benchmark_id
+        WHERE EXISTS (
+            SELECT 1 FROM custom_benchmark_shares sh
+            WHERE sh.benchmark_id = b.benchmark_id
+        )
+    UNION ALL SELECT '{MEMBER_KEY}' || b.organization_id
+        WHERE b.archived_at IS NULL AND EXISTS (
+            SELECT 1 FROM organizations o
+            WHERE o.organization_id = b.organization_id AND o.kind = 'shared'
+        )
+) audience
 WHERE b.deletion_started_at IS NULL
   AND NOT EXISTS (
       SELECT 1 FROM public_analyze_boards p WHERE p.board_id = m.board_id
   )
   AND NOT EXISTS (
       SELECT 1 FROM analyze_board_grants g WHERE g.board_id = m.board_id
+        AND g.key = audience.key
   )
   AND NOT EXISTS (
       SELECT 1 FROM analyze_board_states s WHERE s.board_id = m.board_id
+        AND s.key = audience.key
   )
 ON CONFLICT DO NOTHING
 """
@@ -381,6 +428,6 @@ ON CONFLICT DO NOTHING
 async def seed_missing_authorized_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Queue live custom boards lacking both public grants and authorized outcomes."""
+    """Queue custom boards missing an audience outcome unless already public."""
     async with factory.begin() as session:
         await session.execute(sa.text(_SEED_MISSING_ASKS))
