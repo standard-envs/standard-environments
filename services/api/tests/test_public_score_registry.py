@@ -606,7 +606,7 @@ def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     assert record["task_name"] == "paper_task_1"
     assert record["per_model_scores"]["openai/gpt-4.1-mini"] == 0.5
-    assert record["per_model_scores"]["gpt-4o-mini"] == 1.0
+    assert record["per_model_scores"]["openai/gpt-4o-mini"] == 1.0
     assert record["typical_runtime_sec"] == 1.0
 
 
