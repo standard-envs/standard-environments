@@ -13,7 +13,7 @@ import { isTeamRun } from "@/lib/team-run";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
-import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
+import { useLeaderboardRestEnabled } from "@/lib/first-read-wait";
 
 /**
  * The host's data layer: TanStack Query over `client.ts`, assembled into the

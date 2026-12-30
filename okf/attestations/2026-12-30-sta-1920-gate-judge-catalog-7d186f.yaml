@@ -75,3 +75,31 @@
   status: unknown
   method: "Dependency-only: Named because okf/architectures/live-events.md and okf/architectures/run-submission.md changed. Searched all six notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
   details: "STA-1920-P1 adds only a short note on useJudgeCatalog's opening ready wait and useJudgeSetup's loading gate."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T08:08:16.550242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/lib/zero-leaderboard-page.ts changed to extract and re-export useLeaderboardRestEnabled from web/src/lib/first-read-wait.ts with no behavior change. Searched adr-0052-analyze-card-choices.md, zero-display-sync.md and custom-benchmarks.md case-insensitively for useLeaderboardRestEnabled, LEADERBOARD_READY_DEADLINE_MS, FirstPageRead, first-read-wait and useJudgeCatalog: 0 matches. adr-0049-leaderboard-first-read.md was read in full earlier; the other three note bodies were not read."
+  details: "Extracted useLeaderboardRestEnabled into web/src/lib/first-read-wait.ts and re-exported it from web/src/lib/zero-leaderboard-page.ts."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T08:08:16.550242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/lib/zero-leaderboard-page.ts changed to extract and re-export useLeaderboardRestEnabled from web/src/lib/first-read-wait.ts with no behavior change. Searched adr-0052-analyze-card-choices.md, zero-display-sync.md and custom-benchmarks.md case-insensitively for useLeaderboardRestEnabled, LEADERBOARD_READY_DEADLINE_MS, FirstPageRead, first-read-wait and useJudgeCatalog: 0 matches. adr-0049-leaderboard-first-read.md was read in full earlier; the other three note bodies were not read."
+  details: "Extracted useLeaderboardRestEnabled into web/src/lib/first-read-wait.ts and re-exported it from web/src/lib/zero-leaderboard-page.ts."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T08:08:16.550242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/lib/zero-leaderboard-page.ts changed to extract and re-export useLeaderboardRestEnabled from web/src/lib/first-read-wait.ts with no behavior change. Searched adr-0052-analyze-card-choices.md, zero-display-sync.md and custom-benchmarks.md case-insensitively for useLeaderboardRestEnabled, LEADERBOARD_READY_DEADLINE_MS, FirstPageRead, first-read-wait and useJudgeCatalog: 0 matches. adr-0049-leaderboard-first-read.md was read in full earlier; the other three note bodies were not read."
+  details: "Extracted useLeaderboardRestEnabled into web/src/lib/first-read-wait.ts and re-exported it from web/src/lib/zero-leaderboard-page.ts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T08:08:16.550242Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/lib/zero-leaderboard-page.ts changed to extract and re-export useLeaderboardRestEnabled from web/src/lib/first-read-wait.ts with no behavior change. Searched adr-0052-analyze-card-choices.md, zero-display-sync.md and custom-benchmarks.md case-insensitively for useLeaderboardRestEnabled, LEADERBOARD_READY_DEADLINE_MS, FirstPageRead, first-read-wait and useJudgeCatalog: 0 matches. adr-0049-leaderboard-first-read.md was read in full earlier; the other three note bodies were not read."
+  details: "Extracted useLeaderboardRestEnabled into web/src/lib/first-read-wait.ts and re-exported it from web/src/lib/zero-leaderboard-page.ts."
