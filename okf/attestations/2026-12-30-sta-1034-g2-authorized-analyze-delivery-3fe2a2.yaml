@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes with rg for public_analyze|analyze_board_grants|analyze_board_states|useZeroPublicAnalyze|useZeroAnalyzeGrant|analyze-metrics-shared|analyze.json (0 matches); notes not re-read."
   details: "Dependency-only check after updating analyze-board.md and zero-display-sync.md."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "sta-1034-g2-authorized-analyze-delivery"
+  at: "2026-12-30T05:37:10.031864Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-175 of okf/adrs/adr-0089-analyze-first-view-parts.md in full against services/zero/src/queries.ts (lines 480-489, 570-575) and services/api/tests/test_analyze_board_text.py (lines 325-333)."
+  details: "Verified ADR-0089 remains accurate after adding _authorized_document stub to test_analyze_board_text.py and grantView/grantValues/grantSelection reusing firstViewParts/laterParts/documentParts."
