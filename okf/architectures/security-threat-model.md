@@ -488,8 +488,9 @@ short for open Critical and High items.
 ownership before sending an acting claim for one workflow. A share or admin role
 alone grants no access. The refinement service supplies structured phase progress,
 redacted failed-phase activity and optional Batch timestamps. The app marks the
-successful response `Cache-Control: no-store` and uses fixed public messages for
-upstream refusals. See [ADR-0092](../adrs/adr-0092-refinement-job-admission.md).
+successful response `Cache-Control: no-store`. It checks the upstream status and error
+code together before using a fixed public refusal message.
+See [ADR-0092](../adrs/adr-0092-refinement-job-admission.md).
 
 ### Security follow-ups
 

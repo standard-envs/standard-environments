@@ -40,3 +40,17 @@
   status: pass
   method: "Reread the added STA-1944 passages against refinement.py, refinement_service.py, deps.py, traces.py, refinement_claim.py, the generated REST inventory and Tasks guide, and the trace-to-skill Logs route and service contract at 5f672bf35c71. Unrelated sections were outside this review."
   details: "Owner-only Logs proxy, selector and lane-removal behavior, no-store response, and public refusals."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T23:37:23.109893Z"
+  kind: reread
+  status: pass
+  method: "Reread the revised Logs status paragraphs against read_logs, _refusal_body and _records in refinement_service.py, the Tasks guide block, and the service refusal handlers at trace-to-skill 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Use the paired upstream error code and status for known Logs refusals. Other failures use the app 503 response."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T23:37:23.109893Z"
+  kind: reread
+  status: pass
+  method: "Reread the revised Logs status paragraphs against read_logs, _refusal_body and _records in refinement_service.py, the Tasks guide block, and the service refusal handlers at trace-to-skill 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Use the paired upstream error code and status for known Logs refusals. Other failures use the app 503 response."

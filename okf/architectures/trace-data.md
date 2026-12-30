@@ -874,10 +874,11 @@ both `lane` and `run` (the run folder). It sends an acting claim for that workfl
 The no-store response carries `format` and `refinement_logs`, with up to 20 stored
 progress lines, up to 30 redacted activity lines from failed phases, and Batch state
 timestamps when available. The service limits line text to 240 characters.
-API keys and upstream access refusals get 403. A missing or inaccessible workflow,
+API keys and upstream `owner_only` refusals get 403. A missing or inaccessible workflow,
 missing logs, or an unconfigured service gets 404. Lane removal can also hide logs
 selected by lane or round ([ADR-0108](../adrs/adr-0108-workflow-lane-deletion.md)).
-Invalid selectors get 422, and service failures get 503.
+Invalid selectors get 422. Upstream 404 and 422 must carry `not_found` and `bad_request`,
+respectively. Other service failures get 503.
 
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
 An ended map-only eval or a failed eval reads its map. A null map draws no map. When the

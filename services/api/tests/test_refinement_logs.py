@@ -153,6 +153,25 @@ async def test_logs_refusals_use_app_messages(
     assert (answer.status_code, answer.json()) == (upstream, {"detail": detail})
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(403, html="<h1>Forbidden</h1>"),
+        httpx.Response(404, json={"detail": "Not Found"}),
+        httpx.Response(404, json={"error": "unknown_format"}),
+        httpx.Response(422, json={"error": "owner_only"}),
+    ],
+    ids=["platform refusal", "unknown route", "wrong format", "mismatched status"],
+)
+async def test_non_contract_refusals_are_service_failures(
+    logs_world: World, reply: httpx.Response
+) -> None:
+    """Unexpected errors appear as service outages."""
+    logs_world.answer = lambda _request: reply
+    answer = await logs_world.get(OWNER, PATH, params={"round_id": ROUND})
+    assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
+
+
 async def test_logs_return_unavailable_when_the_service_cannot_be_reached(
     logs_world: World,
 ) -> None:

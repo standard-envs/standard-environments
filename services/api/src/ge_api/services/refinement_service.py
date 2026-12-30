@@ -117,13 +117,19 @@ class RefinementService:
                 headers,
                 params=params,
             )
-            refusal = {
-                status.HTTP_403_FORBIDDEN: "Refinement logs are owner-only",
-                status.HTTP_404_NOT_FOUND: NO_SUCH_LOGS,
-                status.HTTP_422_UNPROCESSABLE_CONTENT: BAD_LOG_SELECTOR,
-            }.get(reply.status_code)
-            if refusal is not None:
-                raise HTTPException(reply.status_code, refusal)
+            code, detail = {
+                status.HTTP_403_FORBIDDEN: (
+                    "owner_only",
+                    "Refinement logs are owner-only",
+                ),
+                status.HTTP_404_NOT_FOUND: ("not_found", NO_SUCH_LOGS),
+                status.HTTP_422_UNPROCESSABLE_CONTENT: (
+                    "bad_request",
+                    BAD_LOG_SELECTOR,
+                ),
+            }.get(reply.status_code, (None, None))
+            if code is not None and _refusal_body(reply).get("error") == code:
+                raise HTTPException(reply.status_code, detail)
             return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflow, exc) from None
