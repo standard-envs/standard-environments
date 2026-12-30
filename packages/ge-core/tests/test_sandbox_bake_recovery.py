@@ -517,6 +517,7 @@ def test_missing_state_respects_live_or_reconciling_job_and_allows_terminal(
     assert gcp_chk.exec_reads == ["ge-sandbox-base-bake-live9"]
 
 
+@pytest.mark.timeout(5)
 def test_gcs_conflict_retries_preserving_staged_input_and_stuck_412_fails_fast(
     tmp_path: Path,
 ) -> None:

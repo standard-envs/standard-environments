@@ -210,9 +210,10 @@ def test_sandbox_base_if_condition_boolean_truth_table(
 
 
 def test_rollback_invalidates_intent_blocks_late_runs_and_resumes_on_newer(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rollback clears desired, keeps owner, blocks <= watermark, and resumes newer."""
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "50")
     mod = load_dispatcher()
     pub, sha1 = make_public(tmp_path)
     sha2 = commit_files(pub, {"README.md": "c2\n"}, "p2")
@@ -280,6 +281,7 @@ def test_rollback_invalidates_intent_blocks_late_runs_and_resumes_on_newer(
     assert gcp.state["attempt"] == {"attempt_id": "101-1-a"}
 
     gcp.state["owner"] = None
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "51")
     late = mod.plan_dispatch(
         selected_raw=json.dumps(s2),
         ctx=make_ctx(mod, pub),
@@ -289,6 +291,7 @@ def test_rollback_invalidates_intent_blocks_late_runs_and_resumes_on_newer(
     )
     assert late.outcome == "skipped" and "rollback-held" in late.reason
 
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "52")
     newer = mod.plan_dispatch(
         selected_raw=json.dumps(s3),
         ctx=make_ctx(mod, pub),
@@ -301,9 +304,10 @@ def test_rollback_invalidates_intent_blocks_late_runs_and_resumes_on_newer(
 
 
 def test_unpaired_legacy_rollback_watermark_blocks_same_sha_paired_selection(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unpaired legacy SHA rollback holds delayed paired runs on the same SHA."""
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "50")
     mod = load_dispatcher()
     pub, sha1 = make_public(tmp_path)
     sha2 = commit_files(pub, {"README.md": "c2\n"}, "p2")
@@ -327,6 +331,7 @@ def test_unpaired_legacy_rollback_watermark_blocks_same_sha_paired_selection(
     assert gcp.state is not None
     assert gcp.deployer["rollback"]["watermark"] == {"public_sha": sha1}
 
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "51")
     paired_same = make_selected(
         public_sha=sha1,
         private_sha=priv,
@@ -343,6 +348,7 @@ def test_unpaired_legacy_rollback_watermark_blocks_same_sha_paired_selection(
     )
     assert blocked.outcome == "skipped" and "rollback-held" in blocked.reason
 
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "52")
     paired_newer = make_selected(
         public_sha=sha2,
         private_sha=priv,
@@ -360,7 +366,9 @@ def test_unpaired_legacy_rollback_watermark_blocks_same_sha_paired_selection(
     assert resumed.needs_checkout is True
 
 
-def test_consecutive_rollbacks_preserve_higher_watermark(tmp_path: Path) -> None:
+def test_consecutive_rollbacks_preserve_higher_watermark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A second rollback to an older release never lowers the rollback watermark."""
     mod = load_dispatcher()
     pub, sha1 = make_public(tmp_path)
@@ -387,6 +395,7 @@ def test_consecutive_rollbacks_preserve_higher_watermark(tmp_path: Path) -> None
         recipe_tree=tree,
     )
     gcp = FakeGcp(mod, state=None)
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "50")
     mod.apply_rollback(
         rollback_raw=json.dumps(s300),
         bucket="test-bucket",
@@ -395,6 +404,7 @@ def test_consecutive_rollbacks_preserve_higher_watermark(tmp_path: Path) -> None
         repo_root=pub,
         now=NOW,
     )
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "51")
     mod.apply_rollback(
         rollback_raw=json.dumps(s100),
         bucket="test-bucket",
@@ -408,6 +418,7 @@ def test_consecutive_rollbacks_preserve_higher_watermark(tmp_path: Path) -> None
     assert "get_job" not in gcp.events
     assert "upload_input" not in gcp.events
     assert gcp.deployer["rollback"]["watermark"]["run_number"] == 30
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "52")
     delayed = mod.plan_dispatch(
         selected_raw=json.dumps(s200),
         ctx=make_ctx(mod, pub),
