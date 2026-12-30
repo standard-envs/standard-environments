@@ -69,11 +69,11 @@ verification is unavailable, without a verified account's views or actions. See
 
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.
-Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
+Each navigation section has a top-level guide (`tasks` is titled `Hub`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 Since STA-700 the Runs guide remains in the reader without a site-wide Runs target:
-it describes the benchmark Runs tab and task runs, and trial reveals fall back to Evaluations.
+it describes the benchmark Runs tab and task runs, and trial reveals fall back to Hub.
 The Runs guide describes how browser history restores the benchmark tab and run group named in the address.
 Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's verdict is decided and why its interval agrees with it.
 It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
@@ -140,7 +140,7 @@ The Task format guide covers API downloads by version UUID and distinguishes err
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP and
 Read a trial.
-Evaluations locates the tag list under Task metadata. Custom benchmarks covers
+Hub locates the tag list under Task metadata. Custom benchmarks covers
 seat defaults, catalog overrides, the shared judge, the one lineup for every selected team, a lineup of one task's own, mixed selections and the shared cap (STA-1766). Run setup says that a team opens in the ordinary run form.
 Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat takes, and which effort a
 seat on its task default runs with. Its `custom-benchmarks-team-selection` paragraph says how large a team can be.
@@ -258,7 +258,7 @@ Run setup's Execution section explains when GCP Batch readiness refreshes. It po
 to Recheck readiness in the launcher and workbenches after a Local Docker daemon change.
 Retry and rerun explains the same action beside the grading lane picker, both
 actions' readiness checks, and when automatic preparation allows submission.
-The Evaluations guide explains the copied task identity and the task page's archive download.
+The Hub guide explains the copied task identity and the task page's archive download.
 Its fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Its Build with agent section's run-times paragraph (`tasks-build-with-agent-run-times`, STA-90)
@@ -571,11 +571,11 @@ start can redeliver a queued run. A conflicting start names the unfinished run
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
 `publication_run_finished`.
-The Set up a workflow guide (`workflow-setup`, a child of Evaluations, STA-1383) takes a new workflow from nothing to
+The Set up a workflow guide (`workflow-setup`, a child of Hub, STA-1383) takes a new workflow from nothing to
 its run-ended event: what it needs, the names, when a run is over, the request for a team with a lead, for one agent
 and for a caller's own code over HTTP, the answer and the refusal codes, common mistakes and what refinement works
 from, the workflow's own database under Loop settings included. It points at the CLI reference's team section and at
-Evaluations instead of repeating them. Where agents send through `se`, no block on it both starts an agent and sends the event: the reader checks the run in between.
+Hub instead of repeating them. Where agents send through `se`, no block on it both starts an agent and sends the event: the reader checks the run in between.
 STA-1275: its background paragraph says a session says in the chat when the server refuses its key, and the CLI
 reference's `cli-workflow-notice` paragraph gives the statuses, the tools and moments, and the versions needed.
 `test_docs_seed_workflow_setup.py` runs each code block with stand-ins for `curl`, `date` and the agent CLIs, reads what
@@ -805,7 +805,7 @@ names (`approved_source_images`, STA-1597). A change to that check, `start_sh_gr
 The same guide explains the benchmark API's version-keyed package selection, the
 shared sandbox and grading requirements, and one job per task and round.
 The Upload requirements guide links to it and says that an ordinary run does not start such a script. The Credentials guide
-names a private proxy's key for such a run beside an ordinary run's. The Tasks guide's New task section says when such a run counts as
+names a private proxy's key for such a run beside an ordinary run's. The Hub guide's Drafts section says when such a run counts as
 the authored run a submission needs, so a change to `services/authored_runs.py` updates it.
 
 Every other guide that shows a `$ se` command (Validate and push, API keys, Harnesses, Grading, Import from GitHub)
@@ -839,7 +839,7 @@ GCP Batch require approval and how to run a draft without privileged verifier se
 
 Credentials covers CLI proxy setup, refresh and direct backend calls. Plugins
 distinguishes reviewer order authentication from the CLI client key. Benchmarks,
-Custom benchmarks, Evaluations and Run setup walk through the agent, its
+Custom benchmarks, Hub and Run setup walk through the agent, its
 reasoning level and the independent CLI judge selection.
 
 The API keys guide's Call models section (`settings-api-keys-call-models`) gives the gateway
@@ -916,7 +916,7 @@ leaving the form prevents its completion from redirecting back into the editor.
 Created and imported drafts retain the originating workspace and selected passage
 through the editor return link.
 
-The Evaluations guide (`tasks`, `docs_seed/tasks.json`) also describes pre-activation Loop settings staging, standalone `/settings`, workflow and lane `Settings` links and lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) while refinement is off, and explicit `Send saved settings` handoff with `staged_left` Clear actions once refinement is on (STA-1777).
+The Hub guide (`tasks`, `docs_seed/tasks.json`) also describes pre-activation Loop settings staging, standalone `/settings`, workflow and lane `Settings` links and lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) while refinement is off, and explicit `Send saved settings` handoff with `staged_left` Clear actions once refinement is on (STA-1777).
 
 The CLI, Repositories and Custom benchmarks guides cover historical job
 discovery, duplicate handling, version labels and the private trial links.

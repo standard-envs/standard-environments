@@ -10,7 +10,6 @@ import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import { type CorpusTask, type CorpusTaskPage, DatasetRequestError } from "@/data/dataset-client";
 import * as organizationsApi from "@/data/organizations-client";
-import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as refinementApi from "@/data/refinement-client";
 import * as statusApi from "@/data/refinement-status-client";
@@ -20,7 +19,7 @@ import * as identityStore from "@/lib/identity-store";
 import type { TasksSection } from "./tasks-sections";
 import { TasksSurface } from "./tasks-surface";
 
-/** Renders the Evaluations surface under a fresh query client, defaulting to My benchmarks. */
+/** Renders the Hub surface under a fresh query client, defaulting to My benchmarks. */
 export function renderPage(options?: { readonly section?: TasksSection; readonly tab?: string }) {
   if (options?.section !== undefined || options?.tab !== undefined) {
     const params = new URLSearchParams(window.location.search);
@@ -85,7 +84,7 @@ export function mockTaskLists(
     });
 }
 
-/** What every Evaluations render reads besides its task lists, answered as empty. */
+/** What every Hub render reads besides its task lists, answered as empty. */
 export function mockPageDefaults() {
   window.history.replaceState(null, "", "/tasks");
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -95,7 +94,6 @@ export function mockPageDefaults() {
   vi.spyOn(customBenchmarksApi, "fetchSharedCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
   vi.spyOn(organizationsApi, "fetchBillingOrganizations").mockResolvedValue({ organizations: [], invitations: [] });
-  vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
   vi.spyOn(statusApi, "fetchRefinementStatus").mockResolvedValue({ configured: true });

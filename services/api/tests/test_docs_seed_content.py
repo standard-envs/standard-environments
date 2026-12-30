@@ -273,6 +273,20 @@ def _inline(content: list) -> str:
     return "".join(i.get("text") or _inline(i.get("content", [])) for i in content)
 
 
+def test_hub_guide_keeps_draft_bookmarks_and_places_actions_in_my_benchmarks():
+    """Old bookmarks still open Drafts, and both benchmark actions have a home."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")
+    assert guide["title"] == "Hub"
+    assert "tasks-new-draft" not in {target["key"] for target in guide["targets"]}
+    assert "+ New task" not in json.dumps(guide["blocks"])
+    assert _inline(_block("tasks", "tasks-new-task")["content"]) == "Drafts"
+    drafts = _inline(_block("tasks", "tasks-new-task-p")["content"])
+    assert "/tasks?section=tasks&tab=drafts" in drafts
+    assert "Fork to edit" in drafts
+    for key in ("tasks-create-custom-benchmark-p", "tasks-build-with-agent-note"):
+        assert "My benchmarks" in _inline(_block("tasks", key)["content"])
+
+
 def test_tasks_guide_explains_shared_benchmark_drafts_after_archive_and_refusal():
     """The Shared with me guide names both draft outcomes and the Retry action."""
     text = _inline(_block("tasks", "tasks-my-benchmarks-p")["content"])
@@ -338,7 +352,7 @@ def test_tasks_guide_documents_the_eval_library_navigation_filters_and_states():
 
 
 def test_tasks_guide_describes_live_workflow_run_page():
-    """The Evaluations guide covers the live workflow run page behavior."""
+    """The Hub guide covers the live workflow run page behavior."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")
     assert "okf/adrs/adr-0079-live-agent-tracing.md" in guide["source_refs"]
     run = _inline(_block("tasks", "tasks-agent-traces-live-run-p")["content"])
@@ -918,7 +932,7 @@ def test_cli_guide_says_how_to_make_a_workflow_its_key_and_add_the_plugin():
     assert (
         "/plugin marketplace add standard-envs/live-traces\n/plugin install live-traces"
     ) in text
-    assert "open Evaluations → Workflows and select Create workflow" in text
+    assert "open Hub → Workflows and select Create workflow" in text
     assert "reopen the panel with Setup on the workflow" in text
     assert "se workflow connect asks for your workflow-mapped API key" in text
     assert "create the key with Create key in the workflow's Setup" in text
@@ -2564,7 +2578,7 @@ def test_docs_public_manifest_opts_in_the_thirty_non_admin_guides():
 
 
 def test_tasks_evals_guides_cover_unscored_setup_pull_request_decisions():
-    """Evaluations guide describes setup draft buttons, unscored warning and states."""
+    """Hub guide describes setup draft buttons, unscored warning and states."""
     decide = _inline(_block("tasks", "tasks-evals-decide-p")["content"])
     decided = _inline(_block("tasks", "tasks-evals-decided-p")["content"])
     for phrase in (

@@ -156,7 +156,7 @@ export function EvidencePicker({
             {(draft.group_ids.length > 0 || draft.job_ids.length > 0) && (
               <button onClick={() => setDraft(clearRunEvidence(draft))}>Clear run evidence</button>
             )}
-            <p>{taskIds.length} tasks currently selected in Evaluations.</p>
+            <p>{taskIds.length} tasks currently selected in Hub.</p>
             <button
               className="button-secondary"
               onClick={() =>

@@ -8,6 +8,7 @@ import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
 
+import { TasksSurface } from "./tasks-surface";
 import { mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
 
 const launcherCap = vi.hoisted(() => ({ max: 500 }));
@@ -90,12 +91,12 @@ describe("TasksPage selection runs", () => {
   async function selectBoth() {
     mockTaskLists(() => page([MINE, BLOCKED]), page([FORK]));
     const user = userEvent.setup();
-    renderPage({ section: "tasks" });
+    const { rerender } = renderPage({ section: "tasks" });
     await user.click(await screen.findByRole("checkbox", { name: "Select Mine" }));
     await user.click(screen.getByRole("tab", { name: /Forks/ }));
     await user.click(await screen.findByRole("checkbox", { name: "Select Forked one" }));
     await user.click(screen.getByRole("tab", { name: /Tasks/ }));
-    return user;
+    return { user, rerender };
   }
 
   it("selects across My tasks and Forks, and never an unrunnable row", async () => {
@@ -124,7 +125,7 @@ describe("TasksPage selection runs", () => {
     const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
     const find = vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
     const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark");
-    const user = await selectBoth();
+    const { user } = await selectBoth();
 
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
 
@@ -153,7 +154,7 @@ describe("TasksPage selection runs", () => {
     const create = vi
       .spyOn(customBenchmarksApi, "createCustomBenchmark")
       .mockResolvedValue(created);
-    const user = await selectBoth();
+    const { user } = await selectBoth();
 
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
     const name = await screen.findByLabelText(/name/i);
@@ -186,14 +187,14 @@ describe("TasksPage selection runs", () => {
         finishCreate = resolve;
       }),
     );
-    const user = await selectBoth();
+    const { user, rerender } = await selectBoth();
 
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
     await user.click(await screen.findByRole("button", { name: "Create and configure run" }));
 
     expect(screen.getByRole("checkbox", { name: "Select Mine" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
+
     // Review (PR 890): a delete confirmed mid-create would empty the new benchmark.
     for (const menu of screen.getAllByRole("button", { name: /^Actions for / })) {
       expect(menu).toBeDisabled();
@@ -201,6 +202,9 @@ describe("TasksPage selection runs", () => {
     await user.click(screen.getByRole("tab", { name: /Forks/ }));
     expect(screen.getByRole("checkbox", { name: "Select Forked one" })).toBeDisabled();
     await user.click(screen.getByRole("tab", { name: /Tasks/ }));
+    rerender(<TasksSurface />);
+    expect(screen.getByRole("button", { name: "Create custom benchmark" })).toBeDisabled();
+    rerender(<TasksSurface section="tasks" />);
     await act(async () => finishCreate(created));
 
     expect(await screen.findByTestId("run-launcher")).toHaveTextContent("new-benchmark:2");
@@ -213,10 +217,11 @@ describe("TasksPage selection runs", () => {
     vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
       new Promise(() => undefined),
     );
-    const user = await selectBoth();
+    const { user, rerender } = await selectBoth();
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
     expect(await screen.findByRole("button", { name: "Start the launch" })).toBeEnabled();
 
+    rerender(<TasksSurface />);
     await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
     const form = screen.getByRole("region", { name: "New custom benchmark" });
     await user.type(within(form).getByRole("textbox", { name: "name" }), "Other");
@@ -236,7 +241,7 @@ describe("TasksPage selection runs", () => {
   it("holds the selection while the launcher submits", async () => {
     const held = customBenchmark({ benchmarkId: "held-benchmark", name: "Held", taskCount: 2 });
     vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(held);
-    const user = await selectBoth();
+    const { user } = await selectBoth();
 
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
     await user.click(await screen.findByRole("button", { name: "Start the launch" }));
@@ -383,7 +388,8 @@ describe("TasksPage selection runs", () => {
     vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
       new Promise(() => undefined),
     );
-    const user = await selectBoth();
+    const { user, rerender } = await selectBoth();
+    rerender(<TasksSurface />);
     await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
     const form = screen.getByRole("region", { name: "New custom benchmark" });
     await user.type(within(form).getByRole("textbox", { name: "name" }), "Other");
@@ -404,7 +410,7 @@ describe("TasksPage selection runs", () => {
     identityStore.setIdentity(identityStore.PRESETS.lab);
     vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockResolvedValue(null);
     const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark");
-    const user = await selectBoth();
+    const { user } = await selectBoth();
 
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
 
@@ -416,7 +422,7 @@ describe("TasksPage selection runs", () => {
   it("stops with the error when the match fails, offering no create", async () => {
     vi.spyOn(customBenchmarksApi, "findExactBenchmark").mockRejectedValue(new Error("offline"));
     const create = vi.spyOn(customBenchmarksApi, "createCustomBenchmark");
-    const user = await selectBoth();
+    const { user } = await selectBoth();
 
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
 
@@ -431,7 +437,7 @@ describe("TasksPage selection runs", () => {
       .spyOn(customBenchmarksApi, "createCustomBenchmark")
       .mockRejectedValueOnce(new Error("select exact task versions"))
       .mockResolvedValue(created);
-    const user = await selectBoth();
+    const { user } = await selectBoth();
 
     await user.click(screen.getByRole("button", { name: "Configure run (2)" }));
     await user.click(await screen.findByRole("button", { name: "Create and configure run" }));

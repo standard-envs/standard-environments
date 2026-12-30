@@ -18,7 +18,7 @@ export interface NavItem {
 const always = () => true;
 
 export const CORE_NAV: readonly NavItem[] = [
-  { href: "/tasks", label: "Evaluations", visible: always },
+  { href: "/tasks", label: "Hub", visible: always },
   { href: "/harnesses", label: "Harnesses", visible: always },
   { href: "/mcp", label: "MCP", visible: always },
   {

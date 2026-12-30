@@ -1,0 +1,108 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:52.321727Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub names and changed passages with nav, the rail and picker, tasks-surface and panes, selection locks, chat access, draft links, registered targets, reveal handling and the tasks seed. Other sections were not reread."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1911-1-hub"
+  at: "2026-12-29T20:54:55.899049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Evaluations, New task, blank creation, benchmark controls, draft exports and related file names. Did not reread these notes in full."

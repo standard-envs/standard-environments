@@ -210,7 +210,7 @@ export function TasksPane({
     if (data?.items.length === 0) {
       return (
         <p data-docs-target="tasks-table" tabIndex={-1} className="surface-card p-5 font-mono text-[11.5px] text-faint">
-          You haven&apos;t authored any tasks yet. Create one, or fork a task
+          You haven&apos;t authored any tasks yet. Upload one with <code>se push</code> or fork a task
           from a <Link href="/benchmarks" className="underline">benchmark</Link>.
         </p>
       );

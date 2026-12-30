@@ -847,7 +847,7 @@ session IDs and CLIs in shared cards. The app returns the documents as received.
 workflows it returns an empty array without calling the service. If any batch fails,
 it returns 503 for the whole read. The route answers 404 when the service URL is empty.
 
-Evaluations → Refinements (STA-1651) joins card text and builds within each signed
+Hub → Refinements (STA-1651) joins card text and builds within each signed
 document. Every build must match the card's workflow. The page preserves the supplied
 build order and selected round, interleaves cards by the service's descending
 timestamp strings, and preserves input order for ties. Cards with no work run are
@@ -929,7 +929,7 @@ non-withheld displayed text by exact equality (`Matches` or `Modified`) directin
 or Current (Git) to view the files, offers file-level Retry on read errors, and
 **Reload current files** refreshes the default branch (409) and retries any errored
 committed-file reads without mixing revisions.
-Evaluations → Eval library (STA-1872) reads the list route through `refinement-client.ts` under
+Hub → Eval library (STA-1872) reads the list route through `refinement-client.ts` under
 the shared refinement status check. It keeps one filtered query keyed by `userId` and its
 filters, follows `liveSubject.refinementEvals(userId)`, and reads older pages with the `next`
 cursor through `Show more`. It groups tasks by viewer-local date of `created_at`, falling back
@@ -1406,7 +1406,7 @@ line links to where its result names a round. When `searchParams.from` equals
 `"refinements"` strictly (STA-1672), the authorized round header shows **Back to the list**
 linking to `tasksSectionHref("refinements")` with `prefetch={false}` beside the heading while
 loading, unavailable, absent or loaded, and `WorkflowsNavShell` highlights `Refinements` in the
-Evaluations rail (STA-1750). Missing, unknown or repeated `from` values keep `Workflows`
+Hub rail (STA-1750). Missing, unknown or repeated `from` values keep `Workflows`
 highlighted and omit **Back to the list**; workflow access checks run unchanged. The plan header
 renders `<WorkflowCrumbs>` with `Workflows`, the workflow, and the lane when `data.lane?.trim()`
 is truthy (omitted on master rounds and before load). The page reads `GET
@@ -1767,9 +1767,9 @@ folder, groups and lanes before collecting their addresses. The existing stopped
 content-store sweep reclaims eligible objects from the shared CAS while
 preserving objects that another live record or its manifest still references.
 
-## The Workflows panel on Evaluations
+## The Workflows panel on Hub
 
-`/tasks?section=workflows` (the **Workflows** sidebar section on Evaluations) shows the
+`/tasks?section=workflows` (the **Workflows** sidebar section on Hub) shows the
 Workflows panel (`web/src/components/agent-traces.tsx`, labeled "Workflows") for every signed-in
 user. Neither the section nor a group's page checks the refinement plugin's
 launch switch or saved conversations. Both use the API's folder permissions
@@ -1891,7 +1891,7 @@ Retry under its header, and the section's folder list and folders keep their row
 same way. A group re-read that answers 404 replaces the page with not found. A group
 with no lanes says so in the viewer pane.
 
-When a workflow's `refinement` is not null, its row on Evaluations > Workflows also
+When a workflow's `refinement` is not null, its row on Hub > Workflows also
 shows its repository and folder (`web/src/components/workflow-repository.tsx`). Its
 owner can link one, change it or unlink it; other readers see the names and no buttons. The picker lists the caller's
 connected repositories, then the folders at the newest commit of the default branch
@@ -2573,7 +2573,7 @@ stored batch, with `trace_session:<id>` beside it for a batch or an end. `trace_
 for a stream inside the server and is not a browser subject. When a run starts, ends or
 reopens it also calls `notify_trace_folder`, so a runs list need not re-read on every batch.
 
-**The runs list (STA-1143).** Each workflow's row on Evaluations › Workflows lists its runs,
+**The runs list (STA-1143).** Each workflow's row on Hub › Workflows lists its runs,
 grouped by lane and newest start first inside a lane, from `GET /workflows/{id}/runs`. A run
 shows its name, running or ended, its session count, its tokens, its cost and
 the date and clock time of its last event while open (relative once ended), and

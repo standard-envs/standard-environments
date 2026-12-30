@@ -569,7 +569,7 @@ with none and nothing picked, and past the subset cap it only clears, a pick tha
 turned unrunnable included.
 
 My tasks and Forks render through the same table, with one selection across both
-lists and their pages (`selection-run.tsx`). Evaluations (`/tasks`) uses a left-sidebar layout (`tasks-sections.ts`, `tasks-nav-shell.tsx`, `tasks-surface.tsx`,
+lists and their pages (`selection-run.tsx`). Hub (`/tasks`) uses a left-sidebar layout (`tasks-sections.ts`, `tasks-nav-shell.tsx`, `tasks-surface.tsx`,
 [ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)) with core sections
 (`CORE_TASKS_SECTIONS`): My benchmarks (default,
 `benchmarks-pane.tsx`, hosting My benchmarks with conditional Shared with me and My
@@ -582,9 +582,9 @@ also for every signed-in user; `?section=refinement-sessions` redirects there, w
 collected runs moved to Settings → Plugins → Workflow refinement), plus any build-time deployment sections appended
 from `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx`
 (`EXTRA_TASKS_SECTION_BODY`, verified at module load by `verifyTasksSectionBodies`,
-optionally gated by `audience`, and receiving raw `?tab=`), while keeping
-`+ New task`, `Create custom benchmark`, `Build with agent`, and shared `SelectionRun` state
-mounted across section switches. Only runnable versions can be ticked, at
+optionally gated by `audience`, and receiving raw `?tab=`). The Hub shell keeps the
+benchmark form state across section switches and renders `SelectionRun` while there are picks.
+Only runnable versions can be ticked, at
 most the run's subset cap in total; each pick is read from the live rows when they hold
 it, so one that turned unrunnable stays ticked, to untick (by its row or its page's header),
 but never reaches the run and does not count against the cap. When a blocked pick runs
@@ -675,13 +675,17 @@ Grids remain CLI-only. Changing the selection keeps the picks by seat name.
 VM provisioning (Standard or Spot) shows in both forms for any run on a lane whose row takes it.
 The published dataset launch form is unchanged.
 
-My tasks also lists the caller's custom benchmarks and has a "Create custom
-benchmark" form; a create refetches that list, and a failed load shows a Retry. Beside
-it, an admin who can write gets Build with agent, which opens the chat at `/tasks/build`
-(`okf/architectures/benchmark-builder.md`). That page hosts `TaskQaWorkspace` with a
+In Hub, the My benchmarks header shows Create custom benchmark for writers.
+The open form stays visible across benchmark tabs. If linking the repository or starting
+the import fails after creation, the form shows the error and a link to the benchmark.
+Once the caller's task total loads, it appears with any nonzero fork total.
+The header stays available while the list loads
+or shows a Retry. Build with agent opens `/tasks/build` for writers when
+`useChatAccess` reports `shown` ([Benchmark builder](benchmark-builder.md)).
+That page hosts `TaskQaWorkspace` with a
 `plugin`, which keys its history and last-conversation pointer by plugin; a session
 with `evidence` false shows no selection rail, refinement mode or sources. Tasks
-uploaded with `se push` land here as the caller's contributed versions.
+uploaded with `se push` appear under Hub → Tasks.
 With `--benchmark NAME`, the CLI checks My Benchmarks before uploading. It
 requires the exact name of an active, editable private benchmark the caller
 owns. After uploads and requested trust receipts succeed, it appends distinct

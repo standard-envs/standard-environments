@@ -26,7 +26,7 @@ function WorkflowsNavBody({ children }: { children: ReactNode }) {
   );
 }
 
-/** Evaluations rail wrapper for all routes under `/tasks/workflows`. */
+/** Hub rail wrapper for all routes under `/tasks/workflows`. */
 export function WorkflowsNavShell({ children }: { children: ReactNode }) {
   return (
     <Suspense fallback={<TasksNavShell section="workflows" scroll={false}>{children}</TasksNavShell>}>

@@ -881,6 +881,12 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
   for (const target of DOCS_TARGETS) {
     expect(seededSlugs.has(target.slug)).toBe(true);
   }
+  expect(registeredKeys.has("tasks-new-draft")).toBe(false);
+  expect(docsRouteTarget("/tasks")?.label).toBe("Hub");
+  for (const key of ["tasks-create-benchmark", "tasks-build-agent"]) {
+    expect(docsTargetAccessible(key, { canWrite: true, isAdmin: false })).toBe(true);
+    expect(docsTargetAccessible(key, { canWrite: false, isAdmin: true })).toBe(false);
+  }
   expect(docsRouteTarget("/runs")).toBeUndefined();
   expect(docsRouteTarget("/campaigns")?.slug).toBe("campaigns");
   expect(docsRouteTarget("/review")?.slug).toBe("review");
@@ -1015,10 +1021,11 @@ function RevealTarget({ target }: { target: DocsTargetKey }) {
 }
 
 for (const [key, fallback, detail, anchor, notice] of [
+  ["tasks-build-agent", "/tasks", "/tasks", "Build with agent", "Look in My benchmarks. The builder plugin must be installed and allow you to start a conversation or read a saved one."],
   ["trial-grades", "/tasks", "/trials/t1", "Grades pane", "Open a trial from a run to see this section."],
-  ["custom-benchmark-tabs", "/tasks", "/benchmarks/custom/b1", "Benchmark tabs", "Open one of your benchmarks under Evaluations to see its tabs."],
+  ["custom-benchmark-tabs", "/tasks", "/benchmarks/custom/b1", "Benchmark tabs", "Open one of your benchmarks under Hub to see its tabs."],
 ] as const) {
-  it(`keeps the ${key} reveal pending through its fallback route until the page mounts the anchor`, /** A target whose fallback is not a host route must survive arriving at the fallback. */ async () => {
+  it(`keeps the ${key} reveal pending through its fallback route until the page mounts the anchor`, /** Keep the reveal pending while the anchor is absent. */ async () => {
     navigation.pathname = "/settings"; window.history.replaceState(null, "", "/settings");
     const view = render(<DocsProvider><RevealTarget target={key} /></DocsProvider>);
     fireEvent.click(screen.getByText("Reveal"));

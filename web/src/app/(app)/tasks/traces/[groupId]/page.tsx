@@ -1,7 +1,7 @@
 import { TasksNavShell } from "../../tasks-nav-shell";
 import { TraceGroupView } from "./trace-group";
 
-/** One uploaded trace group's lanes, each played in the trajectory viewer inside the Evaluations rail. */
+/** One uploaded trace group's lanes, each played in the trajectory viewer inside the Hub rail. */
 export default async function TraceGroupPage({
   params,
 }: {

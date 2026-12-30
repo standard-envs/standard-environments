@@ -38,6 +38,8 @@ test("renderLlmsTxt lists setup once and renders public guide entries dynamicall
   assert.ok(text.includes("## Setup\n\n- [Quickstart: Install, Connect, and Run Your First Evaluation](https://dev.standardenvs.com/docs/quickstart): Install the CLI, connect your account, and launch your first run."));
   assert.ok(text.includes("- [Example Guide](https://dev.standardenvs.com/docs/example-guide): Example description."));
   assert.ok(text.includes("The catalog lists 306 open benchmarks (as of the latest site build)."));
+  assert.match(text, /Use My benchmarks to create a private suite/);
+  assert.doesNotMatch(text, /Author tasks in the browser/);
   assert.ok(text.includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
   assert.ok(text.includes("[Blog](https://standardenvs.com/blog/)"));
   assert.ok(text.includes("[Blog RSS feed](https://standardenvs.com/blog/rss.xml)"));

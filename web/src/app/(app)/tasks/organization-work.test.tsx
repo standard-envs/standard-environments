@@ -56,7 +56,7 @@ function seedOrgs(...kinds: BillingKind[]): QueryClient {
 /** Harness mounting the shipped BenchmarksPane with the contributor's benchmark query. */
 function OrganizationBenchmarksHarness() {
   const benchmarks = useCustomBenchmarks(PRESETS.contributor.userId);
-  return <BenchmarksPane identity={PRESETS.contributor} benchmarks={benchmarks} initialTab="organization" />;
+  return <BenchmarksPane identity={PRESETS.contributor} benchmarks={benchmarks} initialTab="organization" actions={null} creationForm={null} />;
 }
 
 /** Harness mounting the shipped TasksPane at `?section=tasks&tab=organization`. */

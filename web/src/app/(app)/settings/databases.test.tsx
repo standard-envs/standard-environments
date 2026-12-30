@@ -323,7 +323,7 @@ describe("Settings → Databases", () => {
     const settingsPane = document.querySelector('[data-docs-target="settings-databases"]')! as HTMLElement;
     await user.click(await within(settingsPane).findByRole("button", { name: "Connect a database" }));
     expect(await within(settingsPane).findByText(/You don't own any workflows yet/i)).toBeInTheDocument();
-    expect(within(settingsPane).getByRole("link", { name: "Evaluations → Workflows" })).toHaveAttribute(
+    expect(within(settingsPane).getByRole("link", { name: "Hub → Workflows" })).toHaveAttribute(
       "href",
       "/tasks?section=workflows",
     );

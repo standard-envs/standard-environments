@@ -49,7 +49,9 @@ describe("TasksSurface sidebar and category views", () => {
 
     renderPage();
 
-    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    expect(screen.getByRole("heading", { name: "Hub", level: 1 })).toHaveClass("sr-only");
+    expect(document.querySelector(".workspace-header")).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
     const links = within(nav).getAllByRole("link");
     expect(links.slice(0, CORE_TASKS_SECTIONS.length).map((link) => link.getAttribute("href"))).toEqual([
       "/tasks",
@@ -100,7 +102,7 @@ describe("TasksSurface sidebar and category views", () => {
     orgTasks.mockClear();
 
     renderPage({ section: "tasks" });
-    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
     expect(within(nav).getByRole("link", { name: /Tasks/ })).toHaveAttribute("aria-current", "page");
     const tasksTabs = await screen.findByRole("tablist", { name: "Tasks views" });
     const orgTab = await within(tasksTabs).findByRole("tab", { name: /My organization 1/ });
@@ -137,11 +139,15 @@ describe("TasksSurface sidebar and category views", () => {
     await user.click(within(tablist).getByRole("tab", { name: /Shared with me 1/ }));
     expect(within(tablist).getByRole("tab", { name: /Shared with me 1/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("link", { name: /Shared suite/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+    expect(screen.queryByText("0 tasks")).toBeNull();
     expect(window.location.search).toBe("?docs=tasks&docsBlock=&tab=shared");
 
     await user.click(within(tablist).getByRole("tab", { name: /My organization 1/ }));
     expect(within(tablist).getByRole("tab", { name: /My organization 1/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("link", { name: /Org suite/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+    expect(screen.queryByText("0 tasks")).toBeNull();
     expect(window.location.search).toBe("?docs=tasks&docsBlock=&tab=organization");
 
     await user.click(within(tablist).getByRole("tab", { name: /My benchmarks 1/ }));
@@ -172,6 +178,8 @@ describe("TasksSurface sidebar and category views", () => {
     const tablist = await screen.findByRole("tablist", { name: "Benchmark views" });
     expect(within(tablist).getByRole("tab", { name: /Shared with me 1/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("link", { name: /Shared suite/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+    expect(screen.queryByText("0 tasks")).toBeNull();
 
     await user.click(within(tablist).getByRole("tab", { name: /My benchmarks 1/ }));
     expect(window.location.search).toBe("");
@@ -353,17 +361,17 @@ describe("TasksSurface sidebar and category views", () => {
     expect(window.location.search).toBe("?section=tasks");
   });
 
-  it("keeps inline header creation forms usable from the Tasks section", async () => {
-    mockTaskLists(() => EMPTY_PAGE);
-    const user = userEvent.setup();
+  it("keeps creation controls and task totals out of the Tasks section", /** Check Tasks after the table loads. */ async () => {
+    mockTaskLists(/** Give the Tasks section a nonzero total. */ () => ({ ...EMPTY_PAGE, items: [ownTask()], total: 1 }));
 
     renderPage({ section: "tasks" });
 
-    await user.click(screen.getByRole("button", { name: "New task" }));
-    expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
-
-    await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
-    expect(screen.getByRole("region", { name: "New custom benchmark" })).toBeVisible();
+    await screen.findByRole("table", { name: "Evaluations" });
+    expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Build with agent" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^1 tasks/)).not.toBeInTheDocument();
+    expect(document.querySelector(".workspace-header")).toBeNull();
   });
 
   it("preserves SelectionRun across section switches", async () => {
@@ -411,27 +419,28 @@ describe("TasksSurface sidebar and category views", () => {
     );
   });
 
-  it("resets selection and forms cleanly when identity changes on benchmarks", async () => {
+  it("shows task totals without creation controls for a read-only account", /** Check the lab identity on My benchmarks. */ async () => {
     identityStore.setIdentity(identityStore.PRESETS.lab);
     mockTaskLists(() => EMPTY_PAGE);
 
     renderPage();
 
     expect(await screen.findByText(/Read-only identity/)).toBeVisible();
+    expect(await screen.findByText("0 tasks")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Build with agent" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
   });
 
-  it("explains when Evals is off without fetching its list, and keeps the header forms", async () => {
+  it("explains when Evals is off without fetching its list or exposing creation controls", /** Check the disabled Evals panel and its requests. */ async () => {
     const draftsSpy = vi.spyOn(authoringApi, "fetchDraftList");
     const orgsSpy = vi.spyOn(organizationsApi, "fetchBillingOrganizations");
     const tracesSpy = vi.spyOn(tracesApi, "fetchTraceFolders");
     vi.mocked(statusApi.fetchRefinementStatus).mockResolvedValue({ configured: false });
     mockTaskLists(() => EMPTY_PAGE);
-    const user = userEvent.setup();
-
     renderPage({ section: "evals" });
 
-    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
     expect(within(nav).getByRole("link", { name: "Evals" })).toHaveAttribute("aria-current", "page");
     const evalsSection = screen.getByRole("region", { name: "Evals" });
     expect(await within(evalsSection).findByText("Refinement is not switched on yet.")).toBeVisible();
@@ -440,10 +449,9 @@ describe("TasksSurface sidebar and category views", () => {
     expect(orgsSpy).not.toHaveBeenCalled();
     expect(tracesSpy).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "New task" }));
-    expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Create custom benchmark" }));
-    expect(screen.getByRole("region", { name: "New custom benchmark" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Build with agent" })).toBeNull();
   });
 
   it("shows the Eval library section with its guide target and explains when refinement is off", async () => {
@@ -453,7 +461,7 @@ describe("TasksSurface sidebar and category views", () => {
 
     renderPage({ section: "eval-library" });
 
-    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
     const link = within(nav).getByRole("link", { name: "Eval library" });
     expect(link).toHaveAttribute("aria-current", "page");
     expect(link).toHaveAttribute("data-docs-follow-target", "tasks-eval-library");
@@ -481,17 +489,17 @@ describe("TasksSurface sidebar and category views", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Workflows list" })).not.toBeInTheDocument());
     benchmarksView.unmount();
 
-    const user = userEvent.setup();
     renderPage({ section: "workflows" });
-    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
     expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
     const workflowsSection = screen.getByRole("region", { name: "Workflows" });
     const tracesSection = await within(workflowsSection).findByRole("region", { name: "Workflows list" });
     expect(await within(tracesSection).findByRole("listitem", { name: "Workflow traces" })).toBeVisible();
     expect(launch.mock.calls.map(([, plugin]) => plugin)).not.toContain("trace-to-skill");
 
-    await user.click(screen.getByRole("button", { name: "New task" }));
-    expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Build with agent" })).toBeNull();
   });
 
   it("renders a mocked extension link, body, and raw tab value", async () => {
@@ -531,11 +539,17 @@ describe("TasksSurface sidebar and category views", () => {
         </QueryClientProvider>,
       );
 
-      const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+      const nav = screen.getByRole("navigation", { name: "Hub sections" });
       const probeLink = within(nav).getByRole("link", { name: "Probe" });
       expect(probeLink).toHaveAttribute("href", "/tasks?section=probe");
       expect(probeLink).toHaveAttribute("aria-current", "page");
       expect(screen.getByTestId("probe-body")).toHaveTextContent("probe:hooked:sub-x");
+      await within(nav).findByRole("link", { name: "Tasks 0" });
+      expect(screen.queryByText("0 tasks")).toBeNull();
+      expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Build with agent" })).toBeNull();
+      expect(document.querySelector(".workspace-header")).toBeNull();
 
       view.rerender(
         <QueryClientProvider client={client}>
@@ -577,13 +591,13 @@ describe("TasksSurface sidebar and category views", () => {
         </QueryClientProvider>,
       );
 
-      const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+      const nav = screen.getByRole("navigation", { name: "Hub sections" });
       expect(within(nav).queryByRole("link", { name: "Owner only" })).not.toBeInTheDocument();
       expect(screen.getByRole("status")).toHaveTextContent("Owner only: not available for this identity.");
       expect(ownerBody).not.toHaveBeenCalled();
 
       act(() => mockedIdentityStore.setIdentity(mockedIdentityStore.PRESETS.admin));
-      const updatedNav = screen.getByRole("navigation", { name: "Evaluations sections" });
+      const updatedNav = screen.getByRole("navigation", { name: "Hub sections" });
       const ownerLink = within(updatedNav).getByRole("link", { name: "Owner only" });
       expect(ownerLink).toHaveAttribute("href", "/tasks?section=owner-only");
       expect(screen.getByText("owner extension panel")).toBeVisible();
