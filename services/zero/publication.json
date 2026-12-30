@@ -806,6 +806,15 @@
       ]
     },
     {
+      "table": "public_benchmark_rounds",
+      "columns": [
+        "answer",
+        "benchmark_id",
+        "key",
+        "page_version"
+      ]
+    },
+    {
       "table": "public_benchmarks",
       "columns": [
         "benchmark_id",

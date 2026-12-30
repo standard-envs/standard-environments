@@ -120,7 +120,7 @@ export const grantBoardArgs = z.union([
 const campaignArgs = z.object({campaignId: z.uuid()});
 /** The campaigns a page lists, so each card stays live. */
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
-/** One custom benchmark header, by id. */
+/** One custom benchmark, by id. */
 const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
 /** Default window of newest repository imports the UI reads and overlays. */
 export const REPO_IMPORTS_WINDOW = 20;
@@ -237,7 +237,7 @@ const heldMemberRows = (rows: CanonicalTaskRows, keys: string[] | undefined) =>
 /** The filtered members of one benchmark that the viewer can open. */
 const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => heldMemberRows(filteredMemberRows(args), keys);
 /** The key every active account holds (`SIGNED_IN_KEY`, `task_keys.py`). */
-const SIGNED_IN_KEY = 'audience:signed_in';
+export const SIGNED_IN_KEY = 'audience:signed_in';
 // The per-row key check keeps Zero from counting in SQL (12,000 members: about 1 s with it, 10 ms without, 2026-12-29). A holder of
 // the signed-in key skips it, as `task_keys.py` gives every benchmark-visible task that key (pinned in `test_task_keys.py`).
 /** The filtered benchmark-visible members that the viewer can open. */
@@ -842,6 +842,10 @@ export const coreQueryDefinitions = {
           chunks.where('words', 'LIKE', containing(pinnedLower(args.word))), {flip: false})),
   },
   customBenchmarks: {
+    rounds: defineQuery(benchmarkArgs, /** One whole Run scores answer under a key the viewer holds. */ ({args, ctx}) => {
+      const row = zql.publicBenchmarkRounds.where('benchmarkId', args.benchmarkId);
+      return (ctx.keys ? row.where('key', 'IN', ctx.keys) : row).one();
+    }),
     /** Published, live benchmarks with only the viewer's access metadata. */
     community: defineQuery(viewerArgs, /** Filter the list and related rows by the viewer's keys. */ ({ctx}) =>
       visibleCustomBenchmarks(zql.customBenchmarks.where('visibility', 'public')

@@ -7,11 +7,13 @@ import { benchmarkFlags, isAdminRole, MEMBER_KEY } from "../../../services/zero/
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useZeroFallbackBoundary, useZeroRestQuery } from "@/lib/zero-revocation-gate";
 import { useScoreReadEnabled } from "@/lib/zero-leaderboard-page";
 import {
   isZeroRevoked,
   useZeroCommunityBenchmarks,
   useZeroCustomBenchmark,
+  useZeroCustomBenchmarkRounds,
   useZeroCustomMemberPage,
   type ZeroCustomBenchmark,
 } from "@/lib/zero-reads";
@@ -29,7 +31,7 @@ import {
   type CustomBenchmark,
 } from "./custom-benchmarks-client";
 import { useCustomBenchmarkMembers } from "./custom-benchmark-members-hooks";
-import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
+import { fetchCustomBenchmarkRounds, roundsFromZero } from "./custom-benchmark-rounds-client";
 import { usePersonNames } from "./person-names-hooks";
 import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
 import { groupActive, useRunGroups } from "./run-groups-hooks";
@@ -944,15 +946,31 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   }, [settledKey, refresh]);
 }
 
-/** The benchmark's rounds; they re-read as the viewer's runs change and when stored
- *  scores commit, and `useMembersRefreshOnSettle` re-reads them as each listed group settles. */
+/** Prefer the whole grant. Keep the checked read subscribed to run and score changes during fallback. */
 export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
-  const queryKey = customBenchmarkKeys.rounds(devUserId, benchmarkId);
-  const enabled = useScoreReadEnabled(queryKey, devUserId);
-  return useQuery({
-    queryKey, enabled,
+  const client = useQueryClient();
+  const queryKey = useMemo(/** Scope both cancellation and refresh to this tab. */ () =>
+    customBenchmarkKeys.rounds(devUserId, benchmarkId), [devUserId, benchmarkId]);
+  const row = useZeroCustomBenchmarkRounds(benchmarkId);
+  const page = useMemo(/** Decode each new answer once. */ () =>
+    row && row !== ZERO_PENDING && !isZeroRevoked(row) ? roundsFromZero(benchmarkId, row) : undefined, [benchmarkId, row]);
+  const fallback = !page && row !== ZERO_PENDING;
+  const lost = useZeroFallbackBoundary(queryKey, !!page, fallback);
+  const revokedAt = isZeroRevoked(row) ? Math.max(row.zeroReadRevokedAt, lost ?? 0) : lost;
+  const subscribed = useScoreReadEnabled(queryKey, devUserId);
+  const { rest, gate, viaRest } = useZeroRestQuery({
+    queryKey,
     queryFn: /** Read the benchmark rounds. */ ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
-  });
+  }, { enabled: subscribed, fromZero: !!page, fallback, revokedAt });
+  const fromZero = !!page && !gate.refusalError;
+  useEffect(/** A late reply must not populate the cache after a grant takes over. */ () => {
+    if (fromZero) void client.cancelQueries({ queryKey, exact: true });
+  }, [client, fromZero, queryKey]);
+
+  if (fromZero) return { data: page, error: null, isPending: false as const };
+  if (gate.refusalError instanceof Error) return { data: undefined, error: gate.refusalError, isPending: false as const };
+  if (!viaRest || gate.maskCachedData) return { data: undefined, error: null, isPending: true as const };
+  return rest;
 }
 
 

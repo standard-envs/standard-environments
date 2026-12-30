@@ -237,6 +237,12 @@ test('stored dataset rounds publish the header gates, the public row by its rand
   assert.equal(columnsOf('configuration_observed_efforts'), undefined);
 });
 
+test('public Run scores publish the versioned answer without its proof', /** Keep the private source and work tables out. */ () => {
+  assert.deepEqual(columnsOf('public_benchmark_rounds'), ['answer', 'benchmark_id', 'key', 'page_version']);
+  for (const name of ['stored_benchmark_rounds', 'stored_benchmark_round_rows', 'public_benchmark_round_asks',
+    'public_benchmark_round_pending', 'public_benchmark_round_watches']) assert.equal(columnsOf(name), undefined, name);
+});
+
 test('a public Analyze answer and outcome replicate every column the selection and key read, and the writer\'s queue stays out', /** Pin the public Analyze allowlist. */ () => {
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('public_analyze_boards'), ['benchmark_id', 'board_id', 'computed_at', 'group_id', 'is_default', 'judge_board_id', 'judge_computed_at', 'key', 'partition_id', 'settings_id', 'status']);

@@ -1,0 +1,43 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-870-p2"
+  at: "2026-12-30T08:18:32.813583Z"
+  kind: reread
+  status: pass
+  method: "Compared the Run scores paragraph at docs-authoring.md 560-561 with custom-benchmarks.json custom-benchmarks-run-scores. Checked this paragraph only."
+  details: "The guide now covers shared results and withdrawal."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-870-p2"
+  at: "2026-12-30T08:18:44.883435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Run scores, public_benchmark_round, /rounds, customBenchmarks.rounds, custom-benchmark-rounds and custom-benchmarks.json. Inspected the Analyze board passages on stored access and the GET. Did not reread these notes in full."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-870-p2"
+  at: "2026-12-30T08:18:44.883435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Run scores, public_benchmark_round, /rounds, customBenchmarks.rounds, custom-benchmark-rounds and custom-benchmarks.json. Inspected the Analyze board passages on stored access and the GET. Did not reread these notes in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-870-p2"
+  at: "2026-12-30T08:18:44.883435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Run scores, public_benchmark_round, /rounds, customBenchmarks.rounds, custom-benchmark-rounds and custom-benchmarks.json. Inspected the Analyze board passages on stored access and the GET. Did not reread these notes in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-870-p2"
+  at: "2026-12-30T08:18:44.883435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Run scores, public_benchmark_round, /rounds, customBenchmarks.rounds, custom-benchmark-rounds and custom-benchmarks.json. Inspected the Analyze board passages on stored access and the GET. Did not reread these notes in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-870-p2"
+  at: "2026-12-30T08:18:44.883435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Run scores, public_benchmark_round, /rounds, customBenchmarks.rounds, custom-benchmark-rounds and custom-benchmarks.json. Inspected the Analyze board passages on stored access and the GET. Did not reread these notes in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-870-p2"
+  at: "2026-12-30T08:18:44.883435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Run scores, public_benchmark_round, /rounds, customBenchmarks.rounds, custom-benchmark-rounds and custom-benchmarks.json. Inspected the Analyze board passages on stored access and the GET. Did not reread these notes in full."

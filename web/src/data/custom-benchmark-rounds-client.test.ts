@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
+import { fetchCustomBenchmarkRounds, roundsFromZero } from "./custom-benchmark-rounds-client";
 import { roundWire, roundsPageWire } from "./custom-benchmark-rounds.test-support";
 import { apiUrl } from "./test-support";
 
@@ -103,4 +103,25 @@ it("pages until it holds every row the total reports", async () => {
   expect(page.items.map((item) => item.groupId)).toEqual([GROUP_ID, GROUP_ID, other]);
   expect(page.total).toBe(3);
   expect(page.unattributedFailures.get(GROUP_ID)).toBe(1);
+});
+
+it("maps a whole versioned answer like REST and refuses incomplete pages", /** Check both readers against one wire response. */ async () => {
+  const answer = {
+    ...roundsPageWire([roundWire(), roundWire({ round_number: 2, score: 0.25 })], [{ group_id: GROUP_ID, failed_trials: 2 }]),
+    limit: 2, scores_stale: true, scores_updating: false,
+  };
+  const grant = { benchmarkId: BENCHMARK_ID, key: "audience:signed_in", pageVersion: crypto.randomUUID(), answer };
+  serve({ ...answer, limit: 500 });
+  const rest = await fetchCustomBenchmarkRounds(BENCHMARK_ID);
+  expect(rest).toMatchObject({ scoresStale: true, scoresUpdating: false, items: [{ score: 0.5 }, { score: 0.25 }] });
+  expect(roundsFromZero(BENCHMARK_ID.toUpperCase(), grant)).toEqual(rest);
+  for (const change of [{ pageVersion: undefined }, { pageVersion: "old" }, { key: "audience:public" }, { benchmarkId: GROUP_ID }]) {
+    expect(roundsFromZero(BENCHMARK_ID, { ...grant, ...change })).toBeUndefined();
+  }
+  for (const change of [
+    { benchmark_id: GROUP_ID }, { scores_stale: undefined }, { scores_updating: undefined },
+    { offset: 1 }, { limit: 500 }, { items: [roundWire()] }, { items: [roundWire(), roundWire({ score: "0" })] },
+  ]) {
+    expect(roundsFromZero(BENCHMARK_ID, { ...grant, answer: { ...answer, ...change } })).toBeUndefined();
+  }
 });

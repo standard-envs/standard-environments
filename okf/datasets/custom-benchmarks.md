@@ -1208,12 +1208,14 @@ transactions.
 
 ## Run scores
 
-On a visible cold open, Run scores shows loading while the live stream opens
-for stored scores and the viewer's runs. The first rounds request waits up to
-one second for both subjects together ([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)).
+Run scores on `/benchmarks/custom/{id}` follows the
+[Zero grant](../architectures/zero-display-sync.md#custom-benchmark-run-scores)
+for a published benchmark, including a page with zero rounds.
+On a visible cold open, the first fallback GET waits up to
+one second for stored scores and the viewer's runs together ([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)).
 If a change arrives during that request, the tab reads again after it finishes.
 
-`GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
+`GET /custom-benchmarks/{id}/rounds`
 scores the owner's run groups per target configuration. A round is one run group, one
 evaluation-config digest and one attempt number. After a pass, a covered reader
 (`viewer_may_read_stored_page`) is served the rows stored at the end of
@@ -1308,8 +1310,8 @@ terms. Retry rate is `(attempts - tasks) / tasks`; timeout rate counts scored ti
 (`_ge_timeout_zero`), the only agent error SE itself scores 0 (issue 1863), and not the 0 Harbor writes for a refusal (harbor-patches#99); error rate counts a target's failed or ungraded trials against its
 graded ones. A failed trial that never resolved an evaluation config belongs to no
 target, so the page reports those per run group as unattributed failures, shown even
-when no round has graded yet and limited to the requested group under `group_id`; the page reads the rounds 500 at a time until it holds
-them all. Judge cost,
+when no round has graded yet and limited to the requested group under `group_id`.
+The REST fallback requests 500 rounds at a time. Judge cost,
 phase timings and ATIF step counts are not stored today, so they are not shown.
 
 Each saved leaderboard group also has a stored Analyze board
@@ -1834,7 +1836,8 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   pushed off the first page by newer groups, which is followed on its own query
   until it settles. Groups already settled in that first answer change nothing, since
   the page's own reads hold them; a group settling between those reads and that answer
-  leaves its run counts behind until the next settle or reload. A settle rereads Run scores too, and Run scores re-reads on the
+  leaves its run counts behind until the next settle or reload. A settle also invalidates
+  the Run scores GET. During fallback the tab reads again on the
   viewer's runs appearing, finishing or going (`user_runs:`) and when stored scores commit
   (`scores`), so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.
