@@ -137,6 +137,7 @@ related:
   - "okf/architectures/gcp-control-plane.md"
   - "okf/runbooks/main-vm.md"
   - "okf/datasets/dataset-taxonomy-publication.md"
+  - "okf/adrs/adr-0124-every-page-reads-from-zero.md"
 depends_on:
   - "okf/architectures/gcp-control-plane.md"
 implements: []
