@@ -2054,7 +2054,9 @@ Malformed predicates, unknown kinds and nonfinite or inverted bounds return 422.
 Pages keep the original ranks and count matches before pagination. Standard group totals
 exclude incomplete rows. Model group totals include them.
 For both group types, a specific kind, a nonempty seat filter or a score bound on
-a named step needs a page marked `workflow_enriched`. REST skips older pages,
+a named step needs a page marked `workflow_enriched: true`. On older owner and
+ordinary-reader pages, [Zero shows Building](../architectures/zero-display-sync.md#leaderboard-filters)
+until the rebuilt page arrives. REST skips older pages,
 including ordinary reader copies, and uses the existing fallback for that viewer.
 An overall score bound or a step without bounds can still use an older page.
 On the [dataset rounds and snapshot routes](dataset-taxonomy-publication.md), a specific

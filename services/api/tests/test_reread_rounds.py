@@ -269,4 +269,7 @@ async def test_a_header_is_settled_only_published_unmarked_and_storing_every_tri
     assert "analyze_board_parts.value" in sql
     for key in ("counts", "team", "unresolved", "steps"):
         assert key in compiled.params.values()
-    assert sql.count("NOT (EXISTS") >= 3
+    assert sql.count("NOT (EXISTS") >= 4
+    for field in ("payload", "public_row"):
+        assert f"stored_dataset_round_rows.{field}" in sql
+    assert "workflow_enriched" in compiled.params.values()

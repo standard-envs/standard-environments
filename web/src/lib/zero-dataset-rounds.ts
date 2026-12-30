@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasFacetFilters, matchingIndices, replicaCompetitors, requiresWorkflowEnrichment, type Workflows } from "@/data/leaderboard-filters";
+import { hasFacetFilters, matchingIndices, replicaCompetitors, workflowPending, type Workflows } from "@/data/leaderboard-filters";
 import { extractWorkflowFacets, type CompetitorRow, type FacetFilters } from "./leaderboard-facets";
 import { byCodePoint } from "./by-code-point";
 import {
@@ -25,6 +25,7 @@ type Row = {
   readonly missingOrdinals?: readonly number[] | null;
 };
 type Header = {
+  readonly building?: boolean;
   readonly workflows?: Workflows;
   readonly taskCount?: number | null;
   readonly completeRoundCount: number;
@@ -100,7 +101,11 @@ function observedWorkflows(rows: CompetitorRow[]): NonNullable<Workflows> {
 /** Select the same rounds for paging, contributor names and missing-task membership. */
 export function selectZeroRounds<H extends Header>(header: H, filters?: FacetFilters): H | undefined {
   const { completedRows, incompleteRows } = header;
-  const rows = replicaCompetitors([...completedRows, ...incompleteRows].map((row) => row.publicRow), requiresWorkflowEnrichment(filters));
+  const documents = [...completedRows, ...incompleteRows].map((row) => row.publicRow);
+  if (workflowPending(documents, filters)) {
+    return { ...header, building: true, workflows: undefined, completedRows: [], incompleteRows: [], completeRoundCount: 0 };
+  }
+  const rows = replicaCompetitors(documents);
   if (!rows || completedRows.length !== header.completeRoundCount) return hasFacetFilters(filters) ? undefined : header;
   const workflows = observedWorkflows(rows);
   if (!hasFacetFilters(filters)) return { ...header, workflows };
@@ -158,9 +163,6 @@ export function selectedZeroRoundsToPage(header: Header, { names, members, query
     nearest_incomplete_round: progress,
     scores_updating: header.scoresUpdating,
     scores_stale: header.scoresStale,
-    // Review: definition mark insert/update queues the board (withdrawal migration:203-218),
-    // settlement unpublishes it (:360-385), and datasets.rounds filters published headers
-    // (queries.ts:762-770), so a marked board is not supplied to this mapper.
-    building: false,
+    building: header.building ?? false,
   });
 }

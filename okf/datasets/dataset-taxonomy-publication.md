@@ -1295,6 +1295,8 @@ the header's `public_rows`; it upserts rows by round key, so an unchanged row ke
 ([Zero Display Sync](../architectures/zero-display-sync.md#stored-dataset-rounds), ADR-0053).
 A registration that numbers a new round sets its stored row's `round_id` in its transaction,
 and the follow ask a newly logged level leaves serializes its configuration's stored rows again.
+For filters that need workflow data, `zero-dataset-rounds.ts` shows Building while
+a published round lacks `workflow_enriched: true`.
 The pure `zero-dataset-rounds.ts` mapper converts the published rows, current names and requested
 missing-task window through the REST decoder; `useDatasetLeaderboard` reads it for signed-in
 BenchmarkLeaderboard views and `useDatasetLeaderboardSnapshot` renders completed rows only for

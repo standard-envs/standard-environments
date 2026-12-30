@@ -925,7 +925,10 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
     for header in (legacy, marked, current, configured):
         header.public_rows = True
     fresh = _stored_row(current.dataset_id)
-    fresh.payload["workflow_enriched"] = True
+    fresh.payload.update(competitor_kind="single", workflow_enriched=True)
+    fresh.public_row = stored_dataset_rounds.public_round(
+        fresh, task_count=4, observed={}
+    )
     stored = [
         legacy,
         marked,
@@ -953,6 +956,31 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
         ),
     ]
 
+    stale = []
+    for field in ("payload", "public_row"):
+        for marker in ({}, {"workflow_enriched": False}, {"workflow_enriched": None}):
+            header = _header(uuid4())
+            header.public_rows = True
+            row = _stored_row(header.dataset_id)
+            row.payload = fresh.payload.copy()
+            row.public_row = fresh.public_row.copy()
+            document = getattr(row, field)
+            document.pop("workflow_enriched")
+            document.update(marker)
+            stale.append(header.dataset_id)
+            stored.extend(
+                [
+                    header,
+                    row,
+                    AnalyzeBoardPart(
+                        board_id=header.board_id,
+                        part='["workflows"]',
+                        digest="old",
+                        content={"counts": {"single": 1}},
+                    ),
+                ]
+            )
+
     @asynccontextmanager
     async def sessions() -> Any:
         """Apply the start pass selection to the stored headers."""
@@ -968,10 +996,11 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
     monkeypatch.setattr(analyze_stats, "mark_boards", AsyncMock())
     requested = MagicMock()
     monkeypatch.setattr(analyze_stats, "request_rebuilds", requested)
-    assert await analyze_stats._backfill_dataset_headers(sessions) == 2  # type: ignore[arg-type]
+    assert await analyze_stats._backfill_dataset_headers(sessions) == 8  # type: ignore[arg-type]
     assert set(requested.call_args.args[1]) == {
         ("dataset", legacy.dataset_id),
         ("dataset", configured.dataset_id),
+        *(("dataset", dataset_id) for dataset_id in stale),
     }
 
 

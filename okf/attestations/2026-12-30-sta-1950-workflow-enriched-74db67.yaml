@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1950-workflow-enriched"
+  at: "2026-12-30T20:30:43.863772Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow_enriched, workflow enrichment, team and seat filters, step scores, Zero leaderboard readers and the architecture references. Did not reread the campaign or comparison notes in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1950-workflow-enriched"
+  at: "2026-12-30T20:30:43.863772Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow_enriched, workflow enrichment, team and seat filters, step scores, Zero leaderboard readers and the architecture references. Did not reread the campaign or comparison notes in full."

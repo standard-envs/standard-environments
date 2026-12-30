@@ -512,6 +512,7 @@ def test_startup_counts_current_partitions_per_benchmark_including_legacy() -> N
     assert "base_generation = leaderboard_totals_audiences.base_generation" in sql
     assert "analyze_reader_group_stats.page IS NULL" in sql
     assert "workflow_enriched" in sql
+    assert "IS NOT DISTINCT FROM 'true'::jsonb" in sql
     assert "GROUP BY analyze_reader_group_stats.group_id" in sql
     assert "HAVING count(*) = max(analyze_reader_group_stats.partition_count)" in sql
     assert "greatest(1," in sql
