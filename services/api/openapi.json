@@ -46590,7 +46590,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/rounds": {
       "get": {
-        "description": "Scored rounds of the owner's run groups, complete first; others get 404.",
+        "description": "Scored rounds of a readable benchmark, complete first.",
         "operationId": "listBenchmarkRounds",
         "parameters": [
           {
