@@ -7,11 +7,13 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from credential_vault_support import stored_key
+from fastapi import HTTPException
 from selected_reads_support import selected_rows
 from sqlalchemy.dialects import postgresql
 from test_refinement_credentials import AGENTS
@@ -30,6 +32,7 @@ from test_refinement_routes import (
 )
 
 from ge_api.db.tables import DataRemoval, TraceFolderShare, UserCredential
+from ge_api.routers import refinement
 from ge_api.services import (
     credentials,
     refinement_claim,
@@ -462,6 +465,10 @@ SIGN_IN = CredentialKind.OAUTH_SUBSCRIPTION
 
 class Stored(ChoiceStore):
     """The store of sign-ins and choices, which also answers a read's access query."""
+
+    def add(self, row: Any) -> None:
+        """Keep the new reservation alongside the choices."""
+        self.rows.append(row)
 
     async def execute(self, statement: Any) -> Any:
         """Rows are read as they are stored; a write or a notice is the store's own."""
@@ -1120,6 +1127,56 @@ def _retry_document(request: httpx.Request, *, master: bool = False) -> httpx.Re
     return httpx.Response(404, json={"error": "not_found"})
 
 
+@pytest.mark.parametrize("status", [404, 503])
+async def test_unavailable_round_context_is_optional_only_when_requested(
+    status: int,
+) -> None:
+    """Only a refused form can survive missing round context."""
+    service = AsyncMock()
+    service.read.side_effect = HTTPException(status)
+    claim = refinement_claim.OwnedWorkflows(OWNER.user_id, (WORKFLOW,))
+    assert (
+        await refinement._eval_round_scope(
+            ROUND, claim, OWNER, AsyncMock(), service, starting=False, optional=True
+        )
+        is None
+    )
+    with pytest.raises(HTTPException) as failure:
+        await refinement._eval_round_scope(
+            ROUND, claim, OWNER, AsyncMock(), service, starting=False
+        )
+    assert failure.value.status_code == status
+
+
+MARKER = (WORKFLOW, FORM_ID, "", "", "", None)
+
+
+async def test_retry_commits_the_picks_before_asking_for_the_child(
+    form: Presses,
+) -> None:
+    """Admission may need the owner's choice as soon as the service hears the press."""
+    key = _save(form)
+    limits = {"id": str(FORM_ID), "repair_rounds": 0, "image_timeout_minutes": None}
+
+    def service(request: httpx.Request) -> httpx.Response:
+        """Check the reservation at dispatch and the credential-free wire body."""
+        if request.method == "POST":
+            assert form.store.log[-2:] == ["commit", "call"]
+            assert _kept(form) == [
+                MARKER,
+                (WORKFLOW, FORM_ID, "", "builder", "codex", key.credential_id),
+            ]
+            assert json.loads(request.content) == limits
+        return _retry_document(request)
+
+    form.answer = service
+    roles = {"builder": str(key.credential_id), "solver": None}
+    answer = await form.press(OWNER, RETRY, {**limits, "roles": roles})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["evals"][0]["retry_of"] == EVAL
+    assert form.store.log[-2:] == TOLD
+
+
 async def test_retry_forwards_only_changed_limits_for_the_parent_workflow(
     form: Presses,
 ) -> None:
@@ -1128,7 +1185,7 @@ async def test_retry_forwards_only_changed_limits_for_the_parent_workflow(
     form.answer = _retry_document
     sent = {"id": str(FORM_ID), "repair_rounds": 0, "image_timeout_minutes": None}
     answer = await form.press(OWNER, RETRY, sent)
-    assert _kept(form) == []
+    assert _kept(form) == [MARKER]
     assert answer.status_code == 200, answer.text
     assert answer.json()["evals"][0]["retry_of"] == EVAL
     (retry,) = [call for call in form.calls if call.method == "POST"]
@@ -1151,6 +1208,9 @@ async def test_retry_form_uses_owned_workflows_across_claim_batches(
         for call in form.calls
         if call.url.path.endswith("/retry-form")
     ] == [[str(UUID(int=10))], [str(WORKFLOW)]]
+    assert read.json()["workflow_id"] == str(WORKFLOW)
+    assert read.json()["workflow_name"] == "a"
+    assert read.json()["lane"] == "mac"
     assert read.json()["retry_form"]["parent"] == EVAL
     assert read.json()["retry_form"]["roles"]["builder"]["cli"] == "codex"
 
@@ -1170,6 +1230,7 @@ async def test_retry_form_uses_owned_workflows_across_claim_batches(
     "change",
     [
         {"roles": {"builder": _role("agy")}},
+        {"roles": {"review": None}},
         {"team_smoke": True},
         {"check": False},
         {"repair_rounds": False},
@@ -1198,17 +1259,119 @@ async def test_retry_cannot_replace_or_clear_a_reserved_credential(
     for pick in (str(other.credential_id), None):
         sent = {"id": str(FORM_ID), "roles": {"builder": pick}}
         answer = await form.press(OWNER, RETRY, sent)
-        assert answer.status_code == 422
+        assert answer.status_code == 409
         assert _kept(form) == [
             (WORKFLOW, FORM_ID, "", "builder", "codex", original.credential_id)
         ]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_a_retry_uuid_binds_even_an_empty_set_of_choices(
+    form: Presses, explicit: bool
+) -> None:
+    """Neither another retry nor a normal start may change a queued child's choices."""
+    form.answer = _retry_document
+    key = _save(form)
+    other = _save(form, label="Another account")
+    original = {"builder": str(key.credential_id)} if explicit else {}
+    sent = {"id": str(FORM_ID), "roles": original}
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 200
+    before = _kept(form)
+    for changed in (
+        {"builder": str(other.credential_id)},
+        {**original, "solver": str(key.credential_id)},
+    ):
+        refused = await form.press(OWNER, RETRY, {**sent, "roles": changed})
+        assert refused.status_code == 409
+    if explicit:
+        for cleared in ({}, {"builder": None}):
+            assert (
+                await form.press(OWNER, RETRY, {**sent, "roles": cleared})
+            ).status_code == 409
+    again = await form.press(OWNER, START, _sent(builder=_role("codex", other)))
+    assert again.status_code == 409
+    assert _kept(form) == before
+    assert len([call for call in form.calls if call.method == "POST"]) == 1
+
+
+async def test_retry_replay_matches_the_fixed_cli_after_normalization(
+    form: Presses,
+) -> None:
+    """A key bound to agy must stay with that CLI."""
+    key = _save(form, CredentialProvider.ANTIGRAVITY)
+    cli = "agy"
+
+    def service(request: httpx.Request) -> httpx.Response:
+        """Offer the requested agent on the builder role."""
+        response = _retry_document(request)
+        if request.url.path.endswith("/retry-form"):
+            doc = response.json()
+            doc["retry_form"]["roles"]["builder"]["cli"] = cli
+            return httpx.Response(200, json=doc)
+        return response
+
+    form.answer = service
+    sent = {"id": str(FORM_ID), "roles": {"builder": str(key.credential_id)}}
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 200
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 200
+    cli = "codex"
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 409
+    assert _kept(form) == [
+        MARKER,
+        (WORKFLOW, FORM_ID, "", "builder", "antigravity-cli", key.credential_id),
+    ]
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_retry_recovery_keeps_a_withdrawn_choice(
+    form: Presses, deleted: bool
+) -> None:
+    """A receipt survives revocation or deletion without replacing a removed choice."""
+    form.answer = _retry_document
+    key = _save(form)
+    sent = {"id": str(FORM_ID), "roles": {"builder": str(key.credential_id)}}
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 200
+    if deleted:
+        form.store.rows.remove(key)
+        for choice in form.store.choices():
+            if choice.credential_id == key.credential_id:
+                choice.credential_id = None
+    else:
+        key.revoked_at = NOW
+    before = _kept(form)
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 200
+    if deleted:
+        other = _save(form, label="Other")
+        replay = {**sent, "roles": {"builder": str(other.credential_id)}}
+        assert (await form.press(OWNER, RETRY, replay)).status_code == 200
+    assert (await form.press(OWNER, RETRY, {"id": str(FORM_ID)})).status_code == 409
+    assert _kept(form) == before
+    fresh = await form.press(OWNER, RETRY, {**sent, "id": str(uuid4())})
+    assert fresh.status_code == 409
+    assert _kept(form) == before
+
+
+async def test_retry_rejects_a_foreign_pick_before_reserving_any_role(
+    form: Presses,
+) -> None:
+    """A bad second pick must leave the UUID free for a corrected submission."""
+    form.answer = _retry_document
+    key = _save(form)
+    foreign = _save(form, user_id=STRANGER.user_id)
+    roles = {"builder": str(key.credential_id), "solver": str(foreign.credential_id)}
+    answer = await form.press(OWNER, RETRY, {"id": str(FORM_ID), "roles": roles})
+    assert answer.status_code == 409
+    assert _kept(form) == []
+    assert not any(call.method == "POST" for call in form.calls)
 
 
 async def test_retry_recovers_a_lost_answer_after_the_map_expires(
     form: Presses,
 ) -> None:
     """A refused form must still let the service look up an existing child."""
-    sent = {"id": str(FORM_ID), "max_tasks": 2}
+    key = _save(form)
+    limits = {"id": str(FORM_ID), "max_tasks": 2}
+    sent = {**limits, "roles": {"builder": str(key.credential_id)}}
     lost = False
 
     def service(request: httpx.Request) -> httpx.Response:
@@ -1237,8 +1400,12 @@ async def test_retry_recovers_a_lost_answer_after_the_map_expires(
     replay = await form.press(OWNER, RETRY, sent)
     assert replay.status_code == 200
     assert replay.json()["evals"][0]["retry_of"] == EVAL
-    assert json.loads(form.calls[-1].content) == sent
-    assert _kept(form) == []
+    assert json.loads(form.calls[-1].content) == limits
+    assert (await form.press(OWNER, RETRY, limits)).status_code == 409
+    assert _kept(form) == [
+        MARKER,
+        (WORKFLOW, FORM_ID, "", "builder", "codex", key.credential_id),
+    ]
 
 
 @pytest.mark.parametrize("master", [False, True], ids=["lane", "master-source"])

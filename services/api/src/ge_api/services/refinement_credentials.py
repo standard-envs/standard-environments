@@ -529,6 +529,76 @@ def _app_cli(name: str, role: str) -> str:
     raise role_refused("cli_not_covered", role)
 
 
+def _eval_choices(
+    workflow_id: UUID, eval_id: UUID
+) -> sa.Select[tuple[RefinementCredentialChoice]]:
+    """The reservation and any explicit picks under this workflow and request ID."""
+    return sa.select(RefinementCredentialChoice).filter_by(
+        workflow_id=workflow_id, eval_id=eval_id
+    )
+
+
+def _reserved() -> RefinementRefused:
+    """A different request needs its own ID."""
+    return RefinementRefused(
+        "choices_reserved", "These choices are already reserved. Start a new request."
+    )
+
+
+async def check_eval_choices(
+    session: AsyncSession,
+    workflow_id: UUID,
+    eval_id: UUID,
+    picks: Mapping[str, tuple[str | None, UUID | None]],
+) -> bool:
+    """Check a replay without touching withdrawn keys. A refused form no longer
+    gives the fixed CLIs, but a receipt can still exist."""
+    rows = list(await session.scalars(_eval_choices(workflow_id, eval_id)))
+    if not rows:
+        return False
+    remaining = {role: pair for role, pair in picks.items() if pair[1] is not None}
+    for row in rows:
+        if not row.role:
+            continue
+        cli, key = remaining.pop(row.role, (None, None))
+        if key is None or (row.credential_id is not None and row.credential_id != key):
+            raise _reserved()
+        if cli is not None and row.cli != _app_cli(cli, row.role):
+            raise _reserved()
+    if remaining:
+        raise _reserved()
+    return True
+
+
+async def reserve_eval_choices(
+    session: AsyncSession,
+    owner: str,
+    workflow_id: UUID,
+    eval_id: UUID,
+    picks: Mapping[str, tuple[str, UUID | None]],
+    *,
+    gateway: bool,
+) -> None:
+    """Bind the explicit set once under the owner's folder lock, before dispatch."""
+    if await check_eval_choices(session, workflow_id, eval_id, picks):
+        return
+    explicit = {role: pair for role, pair in picks.items() if pair[1] is not None}
+    await _write_eval_choices(
+        session, owner, workflow_id, eval_id, explicit, gateway=gateway
+    )
+    # Neither RoleName nor Text can match this marker in admission.
+    session.add(
+        RefinementCredentialChoice(
+            workflow_id=workflow_id,
+            lane="",
+            eval_id=eval_id,
+            role="",
+            cli="",
+            credential_id=None,
+        )
+    )
+
+
 async def save_eval_choices(
     session: AsyncSession,
     owner: str,
@@ -538,8 +608,25 @@ async def save_eval_choices(
     *,
     gateway: bool,
 ) -> None:
-    """Keep *owner*'s picks for one eval; a role with none uses the workflow's again.
-    Picks of a refused press stay, even over an eval already made: the same owner's."""
+    """Allow Start to edit its choices unless this request has a fixed reservation."""
+    marker = _eval_choices(workflow_id, eval_id).filter_by(role="", cli="")
+    if await session.scalar(marker) is not None:
+        raise _reserved()
+    await _write_eval_choices(
+        session, owner, workflow_id, eval_id, picks, gateway=gateway
+    )
+
+
+async def _write_eval_choices(
+    session: AsyncSession,
+    owner: str,
+    workflow_id: UUID,
+    eval_id: UUID,
+    picks: Mapping[str, tuple[str, UUID | None]],
+    *,
+    gateway: bool,
+) -> None:
+    """Validate every choice before saving any. Null returns the role to its default."""
     checked: list[tuple[dict[str, object], UUID | None]] = []
     keys: list[UserCredential] | None = None if gateway else []
     for role, (named, credential_id) in picks.items():
@@ -570,8 +657,10 @@ __all__ = [
     "SettingsRole",
     "WorkflowAgent",
     "WorkflowCredentialsRead",
+    "check_eval_choices",
     "choose_credentials",
     "read_choices",
+    "reserve_eval_choices",
     "save_choice",
     "save_eval_choices",
     "workflow_agent",

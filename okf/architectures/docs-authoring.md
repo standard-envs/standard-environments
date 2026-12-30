@@ -289,8 +289,8 @@ and 409 **Reload current files** recovery.
 STA-1898 adds `tasks-evals-resume-p` covering
 Resume mapping, Resume map and build, fixed roles, which credentials apply, editable time
 limits, refusal, a lane being deleted and lost-answer retry.
-The Evals guide covers Retry team build, its fixed settings and adjustable limits,
-credentials, machine cost and how to recover a lost response (`tasks-evals-retry-p`, STA-1895).
+The Evals guide covers Retry team build, its fixed settings, adjustable limits,
+per-role sign-ins and keys, machine cost and how to recover a lost response (`tasks-evals-retry-p`, STA-1895).
 Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
 by local date, search and project/status/publication/file filters, task links to eval anchors,
 Show more, empty/error/retry states and live refresh.

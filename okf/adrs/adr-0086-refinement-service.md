@@ -64,8 +64,10 @@ Drop needs neither. The service names a repository only to
 a claim that names the eval's workflow, and no record says which that is, so the app names the
 caller's own, one claim's worth at a time, until the service knows the eval's.
 Retry team build (STA-1895) uses the same search for the owner's workflow.
-The app reads the parent round to check lane removal and signs the start
-for that workflow. The service owns the retry decision, saved roles and gates.
+The app reads the parent round to check lane removal and scope credential choices.
+It signs the start for that workflow and keeps the credential IDs in the app
+([ADR-0092](adr-0092-refinement-job-admission.md), decision 16).
+The service owns the retry decision, saved roles and gates.
 Since STA-1401 the app also asks GitHub how a
 round's pull request stands, each time a page asks, with a token that reads pull requests and
 nothing else; no record or table holds the answer.

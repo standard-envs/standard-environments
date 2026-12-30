@@ -406,6 +406,22 @@ another: every job's machine runs as the same Google account.
     whatever it answers, since an eval of that id may already be there. A refused form's picks
     are read by nobody: only that eval's job asks for them.
 
+    Retry team build (STA-1895) takes optional credential IDs for the roles on the
+    retry form. The service fixes each role's CLI. The app locks the owner's workflow
+    and reads the choices under that workflow and request UUID before writing.
+    On the first submission of an offered retry, it checks the explicit choices
+    and commits them before asking the service to start. A row with empty lane,
+    role and CLI and no credential reserves the set even when every role uses
+    defaults. Admission matches a named role and CLI, so it ignores that row.
+    The ordinary eval start returns 409 before changing a marked request.
+
+    A repeat with the same explicit choices leaves the rows untouched, even after
+    revocation. Deleting a key leaves a null credential. Any non-null ID for that
+    role and CLI then matches for recovery without replacing the missing key.
+    Adding or clearing a pick or changing an existing ID or CLI returns 409.
+    A refused form gives no CLIs. The app checks any reservation by role and
+    credential ID without writing, so the service can still return an existing child.
+
     A choice is for one CLI, so a lane that is switched to another CLI does not use it. If the
     chosen credential was removed, the job is refused (`choice_removed`), and so it is when it
     expired or can't run the CLI (`choice_unusable`). The search does not go on to the next

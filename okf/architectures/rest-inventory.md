@@ -95,6 +95,7 @@ STA-1397 (2026-12-24) adds four operations tagged `refinement`, all called from 
 STA-1442 (2026-12-24) adds one operation tagged `refinement`, called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/map` (`page-read`).
 
 STA-1895 (2026-12-29) adds two operations tagged `refinement`, called from `web/src/data/refinement-client.ts` for the eval detail page. They are `GET /refinement/evals/{eval_id}/retry-form` (`page-read`) and `POST /refinement/evals/{eval_id}/retry` (`write`).
+The form supplies the workflow and lane for the existing credentials read. The write accepts optional credential IDs by role.
 
 STA-1886 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/build-form` (`page-read`) and `POST /refinement/evals/{eval_id}/build` (`write`).
 
