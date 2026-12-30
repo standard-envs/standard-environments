@@ -2447,21 +2447,20 @@ Opening from the split page lets the cold status read wait for the live
 subscription under [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
-Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
-refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
-notices with the model summary, and a cold first read of either waits for that stream's ready
-([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)). Since 2026-12-23 (STA-1034)
-Model groups Metrics, on custom benchmarks and datasets, opens the board from the setup's
-stored page in Zero while that read is pending. The stored page supplies the group ids,
-names and default lineup. It carries no trials, so Task QA previews, SE Analyze and launches still
-wait for a REST answer, which replaces it. A viewer Zero holds no page for waits for REST,
-and a REST failure or refusal hides the board until REST answers. On a custom
-benchmark, [Task QA](task-qa.md) finishes a lineup left before the REST rows arrive, as it
-does under Standard. Analyze reads every saved model group: whole from Zero's stored page, and
+Model groups as its rows. On a custom benchmark with a usable stored setup,
+Metrics uses its group IDs and names for the lineup and loads the selected
+groups' trials for [Task QA](task-qa.md). SE Analyze waits for the evidence
+behind every group, including those with unfinished rounds. A run shared by
+two rows contributes jobs and trials to each row's target.
+[ADR-0049](../adrs/adr-0049-leaderboard-first-read.md) covers the first read.
+
+Dataset Metrics still opens from the stored page while REST gathers the rows.
+On custom benchmarks the REST fallback follows definition and leaderboard notices
+while active. A reader without a usable stored setup or batch gets the rows
 from REST in pages of 500 until it has `total` (`fetchEveryModelGroup`). It accepts the list only
 when every group is there once and all pages agree on `total`, revision and calculation time. If a
 rebuild or a score change moves the pages apart between two of those reads, the read fails and the
-query client's one retry reads the list again. A second change hides the board behind "The model
+query client normally retries once. A second change hides the board behind "The model
 groups changed while they were loading. Try again." The list is read again on a rebuild notice, a
 Refresh, or the live stream's next heartbeat, which re-reads every failed read
 ([live events](live-events.md)). An answer calculated live has no calculation time. If scores change
@@ -2512,8 +2511,7 @@ rebuild. Report histories are read again as each rebuilt page arrives, so an uns
 report goes once that read answers. The last full page is forgotten on a withdrawal, on another
 group, partition, page of rows, benchmark, account or role, on Refresh, and when the read fails or
 is refused. Then the tab shows its loading or error line with no rows. A first visit waits for the
-full page as before. Under Model groups, and on a dataset, the reads keep one key through a rebuild,
-so their rows stay without this.
+full page as before. Custom Model groups wait for a complete setup after a rebuild.
 
 An open SE Analyze report follows its row in the viewer's setup across edits to other
 groups. Its report files stay selected across a sibling edit or evidence reorder and resume
@@ -2521,8 +2519,8 @@ after a Building page only for the same row, trial evidence and report. A settle
 omits the viewed row or a saved setup with no groups dismisses the report. Task QA's handoff
 names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
-a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,
-the model rows and the setup's board again, so a group saved or a board built since replaces the note. Metrics
+a note saying why. Refresh checks the setup summary and active Model rows query.
+In Metrics it also checks the setup's board. Metrics
 also asks for a refused setup's board by itself, once each time a board of the benchmark or dataset is stored
 (`leaderboard:<id>`), so a trial made private shows Standard only until the setup's own board is stored again
 (STA-1543). A setup that stays refused keeps Standard and the note. A viewer who has picked Standard since stays
@@ -2702,8 +2700,8 @@ holds. It skips a page still building or whose source is unavailable. When a run
 attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key`) and shows
 "Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
 does the same, and so does Zero withdrawing the page. This covers custom benchmark and dataset groups, and
-since STA-1034 (2026-12-23) a model setup's board, whose saved groups are compared through its REST rows. The replica's page that stands
-in for the first of those rows is compared with them too, for a loss. No answer read before a loss is drawn after it, though the query cache
+since STA-1034 (2026-12-23) a model setup's board, whose saved groups are compared across stored and REST pages.
+Losing a requested evidence part in a complete delivery also resets a custom Model board. No answer read before a loss is drawn after it, though the query cache
 still holds it: the count of losses is part of the board's read keys (`revision`), and each loss removes the
 benchmark's board reads that nothing shows, so leaving Analyze and opening it again asks anew. A list that
 only shrank while Analyze was closed is compared at its next REST read if the query cache still holds the earlier

@@ -52,7 +52,7 @@ Definitions and editor choices retain their own reads and subscriptions.
 ## Summaries and Analyze model rows (2026-12-17)
 
 Three more cold first reads now wait the same way: the Standard group summary,
-the Model group summary and Analyze's model rows. On a custom benchmark the
+the Model group summary and Analyze's REST fallback for model rows. On a custom benchmark the
 summaries wait on `benchmark_groups:<benchmark id>`
 ([ADR-0081](adr-0081-benchmark-group-notice-readers.md), 2026-12-22), on a dataset
 on its comparison definition subject, and the rows wait on the leaderboard subject.
@@ -183,7 +183,7 @@ starts the board over. A page still building is not compared: the finished one i
 compared with the list before it. A page Zero withdraws counts as a loss too. A
 board answer read before a loss is never drawn after it, from the cache included.
 A model setup's board follows the same rule, comparing its saved groups' rows
-over REST ([STA-1034](https://linear.app/standard-environments/issue/STA-1034)).
+from Zero or REST ([STA-1034](https://linear.app/standard-environments/issue/STA-1034)).
 
 SE Analyze under Standard on a custom benchmark also keeps its list and open report
 through a rebuild (2026-12-23). While the full page loads it lists the new stored
@@ -193,29 +193,30 @@ and the server computes it alike for stored and REST rows. Any other row shows i
 name and new count, with Loading… in place of its report and launch. A withdrawal,
 another group, partition, page, benchmark, account or role, Refresh, and a failed or
 refused read all forget the last full page. A first visit still waits for the full page.
-Model groups and datasets need none of this: their reads keep one key through a rebuild,
-so their rows stay on screen.
+Dataset SE Analyze lists runs. Custom Model groups wait for the whole setup's trials.
 
 On a visible cold open from this split page, the first board status read
 waits up to one second for `benchmark_analyses` on the current stream.
 Otherwise the first ready frame can repeat the read. The subscription
 still catches up after a late ready and follows later report changes.
 
-## Model groups Metrics (2026-12-23)
+## Model groups in Analyze (2026-12-30)
 
-Metrics under Model groups opens the same way on custom benchmarks and datasets
-([STA-1034](https://linear.app/standard-environments/issue/STA-1034)). Once the
-summary names the setup, Metrics reads that setup's stored page from Zero and
-draws the board from it. The REST rows keep their own wait and still supply the
-trials for Task QA, SE Analyze and launches. A viewer with no stored page waits
-for REST as before. If the REST read fails or is refused, the board goes, and
-only a REST answer brings it back.
+On a custom benchmark, the summary names the setup. Analyze takes its whole
+stored page when it has a revision, is available and finished building,
+and both the row count and the number of distinct saved IDs match the total.
+Metrics can draw the lineup while the selected trials load. It asks Zero for
+the selected groups' trials, defaulting to the first group with graded attempts.
+Clearing the lineup requests no trials. SE Analyze needs the trials for every
+group to tell which runs span rows. Unfinished groups already appear in the list.
 
-On a custom benchmark, a lineup left before the REST rows arrive reaches Task QA
-as it does under Standard. Metrics reserves the groups with the stored page's
-revision. If Analyze closes first, Task QA reads every model group over REST and
-takes the reserved groups only when the revision matches. Dataset Analyze has no
-Task QA handoff, so it reserves nothing.
+A viewer without a usable page or evidence batch keeps the REST path
+([STA-881](https://linear.app/standard-environments/issue/STA-881)).
+Refresh rechecks the summary and skips a disabled rows query.
+[Task QA](../architectures/task-qa.md) can finish a pending selection after
+Analyze closes. Dataset Metrics still uses the stored page while waiting for
+REST to supply the rows ([STA-1034](https://linear.app/standard-environments/issue/STA-1034)).
+Dataset Analyze has no Task QA handoff, so it reserves nothing.
 
 ## The stored row's first delivery (2026-12-17)
 

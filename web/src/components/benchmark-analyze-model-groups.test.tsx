@@ -46,7 +46,7 @@ const EARLY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", LATE = "bbbbbbbb-bbbb-4bbb
 /** The model page as `/leaderboard/model-groups` answers it (`LeaderboardModelRow`): the recorded rows as two saved groups. */
 function modelPage() {
   const items = groupPage.items.map((row, i) => ({ ...row, model_group_id: i ? LATE : EARLY, model_group_name: i ? "Late window" : "Early window" }));
-  return { ...groupPage, group_id: null, partition_id: null, partitions: [], items, incomplete: [], total: items.length, revision: "sha256:models-revision" };
+  return { ...groupPage, group_id: null, partition_id: null, partitions: [], items, incomplete: [] as typeof items, total: items.length, revision: "sha256:models-revision" };
 }
 
 /** The Task QA handoff Analyze saved for this benchmark, or null. */
@@ -569,12 +569,178 @@ function holdModelRows(kind: "custom" | "dataset" = "custom", stored = true, pag
     const limit = Number(new URLSearchParams(path.split("?")[1]).get("limit"));
     return reads.at(-1)!.promise.then(/** Cut the rows to the asked limit, as the API does. */ (answer) => ({ ...answer, limit, items: (answer as typeof page).items.slice(0, limit) }));
   });
-  const parted = (rows: typeof page.items) => rows.map(/** Leave the row its trials' count and reference. */ ({ evidence, ...row }) => ({ ...row, evidence_count: evidence.length, evidence_part: "part" }));
+  /** The literal part name and digest recorded with a saved group. */
+  const reference = ({ model_group_id, evidence }: typeof page.items[number]) => ({
+    evidence_part: `["pageEvidence", "${SETUP}", "${model_group_id}"]`,
+    evidence_digest: createHash("sha256").update(JSON.stringify(evidence)).digest("hex"),
+  });
+  /** Repeat an unfinished group's reference in incomplete, as the stored Model page does. */
+  const parted = (rows: typeof page.items) => rows.map(({ evidence, ...row }) => ({ ...row, evidence_count: evidence.length, ...reference({ ...row, evidence }) }));
+  const parts = page.items.map(item => ({ boardId: FIRST, part: reference(item).evidence_part, digest: reference(item).evidence_digest, content: item.evidence }));
   const row = { settingsId: SETUP, page: { ...page, items: parted(page.items), incomplete: parted(page.incomplete), evidence_board_id: FIRST }, pageId: SETUP, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 };
   const table = kind === "custom" ? "analyze_model_stats" : "analyze_dataset_model_stats";
-  synced.zero = pageReplica(/** Answer only this owner's table. */ (args) => stored && "table" in args && args.table === table ? row : undefined);
-  return { page, reads };
+  const replica = pageReplica(/** Answer only this owner's table. */ (args) => stored && "table" in args && args.table === table ? row : undefined);
+  synced.zero = replica;
+  return { page, reads, parts, replica, row };
 }
+
+it("uses just the first attempted Model group for Task QA without a page GET", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { reads, parts, page } = holdModelRows();
+  synced.evidence = [parts[0]];
+  mount("custom");
+  await expectBothLineup();
+  expect(reads).toHaveLength(0);
+  await waitFor(() => expect(handoff()).toMatchObject({
+    grouping: "models", candidate_ids: [`group:${EARLY}`], evidence_digest: digestOf([page.items[0]]),
+  }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => path.includes("/model-groups/summary"))).toHaveLength(2));
+  expect(reads).toHaveLength(0);
+});
+
+it("skips a Model group with no attempts and replaces the checksum when a trial leaves", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const page = modelPage();
+  page.items[0] = {...page.items[0], evidence: [], completed_rounds: 0, covered_tasks: 0};
+  const { reads, parts, replica, row } = holdModelRows("custom", true, page);
+  synced.evidence = [parts[1]];
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({
+    candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([page.items[1]]),
+  }));
+  const content = page.items[1].evidence.slice(1);
+  const digest = createHash("sha256").update(JSON.stringify(content)).digest("hex");
+  const items = [row.page.items[0], {...row.page.items[1], evidence_count: content.length, evidence_digest: digest}];
+  act(() => {
+    const changed = {...parts[1], content, digest};
+    synced.publishEvidence([changed]);
+    replica.publish(() => ({...row, page: {...row.page, items}}));
+  });
+  await waitFor(() => expect(handoff()).toMatchObject({evidence_digest: digestOf([{...page.items[1], evidence: content}])}));
+  expect(reads).toHaveLength(0);
+});
+
+it("uses one fallback for an undelivered Model batch while disconnected", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { reads, parts, page, replica } = holdModelRows();
+  synced.evidence = [parts[0]];
+  mount("custom");
+  await expectBothLineup();
+  act(() => replica.disconnect());
+  expect(reads).toHaveLength(0);
+  synced.evidence = undefined;
+  fireEvent.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await act(async () => reads[0].resolve(page));
+  await screen.findByRole("row", { name: /Late window/ });
+  await drawn(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh" })));
+  expect(reads).toHaveLength(1);
+});
+
+it("resolves a saved board key against Model groups before asking for just its attempts", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:c${LATE.slice(0, 8)}`);
+  const { reads, parts, page } = holdModelRows();
+  synced.evidence = [parts[1]];
+  mount("custom");
+  await waitFor(() => expect(handoff()).toMatchObject({
+    candidate_ids: [`group:${LATE}`], evidence_digest: digestOf([page.items[1]]),
+  }));
+  expect(new URLSearchParams(location.search).getAll("model_lineup")).toEqual([`group:${LATE}`]);
+  expect(reads).toHaveLength(0);
+});
+
+it("keeps an empty Model lineup empty, then uses every group once for shared-run reports", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&model_lineup=");
+  const page = modelPage();
+  const [early, late] = page.items;
+  late.evidence = [{ ...late.evidence[0], group_id: early.evidence[0].group_id, included: false }];
+  late.completed_rounds = 0;
+  late.covered_tasks = 1;
+  page.incomplete = [late];
+  const { reads, parts } = holdModelRows("custom", true, page);
+  localStorage.setItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`, JSON.stringify({
+    grouping: "models", group_id: null, partition_id: null, revision: page.revision,
+    candidate_ids: [`group:${EARLY}`], analysis_ids: [], evidence_digest: digestOf([early]), preference: "models",
+  }));
+  synced.evidence = [];
+  mount("custom");
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`)).toBe("");
+  expect(reads).toHaveLength(0);
+  act(() => synced.publishEvidence([...parts].reverse()));
+  fireEvent.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  const controls = await screen.findAllByText("Analyze control");
+  expect(controls.map(control => JSON.parse(control.getAttribute("data-target")!))).toEqual(
+    [early, late].map(row => ({kind: "jobs", jobIds: [row.evidence[0].job_id], trialIds: row.evidence.map(item => item.trial_id).sort()})));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => path.includes("/model-groups/summary"))).toHaveLength(2));
+  expect(reads).toHaveLength(0);
+});
+
+it.each([403, 404])("retires a Model report on partial evidence loss and waits out a %i", async status => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { reads, parts, page, replica } = holdModelRows();
+  synced.evidence = parts;
+  mount("custom");
+  await expectBothLineup();
+  fireEvent.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  const href = await openLateModelReport();
+  act(() => replica.disconnect());
+  expect(screen.getByRole("link", { name: "Open complete SE Analyze report" })).toHaveAttribute("href", href);
+  act(() => replica.reconnect());
+  expect(reads).toHaveLength(0);
+  act(() => synced.publishEvidence(parts.slice(1)));
+  expect(shownModelRow("Late window")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Late window" })).toBeNull();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await drawn(async () => reads[0].reject(new CustomBenchmarkRequestError("Access refused", status)));
+  act(() => synced.publishEvidence(parts));
+  expect(shownModelRow("Late window")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  expect(shownModelRow("Late window")).toBeNull();
+  await act(async () => reads[1].resolve(page));
+  await waitFor(() => expect(shownModelRow("Late window")).toBeInTheDocument());
+  expect(screen.queryByRole("heading", { name: "Late window" })).toBeNull();
+});
+
+it("keeps an unavailable Model setup hidden when evidence arrives during a 409 retry", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { reads, parts, page } = holdModelRows();
+  mount("custom");
+  await expectBothLineup();
+  await drawn(async () => reads[0].reject(new CustomBenchmarkRequestError("Unavailable tasks", 409)));
+  await screen.findByText("Unavailable tasks");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  act(() => synced.publishEvidence(parts));
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  await act(async () => reads[1].resolve(page));
+  await expectBothLineup();
+});
+
+it.each([false, true])("withdraws the Model board and waits for one REST retry on return (Refresh in flight: %s)", async refreshing => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const { reads, parts, page, replica, row } = holdModelRows();
+  synced.evidence = parts;
+  mount("custom");
+  await expectBothLineup();
+  expect(reads).toHaveLength(0);
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await drawn(async () => reads[0].reject(new CustomBenchmarkRequestError("Access refused", 401)));
+  if (refreshing) {
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(reads).toHaveLength(2));
+  }
+  await drawn(async () => replica.publish(() => row));
+  expect(reads).toHaveLength(2);
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  await act(async () => reads[1].resolve(page));
+  await expectBothLineup();
+});
 
 it.each(["custom", "dataset"] as const)("draws a %s's model board from its stored page while the REST rows are pending", /** Only a custom benchmark hands its rows' trials to Task QA. */ async (kind) => {
   window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=public" : ""}`);
