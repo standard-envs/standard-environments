@@ -116,6 +116,7 @@ class _ArtifactRefError(ValueError):
     """A validation failure tied to one artifact reference."""
 
     def __init__(self, message: str, artifact_ref: str | None) -> None:
+        """Keep the message plain and remember the reference it belongs to."""
         super().__init__(message)
         self.artifact_ref = artifact_ref
 
@@ -811,10 +812,11 @@ def _analysis_indexes(
 ) -> tuple[_AnalysisIndex, ...]:
     singular = run.get("analyze_job")
     plural = run.get("analyze_jobs")
+    singular_ref = singular if isinstance(singular, str) else None
     if singular is not None and plural is not None:
         raise _ArtifactRefError(
             "accepted run has both analyze_job and analyze_jobs",
-            singular if isinstance(singular, str) else None,
+            singular_ref,
         )
     if singular is not None:
         values: list[object] = [singular]
@@ -827,12 +829,12 @@ def _analysis_indexes(
     if any(not isinstance(value, str) for value in values):
         raise _ArtifactRefError(
             "analyzer job references must be strings",
-            singular if isinstance(singular, str) else None,
+            singular_ref,
         )
     if len(values) != len(set(cast(list[str], values))):
         raise _ArtifactRefError(
             "analyzer job references must be unique",
-            singular if isinstance(singular, str) else None,
+            singular_ref,
         )
     trial_ids: set[UUID] = set()
     indexes: list[_AnalysisIndex] = []

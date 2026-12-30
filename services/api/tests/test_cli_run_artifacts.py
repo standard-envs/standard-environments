@@ -2226,6 +2226,22 @@ def test_escaping_analyze_jobs_entry_reports_that_entry(tmp_path: Path) -> None:
     assert issue.artifact_ref == escaped
 
 
+def test_symlinked_analyze_job_reports_its_own_ref(tmp_path: Path) -> None:
+    """A symlink that leaves the jobs root is blamed on the analyzer ref."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    outside = tmp_path / "outside-analyze"
+    (jobs_root / "example/analyze/run-1").rename(outside)
+    (jobs_root / "example/analyze/run-1").symlink_to(outside, target_is_directory=True)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "artifact reference escapes its configured root"
+    assert issue.artifact_ref == "jobs/example/analyze/run-1"
+
+
 def test_missing_analyzer_ref_keeps_the_source_job_ref(tmp_path: Path) -> None:
     """A run with no analyzer reference stays anchored to its source job."""
     catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
