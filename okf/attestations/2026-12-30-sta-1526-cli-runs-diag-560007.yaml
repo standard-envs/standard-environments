@@ -1,0 +1,7 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "grok/sta-1526-cli-runs-diag"
+  at: "2026-12-30T19:36:24.816623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run_evidence_invalid, artifact_ref and analyze_job: no sentence states which reference a run_evidence_invalid diagnostic names. Read lines 809-860 (selected-trials and analyzer rules) and 623-656 (cli-runs projection); the rest was not re-read."
+  details: "Analyzer-ref validation failures now name the failing analyzer ref in the diagnostic; no claim in the note changes."
