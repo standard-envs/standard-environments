@@ -2133,6 +2133,14 @@ public `digest`, the lineup's `model_name`, and `seats` and `lineup_digest` in `
 It keeps the private records out of the parts and skips pairs whose changed seat
 fails the seat name checks above.
 
+For substitutions, the build takes the first 200 complete team configurations
+with planned seat hints in ascending board key order. It sends their full trial
+lists to the scored input query. This limits the search to at most 19,900 possible
+pairs. It visits matching setup groups by their first eligible key and pairs within
+each group in key order, stopping after 200 matches across the board. A later
+configuration or pair can therefore be absent even when it would qualify.
+The limits do not apply to role appearances or seat rollups.
+
 For each of `reward`, `cost_usd` and `wall_seconds`, a task counts if both configurations
 have the same nonempty set of scored versions and at least one finite value for each
 version. The build averages the values within each version, then gives each version

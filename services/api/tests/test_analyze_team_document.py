@@ -949,3 +949,38 @@ async def test_substitutions_do_not_reveal_a_hidden_seat(
         seats["/private/data/worker"] = seats.pop("worker")
     doc = await _comparison_board(monkeypatch, records)
     assert doc["team_roles"]["matched_substitutions"] == []
+
+
+@pytest.mark.asyncio
+async def test_match_inputs_keep_whole_configs_in_key_order() -> None:
+    """Keep every trial of the first 200 planned teams without cutting other rollups."""
+    items = []
+    for i in reversed(range(201)):
+        rec = _trial_team(str(i))
+        item = _leaderboard_row(
+            config_id=f"sha256:{i:08x}" + "0" * 56,
+            harness=rec["harness"],
+            model_name=rec["model_name"],
+            provider=rec["model_provider"],
+            trial_id=UUID(int=i + 1),
+            agent_options=rec["agent_options"],
+        )
+        items.append(item)
+    extra = SimpleNamespace(**vars(items[-1].evidence[0]))
+    extra.trial_id = uuid4()
+    items[-1].evidence.append(extra)
+    chosen = analyze_stats._selection(items)
+    rows = [_row_ns({"config": "c000000c8", "seat_name": "worker"})]
+    session = _RecordingSession({q.TEAM_SEATS: rows})
+    sections = await analyze_stats._team_sections(
+        cast(Any, session), chosen, values=[], has_team_tag=True, has_steps=False
+    )
+    assert sections and sections["team_seats"][0]["config"] == "c000000c8"
+    assert len(sections["team_meta"]) == 201
+    inputs = session.params[session.sqls.index(q.TEAM_MATCH_INPUTS)]
+    expected = [(f"c{i:08x}", str(UUID(int=i + 1))) for i in reversed(range(200))]
+    assert list(zip(inputs["configs"], inputs["trials"], strict=True)) == [
+        *expected,
+        ("c00000000", str(extra.trial_id)),
+    ]
+    assert "configuration" not in chosen["team_options"]["c000000c8"]

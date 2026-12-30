@@ -7,11 +7,14 @@ import json
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
+import pytest
 import sqlglot
 from sqlglot import exp
 from sqlglot.executor import execute
 
+from ge_api.leaderboard_serialization import public_configuration
 from ge_api.services import analyze_queries as q
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -23,8 +26,10 @@ from ge_api.services.analyze_parts import (
     format_parts_digest,
     split,
 )
+from ge_api.services.analyze_statistics import TrialValue
 from ge_api.services.analyze_team import (
     FORBIDDEN_SEAT_FIELDS,
+    _matched_substitutions,
     build_config_team_meta,
     build_team_roles,
     build_team_seat_tasks,
@@ -34,6 +39,7 @@ from ge_api.services.analyze_team import (
     select_seat_task_budget,
     workflow_modes,
 )
+from ge_api.services.evaluation_config import team_lineup
 
 
 def _base_document() -> dict[str, Any]:
@@ -870,3 +876,52 @@ def test_seat_maps_keep_private_names_in_overflow() -> None:
     (seat,) = format_team_seats([key], maps)
     assert seat["mcp_servers"] == {"docs": 3}
     assert seat["mcp_servers_other"] == {"other_calls": 6, "other_count": 3}
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_substitutions_bound_candidates_and_matches_across_groups(sparse: bool) -> None:
+    """Cap the dense result across groups and stop sparse boards at the same keys."""
+    options = {}
+    rows = []
+    values = []
+    for i in reversed(range(201)):
+        key, trial = f"c{i:08x}", str(UUID(int=i + 1))
+        lineup = team_lineup({"worker": {"cli": "codex", "model": str(i)}})
+        assert lineup is not None
+        seats, digest = lineup
+        record = {
+            "model_provider": "team-harness",
+            "model_name": digest,
+            "harness": "team-harness",
+            "harness_version": str(i // 20 if not sparse and i < 40 else min(i, 199)),
+            "reasoning_effort": "high",
+            "agent_options": {"seats": seats, "lineup_digest": digest},
+        }
+        public = public_configuration(record, [], levels=())
+        options[key] = {
+            "configuration": public.model_dump(mode="json", exclude={"digest"})
+        }
+        rows.append(
+            {
+                "config": key,
+                "evaluation_config": record,
+                "task_versions": [["org/t", 1]],
+                "trial_versions": {trial: 1},
+            }
+        )
+        values.append(TrialValue(key, "org/t", "reward", 0.5, trial))
+
+    matches = _matched_substitutions(options, rows, values)
+    if sparse:
+        # The only compatible pair includes the 201st configuration.
+        assert not matches
+        return
+    assert len(matches) == 200
+    assert (matches[0]["config_a"], matches[0]["config_b"]) == (
+        "c00000000",
+        "c00000001",
+    )
+    assert (matches[-1]["config_a"], matches[-1]["config_b"]) == (
+        "c00000014",
+        "c0000001e",
+    )

@@ -6,6 +6,7 @@ import math
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
+from heapq import nsmallest
 from itertools import combinations
 from statistics import fmean
 from typing import Any
@@ -30,6 +31,10 @@ FORBIDDEN_SEAT_FIELDS = frozenset({"startup_error", "trajectory_path", "trace_di
 #: Board-wide seat-metadata cap in `["board"]` (2026-12-30: 32x1,024 planned seats
 #: serialized 8.36 MB; 1,000 covers 20x11 boards 4.5x over while staying ~180 KiB).
 MAX_BOARD_META_SEATS = 1_000
+#: 2026-12-30: 500 lineups produced 124,750 pairs and a 20.4 MB role part.
+#: Bound candidate work before pairing and stored matches across setup groups.
+MAX_MATCH_CONFIGS = 200
+MAX_MATCHED_SUBSTITUTIONS = 200
 #: Max characters per `configurations[*].team.lineup_label` (2026-12-30: bounds
 #: full-roster labels in `["board"]` across multi-config launches).
 MAX_LINEUP_LABEL_CHARS = 256
@@ -522,7 +527,7 @@ def _matched_substitutions(
     seats: dict[str, dict[str, bytes]] = {}
     versions: dict[tuple[str, str], set[int]] = defaultdict(set)
     trial_versions: dict[str, dict[str, int]] = defaultdict(dict)
-    for key in sorted(records.keys() & team_options.keys()):
+    for key in nsmallest(MAX_MATCH_CONFIGS, records.keys() & team_options.keys()):
         public = _identity(team_options[key].get("configuration"), public=True)
         if public is None:
             continue
@@ -593,6 +598,8 @@ def _matched_substitutions(
                         "metrics": metrics,
                     }
                 )
+                if len(matches) == MAX_MATCHED_SUBSTITUTIONS:
+                    return matches
     return matches
 
 

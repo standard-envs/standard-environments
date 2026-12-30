@@ -98,7 +98,8 @@ they were.
      `startup_error` from a viewer who does not own the run.
    - A substitution compares team results when one seat changes and the remaining setup
      and scored task versions agree. The build checks the scored records privately because
-     the public configuration omits the environment.
+     the public configuration omits the environment. Each board considers up to 200
+     configurations for substitutions and stores up to 200 matches.
    - For retained seats, PostgreSQL selects up to 15 skill names and 15 MCP servers
      per eligible summary, then per seat and configuration. It recounts them and totals
      the rest. The [board rules](../architectures/analyze-board.md#stored-as-parts)

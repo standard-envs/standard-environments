@@ -13,6 +13,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
+from heapq import nsmallest
 from math import fsum
 from statistics import fmean, median, stdev
 from typing import Any, cast
@@ -139,6 +140,7 @@ from ge_api.services.analyze_statistics import (
     mean_interval,
 )
 from ge_api.services.analyze_team import (
+    MAX_MATCH_CONFIGS,
     build_team_sections,
     extract_team_option,
     select_seat_task_budget,
@@ -495,6 +497,7 @@ def _selection(
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
     row_ids: dict[str, str] = {}
     team_options: dict[str, dict[str, Any]] = {}
+    match_candidates: dict[str, BenchmarkLeaderboardRow] = {}
     runs: set[UUID] = set()
     row_runs: dict[str, set[str]] = {}
     digests: dict[str, list[str]] = {}
@@ -516,9 +519,7 @@ def _selection(
         if (team_opt := extract_team_option(row, included_digests)) is not None:
             team_options[key] = team_opt
             if team_opt["seats"]:
-                team_opt["configuration"] = cfg.model_dump(
-                    mode="json", exclude={"digest"}
-                )
+                match_candidates[key] = row
         harness, harness_version, effort_label = _included_labels(row, included_digests)
         meta.append(
             {
@@ -566,6 +567,11 @@ def _selection(
             trial_runs.append([str(evidence.group_id), str(evidence.job_id)])
             runs.add(evidence.group_id)
             mine_runs.add(str(evidence.group_id))
+    for key in nsmallest(MAX_MATCH_CONFIGS, match_candidates):
+        cfg = match_candidates[key].configuration
+        team_options[key]["configuration"] = cfg.model_dump(
+            mode="json", exclude={"digest"}
+        )
     return {
         "configs": configs,
         "trials": trials,
@@ -1114,10 +1120,22 @@ async def _team_sections(
                 dict(r._mapping)
                 for r in await session.execute(sa.text(q.TEAM_SEAT_MAPS), binds)
             ]
-            if sum("configuration" in opt for opt in team_options.values()) >= 2:
+            candidates = {
+                k for k, opt in team_options.items() if "configuration" in opt
+            }
+            if len(candidates) >= 2:
+                # Keep whole lineups so mixed setups remain detectable.
+                configs, trials = [], []
+                for key, trial in zip(binds["configs"], binds["trials"], strict=True):
+                    if key in candidates:
+                        configs.append(key)
+                        trials.append(trial)
                 match_rows = [
                     dict(r._mapping)
-                    for r in await session.execute(sa.text(q.TEAM_MATCH_INPUTS), binds)
+                    for r in await session.execute(
+                        sa.text(q.TEAM_MATCH_INPUTS),
+                        {"configs": configs, "trials": trials},
+                    )
                 ]
             role_rows = [
                 dict(r._mapping)
