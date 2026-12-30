@@ -42,14 +42,22 @@ grants do not allow.
    the tables that changed, and no others. The next converge revokes both.
 3. **The launcher opens Zero's schema.** At each start, as the schema's owner, it turns on
    `ddlDetection` when the schema is at the version the pinned Zero writes, and off otherwise,
-   because Zero's upgrade fails under this login with it on. With it on, it grants the migrator
+   because Zero's upgrade fails under this login with it on. At that version it grants the migrator
    `USAGE` on `ge_display_0`, `SELECT, UPDATE` on `publishedSchema` and `SELECT` on
    `shardConfig`. These stay granted. The tables hold no user data, but `publishedSchema` holds
    the secret Zero checks on each announced change, which `update_schemas()` reads as its caller.
 4. **Everything else copies afresh.** A removal, or a schema the launcher has not
    opened, moves the generation and notifies as before.
-5. **The generation alone marks a replica.** The launcher no longer compares a digest of the
+5. **A change nobody announced copies afresh.** With detection on, Zero does not compare the
+   publication itself, and crashes at every start on the first row of a table it does not know.
+   So at each start the launcher compares the published table and column names with Zero's
+   stored list and with the list each replica was copied with. When none matches, it sets
+   `resetRequired` in `"ge_display_0/cdc"."replicationConfig"`, the flag Zero itself sets to
+   copy afresh, and stores the list as it stands. Converge stores it too after a full-copy
+   change, so the launcher does not take that for an unannounced one.
+6. **The generation alone marks a replica.** The launcher no longer compares a digest of the
    table list, which an addition changes.
+7. **An error while opening the schema is logged.** Zero starts without it.
 
 ## Alternatives considered
 
@@ -63,8 +71,14 @@ grants do not allow.
 - An addition in the release that first ships this still copies every table, since Migrate runs
   before the launcher that opens the schema. So does one after a Zero upgrade that changes its
   schema version, until the launcher has started once more.
-- A migration run before a copy finishes takes the permissions back, so Zero cannot retry that
-  copy if it fails.
+- A migrate run takes the permissions back even if the copy has not started or has to retry.
+  The added data then stays missing while the rest of sync runs, until the generation moves
+  (`okf/runbooks/approved-database-migrations.md` has the statements). Measured at 100,000 rows
+  on 2026-12-30: still missing after 20 s, and whole 7 s after the generation moved.
+- The first Zero upgrade that changes its schema version copies every table once when an
+  addition was applied in place before it: detection is off for that start, and Zero compares
+  the publication with the list the replica was first copied with. Seen with a launcher pinned
+  to another version; a real upgrade was not tested.
 - Converge changes privileges after the `ALTER`. Granting first deadlocked with an autovacuum
   on the same table (2026-12-30).
 - Cloud SQL and a blue/green swap that restores a backup were not tested before the merge.
