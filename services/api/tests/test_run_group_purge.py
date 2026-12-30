@@ -340,13 +340,18 @@ async def test_controls_keep_the_audit_cost_out_of_shared_storage(
     )
     stored = RunGroupSummary(group_id=group.group_id)
     session = AsyncMock()
-    session.get_one.return_value = group
-    session.get.return_value = stored
-    session.scalar.return_value = purged
+    rows = {
+        (RunGroup, group.group_id): group,
+        (RunGroupSummary, group.group_id): stored,
+    }
+    session.get.side_effect = lambda model, key, **kw: rows[model, key]
+    session.scalar.side_effect = lambda query: any(
+        passes(job, query.selected_columns[0].element.element)
+        for job in (removed, live)
+    )
     session.execute.side_effect = lambda query: _calculation(jobs, query)
     session.add = MagicMock()
-    [audit] = await run_groups._calculated_reads(session, (group,), principal=OWNER)
-    answer = await summaries.store_answer(session, audit)
+    answer = await summaries.store_answer(session, group.group_id, OWNER)
     assert answer.cost_usd == 12
     assert (
         answer.retained_metrics and answer.retained_metrics.known_prompt_tokens == 130

@@ -4382,9 +4382,10 @@ At gateway-seat activation, an unknown package tier uses the activated seats'
 API-key funding.
 
 Launch and comparison write the first row in their own request. Cancel, pause and resume commit,
-then `store_answer` takes the group's summary lock, reads what they answer and stores it, so the
-actor's next read shows their own change. A pass that committed first is read and not written
-over (2026-12-30, STA-1149). That write leaves an ask, which brings the next pass. Everything else
+then `store_answer` takes the group's summary lock before reading the actor's answer.
+This keeps a control from overwriting a newer pass with an older read (2026-12-30, STA-1149).
+After a purge it stores a separate shared calculation and returns the actor's audit read.
+That write leaves an ask, which brings the next pass. Everything else
 arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
 writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
 other. An insert or delete asks once per group per statement (a transition table), and an
@@ -4560,7 +4561,7 @@ predicates evaluate that benchmark's visibility and read-share grants.
 Each context still excludes owner-only trial evidence and private skill-job evidence.
 On Docker, GKE and GCP Batch, owner deletion and operator purge remove the old summary
 under the group lock in the deletion transaction. The job update asks the worker to
-rebuild it. A control response after a purge also stores a fresh shared calculation.
+rebuild it.
 The shared calculation skips purged executions, including jobs without trials, when
 checking access and computing children and totals. Shared history skips them before
 counting and paging and omits a purged predecessor's id. The group's launch settings

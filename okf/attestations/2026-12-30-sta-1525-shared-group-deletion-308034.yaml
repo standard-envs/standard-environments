@@ -172,3 +172,17 @@
   status: pass
   method: "Checked affected newer-version passages against settled_failed_or_void_tasks, _newer_versions, store_run_group, newer_version_task_ids, _newer_versions_request, campaign-join.tsx and the Campaigns and Retry and rerun guides. Other sections were not rechecked."
   details: "The shared campaign count excludes purged failures. A failed slot can still qualify for an authorized rerun."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T04:27:29.435195Z"
+  kind: reread
+  status: pass
+  method: "Checked the control and purge passages against store_answer, _has_purge, discard_job_summaries, refresh_group and the activity foreign key and trigger in 20261230_run_group_activity.py. Other sections were not rechecked."
+  details: "After a purge the locked control stores a shared calculation. Removing a custom benchmark summary also removes its activity row."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1525"
+  at: "2026-12-30T04:27:29.435195Z"
+  kind: reread
+  status: pass
+  method: "Checked the control and purge passages against store_answer, _has_purge, discard_job_summaries, refresh_group and the activity foreign key and trigger in 20261230_run_group_activity.py. Other sections were not rechecked."
+  details: "After a purge the locked control stores a shared calculation. Removing a custom benchmark summary also removes its activity row."

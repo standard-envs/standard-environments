@@ -2363,6 +2363,9 @@ async def fail_fast_queued_run_group_siblings(
 def _target_representative_job_subquery(group_ids: tuple[UUID, ...]) -> sa.Subquery:
     """One initial job id per `(group_id, target_ordinal)` so retry children never
     mask another target's launch configuration."""
+    # Review finding (filter purged launches) shown invalid: switching the initial
+    # job can change the target's launch judge. Effort and funding type are launch
+    # labels too. The overlay stays in detail behind group_viewer_owns.
     return (
         sa.select(
             RunGroupAttemptSlot.group_id,
