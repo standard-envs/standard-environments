@@ -943,6 +943,8 @@ through the editor return link.
 
 The Hub guide (`tasks`, `docs_seed/tasks.json`) also describes pre-activation Loop settings staging, standalone `/settings`, workflow and lane `Settings` links and lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) while refinement is off, and explicit `Send saved settings` handoff with `staged_left` Clear actions once refinement is on (STA-1777).
 
+Its Live workflow runs section explains how to follow an agent's sessions and check how many sessions have a price (STA-1935).
+
 Its My benchmarks section describes live list updates, the explicit share rule for Shared with me and Retry for a failed list read (STA-1922).
 
 Its round eval form section describes the MAC team editor, including the linked
