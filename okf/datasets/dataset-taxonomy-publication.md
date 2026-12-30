@@ -982,7 +982,12 @@ remain unchanged.
 
 `GET /datasets/{id}/analyze/status?settings_id=&include_refusal=true` returns the
 [setup refusal result](../architectures/analyze-board.md#reading-a-board) when a
-readable stored setup covers a trial the viewer cannot read.
+readable stored setup covers a trial the viewer cannot read. Since STA-1034-G4
+([ADR-0125](../adrs/adr-0125-authorized-analyze-board-grants.md)), `/datasets/{id}/analyze`
+and `/datasets/{id}/analyze/status` also read `analyze_board_grants` / `analyze_board_states`
+(`owner_kind = 'dataset'`, priority order `(priority ASC, key ASC)`) before falling back to
+`_checked_dataset_board`, and `/datasets/{id}/analyze/status` accepts `include_pending=true`
+to return `{"kind": "pending"}` while an authorized dataset grant is owed.
 
 ## Leaderboard groups on a public dataset (2026-10-28)
 
