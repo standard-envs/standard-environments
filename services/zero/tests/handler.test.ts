@@ -676,6 +676,30 @@ test('the stored role reaches the org queries, so a lab viewer gets none', /** T
     condition.type === 'correlatedSubquery' && condition.related?.subquery.table === 'org_members'), 'a contributor must get the membership query');
 });
 
+test('own and shared benchmark lists keep the authenticated audience and REST order', async () => {
+  const own = 'customBenchmarks.own';
+  const shared = 'customBenchmarks.shared';
+  const ask = [own, shared].map(/** Request each list without a client-supplied identity. */ name => ({name, args: {}}));
+  for (const [role, keys] of [['contributor', [...KEYS, `bench:${benchmarkId}`]], ['admin', ['audience:evidence', `user:${ACCOUNT}`]]] as const) {
+    const held = [...keys];
+    const {asts: [owned, received]} = await runsAsts(ask, held, access(held, role));
+    for (const ast of [owned, received]) {
+      assert.equal(ast.table, 'custom_benchmarks');
+      requireScalar(ast, 'archived_at', 'IS', null);
+      requireScalar(requireExists(ast, 'custom_benchmark_keys', ['benchmark_id'], ['benchmark_id']), 'key', 'IN', held);
+      assert.deepEqual(ast.orderBy?.slice(0, 2), [['updated_at', 'desc'], ['name', 'asc']]);
+      assert.ok(!conjuncts(ast.where).some(/** A deleting row still belongs to the REST list until it is archived or removed. */ condition =>
+        condition.left?.name === 'deletion_started_at'));
+    }
+    requireScalar(owned, 'owner_id', '=', ACCOUNT);
+    requireScalar(received, 'owner_id', '!=', ACCOUNT);
+    requireScalar(requireExists(received, 'custom_benchmark_shares', ['benchmark_id'], ['benchmark_id']), 'user_id', '=', ACCOUNT);
+  }
+  for (const name of [own, shared]) {
+    assert.equal((await handleRequest(request(name, {userId: 'someone-else'}), unread)).status, 400);
+  }
+});
+
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the viewer\'s stored keys and nothing else', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`, `bench:${benchmarkId}`];
@@ -715,6 +739,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.rounds', args: {benchmarkId}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
+    {name: 'customBenchmarks.own', args: {}}, {name: 'customBenchmarks.shared', args: {}},
     {name: 'customBenchmarks.members', args: {benchmarkId, limit: 50}},
     {name: 'customBenchmarks.memberCount', args: {benchmarkId}},
     {name: 'customBenchmarks.memberForkFacts', args: {benchmarkId, taskIds: [taskId]}},

@@ -445,6 +445,8 @@ shared organization, and more than one of the three is a 422. Reads carry `owner
 meaning Edit and Share access while published; `locked` says the fields and members are frozen, and a
 client reads it before offering a change.
 
+In Hub, Zero updates My benchmarks and Shared with me on writes. Shared with me requires an explicit grant, including for admins, and a revoked share leaves the list. Both lists keep a benchmark during deletion until it is archived or removed. The browser reads the same list over REST during a Zero fallback. The organization list and the Task QA refinement launch picker still read from REST.
+
 Forking into a published benchmark is a separate 409 for every writer, including admins.
 The fork dialog uses `visibility` because admins can edit a published benchmark while
 `locked` is false. See [Forking](#forking).
@@ -1700,7 +1702,7 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   Selected versions from the Evaluations table and Forks run as a custom benchmark: one
   holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created holding them
   by one `POST /custom-benchmarks` that carries `tasks` (ui-lab-consoles.md). A create
-  refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
+  updates the live list or invalidates its REST fallback, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. A pending custom benchmark creation locks
   the selection launcher. A busy selection locks Create custom benchmark.
   The create form's Repository choice lists each eval set (each `se.toml`) of the
