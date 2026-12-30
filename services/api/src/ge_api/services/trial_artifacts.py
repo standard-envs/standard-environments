@@ -1351,19 +1351,19 @@ def agent_paths(
 
 def _folder_paths(opened: int, folder: str, budget: ReadBudget | None) -> Iterator[str]:
     """The path of each file under the *opened* folder. Each entry is charged before the
-    next one is read, a folder also for its own listing."""
+    next one is read, a folder that is listed too also for that."""
     below: list[str] = []
+    deeper = folder.count("/") + 1 < _MAX_RUN_DEPTH
     with os.scandir(opened) as entries:
         for entry in entries:
             nested = entry.is_dir(follow_symlinks=False)
             if budget is not None:
-                budget.take(LIST_NAME_BYTES + LIST_FOLDER_BYTES * nested)
-            if nested:
-                below.append(entry.name)
-            else:
+                listed = nested and deeper
+                budget.take(LIST_NAME_BYTES + LIST_FOLDER_BYTES * listed)
+            if not nested:
                 yield f"{folder}/{entry.name}"
-    if folder.count("/") + 1 >= _MAX_RUN_DEPTH:
-        return
+            elif deeper:
+                below.append(entry.name)
     for name in below:
         with suppress(OSError):
             inner = os.open(name, _directory_flags(), dir_fd=opened)

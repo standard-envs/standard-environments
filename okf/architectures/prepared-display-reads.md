@@ -231,9 +231,10 @@ row is stored, and each seat's row has no figures. The same holds when the listi
 - One preparation reads at most 128 MiB of call logs and session files (`READ_BYTES`), every call log before any
   session, and a step's files in the order of their names. The listing counts too (`agent_paths`): 16 bytes for each name
   under `agent/` and `steps/`, charged before the next one is read, and on a local disk 512 more for a folder. There it
-  follows no link and stops 16 folders deep, as the run folder does. A file counts as at least 64 KiB, and pricing a
-  logged call as 1 KiB. Past that, a session or log counts as one that cannot be read. One file may have 64 MiB
-  (`MAX_METRIC_FOLD_BYTES`).
+  follows no link and stops 16 folders deep, as the run folder does. A listing also counts as one that
+  spends the budget when it finds more than 65,536 hub logs and session files (`MAX_LISTED_FILES`), on any lane. A file
+  counts as at least 64 KiB, and pricing a logged call as 1 KiB. Past the budget, a session or log counts as one that
+  cannot be read. One file may have 64 MiB (`MAX_METRIC_FOLD_BYTES`).
 - LiteLLM's bundled list prices a call before OpenRouter's flat one does. No list prices a call of a model that
   the first one knows when the call lacks what its rates need: a cached or written count that has its own rate,
   the prompt of each request when their sum passes a long-context limit, or the time of an off-peak price where

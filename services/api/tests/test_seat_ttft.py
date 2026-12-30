@@ -296,6 +296,23 @@ def test_files_are_listed_in_one_order_wherever_they_are_kept() -> None:
     assert [*listed.items()] == [("a", names), ("b", names)]
 
 
+def test_a_listing_keeps_no_more_than_65_536_sessions() -> None:
+    """Two for each of the 32,768 pairs of a step and a seat that a trial may hold."""
+    trial = PurePosixPath("trial")
+    entries: dict[str, Any] = {"trial/agent/other.txt": None}
+    entries |= dict.fromkeys(
+        f"trial/agent/sessions/rollout-{n}.jsonl" for n in range(65_536)
+    )
+    tree = StoredTree(LocalFileStorage(Path("unused")), entries)
+    resolved = ResolvedTrialArtifacts(uuid4(), trial, trial, "codex", tree)
+    pattern = session_ttft.SESSION_READERS["codex"].pattern
+    listed = agent_files.list_agent_files(resolved, pattern, ReadBudget(1 << 26))
+    assert len(listed[""]) == 65_536
+    entries["trial/steps/one/agent/sessions/rollout-a.jsonl"] = None
+    with pytest.raises(TooLarge):
+        agent_files.list_agent_files(resolved, pattern, ReadBudget(1 << 26))
+
+
 def test_a_local_listing_is_charged_for_each_folder_and_goes_no_deeper_than_a_run(
     tmp_path: Path,
 ) -> None:
