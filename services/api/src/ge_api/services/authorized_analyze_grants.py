@@ -58,9 +58,6 @@ async def evaluate_resolved_board(
     resolved: analyze_stats.ResolvedBenchmarkBoard,
 ) -> tuple[analyze_stats.Checked | None, bool]:
     """Run viewer-specific authorization and hidden-task checks on a resolved board."""
-    # A pending request may select a different marked partition; never grant it here.
-    if resolved.stored.board_id != row.board_id:
-        return None, resolved.pending
     try:
         checked = await analyze_stats._authorize_benchmark_board(
             session, viewer, benchmark, resolved
@@ -70,7 +67,10 @@ async def evaluate_resolved_board(
     # Review finding (r4961984141, no-trial task_ids unchecked) shown invalid:
     # `*checked` passes `compared` to `_status`, `_document`/`q.TASKS` carry
     # covered-trial tasks only, and REST `_served` / `zero_readable_boards` match.
-    main, judge, _, _ = checked
+    main, judge, _, pending = checked
+    # A pending request may select a different marked partition; never grant it here.
+    if main.board_id != row.board_id:
+        return None, pending
     trials = {*main.trial_ids, *(judge.trial_ids if judge else ())}
     hidden, _ = await analyze_stats._hidden_tasks(
         session, viewer, trials, benchmark.benchmark_id

@@ -220,7 +220,10 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["model", "pending_partition", "removed_setup"])
+@pytest.mark.parametrize(
+    "case",
+    ["model", "pending_partition", "pending_partition_unauthorized", "removed_setup"],
+)
 async def test_authorized_answers_model_board_and_pending_partition(
     case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,7 +286,7 @@ async def test_authorized_answers_model_board_and_pending_partition(
     async def execute(statement: Any) -> list[tuple[Any, ...]]:
         """Return group or model row tuples matching the parameterized case."""
         is_model = "analyze_model_stats" in str(statement)
-        if case == "pending_partition":
+        if case.startswith("pending_partition"):
             return [] if is_model else [(requested, benchmark, owner)]
         return [(model, benchmark, owner)] if is_model else []
 
@@ -301,13 +304,25 @@ async def test_authorized_answers_model_board_and_pending_partition(
     monkeypatch.setattr(
         analyze_stats, "_hidden_tasks", AsyncMock(return_value=({}, {}))
     )
-    monkeypatch.setattr(analyze_stats, "viewer_reads_all", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        analyze_stats,
+        "viewer_reads_all",
+        AsyncMock(
+            side_effect=lambda _s, p, *_a: (
+                p.user_id == owner.user_id
+                if case == "pending_partition_unauthorized"
+                else True
+            )
+        ),
+    )
     _status_inputs(
         monkeypatch,
-        model.board_id if case != "pending_partition" else fallback.board_id,
+        model.board_id
+        if not case.startswith("pending_partition")
+        else fallback.board_id,
     )
 
-    if case == "pending_partition":
+    if case.startswith("pending_partition"):
         owner_stub = SimpleNamespace(definitions=AsyncMock(return_value=[]))
         monkeypatch.setattr(analyze_stats, "benchmark_owner", lambda _: owner_stub)
         monkeypatch.setattr(analyze_stats, "saved_groups", lambda _: [requested])
@@ -319,9 +334,10 @@ async def test_authorized_answers_model_board_and_pending_partition(
             session, [requested.board_id]
         )
         assert not grants
+        expected_admin_wait = case == "pending_partition"
         assert {(s.key, s.priority, s.waiting, s.is_default) for s in states} == {
             ("user:owner", 1, True, False),
-            (EVIDENCE_KEY, 2, True, False),
+            (EVIDENCE_KEY, 2, expected_admin_wait, False),
         }
         return
 
