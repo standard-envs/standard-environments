@@ -927,6 +927,43 @@ def test_verified_build_cli_checks_exact_artifact_and_markers(
     assert result["sandbox_recipe_tree"] == "d" * 40
 
 
+def test_verified_public_build_checks_public_proof_without_reader_token(
+    monkeypatch,
+) -> None:
+    """verified_public_build checks Build + public CI marker without private access."""
+    import subprocess
+
+    module = _load()
+    responses = _verified_build_responses()
+    called: list[str] = []
+
+    def api(argv, **kwargs):
+        """Serve public API responses only and forbid private repository calls."""
+        path = argv[argv.index("api") + 1]
+        called.append(path)
+        assert not path.startswith("repos/owner/cloud/"), path
+        assert kwargs["env"]["GH_TOKEN"] == "public-fixture"
+        return subprocess.CompletedProcess(argv, 0, responses[path])
+
+    monkeypatch.setenv("GH_TOKEN", "public-fixture")
+    monkeypatch.delenv("HOSTED_READER_TOKEN", raising=False)
+    monkeypatch.setattr(module.subprocess, "run", api)
+
+    result = module.verified_public_build("owner/ge", "owner/cloud", "14-2")
+    assert result["pair"] == _checked_pair()
+    assert result["run_number"] == 3
+    assert result["sandbox_recipe_tree"] == "d" * 40
+    assert called
+
+    pub_check = _checked_pair()["public"]["check_run_id"]
+    bad_pub_key = f"repos/owner/ge/actions/runs/{pub_check}"
+    responses[bad_pub_key] = json.dumps(
+        {**json.loads(responses[bad_pub_key]), "conclusion": "failure"}
+    ).encode()
+    with pytest.raises(ValueError, match="public CI marker"):
+        module.verified_public_build("owner/ge", "owner/cloud", "14-2")
+
+
 @pytest.mark.parametrize(
     "bad",
     ["attempt", "digest", "commit", "image", "duplicate", "private", "head", "missing"],

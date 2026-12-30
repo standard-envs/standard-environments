@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3/sta-1845-5-sandbox-bake-dispatch"
+  at: "2026-12-30T03:24:32.370752Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read okf/runbooks/main-vm.md:720-727 against scripts/hosted_build_record.py:349-377; verified --verified/verified_build behavior is unchanged while delegating public Build and public CI marker verification to verified_public_build. Did not re-read the rest of okf/runbooks/main-vm.md."
+  details: "Exposed verified_public_build in scripts/hosted_build_record.py and composed verified_build from it; CLI --verified behavior unchanged."
