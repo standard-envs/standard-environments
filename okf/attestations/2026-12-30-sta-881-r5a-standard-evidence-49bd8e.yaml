@@ -1,0 +1,24 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-881-r5a"
+  at: "2026-12-30T11:57:02.684219Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide section of docs-authoring and the Task QA selection section against analyze.json, BenchmarkAnalyze and task-qa-analyze.ts. Checked the saved draft, selection checks, incomplete attempts and checksum. Other guide sections were outside the change."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-881-r5a"
+  at: "2026-12-30T11:57:02.684219Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide section of docs-authoring and the Task QA selection section against analyze.json, BenchmarkAnalyze and task-qa-analyze.ts. Checked the saved draft, selection checks, incomplete attempts and checksum. Other guide sections were outside the change."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-881-r5a"
+  at: "2026-12-30T11:57:04.391616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Standard Analyze, leaderboard, pageEvidence and evidence queries. Checked the campaign board and historical browser observations. Did not reread the remaining sections or repeat historical measurements."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-881-r5a"
+  at: "2026-12-30T11:57:04.391616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Standard Analyze, leaderboard, pageEvidence and evidence queries. Checked the campaign board and historical browser observations. Did not reread the remaining sections or repeat historical measurements."

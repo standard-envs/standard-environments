@@ -35,15 +35,26 @@ const PAGE_EVIDENCE = 'pageEvidence';
 const TASK_VALUES = 'task_values';
 /** The board parts a page opens from: the board-wide part, the task list and the stale mark (ADR-0089). */
 const FIRST_VIEW = ['["board"]', '["tasks"]', '["stale"]'];
-/** One row's evidence, named by its board and the page version; `page` is what the reader's REST read names, and no key match reads it. */
-export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), part: z.string()}).strict()
-  .refine(({pageId, part}) => {
-    try {
-      const fields: unknown = JSON.parse(part);
-      return Array.isArray(fields) && fields.length === 3 && fields[0] === PAGE_EVIDENCE
-        && fields[1] === pageId.toLowerCase() && typeof fields[2] === 'string';
-    } catch {return false;}
-  });
+const evidencePage = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid()}).strict();
+/** A literal stored name for one row of the requested page version. */
+function isPageEvidence(pageId: string, part: string) {
+  try {
+    const fields: unknown = JSON.parse(part);
+    return Array.isArray(fields) && fields.length === 3 && fields[0] === PAGE_EVIDENCE
+      && fields[1] === pageId.toLowerCase() && typeof fields[2] === 'string';
+  } catch {return false;}
+}
+export const evidenceArgs = evidencePage.extend({part: z.string()})
+  .refine(({pageId, part}) => isPageEvidence(pageId, part));
+export const evidencePartsArgs = evidencePage.extend({parts: z.array(z.string())})
+  .refine(({pageId, parts}) => parts.every(part => isPageEvidence(pageId, part)));
+
+/** A part joins keys on board alone, so the server must also match its page version and a held key. */
+function evidenceRows({boardId, pageId}: z.infer<typeof evidencePage>, {keys}: SyncContext) {
+  const rows = zql.analyzeBoardParts.where('boardId', boardId.toLowerCase());
+  return keys ? rows.whereExists('pageKeys', /** A key of that page version the viewer holds. */
+    held => held.where('pageId', pageId.toLowerCase()).where('key', 'IN', keys)) : rows;
+}
 type StandardSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
 type DatasetSelection = {datasetId: string; groupId: string; partitionId: string | null};
 type ModelSelection = {settingsId: string; owner: 'benchmark' | 'dataset'};
@@ -620,12 +631,10 @@ export const coreQueryDefinitions = {
   leaderboards: {
     // A stored page and its evidence are read through the keys of its page version (`page_keys.py`), whichever viewer asks;
     // a client has no keys and keeps what the server synced. A page whose version holds none of the viewer's keys is read over REST.
-    evidence: defineQuery(evidenceArgs, /** One row's evidence, when its board's page version holds one of the viewer's keys. */ ({args, ctx}) => {
-      const keys = ctx.keys;
-      const rows = zql.analyzeBoardParts.where('boardId', args.boardId.toLowerCase()).where('part', args.part);
-      return keys ? rows.whereExists('pageKeys', /** A key of that page version the viewer holds. */
-        held => held.where('pageId', args.pageId.toLowerCase()).where('key', 'IN', keys)) : rows;
-    }),
+    evidence: defineQuery(evidenceArgs, /** One expanded row. */ ({args, ctx}) =>
+      evidenceRows(args, ctx).where('part', args.part)),
+    evidenceParts: defineQuery(evidencePartsArgs, /** The rows requested together by Analyze. */ ({args, ctx}) =>
+      evidenceRows(args, ctx).where('part', 'IN', [...new Set(args.parts)])),
     // A benchmark's and a dataset's model setup page; one query each, as each reads its own table. A viewer's order and offset apply in the client.
     modelPage: defineQuery(modelPageArgs, /** A benchmark setup's stored page, when it holds one of the viewer's keys. */ ({args, ctx}) => {
       const keys = ctx.keys;

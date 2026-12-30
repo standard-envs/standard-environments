@@ -226,6 +226,23 @@ test('evidence opens by the stored keys of its page version on its board', /** T
   requireScalar(requirePageKeys(ast, ['board_id']), 'page_id', '=', pageId);
 });
 
+test('a page evidence batch selects its literal names once on the authorized board and version', async () => {
+  const version = 'abcdef00-0000-4000-8000-0000000000aa';
+  const boardId = '01234567-89ab-4cde-8fab-0123456789ab';
+  const names = [`["pageEvidence", "${version}", "a"]`, `["pageEvidence", "${version}", "b"]`];
+  const args = {page: {benchmarkId: taskId}, boardId: boardId.toUpperCase(), pageId: version.toUpperCase()};
+  const response = await handleRequest(request('leaderboards.evidenceParts', {...args, parts: [...names, names[0]]}));
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  requireScalar(ast, 'board_id', '=', boardId);
+  requireScalar(ast, 'part', 'IN', names);
+  requireScalar(requirePageKeys(ast, ['board_id']), 'page_id', '=', version);
+  for (const other of [JSON.stringify(['pageEvidence', deniedId, taskId]), '["board"]', JSON.stringify(['pageEvidence', version, 1])]) {
+    const invalid = await handleRequest(request('leaderboards.evidenceParts', {...args, parts: [...names, other]}), unread);
+    assert.equal(invalid.status, 400);
+  }
+});
+
 test('an evidence board and page version written in upper case match the lowercase replica ids', /** Upper-case ids in the request, lowercase ids in the query. */ async () => {
   const board = '01234567-89ab-4cde-8fab-0123456789ab';
   const version = 'abcdef00-0000-4000-8000-0000000000aa';
@@ -686,6 +703,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'harnesses.catalog', args: {}},
     {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
     {name: 'leaderboards.modelPage', args: {settingsId: taskId}}, {name: 'leaderboards.datasetModelPage', args: {settingsId: taskId}},
+    {name: 'leaderboards.evidenceParts', args: {page: {benchmarkId}, pageId, boardId: taskId, parts: [JSON.stringify(['pageEvidence', pageId, 'row'])]}},
     {name: 'leaderboards.evidence', args: {page: {benchmarkId, groupId: null, partitionId: null}, pageId, boardId: taskId, part: JSON.stringify(['pageEvidence', pageId, 'row'])}},
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
     {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}}, {name: 'campaigns.list', args: {}},

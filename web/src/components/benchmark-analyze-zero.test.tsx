@@ -38,6 +38,31 @@ function splitRow(args: Parameters<typeof pageRow>[0], total = groupPage.total, 
   return {...row, page: {...row.page, evidence_board_id: FIRST, items: stripped(row.page.items), incomplete: stripped(row.page.incomplete)}};
 }
 
+/** Split the recorded page into versioned row references and their separately replicated attempts. */
+function evidencePage(items = groupPage.items) {
+  const row = pageRow({benchmarkId: FIRST, groupId: null, partitionId: null}, {items, total: items.length});
+  // The same run supplies two configurations, so the first row must target its own jobs.
+  const incomplete = row.page.incomplete.map(item => ({...item, evidence: item.evidence.map(trial =>
+    ({...trial, group_id: row.page.items[0].evidence[0].group_id, included: false}))}));
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => {
+    const answer = groupsResponse(path);
+    return answer === groupPage ? {...groupPage, incomplete} : answer;
+  });
+  const parts: {boardId: string; part: string; digest: string; content: unknown[]}[] = [];
+  /** Store one attempt list as a pageEvidence part. */
+  function apart<T extends {configuration_id: string; evidence: unknown[]}>({evidence, ...item}: T) {
+    const part = `["pageEvidence", "${row.pageId}", "${item.configuration_id}"]`;
+    const digest = createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
+    parts.push({boardId: FIRST, part, digest, content: evidence});
+    return {...item, evidence_part: part, evidence_count: evidence.length, evidence_digest: digest};
+  }
+  const page = {...row.page, evidence_board_id: FIRST, items: row.page.items.map(apart), incomplete: incomplete.map(apart)};
+  const replica = pageReplica(() => ({...row, page}));
+  synced.zero = replica;
+  synced.evidence = parts.reverse();
+  return {replica, page, row, parts};
+}
+
 const qaKey = `ge.task-qa-analyze:dev-contributor:${FIRST}`;
 const firstSelection = { grouping: "standard", group_id: groupPage.group_id, partition_id: groupPage.partition_id,
   revision: groupPage.revision, candidate_ids: [XHIGH_ROW], analysis_ids: [],
@@ -270,7 +295,7 @@ it("removes early Metrics on summary denial and retries with the checked group",
 
 /** Expose when Metrics may open a board separately from evidence availability. */
 function PageAccess() {
-  const group = useLeaderboardComparison({benchmarkId: FIRST, devUserId: "dev-contributor", completeEvidence: true});
+  const group = useLeaderboardComparison({benchmarkId: FIRST, devUserId: "dev-contributor", evidence: "all"});
   return <output>{group.query.data ? "Complete" : group.metricsPage?.group_id ?? "Hidden"}</output>;
 }
 
@@ -518,8 +543,9 @@ function holdRankedPages(search: string) {
   const items = twoPages(groupPage.items[0]);
   const row = pageRow({benchmarkId: FIRST, groupId: null, partitionId: null}, {items, total: items.length});
   const page = {...full, incomplete: [], total: items.length, limit: 50};
+  // A previous version's references leave both cuts to the held REST reader, even after clearing the lineup.
   replica.publish(() => ({...row, page: {...page, items: items.map(({evidence, ...meta}) => ({...meta, evidence_count: evidence.length,
-    evidence_part: JSON.stringify(["pageEvidence", row.pageId, meta.configuration_id])}))}}));
+    evidence_part: JSON.stringify(["pageEvidence", FIRST, meta.configuration_id])}))}}));
   return {summary, evidence, first: {...page, items: items.slice(0, 50)}};
 }
 
@@ -632,6 +658,91 @@ it("keeps a newer cross-tab handoff when an old digest finishes", async () => {
   act(() => window.dispatchEvent(new StorageEvent("storage", {key: qaKey, oldValue: previous, newValue: newer})));
   await act(async () => digest.resolve(new ArrayBuffer(32)));
   expect(localStorage.getItem(qaKey)).toBe(newer);
+});
+
+it("opens the same SE Analyze report from authorized evidence parts without a page GET", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  evidencePage();
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  await user.click((await screen.findAllByRole("button", {name: "View analysis"}))[0]);
+  expect(await screen.findByRole("heading", {name: "gpt-6-luna · codex@0.162.1 · xhigh"})).toBeInTheDocument();
+  const target = JSON.parse(screen.getAllByText("Analyze control")[0].getAttribute("data-target")!);
+  const evidence = groupPage.items[0].evidence;
+  expect(target).toEqual({kind: "jobs", jobIds: [...new Set(evidence.map(item => item.job_id))],
+    trialIds: [...new Set(evidence.map(item => item.trial_id))].sort()});
+  expect(pageReads()).toHaveLength(0);
+});
+
+it("hands off just the restored Metrics row and refreshes flags without a page GET", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const run = `${XHIGH_ROW}/run:${groupPage.items[0].evidence[0].group_id}`;
+  window.history.replaceState(null, "", `/?view=analyze&compare=${encodeURIComponent(run)}`);
+  const {parts, replica, page, row} = evidencePage();
+  synced.evidence = parts.slice(-1);
+  mount("custom");
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject({...firstSelection, urlRows: [run]}));
+  await screen.findByRole("region", {name: "Lineup"});
+  const before = vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length;
+  act(() => replica.publish(() => ({...row, page, scoresStale: true})));
+  await waitFor(() => expect(vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length).toBeGreaterThan(before));
+  const summaries = summaryReads();
+  fireEvent.click(screen.getByRole("button", {name: "Refresh"}));
+  await waitFor(() => expect(summaryReads()).toBe(summaries + 1));
+  expect(pageReads()).toHaveLength(0);
+});
+
+it("waits for both selected offsets and hands off their exact attempts together", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${LOW_ROW}`);
+  const {parts} = evidencePage(twoPages(groupPage.items[0]));
+  synced.evidence = parts.filter(part => groupPage.items.some(item => part.part.includes(item.configuration_id)));
+  mount("custom");
+  const nav = await screen.findByRole("navigation", {name: "Model row pages"});
+  expect(localStorage.getItem(qaKey)).toBeNull();
+  expect(JSON.parse(localStorage.getItem(`${qaKey}:pending`)!).candidate_ids).toEqual([XHIGH_ROW, LOW_ROW]);
+  fireEvent.click(within(nav).getByRole("button", {name: "Next"}));
+  const trials = groupPage.items.flatMap(row => row.evidence.map(trial => trial.trial_id)).sort();
+  const digest = createHash("sha256").update(JSON.stringify(trials)).digest("hex");
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject({candidate_ids: [XHIGH_ROW, LOW_ROW], evidence_digest: digest}));
+  expect(pageReads()).toHaveLength(0);
+});
+
+it("keeps a valid off-page pick and drops a missing pick after checking the whole group", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&compare=row:removed&compare=${LOW_ROW}`);
+  evidencePage(twoPages(groupPage.items[0]));
+  mount("custom");
+  const nav = await screen.findByRole("navigation", {name: "Model row pages"});
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual(["row:removed", LOW_ROW]);
+  expect(localStorage.getItem(qaKey)).toBeNull();
+  fireEvent.click(within(nav).getByRole("button", {name: "Next"}));
+  await screen.findByText(/51–51 of 51/);
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual([LOW_ROW]);
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(JSON.parse(previous)));
+  expect(pageReads()).toHaveLength(0);
+});
+
+it("retires an open report on partial evidence loss until a fresh named page answers", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const {parts} = evidencePage();
+  const held = Promise.withResolvers<unknown>();
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => groupsResponse(path) === groupPage ? held.promise : groupsResponse(path));
+  mount("custom");
+  fireEvent.click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  fireEvent.click((await screen.findAllByRole("button", {name: "View analysis"}))[0]);
+  const heading = await screen.findByRole("heading", {name: XHIGH});
+  expect(pageReads()).toHaveLength(0);
+  act(() => synced.publishEvidence(parts.slice(1)));
+  expect(heading).not.toBeInTheDocument();
+  expect(screen.queryByText("Analyze control")).toBeNull();
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(pageReads()[0][0]).toContain(`group_id=${groupPage.group_id}`);
+  await act(async () => held.resolve(groupPage));
+  expect(await screen.findAllByRole("button", {name: "View analysis"})).toHaveLength(3);
 });
 
 it("reads complete evidence for Analyze when its synced page has split parts", async () => {

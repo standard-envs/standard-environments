@@ -15,7 +15,7 @@ import { ID, page, row, settings, SETUP } from "./leaderboard-model-groups.test-
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown, role: "contributor" }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "owner", role: synced.role } }) }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
+vi.mock("@/lib/zero-reads", () => ({ useZeroRows: () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
   page: (args: unknown) => args, datasetPage: (args: unknown) => args, modelPage: (args: unknown) => args, datasetModelPage: (args: unknown) => args,
 } } }));
 
@@ -392,7 +392,7 @@ const PICKED_GROUP = { ...FIRST_GROUP, group_id: "44444444-0000-4000-8000-000000
 
 /** Draw Standard as Analyze does, on the group its list names when none is chosen. */
 function OpeningStandard({ owner }: { owner: "custom" | "dataset" }) {
-  const { settings: bar, query } = useLeaderboardComparison({ benchmarkId: ID, ownerKind: owner, devUserId: "owner", completeEvidence: owner === "custom", openOnResults: true });
+  const { settings: bar, query } = useLeaderboardComparison({ benchmarkId: ID, ownerKind: owner, devUserId: "owner", evidence: owner === "custom" ? "all" : undefined, openOnResults: true });
   return <>{bar}<output>{query.data?.items[0]?.mean_score?.toFixed(4)}</output></>;
 }
 
@@ -433,6 +433,21 @@ async function openStandard(owner: "custom" | "dataset", stored: string[] = [], 
     await flushQueries();
   } };
 }
+
+it("reads a named page when a stored split replaces inline rows without available parts", async () => {
+  const {reads, replica, answer} = await openStandard("custom", [LATER_GROUP.group_id]);
+  expect(reads).toEqual(["list"]);
+  await act(async () => replica.publish(args => {
+    const row = pageRow(args);
+    const items = row.page.items.map(({evidence, ...item}) => ({...item, evidence_count: evidence.length,
+      evidence_part: `["pageEvidence", "${row.pageId}", "${item.configuration_id}"]`}));
+    return {...row, page: {...row.page, items, evidence_board_id: ID, group_id: LATER_GROUP.group_id}};
+  }));
+  await flushQueries();
+  expect(reads).toEqual(["list", LATER_GROUP.group_id]);
+  await answer(0, 0.321);
+  expect(screen.getByText("0.3210")).toBeInTheDocument();
+});
 
 it("reads the later group a custom benchmark opens once, after the stream covers it, when Zero holds the first group", async () => {
   const { reads, answer } = await openStandard("custom", [FIRST_GROUP.group_id], LATER_GROUP.group_id, { late: true });

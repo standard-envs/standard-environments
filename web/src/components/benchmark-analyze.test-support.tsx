@@ -15,6 +15,9 @@ import type { useZeroDatasetRounds, useZeroRunGroupActivity } from "@/lib/zero-r
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 
 const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: undefined as ReturnType<typeof useZeroRunGroupActivity>, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
+  evidence: undefined as {part: string}[] | undefined,
+  /** Deliver a replacement evidence batch. */
+  publishEvidence(parts: {part: string}[]) { this.evidence = parts; for (const listener of this.listeners) listener(); },
   // Each board's replicated parts by board id, read when the status says the board is replicated.
   boards: new Map<string, unknown>(),
   // A published selection's replicated grant, and whether each shared read was enabled.
@@ -27,11 +30,29 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: u
   /** Replace a dataset's replicated stored rounds header, as zero-cache would on publish or withdrawal. */
   publishDatasetRounds(id: string, header: ReturnType<typeof useZeroDatasetRounds>) { this.datasetRounds.set(id, header); for (const listener of this.listeners) listener(); } }));
 vi.mock("@/lib/zero-reads", async (importOriginal) => {
-  const { useSyncExternalStore } = await import("react");
+  const { useMemo, useSyncExternalStore } = await import("react");
   const { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
   return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, /** Answer a custom selection with the grant a case sets, else leave it to REST, as with no replica. */ useZeroAnalyzeGrant: (_source: unknown, enabled: boolean) => { syncedState.sharedReads.push(enabled); return { grant: enabled ? syncedState.shared : undefined, state: undefined }; }, useZeroPublicAnalyze: (_source: unknown, enabled: boolean) => { syncedState.sharedReads.push(enabled); return { grant: enabled ? syncedState.shared : undefined, state: undefined }; }, useZeroRunGroupActivity: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args, datasetPage: (args: unknown) => args,
+    evidenceParts: (args: unknown) => args,
     modelPage: /** Name the table a benchmark setup's page is read from. */ (args: object) => ({ ...args, table: "analyze_model_stats" }),
     datasetModelPage: /** Name the table a dataset setup's page is read from. */ (args: object) => ({ ...args, table: "analyze_dataset_model_stats" }) } },
+    /** Deliver a complete parts result to the evidence reader, or leave the read to REST. */
+    useZeroRows: function useZeroRows(id: string | undefined, open: (client: unknown, id: string) => {addListener: (fn: (rows: unknown[]) => void) => void}, _pick: unknown, enabled: boolean) {
+      const evidence = useSyncExternalStore(listener => {
+        syncedState.listeners.add(listener);
+        return () => { syncedState.listeners.delete(listener); };
+      }, () => syncedState.evidence);
+      return useMemo(() => {
+        if (!id || !enabled || !evidence) return undefined;
+        let rows: unknown[] | undefined;
+        const view = open({materialize: ({parts}: {parts: string[]}) => ({
+          /** Limit the response to the requested names. */
+          addListener: (fn: (rows: unknown[], result: string) => void) => fn(evidence.filter(row => parts.includes(row.part)), "complete"),
+        })}, id);
+        view.addListener(result => { rows = result; });
+        return rows?.length ? rows : {zeroReadRevokedAt: Date.now()};
+      }, [id, enabled, open, evidence]);
+    },
     /** Serve controlled stored dataset rounds from `synced.datasetRounds`, defaulting to REST fallback. */
     useZeroDatasetRounds: (id: string | undefined, enabled = true) => {
       if (id && enabled) syncedState.datasetRoundsEnabled.add(id);
@@ -158,6 +179,7 @@ vi.mock("@/data/analyses-client", async (importOriginal) => ({
 
 beforeEach(() => {
   synced.zero = undefined;
+  synced.evidence = undefined;
   synced.runGroups = undefined;
   synced.boards.clear();
   synced.shared = undefined;
