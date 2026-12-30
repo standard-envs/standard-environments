@@ -48,7 +48,7 @@ function restore(slot: string, current?: Draft): Draft {
   } catch {
     // Keep the open form's draft if the browser blocks storage.
   }
-  return current ?? save(slot, { id: crypto.randomUUID(), edits: {} });
+  return current ?? { id: crypto.randomUUID(), edits: {} };
 }
 
 /** Read under the detail key so eval notices refresh the offer along with the parent. */

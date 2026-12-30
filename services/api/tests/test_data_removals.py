@@ -355,6 +355,7 @@ async def test_a_deleted_lane_is_stopped_and_removed_and_wakes_run_end_events(
     assert held_event.next_attempt_at is None
     assert other_event.next_attempt_at == NOW + timedelta(hours=6)
     assert f"refinement:{WORKFLOW}" in world.notices
+    assert "refinement_evals:ann" in world.notices
     assert RUN_END_EVENTS_SUBJECT in world.notices
     body = {"type": "lane", "owner": "ann", "workflow": str(WORKFLOW), "lane": "mac"}
     assert [sent for _, _, sent in world.sent] == [body, body]

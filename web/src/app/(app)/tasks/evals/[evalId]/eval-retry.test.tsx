@@ -96,6 +96,23 @@ it.each([
   expect(screen.queryByRole("region", { name: "Retry team build" })).toBeNull();
 });
 
+it("leaves tab storage untouched on open and saves an unedited submission for recovery", async () => {
+  const state = app();
+  state.postFailure = "dropped";
+  const page = open();
+  const send = await screen.findByRole("button", { name: "Retry build" });
+  expect(window.sessionStorage.getItem(`ge.eval-retry.v1:${USER}:${EVAL}`)).toBeNull();
+  fireEvent.click(send);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/already be under way/);
+  page.unmount();
+
+  state.postFailure = null;
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Recover retry" }));
+  expect(await screen.findByRole("link", { name: "Open retry" })).toBeVisible();
+  expect(state.sent[1]).toEqual(state.sent[0]);
+});
+
 it.each([
   ["an ambiguous 503", unavailable],
   ["a dropped connection", "dropped"],
@@ -254,4 +271,7 @@ it("keeps the eval readable when retry is unavailable and rechecks the offer on 
   act(() => emitChange([`refinement_evals:${USER}`]));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Retry build" })).toBeNull());
   expect(screen.queryByRole("alert")).toBeNull();
+  state.readStatus = 200;
+  act(() => emitChange([`refinement_evals:${USER}`]));
+  expect(await screen.findByRole("button", { name: "Retry build" })).toBeEnabled();
 });

@@ -518,7 +518,9 @@ async def delete_workflow_lane(
             # are omitted without a measured incident (CLAUDE.md Code rules 12 & 14;
             # see ge_worker/data_removals.py _waiting).
             await date_lane_removal(session, owner_id, workflow_id, cleaned)
-            await notify_refinement(session, workflow_id, rounds=affected_rounds)
+            await notify_refinement(
+                session, workflow_id, rounds=affected_rounds, evals_of=owner_id
+            )
     for run in runs:
         await notify_trace_run(
             session, run.run_id, session_ids=sessions_by_run.get(run.run_id, ())

@@ -156,7 +156,9 @@ class DataRemovals(Outbox[UUID]):
                                 .values(next_attempt_at=None)
                                 .execution_options(synchronize_session=False)
                             )
-                        await notify_refinement(session, row.workflow_id)
+                        await notify_refinement(
+                            session, row.workflow_id, evals_of=row.owner_id
+                        )
                         await session.execute(
                             sa.select(
                                 sa.func.pg_notify(QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT)

@@ -1259,6 +1259,7 @@ async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_remova
     )
     assert any("INSERT INTO data_removals " in sql for sql in executed)
     assert any("queue:data-removals" in sql for sql in executed)
+    assert any(f"refinement_evals:{OWNER.user_id}" in sql for sql in executed)
     assert any(f"refinement:{FOLDER_ID}:r-mac-1" in sql for sql in executed)
     assert any(f"refinement:{FOLDER_ID}:r-master-1" in sql for sql in executed)
     assert any(f"trace_run:{run_1.run_id}" in sql for sql in executed)
