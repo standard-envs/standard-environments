@@ -328,8 +328,8 @@ export const RUN_WINDOW = 51;
 // OPEN_BENCHMARK_KEY (`bench:open`), which user_permissions.py grants signed-in viewers.
 /** The keys a viewer holds as a member of a shared organization. */
 const memberKeys = (keys: readonly string[]) => keys.filter(key => key.startsWith(MEMBER_KEY));
-/** Scope benchmark rows and their access metadata identically for lists and detail. */
-function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: SyncContext | undefined) {
+/** Scope benchmark rows and their access metadata to the viewer. */
+function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: SyncContext | undefined, includeListing = true) {
   const keys = ctx?.keys;
   const userId = ctx?.userId;
   const isAdmin = keys?.includes('audience:evidence') ?? false;
@@ -340,8 +340,14 @@ function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: S
   rows = rows.related('unapprovedCounts', /** Limit counts to the viewer's keys. */ counts =>
     countKeys ? counts.where('key', 'IN', countKeys) : counts);
   if (!keys || userId) rows = rows.related('viewerShare', /** Limit shares to the viewer. */ share => userId ? share.where('userId', userId) : share);
-  if (!keys || isAdmin) rows = rows.related('publicListing');
+  if (includeListing && (!keys || isAdmin)) rows = rows.related('publicListing');
   return rows;
+}
+
+/** Apply the REST list order and keep benchmarks until they are archived or removed. */
+function customBenchmarkList(rows: Query<'customBenchmarks', Schema>, ctx: SyncContext) {
+  return visibleCustomBenchmarks(rows.where('archivedAt', 'IS', null)
+    .orderBy('updatedAt', 'desc').orderBy('name', 'asc').orderBy('benchmarkId', 'asc'), ctx, false);
 }
 
 type RunRows = Query<'runList', Schema>;
@@ -860,6 +866,12 @@ export const coreQueryDefinitions = {
       visibleCustomBenchmarks(zql.customBenchmarks.where('visibility', 'public')
         .where('archivedAt', 'IS', null).where('deletionStartedAt', 'IS', null)
         .orderBy('publishedAt', 'desc').orderBy('benchmarkId', 'asc'), ctx)),
+    own: defineQuery(viewerArgs, /** List the verified viewer's own benchmarks. */ ({ctx}) =>
+      customBenchmarkList(zql.customBenchmarks.where('ownerId', ctx.userId), ctx)),
+    shared: defineQuery(viewerArgs, /** List other owners' benchmarks explicitly shared with the verified viewer. */ ({ctx}) =>
+      customBenchmarkList(zql.customBenchmarks.where('ownerId', '!=', ctx.userId)
+        .whereExists('viewerShare', /** Require a direct share even for operators and public benchmarks. */ share =>
+          share.where('userId', ctx.userId)), ctx)),
     // Read through `custom_benchmark_keys`; viewer share, behind-forks flag, and admin listing timestamps stay scoped per viewer.
     get: defineQuery(benchmarkArgs, /** One custom benchmark with viewer-scoped share, owner behind-forks flag, and admin listing timestamps. */ ({args, ctx}) => {
       const keys = ctx?.keys;

@@ -1,0 +1,51 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:35:59.746852Z"
+  kind: reread
+  status: pass
+  method: "Read the updated list and fallback passages against customBenchmarks.own and .shared in queries.ts, useBenchmarkList in custom-benchmarks-hooks.ts, useZeroBenchmarkList and useZeroRowsAnswer in zero-reads.tsx, and the Hub consumers and refinement picker. Other sections were not re-read."
+  details: "The Hub displays the owned and explicitly shared benchmark lists from Zero and retains both REST fallbacks."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:35:59.746852Z"
+  kind: reread
+  status: pass
+  method: "Read the updated list and fallback passages against customBenchmarks.own and .shared in queries.ts, useBenchmarkList in custom-benchmarks-hooks.ts, useZeroBenchmarkList and useZeroRowsAnswer in zero-reads.tsx, and the Hub consumers and refinement picker. Other sections were not re-read."
+  details: "The Hub displays the owned and explicitly shared benchmark lists from Zero and retains both REST fallbacks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:36:02.803570Z"
+  kind: reread
+  status: pass
+  method: "Read the My benchmarks section in docs_seed/tasks.json against the updated docs-authoring paragraph, the two keyed query filters and orderings, and the Retry controls in benchmarks-pane.tsx. Other sections were not re-read."
+  details: "The Hub guide documents how the owned and shared lists update and when a card leaves."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:36:05.847222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for links to zero-display-sync.md and custom-benchmarks.md, the own and shared query and hook names, and both Hub tab names. The notes were not re-read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:36:05.847222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for links to zero-display-sync.md and custom-benchmarks.md, the own and shared query and hook names, and both Hub tab names. The notes were not re-read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:36:05.847222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for links to zero-display-sync.md and custom-benchmarks.md, the own and shared query and hook names, and both Hub tab names. The notes were not re-read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:36:05.847222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for links to zero-display-sync.md and custom-benchmarks.md, the own and shared query and hook names, and both Hub tab names. The notes were not re-read in full."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1922"
+  at: "2026-12-30T12:36:05.847222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for links to zero-display-sync.md and custom-benchmarks.md, the own and shared query and hook names, and both Hub tab names. The notes were not re-read in full."

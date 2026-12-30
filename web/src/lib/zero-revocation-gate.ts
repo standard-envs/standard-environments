@@ -565,7 +565,12 @@ export function useZeroRevocationGate({
 
 /** Keep a refused read hidden until REST succeeds, rechecking once when its replica answers again. */
 export function useZeroRestQuery<Data>(
-  query: { queryKey: QueryKey; queryFn: (context: { signal: AbortSignal }) => Promise<Data>; staleTime?: number },
+  query: {
+    queryKey: QueryKey;
+    queryFn: (context: { signal: AbortSignal }) => Promise<Data>;
+    staleTime?: number;
+    refetchOnWindowFocus?: boolean;
+  },
   { enabled, fromZero, fallback, revokedAt }: {
     enabled: boolean;
     fromZero: boolean;

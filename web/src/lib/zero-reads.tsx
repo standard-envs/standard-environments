@@ -1360,16 +1360,24 @@ export function useZeroCustomMemberForkFacts(
     emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.memberForkFacts",
   });
 }
-/** Open the shared published benchmark list in the replica. */
-const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: ZERO_QUERY_TTL }) as FileView;
+type CustomBenchmarkList = "own" | "shared" | "community";
+
+/** Open one benchmark list in the replica. */
+const openBenchmarkList = (zero: Zero<Schema>, list: string) =>
+  zero.materialize(queries.customBenchmarks[list as CustomBenchmarkList]({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */
-const pickCommunityBenchmark = (row: ZeroCustomBenchmark): ZeroCustomBenchmark => ({
+const pickBenchmarkListRow = (row: ZeroCustomBenchmark): ZeroCustomBenchmark => ({
   ...row, viewerShare: [...(row.viewerShare ?? [])], keys: [...(row.keys ?? [])], unapprovedCounts: [...(row.unapprovedCounts ?? [])],
 });
+/** Read one benchmark list, including a complete empty answer. */
+export function useZeroBenchmarkList(list: CustomBenchmarkList, enabled: boolean) {
+  return useZeroRows(list, openBenchmarkList, pickBenchmarkListRow, enabled,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: `customBenchmarks.${list}` });
+}
+
 /** Read all published benchmarks once, with a complete empty list as an answer. */
 export function useZeroCommunityBenchmarks(enabled: boolean) {
-  return useZeroRows("community", openCommunityBenchmarks, pickCommunityBenchmark, enabled,
-    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.community" });
+  return useZeroBenchmarkList("community", enabled);
 }
 
 /** `useZeroRows`' answer, and whether its rows are held by `keepWhilePending` while this id waits rather than this id's complete answer. */

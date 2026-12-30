@@ -12,6 +12,7 @@ import { useZeroFallbackBoundary, useZeroRestQuery } from "@/lib/zero-revocation
 import { useScoreReadEnabled } from "@/lib/zero-leaderboard-page";
 import {
   isZeroRevoked,
+  useZeroBenchmarkList,
   useZeroCommunityBenchmarks,
   useZeroCustomBenchmark,
   useZeroCustomBenchmarkRounds,
@@ -160,13 +161,48 @@ function customBenchmarkFromZero(
   };
 }
 
-/** The caller's custom Benchmarks, keyed by user so a sign-in switch refetches. */
+/** Read the signed-in account's own custom benchmarks. */
 export function useCustomBenchmarks(devUserId: string, enabled = true) {
-  return useBenchmarkQuery({
-    queryKey: customBenchmarkKeys.list(devUserId),
-    queryFn: ({ signal }) => fetchCustomBenchmarks(signal),
-    enabled,
-  });
+  return useBenchmarkList("own", devUserId, enabled);
+}
+
+/** Read a viewer's benchmark list live, clearing out-of-date REST data before falling back. */
+function useBenchmarkList(list: "own" | "shared", userId: string, enabled = true) {
+  const { identity } = useIdentity();
+  const active = enabled && identity.userId === userId;
+  const zero = useZeroBenchmarkList(list, active);
+  const rows = active && Array.isArray(zero) ? zero : undefined;
+  const ownerIds = useMemo(/** Get the owner of each current card. */ () =>
+    rows?.map(/** Select the owner. */ row => row.ownerId) ?? [], [rows]);
+  const names = usePersonNames(ownerIds);
+  const fromZero = rows !== undefined;
+  const fallback = active && !fromZero && zero !== ZERO_PENDING;
+  const queryKey = list === "own" ? customBenchmarkKeys.list(userId) : customBenchmarkKeys.shared(userId);
+  const lost = useZeroFallbackBoundary(queryKey, fromZero, fallback);
+  const revokedAt = isZeroRevoked(zero) ? Math.max(zero.zeroReadRevokedAt, lost ?? 0) : lost;
+  const fetchList = list === "own" ? fetchCustomBenchmarks : fetchSharedCustomBenchmarks;
+  const { rest, gate, viaRest } = useZeroRestQuery({
+    queryKey,
+    queryFn: /** Request the matching REST list. */ ({ signal }) => fetchList(signal),
+    ...(list === "own" ? { refetchOnWindowFocus: true } : {}),
+  }, { enabled: active, fromZero, fallback, revokedAt });
+  const data = useMemo(/** Build cards from the current replica rows and owner names. */ () =>
+    rows?.map(/** Map one card with its owner name. */ row => customBenchmarkFromZero(row, userId, identity.role, names.data?.get(row.ownerId)?.name ?? null)),
+  [rows, userId, identity.role, names.data]);
+
+  if (active && gate.refusalError instanceof Error) {
+    return { ...rest, data: undefined, error: gate.refusalError, status: "error" as const,
+      isError: true, isSuccess: false, isPending: false, isLoading: false };
+  }
+  if (data !== undefined) {
+    return { ...rest, data, error: null, status: "success" as const,
+      isError: false, isSuccess: true, isPending: false, isLoading: false };
+  }
+  if (!viaRest || gate.maskCachedData) {
+    return { ...rest, data: undefined, error: null, status: "pending" as const,
+      isError: false, isSuccess: false, isPending: true, isLoading: active };
+  }
+  return rest;
 }
 
 /** Derive a comparable key for Zero access-grant and lifecycle fields only. */
@@ -1023,10 +1059,7 @@ export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string)
 
 /** Benchmarks explicitly shared with the signed-in account. */
 export function useSharedBenchmarks(userId: string) {
-  return useQuery({
-    queryKey: customBenchmarkKeys.shared(userId),
-    queryFn: ({ signal }) => fetchSharedCustomBenchmarks(signal),
-  });
+  return useBenchmarkList("shared", userId);
 }
 
 /** Private benchmarks other members made in the signed-in account's shared organization, *organizationId*. */
