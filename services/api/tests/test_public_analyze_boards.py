@@ -880,6 +880,9 @@ _CAPTURED = {
     },
     "rebuild": {
         "analyze_board_parts",
+        "analyze_dataset_judge_stats",
+        "analyze_dataset_model_stats",
+        "analyze_dataset_stats",
         "analyze_group_stats",
         "analyze_judge_stats",
         "analyze_model_stats",
@@ -888,14 +891,16 @@ _CAPTURED = {
         "analysis_attempts",
         "analyze_board_configs",
         "analyze_board_trials",
-        "canonical_dataset_publications",
-        "canonical_dataset_tasks",
         "dataset_pipeline_definitions",
         "dataset_pipeline_runs",
         "job_env",
         "score_refresh_queue",
         "trial_grades",
         "trial_outcomes",
+    },
+    "delete_hides": {
+        "canonical_dataset_publications",
+        "canonical_dataset_tasks",
     },
     "hides": {
         "analyses",
@@ -938,13 +943,34 @@ def _installed(monkeypatch: pytest.MonkeyPatch, step: str = "") -> dict[str, str
     for name in ("create_table", "create_index", "drop_table"):
         monkeypatch.setattr(op, name, MagicMock())
     versions = Path(__file__).parents[1] / "migrations/versions"
+    loaded: list[tuple[Path, dict[str, Any]]] = []
     for path in sorted(versions.glob("*.py")):
         source = path.read_text()
         if "public_analyze_pending" in source or "settle_public_analyze" in source:
-            revision = run_path(str(path))
-            revision["upgrade"]()
-            if path.name == step:
-                revision["downgrade"]()
+            loaded.append((path, run_path(str(path))))
+    # Replay in Alembic dependency order when two same-day revisions chain onto each
+    # other regardless of lexical filename order.
+    by_rev = {mod["revision"]: (path, mod) for path, mod in loaded}
+    ordered: list[tuple[Path, dict[str, Any]]] = []
+    visited: set[str] = set()
+
+    def _visit(rev: str) -> None:
+        """Append ancestors in *loaded* before *rev*."""
+        if rev in visited or rev not in by_rev:
+            return
+        visited.add(rev)
+        path, mod = by_rev[rev]
+        down = mod.get("down_revision")
+        for parent in (down,) if isinstance(down, str) else (down or ()):
+            _visit(parent)
+        ordered.append((path, mod))
+
+    for _, mod in loaded:
+        _visit(mod["revision"])
+    for path, revision in ordered:
+        revision["upgrade"]()
+        if path.name == step:
+            revision["downgrade"]()
     functions: dict[str, str] = {}
     for ddl in ran:
         if found := re.match(r"CREATE (?:OR REPLACE )?FUNCTION (\w+)\(\)", ddl):
@@ -1028,6 +1054,14 @@ def test_every_captured_table_is_sorted_and_an_unlisted_one_hides(
         assert f"changed.id, {expected_bits[0]} FROM" in first_insert
         assert "unnest(ARRAY[benchmark_id])" in second_insert
         assert "changed.id, false FROM" in second_insert
+    pub_records = _records(functions["pa_canonical_dataset_publications"])
+    assert [bit for bit, _ in pub_records["INSERT"]] == ["false"]
+    assert [bit for bit, _ in pub_records["UPDATE"]] == ["false"]
+    assert [bit for bit, _ in pub_records["DELETE"]] == ["true"]
+    ds_task_records = _records(functions["pa_canonical_dataset_tasks"])
+    assert [bit for bit, _ in ds_task_records["INSERT"]] == ["false", "false"]
+    assert [bit for bit, _ in ds_task_records["UPDATE"]] == ["false", "false"]
+    assert [bit for bit, _ in ds_task_records["DELETE"]] == ["false", "true"]
     mark = [
         [bit for bit, rows in writes if """WHERE part = '["stale"]'""" in rows]
         for writes in _records(functions["pa_analyze_board_parts"]).values()

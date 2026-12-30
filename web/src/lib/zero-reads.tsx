@@ -1674,7 +1674,7 @@ const isGrantRow = <Row extends object,>(answer: ZeroPublicAnswer<Row>): answer 
 const isGrantWithdrawal = (answer: ZeroPublicAnswer<object>): answer is { zeroReadRevokedAt: number } =>
   typeof answer === "object" && "zeroReadRevokedAt" in answer;
 
-/** A custom benchmark selection's public or authorized Analyze grant and state over Zero (ADR-0061, ADR-0125). */
+/** A benchmark or dataset selection's public or authorized Analyze grant and state over Zero (ADR-0061, ADR-0125). */
 export function useZeroAnalyzeGrant(source: BoardSource, enabled: boolean): {
   grant: ZeroPublicAnswer<ZeroPublicBoard>;
   state: ZeroPublicAnswer<ZeroPublicState>;
@@ -1685,8 +1685,8 @@ export function useZeroAnalyzeGrant(source: BoardSource, enabled: boolean): {
   const pubHasGrant = isGrantRow(pub.grant);
   const pubWaiting = isGrantRow(pub.state) && pub.state.waiting;
   const pubPending = pub.grant === ZERO_PENDING || pub.state === ZERO_PENDING;
-  // Healthy live public boards stay on `public_*` alone; non-public and proof-failed boards read `grant*`.
-  const authEnabled = custom && (!source.shared || (!pubPending && !pubHasGrant && !pubWaiting));
+  // Healthy live public custom boards stay on `public_*` alone; non-public custom, proof-failed custom, and dataset boards read `grant*`.
+  const authEnabled = enabled && (!custom || !source.shared || (!pubPending && !pubHasGrant && !pubWaiting));
   const auth = useZeroAuthorizedAnalyze(source, authEnabled);
   if (!authEnabled) return { grant: pub.grant, state: pub.state, withdrawn: isGrantWithdrawal(pub.grant) };
   const grant = isGrantRow(auth.grant) || auth.grant === ZERO_PENDING || isGrantWithdrawal(auth.grant) ? auth.grant : pub.grant;

@@ -12,8 +12,11 @@ sources:
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/src/ge_api/services/public_analyze_inputs.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/routers/datasets.py"
+  - "services/api/src/ge_api/schemas.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
   - "services/api/migrations/versions/20261230_shared_analyze_grants.py"
+  - "services/api/migrations/versions/20261230_dataset_analyze_board_grants.py"
   - "services/api/tests/test_authorized_analyze_grants.py"
   - "services/api/tests/test_authorized_analyze_read.py"
   - "services/api/tests/test_public_analyze_boards.py"
@@ -138,6 +141,29 @@ resync even after `STA-1354`.
      whenever the public channel settles without a grant or `waiting=true` (keeping `grantView`/
      `grantState` mounted across proof-failed public rebuilds when pass five deletes
      `public_analyze_states(waiting=false)`).
+7. **Dataset Analyze boards (`STA-1034-G4`, `owner_kind = 'dataset'`, zero publication changes).**
+   - Revision `1034d4a7c8b2` installs rebuild statement triggers (`INSERT`/`UPDATE`/`DELETE`/
+     `TRUNCATE`) on `analyze_dataset_stats`, `analyze_dataset_judge_stats`, and
+     `analyze_dataset_model_stats`, expands `pa_leaderboard_groups` (emitting per-group
+     `md5(dataset_id || '/' || group_id)` and, for public groups, `md5('dataset_auto/' || dataset_id)`
+     so custom-group edits never withdraw public dataset boards), `pa_leaderboard_model_settings`
+     (`dataset_id, created_by`), `pa_canonical_dataset_publications` (`DELETE` withdraws), and
+     `pa_canonical_dataset_tasks` (`DELETE` withdraws `dataset_auto`), adds dataset board discovery
+     to `settle_public_analyze()`, and seeds asks for existing published dataset boards.
+   - `public_analyze_inputs.board_inputs`, `authorized_analyze_grants._dataset_authorized_answers`,
+     `authorized_analyze_grants._SEED_MISSING_ASKS`, and `board_keys._versions` write `owner_kind =
+     'dataset'` grants and non-grant outcomes: priority `2` (`audience:evidence`) and priority `5`
+     (`audience:signed_in`) for public and automatic dataset groups/setups, and priority `1`
+     (`user:<creator>`) alone for custom dataset groups/setups whose creator is active. Setup grants
+     enforce `viewer_sees_every_task` alongside `trial_set_readable` and `_hidden_tasks`, matching
+     `zero_readable_boards`.
+   - `analyze_stats.read_dataset_status`, `read_dataset_stats`, and `routers/datasets.py` check
+     `analyze_board_grants` / `analyze_board_states` with `owner_kind = 'dataset'` in `(priority
+     ASC, key ASC)` order and support `include_pending=true` (checking `readable_group` / setup
+     ownership before reading `public_analyze_asks` so non-creators never see pending for another
+     user's custom group). `useZeroAnalyzeGrant`, `useAnalyzeBoardStatus`, and `boardJson` enable
+     `grant*` and `include_pending=true` for `source.kind === "dataset"` without opening `public_*`
+     or changing `STA-967` default dataset Standard group selection.
 
 ## Rollout boundary
 
@@ -148,5 +174,7 @@ resync even after `STA-1354`.
   `analyzeBoards.grant*`, wires REST compatibility reads, and enables browser delivery for owners
   and admins on non-public and proof-failed custom benchmarks.
 - PR 3 (`STA-1034-G3`) corrects the archive comparisons before the worker writes share and
-  organization grants. It uses the existing Zero queries and publication. Dataset grants
-  (`owner_kind = 'dataset'`) follow in `STA-1034-G4`.
+  organization grants. It uses the existing Zero queries and publication.
+- PR 4 (`STA-1034-G4`) completes dataset Analyze board delivery (`owner_kind = 'dataset'`) across
+  pass-five triggers, worker grants, REST compatibility, and web reads with zero Zero publication
+  changes.

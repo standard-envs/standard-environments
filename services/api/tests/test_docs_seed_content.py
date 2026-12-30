@@ -698,6 +698,11 @@ def test_analyze_guide_explains_a_published_benchmarks_shared_board():
         "benchmark owners and admins receive their own stored authorized board over"
         " the same live connection"
     ) in shared
+    assert (
+        "Public dataset groups and setups deliver stored authorized boards over the"
+        " same live connection to signed-in readers and admins, and custom dataset"
+        " groups and setups deliver them to their creators."
+    ) in shared
     note = _inline(_block("analyze", "analyze-metrics-note")["content"])
     assert (
         "Building this board can show between taking the old board off and storing"

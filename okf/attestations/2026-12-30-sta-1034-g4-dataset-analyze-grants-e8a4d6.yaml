@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:08:30.286171Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-142 pre-edit and lines 1-170 post-edit against 20261230_dataset_analyze_board_grants.py, public_analyze_inputs.py, authorized_analyze_grants.py, board_keys.py, analyze_stats.py, routers/datasets.py, schemas.py, zero-reads.tsx, analyze-board.ts, and analyze-board.tsx."
+  details: "Added Decision 7 and updated Rollout boundary and sources for STA-1034-G4 dataset Analyze boards (owner_kind='dataset')."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:08:33.980057Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-171 pre-edit and lines 1-105 post-edit against 20261230_dataset_analyze_board_grants.py pass-five dataset board discovery; lines 106-174 were not re-read post-edit."
+  details: "Added revision 1034d4a7c8b2 to sources and pass-five dataset board discovery."
+- note: "okf/architectures/analyze-board.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:08:36.503169Z"
+  kind: reread
+  status: pass
+  method: "Read lines 3510-3625 and 4370-4430 pre-edit and lines 3585-3635 and 4390-4445 post-edit against 20261230_dataset_analyze_board_grants.py, public_analyze_inputs.py, authorized_analyze_grants.py, board_keys.py, analyze_stats.py, routers/datasets.py, zero-reads.tsx, analyze-board.ts, and analyze-board.tsx; other sections not re-read."
+  details: "Documented STA-1034-G4 dataset Analyze grants, triggers, REST compatibility reads, and web Zero delivery."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:08:39.753505Z"
+  kind: reread
+  status: pass
+  method: "Read lines 675-720 pre-edit and lines 690-720 post-edit against queries.ts, authorized_analyze_grants.py, and zero-reads.tsx; other sections not re-read."
+  details: "Documented STA-1034-G4 dataset Analyze grants (owner_kind='dataset') sharing analyze_board_grants/analyze_board_states with zero publication changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:08:42.126726Z"
+  kind: reread
+  status: pass
+  method: "Searched with rg for analyze-metrics-shared and read lines 125-160 pre-edit and lines 135-145 post-edit against docs_seed/analyze.json and test_docs_seed_content.py; other sections not re-read."
+  details: "Updated analyze-metrics-shared summary for STA-1034-G4 public and custom dataset Analyze board delivery."
+- note: "okf/architectures/campaigns.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:08:44.309525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes with rg for analyze_dataset_stats|analyze_dataset_judge_stats|analyze_dataset_model_stats|analyze_board_grants|analyze_board_states|useZeroAnalyzeGrant|analyze-metrics-shared|analyze.json (0 matches); notes not re-read."
+  details: "Dependency-only check after updating analyze-board.md and zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:08:44.309525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes with rg for analyze_dataset_stats|analyze_dataset_judge_stats|analyze_dataset_model_stats|analyze_board_grants|analyze_board_states|useZeroAnalyzeGrant|analyze-metrics-shared|analyze.json (0 matches); notes not re-read."
+  details: "Dependency-only check after updating analyze-board.md and zero-display-sync.md."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:59:38.467200Z"
+  kind: reread
+  status: pass
+  method: "Read lines 975-995 pre-edit and lines 980-998 post-edit against routers/datasets.py, analyze_stats.py, schemas.py, and services/api/openapi.json; other sections not re-read."
+  details: "Documented STA-1034-G4 authorized grant lookup and include_pending=true on dataset Analyze status/board routes."
+- note: "okf/architectures/rest-inventory.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:59:40.414344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for /analyze/status|include_pending|AnalyzeBoardPendingRead|analyze_board_grants|datasets/.*analyze (0 matches); notes not re-read."
+  details: "Dependency-only check after regenerating services/api/openapi.json for /datasets/{dataset_id}/analyze/status include_pending and AnalyzeBoardPendingRead."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:59:40.414344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for /analyze/status|include_pending|AnalyzeBoardPendingRead|analyze_board_grants|datasets/.*analyze (0 matches); notes not re-read."
+  details: "Dependency-only check after regenerating services/api/openapi.json for /datasets/{dataset_id}/analyze/status include_pending and AnalyzeBoardPendingRead."
+- note: "okf/architectures/run-submission.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:59:40.414344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for /analyze/status|include_pending|AnalyzeBoardPendingRead|analyze_board_grants|datasets/.*analyze (0 matches); notes not re-read."
+  details: "Dependency-only check after regenerating services/api/openapi.json for /datasets/{dataset_id}/analyze/status include_pending and AnalyzeBoardPendingRead."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:59:40.414344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for /analyze/status|include_pending|AnalyzeBoardPendingRead|analyze_board_grants|datasets/.*analyze (0 matches); notes not re-read."
+  details: "Dependency-only check after regenerating services/api/openapi.json for /datasets/{dataset_id}/analyze/status include_pending and AnalyzeBoardPendingRead."
+- note: "okf/schemas/agent-roster.md"
+  by: "sta-1034-g4-dataset-analyze-grants"
+  at: "2026-12-30T08:59:40.414344Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for /analyze/status|include_pending|AnalyzeBoardPendingRead|analyze_board_grants|datasets/.*analyze (0 matches); notes not re-read."
+  details: "Dependency-only check after regenerating services/api/openapi.json for /datasets/{dataset_id}/analyze/status include_pending and AnalyzeBoardPendingRead."

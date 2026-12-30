@@ -225,7 +225,7 @@ export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-b
 async function boardJson(source: BoardSource, route: "" | "/status" | "/new-trials", signal: AbortSignal): Promise<unknown> {
   const params = new URLSearchParams("settingsId" in source ? { settings_id: source.settingsId } : { group_id: source.groupId });
   if (route === "/status" && "settingsId" in source) params.set("include_refusal", "true");
-  if (route === "/status" && source.kind === "custom") params.set("include_pending", "true");
+  if (route === "/status") params.set("include_pending", "true");
   if ("partitionId" in source && source.partitionId) params.set("partition_id", source.partitionId);
   if (source.kind === "dataset") return datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze${route}?${params}`, signal);
   return fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze${route}?${params}`, { signal });

@@ -5210,16 +5210,14 @@ class AnalyzeBoardQuery(BaseModel):
 
 
 class AnalyzeBoardStatusQuery(AnalyzeBoardQuery):
-    """A status read can opt in to the refusal of an otherwise visible setup."""
+    """A status read can opt in to setup refusals or pending authorized answers."""
 
     include_refusal: bool = False
+    include_pending: bool = False
 
 
 class CustomAnalyzeBoardStatusQuery(AnalyzeBoardStatusQuery):
-    """A custom benchmark's status read can also opt in to a pending answer while its
-    public selection's shared answer is owed."""
-
-    include_pending: bool = False
+    """Backwards-compatible alias for custom benchmark Analyze status queries."""
 
 
 class AnalyzeBoardRead(BaseModel):

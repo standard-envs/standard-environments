@@ -24,7 +24,7 @@ it.each(statusSources)("keeps the source error for a %s setup status refusal", a
   await expect(read).rejects.toBeInstanceOf(RequestError);
   await expect(read).rejects.toMatchObject({ message: "Trials unavailable", status: 404 });
   expect(fetchStatus).toHaveBeenCalledExactlyOnceWith(
-    apiUrl(`/${route}/source/analyze/status?settings_id=setup&include_refusal=true${kind === "custom" ? "&include_pending=true" : ""}`),
+    apiUrl(`/${route}/source/analyze/status?settings_id=setup&include_refusal=true&include_pending=true`),
     expect.objectContaining({ signal }),
   );
 });
@@ -45,7 +45,7 @@ it.each(statusSources)("opts in only to %s setup status reads and preserves ordi
     await expect(read).rejects.toMatchObject({ message: "Trials unavailable", status: 404 });
   }));
   expect(fetchStatus.mock.calls.map(([input]) => input)).toEqual([
-    apiUrl(`/${route}/source/analyze/status?group_id=group${kind === "custom" ? "&include_pending=true" : ""}`),
+    apiUrl(`/${route}/source/analyze/status?group_id=group&include_pending=true`),
     apiUrl(`/${route}/source/analyze?settings_id=setup`),
     apiUrl(`/${route}/source/analyze/new-trials?settings_id=setup`),
   ]);

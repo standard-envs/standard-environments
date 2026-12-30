@@ -29,6 +29,7 @@ from ge_api.routers.round_completion_http import (
     judge_override,
 )
 from ge_api.schemas import (
+    AnalyzeBoardPendingRead,
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
@@ -428,7 +429,9 @@ async def read_dataset_analyze_board(
 
 @router.get(
     "/{dataset_id}/analyze/status",
-    response_model=AnalyzeBoardStatus | AnalyzeSetupRefusalRead,
+    response_model=AnalyzeBoardStatus
+    | AnalyzeSetupRefusalRead
+    | AnalyzeBoardPendingRead,
     responses={
         404: {"description": "Unknown dataset or group, or no board stored yet"}
     },
@@ -438,7 +441,7 @@ async def read_dataset_analyze_status(
     principal: CurrentUser,
     session: DbSession,
     board: Annotated[AnalyzeBoardStatusQuery, Query()],
-) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead:
+) -> AnalyzeBoardStatus | AnalyzeSetupRefusalRead | AnalyzeBoardPendingRead:
     """A dataset group's or model setup's board ids, score flags and regrade counts,
     under the board read's rule, for a page that has the board from elsewhere."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
@@ -451,8 +454,10 @@ async def read_dataset_analyze_status(
             board.group_id,
             board.partition_id,
             board.settings_id,
+            include_pending=board.include_pending,
         ),
         include_refusal=board.include_refusal,
+        include_pending=board.include_pending,
     )
 
 

@@ -14,16 +14,25 @@ from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     AnalyzeBoardGrant,
     AnalyzeBoardState,
+    AnalyzeDatasetJudgeStats,
+    AnalyzeDatasetModelStats,
+    AnalyzeDatasetStats,
     AnalyzeGroupStats,
     AnalyzeModelStats,
+    CanonicalDatasetPublication,
     CustomBenchmark,
+    LeaderboardGroup,
+    LeaderboardModelSettings,
+    Task,
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import analyze_stats
+from ge_api.services.dataset_groups import automatic_group_id
 from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_visibility import EVIDENCE_KEY, MEMBER_KEY
 from ge_api.services.task_access import AudiencePrincipal
+from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.ports.identity import Principal, Role
 
 #: Deterministic audience priorities in `analyze_board_grants` / `analyze_board_states`.
@@ -31,6 +40,7 @@ GRANT_PRIORITY_OWNER = 1
 GRANT_PRIORITY_ADMIN = 2
 GRANT_PRIORITY_SHARE = 3
 GRANT_PRIORITY_MEMBER = 4
+GRANT_PRIORITY_SIGNED_IN = 5
 
 
 async def is_default_group(
@@ -275,6 +285,328 @@ async def authorized_answers(
                         ),
                     )
                 )
+    dataset_grants, dataset_states = await _dataset_authorized_answers(
+        session, targets, admin_viewer
+    )
+    grants.extend(dataset_grants)
+    states.extend(dataset_states)
+    return grants, states
+
+
+async def is_default_dataset_group(
+    session: AsyncSession,
+    group: AnalyzeDatasetStats,
+    defaults: dict[tuple[UUID, UUID], UUID | None],
+) -> bool:
+    """Whether *group* is the dataset group's default partition."""
+    pair = (group.dataset_id, group.group_id)
+    if pair not in defaults:
+        try:
+            chosen, _ = await analyze_stats.dataset_partition(
+                session, group.dataset_id, group.group_id, None
+            )
+            defaults[pair] = chosen.board_id
+        except analyze_stats.AnalyzeStatsUnavailable:
+            defaults[pair] = None
+    chosen_id = defaults[pair]
+    return (
+        chosen_id == group.board_id
+        if chosen_id is not None
+        else group.partition_id == ""
+    )
+
+
+def _dataset_state_row(
+    row: AnalyzeDatasetStats | AnalyzeDatasetModelStats,
+    *,
+    key: str,
+    priority: int,
+    is_default: bool,
+    waiting: bool,
+) -> AnalyzeBoardState:
+    """Build one non-grant outcome row for an authorized dataset audience."""
+    group = row if isinstance(row, AnalyzeDatasetStats) else None
+    setup = row.settings_id if isinstance(row, AnalyzeDatasetModelStats) else None
+    return AnalyzeBoardState(
+        board_id=row.board_id,
+        key=key,
+        priority=priority,
+        owner_kind="dataset",
+        owner_id=row.dataset_id,
+        settings_id=setup,
+        group_id=group.group_id if group else None,
+        partition_id=group.partition_id if group else None,
+        is_default=is_default,
+        waiting=waiting,
+    )
+
+
+async def _dataset_authorized_answers(
+    session: AsyncSession,
+    targets: list[UUID],
+    admin_viewer: Principal,
+) -> tuple[list[AnalyzeBoardGrant], list[AnalyzeBoardState]]:
+    """Compute `owner_kind='dataset'` grants and non-grant outcomes for published
+    dataset groups and model setups."""
+    signed_in_viewer = Principal(user_id=f"stand-in:{uuid4()}", role=Role.CONTRIBUTOR)
+    grants: list[AnalyzeBoardGrant] = []
+    states: list[AnalyzeBoardState] = []
+    defaults: dict[tuple[UUID, UUID], UUID | None] = {}
+    group_query = (
+        sa.select(AnalyzeDatasetStats, LeaderboardGroup, User)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == AnalyzeDatasetStats.dataset_id,
+        )
+        .outerjoin(
+            LeaderboardGroup,
+            sa.and_(
+                LeaderboardGroup.dataset_id == AnalyzeDatasetStats.dataset_id,
+                LeaderboardGroup.group_id == AnalyzeDatasetStats.group_id,
+            ),
+        )
+        .outerjoin(User, User.user_id == LeaderboardGroup.created_by)
+        .where(AnalyzeDatasetStats.board_id == sa.any_(uuid_array(targets)))
+    )
+    for row, lg, creator in await session.execute(group_query):
+        if lg is None and row.group_id != automatic_group_id(row.dataset_id):
+            continue
+        audiences: list[tuple[int, str, Principal]] = []
+        if lg is not None and lg.kind == "custom":
+            if creator is not None and creator.is_active:
+                audiences.append(
+                    (
+                        GRANT_PRIORITY_OWNER,
+                        f"user:{creator.user_id}",
+                        Principal(user_id=creator.user_id, role=creator.role),
+                    )
+                )
+        else:
+            audiences.append((GRANT_PRIORITY_ADMIN, EVIDENCE_KEY, admin_viewer))
+            audiences.append(
+                (GRANT_PRIORITY_SIGNED_IN, SIGNED_IN_KEY, signed_in_viewer)
+            )
+        if not audiences:
+            continue
+        default = await is_default_dataset_group(session, row, defaults)
+        try:
+            rows, pending = await analyze_stats._partition_rows(
+                session,
+                AnalyzeDatasetStats,
+                AnalyzeDatasetStats.dataset_id == row.dataset_id,
+                row.group_id,
+                row.partition_id,
+            )
+        except analyze_stats.AnalyzeStatsUnavailable:
+            for priority, key, _ in audiences:
+                states.append(
+                    _dataset_state_row(
+                        row,
+                        key=key,
+                        priority=priority,
+                        is_default=default,
+                        waiting=False,
+                    )
+                )
+            continue
+        stored = rows[0]
+        judge = await session.get(AnalyzeDatasetJudgeStats, row.dataset_id)
+        intrinsics: dict[
+            tuple[UUID, UUID | None, bool], analyze_stats.IntrinsicStatus
+        ] = {}
+        compared: sa.Select[Any] | None = None
+        for priority, key, viewer in audiences:
+            readable = await analyze_stats.readable_group(
+                session, row.dataset_id, viewer, row.group_id
+            )
+            if readable is None:
+                states.append(
+                    _dataset_state_row(
+                        row,
+                        key=key,
+                        priority=priority,
+                        is_default=default,
+                        waiting=False,
+                    )
+                )
+                continue
+            if stored.board_id != row.board_id:
+                states.append(
+                    _dataset_state_row(
+                        row,
+                        key=key,
+                        priority=priority,
+                        is_default=default,
+                        waiting=pending,
+                    )
+                )
+                continue
+            trials = frozenset(stored.trial_ids)
+            judge_for_viewer: AnalyzeDatasetJudgeStats | None = judge
+            if judge_for_viewer is None or not await analyze_stats.trial_set_readable(
+                session, viewer, trials | frozenset(judge_for_viewer.trial_ids)
+            ):
+                judge_for_viewer = None
+                if not await analyze_stats.trial_set_readable(session, viewer, trials):
+                    states.append(
+                        _dataset_state_row(
+                            row,
+                            key=key,
+                            priority=priority,
+                            is_default=default,
+                            waiting=False,
+                        )
+                    )
+                    continue
+            covered = {
+                *stored.trial_ids,
+                *(judge_for_viewer.trial_ids if judge_for_viewer else ()),
+            }
+            hidden, _ = await analyze_stats._hidden_tasks(
+                session, viewer, covered, None
+            )
+            if hidden:
+                states.append(
+                    _dataset_state_row(
+                        row,
+                        key=key,
+                        priority=priority,
+                        is_default=default,
+                        waiting=False,
+                    )
+                )
+                continue
+            if compared is None:
+                families = sorted(analyze_stats._compared_families(readable))
+                compared = analyze_stats._compared_tasks(families)
+            pair_key = (
+                stored.board_id,
+                judge_for_viewer.board_id if judge_for_viewer else None,
+                pending,
+            )
+            intrinsic = intrinsics.get(pair_key)
+            if intrinsic is None:
+                intrinsic = await analyze_stats._intrinsic_status(
+                    session, stored, judge_for_viewer, compared, pending
+                )
+                intrinsics[pair_key] = intrinsic
+            grants.append(
+                AnalyzeBoardGrant(
+                    board_id=stored.board_id,
+                    key=key,
+                    priority=priority,
+                    owner_kind="dataset",
+                    owner_id=row.dataset_id,
+                    settings_id=None,
+                    group_id=row.group_id,
+                    partition_id=row.partition_id,
+                    is_default=default,
+                    computed_at=stored.computed_at,
+                    judge_board_id=(
+                        judge_for_viewer.board_id if judge_for_viewer else None
+                    ),
+                    judge_computed_at=(
+                        judge_for_viewer.computed_at if judge_for_viewer else None
+                    ),
+                    status=await analyze_stats._status_with_intrinsic(
+                        session, viewer, stored, judge_for_viewer, intrinsic
+                    ),
+                )
+            )
+    setup_query = (
+        sa.select(AnalyzeDatasetModelStats, LeaderboardModelSettings, User)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id
+            == AnalyzeDatasetModelStats.dataset_id,
+        )
+        .join(
+            LeaderboardModelSettings,
+            sa.and_(
+                LeaderboardModelSettings.id == AnalyzeDatasetModelStats.settings_id,
+                LeaderboardModelSettings.dataset_id
+                == AnalyzeDatasetModelStats.dataset_id,
+            ),
+        )
+        .outerjoin(User, User.user_id == LeaderboardModelSettings.created_by)
+        .where(AnalyzeDatasetModelStats.board_id == sa.any_(uuid_array(targets)))
+    )
+    for row, settings, creator in await session.execute(setup_query):
+        setup_audiences: list[tuple[int, str, Principal]] = []
+        if settings.kind == "custom":
+            if creator is not None and creator.is_active:
+                setup_audiences.append(
+                    (
+                        GRANT_PRIORITY_OWNER,
+                        f"user:{creator.user_id}",
+                        Principal(user_id=creator.user_id, role=creator.role),
+                    )
+                )
+        else:
+            setup_audiences.append((GRANT_PRIORITY_ADMIN, EVIDENCE_KEY, admin_viewer))
+            setup_audiences.append(
+                (GRANT_PRIORITY_SIGNED_IN, SIGNED_IN_KEY, signed_in_viewer)
+            )
+        if not setup_audiences:
+            continue
+        setup_compared = sa.select(Task.task_id).where(
+            Task.task_id == sa.any_(uuid_array(list(row.task_ids or ())))
+        )
+        setup_intrinsic: analyze_stats.IntrinsicStatus | None = None
+        for priority, key, viewer in setup_audiences:
+            readable_trials = await analyze_stats.trial_set_readable(
+                session, viewer, frozenset(row.trial_ids)
+            )
+            readable_tasks = (
+                await analyze_stats.viewer_sees_every_task(
+                    session, viewer, row.task_ids or []
+                )
+                if readable_trials
+                else False
+            )
+            hidden_setup = (
+                (
+                    await analyze_stats._hidden_tasks(
+                        session, viewer, row.trial_ids, None
+                    )
+                )[0]
+                if readable_tasks
+                else {}
+            )
+            if not readable_trials or not readable_tasks or hidden_setup:
+                states.append(
+                    _dataset_state_row(
+                        row,
+                        key=key,
+                        priority=priority,
+                        is_default=False,
+                        waiting=False,
+                    )
+                )
+                continue
+            if setup_intrinsic is None:
+                setup_intrinsic = await analyze_stats._intrinsic_status(
+                    session, row, None, setup_compared, False
+                )
+            grants.append(
+                AnalyzeBoardGrant(
+                    board_id=row.board_id,
+                    key=key,
+                    priority=priority,
+                    owner_kind="dataset",
+                    owner_id=row.dataset_id,
+                    settings_id=row.settings_id,
+                    group_id=None,
+                    partition_id=None,
+                    is_default=False,
+                    computed_at=row.computed_at,
+                    judge_board_id=None,
+                    judge_computed_at=None,
+                    status=await analyze_stats._status_with_intrinsic(
+                        session, viewer, row, None, setup_intrinsic
+                    ),
+                )
+            )
     return grants, states
 
 
@@ -391,36 +723,50 @@ async def persist_authorized_grants(
 #: Startup backfill SQL so asks survive a migrate-before-deploy rollout cleanly.
 _SEED_MISSING_ASKS = f"""
 INSERT INTO public_analyze_asks (board_id)
-SELECT DISTINCT m.board_id FROM (
-    SELECT board_id, benchmark_id FROM analyze_group_stats
-    UNION ALL SELECT board_id, benchmark_id FROM analyze_model_stats
-) m
-JOIN custom_benchmarks b USING (benchmark_id)
-CROSS JOIN LATERAL (
-    SELECT '{EVIDENCE_KEY}' AS key
-    UNION ALL SELECT 'bench:' || b.benchmark_id
-        WHERE EXISTS (
-            SELECT 1 FROM custom_benchmark_shares sh
-            WHERE sh.benchmark_id = b.benchmark_id
-        )
-    UNION ALL SELECT '{MEMBER_KEY}' || b.organization_id
-        WHERE b.archived_at IS NULL AND EXISTS (
-            SELECT 1 FROM organizations o
-            WHERE o.organization_id = b.organization_id AND o.kind = 'shared'
-        )
-) audience
-WHERE b.deletion_started_at IS NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM public_analyze_boards p WHERE p.board_id = m.board_id
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM analyze_board_grants g WHERE g.board_id = m.board_id
-        AND g.key = audience.key
-  )
-  AND NOT EXISTS (
-      SELECT 1 FROM analyze_board_states s WHERE s.board_id = m.board_id
-        AND s.key = audience.key
-  )
+SELECT DISTINCT board_id FROM (
+    SELECT m.board_id FROM (
+        SELECT board_id, benchmark_id FROM analyze_group_stats
+        UNION ALL SELECT board_id, benchmark_id FROM analyze_model_stats
+    ) m
+    JOIN custom_benchmarks b USING (benchmark_id)
+    CROSS JOIN LATERAL (
+        SELECT '{EVIDENCE_KEY}' AS key
+        UNION ALL SELECT 'bench:' || b.benchmark_id
+            WHERE EXISTS (
+                SELECT 1 FROM custom_benchmark_shares sh
+                WHERE sh.benchmark_id = b.benchmark_id
+            )
+        UNION ALL SELECT '{MEMBER_KEY}' || b.organization_id
+            WHERE b.archived_at IS NULL AND EXISTS (
+                SELECT 1 FROM organizations o
+                WHERE o.organization_id = b.organization_id AND o.kind = 'shared'
+            )
+    ) audience
+    WHERE b.deletion_started_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM public_analyze_boards p WHERE p.board_id = m.board_id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM analyze_board_grants g WHERE g.board_id = m.board_id
+            AND g.key = audience.key
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM analyze_board_states s WHERE s.board_id = m.board_id
+            AND s.key = audience.key
+      )
+    UNION ALL
+    SELECT dm.board_id FROM (
+        SELECT board_id, dataset_id FROM analyze_dataset_stats
+        UNION ALL SELECT board_id, dataset_id FROM analyze_dataset_model_stats
+    ) dm
+    JOIN canonical_dataset_publications dp USING (dataset_id)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM analyze_board_grants g WHERE g.board_id = dm.board_id
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM analyze_board_states s WHERE s.board_id = dm.board_id
+    )
+) missing
 ON CONFLICT DO NOTHING
 """
 
@@ -428,6 +774,6 @@ ON CONFLICT DO NOTHING
 async def seed_missing_authorized_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Queue custom boards missing an audience outcome unless already public."""
+    """Queue live custom and dataset boards missing an audience outcome."""
     async with factory.begin() as session:
         await session.execute(sa.text(_SEED_MISSING_ASKS))

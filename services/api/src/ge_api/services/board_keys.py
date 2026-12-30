@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     AnalyzeBoardKey,
     AnalyzeBoardPart,
     AnalyzeBoardState,
+    AnalyzeDatasetJudgeStats,
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
@@ -241,18 +242,31 @@ def _versions(board_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:
     """The document versions that may be served for each current main board: a group's
     with its judge, and each board's alone, as a judge not every reader may read is."""
     group, judge, model = AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats
+    ds_group, ds_judge, ds_model = (
+        AnalyzeDatasetStats,
+        AnalyzeDatasetJudgeStats,
+        AnalyzeDatasetModelStats,
+    )
     named = sa.any_(uuid_array(board_ids))
     return sa.union_all(
         sa.select(group.board_id, group.computed_at, judge.board_id, judge.computed_at)
         .join(judge, judge.benchmark_id == group.benchmark_id)
         .where(group.board_id == named),
+        sa.select(
+            ds_group.board_id,
+            ds_group.computed_at,
+            ds_judge.board_id,
+            ds_judge.computed_at,
+        )
+        .join(ds_judge, ds_judge.dataset_id == ds_group.dataset_id)
+        .where(ds_group.board_id == named),
         # A judge stored since the answer was read moves the board's `access`, so an
         # answer without one needs no other check that it is still current.
         *(
             sa.select(main.board_id, main.computed_at, sa.null(), sa.null()).where(
                 main.board_id == named
             )
-            for main in (group, model)
+            for main in (group, model, ds_group, ds_model)
         ),
     )
 
