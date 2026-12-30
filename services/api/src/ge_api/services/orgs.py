@@ -229,8 +229,8 @@ async def org_refusal(
     fork: bool = False,
     claim: bool = True,
 ) -> str | None:
-    """Why the user may not add a version of `org/name`, or None; only the user's own
-    id org auto-claims (when *claim* is true), and forks in parent's org claim none."""
+    """Why the user may not add a version of `org/name`, or None; `claim=False` checks
+    new names without locking or writing, deferring existing tasks to finalize."""
     (refusal,) = await org_refusals(session, user_id, [(org, name, fork)], claim=claim)
     return refusal
 
@@ -290,7 +290,11 @@ async def org_refusals(
     if claim:
         await lock_orgs(session, (org for org, _, _ in names))
     newest = await _versions(session, [(o, n) for o, n, _ in names], newest=True)
-    first = {} if admin else await _versions(session, list(newest), newest=False)
+    first = (
+        {}
+        if admin or not claim
+        else await _versions(session, list(newest), newest=False)
+    )
     # One statement reads which asked orgs exist and one which hold the user, for any
     # number of orgs.
     unversioned = sorted({org for org, name, _ in names if (org, name) not in newest})
@@ -314,7 +318,7 @@ async def org_refusals(
         refusal: str | None = None
         latest = newest.get((org, name))
         if latest is not None:
-            if admin:
+            if admin or not claim:
                 continue
             # Provenance is fixed at publication, unlike the publisher's role; forks
             # copy their parent's provenance, so a fork is never canonical.

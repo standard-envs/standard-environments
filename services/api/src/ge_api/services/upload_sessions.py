@@ -28,7 +28,6 @@ from ge_api.db.tables import (
 from ge_api.db.tables.uploads import UploadSessionKind
 from ge_api.schemas import (
     HistoryImportRead,
-    UploadFileRef,
     UploadSessionCreate,
     UploadSessionRead,
     UploadTargetPage,
@@ -192,6 +191,8 @@ async def open_session(
         target = await _history_target(session, principal, body.history_task_id)
         jobs = {scrub(ref.path.split("/")[1]) for ref in body.files}
         historical = await _history_files(session, storage, principal, target, jobs)
+    # Review note (PR 5143): `body.task` stays optional for older CLIs; `finalize`
+    # enforces `org_refusals` authoritatively on the uploaded `task.toml`.
     task = body.task
     if not is_trace and task and body.history_task_id is None:
         try:
@@ -205,9 +206,7 @@ async def open_session(
                 refusal := await org_refusal(
                     session, principal.user_id, org, name, claim=False
                 )
-            ) is not None and not await _is_owned_reupload(
-                session, principal.user_id, org, name, body.files
-            ):
+            ) is not None:
                 raise TaskOrgRefused(refusal)
     now = datetime.now(UTC)
     owned = (
@@ -356,33 +355,6 @@ def _check_files(body: UploadSessionCreate) -> None:
         raise UploadRefused("bundle has no task.toml at its root")
     if refusal := task_toml_refusal(toml.size):
         raise UploadRefused(refusal)
-
-
-async def _is_owned_reupload(
-    session: AsyncSession,
-    user_id: str,
-    org: str,
-    name: str,
-    files: Sequence[UploadFileRef],
-) -> bool:
-    """Whether *files* match an exact stored manifest (`Task.archive_digest`) of a
-    version of `org/name` the caller already uploaded."""
-    if not files:
-        return False
-    manifest = digest_bytes(encode_layer_manifest(_layer_entries(files)))
-    return (
-        await session.scalar(
-            sa.select(Task.task_id)
-            .where(
-                Task.contributor_id == user_id,
-                Task.org == org,
-                Task.name == name,
-                Task.archive_digest == manifest,
-            )
-            .limit(1)
-        )
-        is not None
-    )
 
 
 async def _owned_digests(
@@ -1063,9 +1035,7 @@ async def _publish(
         published_digests.add(file.digest)
 
 
-def _layer_entries(
-    files: Sequence[UploadSessionFile | UploadFileRef],
-) -> tuple[LayerEntry, ...]:
+def _layer_entries(files: list[UploadSessionFile]) -> tuple[LayerEntry, ...]:
     """The task's layer manifest entries, its folders listed as the tree lists them."""
     entries: dict[str, LayerEntry] = {}
     for file in files:

@@ -535,6 +535,26 @@ async def test_preflight_claim_false_allows_admin_into_existing_org_without_memb
     locks.assert_not_awaited()
 
 
+async def test_preflight_claim_false_defers_existing_task_checks_to_finalize(
+    locks: AsyncMock,
+) -> None:
+    """Preflight (`claim=False`) defers existing-task checks so identical-byte retries
+    reach finalize; `claim=True` still refuses."""
+    rows = {("acme", "t"): _version(contributor="bob")}
+    preflight_session = _world(newest=rows)
+    finalize_session = _world(newest=rows)
+
+    assert (
+        await orgs.org_refusal(preflight_session, USER, "acme", "t", claim=False)
+        is None
+    )
+    assert preflight_session.execute.await_count == 1
+    assert (
+        await orgs.org_refusal(finalize_session, USER, "acme", "t", claim=True)
+        is not None
+    )
+
+
 async def test_no_name_asked_reads_no_versions() -> None:
     """With no names there is nothing to read, so the query is never sent."""
     session = _session()
