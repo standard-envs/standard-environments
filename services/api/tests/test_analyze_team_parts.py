@@ -139,7 +139,12 @@ def test_team_apart_preserves_view_parts_and_rolling_deploy_assembly() -> None:
     team_parts = {p.part: p for p in split(team_doc)}
 
     assert VIEW_PARTS == (BOARD_PART, '["tasks"]')
-    assert TEAM_APART == ("team_seats", "team_seat_tasks", "team_roles", "workflow_steps")
+    assert TEAM_APART == (
+        "team_seats",
+        "team_seat_tasks",
+        "team_roles",
+        "workflow_steps",
+    )
     assert "team_later" not in base_parts[BOARD_PART].content[FIRST_VIEW]
     assert "team_later" in team_parts[BOARD_PART].content[FIRST_VIEW]
     assert "team_seats" not in team_parts[BOARD_PART].content
@@ -285,23 +290,31 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
         assert q.WORKFLOW_STEP_REWARDS in statement
         assert set(sa.text(statement).compile().params) == {"configs", "trials"}
         assert statement.count("top_steps AS MATERIALIZED") == 1
-        assert statement.count("LEFT JOIN top_steps ts") == 2
-        assert statement.count("COALESCE(ts.phase, '__other__') AS step") == 2
+        assert statement.count("LEFT JOIN top_steps ts") == 3
+        assert statement.count("COALESCE(ts.phase, '') AS step") == 3
         ranking = 'PARTITION BY config ORDER BY count(*) DESC, phase COLLATE "C"'
         assert ranking in statement
         assert "WHERE rn <= 50" in statement
-        assert "count(DISTINCT o.trial_id) AS trials" in statement
+        assert "count(DISTINCT o.trial_id) AS metric_trials" in statement
         assert "avg(r.value) AS mean, count(DISTINCT r.trial_id) AS n" in statement
-        assert "r.trial_id = p.trial_id" in statement
+        assert "r.trial_id = o.trial_id" in statement
+        assert "count(DISTINCT p.trial_id) AS phase_trials" in statement
+        assert "FULL JOIN step_metrics USING (config, step, actor)" in statement
         assert "v.occurrences = 1" in statement and "v.dimensions ?" in statement
         for col in ("am.phase", "r.dimension"):
             assert f"pg_column_compression({col}) IS NULL" in statement
             assert f"pg_column_size({col}) <= 256" in statement
         for field in ("known_cost_trials", "unmeasured_call_trials"):
-            before, sep, _ = statement.partition(f") AS {field}")
+            before, sep, _ = " ".join(statement.split()).partition(f") AS {field}")
             assert sep
             assert before.rsplit("count(", 1)[-1].startswith("DISTINCT o.trial_id)")
-        assert "LIMIT " not in statement
+        assert "LIMIT " not in statement.split("rewards AS MATERIALIZED", 1)[1]
+        if name == "TEAM_STEP_SEATS":
+            assert "LIMIT cb.max_scan" in statement
+            assert "WHERE cum_rows <= 160000" in statement
+            assert "r.rn <= 100" in statement
+        else:
+            assert "LIMIT " not in statement
         assert "jsonb_each_text" not in statement
         assert "jsonb_object_keys" not in statement
         assert not any(field in statement for field in FORBIDDEN_SEAT_FIELDS)
@@ -984,7 +997,7 @@ def test_substitutions_bound_candidates_and_matches_across_groups(sparse: bool) 
 
 def test_step_names_and_seats_use_public_team_text() -> None:
     """Match a trimmed seat to its roster and omit unsafe names from both step lists."""
-    row = {"config": "c1", "step": " plan ", "trials": 1}
+    row = {"config": "c1", "step": " plan ", "trials": 1, "metric_trials": 1}
     sections = build_team_sections(
         configs_meta=[{"key": "c1"}],
         team_options={},

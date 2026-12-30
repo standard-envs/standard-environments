@@ -1012,6 +1012,7 @@ async def test_workflow_rollups_follow_the_config_and_seat(
         "step": "plan",
         "seat_name": None,
         "trials": 2,
+        "metric_trials": 2,
         "dimensions": dims,
         "oversized_reward_records": 3,
         "ttft_p90_ms_median": 81.25,
@@ -1026,9 +1027,10 @@ async def test_workflow_rollups_follow_the_config_and_seat(
     }
     overflow = {
         "config": key,
-        "step": "__other__",
+        "step": "",
         "seat_name": None,
         "trials": 2,
+        "metric_trials": 2,
         "cost_usd_total": 20,
         "cost_priced_trials": 2,
         "known_cost_trials": 2,
@@ -1044,9 +1046,10 @@ async def test_workflow_rollups_follow_the_config_and_seat(
         rows.extend(
             {
                 "config": key,
-                "step": "__other__",
+                "step": "",
                 "seat_name": seat,
                 "trials": 2,
+                "metric_trials": 2,
                 "ttft_p50_ms_median": time,
                 "cost_priced_trials": 1,
                 "estimated_cost_trials": 1,
@@ -1101,6 +1104,7 @@ async def test_workflow_rollups_follow_the_config_and_seat(
         2,
         20,
     )
+    assert rest["is_other"] is True
     assert (rest["reward_mean"], rest["reward_trials"]) == (0.625, 2)
     assert rest["output_tokens_mean"] == 55.5
     if team:

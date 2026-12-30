@@ -1001,29 +1001,26 @@ SELECT config, seat_name,
 #: 2026-12-29: two trials with 60 phases and four seats produced 600 actor rows.
 #: Keeping 50 names plus overflow reduced the board output to 255 rows.
 MAX_WORKFLOW_STEPS = 50
-WORKFLOW_STEPS_OVERFLOW = "__other__"
 
 #: Test the counted grade's verifier keys, since a root dimension can contain a slash.
 #: An oversized name cannot safely be split, so count such records per configuration.
 WORKFLOW_STEP_REWARDS = f"""
 rewards AS MATERIALIZED (
-  SELECT p.config, p.trial_id, d.name, r.value
-    FROM (SELECT config, trial_id, array_agg(phase) AS names
-            FROM phases GROUP BY config, trial_id) p
-    JOIN trial_rewards r ON r.trial_id = p.trial_id
+  SELECT o.config, o.trial_id, d.name, r.value
+    FROM o JOIN trial_rewards r ON r.trial_id = o.trial_id
    CROSS JOIN LATERAL (VALUES ({_bounded_text("r.dimension")})) d(name)
-   WHERE r.status = 'scored'
-     AND (d.name IS NULL OR split_part(d.name, '/', 1) = ANY(p.names))
+   WHERE o.outcome_class = 'scored' AND r.status = 'scored'
+     AND (d.name IS NULL OR strpos(d.name, '/') > 1)
 ),
 oversized AS (
-  SELECT config, count(*) AS oversized_reward_records FROM rewards
+  SELECT config, '' AS actor, count(*) AS oversized_reward_records FROM rewards
    WHERE name IS NULL GROUP BY config
 ),
 verifiers AS (
   SELECT t.trial_id, s->>'step_name' AS phase,
          s->'verifier_result'->'rewards' AS dimensions,
          count(*) OVER (PARTITION BY t.trial_id, s->>'step_name') AS occurrences
-    FROM (SELECT DISTINCT trial_id FROM rewards WHERE strpos(name, '/') > 0) g
+    FROM (SELECT DISTINCT trial_id FROM rewards WHERE name IS NOT NULL) g
     JOIN trials t USING (trial_id)
    CROSS JOIN LATERAL jsonb_array_elements(
        CASE WHEN jsonb_typeof(t.harbor_payload->'step_results') = 'array'
@@ -1031,22 +1028,13 @@ verifiers AS (
    ) s
    WHERE octet_length(s->>'step_name') <= {MAX_TEAM_TEXT_BYTES}
 ),
-step_dimensions AS (
-  SELECT r.config, COALESCE(ts.phase, '{WORKFLOW_STEPS_OVERFLOW}') AS step,
-         substr(r.name, strpos(r.name, '/') + 1) AS dimension,
-         avg(r.value) AS mean, count(DISTINCT r.trial_id) AS n
+verified_rewards AS MATERIALIZED (
+  SELECT r.config, r.trial_id, v.phase,
+         substr(r.name, strpos(r.name, '/') + 1) AS dimension, r.value
     FROM rewards r
     JOIN verifiers v ON v.trial_id = r.trial_id AND v.phase = split_part(r.name, '/', 1)
-    LEFT JOIN top_steps ts ON ts.config = r.config AND ts.phase = v.phase
-   WHERE strpos(r.name, '/') > 0 AND v.occurrences = 1
+   WHERE v.occurrences = 1 AND jsonb_typeof(v.dimensions) = 'object'
      AND v.dimensions ? substr(r.name, strpos(r.name, '/') + 1)
-   GROUP BY 1, 2, 3
-),
-step_rewards AS (
-  SELECT config, step,
-         jsonb_object_agg(dimension, jsonb_build_object('mean', mean, 'n', n))
-           AS dimensions
-    FROM step_dimensions GROUP BY config, step
 )"""
 
 
@@ -1059,17 +1047,21 @@ def _workflow_query(*, team: bool) -> str:
           am.kind = 'step_seat'
           AND (o.config, o.root_trial_id, {_bounded_text("am.actor")}) IN (
             SELECT o.config, tm.trial_id, tm.seat_name
-              FROM o JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
-              JOIN top_seats ts ON ts.config = o.config AND ts.seat_name = tm.seat_name
+              FROM o JOIN top_seats ts ON ts.config = o.config
+              JOIN trial_team_members tm
+                ON tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name
           )
         )"""
     return f"""
 WITH {_TEAM_OUTCOMES},
 {seats}
+{WORKFLOW_STEP_REWARDS},
 phases AS MATERIALIZED (
   SELECT o.config, o.trial_id, {_bounded_text("am.phase")} AS phase
     FROM o JOIN trial_actor_metric_projections am ON am.trial_id = o.root_trial_id
    WHERE o.outcome_class = 'scored' AND am.kind = 'phase'
+   UNION
+  SELECT config, trial_id, phase FROM verified_rewards
 ),
 top_steps AS MATERIALIZED (
   SELECT config, phase
@@ -1079,16 +1071,35 @@ top_steps AS MATERIALIZED (
                PARTITION BY config ORDER BY count(*) DESC, phase COLLATE "C"
              ) AS rn
         FROM phases
-       WHERE phase <> '{WORKFLOW_STEPS_OVERFLOW}'
+       WHERE phase IS NOT NULL
        GROUP BY config, phase
     ) ranked
    WHERE rn <= {MAX_WORKFLOW_STEPS}
 ),
-{WORKFLOW_STEP_REWARDS},
+step_counts AS (
+  SELECT p.config, COALESCE(ts.phase, '') AS step, '' AS actor,
+         count(DISTINCT p.trial_id) AS phase_trials
+    FROM phases p
+    LEFT JOIN top_steps ts ON ts.config = p.config AND ts.phase = p.phase
+   GROUP BY 1, 2
+),
+step_dimensions AS (
+  SELECT r.config, COALESCE(ts.phase, '') AS step, r.dimension,
+         avg(r.value) AS mean, count(DISTINCT r.trial_id) AS n
+    FROM verified_rewards r
+    LEFT JOIN top_steps ts ON ts.config = r.config AND ts.phase = r.phase
+   GROUP BY 1, 2, 3
+),
+step_rewards AS (
+  SELECT config, step, '' AS actor,
+         jsonb_object_agg(dimension, jsonb_build_object('mean', mean, 'n', n))
+           AS dimensions
+    FROM step_dimensions GROUP BY config, step
+),
 step_metrics AS (
-  SELECT o.config, COALESCE(ts.phase, '{WORKFLOW_STEPS_OVERFLOW}') AS step,
-         NULLIF({_bounded_text("am.actor")}, '') AS seat_name,
-         count(DISTINCT o.trial_id) AS trials,
+  SELECT o.config, COALESCE(ts.phase, '') AS step,
+         {_bounded_text("am.actor")} AS actor,
+         count(DISTINCT o.trial_id) AS metric_trials,
          {_actor_metrics(step=True)}
     FROM o JOIN trial_actor_metric_projections am ON am.trial_id = o.root_trial_id
     LEFT JOIN top_steps ts
@@ -1096,13 +1107,13 @@ step_metrics AS (
    WHERE o.outcome_class = 'scored' AND ({actors})
    GROUP BY 1, 2, 3
 )
-SELECT m.*, r.dimensions, x.oversized_reward_records
-  FROM step_metrics m
-  LEFT JOIN step_rewards r ON m.seat_name IS NULL
-                          AND r.config = m.config AND r.step = m.step
-  LEFT JOIN oversized x ON m.seat_name IS NULL AND x.config = m.config
- ORDER BY m.config, m.seat_name NULLS FIRST, (m.step = '{WORKFLOW_STEPS_OVERFLOW}'),
-          m.step COLLATE "C"
+SELECT *, NULLIF(actor, '') AS seat_name,
+       COALESCE(phase_trials, metric_trials) AS trials
+  FROM step_counts
+  FULL JOIN step_metrics USING (config, step, actor)
+  LEFT JOIN step_rewards USING (config, step, actor)
+  FULL JOIN oversized USING (config, actor)
+ ORDER BY config, actor, (step = ''), step COLLATE "C"
 """
 
 

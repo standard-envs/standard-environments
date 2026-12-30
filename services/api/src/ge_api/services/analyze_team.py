@@ -208,46 +208,40 @@ def _tool_mix(row: Mapping[str, Any]) -> dict[str, float] | None:
     return mix or None
 
 
-#: Numeric metric specs formatted on seat rollups, grouped by decimal precision.
-_SEAT_NUM_SPECS: tuple[tuple[str, int], ...] = tuple(
+#: Numeric metrics shared by seats, roles and steps, grouped by decimal precision.
+_ACTOR_NUM_SPECS: tuple[tuple[str, int], ...] = tuple(
     (k, d)
     for d, keys in (
         (
             0,
             "input_tokens_mean cached_tokens_mean cache_write_tokens_mean"
             " output_tokens_mean reasoning_tokens_mean priced_calls total_calls"
-            " tool_errors_total uncached_input_tokens_mean unpriced_requests_total",
+            " tool_errors_total uncached_input_tokens_mean",
         ),
         (
             2,
             "turns_mean llm_calls_mean output_tokens_per_second_mean"
             " ttft_p50_ms_median ttft_p50_ms_mean ttft_p90_ms_median"
-            " ttft_p90_ms_mean tool_calls_mean commands_mean n_steps_mean",
+            " ttft_p90_ms_mean tool_calls_mean commands_mean",
         ),
         (
             3,
             "truncated_turns_mean wall_seconds_mean wall_seconds_median"
             " agent_seconds_mean agent_seconds_median tool_errors_mean"
             " read_edit_ratio skill_calls_mean mcp_calls_mean"
-            " assignment_count_mean skills_used_mean mcp_servers_used_mean",
+            " skills_used_mean mcp_servers_used_mean",
         ),
         (4, "tool_error_rate cache_hit_rate thinking_share"),
         (
             6,
             "cost_usd_mean cost_usd_total estimated_cost_usd_mean"
             " estimated_cost_usd_total known_cost_usd_total"
-            " effective_cost_usd_mean effective_cost_usd_total team_reward_mean",
+            " effective_cost_usd_mean effective_cost_usd_total",
         ),
     )
     for k in keys.split()
 )
-_SEAT_ONLY = {
-    "n_steps_mean",
-    "unpriced_requests_total",
-    "assignment_count_mean",
-    "team_reward_mean",
-}
-_SEAT_INT_KEYS = ("ttft_trials", "estimated_cost_trials")
+_ACTOR_INT_KEYS = ("ttft_trials", "estimated_cost_trials")
 
 
 def _plan_field(
@@ -308,13 +302,12 @@ def _actor_fields(
             _int(row.get("unmeasured_call_trials")),
         ),
         "tool_mix": _tool_mix(row),
-        **{key: _int(row.get(key)) for key in _SEAT_INT_KEYS},
+        **{key: _int(row.get(key)) for key in _ACTOR_INT_KEYS},
         **{
             key: _num(
                 row.get(key), None if step and d == 0 and key.endswith("_mean") else d
             )
-            for key, d in _SEAT_NUM_SPECS
-            if not step or key not in _SEAT_ONLY
+            for key, d in _ACTOR_NUM_SPECS
         },
     }
 
@@ -330,6 +323,10 @@ def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
         "lifecycle": {s: _int(row.get(s)) for s in _LIFECYCLE},
         "assigned_trials": assigned,
         "assignment_rate": round(assigned / seat_trials, 4) if seat_trials else None,
+        "unpriced_requests_total": _num(row.get("unpriced_requests_total"), 0),
+        "n_steps_mean": _num(row.get("n_steps_mean"), 2),
+        "assignment_count_mean": _num(row.get("assignment_count_mean"), 3),
+        "team_reward_mean": _num(row.get("team_reward_mean"), 6),
         **_actor_fields(row, scored),
     }
 
@@ -711,21 +708,24 @@ def _workflow_steps(
 ) -> list[dict[str, Any]]:
     """Attach step usage to the matching seat and keep grade dimensions on phases."""
     by_seat = {(s["config"], s["seat_name"]): s for s in seats}
+    # The client selects by string. A slash cannot occur in a declared step name.
+    overflow = "__other__"
+    collisions = {r["config"] for r in rows if _text(r["step"]) == overflow}
     phases = []
     for row in rows:
         config, seat = row["config"], row["seat_name"]
-        if (step := _text(row["step"])) is None:
+        step = _text(row["step"])
+        if row["step"] == "":
+            step = "Other / overflow" if config in collisions else overflow
+        elif step is None:
             continue
         if seat is not None and (seat := _text(seat)) is None:
             continue
-        trials = _int(row["trials"])
-        entry = _strip_none(
-            {
-                "step": step,
-                "trials": trials,
-                **_actor_fields(row, trials, step=True),
-            }
-        )
+        entry: dict[str, Any] = {"step": step, "trials": _int(row["trials"])}
+        if row["step"] == "":
+            entry["is_other"] = True
+        if measured := _int(row["metric_trials"]):
+            entry.update(_strip_none(_actor_fields(row, measured, step=True)))
         if seat is not None:
             if (target := by_seat.get((config, seat))) is not None:
                 target.setdefault("steps", []).append(entry)

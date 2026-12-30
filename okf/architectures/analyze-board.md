@@ -2115,22 +2115,25 @@ reads it yet.
 - A board reads steps when any selected task has `runtime_has_explicit_steps` or the
   `multi-step` tag (STA-1840-C). Undeclared phase rows alone cannot trigger the read.
   A plain single-agent board with a `judge/quality` reward runs zero actor queries.
-  For each configuration, scored roots contribute their phase rows. The 50 most frequent
-  uncompressed phase names of stored size at most 256 bytes keep their names, breaking
-  ties in C order. The reserved name `__other__` and every excluded phase share one bucket.
-  Usage, rewards and `team_seats[*].steps` use the same names. A seat must be among the
-  configuration's retained seats and on the root's roster. Totals and means use the
-  contributing records. Each distinct grade counts once toward the bucket's trial count.
-  After aggregation, both step lists use `safe_team_text` to trim names and omit rows
-  whose step or seat name fails the public text check.
+  The board combines phase names from scored runs with names from verified grade
+  dimensions. Each counted trial contributes once per name. The 50 most frequent names
+  per configuration stay separate, with ties broken in C order. Compressed run names
+  and those over 256 stored bytes go straight to overflow.
+- Usage, rewards and `team_seats[*].steps` share that ranking. The query groups excluded
+  records under an empty key. The board marks this group with `is_other: true` and calls
+  it `__other__`, or `Other / overflow` if a retained name trims to `__other__`.
+  Totals and means use the contributing records. Trial counts use distinct counted grades.
+  Step seats use the seat scan and join budgets above and must belong to the run's roster.
+  The same 2,048-byte actor document check applies to both step queries. Both lists trim
+  step and seat names and omit rows that fail the public text or 256-byte check.
 - Step dimensions come from scored `trial_rewards` on the counted grade, including a
-  Replace regrade. The prefix before the first slash must name a projected phase and
-  occur once in the grade's `step_results`. Its verifier must name the full suffix.
-  Repeated step names have ordinal reward keys that cannot identify a single raw phase.
-  There is no dimension count limit. For grades with projected phases, the configuration's
-  `oversized_reward_records` counts scored records whose flattened names are compressed
-  or exceed 256 stored bytes, including root keys that cannot safely be classified.
-  The field is absent at zero.
+  Replace regrade. The nonempty prefix before the first slash must occur once as a
+  step name in that grade's `step_results`. Its verifier reward map must contain the
+  full suffix. A renamed step keeps its grade even without a matching run projection.
+  Only projections contribute usage and cost coverage. There is no dimension count limit.
+  The configuration's `oversized_reward_records` counts scored records whose flattened
+  names are compressed or exceed 256 stored bytes, including root keys that cannot
+  safely be classified. The field is absent at zero.
 - When the seat query returns rows, `TEAM_ROLES` applies the same sample and cumulative
   join budgets as `TEAM_SEATS`. The role query omits the 100-seat display limit.
   It groups retained seats across configurations by role, labels, CLI, model and reasoning.
