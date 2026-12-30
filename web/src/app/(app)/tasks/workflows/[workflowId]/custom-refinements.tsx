@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
+import { RefinementLogs } from "@/components/refinement-logs";
 import { Chip } from "@/components/ui/chip";
 import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
 import { BatchChip, reasonText, repositoryRefusal, RoundChip } from "@/components/workflow-round";
@@ -183,6 +184,7 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
           </a>
         ) : null}
       </div>
+      {owned ? <RefinementLogs workflowId={workflowId} selector={{ request_id: row.id }} /> : null}
       {starts && row.tryAgain ? <TryAgain row={row} workflowId={workflowId} userId={userId} onStartAgain={again} /> : null}
       {copyFailed ? <p role="alert" className="text-[11.5px] text-err">{COPY_FAILED}</p> : null}
     </li>

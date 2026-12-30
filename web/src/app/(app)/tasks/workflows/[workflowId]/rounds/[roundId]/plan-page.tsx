@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useState } from "react";
 
+import { RefinementLogs } from "@/components/refinement-logs";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
 import { BatchChip, RoundChip, RoundSteps } from "@/components/workflow-round";
@@ -128,6 +129,7 @@ function RoundView({
           {data && data.problem === null ? <RoundChip status={data.status} /> : null}
           {data ? <BatchChip launch={data} /> : null}
         </div>
+        {owned && data ? <RefinementLogs key={workflowId} workflowId={workflowId} selector={{ round_id: roundId }} /> : null}
       </header>
       <div className="space-y-3 p-4">
         {failed}

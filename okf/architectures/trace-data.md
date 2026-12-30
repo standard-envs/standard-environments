@@ -1463,6 +1463,12 @@ data for that viewer and workflow or lane. This includes Grouping on each lane a
 Hide the lanes that are off on the workflow. The card, run picker and eval form hide
 those settings across remounts and manual cache updates until that REST read succeeds.
 
+The workflow owner can open Logs on a loaded plan by round ID or on a custom
+refinement by request ID (STA-1944). A lane run with a matching refinement record
+uses the lane and run folder. The run hides Logs while the lane is being deleted.
+Shared readers have no Logs control. Opening Logs, Refresh and Retry each request
+one snapshot. Live notices do not refresh it. Closing discards it.
+
 On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays a short
 local `run.ended_at` in a `<time>` element; an open run shows its start date and `running`
 chip. The linked name and positive trace-file count appear on the next line, followed by a

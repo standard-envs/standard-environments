@@ -18,6 +18,7 @@ import {
   fetchTaskFile,
   fetchWorkflowRefinement,
   markRun,
+  readRefinementLogs,
   recordsOf,
   refineRun,
   refinementKeys,
@@ -163,6 +164,17 @@ function mockFetch(status: number, body: unknown) {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("rejects an unsupported logs format and a malformed Batch timestamp", async () => {
+  const lines = { progress: [], activity: [] };
+  const selector = { round_id: "shop-web-1" };
+  mockFetch(200, { format: 2, refinement_logs: lines });
+  await expect(readRefinementLogs(WF, selector)).rejects.toMatchObject({ name: "ZodError" });
+  mockFetch(200, {
+    format: 1, refinement_logs: { ...lines, batch: { state: "RUNNING", timestamps: { RUNNING: "unknown" } } },
+  });
+  await expect(readRefinementLogs(WF, selector)).rejects.toMatchObject({ name: "ZodError" });
 });
 
 /** A counted section of an approved plan. */
