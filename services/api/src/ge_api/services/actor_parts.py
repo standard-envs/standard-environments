@@ -26,7 +26,7 @@ from ge_api.services.metric_registry import _seconds
 from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.seat_cost import Route, SeatCall, SeatCostSummary, seat_cost
 from ge_api.services.session_ttft import SESSION_FILE, pool_calls, seat_session_calls
-from ge_api.services.team_hub import HubSeat, hub_seats, logged_calls
+from ge_api.services.team_hub import HubSeat, hub_seats, hub_usage, logged_calls
 from ge_api.services.trace_metrics import (
     _COUNT_MAPS,
     MAX_METRIC_FOLD_BYTES,
@@ -140,30 +140,26 @@ def _add_costs(costs: Sequence[SeatCostSummary]) -> SeatCostSummary:
 
 def _total(parts: Collection[_Part]) -> _Part:
     """A seat over its steps, or a step over its seats: each figure needs every part
-    that worked, and one where a seat did nothing hides none."""
-    worked = [part for part in parts if part.worked]
+    that worked, and has nothing of one where a seat did not."""
+    parts = [part for part in parts if part.worked]
     figures: dict[str, Any] = {}
     for column in dict.fromkeys(name for part in parts for name in part.figures):
-        values = [
-            value
-            for part in parts
-            if (value := part.figures.get(column)) is not None or part.worked
-        ]
+        values = [part.figures.get(column) for part in parts]
         known = [value for value in values if value is not None]
         figures[column] = metric_sum(known) if len(known) == len(values) else None
     # A part that made no call has no price to miss, and no first token: but its
     # session can be unread, or hold a call that its trace lacks.
     none, called, timed = seat_cost([]), [], []
     for part in parts:
-        if made := part.cost != none or (part.worked and not part.counted):
+        if made := part.cost != none or not part.counted:
             called.append(part)
         if made or part.timed is None or part.timed.calls:
             timed.append(part.timed if part.timed and part.timed.calls else None)
     return _Part(
         figures,
-        _merged_document([part.document for part in worked]),
+        _merged_document([part.document for part in parts]),
         _add_costs([part.cost for part in called]) if called else none,
-        bool(worked) and all(part.counted for part in worked),
+        bool(parts) and all(part.counted for part in parts),
         timed=pool_calls(timed),
     )
 
@@ -269,19 +265,21 @@ class PartReader:
         traces = self.run.traces.get(step, {})
         wanted = {*self.run.members, *traces} - {""}
         listed = self.files.get((step, "hub"), ())
-        life, usage = (
-            self._log(step, log) if f"hub/{log}.json" in listed else {}
-            for log in ("lifecycle", "usage")
-        )
-        read = [isinstance(log, dict) for log in (life, usage)]
+        usage = self._log(step, "usage") if "hub/usage.json" in listed else {}
+        read = [isinstance(usage, dict)]
+        counted, written = hub_usage(usage if read[0] else {}, wanted)
+        # Both decoded side by side took 783 MB, and one 543 (2026-12-30).
+        del usage
+        life = self._log(step, "lifecycle") if "hub/lifecycle.json" in listed else {}
+        read.append(isinstance(life, dict))
         records = StepRecords(
-            life if read[0] else {},
-            usage if read[1] else {},
+            life if read[1] else {},
+            counted,
             self.run.steps.get(step),
             {seat: None for seat, trace in traces.items() if seat and trace},
             MessageLog(),
         )
-        seats = hub_seats(records, wanted, "hub/messages.json" in listed)
+        seats = hub_seats(records, written, wanted, "hub/messages.json" in listed)
         hub = _Hub(seats, began=first_launch(life))
         # Each log names seats that the other can lack, so a missing one hides them. One
         # that cannot be read can also show a call of a seat that the other calls idle.
@@ -293,9 +291,17 @@ class PartReader:
                 seats[seat] = replace(
                     seats.get(seat, HubSeat()), counts=(True, True, True)
                 )
-        del life, usage, records
-        # Only a seat with no recorded amount needs a price for each call.
-        asked = {seat for seat in wanted if self._recorded(step, seat, hub) is None}
+        del life, records
+        # A recorded amount needs no price for each call, but can lack their count.
+        asked = {
+            seat
+            for seat in wanted
+            if self._recorded(step, seat, hub) is None
+            or (
+                (used := hub.seats.get(seat, HubSeat()).usage).cost_usd is not None
+                and used.requests is None
+            )
+        }
         if asked and "hub/model_calls.json" in listed:
             # Review finding (keep the calls read before the budget ran out) shown
             # invalid: a part of the calls would pass for all of them.
@@ -304,6 +310,10 @@ class PartReader:
                 hub.calls = self._logged(calls, asked)
             except (ValueError, RecursionError):
                 hub.calls = {}
+        for seat, (_, cost) in hub.calls.items():
+            if cost.total_calls:
+                told = seats.get(seat, HubSeat())
+                seats[seat] = replace(told, counts=(True, True, True))
         return hub
 
     def _idle(self, hubs: Mapping[str, _Hub]) -> dict[str, set[str]]:
@@ -414,9 +424,11 @@ class PartReader:
         if trace and usage.get("total_cost_usd") is not None:
             return trace.cost, counted
         if amount is not None:
-            if summary.requests is None and trace:
-                asked = trace.cost.total_calls
-            return _own_cost(amount, asked), counted
+            if summary.requests is None:
+                _, logged = hub.calls.get(seat, (0, seat_cost([])))
+                turns = trace.cost.total_calls if trace else 0
+                asked = max(logged.total_calls, turns)
+            return _own_cost(amount, asked), counted or seat in hub.calls
         if seat in hub.calls:
             rows, cost = hub.calls[seat]
             # The log can miss a call, which its hub or the seat's trace counted.

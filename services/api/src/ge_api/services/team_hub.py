@@ -5,13 +5,19 @@ from __future__ import annotations
 import codecs
 import json
 import re
-from collections.abc import Iterator, Set
+from collections.abc import Iterator, Mapping, Set
 from dataclasses import dataclass, replace
 from typing import Any
 
 from ge_api.services.metric_registry import _seconds
 from ge_api.services.trace_outline import mapping
-from ge_core.harbor.team_evidence import MessageLog, StepRecords, TeamUsageSummary
+from ge_core.harbor.team_evidence import (
+    MessageLog,
+    StepRecords,
+    TeamUsageSummary,
+    parse_usage,
+    seat_map,
+)
 from ge_core.harbor.trajectory_metrics import metric_number
 
 #: Text held while one call is read. A live call takes 293 bytes, and a list decoded
@@ -41,7 +47,29 @@ class HubSeat:
         return silent or (got and seat in log.inbound) or (sent and seat in log.senders)
 
 
-def hub_seats(records: StepRecords, wanted: Set[str], told: bool) -> dict[str, HubSeat]:
+def hub_usage(
+    document: Mapping[str, Any], wanted: Set[str]
+) -> tuple[dict[str, TeamUsageSummary | None], dict[str, int]]:
+    """What a `usage.json` counted of each *wanted* seat, and the cache writes in it."""
+    counted, written = {}, {}
+    for seat, entry in seat_map(document.get("agents")).items():
+        if seat not in wanted:
+            continue
+        counted[seat] = parse_usage(entry)
+        tokens = mapping(entry.get("tokens"))
+        wrote = [
+            int(count)
+            for key in ("cache_write", "cache_write_1h")
+            if (count := metric_number(tokens.get(key), count=True)) is not None
+        ]
+        if wrote:
+            written[seat] = sum(wrote)
+    return counted, written
+
+
+def hub_seats(
+    records: StepRecords, written: Mapping[str, int], wanted: Set[str], told: bool
+) -> dict[str, HubSeat]:
     """Each *wanted* seat that a step's *records* hold or can count. With *told* they
     lack a message log that is there, so each answer is asked for."""
     logs = [records.messages]
@@ -57,19 +85,13 @@ def hub_seats(records: StepRecords, wanted: Set[str], told: bool) -> dict[str, H
         if not (records.holds(seat) or silent or got_one or sent_one):
             continue
         life = records.lives.get(seat, {})
-        tokens = mapping(records.agents.get(seat, {}).get("tokens"))
-        wrote = [
-            int(count)
-            for key in ("cache_write", "cache_write_1h")
-            if (count := metric_number(tokens.get(key), count=True)) is not None
-        ]
         launched = {
             "started_at": life.get("launch_utc"),
             "finished_at": life.get("exit_utc"),
         }
         found[seat] = HubSeat(
-            records.used.get(seat, TeamUsageSummary()),
-            sum(wrote) if wrote else None,
+            records.usage.get(seat) or TeamUsageSummary(),
+            written.get(seat),
             _seconds(launched),
             (silent, got_one, sent_one),
         )

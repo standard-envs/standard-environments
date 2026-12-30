@@ -54,3 +54,10 @@
   status: pass
   method: "Read the section on seat and step metrics from its rows to the limit on seats after the last edit, against PartReader (_hub, _idle) and actor_rows in actor_parts.py, hub_seats in team_hub.py, and StepRecords.activity and _total in team_evidence.py, whose totals for an idle, script, unstarted and unassigned seat were printed on this branch and on main and are the same. The bullets below it that this change edits were read at the earlier stamp of this file. The rest of the note was not re-read."
   details: "STA-1839-D: the hub's lifecycle, usage and message logs are read, an idle seat keeps its total, and the two ways its total can differ from trial_team_members are named."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T08:41:26.541194Z"
+  kind: reread
+  status: pass
+  method: "Read the lines that review round 1 changed after their last edit: which logs show that a seat worked, wall time, the calls beside a recorded cost, and the order of the budget, against _total, PartReader._hub and PartReader._cost in actor_parts.py and hub_usage in team_hub.py. The rest was read at the earlier stamps of this file or not at all, as they say."
+  details: "STA-1839-D, review round 1: a step that a seat did not work in adds no figure, a logged call shows work, and a recorded cost takes its calls from the log."

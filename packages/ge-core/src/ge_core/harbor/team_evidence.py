@@ -441,7 +441,7 @@ def _added_tokens(
     return added("n_input_tokens"), added("n_cache_tokens"), added("n_output_tokens")
 
 
-def _seat_map(raw: object) -> dict[str, Mapping[str, Any]]:
+def seat_map(raw: object) -> dict[str, Mapping[str, Any]]:
     """Filter a JSON mapping into non-empty seat names mapped to objects."""
     if not isinstance(raw, Mapping):
         return {}
@@ -462,7 +462,7 @@ def result_team_seats(
             for k, e in raw.items()
             if isinstance(k, str) and isinstance(e, Mapping)
         }
-    return _seat_map(raw)
+    return seat_map(raw)
 
 
 def step_records(payload: object) -> dict[str, Mapping[str, Any]]:
@@ -516,32 +516,29 @@ class StepRecords:
     says what a seat did in it."""
 
     lifecycle: Mapping[str, Any]
-    usage: Mapping[str, Any]
+    #: What `usage.json` counted of each seat it names, None for no number.
+    usage: Mapping[str, TeamUsageSummary | None]
     result: Mapping[str, Any] | None
     #: The turns of each seat's trace, None where it does not say.
     traced: Mapping[str, int | None]
     #: No default: without it a seat that only wrote or was written to passes for idle.
     messages: MessageLog
     lives: dict[str, Mapping[str, Any]] = field(init=False)
-    agents: dict[str, Mapping[str, Any]] = field(init=False)
-    used: dict[str, TeamUsageSummary] = field(init=False)
     named: dict[str, Mapping[str, Any]] = field(init=False)
 
     def __post_init__(self) -> None:
         """Sort each document by seat."""
-        self.lives = _seat_map(self.lifecycle.get("seats"))
-        self.agents = _seat_map(self.usage.get("agents"))
-        self.used = {s: u for s, e in self.agents.items() if (u := parse_usage(e))}
+        self.lives = seat_map(self.lifecycle.get("seats"))
         self.named = result_team_seats(self.result)
 
     def holds(self, seat: str) -> bool:
         """Whether a hub log or the result has a record of *seat*."""
-        return seat in self.lives or seat in self.agents or seat in self.named
+        return seat in self.lives or seat in self.usage or seat in self.named
 
     def activity(self, seat: str) -> SeatActivity:
         """What *seat* did in this step."""
         life, res = self.lives.get(seat, {}), self.named.get(seat, {})
-        used, log = self.used.get(seat) or TeamUsageSummary(), self.messages
+        used, log = self.usage.get(seat) or TeamUsageSummary(), self.messages
         cnt = _int32(life.get("assignment_count"))
         cnt = _int32(res.get("assignment_count")) if cnt is None else cnt
         cnt = _int32(log.inbound.get(seat, 0)) if cnt is None and log.present else cnt
@@ -570,7 +567,7 @@ def _first_launch(step: TaskPath, root: TaskPath) -> str:
 def first_launch(lifecycle: object) -> str:
     """When a step's first seat started, which orders steps no result names."""
     document = lifecycle if isinstance(lifecycle, Mapping) else {}
-    seats = _seat_map(document.get("seats")).values()
+    seats = seat_map(document.get("seats")).values()
     return min(
         (at for seat in seats if (at := _text(seat.get("launch_utc")))), default=""
     )
@@ -731,9 +728,9 @@ def team_inventory_signals(
         hub = trial_dir / folder / "hub"
         ld = _read_json(hub / "lifecycle.json", trial_dir)
         if ld and isinstance(ld[0], Mapping):
-            record(_seat_map(ld[0].get("seats")))
+            record(seat_map(ld[0].get("seats")))
         ud = _read_json(hub / "usage.json", trial_dir)
-        if ud and isinstance(ud[0], Mapping) and _seat_map(ud[0].get("agents")):
+        if ud and isinstance(ud[0], Mapping) and seat_map(ud[0].get("agents")):
             has_roster = True
 
     def scan_payload(payload: Mapping[str, Any] | None) -> None:
@@ -788,8 +785,10 @@ def _parse_agent_folder(
         if trial_dir is not None and (facts := _trajectory_facts(path, trial_dir))
     }
     turns = {seat: facts["steps"] for seat, facts in traj_facts.items()}
-    records = StepRecords(life_doc, usage_doc, result_payload, turns, messages)
-    life_seats, usage_map, res_seats = records.lives, records.used, records.named
+    usage = {s: parse_usage(e) for s, e in seat_map(usage_doc.get("agents")).items()}
+    records = StepRecords(life_doc, usage, result_payload, turns, messages)
+    usage_map = {seat: used for seat, used in usage.items() if used}
+    life_seats, res_seats = records.lives, records.named
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
     members: list[TeamMemberEvidence] = []
     worked: set[str] = set()

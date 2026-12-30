@@ -185,8 +185,8 @@ may have worked, in that step.
 One rule says whether a seat worked in a step, `StepRecords.activity` in `ge_core.harbor.team_evidence`, described in
 [run outcome classification](run-outcome-classification.md). Its `counts` is true for a seat with a readable trace, or
 with requests or tokens in `usage.json`; for one whose lifecycle or result record lets it have called a model; and for
-one with no such record that a message names. A script, a seat with no task and a failed start get no `step_seat` row,
-unless `usage.json` shows a call or the table below applies.
+one with no such record that a message names. A seat that `model_calls.json` shows a call of also worked. A script, a
+seat with no task and a failed start get no `step_seat` row, unless one of these logs shows a call or the table below applies.
 
 A log that is missing or cannot be read hides a seat's work, so on every lane these seats count as having worked. One
 that left nothing else in the step has a `step_seat` row with no figures there, and no total:
@@ -252,11 +252,12 @@ row is stored, and each seat's row has no figures. The same holds when the listi
   sealed, which stays in `estimated_cost_usd`. A log that is not whole is left out.
 - A call that the hub refused (a status of 400 or more), or that names no model, has a row in `model_calls.json` and
   costs nothing, so it takes no price from the others. When the hub counted more requests than the log has rows, the
-  missing calls have no price, and the seat has no whole cost.
-- A seat's `wall_seconds` is the time from its launch to its exit in `lifecycle.json`, added up over its steps. A step
-  that it worked in without both times leaves the total empty.
-- One preparation reads at most 128 MiB of hub logs and session files (`READ_BYTES`): the `lifecycle.json`,
-  `usage.json` and `model_calls.json` of each step, then the message logs, then the sessions, a step's in the order of their names. The listing counts too (`agent_paths`): 16 bytes for each name
+  missing calls have no price, and the seat has no whole cost. When the hub recorded a whole cost and no number of
+  requests, `priced_calls` and `total_calls` are those of the log or of the seat's trace, whichever has more.
+- A seat's `wall_seconds` is the time from its launch to its exit in `lifecycle.json`, added up over the steps that it
+  worked in. One of these without both times leaves the total empty. In a trial without steps it is that of its one launch.
+- One preparation reads at most 128 MiB of hub logs and session files (`READ_BYTES`): the `usage.json`,
+  `lifecycle.json` and `model_calls.json` of each step, then the message logs, then the sessions, a step's in the order of their names. The listing counts too (`agent_paths`): 16 bytes for each name
   under `agent/` and `steps/`, charged before the next one is read, and on a local disk 512 more for a folder. There it
   follows no link and stops 16 folders deep, as the run folder does. A listing also counts as one that
   spends the budget when it finds more than 65,536 hub logs and session files (`MAX_LISTED_FILES`), on any lane. A file

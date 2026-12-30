@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pickle
+import tracemalloc
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -98,6 +99,25 @@ def test_a_hubs_whole_cost_with_no_count_keeps_the_calls_of_the_trace(
     )
     row = _extract(tmp_path)[("", "dev")]
     assert _picked(row, *COST) == (0.2, None, 2, 2)
+
+
+@pytest.mark.parametrize("traced", [True, False])
+def test_a_hubs_whole_cost_with_no_count_takes_the_calls_of_its_log(
+    tmp_path: Path, read: Counter[str], traced: bool
+) -> None:
+    """The log's rows say how many calls the amount paid for; one refused paid none."""
+    calls = [_hub_call("dev", LISTED, _tokens(500, 7))] * 3
+    calls.append(_hub_call("dev", LISTED, "", status=429))
+    seat = _one_seat("dev", DEV_BUILD_UNPRICED) if traced else {}
+    log = {"agent/hub/model_calls.json": calls}
+    _write(tmp_path, {**seat, **_hub_usage(requests=None), **log})
+    row = _extract(tmp_path)[("", "dev")]
+    assert _picked(row, *COST) == (0.2, None, 3, 3)
+    assert read["agent/hub/model_calls.json"] == 1
+    # A hub that counted them needs no log.
+    _write(tmp_path, _hub_usage())
+    _extract(tmp_path)
+    assert read["agent/hub/model_calls.json"] == 1
 
 
 async def test_seat_files_beside_a_steps_folder_keep_their_hub_and_session(
@@ -471,6 +491,57 @@ def test_steps_that_no_result_names_are_taken_in_the_order_they_started(
     assert _both(tmp_path, None) == (WHOLE, WHOLE, False)
 
 
+@pytest.mark.parametrize(
+    "life",
+    [{"cli": "script"}, {"status": "unassigned"}, {"startup_error": "no such model"}],
+    ids=["script", "unassigned", "failed start"],
+)
+def test_a_step_that_a_seat_did_not_work_in_adds_no_wall_time(
+    tmp_path: Path, life: dict[str, Any]
+) -> None:
+    """That step has no row of the seat, which would show where the time came from."""
+    logs = {"lifecycle": {"seats": {"dev": {**LAUNCHED, **life}}}, "usage": {}}
+    payload = _second_step(tmp_path, logs)
+    rows = _extract(tmp_path, step_records(payload))
+    assert ("b", "dev") not in rows
+    assert rows[("a", "dev")]["wall_seconds"] == rows[("", "dev")]["wall_seconds"] == 9
+
+
+@pytest.mark.parametrize("life", [{}, {"dev": IDLE}], ids=["no record", "idle"])
+def test_a_logged_call_shows_that_a_seat_worked_whatever_the_other_logs_say(
+    tmp_path: Path, life: dict[str, Any]
+) -> None:
+    """Its price would else be in the seat's total with no step to show for it, or in
+    none. A refused call is no work."""
+    call = _hub_call("dev", LISTED, _tokens(500, 7))
+    for status, worked in ((200, True), (429, False)):
+        logs = {"lifecycle": {"seats": life}, "usage": {"agents": {}}}
+        logs["model_calls"] = [{**call, "status": status}]
+        payload = _second_step(tmp_path / str(status), logs)
+        rows = _extract(tmp_path / str(status), step_records(payload))
+        assert (("b", "dev") in rows) == worked
+        whole = _picked(rows[("", "dev")], "n_input_tokens", "total_calls")
+        assert whole == ((None, 3) if worked else (400, 2))
+
+
+def test_one_log_of_a_hub_is_held_at_a_time(tmp_path: Path) -> None:
+    """Two logs of 63 MB took 783 MB beside each other, and one alone 543
+    (2026-12-30)."""
+    small: dict[str, Any] = {"lifecycle": {"seats": {}}, "usage": {"agents": {}}}
+    large = {"dev": {**IDLE, "note": "x" * 4_000_000}}
+    logs = {"lifecycle": {"seats": large}, "usage": {"agents": large}}
+    peaks = {}
+    for name in ("lifecycle", "usage", "both"):
+        held = logs if name == "both" else {**small, name: logs[name]}
+        files = {f"agent/hub/{log}.json": body for log, body in held.items()}
+        _write(tmp_path / name, files)
+        tracemalloc.start()
+        _extract(tmp_path / name)
+        peaks[name] = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+    assert peaks["both"] < 1.1 * max(peaks["lifecycle"], peaks["usage"])
+
+
 def test_a_seat_without_a_trace_has_its_hubs_tokens_and_wall_time_over_its_steps(
     tmp_path: Path,
 ) -> None:
@@ -520,13 +591,23 @@ def test_a_refused_call_hides_no_price_and_a_missing_one_does(
     [
         ({"lifecycle": {"seats": {"dev": {"status": "unassigned"}}}}, {}, True),
         ({"usage": {"agents": {"dev": {"requests": 3}}}}, {}, False),
+        ({"usage": {"agents": {"dev": {"requests": 0}}}}, {}, True),
         ({"model_calls": []}, {}, False),
         ({"model_calls": b"{"}, {}, False),
         ({}, {"dev": {"exit": 1}}, False),
         ({}, {"lead": {"exit": 0}}, True),
         ({}, {}, True),
     ],
-    ids=["life", "usage", "calls", "damaged", "named", "another named", "nothing"],
+    ids=[
+        "life",
+        "usage",
+        "no request",
+        "calls",
+        "damaged",
+        "named",
+        "another named",
+        "nothing",
+    ],
 )
 def test_a_seat_that_a_steps_hub_or_result_may_hold_has_no_whole_total(
     tmp_path: Path, files: dict[str, Any], named: dict[str, Any], whole: bool
@@ -657,9 +738,12 @@ def test_a_hubs_long_text_is_let_go() -> None:
     text = "x" * 100_000
     life = {"launch_utc": _clock(0), "exit_utc": _clock(9), "error": text, text: text}
     entry = {"requests": 1, "usd": 0.1, "note": text}
-    logs = {"seats": {"dev": life, text: life}}, {"agents": {"dev": entry}}
-    records = StepRecords(*logs, None, {}, MessageLog())
-    found = team_hub.hub_seats(records, {"dev"}, told=True)
+    usage = {"agents": {"dev": entry, text: entry}}
+    counted, written = team_hub.hub_usage(usage, {"dev"})
+    assert set(counted) == {"dev"}
+    lives = {"seats": {"dev": life, text: life}}
+    records = StepRecords(lives, counted, None, {}, MessageLog())
+    found = team_hub.hub_seats(records, written, {"dev"}, told=True)
     assert set(found) == {"dev"}
     assert (found["dev"].wall_seconds, found["dev"].usage.requests) == (9, 1)
     assert len(pickle.dumps(found)) < 1_000
