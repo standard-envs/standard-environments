@@ -56,6 +56,7 @@ test("renderLlmsTxt omits the benchmark count line when unavailable", () => {
 /** Checks that the billing summary describes the card popup and its checkout fallback. */
 test("renderLlmsTxt describes credit top-ups", () => {
   const text = renderLlmsTxt(BASE_INPUT);
+  assert.match(text, /When payments are available/);
   assert.match(text, /Pay with a credit card/);
   assert.match(text, /popup/);
   assert.match(text, /Stripe Checkout/);
