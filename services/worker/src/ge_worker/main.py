@@ -857,6 +857,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 if "control" in queues
                 else None
             )
+            proxy = services.litellm_proxy
             agent_verdicts = (
                 asyncio.create_task(
                     agent_verdict_rows(
@@ -866,6 +867,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                         settings=services.settings,
                         model_catalogs=get_api_settings().credential_model_catalogs,
                         gateway_available=services.gateway_route_lifecycle is not None,
+                        gateway_id=proxy.base_url if proxy is not None else None,
                     )
                 )
                 if "control" in queues

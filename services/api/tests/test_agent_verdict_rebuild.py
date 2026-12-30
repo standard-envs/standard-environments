@@ -42,6 +42,7 @@ from ge_api.services.agent_verdict_rows import (
 )
 from ge_api.services.agents import ViewerRosterReads
 from ge_api.services.harness_registry_rows import StoredRegistry, admitted_registry
+from ge_api.services.judge_catalogs import JudgeCatalogProjection
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.self_hosted import EndpointAccess
@@ -251,7 +252,9 @@ async def test_a_registry_that_expires_during_the_pass_is_read_again(
         """The registry read by the pass, expired until it is read again."""
         return next(served)
 
-    async def rebuild(_session, deployment, _user_id, _version, *, now, cards_version):
+    async def rebuild(
+        _session, deployment, _user_id, _version, *, now, cards_version, judge_catalogs
+    ):
         """Note which read the viewer was built from."""
         built_from.append(deployment)
         return True
@@ -298,7 +301,9 @@ async def test_each_viewer_is_built_at_the_instant_its_registry_was_checked(
         """The same fresh registry on every read."""
         return deployment
 
-    async def rebuild(_session, read, _user_id, _version, *, now, cards_version):
+    async def rebuild(
+        _session, read, _user_id, _version, *, now, cards_version, judge_catalogs
+    ):
         """Note the instant the viewer was built at and its registry's expiry."""
         built.append((now, rows_service.registry_expiry(read.registry)))
         return True
@@ -354,7 +359,9 @@ async def test_a_failed_registry_build_is_retried_through_the_backoff(
         """A registry whose build failed."""
         return failed
 
-    async def rebuild(_session, _deployment, user_id, _version, *, now, cards_version):
+    async def rebuild(
+        _session, _deployment, user_id, _version, *, now, cards_version, judge_catalogs
+    ):
         """Note the viewer rebuilt."""
         rebuilt.append(user_id)
         return True
@@ -409,7 +416,9 @@ async def test_each_marked_version_is_built_from_a_registry_read_after_it(
         ran.append("reads")
         return first if ran.count("reads") == 1 else second
 
-    async def rebuild(_session, deployment, _user_id, _version, *, now, cards_version):
+    async def rebuild(
+        _session, deployment, _user_id, _version, *, now, cards_version, judge_catalogs
+    ):
         """Note which read the viewer was built from."""
         built_from.append(deployment)
         return True
@@ -433,7 +442,9 @@ async def test_a_pass_rebuilds_a_viewer_marked_only_for_cards(monkeypatch) -> No
         """A fresh registry, so the pass settles."""
         return fresh
 
-    async def rebuild(_session, _deployment, _user_id, version, *, now, cards_version):
+    async def rebuild(
+        _session, _deployment, _user_id, version, *, now, cards_version, judge_catalogs
+    ):
         """Note the marks the viewer was rebuilt for."""
         built.append((version, cards_version))
         return True
@@ -565,9 +576,11 @@ async def test_the_viewer_stores_its_first_live_probe_or_key_expiry(
 
 
 async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
-    """Both verdicts and workflow cards use the credential rows one read returned."""
+    """Verdicts, cards and judge sources share one read of the viewer's vault."""
     reads: list[list[Any]] = []
     handed: dict[tuple[str | None, bool], list[Any]] = {}
+    judge_builder = AsyncMock(return_value=JudgeCatalogProjection({}, {}, frozenset()))
+    monkeypatch.setattr(rows_service, "build_judge_catalogs", judge_builder)
 
     async def credentials(_session, *, user_id):
         """The viewer's vault, noting each read."""
@@ -613,6 +626,8 @@ async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
     )
 
     assert len(reads) == 1
+    assert judge_builder.await_args is not None
+    assert judge_builder.await_args.args[3] is reads[0]
     assert handed == {
         (None, False): reads[0],
         (None, True): reads[0],
@@ -669,7 +684,12 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
 
     assert await rebuild_viewer(session, _reads(), "viewer", version, now=now) is True
 
-    inserts = [s for s in _statements(session) if isinstance(s, sa.Insert)]
+    inserts = [
+        s
+        for s in _statements(session)
+        if isinstance(s, sa.Insert)
+        and getattr(s.table, "name", None) == "agent_verdicts"
+    ]
     flags = [
         value
         for insert in inserts
@@ -909,7 +929,9 @@ async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> 
         session.commit = AsyncMock()
         yield session
 
-    async def rebuild(_session, _reads, user_id, _version, *, now, cards_version):
+    async def rebuild(
+        _session, _reads, user_id, _version, *, now, cards_version, judge_catalogs
+    ):
         """A rebuild that fails for one viewer."""
         rebuilt.append(user_id)
         if user_id == "broken":

@@ -6,6 +6,7 @@ import dataclasses
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -15,6 +16,7 @@ from starlette.requests import Request
 from ge_api import deps
 from ge_api.db.tables import UserCredential
 from ge_api.routers import judges
+from ge_api.services import judge_catalogs
 from ge_cli_core.models import job_env
 from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -102,8 +104,9 @@ def _judge_services(
 def _fake_catalogs(providers_tuple):
     """Build a ModelCatalogs stand-in returning *providers_tuple*."""
     return SimpleNamespace(
-        providers=providers_tuple,
+        providers={provider.id: provider for provider in providers_tuple},
         providers_for=lambda surface: providers_tuple,
+        stored_provider_ids=lambda: (),
     )
 
 
@@ -166,17 +169,19 @@ def test_judge_helpers_runnable_key_effort_filter_and_disabled_reason() -> None:
     )
     valid_key = _cred_row(CredentialProvider.CHEAPERINFERENCE, CredentialKind.API_KEY)
 
-    assert judges._holds_runnable_key(ci, []) is False
+    assert judge_catalogs._holds_runnable_key(ci, []) is False
     assert (
-        judges._holds_runnable_key(ci, [wrong_provider, wrong_kind, revoked_key])
+        judge_catalogs._holds_runnable_key(
+            ci, [wrong_provider, wrong_kind, revoked_key]
+        )
         is False
     )
-    assert judges._holds_runnable_key(ci, [wrong_provider, valid_key]) is True
+    assert judge_catalogs._holds_runnable_key(ci, [wrong_provider, valid_key]) is True
 
     provider_with_efforts = MODEL_PROVIDERS["deepseek"]
     admitted = provider_with_efforts.judge_effort_values
     kept_level = next(iter(admitted))
-    kept = judges._judge_model(
+    kept = judge_catalogs._judge_model(
         provider_with_efforts,
         CatalogModel(
             provider_model_id="deepseek-chat",
@@ -186,7 +191,7 @@ def test_judge_helpers_runnable_key_effort_filter_and_disabled_reason() -> None:
             default_effort=kept_level,
         ),
     )
-    rejected_default = judges._judge_model(
+    rejected_default = judge_catalogs._judge_model(
         provider_with_efforts,
         CatalogModel(
             provider_model_id="deepseek-reasoner",
@@ -207,15 +212,21 @@ def test_judge_helpers_runnable_key_effort_filter_and_disabled_reason() -> None:
         MODEL_PROVIDERS["deepseek"], disabled_reason="provider note"
     )
     assert (
-        judges._disabled_reason(byok_provider, owners_only=True, own_key_routing=True)
-        == judges.OWNERS_JUDGE_REASON
+        judge_catalogs._disabled_reason(
+            byok_provider, owners_only=True, own_key_routing=True
+        )
+        == judge_catalogs.OWNERS_JUDGE_REASON
     )
     assert (
-        judges._disabled_reason(byok_provider, owners_only=False, own_key_routing=False)
-        == judges.OWN_KEY_JUDGE_OFF_REASON
+        judge_catalogs._disabled_reason(
+            byok_provider, owners_only=False, own_key_routing=False
+        )
+        == judge_catalogs.OWN_KEY_JUDGE_OFF_REASON
     )
     assert (
-        judges._disabled_reason(byok_provider, owners_only=False, own_key_routing=True)
+        judge_catalogs._disabled_reason(
+            byok_provider, owners_only=False, own_key_routing=True
+        )
         == "provider note"
     )
 
@@ -223,24 +234,24 @@ def test_judge_helpers_runnable_key_effort_filter_and_disabled_reason() -> None:
 async def test_platform_and_owners_judge_catalog_helpers(monkeypatch) -> None:
     """Platform catalog strips prefixes and marks missing proxy/rows unavailable."""
     ci = MODEL_PROVIDERS["cheaperinference"]
-    owners = judges._owners_judge_catalog(ci)
+    owners = judge_catalogs._owners_judge_catalog(ci)
     assert owners.freshness is CatalogFreshness.UNAVAILABLE
     assert owners.models == ()
     assert owners.provider_total == 0
     assert owners.endpoint == "platform-gateway"
 
-    no_proxy = await judges._platform_judge_catalog(
-        ci, _judge_services(has_proxy=False), "sess"
-    )
+    no_proxy = await judge_catalogs._platform_judge_catalog(ci, None, "sess")
     assert no_proxy.freshness is CatalogFreshness.UNAVAILABLE
     assert no_proxy.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
 
     monkeypatch.setattr(
-        judges,
+        judge_catalogs,
         "stored_gateway_models",
         lambda sess, pid, *, gateway_id: _judge_async(None),
     )
-    unlisted = await judges._platform_judge_catalog(ci, _judge_services(), "sess")
+    unlisted = await judge_catalogs._platform_judge_catalog(
+        ci, "http://gateway.test", "sess"
+    )
     assert unlisted.freshness is CatalogFreshness.UNAVAILABLE
     assert unlisted.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
 
@@ -270,8 +281,10 @@ async def test_platform_and_owners_judge_catalog_helpers(monkeypatch) -> None:
         seen.update({"sess": sess, "pid": provider_id, "gw": gateway_id})
         return listed
 
-    monkeypatch.setattr(judges, "stored_gateway_models", fake_stored)
-    ok_cat = await judges._platform_judge_catalog(ci, _judge_services(), "sess")
+    monkeypatch.setattr(judge_catalogs, "stored_gateway_models", fake_stored)
+    ok_cat = await judge_catalogs._platform_judge_catalog(
+        ci, "http://gateway.test", "sess"
+    )
     assert seen == {"sess": "sess", "pid": ci.id, "gw": "http://gateway.test"}
     assert ok_cat.freshness is CatalogFreshness.FRESH
     assert ok_cat.reason is None
@@ -370,7 +383,9 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
         recorded["surface"] = (surface, scope, exclude)
         return dict(served_base), None
 
-    async def fake_endpoint_cat(sess, *, user_id: str, judge_only: bool):
+    async def fake_endpoint_cat(
+        sess, *, user_id: str, judge_only: bool, endpoints=None
+    ):
         """Record self-hosted judge catalog lookup and return empty catalog."""
         recorded["endpoint_cat"] = (sess, user_id, judge_only)
         return _model_catalog(MODEL_PROVIDERS["self-hosted"])
@@ -406,12 +421,16 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
         "list_credentials",
         lambda sess, *, user_id: _judge_async([selected_cred, ci_cred, codex_oauth]),
     )
-    monkeypatch.setattr(judges, "credential_scope", lambda provs, creds: "scope-1")
-    monkeypatch.setattr(judges, "may_spend_owner_keys", lambda p, s: False)
-    monkeypatch.setattr(judges, "surface_catalogs", fake_surface)
-    monkeypatch.setattr(judges, "endpoint_catalog", fake_endpoint_cat)
-    monkeypatch.setattr(judges, "borrowed_catalog", lambda prov, cat, sel: False)
-    monkeypatch.setattr(judges, "selected_account_catalog", fake_selected)
+    monkeypatch.setattr(
+        judge_catalogs, "credential_scope", lambda provs, creds: "scope-1"
+    )
+    monkeypatch.setattr(judge_catalogs, "may_spend_owner_keys", lambda p, s: False)
+    monkeypatch.setattr(judge_catalogs, "surface_catalogs", fake_surface)
+    monkeypatch.setattr(judge_catalogs, "endpoint_catalog", fake_endpoint_cat)
+    monkeypatch.setattr(
+        judge_catalogs, "borrowed_catalog", lambda prov, cat, sel: False
+    )
+    monkeypatch.setattr(judge_catalogs, "selected_account_catalog", fake_selected)
 
     bg = BackgroundTasks()
     out = await judges.judge_model_catalogs(
@@ -464,7 +483,7 @@ async def test_judge_model_catalogs_shapes_sources_owners_and_selected_key(
     assert by_id["codex"].effort_values == sorted(
         MODEL_PROVIDERS["codex"].judge_unlisted_levels
     )
-    assert by_id["codex"].default_effort == judges.DEFAULT_JUDGE_EFFORT
+    assert by_id["codex"].default_effort == judge_catalogs.DEFAULT_JUDGE_EFFORT
     assert by_id["openai"].state == "static"
     assert by_id["self-hosted"].credential_required is False
     assert by_id["self-hosted"].default_effort is None
@@ -527,18 +546,22 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
 
     monkeypatch.setattr(deps, "get_sessionmaker", lambda: "fallback-maker")
     monkeypatch.setattr(deps, "reprobe_stale_endpoints", record_reprobe)
-    monkeypatch.setattr(judges, "credential_scope", lambda provs, creds: "scope")
     monkeypatch.setattr(
-        judges, "endpoint_catalog", lambda *a, **kw: _judge_async(_model_catalog(ci))
+        judge_catalogs, "credential_scope", lambda provs, creds: "scope"
+    )
+    monkeypatch.setattr(
+        judge_catalogs,
+        "endpoint_catalog",
+        lambda *a, **kw: _judge_async(_model_catalog(ci)),
     )
 
     # Branch 1: owner fetches _platform_judge_catalog; borrowed_catalog overrides openai
-    monkeypatch.setattr(judges, "may_spend_owner_keys", lambda p, s: True)
+    monkeypatch.setattr(judge_catalogs, "may_spend_owner_keys", lambda p, s: True)
     monkeypatch.setattr(
         judges, "list_credentials", lambda *a, **kw: _judge_async([oauth_cred])
     )
     monkeypatch.setattr(
-        judges,
+        judge_catalogs,
         "surface_catalogs",
         lambda *a, **kw: _judge_async(
             ({"deepseek": _model_catalog(ds), "openai": _model_catalog(oa)}, None)
@@ -576,9 +599,11 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
             ),
         )
 
-    monkeypatch.setattr(judges, "_platform_judge_catalog", fake_platform_cat)
-    monkeypatch.setattr(judges, "borrowed_catalog", lambda prov, cat, sel: True)
-    monkeypatch.setattr(judges, "selected_account_catalog", fake_borrowed_selected)
+    monkeypatch.setattr(judge_catalogs, "_platform_judge_catalog", fake_platform_cat)
+    monkeypatch.setattr(judge_catalogs, "borrowed_catalog", lambda prov, cat, sel: True)
+    monkeypatch.setattr(
+        judge_catalogs, "selected_account_catalog", fake_borrowed_selected
+    )
 
     owner_out = await judges.judge_model_catalogs(
         _judge_principal("owner"),
@@ -599,19 +624,24 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
     assert [m.slug for m in owner_by_id["openai"].models] == ["openai-borrowed"]
     # own_key_routing is False because gateway_route_lifecycle is None
     assert owner_by_id["deepseek"].own_key_route_prefix is None
-    assert owner_by_id["deepseek"].disabled_reason == judges.OWN_KEY_JUDGE_OFF_REASON
+    assert (
+        owner_by_id["deepseek"].disabled_reason
+        == judge_catalogs.OWN_KEY_JUDGE_OFF_REASON
+    )
 
     # Branch 2: non-owner without CI key + revoked selected key gets OWNERS_JUDGE_REASON
     async def no_revoked_override(*args, **kwargs):
         """Fail if a revoked credential triggers selected_account_catalog."""
         raise AssertionError("revoked credential must not trigger override")
 
-    monkeypatch.setattr(judges, "may_spend_owner_keys", lambda p, s: False)
+    monkeypatch.setattr(judge_catalogs, "may_spend_owner_keys", lambda p, s: False)
     monkeypatch.setattr(
         judges, "list_credentials", lambda *a, **kw: _judge_async([revoked_cred])
     )
-    monkeypatch.setattr(judges, "borrowed_catalog", lambda prov, cat, sel: False)
-    monkeypatch.setattr(judges, "selected_account_catalog", no_revoked_override)
+    monkeypatch.setattr(
+        judge_catalogs, "borrowed_catalog", lambda prov, cat, sel: False
+    )
+    monkeypatch.setattr(judge_catalogs, "selected_account_catalog", no_revoked_override)
     non_owner_out = await judges.judge_model_catalogs(
         _judge_principal("user-2"),
         "db",
@@ -626,11 +656,12 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
     non_owner_by_id = {s.id: s for s in non_owner_out.sources}
     assert (
         non_owner_by_id["cheaperinference"].disabled_reason
-        == judges.OWNERS_JUDGE_REASON
+        == judge_catalogs.OWNERS_JUDGE_REASON
     )
     assert non_owner_by_id["cheaperinference"].state == "unavailable"
     assert (
-        non_owner_by_id["deepseek"].disabled_reason == judges.OWN_KEY_JUDGE_OFF_REASON
+        non_owner_by_id["deepseek"].disabled_reason
+        == judge_catalogs.OWN_KEY_JUDGE_OFF_REASON
     )
 
     # Branch 3: selected key already backs served row or UUID missing -> skip override
@@ -652,12 +683,14 @@ async def test_judge_model_catalogs_owner_platform_borrowed_and_disabled_paths(
             ),
         ),
     )
-    monkeypatch.setattr(judges, "selected_account_catalog", no_duplicate_override)
+    monkeypatch.setattr(
+        judge_catalogs, "selected_account_catalog", no_duplicate_override
+    )
     monkeypatch.setattr(
         judges, "list_credentials", lambda *a, **kw: _judge_async([api_key])
     )
     monkeypatch.setattr(
-        judges,
+        judge_catalogs,
         "surface_catalogs",
         lambda *a, **kw: _judge_async(({"deepseek": kept_catalog}, None)),
     )
@@ -690,19 +723,20 @@ async def test_claude_cli_judge_selects_proxy_snapshot_with_gateway_off(monkeypa
     monkeypatch.setattr(judges, "list_credentials", AsyncMock(return_value=[key]))
     monkeypatch.setattr(judges, "reprobe_after_response", AsyncMock())
     monkeypatch.setattr(
-        judges,
+        judge_catalogs,
         "surface_catalogs",
         AsyncMock(return_value=({cli.id: _model_catalog(cli)}, set())),
     )
-    monkeypatch.setattr(judges, "endpoint_catalog", AsyncMock())
-    monkeypatch.setattr(judges, "may_spend_owner_keys", lambda *args: False)
+    monkeypatch.setattr(judge_catalogs, "endpoint_catalog", AsyncMock())
+    monkeypatch.setattr(judge_catalogs, "may_spend_owner_keys", lambda *args: False)
     sources = await judges.judge_model_catalogs(
         _judge_principal(),
         AsyncMock(),
-        SimpleNamespace(providers={cli.id: cli}, providers_for=lambda _: (cli,)),
-        SimpleNamespace(
-            settings=SimpleNamespace(cheaperinference_byok_enabled=False),
+        _fake_catalogs((cli,)),
+        _judge_services(
+            cheaperinference_byok_enabled=False,
             gateway_route_lifecycle=None,
+            has_proxy=False,
         ),
         _judge_request(),
         BackgroundTasks(),
@@ -715,3 +749,186 @@ async def test_claude_cli_judge_selects_proxy_snapshot_with_gateway_off(monkeypa
     )
     assert source.id == "claude-code" and source.models[0].slug == "claude-haiku-5-5"
     assert "medium" in source.models[0].efforts
+
+
+@pytest.mark.parametrize("cards_only", [False, True])
+async def test_viewer_rebuild_stores_the_route_judge_sources(
+    monkeypatch, cards_only: bool
+) -> None:
+    """The full viewer build persists the same sources as the REST read."""
+    from unittest.mock import AsyncMock
+
+    from agent_verdict_support import (
+        NOW,
+        _built_rows,
+        _params,
+        _reads,
+        _rebuild_session,
+        _statements,
+    )
+
+    from ge_api.services.agent_verdict_rows import rebuild_viewer
+
+    provider = MODEL_PROVIDERS["self-hosted"]
+    catalogs = _fake_catalogs((provider,))
+    services: Any = _judge_services()
+    monkeypatch.setattr(judges, "reprobe_after_response", lambda *_: _judge_async(None))
+    monkeypatch.setattr(judges, "list_credentials", lambda *_, **__: _judge_async([]))
+    monkeypatch.setattr(
+        judge_catalogs, "surface_catalogs", lambda *_, **__: _judge_async(({}, ()))
+    )
+    monkeypatch.setattr(judge_catalogs, "credential_scope", lambda *_, **__: None)
+    monkeypatch.setattr(judge_catalogs, "may_spend_owner_keys", lambda *_, **__: False)
+    monkeypatch.setattr(
+        judge_catalogs,
+        "endpoint_catalog",
+        lambda *_, **__: _judge_async(
+            _model_catalog(
+                provider,
+                models=(
+                    CatalogModel(
+                        provider_model_id="sh-judge",
+                        harbor_model_name="openai/sh-judge",
+                        display_name="Judge",
+                    ),
+                ),
+            )
+        ),
+    )
+    principal = _judge_principal("viewer")
+    expected = await judges.judge_model_catalogs(
+        principal, AsyncMock(), catalogs, services, _judge_request(), BackgroundTasks()
+    )
+    _built_rows(monkeypatch, [], stub_judges=False)
+    version = None if cards_only else uuid4()
+    cards_version = uuid4() if cards_only else None
+    session = _rebuild_session("contributor", version, [], held_cards=cards_version)
+    reads = replace(_reads(), catalogs=catalogs)
+
+    assert await rebuild_viewer(
+        session, reads, principal.user_id, version, now=NOW, cards_version=cards_version
+    )
+
+    stored = [
+        value
+        for statement in _statements(session)
+        if getattr(getattr(statement, "table", None), "name", None) == "judge_sources"
+        for name, value in _params(statement).items()
+        if name.startswith("source_")
+    ]
+    assert expected.sources[0].models[0].slug == "sh-judge"
+    assert expected.sources[0].model_dump(mode="json") in stored
+
+
+async def test_shared_models_are_referenced_and_revoked_overrides_are_removed(
+    monkeypatch,
+) -> None:
+    """Keep private choices in viewer rows and reference the allowed shared list."""
+    from unittest.mock import AsyncMock
+
+    import sqlalchemy as sa
+    from agent_verdict_support import (
+        NOW,
+        _params,
+        _reads,
+        _rebuild_session,
+        _statements,
+    )
+
+    from ge_api.services.judge_source_rows import write_judge_sources
+
+    public, owner, cli = (
+        MODEL_PROVIDERS[name]
+        for name in ("openrouter", "cheaperinference", "claude-code")
+    )
+    catalogs = _fake_catalogs((public, owner, cli))
+    catalogs.stored_provider_ids = lambda: (public.id,)
+    model = CatalogModel(
+        provider_model_id="public-model",
+        harbor_model_name="openrouter/public-model",
+        display_name="Public model",
+    )
+    proxy = _cred_row(cli.credential_provider, CredentialKind.API_PROXY)
+    proxy.proxy_models = ["claude-haiku-5-5"]
+    gateway_models = AsyncMock()
+    monkeypatch.setattr(judge_catalogs, "stored_gateway_models", gateway_models)
+    monkeypatch.setattr(
+        judge_catalogs,
+        "surface_catalogs",
+        AsyncMock(
+            return_value=(
+                {
+                    public.id: _model_catalog(public, models=(model,)),
+                    cli.id: _model_catalog(
+                        cli,
+                        credential_id=proxy.credential_id,
+                        freshness=CatalogFreshness.UNAVAILABLE,
+                        reason=CatalogUnavailableReason.LISTING,
+                    ),
+                },
+                frozenset(),
+            )
+        ),
+    )
+    monkeypatch.setattr(judge_catalogs, "endpoint_catalog", AsyncMock())
+    session = _rebuild_session("contributor", uuid4(), [])
+    principal = _judge_principal()
+
+    async def project():
+        """Build for the requested credentials, including an unknown ID."""
+        return await judge_catalogs.build_judge_catalogs(
+            session,
+            catalogs,
+            principal,
+            [proxy],
+            settings=_reads().settings,
+            gateway_available=True,
+            gateway_id="http://gateway.test",
+            credential_ids={proxy.credential_id, uuid4()},
+        )
+
+    projection = await project()
+    gateway_models.assert_not_awaited()
+    assert projection.shared_models == {public.id}
+    assert projection.sources[owner.id].models == []
+    assert (
+        projection.sources[owner.id].disabled_reason
+        == judge_catalogs.OWNERS_JUDGE_REASON
+    )
+    assert projection.sources[cli.id].reason == CatalogUnavailableReason.LISTING
+    assert set(projection.overrides) == {proxy.credential_id}
+    (chosen,) = projection.overrides[proxy.credential_id].values()
+    assert [model.slug for model in chosen.models] == ["claude-haiku-5-5"]
+
+    await write_judge_sources(session, principal.user_id, projection, NOW)
+    shared, sources = [s for s in _statements(session) if isinstance(s, sa.Insert)]
+    assert shared.table.name == "judge_shared_models"
+    assert _params(shared)["models_m0"][0]["slug"] == "public-model"
+    values = _params(sources)
+    assert values["shared_provider_id_m0"] == public.id
+    assert "models" not in values["source_m0"]
+    assert values["credential_key_m3"] == str(proxy.credential_id)
+    assert values["shared_provider_id_m3"] is None
+    assert values["source_m3"]["models"][0]["slug"] == "claude-haiku-5-5"
+
+    proxy.revoked_at = NOW
+    revoked = await project()
+    assert revoked.for_credential(proxy.credential_id) == revoked.for_credential(None)
+    prior = [
+        tuple(
+            values[f"{key}_m{i}"]
+            for key in (
+                "credential_key",
+                "source_id",
+                "position",
+                "shared_provider_id",
+                "source",
+            )
+        )
+        for i in range(4)
+    ]
+    after = _rebuild_session("contributor", uuid4(), [], judges=prior)
+    await write_judge_sources(after, principal.user_id, revoked, NOW)
+
+    (deleted,) = [s for s in _statements(after) if isinstance(s, sa.Delete)]
+    assert [(str(proxy.credential_id), cli.id)] in _params(deleted).values()

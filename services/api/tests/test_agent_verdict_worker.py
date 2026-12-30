@@ -46,7 +46,7 @@ async def test_the_worker_marks_the_deployment_once_and_backs_off_a_failed_pass(
 
     async def rebuild(_factory, reads):
         """Fail the first pass and give the second a deadline."""
-        events.append(("pass", callable(reads)))
+        events.append(("pass", (await reads()).gateway_id))
         outcome = outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -67,7 +67,18 @@ async def test_the_worker_marks_the_deployment_once_and_backs_off_a_failed_pass(
 
     settings: Any = SimpleNamespace(registry=SimpleNamespace(smoke_proof_seed=None))
     monkeypatch.setattr(rows_service, "worker_wakes", wakes)
-    monkeypatch.setattr(rows_service, "deployment_fingerprint", lambda *_: "sha256:x")
+    gateway_id = "https://gateway.example"
+
+    def fingerprint(*_args, gateway_id):
+        """Make the gateway address visible at the deployment mark."""
+        return gateway_id
+
+    async def registry(*_args):
+        """Return the worker's fixture registry."""
+        return _reads().registry
+
+    monkeypatch.setattr(rows_service, "deployment_fingerprint", fingerprint)
+    monkeypatch.setattr(rows_service, "admitted_registry", registry)
     monkeypatch.setattr(rows_service, "registry_key", key)
     monkeypatch.setattr(rows_service, "mark_new_deployment", mark)
     monkeypatch.setattr(rows_service, "rebuild_agent_verdicts", rebuild)
@@ -82,14 +93,15 @@ async def test_the_worker_marks_the_deployment_once_and_backs_off_a_failed_pass(
             settings=settings,
             model_catalogs=(),
             gateway_available=True,
+            gateway_id=gateway_id,
         ),
         1,
     )
 
     assert events == [
-        ("mark", ("session", "sha256:x")),
-        ("pass", True),
+        ("mark", ("session", gateway_id)),
+        ("pass", gateway_id),
         ("rest", rows_service.FIRST_BACKOFF_SECONDS),
-        ("pass", True),
+        ("pass", gateway_id),
         ("wait", 42.0),
     ]

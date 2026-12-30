@@ -19,6 +19,10 @@ sources:
   - "services/api/src/ge_api/services/agent_catalog_reads.py"
   - "services/api/src/ge_api/services/agent_verdict_rows.py"
   - "services/api/src/ge_api/services/agent_pick_cards.py"
+  - "services/api/src/ge_api/services/judge_catalogs.py"
+  - "services/api/src/ge_api/services/judge_source_rows.py"
+  - "services/api/src/ge_api/db/tables/judge_sources.py"
+  - "services/api/migrations/versions/20261230_judge_sources.py"
   - "services/api/src/ge_api/db/tables/agent_verdicts.py"
   - "services/api/src/ge_api/services/own_key_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
@@ -502,10 +506,13 @@ from migration `df449a680077`:
 - for the owner: `users.role`, and `user_credentials` and `model_endpoints` on insert,
   delete or a change to a column the deferred read uses, and a relay heartbeat that lands
   more than `RELAY_LIVE` (3 minutes) after the one before;
-- through the endpoint's owner: `endpoint_models`;
-- for every viewer: OpenRouter's `platform_catalogs` row on insert, delete or a change of
-  `endpoint` or `models`, and a `harness_registry_snapshots` insert or a change of `error`
-  or of `snapshot` outside its `generated_at`, `refresh_attempted_at` and `digest`.
+- through the endpoint's owner: `endpoint_models`, including judge certification since
+  STA-1920 P2;
+- for every viewer: a `platform_catalogs` insert, delete or change of provider ID,
+  endpoint or models, and a `gateway_platform_catalogs` insert, delete or change of
+  gateway ID, provider ID or models (STA-1920 P2). A `harness_registry_snapshots`
+  insert or a change of `error` or of `snapshot` outside its `generated_at`,
+  `refresh_attempted_at` and `digest` shares the same mark.
 
 Every trigger is a deferred constraint trigger (`DEFERRABLE INITIALLY DEFERRED`), so its
 mark runs at the writing transaction's commit. A write that holds its transaction open
@@ -525,8 +532,8 @@ failed build marks every viewer once, when it turns the row stale; a retry that 
 same way moves only `refresh_attempted_at` and the digest. Deleting a registry row marks no
 one either: `save` deletes only another image's row, a day after that row's last use.
 
-Only the columns the deferred read uses are watched: a test records every column the read
-touches and fails when one is left out. `last_seen_at` is not watched as a column: a lapse
+A test records the columns the deferred read touches and checks that the triggers
+watch them. `last_seen_at` is not watched as a column: a lapse
 is stored as a `status` write (`relay_lapses`). Reads count a relay lapsed as soon as its
 heartbeat is older than `RELAY_LIVE`, before that write, so the heartbeat that ends such a
 gap marks its owner and an ordinary heartbeat marks no one. Both comparisons are strict
@@ -640,7 +647,9 @@ and publishes `listings:` for that owner at commit. The deferred triggers of mig
   when a shared pick names it, and accounts with either rebuild mark already set: a
   `harness_releases` insert or delete or a change of `published_at` or `withdrawn_at`.
   The trigger coalesces repeated rows for the same harness in the release sync transaction
-  (migration `ca20e829f1a4`). Including marked accounts covers their first card builds.
+  (migration `ca20e829f1a4`). STA-1920 P2 extends that mark to every viewer and also
+  watches release identity and `first_seen_at`; a viewer can have a judge list for a
+  CLI without a saved picker.
 
 A listing that adds a newly refused sign-in also dirties the owner marker in the
 same transaction, withdrawing the previous cards until the rebuild.
@@ -1033,3 +1042,25 @@ A non-owner outside `local` also gets `gateway_models: null`: the launcher offer
 route; the agent roster schemas are unchanged.
 
 The export also declares [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks), with `AppendOwnedTasks` and `OwnedTaskReference`. Since 2026-10-12 the create body is `CustomBenchmarkCreate`, which may carry `tasks`, a list of `OwnedTaskReference`.
+
+## Stored judge sources (STA-1920 P2)
+
+`GET /judges/models` and the control worker call `build_judge_catalogs`. The route
+queues stale endpoint re-probes to run after the response, then overlays the
+requested credential's sources on the default list in provider order.
+
+`judge_sources` keys each row by viewer, credential and source ID. The default
+uses an empty credential key. A selected UUID gets a row when its source differs
+from the default. Account, proxy and endpoint models stay in the viewer's payload.
+The worker stores default model lists from the deployment's platform catalogs and
+owner-authorized gateway catalogs by provider in `judge_shared_models`. The
+matching default viewer source carries the reference.
+The worker updates a shared array when its projected models differ, and removes
+viewer rows whose source or credential no longer has a payload.
+
+Either rebuild mark can change judge sources. `rebuild_viewer` checks both
+generations under its account, relay and marker lock order and writes the judge
+rows in the transaction that clears matched marks. The deployment fingerprint
+includes the gateway address used to find its catalog. The future Zero query
+must gate on both `dirty_version IS NULL` and `cards_version IS NULL`, and follow
+shared model references from the requesting viewer's own source rows.

@@ -249,7 +249,9 @@ never fetched: the judge picker excludes gateway-billed judges, which list the
 synced platform rows instead (ticket 441). `/judges/models?credential_id=` lists
 each judge source the picked credential can enumerate with that credential
 (`selected_account_catalog`, the roster's rule), so another key picked for the
-whole path, or refused by the provider, never hides the judge's own list.
+whole path, or refused by the provider, never hides the judge's own list. The control
+worker calls the same judge source builder to store the default list and each
+selected credential's differing sources.
 
 API `get_services` binds trusted Temporal publication verification to capable runner adapters before readiness checks.
 It preserves an already supplied verifier; [runner preparation](../runbooks/worker-loop.md) owns toolchain publication.

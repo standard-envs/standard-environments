@@ -52,6 +52,9 @@ from ge_api.services.harness_registry_rows import (
     admitted_registry,
     registry_identity,
 )
+from ge_api.services.judge_catalogs import build_judge_catalogs
+from ge_api.services.judge_source_rows import write_judge_sources
+from ge_api.services.platform_catalogs import catalogs_on_session
 from ge_api.services.relay_slots import RELAY_LIVE
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_api.settings import CredentialModelCatalog
@@ -110,6 +113,7 @@ MODEL_COLUMNS = (
     "quantization_unrecognized",
     "declared_quantization",
     "disappeared_at",
+    "judge_certified_at",
 )
 #: Tables whose rows name their owner in `user_id`.
 OWNER_SOURCES = (
@@ -118,7 +122,7 @@ OWNER_SOURCES = (
     ("users", ("role",)),
 )
 #: Deployment-wide rows: row filter, watched columns, events that re-mark every
-#: viewer, and JSON keys a compared column drops; deferred reads keep only OpenRouter.
+#: viewer, and JSON keys a compared column drops.
 SHARED_SOURCES: tuple[
     tuple[
         str,
@@ -132,14 +136,17 @@ SHARED_SOURCES: tuple[
     # Review (#3419, "bound catalog rebuild fan-out"), shown invalid: `GET /agents`
     # reads this same stored list per request; a changed list rebuilds every viewer
     # once, as the PR body measures, and Code rule 12 bars a budget with no incident.
-    # Review (#3419, "watch provider_id", "watch observed_at"), shown invalid: the key
-    # `store_platform_catalog` upserts on is `provider_id`, which it never sets, and
-    # `list_agent_roster(include_models=False)` replaces every catalog, so no stored
-    # verdict holds the list's `observed_at` or a price's.
     (
         "platform_catalogs",
-        ("provider_id", "openrouter"),
-        ("endpoint", "models"),
+        None,
+        ("provider_id", "endpoint", "models"),
+        ("INSERT", "DELETE", "UPDATE"),
+        {},
+    ),
+    (
+        "gateway_platform_catalogs",
+        None,
+        ("gateway_id", "provider_id", "models"),
         ("INSERT", "DELETE", "UPDATE"),
         {},
     ),
@@ -431,17 +438,17 @@ async def rebuild_viewer(
     *,
     now: datetime,
     cards_version: UUID | None = None,
+    judge_catalogs: ModelCatalogService | None = None,
 ) -> bool:
-    """Write one viewer's changed cards, and with a *version* its verdicts, while the
-    marker holds that version, or without one the *cards_version* the pass read."""
+    """Write the viewer's cards, judge sources and due verdicts under their marks."""
     role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
     if role is None:
         return False
-    endpoints: Sequence[ModelEndpoint] = ()
+    endpoints = await list_endpoints(session, user_id=user_id)
     built: list[VerdictRow] = []
     credentials = await list_credentials(session, user_id=user_id)
+    principal = Principal(user_id=user_id, role=Role(role))
     if version is not None:
-        endpoints = await list_endpoints(session, user_id=user_id)
         built = await viewer_verdicts(
             session,
             reads,
@@ -456,8 +463,17 @@ async def rebuild_viewer(
     # self-hosted list, reaches no card.
     # Review (build no cards for a `dirty_version` mark alone), shown invalid: keys,
     # roles, the registry and a deployment change cards too, and the mark names none.
-    cards = await viewer_cards(
-        session, reads, Principal(user_id=user_id, role=Role(role)), credentials
+    cards = await viewer_cards(session, reads, principal, credentials)
+    judges = await build_judge_catalogs(
+        session,
+        judge_catalogs if judge_catalogs is not None else reads.catalogs,
+        principal,
+        credentials,
+        settings=reads.settings,
+        gateway_available=reads.gateway_available,
+        gateway_id=reads.gateway_id,
+        credential_ids={row.credential_id for row in credentials},
+        endpoints=endpoints,
     )
     # Lock order: account (as an account deletion does), relays, marker (as a heartbeat
     # marks at commit), so neither deadlocks; a deleted account writes nothing.
@@ -503,6 +519,7 @@ async def rebuild_viewer(
     # the stored cards may name a key whose revoke set the mark cleared here.
     await write_cards(session, user_id, cards, now)
     if cards_hold:
+        await write_judge_sources(session, user_id, judges, now)
         built_marks |= {"cards_version": None}
     await session.execute(
         sa.update(AgentVerdictViewer)
@@ -644,6 +661,9 @@ async def rebuild_agent_verdicts(
                     version,
                     now=now,
                     cards_version=cards_version,
+                    judge_catalogs=catalogs_on_session(
+                        deployment.catalogs, factory, session
+                    ),
                 )
         except Exception:  # noqa: BLE001 -- its marker stays set for the retry
             logger.exception("agent verdict rebuild failed for %s", user_id)
@@ -683,6 +703,8 @@ def deployment_fingerprint(
     model_catalogs: Sequence[CredentialModelCatalog],
     gateway_available: bool,
     registry_key: str | None,
+    *,
+    gateway_id: str | None = None,
 ) -> str | None:
     """A digest of the code and settings every verdict reads; None when this
     process cannot name its commit."""
@@ -693,6 +715,7 @@ def deployment_fingerprint(
         "commit": commit,
         "registry": registry_key,
         "gateway": gateway_available,
+        "gateway_id": gateway_id,
         "byok": settings.cheaperinference_byok_enabled,
         "versions": settings.harness_versions_enabled,
         "local_owner": settings.is_local_environment
@@ -749,6 +772,7 @@ async def agent_verdict_rows(
     settings: Settings,
     model_catalogs: Sequence[CredentialModelCatalog],
     gateway_available: bool,
+    gateway_id: str | None = None,
 ) -> None:
     """Start by marking what a new deployment changed, then rebuild on committed
     source changes and on each viewer's deadline."""
@@ -761,7 +785,7 @@ async def agent_verdict_rows(
         """This pass's deployment reads, the registry as the API dependency reads it."""
         registry = await admitted_registry(registries, rebuilding, seed)
         return ViewerRosterReads(
-            catalogs, registry, settings, model_catalogs, gateway_available
+            catalogs, registry, settings, model_catalogs, gateway_available, gateway_id
         )
 
     backoff = FIRST_BACKOFF_SECONDS
@@ -779,6 +803,7 @@ async def agent_verdict_rows(
                             model_catalogs,
                             gateway_available,
                             await registry_key(seed),
+                            gateway_id=gateway_id,
                         )
                         async with factory() as session:
                             await mark_new_deployment(session, fingerprint)

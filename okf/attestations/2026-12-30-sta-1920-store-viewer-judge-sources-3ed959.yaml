@@ -1,0 +1,71 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:30.618384Z"
+  kind: reread
+  status: pass
+  method: "Read the edited notes against routers/judges.py, judge_catalogs.py, judge_source_rows.py, judge_sources.py, the deferred marks in 20261230_judge_sources.py, and rebuild_viewer and deployment_fingerprint in agent_verdict_rows.py. Compared the checked-in publication list and browser catalog path for the unchanged delivery boundary. Other sections were outside this read."
+  details: "The control worker stores judge sources and shared model arrays using the REST builder. The migration extends commit-time marks and the gateway address participates in the deployment fingerprint. The planned reader requires both viewer marks to clear."
+- note: "okf/adrs/adr-0124-every-page-reads-from-zero.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:30.618384Z"
+  kind: reread
+  status: pass
+  method: "Read the edited notes against routers/judges.py, judge_catalogs.py, judge_source_rows.py, judge_sources.py, the deferred marks in 20261230_judge_sources.py, and rebuild_viewer and deployment_fingerprint in agent_verdict_rows.py. Compared the checked-in publication list and browser catalog path for the unchanged delivery boundary. Other sections were outside this read."
+  details: "The control worker stores judge sources and shared model arrays using the REST builder. The migration extends commit-time marks and the gateway address participates in the deployment fingerprint. The planned reader requires both viewer marks to clear."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:30.618384Z"
+  kind: reread
+  status: pass
+  method: "Read the edited notes against routers/judges.py, judge_catalogs.py, judge_source_rows.py, judge_sources.py, the deferred marks in 20261230_judge_sources.py, and rebuild_viewer and deployment_fingerprint in agent_verdict_rows.py. Compared the checked-in publication list and browser catalog path for the unchanged delivery boundary. Other sections were outside this read."
+  details: "The control worker stores judge sources and shared model arrays using the REST builder. The migration extends commit-time marks and the gateway address participates in the deployment fingerprint. The planned reader requires both viewer marks to clear."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:30.618384Z"
+  kind: reread
+  status: pass
+  method: "Read the edited notes against routers/judges.py, judge_catalogs.py, judge_source_rows.py, judge_sources.py, the deferred marks in 20261230_judge_sources.py, and rebuild_viewer and deployment_fingerprint in agent_verdict_rows.py. Compared the checked-in publication list and browser catalog path for the unchanged delivery boundary. Other sections were outside this read."
+  details: "The control worker stores judge sources and shared model arrays using the REST builder. The migration extends commit-time marks and the gateway address participates in the deployment fingerprint. The planned reader requires both viewer marks to clear."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:30.618384Z"
+  kind: reread
+  status: pass
+  method: "Read the edited notes against routers/judges.py, judge_catalogs.py, judge_source_rows.py, judge_sources.py, the deferred marks in 20261230_judge_sources.py, and rebuild_viewer and deployment_fingerprint in agent_verdict_rows.py. Compared the checked-in publication list and browser catalog path for the unchanged delivery boundary. Other sections were outside this read."
+  details: "The control worker stores judge sources and shared model arrays using the REST builder. The migration extends commit-time marks and the gateway address participates in the deployment fingerprint. The planned reader requires both viewer marks to clear."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:41.986976Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for zero-display-sync.md, db/tables/__init__.py, judge_sources and judge_shared_models. Their dependencies gain the judge projection and its ORM exports. The remaining note bodies were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:41.986976Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for zero-display-sync.md, db/tables/__init__.py, judge_sources and judge_shared_models. Their dependencies gain the judge projection and its ORM exports. The remaining note bodies were not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:41.986976Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for zero-display-sync.md, db/tables/__init__.py, judge_sources and judge_shared_models. Their dependencies gain the judge projection and its ORM exports. The remaining note bodies were not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:41.986976Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for zero-display-sync.md, db/tables/__init__.py, judge_sources and judge_shared_models. Their dependencies gain the judge projection and its ORM exports. The remaining note bodies were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:41.986976Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for zero-display-sync.md, db/tables/__init__.py, judge_sources and judge_shared_models. Their dependencies gain the judge projection and its ORM exports. The remaining note bodies were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T09:13:41.986976Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for zero-display-sync.md, db/tables/__init__.py, judge_sources and judge_shared_models. Their dependencies gain the judge projection and its ORM exports. The remaining note bodies were not re-read."
