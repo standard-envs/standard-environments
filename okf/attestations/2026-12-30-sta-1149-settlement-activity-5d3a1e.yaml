@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0127-run-group-activity-rows.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:29:34.583699Z"
+  kind: reread
+  status: pass
+  method: "Read the first two Consequences bullets, the only prose changed, against useGroupActivity and useMembersRefreshOnSettle in custom-benchmarks-hooks.ts, useZeroRunGroupActivity in zero-reads.tsx and useAnalyzeRunOwnership in analyze-run-ownership.ts. Read the Decision section in full; it was not checked against the migration again."
+  details: "STA-1149: the settle refresh reads the query; sources gain the two web files."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:29:37.247279Z"
+  kind: reread
+  status: pass
+  method: "Read the runGroups.activityForSource paragraph and its four bullets against openRunGroupActivity and useZeroRunGroupActivity in zero-reads.tsx, useRestRunGroups in run-groups-hooks.ts, and useGroupActivity and useMembersRefreshOnSettle in custom-benchmarks-hooks.ts, and the SE Analyze paragraph after them against analyze-run-ownership.ts. The rest of the note was not checked."
+  details: "STA-1149: the custom benchmark page reads activityForSource, and how it decides a group settled."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:29:39.036324Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added to each beside useViewerRunGroups, and the sentences around it, against useViewerRunGroups, ownRunGroupsQuery and useRestRunGroups in run-groups-hooks.ts and useGroupActivity in custom-benchmarks-hooks.ts. The rest of both notes was not re-read."
+  details: "STA-1149: the settle refresh reads and hears the viewer's own withheld groups by id."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:29:39.036324Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added to each beside useViewerRunGroups, and the sentences around it, against useViewerRunGroups, ownRunGroupsQuery and useRestRunGroups in run-groups-hooks.ts and useGroupActivity in custom-benchmarks-hooks.ts. The rest of both notes was not re-read."
+  details: "STA-1149: the settle refresh reads and hears the viewer's own withheld groups by id."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:29:41.294665Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for useRunGroups, useViewerRunGroups, run-groups-hooks, useMembersRefresh, activityForSource, idsForSource and run_group_activity: one match, the useStoredNewerVersions sentence in campaigns.md, whose hook this change does not touch. Neither note was read in full."
+  details: "STA-1149: no text change needed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:29:41.294665Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for useRunGroups, useViewerRunGroups, run-groups-hooks, useMembersRefresh, activityForSource, idsForSource and run_group_activity: one match, the useStoredNewerVersions sentence in campaigns.md, whose hook this change does not touch. Neither note was read in full."
+  details: "STA-1149: no text change needed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:49:03.978041Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed. Searched it for useRunGroups, useViewerRunGroups, run-groups-hooks, useMembersRefresh, activityForSource, idsForSource and run_group_activity: no match; it names live-events.md once, as a related resource. The note was not read in full."
+  details: "STA-1149: no text change needed."
+- note: "okf/adrs/adr-0127-run-group-activity-rows.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T05:22:32.123692Z"
+  kind: reread
+  status: pass
+  method: "Read the second Consequences bullet, whose last sentence changed, against the ownIds filter in useGroupActivity (custom-benchmarks-hooks.ts). The rest of the note was not read again."
+  details: "STA-1149: says that a group with no stored submitter is asked for too."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T05:22:35.224422Z"
+  kind: reread
+  status: pass
+  method: "Read the unknown-active bullet of the runGroups.activityForSource paragraph, which changed, against the ownIds filter and ownPages in useGroupActivity (custom-benchmarks-hooks.ts). The rest of the note was not read again."
+  details: "STA-1149: says that a group with no stored submitter is read by id too."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T07:07:50.305593Z"
+  kind: reread
+  status: pass
+  method: "Read the bullets of the runGroups.activityForSource paragraph, two of which changed, against currentAnswer, useGroupActivity and the followed reads in useMembersRefreshOnSettle (custom-benchmarks-hooks.ts), and refusedRun in query-client.ts. The rest of the note was not read again."
+  details: "STA-1149: a REST answer counts only once read anew, and an unreadable followed group is dropped."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T08:14:26.347918Z"
+  kind: reread
+  status: pass
+  method: "Read the last bullet of the runGroups.activityForSource paragraph, the only prose changed, against the list effect, the followed reads and the seen map in useMembersRefreshOnSettle and the active and whole answers of useGroupActivity (custom-benchmarks-hooks.ts). The rest of the note was not read again."
+  details: "STA-1149: a withdrawn list keeps each group's last known state."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T09:15:33.588164Z"
+  kind: reread
+  status: pass
+  method: "Read the followed-group bullet of the runGroups.activityForSource paragraph, the only prose changed, against the useLiveReads call in useMembersRefreshOnSettle (custom-benchmarks-hooks.ts) and useLiveReads and rerun in live-events.tsx. The rest of the note was not read again."
+  details: "STA-1149: one followed group's change re-reads only that group."

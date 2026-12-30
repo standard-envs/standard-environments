@@ -396,6 +396,9 @@ re-read once when it is up. The Runs list's read of the viewer's own withheld ro
 (`useViewerRunGroups`, STA-1516) hears `run_group:<id>` for those rows only and does not re-read
 at that expiry, so a lapsed stockout badge on one of them goes with the group's next event. It
 keeps the usual catch-up, because a withheld row never says whether anything is still running.
+The custom benchmark page's settle refresh (`useMembersRefreshOnSettle`, STA-1149) hears
+`run_group:<id>` the same way for the viewer's own withheld groups while Zero answers, and the
+other groups' activity reaches it through Zero.
 `dataset_pipeline_runs.publication_dataset_id` is
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so

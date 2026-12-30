@@ -6,10 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import BenchmarkDetailPage from "@/app/(app)/benchmarks/[id]/page";
 import CustomBenchmarkPage from "@/app/(app)/benchmarks/custom/[id]/page";
-import { installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroRunGroupList, ZeroReadProvider } from "@/lib/zero-reads";
+import { customBenchmarkKeys, useMembersRefreshOnSettle } from "./custom-benchmarks-hooks";
 import * as api from "./run-groups-client";
 import { useRunGroups } from "./run-groups-hooks";
 import { useAnalyzeRunOwnership } from "./analyze-run-ownership";
@@ -593,4 +594,285 @@ it("does not show a source's old rows after a silent second source and return", 
   view.rerender({ source: SOURCE });
   await waitFor(() => expect(sync.views).toHaveLength(6));
   expect(view.result.current).toBe(ZERO_PENDING);
+});
+
+const ACTIVITY = "runGroups.activityForSource";
+const SCOPES = [
+  { queryKey: customBenchmarkKeys.leaderboard("viewer", BENCHMARK) },
+  { queryKey: customBenchmarkKeys.members("viewer", BENCHMARK), exact: true },
+  { queryKey: customBenchmarkKeys.rounds("viewer", BENCHMARK), exact: true },
+];
+
+/** The id of the *n*th listed group. */
+const nth = (n: number) => `5d0c1e2f-0000-4000-8000-${String(n).padStart(12, "0")}`;
+/** One listed group as `activityForSource` delivers it, its stored row left out when *active* is undefined. */
+const listed = (groupId: string, active: boolean | null | undefined, submittedBy: string | null = "peer") =>
+  ({ groupId, activity: active === undefined ? undefined : { groupId, submittedBy, active } });
+
+/** Mount the settle watcher over the real Zero provider, counting its refreshes and every group request. */
+async function watchSettles() {
+  // Production's freshness window (`createQueryClient`), so an old cached answer is there to be mistaken for a new one.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const calls: string[] = [];
+  const cancel = client.cancelQueries.bind(client), invalidate = client.invalidateQueries.bind(client);
+  vi.spyOn(client, "cancelQueries").mockImplementation((filters, options) => { calls.push(`cancel ${JSON.stringify(filters)}`); return cancel(filters, options); });
+  vi.spyOn(client, "invalidateQueries").mockImplementation((filters, options) => { calls.push(`invalidate ${JSON.stringify(filters)}`); return invalidate(filters, options); });
+  const list = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
+  const detail = vi.spyOn(api, "fetchRunGroup").mockRejectedValue(new Error("no detail read expected"));
+  const view = renderHook(() => useMembersRefreshOnSettle("viewer", SOURCE, BENCHMARK), {
+    wrapper: ({ children }: { children: ReactNode }) => <LiveQueryProvider client={client}><ZeroReadProvider>{children}</ZeroReadProvider></LiveQueryProvider>,
+  });
+  await waitFor(() => expect(sync.views.map(({ name }) => name)).toEqual([ACTIVITY]));
+  /** Full refreshes so far, each scope cancelled before it is invalidated. */
+  const refreshes = () => {
+    const scoped = calls.filter((call) => SCOPES.some((scope) => call.endsWith(JSON.stringify(scope))));
+    const count = scoped.length / 6;
+    for (const scope of SCOPES.map((filters) => JSON.stringify(filters))) {
+      expect(scoped.filter((call) => call.endsWith(scope)).map((call) => call.split(" ")[0])).toEqual(Array.from({ length: count }, () => ["cancel", "invalidate"]).flat());
+    }
+    return count;
+  };
+  /** Deliver one complete list of groups and let its effects run. */
+  const answer = (rows: unknown[]) => act(async () => { deliver(ACTIVITY, rows, "complete"); });
+  return { view, client, list, detail, refreshes, answer };
+}
+
+it("refreshes when the 255th group settles, and again after it resumes, with no summary or group request", async () => {
+  const { list, detail, refreshes, answer } = await watchSettles();
+  const older = Array.from({ length: 254 }, (_, index) => listed(nth(index), false));
+  await answer([...older, listed(nth(255), true)]);
+  expect(refreshes()).toBe(0);
+  await answer([...older, listed(nth(255), false)]);
+  expect(refreshes()).toBe(1);
+  await answer([...older, listed(nth(255), false)]);
+  expect(refreshes()).toBe(1);
+  await answer([...older, listed(nth(255), true)]);
+  await answer([...older, listed(nth(255), false)]);
+  expect(refreshes()).toBe(2);
+  expect(sync.views.map(({ name }) => name)).toEqual([ACTIVITY]);
+  expect(list).not.toHaveBeenCalled();
+  expect(detail).not.toHaveBeenCalled();
+});
+
+it("refreshes once for a batch of groups first seen finished after the page opened", async () => {
+  const { refreshes, answer } = await watchSettles();
+  await answer([]);
+  await answer([listed(nth(1), false), listed(nth(2), false), listed(nth(3), true)]);
+  expect(refreshes()).toBe(1);
+});
+
+it("keeps what it knew of a group through an unknown answer, and never asks for another person's", async () => {
+  const { list, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true), listed(nth(2), null), listed(nth(3), false)]);
+  await answer([listed(nth(1), null), listed(nth(2), false), listed(nth(3), null)]);
+  await answer([listed(nth(1), null), listed(nth(2), false), listed(nth(3), false)]);
+  expect(refreshes()).toBe(0);
+  await answer([listed(nth(1), false), listed(nth(2), false), listed(nth(3), false)]);
+  expect(refreshes()).toBe(1);
+  await answer([listed(nth(1), false), listed(nth(2), false), listed(nth(3), false), listed(nth(4), null)]);
+  expect(refreshes()).toBe(1);
+  expect(list).not.toHaveBeenCalled();
+});
+
+it("reads the viewer's own withheld groups by id, and refreshes as one settles", async () => {
+  const { list, refreshes, answer } = await watchSettles();
+  const running = { ...restGroup(WITHHELD, true), submittedBy: "viewer", progress: { ...restGroup(WITHHELD, true).progress, runningCount: 1 } };
+  list.mockResolvedValue({ items: [running], total: 1, limit: 50, offset: 0 });
+  await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, null), listed(SAFE, false, "viewer")]);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  expect(list.mock.calls[0].slice(0, 2)).toEqual([SOURCE, { limit: 50, groupIds: [WITHHELD] }]);
+  await waitFor(() => expect(streamSubjects()).toEqual([`run_group:${WITHHELD}`]));
+  expect(refreshes()).toBe(0);
+  list.mockResolvedValue({ items: [restGroup(WITHHELD, true)], total: 1, limit: 50, offset: 0 });
+  await act(async () => { emitChange([`run_group:${WITHHELD}`]); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+});
+
+it("reads every one of 51 withheld groups that are the viewer's or have no stored submitter", async () => {
+  const { list, answer } = await watchSettles();
+  const ids = Array.from({ length: 51 }, (_, index) => nth(index));
+  await answer([listed(nth(60), null), ...ids.map((id, index) => listed(id, null, index === 7 ? null : "viewer"))]);
+  await waitFor(() => expect(list.mock.calls.flatMap(([, page]) => page?.groupIds ?? [])).toEqual(ids));
+});
+
+it("reads REST while a listed group has no stored row, following one off the page, then stops once Zero answers", async () => {
+  const { list, detail, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true), listed(nth(2), false)]);
+  list.mockResolvedValue({ items: [restGroup(nth(2), true)], total: 2, limit: 50, offset: 0 });
+  detail.mockResolvedValue({ ...restGroup(nth(1), true), progress: { ...restGroup(nth(1), true).progress, runningCount: 1 } });
+  await answer([listed(nth(1), true), listed(nth(2), false), listed(nth(3), undefined)]);
+  await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+  expect(list.mock.calls[0].slice(0, 2)).toEqual([SOURCE, { limit: 50, offset: 0 }]);
+  await waitFor(() => expect(streamSubjects()).toContain(`run_group:${nth(1)}`));
+  expect(refreshes()).toBe(0);
+  detail.mockResolvedValue(restGroup(nth(1), true));
+  await act(async () => { emitChange([`run_group:${nth(1)}`]); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+
+  await answer([listed(nth(1), false), listed(nth(2), false), listed(nth(3), true)]);
+  expect(refreshes()).toBe(1);
+  await waitFor(() => expect(streamSubjects()).toEqual([]));
+  expect(sync.views.map(({ name }) => name)).toEqual([ACTIVITY]);
+});
+
+it("forgets a group that leaves the list, and counts one that comes back finished as new", async () => {
+  const { detail, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), false), listed(nth(2), true), listed(nth(3), false)]);
+  await answer([listed(nth(3), false)]);
+  expect(refreshes()).toBe(0);
+  expect(detail).not.toHaveBeenCalled();
+  await answer([listed(nth(1), false), listed(nth(3), false)]);
+  expect(refreshes()).toBe(1);
+});
+
+it("does not take a settled group for running from an old REST page while a new one is on its way", async () => {
+  const { list, refreshes, answer } = await watchSettles();
+  const running = { ...restGroup(nth(1), true), progress: { ...restGroup(nth(1), true).progress, runningCount: 1 } };
+  list.mockResolvedValue({ items: [running], total: 1, limit: 50, offset: 0 });
+  await answer([listed(nth(1), undefined)]);
+  await waitFor(() => expect(streamSubjects()).toContain(`run_group:${nth(1)}`));
+  await answer([listed(nth(1), true)]);
+  await answer([listed(nth(1), false)]);
+  expect(refreshes()).toBe(1);
+  const fresh = Promise.withResolvers<api.RunGroupPage>();
+  list.mockReturnValue(fresh.promise);
+  await answer([listed(nth(1), false), listed(nth(2), undefined)]);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await act(async () => { fresh.resolve({ items: [restGroup(nth(1), true)], total: 1, limit: 50, offset: 0 }); });
+  await waitFor(() => expect(streamSubjects()).toEqual(["user_runs:viewer"]));
+  expect(refreshes()).toBe(1);
+});
+
+/** One REST answer for *groupId* with *runningCount* tasks at work. */
+const working = (groupId: string, runningCount: number): api.RunGroup =>
+  ({ ...restGroup(groupId, true), progress: { ...restGroup(groupId, true).progress, runningCount } });
+
+it("waits for a new answer when the viewer's withheld groups are ones it has read before", async () => {
+  const { list, refreshes, answer } = await watchSettles();
+  list.mockResolvedValue({ items: [working(WITHHELD, 0)], total: 1, limit: 50, offset: 0 });
+  await answer([listed(WITHHELD, null, "viewer")]);
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  list.mockResolvedValue({ items: [working(WITHHELD, 1), working(WITHHELD_B, 1)], total: 2, limit: 50, offset: 0 });
+  await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, null, "viewer")]);
+  await waitFor(() => expect(streamSubjects()).toEqual([`run_group:${WITHHELD}`, `run_group:${WITHHELD_B}`]));
+  const fresh = Promise.withResolvers<api.RunGroupPage>();
+  list.mockReturnValue(fresh.promise);
+  await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, true, "viewer")]);
+  expect(refreshes()).toBe(0);
+  await act(async () => { fresh.resolve({ items: [working(WITHHELD, 0)], total: 1, limit: 50, offset: 0 }); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+});
+
+it("follows a group off the page by a new read, not by the detail another view left cached", async () => {
+  const { client, list, detail, refreshes, answer } = await watchSettles();
+  client.setQueryData(["run-group", "viewer", nth(1)], working(nth(1), 0));
+  await answer([listed(nth(1), true)]);
+  list.mockResolvedValue({ items: [], total: 1, limit: 50, offset: 0 });
+  const fresh = Promise.withResolvers<api.RunGroup>();
+  detail.mockReturnValue(fresh.promise);
+  await answer([listed(nth(1), true), listed(nth(2), undefined)]);
+  await waitFor(() => expect(detail).toHaveBeenCalled());
+  expect(refreshes()).toBe(0);
+  await act(async () => { fresh.resolve(working(nth(1), 0)); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+});
+
+it.each([
+  ["withheld", () => Promise.resolve(restGroup(nth(1), false))],
+  ["refused", () => Promise.reject(Object.assign(new Error("not found"), { status: 404 }))],
+])("stops following a group whose detail is %s, and counts it as new when it comes back finished", async (_, read) => {
+  const { list, detail, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true)]);
+  list.mockResolvedValue({ items: [], total: 1, limit: 50, offset: 0 });
+  detail.mockImplementation(read);
+  await answer([listed(nth(1), true), listed(nth(2), undefined)]);
+  await waitFor(() => expect(detail).toHaveBeenCalled());
+  await waitFor(() => expect(streamSubjects()).toEqual(["user_runs:viewer"]));
+  expect(refreshes()).toBe(0);
+  await answer([listed(nth(1), false), listed(nth(2), true)]);
+  expect(refreshes()).toBe(1);
+});
+
+it("keeps what it knew when the whole list is withdrawn, and refreshes on what REST shows settled", async () => {
+  const { list, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true), listed(nth(2), false)]);
+  list.mockResolvedValue({ items: [working(nth(1), 0), working(nth(2), 1)], total: 2, limit: 50, offset: 0 });
+  await answer([]);
+  await waitFor(() => expect(streamSubjects()).toContain(`run_group:${nth(2)}`));
+  await waitFor(() => expect(refreshes()).toBe(1));
+  list.mockResolvedValue({ items: [working(nth(1), 0), working(nth(2), 0)], total: 2, limit: 50, offset: 0 });
+  await act(async () => { emitChange([`run_group:${nth(2)}`]); });
+  await waitFor(() => expect(refreshes()).toBe(2));
+});
+
+it("follows a group only Zero had listed once the whole list is withdrawn", async () => {
+  const { list, detail, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true), listed(nth(2), false)]);
+  list.mockResolvedValue({ items: [working(nth(2), 0)], total: 2, limit: 50, offset: 0 });
+  detail.mockResolvedValue(working(nth(1), 1));
+  await answer([]);
+  await waitFor(() => expect(streamSubjects()).toContain(`run_group:${nth(1)}`));
+  expect(refreshes()).toBe(0);
+  detail.mockResolvedValue(working(nth(1), 0));
+  await act(async () => { emitChange([`run_group:${nth(1)}`]); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+});
+
+it("reads only the followed group that changed", async () => {
+  const { list, detail, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true), listed(nth(2), true), listed(nth(3), true)]);
+  list.mockResolvedValue({ items: [], total: 3, limit: 50, offset: 0 });
+  const settled = new Set<string>();
+  detail.mockImplementation((groupId) => Promise.resolve(working(groupId, settled.has(groupId) ? 0 : 1)));
+  await answer([]);
+  await waitFor(() => expect(streamSubjects()).toEqual([nth(1), nth(2), nth(3)].map((id) => `run_group:${id}`).concat("user_runs:viewer")));
+  await waitFor(() => expect(new Set(detail.mock.calls.map(([groupId]) => groupId)).size).toBe(3));
+  detail.mockClear();
+  settled.add(nth(2));
+  await act(async () => { emitChange([`run_group:${nth(2)}`]); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+  expect(detail.mock.calls.map(([groupId]) => groupId)).toEqual([nth(2)]);
+});
+
+/** Follow the first group off REST's page, then withdraw the whole list while REST's next page is held back. */
+async function withdrawWhileFollowed() {
+  const watcher = await watchSettles();
+  const { list, detail, answer } = watcher;
+  await answer([listed(nth(1), true), listed(nth(2), false)]);
+  list.mockResolvedValue({ items: [working(nth(2), 0)], total: 2, limit: 50, offset: 0 });
+  detail.mockResolvedValue(working(nth(1), 1));
+  await answer([listed(nth(1), true), listed(nth(2), false), listed(nth(3), undefined)]);
+  await waitFor(() => expect(streamSubjects()).toContain(`run_group:${nth(1)}`));
+  const page = Promise.withResolvers<api.RunGroupPage>();
+  list.mockClear();
+  list.mockReturnValue(page.promise);
+  await answer([]);
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  return { ...watcher, page };
+}
+
+it.each(["before", "after"])("refreshes once for a followed group that settles %s REST answers a withdrawn list", async (when) => {
+  const { detail, refreshes, page } = await withdrawWhileFollowed();
+  /** Let REST's page land, without the followed group. */
+  const land = () => act(async () => { page.resolve({ items: [working(nth(2), 0)], total: 2, limit: 50, offset: 0 }); });
+  if (when === "after") await land();
+  expect(refreshes()).toBe(0);
+  detail.mockResolvedValue(working(nth(1), 0));
+  await act(async () => { emitChange([`run_group:${nth(1)}`]); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+  if (when === "before") await land();
+  await waitFor(() => expect(streamSubjects()).toEqual(["user_runs:viewer"]));
+  expect(refreshes()).toBe(1);
+});
+
+it.each([403, 404])("stops following, with no refresh, when REST refuses a withdrawn list and its group with %i", async (status) => {
+  const { detail, refreshes, page } = await withdrawWhileFollowed();
+  const refused = Object.assign(new Error("refused"), { status });
+  detail.mockReset().mockRejectedValue(refused);
+  await act(async () => { page.reject(refused); emitChange([`run_group:${nth(1)}`]); });
+  await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(streamSubjects()).not.toContain(`run_group:${nth(1)}`));
+  await act(async () => { emitChange([`run_group:${nth(1)}`]); });
+  expect(detail).toHaveBeenCalledTimes(1);
+  expect(refreshes()).toBe(0);
 });

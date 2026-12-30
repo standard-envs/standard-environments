@@ -14,6 +14,8 @@ sources:
   - "services/api/src/ge_api/services/run_group_summaries.py"
   - "services/zero/src/schema.ts"
   - "services/zero/src/queries.ts"
+  - "web/src/lib/zero-reads.tsx"
+  - "web/src/data/custom-benchmarks-hooks.ts"
 related:
   - "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
   - "okf/adrs/adr-0124-every-page-reads-from-zero.md"
@@ -66,12 +68,13 @@ so learning them through Zero means syncing every group's whole summary.
 
 ## Consequences
 
-- Nothing reads the query yet. The page changes that use it are separate work under
-  STA-1149 and STA-1217.
+- The custom benchmark page's settle refresh reads the query (`useMembersRefreshOnSettle`,
+  STA-1149), so opening the page no longer syncs every group's summary for it. SE Analyze's
+  ownership check still reads the summaries; moving it is separate work under STA-1217.
 - The row is one answer for every reader. REST calculates a group's full numbers for its own
   submitter even when its trial data is withheld from others, so for those groups REST can say
-  "active" or "not active" where this row says unknown. A page that needs the answer there
-  asks REST for that group.
+  "active" or "not active" where this row says unknown. The settle refresh asks REST, by
+  id, for each unknown group whose stored submitter is the viewer or is NULL, and for no other.
 - Measured on a busy test machine (2026-12-30, PostgreSQL 18.7, Zero 1.12, 255 custom
   benchmark groups). In four runs the running Zero took the new table in place with no restart
   and no refused connection. An open tab's updates were at worst 143, 172, 173 and 661 ms late.

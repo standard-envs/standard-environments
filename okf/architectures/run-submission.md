@@ -4643,7 +4643,9 @@ own withheld rows (STA-1516, 2026-12-23; both benchmark kinds, every lane).
 `useViewerRunGroups` (`web/src/data/run-groups-hooks.ts`) asks `GET /run-groups` with one
 `group_id` for each of them when the page of rows is drawn, and again when the live stream is
 ready for them and when `run_group:<id>` fires for one.
-It draws an answer only when the API says the viewer submitted the group. Anyone else who may
+It draws an answer only when the API says the viewer submitted the group. The custom benchmark
+page's settle refresh reads the viewer's own groups the same way when their stored `active` is
+unknown (`useMembersRefreshOnSettle`, STA-1149). Anyone else who may
 not open every trial still sees the row withheld, a benchmark's owner looking at another
 person's group included. Until 2026-12-23 the submitter saw the withheld row there too, the
 choice made in #2871 (2026-11-28). Direct REST detail reads for other readers apply trial

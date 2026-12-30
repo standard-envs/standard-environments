@@ -995,8 +995,24 @@ groups.
 `runGroups.activityForSource` (2026-12-30, STA-1149) takes a custom benchmark and returns the
 groups `runGroups.idsForSource` returns for it, by the same keys, each with its
 `run_group_activity` row (`submitted_by` and `active`, NULL when unknown). A group whose row is
-not stored yet comes back without one. No page reads this query yet
-([ADR-0127](../adrs/adr-0127-run-group-activity-rows.md)).
+not stored yet comes back without one ([ADR-0127](../adrs/adr-0127-run-group-activity-rows.md)).
+The custom benchmark page reads it on every tab (`useZeroRunGroupActivity`, 2026-12-30) to re-read
+its members, rounds and scores when a group settles (`useMembersRefreshOnSettle`):
+
+- The first answer re-reads nothing. After it, a group that stops being active, or a new one first
+  seen finished, re-reads all three once, whatever its place in the list. A group that becomes
+  active again counts again.
+- An unknown `active` keeps the group's last known state. The viewer's own unknown groups,
+  and those whose stored submitter is NULL, are read over REST by id, 50 to a request; one stored
+  under another person is not asked for.
+- A listed group with no stored row, or a replica that does not answer, sends the page to REST's
+  first 50 groups, and an active group that leaves those is followed by its own read until it settles.
+  A followed group's `run_group:<id>` change re-reads that group and no other followed one.
+  One whose own read comes back withheld, 403 or 404 is no longer followed and is forgotten.
+- A REST answer counts only once it is read anew: a cached one, however recent, is an unknown until then.
+- A group missing from a complete Zero list is forgotten. If it comes back finished it counts as new.
+  When the whole list is withdrawn, the page keeps each group's last known state, so REST's answer is
+  compared with it like any later one.
 
 SE Analyze on a custom benchmark uses the same complete source list to check launch
 ownership. It compares the submitted-by field with the viewer and requires a usable
