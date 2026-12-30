@@ -139,8 +139,8 @@ def _add_costs(costs: Sequence[SeatCostSummary]) -> SeatCostSummary:
 
 
 def _total(parts: Collection[_Part]) -> _Part:
-    """A seat over its steps, or a step over its seats. As `parse_team_evidence`: each
-    figure needs every part that worked, and a seat that did nothing hides none."""
+    """A seat over its steps, or a step over its seats: each figure needs every part
+    that worked, and one where a seat did nothing hides none."""
     worked = [part for part in parts if part.worked]
     figures: dict[str, Any] = {}
     for column in dict.fromkeys(name for part in parts for name in part.figures):

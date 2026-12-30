@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for team_seats, wall time, wall_seconds and analyze-metrics: it names other paragraphs of the Analyze guide, not analyze-metrics-team-api. The note was not read."
   details: "STA-1839-D: one clause in the Analyze guide says what a seat's wall time is."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-d-hub-lifecycle-usage"
+  at: "2026-12-30T07:47:14.579331Z"
+  kind: reread
+  status: pass
+  method: "Read the section on seat and step metrics from its rows to the limit on seats after the last edit, against PartReader (_hub, _idle) and actor_rows in actor_parts.py, hub_seats in team_hub.py, and StepRecords.activity and _total in team_evidence.py, whose totals for an idle, script, unstarted and unassigned seat were printed on this branch and on main and are the same. The bullets below it that this change edits were read at the earlier stamp of this file. The rest of the note was not re-read."
+  details: "STA-1839-D: the hub's lifecycle, usage and message logs are read, an idle seat keeps its total, and the two ways its total can differ from trial_team_members are named."

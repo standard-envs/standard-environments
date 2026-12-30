@@ -182,8 +182,7 @@ A trial has one `seat` row for each seat in `trial_team_members`, and one for ea
 results show. It has one `phase` row for each step, and a `step_seat` row for each seat of the trial that worked, or
 may have worked, in that step.
 
-One rule says whether a seat worked in a step, for these rows and for the totals in `trial_team_members`:
-`StepRecords.activity` in `ge_core.harbor.team_evidence`, described in
+One rule says whether a seat worked in a step, `StepRecords.activity` in `ge_core.harbor.team_evidence`, described in
 [run outcome classification](run-outcome-classification.md). Its `counts` is true for a seat with a readable trace, or
 with requests or tokens in `usage.json`; for one whose lifecycle or result record lets it have called a model; and for
 one with no such record that a message names. A script, a seat with no task and a failed start get no `step_seat` row,
@@ -202,8 +201,12 @@ that left nothing else in the step has a `step_seat` row with no figures there, 
 `messages.json` is read only in a step where it can change the answer for a seat, with the nearest one before it, whose
 messages it repeats (`PartReader._idle`). `hub_seats` finds these seats: it asks the rule as if no message named the
 seat, as if it had got one, and as if it had sent one. When the earlier log cannot be read, a repeated message counts as
-new. Ingest takes a hub log that is missing or that it cannot read as saying nothing, so there a seat can have a total
-in `trial_team_members` and none here.
+new.
+
+A seat's total in `trial_team_members` can differ from the one here in two ways. Ingest takes a hub log that is missing
+or that it cannot read as saying nothing, so a seat can have a total there and none here. And ingest leaves out of a sum
+only the steps where the seat's state is `unassigned` or `startup_failed`, so one that is a script in a step, or whose
+launcher never started it there (`not_started`, `not_installed`, `assigned` false), can have a total here and none there.
 
 A trial with more than 1,024 seats in that table, or more than 1,024 steps in its result, gets
 no row on any lane, the limit that the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an
