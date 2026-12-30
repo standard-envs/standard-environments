@@ -135,6 +135,8 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
         assert phrase in braces, phrase
     assert "SE_TRIGGER_ARGS" not in json.dumps(guide)
     assert "trigger-arguments variable" in braces
+    assert braces.startswith("In Sandbox command, write bare")
+    assert "braces typed in Saved prompt stay literal" in braces
 
     message = _inline(_block("sandboxes", "sandboxes-trig-command-message")["content"])
     for phrase in (
@@ -157,6 +159,10 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
     )
     card = _inline(_block("sandboxes", "sandboxes-trig-command-card")["content"])
     assert "Retry" in card and "same press ID and payload" in card and "409" in card
+    assert "stays through Retry and until the press is acknowledged" in card
+    assert "only the edit that was sent is cleared" in card
+    prompt_block = _inline(_block("sandboxes", "sandboxes-trig-prompt")["content"])
+    assert "literal Saved prompt" in prompt_block
 
     wrapping = _inline(_block("sandboxes", "sandboxes-trig-prompt-wrapping")["content"])
     for phrase in (
