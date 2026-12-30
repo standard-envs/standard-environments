@@ -100,6 +100,8 @@ function pageWorkflows(rows: CompetitorRow[], declared: Header["taskModes"]): No
   return { modes, roles, label_keys: Object.keys(labels).sort(byCodePoint), steps, counts: { single, team, unresolved } };
 }
 
+// Review finding (give the declared modes when `rows` is unreadable) shown invalid: that page's steps are
+// unknown, and `workflows` with an empty step list would clear the step filter of a shared link.
 /** Select the same rounds for paging, contributor names and missing-task membership. */
 export function selectZeroRounds<H extends Header>(header: H, filters?: FacetFilters): H | undefined {
   const { completedRows, incompleteRows } = header;

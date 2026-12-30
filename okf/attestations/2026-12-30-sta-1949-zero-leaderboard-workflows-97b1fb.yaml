@@ -92,3 +92,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for stored_dataset_rounds, task_modes, team-harness, explicit_steps, the bundle index and runtime backfill function names, workflow modes, leaderboard/groups and request_rebuilds; read the runtime metadata section of two-vm-gcp-batch.md and the index_prepared_bundle row of task-orgs.md. Nothing else was read."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1949-zero-leaderboard-workflows"
+  at: "2026-12-30T21:38:28.264635Z"
+  kind: reread
+  status: pass
+  method: "Read the Declared modes paragraph of section 5 against resolve_run_group_sandboxes and _retain_runtime in sandbox.py, index_prepared_bundles in bundles.py, backfill_task_runtime in task_runtime_backfill.py, and refresh_task_modes and ask_task_modes in stored_dataset_rounds.py. The rest of the note was not re-read."
+  details: "The Declared modes paragraph names the run-group submit as a writer that asks"

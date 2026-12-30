@@ -4336,6 +4336,9 @@ async def _rebuild_rounds_header(
     needs_publish = any(not (row.published and row.public_rows) for row in rows)
     if not marks and not needs_publish:
         # A re-indexed task asks with no mark, since it moves no round.
+        # Review finding (a re-index beside a mark leaves stale modes) shown invalid:
+        # the marked path's store writes them with the rows, and a store that `fresh`
+        # refuses keeps its mark and asks for another pass.
         try:
             async with sessions() as session, session.begin():
                 await refresh_task_modes(

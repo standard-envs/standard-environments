@@ -176,9 +176,10 @@ revocation—including a trial's first inclusion.
      `_replace_rows` sets it with the rows. `refresh_task_modes` locks and updates only headers whose
      modes moved: `_backfill_dataset_headers` runs it for every built header in a transaction after
      its marking one, and `_rebuild_rounds_header` runs it for its dataset when there is no mark and
-     nothing to publish. A re-index that changes a task's team tag or explicit steps takes no header
-     lock, since its commit-time settle could take headers in the opposite order; `ask_task_modes`
-     asks for the rebuild of each dataset holding the task. Null means not filled yet.
+     nothing to publish. A bundle re-index, the runtime backfill or a run-group submit that changes a
+     task's team tag or explicit steps takes no header lock, since its commit-time settle could take
+     headers in the opposite order; `ask_task_modes` asks for the rebuild of each dataset holding the
+     task. Null means not filled yet.
    - `datasets.rounds` reads a header only while `published AND public_rows`; with no header the web
      reads REST. `canonicalBenchmarks.membersByOrdinals` gives the members at the asked ordinals
      whose task the viewer holds a key to.

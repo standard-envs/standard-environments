@@ -59,6 +59,7 @@ from ge_api.services.sandbox_image_admission import (
 from ge_api.services.sandbox_image_admission import (
     GroupFacts as _GroupFacts,
 )
+from ge_api.services.stored_dataset_rounds import ask_task_modes
 from ge_api.services.task_runtime import (
     inspect_image_references,
     inspect_task_runtime,
@@ -1478,6 +1479,7 @@ async def resolve_run_group_sandboxes(
 
     budget = _GroupImageBudget()
     facts: dict[int, _GroupFacts] = {}
+    had_steps = [getattr(task, "runtime_has_explicit_steps", None) for task in stored]
     with _timed_stage("admission_files", context=f"{len(stored)} tasks"):
         for offset in range(0, len(stored), _ADMISSION_READS):
             batch = stored[offset : offset + _ADMISSION_READS]
@@ -1504,6 +1506,14 @@ async def resolve_run_group_sandboxes(
                     ),
                 )
                 facts[id(task)] = outcome
+    # `_retain_runtime` may have written a stored task's first step flag just now.
+    declared = {
+        task.task_id
+        for task, had in zip(stored, had_steps, strict=True)
+        if task.task_id is not None
+        and bool(getattr(task, "runtime_has_explicit_steps", None)) != bool(had)
+    }
+    await ask_task_modes(session, declared)
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
     task_gpus: dict[str, dict[str, Any]] = {}

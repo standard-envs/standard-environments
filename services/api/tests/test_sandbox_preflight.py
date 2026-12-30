@@ -581,6 +581,66 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     assert task.runtime_verifier_environment_mode == "separate"
 
 
+async def test_a_task_found_to_have_steps_at_submit_asks_for_its_datasets_modes(
+    monkeypatch, tmp_path
+) -> None:
+    """Submit asks for the modes of each task its first index finds steps in, and of no
+    plain, already indexed or draft one (STA-1949)."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    roots = {name: tmp_path / name for name in ("steps", "plain", "known", "draft")}
+    for name, root in roots.items():
+        root.mkdir()
+        named = "" if name == "plain" else '[[steps]]\nname = "build"\n'
+        (root / "task.toml").write_text(
+            f'[environment]\ndocker_image = "ubuntu@sha256:{"a" * 64}"\n{named}'
+        )
+
+    def stored(name: str, **runtime: object) -> SimpleNamespace:
+        """A launch subject whose bundle is the folder *name*."""
+        return SimpleNamespace(
+            task_id=uuid4(), org="example", archive_digest=name, **runtime
+        )
+
+    unread = {
+        "runtime_verifier_environment_mode": None,
+        "runtime_has_explicit_steps": None,
+        "runtime_image_references": None,
+    }
+    read = {
+        "runtime_verifier_environment_mode": "shared",
+        "runtime_has_explicit_steps": True,
+        "runtime_image_references": [],
+    }
+    steps, plain = stored("steps", **unread), stored("plain", **unread)
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.admission_view",
+        lambda _storage, digest, *a, **k: view_of(roots[digest])(_storage, digest),
+    )
+    ask = AsyncMock()
+    monkeypatch.setattr("ge_api.services.sandbox.ask_task_modes", ask)
+    session = AsyncMock(scalars=AsyncMock(return_value=[]))
+
+    await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[steps, plain, stored("known", **read), stored("draft")],
+        session=session,
+        storage=AsyncMock(),
+    )
+
+    assert (steps.runtime_has_explicit_steps, plain.runtime_has_explicit_steps) == (
+        True,
+        False,
+    )
+    ask.assert_awaited_once_with(session, {steps.task_id})
+
+
 async def test_demote_stale_moves_a_dead_mapped_ref_to_unmapped() -> None:
     from ge_api.services.sandbox import _demote_stale
 
