@@ -1600,8 +1600,9 @@ may. The page makes `id` when the form opens and sends the same one until a star
 so pressing again after a lost answer starts no second eval. A role's `credential_id` stays in
 the app, kept under that id (ADR-0092); the service gets the rest. A pick the credentials read no
 longer offers shows as Unavailable and blocks the start until the owner chooses again, so a
-withdrawn one never falls back to a default account. Editing the form clears a refusal the last
-press showed, and leaves a press that is still out or was accepted as it is. A refused press reads
+withdrawn one never falls back to a default account, and neither does a pick for a CLI the
+credentials read no longer lists. Editing the form clears a refusal the last press showed, and
+leaves a press that is still out, or one that got no answer and may have gone through, as it is. A refused press reads
 the credentials again, since they stop updating while a request is out. The page reads the form again
 on `refinement:<id>:<round>` and the person's `refinement_evals`, and keeps what was changed on
 it in the tab's storage until Start over or the tab closes. Where the service's form has a team,

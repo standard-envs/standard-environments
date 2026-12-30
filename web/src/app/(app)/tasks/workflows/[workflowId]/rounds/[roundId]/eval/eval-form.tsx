@@ -228,16 +228,18 @@ function resolveRoles({
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab. One no longer offered stays, marked gone, so it never falls back to a default. */
-      const keptId = (id = "") => (signIn ? id : "");
-      let credential = keptId(agent.credentialId) || keptId(draft.picks[key]);
-      const gone = Boolean(credential && !signIn?.offered.some((each) => each.credential_id === credential));
+      /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
+      let credential = agent.credentialId || draft.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
         credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
       }
+      const offered = same
+        ? signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName })?.offered
+        : signIn?.offered;
+      const gone = Boolean(credential && !offered?.some((each) => each.credential_id === credential));
       return { role, sameable, same, agent, key, signIn, credential, gone };
     });
 }
@@ -584,9 +586,10 @@ function BuildFromMapForm({
     },
   });
   const starting = build.isPending || build.isSuccess;
-  /** Change what is kept. A refusal shown was about the earlier request, so it goes; one in flight stays. */
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes. A press
+   *  still out, or one that may have gone through, keeps its notice and holds the button. */
   const edit = (patch: Partial<BuildKept>) => {
-    if (build.isError) build.reset();
+    if (pressRefused(build.error)) build.reset();
     change(patch);
   };
 
@@ -917,9 +920,10 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   });
   // A start is under way until the eval's page has opened, which takes this form down; Back mounts a new one.
   const starting = start.isPending || start.isSuccess;
-  /** Change what is kept. A refusal shown was about the earlier request, so it goes; one in flight stays. */
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes. A press
+   *  still out, or one that may have gone through, keeps its notice and holds the button. */
   const edit = (patch: Partial<Kept>) => {
-    if (start.isError) start.reset();
+    if (pressRefused(start.error)) start.reset();
     change(patch);
   };
 
@@ -994,16 +998,18 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab. One no longer offered stays, marked gone, so it never falls back to a default. */
-      const keptId = (id = "") => (signIn ? id : "");
-      let credential = keptId(agent.credentialId) || keptId(kept.picks[key]);
-      const gone = Boolean(credential && !signIn?.offered.some((each) => each.credential_id === credential));
+      /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
+      let credential = agent.credentialId || kept.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
         credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
       }
+      const offered = same
+        ? signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName })?.offered
+        : signIn?.offered;
+      const gone = Boolean(credential && !offered?.some((each) => each.credential_id === credential));
       return { role, sameable, same, agent, key, signIn, credential, gone };
     });
 
