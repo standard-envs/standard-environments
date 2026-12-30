@@ -346,8 +346,10 @@ def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, 
     return payload
 
 
-def verified_build(repository: str, hosted: str, release_id: str) -> dict[str, Any]:
-    """Reconstruct an exact hosted pair from its checked Build and source markers."""
+def verified_public_build(
+    repository: str, hosted: str, release_id: str
+) -> dict[str, Any]:
+    """Reconstruct a hosted pair from its checked Build and public CI marker."""
     if not re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*", release_id):
         raise ValueError("invalid Build release ID")
     run_id, attempt = map(int, release_id.split("-"))
@@ -361,10 +363,15 @@ def verified_build(repository: str, hosted: str, release_id: str) -> dict[str, A
     if not record.get("pair"):
         raise ValueError("Build did not produce a hosted pair")
     payload = _payload(record, hosted, run["run_number"])
-    pair = payload["pair"]
-    if not _verified_marker(pair["public"], repository, private=False):
+    if not _verified_marker(payload["pair"]["public"], repository, private=False):
         raise ValueError("public CI marker does not match the Build")
-    if not _verified_marker(pair["private"], hosted, private=True):
+    return payload
+
+
+def verified_build(repository: str, hosted: str, release_id: str) -> dict[str, Any]:
+    """Reconstruct an exact hosted pair from its checked Build and source markers."""
+    payload = verified_public_build(repository, hosted, release_id)
+    if not _verified_marker(payload["pair"]["private"], hosted, private=True):
         raise ValueError("hosted CI marker does not match the Build")
     return payload
 
