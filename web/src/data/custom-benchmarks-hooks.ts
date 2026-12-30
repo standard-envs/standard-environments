@@ -940,8 +940,8 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
       return read.fetchStatus === "idle" && refusedRun(read.error) ? [{ groupId: offPage[index], active: null }] : [];
     }),
   });
-  // A followed group re-reads on its own changes until it settles.
-  useLiveSubjects(offPage.map((groupId) => liveSubject.runGroup(groupId)), ["run-group", devUserId]);
+  // A followed group re-reads on its own changes, and no other's, until it settles.
+  useLiveReads(offPage.map((groupId) => ({ subjects: [liveSubject.runGroup(groupId)], queryKey: ["run-group", devUserId, groupId] })));
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
       { queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) },

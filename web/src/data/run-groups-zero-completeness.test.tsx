@@ -818,6 +818,22 @@ it("follows a group only Zero had listed once the whole list is withdrawn", asyn
   await waitFor(() => expect(refreshes()).toBe(1));
 });
 
+it("reads only the followed group that changed", async () => {
+  const { list, detail, refreshes, answer } = await watchSettles();
+  await answer([listed(nth(1), true), listed(nth(2), true), listed(nth(3), true)]);
+  list.mockResolvedValue({ items: [], total: 3, limit: 50, offset: 0 });
+  const settled = new Set<string>();
+  detail.mockImplementation((groupId) => Promise.resolve(working(groupId, settled.has(groupId) ? 0 : 1)));
+  await answer([]);
+  await waitFor(() => expect(streamSubjects()).toEqual([nth(1), nth(2), nth(3)].map((id) => `run_group:${id}`).concat("user_runs:viewer")));
+  await waitFor(() => expect(new Set(detail.mock.calls.map(([groupId]) => groupId)).size).toBe(3));
+  detail.mockClear();
+  settled.add(nth(2));
+  await act(async () => { emitChange([`run_group:${nth(2)}`]); });
+  await waitFor(() => expect(refreshes()).toBe(1));
+  expect(detail.mock.calls.map(([groupId]) => groupId)).toEqual([nth(2)]);
+});
+
 /** Follow the first group off REST's page, then withdraw the whole list while REST's next page is held back. */
 async function withdrawWhileFollowed() {
   const watcher = await watchSettles();

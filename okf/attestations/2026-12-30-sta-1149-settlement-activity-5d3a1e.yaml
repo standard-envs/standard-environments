@@ -75,3 +75,10 @@
   status: pass
   method: "Read the last bullet of the runGroups.activityForSource paragraph, the only prose changed, against the list effect, the followed reads and the seen map in useMembersRefreshOnSettle and the active and whole answers of useGroupActivity (custom-benchmarks-hooks.ts). The rest of the note was not read again."
   details: "STA-1149: a withdrawn list keeps each group's last known state."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T09:15:33.588164Z"
+  kind: reread
+  status: pass
+  method: "Read the followed-group bullet of the runGroups.activityForSource paragraph, the only prose changed, against the useLiveReads call in useMembersRefreshOnSettle (custom-benchmarks-hooks.ts) and useLiveReads and rerun in live-events.tsx. The rest of the note was not read again."
+  details: "STA-1149: one followed group's change re-reads only that group."
