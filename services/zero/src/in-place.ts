@@ -12,6 +12,7 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /** Let a release add tables while Zero runs: Zero applies the changes it is told of, and the migrator may tell it.
  *  Detection is off for a shard Zero will upgrade, whose event-trigger setup fails under this login when it is on. */
 export async function openShard(sql: postgres.Sql): Promise<void> {
+  // Only additions depend on this, so an error is logged and never stops live sync.
   await sql.begin(/** Set detection and the migrator's grants together. */ async tx => {
     const [{exists}] = await tx.unsafe(`SELECT to_regclass('${SHARD}."versionHistory"') IS NOT NULL AS exists`);
     if (!exists) return;
@@ -25,5 +26,5 @@ export async function openShard(sql: postgres.Sql): Promise<void> {
     await tx.unsafe(`GRANT USAGE ON SCHEMA ${SHARD} TO ${migrator}`);
     await tx.unsafe(`GRANT SELECT, UPDATE ON ${SHARD}."publishedSchema" TO ${migrator}`);
     await tx.unsafe(`GRANT SELECT ON ${SHARD}."shardConfig" TO ${migrator}`);
-  });
+  }).catch(/** Leave Zero to start as it is. */ error => console.error('could not open Zero to changes in place', error));
 }

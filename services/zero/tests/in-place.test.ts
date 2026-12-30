@@ -46,6 +46,14 @@ test('a database Zero never started on is left alone', async () => {
   assert.deepEqual(await opened(undefined), []);
 });
 
+test('a shard that cannot be opened leaves Zero to start', async t => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const refused = new Error('permission denied for table shardConfig');
+  const sql = {/** Refuse the whole transaction. */ async begin() {throw refused;}} as unknown as postgres.Sql;
+  await openShard(sql);
+  assert.deepEqual(logged.mock.calls.map(call => call.arguments.at(-1)), [refused]);
+});
+
 test('the pinned shard version is the one the installed Zero migrates to', async () => {
   const lines: string[] = [];
   const log = {
