@@ -717,6 +717,96 @@ async def test_a_repeated_batch_adds_its_cost_once(
     assert row is not None and row.estimated_cost_usd == pytest.approx(2.0)
 
 
+def _tool_step(step_id: int, second: int, *, failed: bool) -> dict[str, Any]:
+    """An agent step that calls one tool, as Claude Code's session reader makes it."""
+    result = {"source_call_id": f"c{step_id}", "content": "out"}
+    return {
+        "step_id": step_id,
+        "timestamp": f"2026-12-30T10:00:{second:02}.000Z",
+        "source": "agent",
+        "message": "",
+        "llm_call_count": 1,
+        "tool_calls": [
+            {"tool_call_id": f"c{step_id}", "function_name": "Bash", "arguments": {}}
+        ],
+        "observation": {
+            "results": [{**result, "extra": {"tool_result_is_error": failed}}]
+        },
+        "metrics": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 50,
+            "cached_tokens": 700,
+            "extra": {"cache_creation_input_tokens": 200},
+        },
+    }
+
+
+async def test_a_replayed_batch_leaves_the_metrics_as_they_were(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Three batches, the second sent twice, add up to what their steps hold once."""
+    for number, failed in ((1, False), (2, True), (2, True), (3, False)):
+        step = _tool_step(number, number * 10, failed=failed)
+        await _add(
+            database,
+            store,
+            SessionBatch(
+                run="r", cli="claude-code", session="s", batch=number, steps=[step]
+            ),
+        )
+    row = database.session
+    assert row is not None and row.metrics is not None
+    assert row.metrics["last_batch"] == 3
+    assert row.metrics["totals"] == {
+        "steps": 3,
+        "timed_steps": 3,
+        "model_calls": 3,
+        "usage_calls": 3,
+        "input_tokens": 3000,
+        "cached_input_tokens": 2100,
+        "output_tokens": 150,
+        "cache_write_input_tokens": 600,
+        "net_tokens": 1050,
+        "tool_calls": 3,
+        "tool_results": 3,
+        "tool_errors": 1,
+        "waiting_ms": 0,
+        "turn_ms": 20_000,
+    }
+
+
+async def test_a_recovered_batch_counts_the_stored_steps(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A retry that holds one step more than the stored object counts what readers
+    get, as its step count does."""
+    steps = [_tool_step(number, number * 10, failed=True) for number in (1, 2)]
+    sent: dict[str, Any] = dict(run="r", cli="claude-code", session="s", batch=1)
+    await _add(database, store, SessionBatch(**sent, steps=steps[:1]))
+    row = database.session
+    assert row is not None
+    row.last_batch, row.step_count, row.metrics = 0, 0, None
+
+    await _add(database, store, SessionBatch(**sent, steps=steps))
+
+    assert row.metrics is not None
+    assert row.metrics["totals"]["steps"] == row.step_count == 1
+    assert row.metrics["totals"]["tool_errors"] == 1
+
+
+async def test_a_session_older_than_its_metrics_stays_without(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Batches stored before the column existed are never made up for by later ones."""
+    await _add(database, store, _batch(1, 1))
+    row = database.session
+    assert row is not None
+    row.metrics = None
+    for number in (2, 3):
+        await _add(database, store, _batch(number, number))
+    assert (row.last_batch, row.metrics) == (3, None)
+
+
 async def test_a_cost_the_client_sends_wins(
     database: Database, store: LocalNamedObjectStore
 ) -> None:
@@ -1396,6 +1486,7 @@ async def test_a_batch_another_request_recorded_first_is_not_counted_twice(
         assert database.session is not None
         database.session.last_batch = database.session.step_count = 1
         database.session.byte_count = 100
+        database.session.metrics = {"last_batch": 1}
         database.subjects.clear()
         return wrote
 
@@ -1404,6 +1495,7 @@ async def test_a_batch_another_request_recorded_first_is_not_counted_twice(
 
     assert (receipt.stored, receipt.last_batch, receipt.last_step_id) == (False, 1, 1)
     assert database.session is not None and database.session.byte_count == 100
+    assert database.session.metrics == {"last_batch": 1}
     assert database.subjects == []
 
 
