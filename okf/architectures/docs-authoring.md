@@ -934,7 +934,9 @@ access for one repository with `se github docker` and `se github pr create`,
 including the connected-repository `--source` option. The guide also names
 `--github-app-source` and `--github-app-scope` on `se sandbox create` and `run`.
 Network maps the web choices to CLI and manifest values and covers setup revision
-hosts, web exceptions and blocked-host reports. Secrets explains Credential hosts.
+hosts, web exceptions and blocked-host reports. Troubleshooting explains the
+10-minute outage fallback for web approvals and stand-in keys and when it
+ends early. Secrets explains Credential hosts.
 The Triggers section covers Command triggers (five-field form, Play cards, literal first
 message, branch refresh and build-before-launch, status and history states, and the
 `on_timeout = "stop"` exception) alongside Webhook (labeled "Only for these event
