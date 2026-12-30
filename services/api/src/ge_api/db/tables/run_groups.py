@@ -225,6 +225,21 @@ class RunGroupSummary(Base):
     )
 
 
+class RunGroupActivity(Base):
+    """A custom benchmark group's submitter and whether its trials still run, NULL when
+    unknown. Only a trigger on the summary writes it, in the summary's own commit."""
+
+    __tablename__ = "run_group_activity"
+
+    group_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_group_summaries.group_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    submitted_by: Mapped[str | None] = mapped_column(sa.Text)
+    active: Mapped[bool | None] = mapped_column(sa.Boolean)
+
+
 class RunGroupKey(Base):
     """One key a run group carries: its submitter, the operator audience, or a benchmark
     share; an account lists the group when its stored permission list holds one."""

@@ -831,6 +831,14 @@
       ]
     },
     {
+      "table": "run_group_activity",
+      "columns": [
+        "active",
+        "group_id",
+        "submitted_by"
+      ]
+    },
+    {
       "table": "run_group_keys",
       "columns": [
         "group_id",

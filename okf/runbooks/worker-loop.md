@@ -593,7 +593,9 @@ listing and watched by the same fail-fast `consumers` list. It subscribes to
 `queue:run-group-summaries` on the live channel, and at its first pass asks once for every
 group with no stored row or a row of an older shape and, in the same commit, makes every
 group's stored keys the calculated ones (`run_group_keys`, 2026-11-29; one statement that
-writes only rows that differ). It drains at startup and on reconnect.
+writes only rows that differ). It then writes the `run_group_activity` row of each custom
+benchmark group that has a summary and no such row, one commit per group (2026-12-30).
+It drains at startup and on reconnect.
 An empty queue holds no session or timer; after a pass that did work it rests 5 seconds,
 and after a failed group it rests one to 30 seconds, doubling, with new asks waiting
 for either rest.

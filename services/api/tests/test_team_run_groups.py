@@ -987,7 +987,6 @@ async def test_pause_holds_the_group_and_resume_releases_it(
     """Pausing stamps the one row every slot's claim reads and touches no job."""
     _, group, jobs = grid
     monkeypatch.setattr(run_groups, "can_read_run_group", lambda *_: True)
-    monkeypatch.setattr(run_groups, "read_run_group", AsyncMock())
     monkeypatch.setattr(run_groups, "wake_dispatcher_on_commit", MagicMock())
     session = MagicMock(scalar=AsyncMock(return_value=group), commit=AsyncMock())
     await run_groups.pause_run_group(session, group.group_id, ALICE)

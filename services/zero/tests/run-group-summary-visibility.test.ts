@@ -35,6 +35,7 @@ function replica(source: Source): {db: Database; delegate: QueryDelegate} {
   db.exec('CREATE TABLE "runGroups" ("groupId" TEXT PRIMARY KEY, "datasetId" TEXT, "customBenchmarkId" TEXT)');
   db.exec('CREATE TABLE "runGroupSummaries" ("groupId" TEXT PRIMARY KEY, "datasetId" TEXT, "customBenchmarkId" TEXT, "createdAt" REAL, "trialDataVisible" INTEGER, "summary" TEXT)');
   db.exec('CREATE TABLE "runGroupKeys" ("groupId" TEXT, "key" TEXT, PRIMARY KEY ("groupId", "key"))');
+  db.exec('CREATE TABLE "runGroupActivity" ("groupId" TEXT PRIMARY KEY, "submittedBy" TEXT, "active" INTEGER)');
   db.exec('CREATE TABLE "runGroupReviewEvents" ("groupId" TEXT PRIMARY KEY, "revision" REAL)');
   const [dataset, benchmark] = 'datasetId' in source ? [DATASET, null] : [null, BENCHMARK];
   for (const [at, id] of [OWN, SHARED, PUBLISHED, CLOSED, MISSING].entries()) {
@@ -122,4 +123,23 @@ test('a review counter is delivered for a group holding one of the viewer\'s key
   assert.deepEqual(await read(delegate, 'runGroups.reviewEvents', {groupId: SHARED}, VIEWER), []);
   assert.deepEqual(await read(delegate, 'runGroups.reviewEvents', {groupId: CLOSED}, VIEWER), []);
   assert.deepEqual(await read(delegate, 'runGroups.reviewEvents', {groupId: CLOSED}), [CLOSED]);
+});
+
+/** Each listed group with its activity row, as the browser receives them; a group with none carries undefined. */
+async function activity(delegate: QueryDelegate, keys?: string[]): Promise<Record<string, unknown>> {
+  const rows = await delegate.run(mustGetQuery(queries, 'runGroups.activityForSource').fn({args: {customBenchmarkId: BENCHMARK}, ctx: {userId: 'viewer', ...(keys ? {keys} : {})} as any}) as any) as any[];
+  return Object.fromEntries(rows.map(row => [row.groupId, row.activity && [row.activity.submittedBy, row.activity.active]]));
+}
+
+/** Another person's name travels with the group alone: listed without its row, gone with the last key that opened it. */
+test('an activity list names every open group, with its activity row when it has one', async () => {
+  const {db, delegate} = replica({customBenchmarkId: BENCHMARK});
+  const store = db.prepare('INSERT INTO "runGroupActivity" VALUES (?, ?, ?)');
+  store.run(OWN, 'viewer', 1);
+  store.run(PUBLISHED, 'stranger', null);
+  store.run(CLOSED, 'stranger', 0);
+  assert.deepEqual(await activity(delegate, VIEWER), {[OWN]: ['viewer', true], [PUBLISHED]: ['stranger', null], [MISSING]: undefined});
+  db.prepare('DELETE FROM "runGroupKeys" WHERE "groupId" = ? AND "key" = ?').run(PUBLISHED, 'bench:open');
+  assert.deepEqual(await activity(delegate, VIEWER), {[OWN]: ['viewer', true], [MISSING]: undefined});
+  assert.deepEqual(await activity(delegate, ['audience:public', 'user:nobody']), {});
 });
