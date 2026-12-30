@@ -95,6 +95,7 @@ async def test_claim_new_task_targets_preserves_existing_block_anchor(monkeypatc
         "targets": [
             {"key": "tasks-create-benchmark", "block_id": "create-custom-benchmark"},
             {"key": "tasks-build-agent", "block_id": "removed"},
+            {"key": "tasks-refinements", "block_id": "tasks-refinements"},
         ]
     }
 
@@ -126,8 +127,13 @@ async def test_claim_new_task_targets_preserves_existing_block_anchor(monkeypatc
         ("tasks-custom-benchmarks", "create-custom-benchmark"),
         ("tasks-create-benchmark", "create-custom-benchmark"),
         ("tasks-build-agent", None),
+        ("tasks-refinements", None),
     ]
-    assert occupied == {"tasks-create-benchmark", "tasks-build-agent"}
+    assert occupied == {
+        "tasks-create-benchmark",
+        "tasks-build-agent",
+        "tasks-refinements",
+    }
 
 
 async def test_claim_targets_does_not_append_when_nothing_is_claimable(monkeypatch):

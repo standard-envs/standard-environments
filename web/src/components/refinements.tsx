@@ -22,9 +22,11 @@ import { RefinementAvailability } from "./refinement-availability";
 export function Refinements() {
   const { identity } = useIdentity();
   return (
-    <RefinementAvailability userId={identity.userId}>
-      <RefinementList key={identity.userId} viewer={identity.userId} />
-    </RefinementAvailability>
+    <div data-docs-target="tasks-refinements" tabIndex={-1}>
+      <RefinementAvailability userId={identity.userId}>
+        <RefinementList key={identity.userId} viewer={identity.userId} />
+      </RefinementAvailability>
+    </div>
   );
 }
 

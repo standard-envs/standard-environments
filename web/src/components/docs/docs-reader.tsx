@@ -202,6 +202,13 @@ export function DocsReader({ slug }: { slug?: string }) {
   const [feedback, setFeedback] = useState(false);
   const [discussionPage, setDiscussionPage] = useState<string>();
   const [anchorSelection, setAnchorSelection] = useState<{ slug: string; revisionId?: string; anchor: DocsAnchor }>();
+  const [seenDocsSelection, setSeenDocsSelection] = useState({ slug: docs.selectedSlug, blockId: docs.blockId });
+  if (seenDocsSelection.slug !== docs.selectedSlug || seenDocsSelection.blockId !== docs.blockId) {
+    setSeenDocsSelection({ slug: docs.selectedSlug, blockId: docs.blockId });
+    if (anchorSelection && (anchorSelection.slug !== docs.selectedSlug || anchorSelection.anchor.block_id !== docs.blockId)) {
+      setAnchorSelection(undefined);
+    }
+  }
   const [searchError, setSearchError] = useState(false);
   const [showDrafts, setShowDrafts] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
@@ -302,8 +309,8 @@ export function DocsReader({ slug }: { slug?: string }) {
     else pendingReveal.current = { slug: nextSlug, blockId, armed: selectedSlug === nextSlug };
   }
   useEffect(/** Cancel deferred reveals when browser history changes the selection. */ () => {
-    /** Clear any deferred reveal on browser history navigation. */
-    function clearPending() { pendingReveal.current = undefined; }
+    /** Clear any deferred reveal or stale anchor on browser history navigation. */
+    function clearPending() { pendingReveal.current = undefined; setAnchorSelection(undefined); }
     window.addEventListener("popstate", clearPending);
     return /** Remove the history listener. */ () => window.removeEventListener("popstate", clearPending);
   }, []);

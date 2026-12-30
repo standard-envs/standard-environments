@@ -26,6 +26,7 @@ const TARGETS = [
   { key: "tasks-evals", label: "Hub: Evals", href: "/tasks?section=evals", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-eval-library", label: "Hub: Eval library", href: "/tasks?section=eval-library", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-agent-traces", label: "Hub: Workflows", href: "/tasks?section=workflows", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-refinements", label: "Hub: Refinements", href: "/tasks?section=refinements", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-custom-benchmarks", label: "Hub: My benchmarks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-forks", label: "Hub: Forks", href: "/tasks?section=tasks&tab=forks", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-table", label: "Hub: Evaluations", href: "/tasks?section=tasks", hostExactPaths: ["/tasks"], slug: "tasks" },

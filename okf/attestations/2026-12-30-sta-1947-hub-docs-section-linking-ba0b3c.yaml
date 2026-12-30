@@ -1,0 +1,18 @@
+- note: "okf/adrs/adr-0122-in-app-docs-table-extensions.md"
+  by: "agent4/sta-1947-hub-docs-section-linking"
+  at: "2026-12-30T20:49:45.821397Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff on docs-reader.tsx (anchorSelection sync on selection change and popstate) and refinements.tsx (wrapped Refinements in focusable data-docs-target=\"tasks-refinements\"); neither table extensions, live-event wiring, nor trace-data schemas changed. Notes not re-read in full."
+- note: "okf/architectures/live-events.md"
+  by: "agent4/sta-1947-hub-docs-section-linking"
+  at: "2026-12-30T20:49:45.821397Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff on docs-reader.tsx (anchorSelection sync on selection change and popstate) and refinements.tsx (wrapped Refinements in focusable data-docs-target=\"tasks-refinements\"); neither table extensions, live-event wiring, nor trace-data schemas changed. Notes not re-read in full."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1947-hub-docs-section-linking"
+  at: "2026-12-30T20:49:45.821397Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked git diff on docs-reader.tsx (anchorSelection sync on selection change and popstate) and refinements.tsx (wrapped Refinements in focusable data-docs-target=\"tasks-refinements\"); neither table extensions, live-event wiring, nor trace-data schemas changed. Notes not re-read in full."

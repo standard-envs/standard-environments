@@ -472,6 +472,22 @@ describe("TasksSurface sidebar and category views", () => {
     expect(librarySpy).not.toHaveBeenCalled();
   });
 
+  it("shows the Refinements section with its guide target even when refinement is off", async () => {
+    vi.mocked(statusApi.fetchRefinementStatus).mockResolvedValue({ configured: false });
+    mockTaskLists(() => EMPTY_PAGE);
+
+    renderPage({ section: "refinements" });
+
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
+    const link = within(nav).getByRole("link", { name: "Refinements" });
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(link).toHaveAttribute("data-docs-follow-target", "tasks-refinements");
+    const target = document.querySelector<HTMLElement>('[data-docs-target="tasks-refinements"]');
+    expect(target).not.toBeNull();
+    expect(target).toHaveAttribute("tabindex", "-1");
+    expect(await within(target!).findByText("Refinement is not switched on yet.")).toBeVisible();
+  });
+
   it("shows Agent traces under Workflows without the plugin", async () => {
     mockTaskLists(() => EMPTY_PAGE);
     const launch = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue(null);

@@ -175,6 +175,7 @@
     {"key": "tasks-table", "block_id": "tasks-evaluations-table"},
     {"key": "tasks-create-benchmark", "block_id": "tasks-create-custom-benchmark"},
     {"key": "tasks-build-agent", "block_id": "tasks-build-with-agent"},
+    {"key": "tasks-refinements", "block_id": "tasks-refinements"},
     {"key": "tasks-evals", "block_id": "tasks-evals"},
     {"key": "tasks-eval-library", "block_id": "tasks-eval-library"},
     {"key": "tasks-agent-traces", "block_id": "tasks-agent-traces"}

@@ -299,7 +299,7 @@ by local date, search and project/status/publication/file filters, task links to
 Show more, empty/error/retry states and live refresh.
 The Make variation paragraph (`tasks-evals-variation-p`, STA-1897) covers source links,
 owner access, saved settings, fresh role choices and separate drafts.
-Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the visible list and per-card plan counts,
+Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) is bound as target `tasks-refinements` in `docs_seed/tasks.json` and listed in `NEW_TASKS_KEYS` (STA-1947), and documents the visible list and per-card plan counts,
 the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.
 STA-1774 adds the service-off message, access refusal, Retry, the service-address status read and
