@@ -2,19 +2,33 @@
   by: "grok/sta-1953-triggers-docs"
   at: "2026-12-30T21:23:30.745132Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "read both notes against the seed diff at 9f9622d3e"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: the method claimed a read that happened after the stamp\nRetracted. The note was read after the stamp, at lines 111 and 971."
 - note: "okf/adrs/adr-0090-sandboxes.md"
   by: "grok/sta-1953-triggers-docs"
   at: "2026-12-30T21:23:30.745132Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "read both notes against the seed diff at 9f9622d3e"
-  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run\nRetraction: retraction: the method claimed a read that happened after the stamp\nRetracted. The note was read after the stamp, at lines 108-115."
 - note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
   by: "grok/sta-1953-triggers-docs"
   at: "2026-12-30T21:23:34.284405Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched the note for starting_command, press prompt and Command trigger; none found; not read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1953-triggers-docs"
+  at: "2026-12-30T21:25:58.345974Z"
+  kind: reread
+  status: pass
+  method: "read docs-authoring.md lines 108-113 and 965-976 and adr-0090 lines 100-119, then git diff d5d82958c HEAD of sandboxes.json, at HEAD 280484ddb"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "grok/sta-1953-triggers-docs"
+  at: "2026-12-30T21:25:58.345974Z"
+  kind: reread
+  status: pass
+  method: "read docs-authoring.md lines 108-113 and 965-976 and adr-0090 lines 100-119, then git diff d5d82958c HEAD of sandboxes.json, at HEAD 280484ddb"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
