@@ -228,16 +228,17 @@ function resolveRoles({
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
-      const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
-      let credential = still(agent.credentialId) || still(draft.picks[key]);
+      /** A pick kept in the tab. One no longer offered stays, marked gone, so it never falls back to a default. */
+      const keptId = (id = "") => (signIn ? id : "");
+      let credential = keptId(agent.credentialId) || keptId(draft.picks[key]);
+      const gone = Boolean(credential && !signIn?.offered.some((each) => each.credential_id === credential));
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
         credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
       }
-      return { role, sameable, same, agent, key, signIn, credential };
+      return { role, sameable, same, agent, key, signIn, credential, gone };
     });
 }
 
@@ -245,11 +246,11 @@ type ResolvedRole = ReturnType<typeof resolveRoles>[number];
 
 /** Describe any missing CLI, model, or sign-in across active roles. */
 function missingRoles(roles: readonly ResolvedRole[]): string[] {
-  return roles.flatMap(({ role, same, agent, signIn, credential }) => {
+  return roles.flatMap(({ role, same, agent, signIn, credential, gone }) => {
     if (same) return [];
     const named = role.label.toLowerCase();
     if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
-    return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];
+    return gone || (!credential && signIn?.problem) ? [`a key or sign-in for the ${named}`] : [];
   });
 }
 
@@ -294,7 +295,7 @@ function AgentsSection({
         <span>Sign-in or key</span>
       </div>
       <div className="divide-y divide-border">
-        {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
+        {roles.map(({ role, sameable, same, agent, key, signIn, credential, gone }) => (
           <div key={role.role}>
             {sameable ? (
               <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
@@ -311,6 +312,7 @@ function AgentsSection({
                 onCli={(cli) => onChange({ agents: { ...draft.agents, [role.role]: onCli(role, cli) } })}
                 signIn={signIn}
                 picked={credential}
+                gone={gone}
                 onPick={(pickedId) => onChange({
                   picks: { ...draft.picks, [key]: pickedId },
                   ...(agent.credentialId ? { agents: { ...draft.agents, [role.role]: { ...agent, credentialId: undefined } } } : {}),
@@ -562,7 +564,11 @@ function BuildFromMapForm({
   const agentsId = useId();
   const shapeId = useId();
   const [kept, setKept] = useState(() => restoreSlot(slot, untouchedBuild));
-  const change = (patch: Partial<BuildKept>) => setKept((was) => storeSlot(slot, { ...was, ...patch }));
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes. */
+  const change = (patch: Partial<BuildKept>) => {
+    build.reset();
+    setKept((was) => storeSlot(slot, { ...was, ...patch }));
+  };
   const router = useRouter();
   const client = useQueryClient();
   const build = useMutation({
@@ -575,7 +581,11 @@ function BuildFromMapForm({
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(childEvalId));
     },
-    onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalBuildForm(userId, mapEvalId) }),
+    onError: () => {
+      void client.invalidateQueries({ queryKey: refinementKeys.evalBuildForm(userId, mapEvalId) });
+      // The live reads stop while a request is out, so a key withdrawn meanwhile may still be listed.
+      void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
+    },
   });
   const starting = build.isPending || build.isSuccess;
 
@@ -878,8 +888,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const [kept, setKept] = useState(() => restoreSlot(slot, () => untouched(form, seed)));
   // Review note: React may run this updater twice, and `restoreSlot` as an initializer. The updater writes the
   // same text to the same key again, and a second `restoreSlot` reads what the first one stored.
-  /** Change what is kept. */
-  const change = (patch: Partial<Kept>) => setKept((was) => storeSlot(slot, { ...was, ...patch }));
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes. */
+  const change = (patch: Partial<Kept>) => {
+    start.reset();
+    setKept((was) => storeSlot(slot, { ...was, ...patch }));
+  };
   const router = useRouter();
   const client = useQueryClient();
   const start = useMutation({
@@ -898,7 +911,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(evalId));
     },
-    onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalForm(userId, workflowId, roundId) }),
+    onError: () => {
+      void client.invalidateQueries({ queryKey: refinementKeys.evalForm(userId, workflowId, roundId) });
+      // The live reads stop while a request is out, so a key withdrawn meanwhile may still be listed.
+      void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
+    },
   });
   // A start is under way until the eval's page has opened, which takes this form down; Back mounts a new one.
   const starting = start.isPending || start.isSuccess;
@@ -974,16 +991,17 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
-      const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
-      let credential = still(agent.credentialId) || still(kept.picks[key]);
+      /** A pick kept in the tab. One no longer offered stays, marked gone, so it never falls back to a default. */
+      const keptId = (id = "") => (signIn ? id : "");
+      let credential = keptId(agent.credentialId) || keptId(kept.picks[key]);
+      const gone = Boolean(credential && !signIn?.offered.some((each) => each.credential_id === credential));
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
         credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
       }
-      return { role, sameable, same, agent, key, signIn, credential };
+      return { role, sameable, same, agent, key, signIn, credential, gone };
     });
 
   // Review note: a model marked "not offered" does not hold Start, as on the settings page: a list can be
@@ -1164,7 +1182,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             <span>Sign-in or key</span>
           </div>
           <div className="divide-y divide-border">
-            {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
+            {roles.map(({ role, sameable, same, agent, key, signIn, credential, gone }) => (
               <div key={role.role}>
                 {sameable ? (
                   <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
@@ -1181,6 +1199,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                     onCli={(cli) => change({ agents: { ...kept.agents, [place(role.role)]: onCli(role, cli) } })}
                     signIn={signIn}
                     picked={credential}
+                    gone={gone}
                     onPick={(id) => change({
                       picks: { ...kept.picks, [key]: id },
                       ...(agent.credentialId ? { agents: { ...kept.agents, [place(role.role)]: { ...agent, credentialId: undefined } } } : {}),
