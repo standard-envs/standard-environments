@@ -11,6 +11,8 @@ sources:
   - "services/api/src/ge_api/db/tables/analyze_stats.py"
   - "services/api/src/ge_api/services/stored_page_flags.py"
   - "services/api/src/ge_api/services/ordinary_reader.py"
+  - "services/api/src/ge_api/services/reader_page_grants.py"
+  - "services/api/src/ge_api/services/reader_changes.py"
   - "services/api/src/ge_api/services/run_group_membership.py"
   - "services/api/tests/test_reader_page_grants.py"
   - "services/api/tests/test_campaign_keys.py"
@@ -65,10 +67,26 @@ withdrawals or archives. It removes the affected grants and advances one
 without a grant. A source truncate captured by `pa_truncate` targets every
 watched or granted reader board. A score queue change alone leaves grants in place.
 
+The publisher requires an active ordinary direct share on an unarchived,
+non-deleting benchmark outside live publication. It refuses a benchmark whose
+non-owner submitters have private or unapproved groups, owner-only rooted
+trials or private rooted jobs. It also refuses hidden versions of the page's
+task families, including sibling Standard partitions, unless the benchmark
+owner authored the version and it has no task share, other benchmark membership,
+shared organization or public-fork visibility. A personal organization confers
+no member access. REST keeps checking the individual reader. Zero delivery
+must still check the live share and exclude owners and shared-organization members.
+
+Each writer flushes the page and its evidence parts, takes the pass-five lock,
+and stores the grant for an eligible page in the same commit. The control worker registers
+missing watches before reading admission again, and discards a result whose
+ask generation changed. A change routed to reader debt sets the grant's
+`updating` bit. A fresh page clears it.
+
 ## Consequences
 
-The migration creates empty tables. Worker registration, grant publication and
-Zero delivery are separate changes. Until those land, reader evidence stays in
-the stored page row and REST continues to check admission. The new triggers
-also clean up board parts for future evidence writes. On a surviving board a
-page version change drops the old evidence prefix and preserves the new one.
+The migration creates empty tables. The worker seeds missing grants from
+stored pages at startup, skipping deleting benchmarks and preserving pending
+asks. Reader evidence is stored as versioned board parts and kept inline for
+REST. On a surviving board a page version change drops the old evidence prefix
+and preserves the new one. Zero delivery follows worker publication separately.

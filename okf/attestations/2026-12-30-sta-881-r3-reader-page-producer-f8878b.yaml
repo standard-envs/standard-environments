@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:48.977170Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model and Standard evidence, eligibility, lock, startup and wake passages against ordinary_reader.py, reader_page_grants.py, both page writers, reader_changes.py, board_keys.py, ask_consumer.py and revision 881ae12f63b4. Other passages were not reread."
+  details: "Document direct-share eligibility, generation-fenced publication, score debt and evidence mirrored for both reader modes."
+- note: "okf/adrs/adr-0129-reader-page-grants.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:48.977170Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model and Standard evidence, eligibility, lock, startup and wake passages against ordinary_reader.py, reader_page_grants.py, both page writers, reader_changes.py, board_keys.py, ask_consumer.py and revision 881ae12f63b4. Other passages were not reread."
+  details: "Document direct-share eligibility, generation-fenced publication, score debt and evidence mirrored for both reader modes."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:48.977170Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model and Standard evidence, eligibility, lock, startup and wake passages against ordinary_reader.py, reader_page_grants.py, both page writers, reader_changes.py, board_keys.py, ask_consumer.py and revision 881ae12f63b4. Other passages were not reread."
+  details: "Document direct-share eligibility, generation-fenced publication, score debt and evidence mirrored for both reader modes."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:48.977170Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model and Standard evidence, eligibility, lock, startup and wake passages against ordinary_reader.py, reader_page_grants.py, both page writers, reader_changes.py, board_keys.py, ask_consumer.py and revision 881ae12f63b4. Other passages were not reread."
+  details: "Document direct-share eligibility, generation-fenced publication, score debt and evidence mirrored for both reader modes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:48.977170Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model and Standard evidence, eligibility, lock, startup and wake passages against ordinary_reader.py, reader_page_grants.py, both page writers, reader_changes.py, board_keys.py, ask_consumer.py and revision 881ae12f63b4. Other passages were not reread."
+  details: "Document direct-share eligibility, generation-fenced publication, score debt and evidence mirrored for both reader modes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:50.469249Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for reader page, reader grant, analyze-board.md and live-events.md. Found the architecture links and the published campaign round description. Did not reread these notes in full."
+  details: "The changed passages describe the separate producer for directly shared reader pages."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:50.469249Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for reader page, reader grant, analyze-board.md and live-events.md. Found the architecture links and the published campaign round description. Did not reread these notes in full."
+  details: "The changed passages describe the separate producer for directly shared reader pages."
+- note: "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:02:51.915220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for test_ask_consumer, page-key wake and reader grant. The test still exercises the Run scores queue on the same wake, and now asserts that the reader grant queue also drains. Did not reread the ADR body in full."
+  details: "The Run scores consumer keeps its existing wake and drain."

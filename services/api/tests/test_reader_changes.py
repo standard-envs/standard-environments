@@ -70,7 +70,7 @@ class Recording:
         """Record *statement*; a SELECT gets its first table's rows."""
         self.log.append(("statement", statement, params))
         if isinstance(statement, sa.Select):
-            [first, *_] = statement.get_final_froms()
+            first = next(iter(statement.get_final_froms()), None)
             return Result(self.rows.get(getattr(first, "name", ""), []))
         return Result([])
 
@@ -152,6 +152,11 @@ async def test_a_membership_move_dirties_both_ends(
     assert list(_binds(delete).values()) == [[2]]
     order = [s for _, s, _ in first.log if isinstance(s, sa.Insert | sa.Delete)]
     assert order == [insert, delete]
+    [(update, _)] = first.statements(sa.Update)
+    assert _target(update) == "analyze_reader_page_grants"
+    params = _binds(update)
+    assert params.pop("updating") is True
+    assert list(params.values()) == [[C]]
     assert [event for event, _, _ in first.log][-1] == "commit"
     rebuilds.assert_called_once()
     assert set(rebuilds.call_args.args[1]) == {("benchmark", C)}
@@ -169,7 +174,7 @@ async def test_a_membership_move_dirties_both_ends(
     [(select, _)] = [
         (s, p)
         for s, p in second.statements(sa.Select)
-        if s.get_final_froms()[0].name == "reader_change_asks"
+        if any(table.name == "reader_change_asks" for table in s.get_final_froms())
     ]
     assert select.whereclause is None, "no watermark on the asks read"
     [(insert, debts)] = second.statements(sa.Insert)

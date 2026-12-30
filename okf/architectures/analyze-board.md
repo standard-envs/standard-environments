@@ -1805,9 +1805,13 @@ step leaves the stored rows alone.
   from the saved group count, using one for a benchmark with no saved definitions.
 
 Both reader tables now follow the owner tables in the queue and mark flag
-functions. Deleting a reader row calls `analyze_board_parts_drop`. Replacing a
-page on the same board removes evidence parts for the old version and keeps
-the board mark. See [ADR-0129](../adrs/adr-0129-reader-page-grants.md).
+functions. Their writers mirror the inline evidence into named board parts
+and publish the fresh page's direct-share grant under the pass-five lock.
+Deleting a reader row calls `analyze_board_parts_drop`. Replacing a page on
+the same board removes evidence parts for the old version and keeps the board
+mark. Debt routing marks the grant as updating until a fresh writer replaces
+it. See [ADR-0129](../adrs/adr-0129-reader-page-grants.md) for when either
+reader page gets a grant and what withdraws it.
 
 ## Tool names, judges and sectors (2026-11-04)
 

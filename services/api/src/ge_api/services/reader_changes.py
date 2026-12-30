@@ -17,6 +17,7 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
+    AnalyzeReaderPageGrant,
     CustomBenchmark,
     LeaderboardTaskTotals,
     LeaderboardTotalsAudience,
@@ -38,6 +39,7 @@ from ge_api.services.benchmark_reader_totals import (
 from ge_api.services.leaderboard_totals import WRITER_VERSION, family_key
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.pass_timing import pass_count, pass_lap
+from ge_api.services.reader_page_grants import lock_analyze_grants
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
 
 logger = logging.getLogger(__name__)
@@ -398,6 +400,9 @@ async def drain_reader_asks(
         if not asks:
             return False, False
         routed = await route_asks(session, asks)
+        debtor_ids = {
+            benchmark_id for reached in routed.values() for benchmark_id in reached
+        }
         debts = [
             {
                 "benchmark_id": benchmark_id,
@@ -409,20 +414,31 @@ async def drain_reader_asks(
             for benchmark_id, held in sorted(reached.items())
         ]
         if debts:
+            await lock_analyze_grants(session)
             await session.execute(
                 pg_insert(ReaderChangeDebt).on_conflict_do_nothing(), debts
+            )
+            grant = AnalyzeReaderPageGrant
+            await session.execute(
+                sa.update(grant)
+                .where(
+                    grant.benchmark_id == sa.any_(uuid_array(debtor_ids)),
+                    ~grant.updating,
+                )
+                .values(updating=True)
             )
         served = sa.literal([ask[0] for ask in asks], sa.ARRAY(sa.BigInteger))
         await session.execute(
             sa.delete(ReaderChangeAsk).where(ReaderChangeAsk.ask_id == sa.any_(served))
         )
-        debtors = {("benchmark", b) for reached in routed.values() for b in reached}
-        request_rebuilds(session, debtors, cause="reader change")
+        request_rebuilds(
+            session, {("benchmark", b) for b in debtor_ids}, cause="reader change"
+        )
     logger.info(
         "reader change asks routed asks=%d debts=%d benchmarks=%d",
         len(asks),
         len(debts),
-        len(debtors),
+        len(debtor_ids),
     )
     return True, False
 

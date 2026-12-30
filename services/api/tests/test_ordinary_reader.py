@@ -47,6 +47,7 @@ async def stored(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
     row = AnalyzeReaderModelStats(settings_id=SETTINGS_ID, benchmark_id=BENCHMARK_ID)
     trials = [UUID(int=n) for n in range(1, 6)]
+    monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
     await analyze_stats._keep_page(
         Mock(),
         row,

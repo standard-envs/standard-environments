@@ -156,6 +156,8 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
     order.attach_mock(debt, "debt")
     order.attach_mock(scorer, "scorer")
     monkeypatch.setattr(analyze_stats, "benchmark_leaderboard", scorer)
+    grant_pages = AsyncMock()
+    monkeypatch.setattr(pages, "store_reader_page_grants", grant_pages)
     published = AsyncMock()
     monkeypatch.setattr(analyze_stats, "store_evidence", published)
     for name, value in (
@@ -187,7 +189,10 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
         for call in scorer.await_args_list
     )
     writer.delete.assert_awaited_once_with(obsolete)
-    published.assert_not_awaited()
+    grant_pages.assert_awaited_once_with(writer, BENCHMARK_ID, AnalyzeReaderGroupStats)
+    assert [call.args[1] for call in published.await_args_list] == [
+        row.board_id for row in stored
+    ]
     for i, row in enumerate(stored, 1):
         assert row.__tablename__ == "analyze_reader_group_stats"
         assert (row.reader_generation, row.base_generation) == (2, 1)
@@ -327,6 +332,7 @@ async def test_legacy_coverage_without_samples(
     read = Mock(scalars=AsyncMock(return_value=visible))
     built = await pages._compute(read, benchmark, saved_groups([]), Mock())
     writer = Mock(scalars=AsyncMock(return_value=[]))
+    monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
     await pages._replace(writer, BENCHMARK_ID, pages.Stamp(3, 1, STD_DIGEST), built)
     row = writer.add.call_args.args[0]
     assert row.run_group_ids == ([] if hidden else [POOL_R1])
@@ -389,6 +395,7 @@ async def test_empty_legacy_page_and_unavailable_group_drop_prior_evidence(
     ):
         monkeypatch.setattr(analyze_stats, name, AsyncMock(return_value=value))
     built = await pages._compute(session, benchmark, groups, Mock())
+    monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
     await pages._replace(session, BENCHMARK_ID, pages.Stamp(3, 1, STD_DIGEST), built)
     assert old.board_id == board
     assert old.reader_generation == 3

@@ -239,11 +239,10 @@ async def test_the_readers_tasks_include_the_benchmarks_scoped_members(
     ) in _sql(statements[0])
 
 
-async def test_a_readers_page_keeps_its_evidence_in_its_row(
+async def test_a_readers_page_mirrors_its_versioned_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A readers' page writes no board parts Zero would sync; its row holds them, and
-    they restore the page's evidence."""
+    """Mirror the versioned board parts with the same evidence REST restores."""
     store_evidence = AsyncMock()
     monkeypatch.setattr(analyze_stats, "store_evidence", store_evidence)
     monkeypatch.setattr(
@@ -263,7 +262,12 @@ async def test_a_readers_page_keeps_its_evidence_in_its_row(
         audience=ORDINARY_AUDIENCE,
     )
 
-    store_evidence.assert_not_awaited()
+    mirrored = store_evidence.await_args
+    assert mirrored is not None and mirrored.args[1] == row.board_id
+    assert row.evidence_parts == {
+        part.part: {"digest": part.digest, "content": part.content}
+        for part in mirrored.args[2]
+    }
     assert row.page_id != page_id_for(BENCHMARK_ID, SETTINGS_ID, "", *coverage)
     assert row.page is not None and row.evidence_parts is not None
     assert await restore_evidence(
