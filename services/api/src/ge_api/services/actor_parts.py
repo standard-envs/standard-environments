@@ -282,8 +282,7 @@ class PartReader:
             MessageLog(),
         )
         seats = hub_seats(records, wanted, "hub/messages.json" in listed)
-        # An instant has fewer characters, and a log can hold any text here.
-        hub = _Hub(seats, began=first_launch(life)[:64])
+        hub = _Hub(seats, began=first_launch(life))
         # Each log names seats that the other can lack, so a missing one hides them. One
         # that cannot be read can also show a call of a seat that the other calls idle.
         both = {"hub/lifecycle.json", "hub/usage.json"} <= {*listed}
