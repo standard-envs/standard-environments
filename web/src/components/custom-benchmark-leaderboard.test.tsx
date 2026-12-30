@@ -1574,7 +1574,7 @@ it("reuses the URL step on a comparison that offers it after an empty step list"
   const fetch = mount((url) => {
     if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
     const second = new URL(url, "http://localhost").searchParams.get("group_id") === SECOND;
-    const workflows = { ...TEAM_WORKFLOWS, modes: ["single"], steps: second ? ["review"] : [], counts: { single: 1 } };
+    const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: second ? ["review"] : [], counts: { single: 1 } };
     return page({ workflows, items: [row({ competitor_kind: "single", step_scores: second ? { review: 0.625 } : {} })] });
   });
   await screen.findByText("0.1400");
@@ -1582,7 +1582,13 @@ it("reuses the URL step on a comparison that offers it after an empty step list"
   expect(await screen.findByText("0.1400")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "Step" })).toHaveValue("");
   expect(window.location.search).toContain("step=review");
+  fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => expect(lastPageRead(fetch)).toContain("min_score=0.1"));
+  expect(lastPageRead(fetch)).not.toContain("step=");
+  expect(window.location.search).toContain("step=review");
   fireEvent.change(screen.getByLabelText("Leaderboard group"), { target: { value: SECOND } });
   expect(await screen.findByText("0.6250")).toBeVisible();
   expect(lastPageRead(fetch)).toContain("step=review");
+  expect(lastPageRead(fetch)).toContain("min_score=0.1");
 });

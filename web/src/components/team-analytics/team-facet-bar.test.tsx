@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { useWorkflowScope } from "@/lib/workflow-scope-url";
+import type { Workflows } from "@/data/leaderboard-filters";
+import { useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { TeamFacetBar } from "./team-facet-bar";
 
 /** Exercise the actual form and the workflow scope shared by the leaderboard reads. */
@@ -10,6 +11,48 @@ function TeamFilters({ mode = "team" }: { mode?: "team" | "single" } = {}) {
 }
 
 afterEach(() => window.history.replaceState(null, "", "/"));
+
+/** Render a mixed leaderboard after its results have retired the step in the link. */
+function SettledFilters() {
+  const scope = useWorkflowScope();
+  const [filters, remember] = useLeaderboardStepFilters(scope.filters, "mixed");
+  const workflows: Workflows = { modes: ["single", "team", "mixed", "multi_step"], steps: ["review"], roles: [], label_keys: [], counts: { team: 1, single: 1 } };
+  useRememberLeaderboardSteps(remember, { data: { workflows }, dataUpdatedAt: 100, isPlaceholderData: false }, false);
+  return <TeamFacetBar scope={{ ...scope, filters }} rows={[]} workflows={workflows} />;
+}
+
+it.each(["Group by", "Clear grouping", "Teams (1)", "Apply filters"])("keeps a retired URL step through %s until an explicit step edit or reset", (action) => {
+  window.history.replaceState(null, "", "/?step=retired&group_by=label:missing");
+  render(<SettledFilters />);
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  if (action === "Group by") {
+    fireEvent.change(screen.getByLabelText(action), { target: { value: "role" } });
+  } else {
+    if (action === "Apply filters") {
+      fireEvent.change(screen.getByLabelText("Role"), { target: { value: "builder" } });
+      fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.25" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: action }));
+  }
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("step")).toBe("retired");
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  if (action === "Group by") expect(params.get("group_by")).toBe("role");
+  if (action === "Clear grouping") expect(params.has("group_by")).toBe(false);
+  if (action === "Teams (1)") expect(params.get("kind")).toBe("team");
+  if (action === "Apply filters") {
+    expect(params.get("min_score")).toBe("0.25");
+    expect(JSON.parse(params.get("seat_filter")!)).toEqual([{ role: ["builder"] }]);
+  }
+  if (action === "Clear grouping") {
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  } else {
+    fireEvent.change(screen.getByLabelText("Step"), { target: { value: "review" } });
+    expect(new URLSearchParams(window.location.search).get("step")).toBe("review");
+    fireEvent.change(screen.getByLabelText("Step"), { target: { value: "" } });
+  }
+  expect(new URLSearchParams(window.location.search).has("step")).toBe(false);
+});
 
 it("adds three seat predicates and removes one without changing the remaining draft values", () => {
   render(<TeamFilters />);
