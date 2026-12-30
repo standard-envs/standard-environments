@@ -22,17 +22,12 @@ from ge_api.services.public_score_adapters import (
     RuntimeUnit,
     ScoreScale,
     ScoreUnit,
+    runtime_seconds,
 )
 
 BENCHMARK_PUBLIC_SCORE_ADAPTER_ID = "hf_github_benchmark"
 _SCHEMA_VERSION = 1
 _INVALID_TEXT_RE = re.compile(r"[\x00\ud800-\udfff]")
-_SECONDS_PER_UNIT = {
-    RuntimeUnit.MILLISECONDS: 0.001,
-    RuntimeUnit.SECONDS: 1.0,
-    RuntimeUnit.MINUTES: 60.0,
-    RuntimeUnit.HOURS: 3600.0,
-}
 
 type _Row = Mapping[str, object]
 
@@ -97,19 +92,6 @@ def _validate_score(value: float, unit: ScoreUnit) -> float:
     if unit == ScoreUnit.BINARY_PASS and score not in (0.0, 1.0):
         raise ValueError("binary_pass requires a score of 0 or 1")
     return score
-
-
-def _seconds(value: object, unit: RuntimeUnit) -> float | None:
-    """Convert a measured duration to seconds, treating zero as unmeasured."""
-    if _missing(value):
-        return None
-    raw = _number(value, "runtime")
-    if raw == 0.0:
-        return None
-    seconds = raw * _SECONDS_PER_UNIT[unit]
-    if not isfinite(seconds) or seconds <= 0:
-        raise ValueError("runtime must convert to positive, finite seconds")
-    return seconds
 
 
 def _value(row: _Row, column: str) -> object:
@@ -559,7 +541,7 @@ def extract_benchmark_public_scores(
             total_score = mapping.score_scale.normalize(raw_score, source.score_unit)
             split_scores[""][model].append(total_score)
             if mapping.runtime_col is not None and mapping.runtime_unit is not None:
-                runtime = _seconds(
+                runtime = runtime_seconds(
                     _value(row, mapping.runtime_col), mapping.runtime_unit
                 )
                 if runtime is not None:

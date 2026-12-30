@@ -31,6 +31,7 @@ class ScoreUnit(StrEnum):
 class RuntimeUnit(StrEnum):
     """Identify the unit in which the source measures runtime."""
 
+    NANOSECONDS = "nanoseconds"
     MILLISECONDS = "milliseconds"
     SECONDS = "seconds"
     MINUTES = "minutes"
@@ -38,6 +39,7 @@ class RuntimeUnit(StrEnum):
 
 
 _SECONDS_PER_UNIT = {
+    RuntimeUnit.NANOSECONDS: 1e-9,
     RuntimeUnit.MILLISECONDS: 0.001,
     RuntimeUnit.SECONDS: 1.0,
     RuntimeUnit.MINUTES: 60.0,
@@ -589,7 +591,7 @@ class _TaskObservations:
     runtimes: list[float] = field(default_factory=list)
 
 
-def _seconds(value: object, unit: RuntimeUnit) -> float | None:
+def runtime_seconds(value: object, unit: RuntimeUnit) -> float | None:
     """Convert a measured duration and treat a source zero as unmeasured."""
     if _missing(value):
         return None
@@ -629,7 +631,7 @@ def _aggregate(
         models.add(model)
         if (
             runtime_unit is not None
-            and (runtime := _seconds(row.runtime, runtime_unit)) is not None
+            and (runtime := runtime_seconds(row.runtime, runtime_unit)) is not None
         ):
             task.runtimes.append(runtime)
     records = tuple(

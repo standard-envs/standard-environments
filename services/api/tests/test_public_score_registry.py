@@ -10,8 +10,8 @@ from ge_api.services.public_score_extract import extract_public_scores
 from ge_api.services.public_score_registry import get_public_score_source
 
 
-def test_otel_bench_extracts_pass_rate_without_runtime(tmp_path: Path) -> None:
-    """Aggregate repeated OTel-Bench attempts per model and omit ns duration."""
+def test_otel_bench_extracts_pass_rate_and_median_runtime(tmp_path: Path) -> None:
+    """Aggregate OTel-Bench attempts per model and convert Duration to seconds."""
     artifact = tmp_path / "results.json"
     artifact.write_text(
         json.dumps(
@@ -45,9 +45,10 @@ def test_otel_bench_extracts_pass_rate_without_runtime(tmp_path: Path) -> None:
         "openrouter/google/gemini-3-pro-preview": 0.5,
         "openrouter/openai/gpt-5.2": 1.0,
     }
-    assert record["typical_runtime_sec"] is None
-    assert record["runtime_field_name"] is None
-    assert record["runtime_unit"] is None
+    assert record["typical_runtime_sec"] == 300.0
+    assert record["runtime_field_name"] == "Duration"
+    assert record["runtime_unit"] == "nanoseconds"
+    assert json.loads(export.report_json)["runtime_task_count"] == 1
 
 
 def test_cad_silent_failure_filters_to_tool_use_passed(tmp_path: Path) -> None:
