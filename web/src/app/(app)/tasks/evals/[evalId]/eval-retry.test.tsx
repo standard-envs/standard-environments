@@ -246,6 +246,18 @@ it("does not offer recovery for a rejected retry after the map expires", async (
   expect(screen.queryByRole("button", { name: "Recover retry" })).toBeNull();
 });
 
+it("hides recovery on the owner notice when the workflow closes", async () => {
+  const state = app();
+  state.postFailure = "dropped";
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry build" }));
+  await screen.findByRole("button", { name: "Recover retry" });
+  state.readStatus = 404;
+  act(() => emitChange([`refinement_evals:${USER}`]));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Retry team build" })).toBeNull());
+  expect(screen.getByRole("heading", { name: "Ticket triage" })).toBeVisible();
+});
+
 it("withdraws a cancelled build's offer on a live refusal", async () => {
   const state = app("cancelled");
   open();

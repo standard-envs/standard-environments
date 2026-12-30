@@ -534,7 +534,9 @@ async def test_deleting_a_workflow_dates_its_removal_and_wakes_the_worker() -> N
     )
     assert _sql(values["remove_at"]) == "now() + make_interval(secs=>2592000.0)"
     wake = "SELECT pg_notify('ge_worker_queues', 'queue:data-removals') "
-    assert any(sql.startswith(wake) for sql in _executed(session))
+    executed = _executed(session)
+    assert any(sql.startswith(wake) for sql in executed)
+    assert any(f"refinement_evals:{OWNER.user_id}" in sql for sql in executed)
 
 
 async def test_a_deleted_workflows_database_passwords_leave_the_vault() -> None:
