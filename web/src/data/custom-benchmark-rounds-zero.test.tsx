@@ -15,10 +15,11 @@ vi.mock("@/lib/identity", /** Supply the viewer for both the token and the displ
 vi.mock("@rocicorp/zero", /** Keep the query builders and drive the materialized views. */ async (original) => ({
   ...await original<typeof import("@rocicorp/zero")>(), ...(await import("@/lib/zero-reads.test-support")).zeroModule,
 }));
-vi.mock("../../../services/zero/src/queries", /** Label the rounds listener with its selection. */ async (original) => {
+vi.mock("../../../services/zero/src/queries", /** Label both rounds listeners with their selection. */ async (original) => {
   const actual = await original<typeof import("../../../services/zero/src/queries")>();
   return { ...actual, queries: { ...actual.queries, customBenchmarks: {
     ...actual.queries.customBenchmarks, rounds: /** Name the subscribed benchmark. */ (args: unknown) => ({ customRounds: args }),
+    authorizedRounds: /** Name the benchmark of the audience read. */ (args: unknown) => ({ authorizedRounds: args }),
   } } };
 });
 
@@ -35,6 +36,11 @@ function grant(score?: number) {
       limit: Math.max(1, items.length), scores_stale: false, scores_updating: true,
     },
   };
+}
+
+/** The same answer stored for the signed-in viewer as the benchmark's owner, or for another audience. */
+function audienceGrant(score: number, audience: { priority: number; key: string; organizationId: string | null } = { priority: 1, key: `user:${sync.userId}`, organizationId: null }) {
+  return { ...grant(score), ...audience };
 }
 
 /** Allow REST completion and the resulting query notification to reach the tab. */
@@ -82,6 +88,11 @@ function deliver(row: unknown, type = "complete", id = benchmarkId) {
   return step(() => listenerOf({ customRounds: { benchmarkId: id } })(row, type));
 }
 
+/** Feed one update on the audience read's most recent listener. */
+function deliverAuthorized(row: unknown, type = "complete", id = benchmarkId) {
+  return step(() => listenerOf({ authorizedRounds: { benchmarkId: id } })(row, type));
+}
+
 afterEach(/** Remove provider and browser fakes. */ () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -91,6 +102,7 @@ afterEach(/** Remove provider and browser fakes. */ () => {
 it("uses complete empty and populated grants, then cancels a withdrawn page's GET on regrant", { timeout: 1000 }, /** A late GET must not displace a new grant. */ async () => {
   const { get, answer } = await open();
   expect(get).not.toHaveBeenCalled();
+  await deliverAuthorized(undefined);
   await deliver(grant());
   expect(screen.getByText(/No scored runs yet/)).toBeVisible();
   expect(screen.getByText(/2 failed trials/)).toBeVisible();
@@ -156,6 +168,7 @@ it("uses one fresh read offline and waits for a complete grant on reconnect", { 
 
 it("retires obsolete listeners and requests across benchmark and account switches", { timeout: 1000 }, /** Keep outstanding reads with their original viewer and scope. */ async () => {
   const { get, answer, select } = await open();
+  await deliverAuthorized(undefined);
   await deliver(grant(0.5));
   const previous = listenerOf({ customRounds: { benchmarkId } });
   await deliver(undefined);
@@ -167,6 +180,7 @@ it("retires obsolete listeners and requests across benchmark and account switche
   await step(() => previous(grant(0.75), "complete"));
   await answer(0);
   expect(screen.getByText("loading…")).toBeVisible();
+  await deliverAuthorized(undefined, "complete", other);
   await deliver(undefined, "complete", other);
   expect(get.mock.calls[1][0]).toBe(other);
   sync.userId = "bob";
@@ -174,6 +188,7 @@ it("retires obsolete listeners and requests across benchmark and account switche
   expect(get.mock.calls[1][1]?.aborted).toBe(true);
   await answer(1);
   expect(screen.getByText("loading…")).toBeVisible();
+  await deliverAuthorized(undefined, "complete", other);
   await deliver(undefined, "complete", other);
   expect(get).toHaveBeenCalledTimes(3);
   await answer(2);
@@ -183,6 +198,7 @@ it("retires obsolete listeners and requests across benchmark and account switche
 it("rechecks a refused benchmark before showing a restored grant", { timeout: 1000 }, /** Keep the refusal until the server lifts it. */ async () => {
   const { get, answer } = await open();
   get.mockRejectedValueOnce(new CustomBenchmarkRequestError("Access lost", 403));
+  await deliverAuthorized(undefined);
   await deliver(undefined);
   expect(screen.getByRole("alert")).toHaveTextContent("Access lost");
   await deliver(grant(0.875));
@@ -190,4 +206,108 @@ it("rechecks a refused benchmark before showing a restored grant", { timeout: 10
   expect(get).toHaveBeenCalledTimes(2);
   await answer(0);
   expect(screen.getByText(/0\.875 ★ best/)).toBeVisible();
+});
+
+it("waits for the audience read before asking the server about a private benchmark", { timeout: 1000 }, /** An empty public read alone is no answer. */ async () => {
+  const { get } = await open();
+  await deliver(undefined);
+  expect(get).not.toHaveBeenCalled();
+  await deliverAuthorized(undefined);
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("shows a private benchmark's audience answer with no GET and replaces it only after a checked read", { timeout: 1000 }, /** Follow one share through revoke and regrant. */ async () => {
+  const { get, answer } = await open();
+  const shared = { priority: 3, key: `bench:${benchmarkId}`, organizationId: null };
+  await deliver(undefined);
+  await deliverAuthorized(audienceGrant(0.875, shared), "cached");
+  expect(screen.queryByRole("table")).toBeNull();
+  await deliverAuthorized(audienceGrant(0.875, shared));
+  expect(screen.getByText(/0\.875 ★ best/)).toBeVisible();
+  expect(get).not.toHaveBeenCalled();
+  await deliverAuthorized(undefined);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(get).toHaveBeenCalledTimes(1);
+  await deliverAuthorized(audienceGrant(0.25, shared));
+  expect(get.mock.calls[0][1]?.aborted).toBe(true);
+  await answer(0);
+  expect(screen.getByText(/0\.250 ★ best/)).toBeVisible();
+  get.mockRejectedValueOnce(new CustomBenchmarkRequestError("Access lost", 403));
+  await deliverAuthorized(undefined);
+  expect(screen.getByRole("alert")).toHaveTextContent("Access lost");
+  await deliverAuthorized(audienceGrant(0.5, shared));
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(get).toHaveBeenCalledTimes(3);
+  await answer(1);
+  expect(screen.getByText(/0\.500 ★ best/)).toBeVisible();
+});
+
+it.each([true, false])("prefers the signed-in answer whichever arrives first (%s)", { timeout: 1000 }, /** Both arrival orders end on one page. */ async (publicFirst) => {
+  const { get } = await open();
+  if (publicFirst) await deliver(grant(0.75));
+  await deliverAuthorized(audienceGrant(0.25));
+  if (!publicFirst) await deliver(grant(0.75));
+  expect(screen.getByText(/0\.750 ★ best/)).toBeVisible();
+  expect(screen.queryByText(/0\.250/)).toBeNull();
+  expect(get).not.toHaveBeenCalled();
+});
+
+it("moves between public and private with no GET and hides the withdrawn page meanwhile", { timeout: 1000 }, /** The replacement may arrive after the withdrawal. */ async () => {
+  const { get } = await open();
+  await deliver(grant(0.75));
+  await deliver(undefined);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText("loading…")).toBeVisible();
+  await deliverAuthorized(audienceGrant(0.25));
+  expect(screen.getByText(/0\.250 ★ best/)).toBeVisible();
+  await step(() => { listenerOf({ authorizedRounds: { benchmarkId } })(undefined, "complete"); listenerOf({ customRounds: { benchmarkId } })(grant(0.5), "complete"); });
+  expect(screen.getByText(/0\.500 ★ best/)).toBeVisible();
+  expect(get).not.toHaveBeenCalled();
+});
+
+it("asks the server once the audience read stays silent past the deadline", { timeout: 1000 }, /** A withdrawal cannot wait without end. */ async () => {
+  const { get } = await open();
+  await deliver(grant(0.75));
+  await deliver(undefined);
+  await step(undefined, ZERO_WAIT_DEADLINE_MS);
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("reads an audience answer afresh after a reconnect and for another account", { timeout: 1000 }, /** One account's page never answers for the next. */ async () => {
+  const { get, answer, select } = await open();
+  await deliver(undefined);
+  await deliverAuthorized(audienceGrant(0.5));
+  const previous = listenerOf({ authorizedRounds: { benchmarkId } });
+  await step(() => connectTo("disconnected"));
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(get).toHaveBeenCalledTimes(1);
+  await answer(0);
+  await step(() => connectTo("connected"));
+  await step(() => previous(audienceGrant(0.875), "complete"));
+  expect(screen.queryByRole("table")).toBeNull();
+  await deliver(undefined);
+  await deliverAuthorized(audienceGrant(0.625));
+  expect(screen.getByText(/0\.625 ★ best/)).toBeVisible();
+  const alices = audienceGrant(0.625);
+  sync.userId = "bob";
+  await step(() => select(benchmarkId));
+  expect(screen.getByText("loading…")).toBeVisible();
+  await deliver(undefined);
+  await deliverAuthorized(alices);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it.each([["signed-in", deliver, grant], ["audience", deliverAuthorized, audienceGrant]] as const)("drops an earlier REST page when a cached %s answer turns out withdrawn", { timeout: 1000 }, /** The cached row was never shown, so only its withdrawal says the page is old. */ async (_, send, row) => {
+  const { get, answer } = await open();
+  await deliver(undefined);
+  await deliverAuthorized(undefined);
+  await answer(0);
+  expect(screen.getByText(/No scored runs yet/)).toBeVisible();
+  await send(row(0.5), "cached");
+  await send(undefined);
+  expect(screen.queryByText(/No scored runs yet/)).toBeNull();
+  expect(get).toHaveBeenCalledTimes(2);
+  await answer(1);
+  expect(screen.getByText(/No scored runs yet/)).toBeVisible();
 });

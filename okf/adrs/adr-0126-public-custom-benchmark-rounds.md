@@ -22,6 +22,8 @@ sources:
   - "services/api/tests/test_ask_consumer.py"
   - "web/src/data/custom-benchmark-rounds-client.ts"
   - "web/src/data/custom-benchmark-rounds-zero.test.tsx"
+  - "services/zero/src/queries.ts"
+  - "services/zero/tests/handler.test.ts"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
@@ -57,7 +59,7 @@ Revision `870b4f16be38` adds `authorized_benchmark_rounds` alongside the
 public answer. Each benchmark and audience key can hold one complete answer
 with its own priority, page version and proof fields. Priority 4 requires an
 organization ID. Other priorities leave it null. The migration creates the
-table empty. Zero still delivers the public answer alone.
+table empty.
 
 ## Withdrawal
 
@@ -156,8 +158,30 @@ changes request a new pass directly.
 
 ## Delivery
 
-Publish `benchmark_id`, `key`, `page_version` and `answer` together.
-The authenticated `customBenchmarks.rounds` query selects one benchmark
-and checks its key against the viewer's stored keys. The Run scores tab
-accepts a complete empty answer. A withdrawal hands the tab back to the
-[checked REST read](../architectures/zero-display-sync.md#custom-benchmark-run-scores).
+Publish `benchmark_id`, `key`, `page_version` and `answer` of both tables, plus
+`priority` and `organization_id` of `authorized_benchmark_rounds`. The header
+generation, calculation time and request sequence stay in PostgreSQL.
+
+`customBenchmarks.rounds` selects one benchmark's public answer and checks its
+key against the viewer's stored keys. `customBenchmarks.authorizedRounds` returns
+one audience answer, ordered by priority and then key:
+
+- An operator, who holds `audience:evidence`, matches their own user key and
+  that key. They hold no `bench_owner:` key, even for a benchmark they own, so
+  this rule keeps them off the member answer.
+- Anyone else matches their own user key, the benchmark's share key while
+  `custom_benchmark_shares` has their row, and a member key while
+  `organization_members` has their row for the grant's organization. These two
+  checks close a removed reader's answer before their stored keys refresh.
+- A holder of `bench_owner:<benchmark_id>` loses the share and member keys, as in
+  [ADR-0125](adr-0125-authorized-analyze-board-grants.md). An owner without an
+  answer of their own reads REST, never a sharee's page.
+
+The Run scores tab opens both reads at once. The worker stores public or
+authorized answers and never both, so no answer is sent twice. The tab takes a
+valid public answer first, then a valid authorized one, and a complete empty
+page counts as an answer. When an answer is withdrawn, the tab hides it and waits
+for a read that is still pending, up to that read's own deadline. With neither
+answer it uses the [checked REST read](../architectures/zero-display-sync.md#custom-benchmark-run-scores).
+Opening the authorized read only after the public one settled was rejected: it
+adds a round trip to every private page.

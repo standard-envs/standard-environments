@@ -1215,8 +1215,9 @@ transactions.
 ## Run scores
 
 Run scores on `/benchmarks/custom/{id}` follows the
-[Zero grant](../architectures/zero-display-sync.md#custom-benchmark-run-scores)
-for a published benchmark, including a page with zero rounds.
+[Zero grant](../architectures/zero-display-sync.md#custom-benchmark-run-scores),
+including a page with zero rounds: the public one for a published benchmark, else the
+one stored for the viewer as owner, operator, sharee or organization member.
 On a visible cold open, the first fallback GET waits up to
 one second for stored scores and the viewer's runs together ([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)).
 If a change arrives during that request, the tab reads again after it finishes.

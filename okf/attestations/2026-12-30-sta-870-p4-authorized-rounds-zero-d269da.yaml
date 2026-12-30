@@ -1,0 +1,37 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-870-p4"
+  at: "2026-12-30T16:15:03.870353Z"
+  kind: reread
+  status: pass
+  method: "Reread the Run scores sentences (567-570) against the custom-benchmarks-run-scores paragraph in docs_seed/custom-benchmarks.json. The rest of the note was not reread."
+  details: "The guide now names who gets checked Run scores on a benchmark with no shared results, and when everyone but the owner loses them."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-870-p4"
+  at: "2026-12-30T16:15:05.246323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for Run scores, benchmark_rounds, /rounds, customBenchmarks.rounds, authorizedRounds, authorizedGrantKeys, custom-benchmark-rounds and custom-benchmarks.json. Only analyze-board.md matched. Read its lines 3681-3700 on authorizedGrantKeys, whose results for Analyze are unchanged. The rest of the notes was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-870-p4"
+  at: "2026-12-30T16:15:05.246323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for Run scores, benchmark_rounds, /rounds, customBenchmarks.rounds, authorizedRounds, authorizedGrantKeys, custom-benchmark-rounds and custom-benchmarks.json. Only analyze-board.md matched. Read its lines 3681-3700 on authorizedGrantKeys, whose results for Analyze are unchanged. The rest of the notes was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-870-p4"
+  at: "2026-12-30T16:15:05.246323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for Run scores, benchmark_rounds, /rounds, customBenchmarks.rounds, authorizedRounds, authorizedGrantKeys, custom-benchmark-rounds and custom-benchmarks.json. Only analyze-board.md matched. Read its lines 3681-3700 on authorizedGrantKeys, whose results for Analyze are unchanged. The rest of the notes was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-870-p4"
+  at: "2026-12-30T16:15:05.246323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for Run scores, benchmark_rounds, /rounds, customBenchmarks.rounds, authorizedRounds, authorizedGrantKeys, custom-benchmark-rounds and custom-benchmarks.json. Only analyze-board.md matched. Read its lines 3681-3700 on authorizedGrantKeys, whose results for Analyze are unchanged. The rest of the notes was not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-870-p4"
+  at: "2026-12-30T16:15:05.246323Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for Run scores, benchmark_rounds, /rounds, customBenchmarks.rounds, authorizedRounds, authorizedGrantKeys, custom-benchmark-rounds and custom-benchmarks.json. Only analyze-board.md matched. Read its lines 3681-3700 on authorizedGrantKeys, whose results for Analyze are unchanged. The rest of the notes was not read."

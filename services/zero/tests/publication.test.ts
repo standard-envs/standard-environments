@@ -245,6 +245,10 @@ test('public Run scores publish the versioned answer without its proof', /** Kee
     'public_benchmark_round_pending', 'public_benchmark_round_watches']) assert.equal(columnsOf(name), undefined, name);
 });
 
+test('authorized Run scores publish the versioned answer and its audience without its proof', /** The three upstream columns stay in Postgres. */ () => {
+  assert.deepEqual(columnsOf('authorized_benchmark_rounds'), ['answer', 'benchmark_id', 'key', 'organization_id', 'page_version', 'priority']);
+});
+
 test('a public Analyze answer and outcome replicate every column the selection and key read, and the writer\'s queue stays out', /** Pin the public Analyze allowlist. */ () => {
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('public_analyze_boards'), ['benchmark_id', 'board_id', 'computed_at', 'group_id', 'is_default', 'judge_board_id', 'judge_computed_at', 'key', 'partition_id', 'settings_id', 'status']);

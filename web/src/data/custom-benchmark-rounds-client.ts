@@ -1,3 +1,4 @@
+import { MEMBER_KEY, roundKeys } from "../../../services/zero/src/benchmark-flags";
 import { SIGNED_IN_KEY } from "../../../services/zero/src/queries";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { z } from "zod";
@@ -109,14 +110,33 @@ const grantSchema = z.object({
   answer: roundsPageWireSchema.extend({ scores_updating: z.boolean(), scores_stale: z.boolean() }),
 });
 
+const authorizedGrantSchema = grantSchema.extend({
+  // Review finding (accept an omitted `organizationId`): Zero sends SQL NULL as null (`fromSQLiteType`), so no row omits it.
+  organizationId: z.uuid().nullable(),
+});
+
+type Grant = z.infer<typeof grantSchema>;
+
 /** A grant carries the entire page, including explicit freshness flags even with no rows. */
-export function roundsFromZero(benchmarkId: string, row: unknown): CustomBenchmarkRoundsPage | undefined {
-  const parsed = grantSchema.safeParse(row);
-  if (!parsed.success) return undefined;
-  const { answer, key, benchmarkId: id } = parsed.data;
-  if (key !== SIGNED_IN_KEY || id !== benchmarkId.toLowerCase() || answer.benchmark_id !== id ||
+function wholePage(benchmarkId: string, { answer, benchmarkId: id }: Grant): CustomBenchmarkRoundsPage | undefined {
+  if (id !== benchmarkId.toLowerCase() || answer.benchmark_id !== id ||
       answer.offset !== 0 || answer.limit !== Math.max(1, answer.total) || answer.items.length !== answer.total) return undefined;
   return roundsPage(answer, failuresByGroup(answer));
+}
+
+/** The page every signed-in account may read. */
+export function roundsFromZero(benchmarkId: string, row: unknown): CustomBenchmarkRoundsPage | undefined {
+  const { data } = grantSchema.safeParse(row);
+  return data?.key === SIGNED_IN_KEY ? wholePage(benchmarkId, data) : undefined;
+}
+
+/** The page of one audience *viewer* belongs to: its owner, operators, sharees or members (ADR-0126). */
+export function authorizedRoundsFromZero(viewer: string, benchmarkId: string, row: unknown): CustomBenchmarkRoundsPage | undefined {
+  const { data } = authorizedGrantSchema.safeParse(row);
+  if (!data) return undefined;
+  const { own, share } = roundKeys(viewer, data.benchmarkId);
+  const keys = data.organizationId === null ? [...own, share] : [`${MEMBER_KEY}${data.organizationId}`];
+  return keys.includes(data.key) ? wholePage(benchmarkId, data) : undefined;
 }
 
 /** The benchmark's rounds, complete ones first, as `GET /custom-benchmarks/{id}/rounds`. */

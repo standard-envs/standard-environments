@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-870-p4"
+  at: "2026-12-30T17:33:08.874854Z"
+  kind: reread
+  status: pass
+  method: "Reread the Run scores sentences (567-571) against the custom-benchmarks-run-scores paragraph in docs_seed/custom-benchmarks.json. The rest of the note was not reread."
+  details: "The guide now says everyone but the owner loses the stored results, not all results, and that the tab then asks the server."

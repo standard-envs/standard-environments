@@ -220,6 +220,17 @@
       ]
     },
     {
+      "table": "authorized_benchmark_rounds",
+      "columns": [
+        "answer",
+        "benchmark_id",
+        "key",
+        "organization_id",
+        "page_version",
+        "priority"
+      ]
+    },
+    {
       "table": "benchmark_facet_count_stale",
       "columns": [
         "dataset_id",

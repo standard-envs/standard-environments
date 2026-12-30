@@ -7,6 +7,10 @@ export type BenchmarkViewerRole = 'public' | 'lab' | 'contributor' | 'admin' | '
 /** Starts the key a shared organization's members and its private rows hold (`MEMBER_KEY` in `run_visibility.py`). */
 export const MEMBER_KEY = 'org_member:';
 
+/** The keys that open a benchmark's Run scores answers, beside a member key: the viewer's or operators' own, and its share (`benchmark_audiences`). */
+export const roundKeys = (userId: string, benchmarkId: string) =>
+  ({own: [`user:${userId}`, 'audience:evidence'], share: `bench:${benchmarkId}`});
+
 /** Input fields needed to compute a benchmark's viewer-scoped capability flags. */
 export interface BenchmarkFlagInput {
   readonly ownerId: string;

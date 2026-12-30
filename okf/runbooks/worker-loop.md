@@ -664,9 +664,9 @@ because the start commit above keys every stored page. A shared worker does not 
 consumer that exits stops the worker.
 
 On the same wake, the control worker computes and stores public and authorized
-Run scores grants independently of page keys and Analyze. Zero delivers only
-the public answer. Until Zero delivers authorized grants, the web client
-falls back to REST when it has no usable public answer.
+Run scores grants independently of page keys and Analyze. Zero delivers both
+kinds. The web client falls back to REST when it has neither a usable public
+answer nor a usable authorized one.
 
 At startup the worker requests stored pages with neither grant unless the
 benchmark is being deleted. It preserves pending requests.
