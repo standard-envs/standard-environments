@@ -1923,20 +1923,22 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
         asked = re.search(uneven, " ".join(sql.split()))
         assert asked is not None
         assert [params[asked[i]] for i in (1, 2)] == ["tools_by_task", "tool_calls"]
-    # A board with seat parts needs the role rollup once, across both setup kinds too.
+    # A board with seats needs a rebuild if it lacks roles or comparisons.
     held_parts = (
         r"\(SELECT analyze_board_parts\.board_id FROM analyze_board_parts "
         r"WHERE analyze_board_parts\.part IN \(__\[POSTCOMPILE_(\w+)\]\)\)"
     )
-    missing_roles = (
+    missing_rollup = (
         rf"OR analyze_board_parts\.board_id IN {held_parts} AND "
-        rf"\(analyze_board_parts\.board_id NOT IN {held_parts}\)"
+        rf"\(\(analyze_board_parts\.board_id NOT IN {held_parts}\) OR "
+        r"NOT \(\(analyze_board_parts\.value \? %\((\w+)\)s\)\)\)"
     )
     for sql, params in captured_sql:
-        repair = re.search(missing_roles, " ".join(sql.split()))
+        repair = re.search(missing_rollup, " ".join(sql.split()))
         assert repair is not None
         assert params[repair[1]] == ['["team_seats"]']
         assert params[repair[2]] == ['["team_roles"]']
+        assert params[repair[3]] == "team_comparisons"
     unnamed = "$.configurations[*] ? (!(exists(@.replaced)) || !(exists(@.relaunched)))"
     assert unnamed in group_ds_params.values()
     assert "analyze_model_stats" in captured_sql[1][0]

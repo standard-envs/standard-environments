@@ -1,0 +1,62 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T10:56:29.779449Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Stored as parts paragraphs and ADR decision 5 against analyze_queries, analyze_team, analyze_stats, public_configuration and analyze_parts. Did not recheck unrelated sections or repeat the prior ADR measurements."
+  details: "Documented matching on scored versions and setup, per-seat name ranking and overflow, and the team rebuild marker."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T10:56:29.779449Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Stored as parts paragraphs and ADR decision 5 against analyze_queries, analyze_team, analyze_stats, public_configuration and analyze_parts. Did not recheck unrelated sections or repeat the prior ADR measurements."
+  details: "Documented matching on scored versions and setup, per-seat name ranking and overflow, and the team rebuild marker."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T10:59:23.997419Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for team_seats, team_roles, matched_substitutions, TEAM_SEAT_MAPS, team_comparisons, skill_names and mcp_servers. No matches. Checked the Analyze references in context snippets. Did not reread the full note or campaign implementation."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T11:52:54.377250Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited Stored as parts paragraphs and ADR decision 5 with analyze_queries, analyze_stats, analyze_team and leaderboard_serialization. Did not recheck unrelated sections."
+  details: "Checked public judge settings, version means, two-stage name selection, exact recount and the meaning of omitted entries."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-29T11:52:54.377250Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited Stored as parts paragraphs and ADR decision 5 with analyze_queries, analyze_stats, analyze_team and leaderboard_serialization. Did not recheck unrelated sections."
+  details: "Checked public judge settings, version means, two-stage name selection, exact recount and the meaning of omitted entries."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-30T04:30:22.710926Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Stored as parts paragraphs and ADR decision 5 at b50805e75 against analyze_queries, analyze_stats, analyze_team, analyze_parts, leaderboard_serialization and the compact actor summary. Did not recheck unrelated sections or repeat historical ADR measurements."
+  details: "Verified the displayed-seat budget and document guard, private names in overflow, version-balanced substitutions and startup detection through unkeyed parts."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-30T04:30:22.710926Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed Stored as parts paragraphs and ADR decision 5 at b50805e75 against analyze_queries, analyze_stats, analyze_team, analyze_parts, leaderboard_serialization and the compact actor summary. Did not recheck unrelated sections or repeat historical ADR measurements."
+  details: "Verified the displayed-seat budget and document guard, private names in overflow, version-balanced substitutions and startup detection through unkeyed parts."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-30T05:18:12.188029Z"
+  kind: reread
+  status: pass
+  method: "Read the substitution limits in Stored as parts and ADR decision 5 against _selection, _team_sections, TEAM_MATCH_INPUTS and _matched_substitutions. Did not recheck unrelated sections."
+  details: "Checked key ordering, whole-trial selection for up to 200 configurations and the 200-match stop across setup groups."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-b-matched-seats"
+  at: "2026-12-30T05:18:12.188029Z"
+  kind: reread
+  status: pass
+  method: "Read the substitution limits in Stored as parts and ADR decision 5 against _selection, _team_sections, TEAM_MATCH_INPUTS and _matched_substitutions. Did not recheck unrelated sections."
+  details: "Checked key ordering, whole-trial selection for up to 200 configurations and the 200-match stop across setup groups."

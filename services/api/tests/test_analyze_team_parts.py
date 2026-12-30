@@ -7,11 +7,14 @@ import json
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
+import pytest
 import sqlglot
 from sqlglot import exp
 from sqlglot.executor import execute
 
+from ge_api.leaderboard_serialization import public_configuration
 from ge_api.services import analyze_queries as q
 from ge_api.services.analyze_parts import (
     BOARD_PART,
@@ -23,8 +26,10 @@ from ge_api.services.analyze_parts import (
     format_parts_digest,
     split,
 )
+from ge_api.services.analyze_statistics import TrialValue
 from ge_api.services.analyze_team import (
     FORBIDDEN_SEAT_FIELDS,
+    _matched_substitutions,
     build_config_team_meta,
     build_team_roles,
     build_team_seat_tasks,
@@ -34,6 +39,7 @@ from ge_api.services.analyze_team import (
     select_seat_task_budget,
     workflow_modes,
 )
+from ge_api.services.evaluation_config import team_lineup
 
 
 def _base_document() -> dict[str, Any]:
@@ -192,13 +198,14 @@ def test_role_changes_move_the_team_digest_but_keep_the_first_view_small() -> No
 def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     """Team SQL joins on root_trial_id, enforces strict am.cost_usd, reads precomputed
     scalar counts, uses canonical drift rules, and caps TEAM_SEAT_TASKS board-wide."""
-    for sql in (q.TEAM_SEATS, q.TEAM_SEAT_TASKS, q.TEAM_ROLES):
+    for sql in (q.TEAM_SEATS, q.TEAM_SEAT_TASKS, q.TEAM_ROLES, q.TEAM_SEAT_MAPS):
         assert "CAST(:configs AS text[])" in sql
         assert "CAST(:trials AS uuid[])" in sql
         assert "o.root_trial_id" in sql
         for forbidden in FORBIDDEN_SEAT_FIELDS:
             assert forbidden not in sql
     assert "DISTINCT ON (m.config, t.root_trial_id)" in q.TEAM_SEATS
+    assert "am.trial_id = o.root_trial_id" in q.TEAM_SEAT_MAPS
     assert "tm.cost_usd" not in q.TEAM_SEATS
     assert "tm.cost_usd" not in q.TEAM_SEAT_TASKS
     assert "tm.cost_usd" not in q.TEAM_ROLES
@@ -822,3 +829,99 @@ def test_planned_roster_metadata_bounded_and_unknown_drift() -> None:
     assert "WHERE tm.trial_id = ANY(ct.trial_ids)" in TEAM_SEATS
     assert "ORDER BY tm.trial_id, tm.seat_name" in TEAM_SEATS
     assert "WHEN bool_or(" in TEAM_SEATS and "THEN NULL" in TEAM_SEATS
+
+
+def test_seat_maps_apply_storage_guard_before_expanding_names() -> None:
+    """Compressed and oversized actor documents cannot supply a map."""
+    query = sqlglot.parse_one(q.TEAM_SEAT_MAPS, read="postgres")
+    (document,) = (
+        field
+        for cte in query.find_all(exp.CTE)
+        for field in cte.this.expressions
+        if field.alias_or_name == "document"
+    )
+    projection = sqlglot.select(document).from_("am")
+    for func in projection.find_all(exp.Anonymous):
+        func.replace(exp.column(func.name, table="am"))
+    rows = [
+        {"document": "inline", "pg_column_size": 2048, "pg_column_compression": None},
+        {"document": "large", "pg_column_size": 2049, "pg_column_compression": None},
+        {"document": "packed", "pg_column_size": 120, "pg_column_compression": "pglz"},
+    ]
+    assert execute(projection, tables={"am": rows}).rows == [
+        ("inline",),
+        (None,),
+        (None,),
+    ]
+
+
+def test_seat_maps_use_displayed_seats_before_name_expansion() -> None:
+    """Join the sampled display seats on both configuration and seat name."""
+    sql = " ".join(q.TEAM_SEAT_MAPS.split())
+    assert "LIMIT cb.max_scan" in sql
+    assert "WHERE r.rn <= 100" in sql
+    assert "WHERE cum_rows <= 160000" in sql
+    assert "JOIN top_seats ts ON ts.config = o.config" in sql
+    assert "tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name" in sql
+
+
+def test_seat_maps_keep_private_names_in_overflow() -> None:
+    """A private path contributes counts without exposing the path on a board."""
+    key = {"config": "a", "seat_name": "worker", "kind": "server"}
+    maps: list[dict[str, Any]] = [
+        {**key, "name": None, "calls": 4, "names": 2},
+        {**key, "name": "/private/data/helper", "calls": 2, "names": 1},
+        {**key, "name": "docs", "calls": 3, "names": 1},
+    ]
+    (seat,) = format_team_seats([key], maps)
+    assert seat["mcp_servers"] == {"docs": 3}
+    assert seat["mcp_servers_other"] == {"other_calls": 6, "other_count": 3}
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_substitutions_bound_candidates_and_matches_across_groups(sparse: bool) -> None:
+    """Cap the dense result across groups and stop sparse boards at the same keys."""
+    options = {}
+    rows = []
+    values = []
+    for i in reversed(range(201)):
+        key, trial = f"c{i:08x}", str(UUID(int=i + 1))
+        lineup = team_lineup({"worker": {"cli": "codex", "model": str(i)}})
+        assert lineup is not None
+        seats, digest = lineup
+        record = {
+            "model_provider": "team-harness",
+            "model_name": digest,
+            "harness": "team-harness",
+            "harness_version": str(i // 20 if not sparse and i < 40 else min(i, 199)),
+            "reasoning_effort": "high",
+            "agent_options": {"seats": seats, "lineup_digest": digest},
+        }
+        public = public_configuration(record, [], levels=())
+        options[key] = {
+            "configuration": public.model_dump(mode="json", exclude={"digest"})
+        }
+        rows.append(
+            {
+                "config": key,
+                "evaluation_config": record,
+                "task_versions": [["org/t", 1]],
+                "trial_versions": {trial: 1},
+            }
+        )
+        values.append(TrialValue(key, "org/t", "reward", 0.5, trial))
+
+    matches = _matched_substitutions(options, rows, values)
+    if sparse:
+        # The only compatible pair includes the 201st configuration.
+        assert not matches
+        return
+    assert len(matches) == 200
+    assert (matches[0]["config_a"], matches[0]["config_b"]) == (
+        "c00000000",
+        "c00000001",
+    )
+    assert (matches[-1]["config_a"], matches[-1]["config_b"]) == (
+        "c00000014",
+        "c0000001e",
+    )

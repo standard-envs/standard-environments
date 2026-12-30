@@ -13,6 +13,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
+from heapq import nsmallest
 from math import fsum
 from statistics import fmean, median, stdev
 from typing import Any, cast
@@ -139,6 +140,7 @@ from ge_api.services.analyze_statistics import (
     mean_interval,
 )
 from ge_api.services.analyze_team import (
+    MAX_MATCH_CONFIGS,
     build_team_sections,
     extract_team_option,
     select_seat_task_budget,
@@ -495,6 +497,7 @@ def _selection(
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
     row_ids: dict[str, str] = {}
     team_options: dict[str, dict[str, Any]] = {}
+    match_candidates: dict[str, BenchmarkLeaderboardRow] = {}
     runs: set[UUID] = set()
     row_runs: dict[str, set[str]] = {}
     digests: dict[str, list[str]] = {}
@@ -515,6 +518,8 @@ def _selection(
         }
         if (team_opt := extract_team_option(row, included_digests)) is not None:
             team_options[key] = team_opt
+            if team_opt["seats"]:
+                match_candidates[key] = row
         harness, harness_version, effort_label = _included_labels(row, included_digests)
         meta.append(
             {
@@ -562,6 +567,11 @@ def _selection(
             trial_runs.append([str(evidence.group_id), str(evidence.job_id)])
             runs.add(evidence.group_id)
             mine_runs.add(str(evidence.group_id))
+    for key in nsmallest(MAX_MATCH_CONFIGS, match_candidates):
+        cfg = match_candidates[key].configuration
+        team_options[key]["configuration"] = cfg.model_dump(
+            mode="json", exclude={"digest"}
+        )
     return {
         "configs": configs,
         "trials": trials,
@@ -1085,6 +1095,7 @@ async def _team_sections(
     session: AsyncSession,
     chosen: Mapping[str, Any],
     *,
+    values: Sequence[TrialValue],
     has_team_tag: bool,
     has_steps: bool,
 ) -> dict[str, Any] | None:
@@ -1095,6 +1106,8 @@ async def _team_sections(
         return None
     binds = {"configs": chosen["configs"], "trials": chosen["trials"]}
     seat_rows: list[dict[str, Any]] = []
+    map_rows: list[dict[str, Any]] = []
+    match_rows: list[dict[str, Any]] = []
     role_rows: list[dict[str, Any]] = []
     task_rows: list[dict[str, Any]] = []
     if check_team:
@@ -1103,6 +1116,27 @@ async def _team_sections(
             for r in await session.execute(sa.text(q.TEAM_SEATS), binds)
         ]
         if seat_rows:
+            map_rows = [
+                dict(r._mapping)
+                for r in await session.execute(sa.text(q.TEAM_SEAT_MAPS), binds)
+            ]
+            candidates = {
+                k for k, opt in team_options.items() if "configuration" in opt
+            }
+            if len(candidates) >= 2:
+                # Keep whole lineups so mixed setups remain detectable.
+                configs, trials = [], []
+                for key, trial in zip(binds["configs"], binds["trials"], strict=True):
+                    if key in candidates:
+                        configs.append(key)
+                        trials.append(trial)
+                match_rows = [
+                    dict(r._mapping)
+                    for r in await session.execute(
+                        sa.text(q.TEAM_MATCH_INPUTS),
+                        {"configs": configs, "trials": trials},
+                    )
+                ]
             role_rows = [
                 dict(r._mapping)
                 for r in await session.execute(sa.text(q.TEAM_ROLES), binds)
@@ -1126,6 +1160,9 @@ async def _team_sections(
         build_team_sections,
         configs_meta=chosen["meta"],
         team_options=team_options,
+        values=values,
+        map_rows=map_rows,
+        match_rows=match_rows,
         seat_rows=seat_rows,
         role_rows=role_rows,
         task_rows=task_rows,
@@ -1257,6 +1294,7 @@ async def _document(
         team_sections = await _team_sections(
             session,
             chosen,
+            values=values,
             has_team_tag=has_team_tag,
             has_steps=has_steps,
         )
@@ -1269,6 +1307,7 @@ async def _document(
                 document["workflow_modes"] = team_sections["workflow_modes"]
             if team_sections["team_seats"]:
                 document["team_seats"] = team_sections["team_seats"]
+                document[TEAM_COMPARISONS] = True
             if team_sections["team_roles"]:
                 document["team_roles"] = team_sections["team_roles"]
             if team_sections["team_seat_tasks"]:
@@ -2977,6 +3016,7 @@ BOARD_SECTIONS = (
 #: Marks a board whose Tools called averages by task (STA-1307). Not one of
 #: `BOARD_SECTIONS`: a board without it is wrong only where repeats are uneven.
 TOOLS_BY_TASK = "tools_by_task"
+TEAM_COMPARISONS = "team_comparisons"
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
@@ -3039,10 +3079,13 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             sa.not_(AnalyzeBoardPart.content["metrics"].contains(medians)),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unlisted),
             sa.and_(~AnalyzeBoardPart.content.has_key(TOOLS_BY_TASK), uneven.exists()),
-            # Rebuild boards that stored seats before the cross-lineup rollup existed.
+            # Seat parts built before roles or named calls need one rebuild.
             sa.and_(
                 holding(AnalyzeBoardPart.board_id, TEAM_SEATS_PART),
-                ~holding(AnalyzeBoardPart.board_id, TEAM_ROLES_PART),
+                sa.or_(
+                    ~holding(AnalyzeBoardPart.board_id, TEAM_ROLES_PART),
+                    ~AnalyzeBoardPart.content.has_key(TEAM_COMPARISONS),
+                ),
             ),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
