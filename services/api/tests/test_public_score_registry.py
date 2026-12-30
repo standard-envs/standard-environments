@@ -554,7 +554,7 @@ def test_tau_long_telecom_id_keeps_its_hash_and_unknown_keys_pass_through(
         ]["per_model_scores"]["org/model-a"]
         == 1.0
     )
-    assert records["9999airline"]["per_model_scores"]["org/model-a"] == 0.0
+    assert records["9999"]["per_model_scores"]["org/model-a"] == 0.0
 
 
 def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:

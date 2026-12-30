@@ -1,12 +1,4 @@
-"""Dev source_task_id spellings for the tau2 trajectory tasks.
-
-Generated from the 20 trajectory files that carry meta.task_id, with the
-slug rule in archipelago-to-harbor scripts/generate_tau2_bench_tasks.py
-(slug_of): lowercase, non-alphanumerics to dashes, and a sha1 suffix once
-the slug passes 96 characters. Each key joins meta.task_id and task_name
-with a bar, the field map's task_id_from order. Shared by tau2-bench-v2
-and tau3-bench.
-"""
+"""Dev source_task_id spellings for the tau2 and tau3 trajectory tasks."""
 
 TAU_TASKS = {
     "0|airline": "airline-0",
