@@ -571,3 +571,30 @@ def test_astra_does_not_borrow_anthropic_or_bedrock_fallback(model: str) -> None
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "anthropic.",
+        "us.anthropic.",
+        "global.anthropic.",
+        "anthropic/",
+        "bedrock/",
+        "bedrock/us.anthropic.",
+    ],
+)
+@pytest.mark.parametrize(
+    "qualified",
+    ["openai/gpt-6.3-astra", "gemini/gemini-helium", "vertex_ai/gemini-helium"],
+)
+def test_anthropic_fallback_cannot_borrow_qualified_model_prices(
+    prefix: str, qualified: str
+) -> None:
+    """Anthropic and Bedrock prefixes cannot borrow another provider's price."""
+    assert (
+        live_cost.estimate_live_cost(
+            f"{prefix}{qualified}", {"input_tokens": 1000, "output_tokens": 100}
+        )
+        is None
+    )

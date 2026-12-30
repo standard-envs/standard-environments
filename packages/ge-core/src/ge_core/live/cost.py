@@ -67,6 +67,11 @@ _GEMINI_API_SCHEME = "gemini-api://"
 _BEDROCK_REGIONS = ("us", "eu", "apac", "au", "jp", "ca", "in")
 
 
+def _anthropic_fallback(model_name: str) -> _TokenPrices | None:
+    """Look up an unqualified Anthropic fallback without crossing providers."""
+    return _CURRENT_MODEL_PRICES.get(model_name) if "/" not in model_name else None
+
+
 def _current_model_price(model_name: str) -> _TokenPrices | None:
     """A published price for a current model the bundled list lacks, or none."""
     direct = _CURRENT_MODEL_PRICES.get(model_name)
@@ -78,7 +83,7 @@ def _current_model_price(model_name: str) -> _TokenPrices | None:
         and region in (*_BEDROCK_REGIONS, "global")
         and rest.startswith("anthropic.")
     ):
-        base = _CURRENT_MODEL_PRICES.get(rest.removeprefix("anthropic."))
+        base = _anthropic_fallback(rest.removeprefix("anthropic."))
         if base is not None:
             if region in _BEDROCK_REGIONS:
                 return (
@@ -91,7 +96,8 @@ def _current_model_price(model_name: str) -> _TokenPrices | None:
             return base
     bare = model_name.removeprefix("anthropic.")
     if bare != model_name:
-        return _CURRENT_MODEL_PRICES.get(bare)
+        return _anthropic_fallback(bare)
+    # Review: anthropic.gpt-6.3-astra returns above; the table has no bare Astra row.
     return _CURRENT_MODEL_PRICES.get(f"openai/{model_name}")
 
 

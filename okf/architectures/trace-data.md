@@ -2246,7 +2246,8 @@ The bundled list wins for every other model it has, so `gemini/gemini-4-argon` k
 LiteLLM 1.112.9's $2/$10/$0.10 per 1M promotional rate rather than Vertex AI's
 $4/$20/$0.20 rate starting 2026-12-01. The `us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and
 `in.` Bedrock forms are 1.1x and `global.` and the plain `anthropic.` and `anthropic/` forms are
-1x, as the bundled list prices Sonnet 5.5 and Haiku 5.5. AWS's Bedrock offer file of that day
+1x, as the bundled list prices Sonnet 5.5 and Haiku 5.5. Anthropic and Bedrock fallback
+names cannot use a different provider's qualified model key. AWS's Bedrock offer file of that day
 lists no Claude 5 model, so the Bedrock rows rest on those two sources. A user step costs
 nothing. An agent step whose built token counts are all zero costs nothing, whatever the
 model. One step whose model or usage has no price, or a total that is not finite, clears the
