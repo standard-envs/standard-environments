@@ -21,10 +21,14 @@ from sqlglot import exp
 from ge_api.db.tables import (
     AnalyzeBoardGrant,
     AnalyzeBoardState,
+    AnalyzeDatasetJudgeStats,
+    AnalyzeDatasetModelStats,
+    AnalyzeDatasetStats,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
     AnalyzeModelStats,
     CustomBenchmark,
+    LeaderboardGroup,
     LeaderboardModelSettings,
     Organization,
     PublicAnalyzeArchive,
@@ -157,7 +161,7 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
     async def execute(statement: Any) -> list[tuple[Any, ...]]:
         """Select audiences from the benchmark and its sharing records."""
         columns = statement.column_descriptions
-        if columns[0]["expr"] is AnalyzeModelStats:
+        if columns[0]["expr"] is not AnalyzeGroupStats:
             return []
         flags = [c["expr"] for c in columns[3:]]
         return [
@@ -345,11 +349,19 @@ async def test_authorized_answers_model_board_and_pending_partition(
 
     async def execute(statement: Any) -> list[tuple[Any, ...]]:
         """Return group or model row tuples matching the parameterized case."""
-        is_model = "analyze_model_stats" in str(statement)
+        text = str(statement)
         if case.startswith("pending_partition"):
-            return [] if is_model else [(requested, benchmark, owner, False, False)]
+            return (
+                [(requested, benchmark, owner, False, False)]
+                if "analyze_group_stats" in text
+                else []
+            )
         shared = case == "shared_model"
-        return [(model, benchmark, owner, shared, shared)] if is_model else []
+        return (
+            [(model, benchmark, owner, shared, shared)]
+            if "analyze_model_stats" in text
+            else []
+        )
 
     async def get(table: Any, key: Any) -> Any:
         """Supply setup/model rows for model cases and None for removed setup."""
@@ -582,7 +594,7 @@ async def test_seed_missing_authorized_asks_queues_live_untracked_boards() -> No
     assert sql.startswith("INSERT INTO public_analyze_asks (board_id)")
     assert "analyze_group_stats" in sql and "analyze_model_stats" in sql
     assert "WHERE b.deletion_started_at IS NULL" in sql
-    assert "FROM public_analyze_boards p WHERE p.board_id = m.board_id" in sql
+    assert "FROM public_analyze_boards p WHERE p.board_id = cb.board_id" in sql
     assert "FROM analyze_board_grants g WHERE g.board_id = m.board_id" in sql
     assert "FROM analyze_board_states s WHERE s.board_id = m.board_id" in sql
     assert sql.endswith("ON CONFLICT DO NOTHING")
@@ -1505,3 +1517,354 @@ async def test_drain_multipass_state_machine(
     assert set(store["grant_states"]) == {(board_id, EVIDENCE_KEY)}
     assert not store["asks"]
     assert await board_keys.drain_public_asks(factory) == (False, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "public_group",
+        "custom_group",
+        "custom_group_inactive",
+        "public_group_signed_in_hidden_task",
+        "public_setup_task_visibility",
+        "custom_setup",
+    ],
+)
+async def test_authorized_answers_computes_dataset_group_and_setup_grants(
+    case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dataset boards emit `owner_kind='dataset'` grants: admin (2) + signed-in (5)
+    for public groups/setups and creator (1) alone for custom groups/setups."""
+    now = datetime.now(UTC)
+    dataset_id, group_id, setup_id = uuid4(), uuid4(), uuid4()
+    board_id, judge_id, trial_id, task_id = uuid4(), uuid4(), uuid4(), uuid4()
+    creator = User(
+        user_id="creator",
+        role=Role.CONTRIBUTOR,
+        is_active=case != "custom_group_inactive",
+    )
+    is_setup = case in {"public_setup_task_visibility", "custom_setup"}
+    is_custom = case in {"custom_group", "custom_group_inactive", "custom_setup"}
+    kind = "custom" if is_custom else "public"
+    group_row = LeaderboardGroup(
+        id=uuid4(),
+        group_id=group_id,
+        dataset_id=dataset_id,
+        kind=kind,
+        created_by=creator.user_id if is_custom else None,
+        position=0,
+        definition={
+            "name": "Dataset group",
+            "task_families": {str(task_id): ["o", "n"]},
+        },
+    )
+    setup_row = LeaderboardModelSettings(
+        id=setup_id,
+        dataset_id=dataset_id,
+        kind=kind,
+        created_by=creator.user_id if is_custom else None,
+        definition={"groups": []},
+    )
+    board_row: Any = (
+        AnalyzeDatasetModelStats(
+            settings_id=setup_id,
+            dataset_id=dataset_id,
+            board_id=board_id,
+            trial_ids=[trial_id],
+            run_group_ids=[],
+            task_ids=[task_id],
+            computed_at=now,
+        )
+        if is_setup
+        else AnalyzeDatasetStats(
+            dataset_id=dataset_id,
+            group_id=group_id,
+            partition_id="",
+            board_id=board_id,
+            trial_ids=[trial_id],
+            run_group_ids=[],
+            task_ids=[task_id],
+            computed_at=now,
+        )
+    )
+    judge_row = AnalyzeDatasetJudgeStats(
+        dataset_id=dataset_id,
+        board_id=judge_id,
+        trial_ids=[trial_id],
+        run_group_ids=[],
+        computed_at=now,
+    )
+
+    async def execute(statement: Any, *_args: Any) -> Any:
+        """Return only the active dataset group or model setup row."""
+        text = str(statement)
+        if "FROM analyze_dataset_stats" in text and not is_setup:
+            return [(board_row, group_row, creator if is_custom else None)]
+        if "FROM analyze_dataset_model_stats" in text and is_setup:
+            return [(board_row, setup_row, creator if is_custom else None)]
+        return []
+
+    async def get_row(table: Any, key: Any) -> Any:
+        """Return the dataset judge row for group reads."""
+        if table is AnalyzeDatasetJudgeStats and key == dataset_id:
+            return judge_row
+        return None
+
+    async def fake_readable_group(_s: Any, ds: Any, viewer: Any, gid: Any) -> Any:
+        """Mirror `readable_group` access: public for all, custom for creator only."""
+        if ds != dataset_id or gid != group_id:
+            return None
+        if group_row.kind == "public" or group_row.created_by == viewer.user_id:
+            return group_row
+        return None
+
+    async def fake_hidden(_s: Any, viewer: Any, _trials: Any, held: Any) -> Any:
+        """Simulate a task hidden from non-admin signed-in readers."""
+        assert held is None
+        if case == "public_group_signed_in_hidden_task" and not viewer.is_admin:
+            return ({task_id: "hidden task 1"}, {})
+        return ({}, {})
+
+    async def fake_every_task(_s: Any, viewer: Any, _tasks: Any) -> bool:
+        """Simulate a selected setup task visible only to admins."""
+        return not (case == "public_setup_task_visibility" and not viewer.is_admin)
+
+    _status_inputs(monkeypatch, board_id)
+    monkeypatch.setattr(analyze_stats, "readable_group", fake_readable_group)
+    monkeypatch.setattr(
+        analyze_stats,
+        "_partition_rows",
+        AsyncMock(return_value=([board_row], False)),
+    )
+    monkeypatch.setattr(
+        analyze_stats, "trial_set_readable", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(analyze_stats, "_hidden_tasks", fake_hidden)
+    monkeypatch.setattr(analyze_stats, "viewer_sees_every_task", fake_every_task)
+    intrinsic = AsyncMock(wraps=analyze_stats._intrinsic_status)
+    monkeypatch.setattr(analyze_stats, "_intrinsic_status", intrinsic)
+    session = MagicMock(spec=AsyncSession)
+    session.execute = AsyncMock(side_effect=execute)
+    session.get = AsyncMock(side_effect=get_row)
+    session.scalars = AsyncMock(return_value=[task_id])
+
+    grants, states = await authorized_analyze_grants.authorized_answers(
+        session, [board_id]
+    )
+    if case == "public_group":
+        assert {
+            (g.key, g.priority, g.owner_kind, g.owner_id, g.is_default) for g in grants
+        } == {
+            (EVIDENCE_KEY, 2, "dataset", dataset_id, True),
+            (SIGNED_IN_KEY, 5, "dataset", dataset_id, True),
+        }
+        assert all(g.judge_board_id == judge_id for g in grants)
+        assert not states
+        assert intrinsic.await_count == 1
+    elif case == "custom_group":
+        assert [
+            (g.key, g.priority, g.owner_kind, g.owner_id, g.is_default) for g in grants
+        ] == [("user:creator", 1, "dataset", dataset_id, True)]
+        assert not states
+    elif case == "custom_group_inactive":
+        assert not grants and not states
+    elif case == "public_group_signed_in_hidden_task":
+        assert [(g.key, g.priority) for g in grants] == [(EVIDENCE_KEY, 2)]
+        assert [(s.key, s.priority, s.waiting, s.owner_kind) for s in states] == [
+            (SIGNED_IN_KEY, 5, False, "dataset")
+        ]
+    elif case == "public_setup_task_visibility":
+        assert [(g.key, g.priority, g.settings_id, g.is_default) for g in grants] == [
+            (EVIDENCE_KEY, 2, setup_id, False)
+        ]
+        assert [(s.key, s.priority, s.settings_id, s.waiting) for s in states] == [
+            (SIGNED_IN_KEY, 5, setup_id, False)
+        ]
+    elif case == "custom_setup":
+        assert [(g.key, g.priority, g.owner_kind, g.settings_id) for g in grants] == [
+            ("user:creator", 1, "dataset", setup_id)
+        ]
+        assert not states
+
+
+@pytest.mark.asyncio
+async def test_dataset_authorized_answers_judge_drop_auto_and_orphan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dataset grants drop unreadable judge pairings, serve automatic groups without a
+    saved row, and emit nothing for orphaned boards of deleted non-automatic groups."""
+    from ge_api.services.dataset_groups import automatic_group_id
+
+    now = datetime.now(UTC)
+    dataset_id = uuid4()
+    auto_group_id = automatic_group_id(dataset_id)
+    orphan_group_id = uuid4()
+    auto_board_id, orphan_board_id = uuid4(), uuid4()
+    judge_id = uuid4()
+    main_trial, judge_trial, task_id = uuid4(), uuid4(), uuid4()
+    auto_row = AnalyzeDatasetStats(
+        dataset_id=dataset_id,
+        group_id=auto_group_id,
+        partition_id="",
+        board_id=auto_board_id,
+        trial_ids=[main_trial],
+        run_group_ids=[],
+        task_ids=[task_id],
+        computed_at=now,
+    )
+    orphan_row = AnalyzeDatasetStats(
+        dataset_id=dataset_id,
+        group_id=orphan_group_id,
+        partition_id="",
+        board_id=orphan_board_id,
+        trial_ids=[main_trial],
+        run_group_ids=[],
+        task_ids=[task_id],
+        computed_at=now,
+    )
+    judge_row = AnalyzeDatasetJudgeStats(
+        dataset_id=dataset_id,
+        board_id=judge_id,
+        trial_ids=[judge_trial],
+        run_group_ids=[],
+        computed_at=now,
+    )
+    auto_group = LeaderboardGroup(
+        id=uuid4(),
+        group_id=auto_group_id,
+        dataset_id=dataset_id,
+        kind="public",
+        system_key="automatic",
+        created_by=None,
+        position=-1,
+        definition={"name": "All runs", "task_families": {str(task_id): ["o", "n"]}},
+    )
+
+    async def execute(statement: Any, *_args: Any) -> Any:
+        """Return both the unpersisted automatic group board and an orphaned board."""
+        if "FROM analyze_dataset_stats" in str(statement):
+            return [(auto_row, None, None), (orphan_row, None, None)]
+        return []
+
+    async def fake_trial_set_readable(_s: Any, viewer: Any, trials: Any) -> bool:
+        """Hide judge_trial from signed-in viewers while keeping main_trial readable."""
+        return viewer.is_admin or judge_trial not in trials
+
+    _status_inputs(monkeypatch, auto_board_id)
+    monkeypatch.setattr(
+        analyze_stats,
+        "readable_group",
+        AsyncMock(return_value=auto_group),
+    )
+    monkeypatch.setattr(
+        analyze_stats,
+        "_partition_rows",
+        AsyncMock(return_value=([auto_row], False)),
+    )
+    monkeypatch.setattr(analyze_stats, "trial_set_readable", fake_trial_set_readable)
+    monkeypatch.setattr(
+        analyze_stats, "_hidden_tasks", AsyncMock(return_value=({}, {}))
+    )
+    session = MagicMock(spec=AsyncSession)
+    session.execute = AsyncMock(side_effect=execute)
+    session.get = AsyncMock(return_value=judge_row)
+    session.scalars = AsyncMock(return_value=[task_id])
+
+    grants, states = await authorized_analyze_grants.authorized_answers(
+        session, [auto_board_id, orphan_board_id]
+    )
+    assert not states
+    by_key = {g.key: g for g in grants}
+    assert set(by_key) == {EVIDENCE_KEY, SIGNED_IN_KEY}
+    assert by_key[EVIDENCE_KEY].board_id == auto_board_id
+    assert by_key[EVIDENCE_KEY].judge_board_id == judge_id
+    assert by_key[SIGNED_IN_KEY].judge_board_id is None
+
+
+def test_dataset_migration_triggers_discovery_seed_and_downgrade_roundtrip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dataset migration installs rebuild triggers, scopes group invalidation per
+    dataset group, adds dataset discovery in pass five, seeds asks, and downgrades."""
+    from alembic import op
+
+    path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/20261230_dataset_analyze_board_grants.py"
+    )
+    mod = run_path(str(path))
+    up_sql: list[str] = []
+    monkeypatch.setattr(op, "execute", up_sql.append)
+    mod["upgrade"]()
+    joined_up = "\n".join(up_sql)
+    assert "SET LOCAL lock_timeout = '2s'" in up_sql[0]
+    for table in (
+        "analyze_dataset_stats",
+        "analyze_dataset_judge_stats",
+        "analyze_dataset_model_stats",
+    ):
+        assert f"CREATE OR REPLACE FUNCTION pa_{table}()" in joined_up
+        for ev in ("insert", "delete", "update", "truncate"):
+            assert f"CREATE TRIGGER pa_{ev}_{table} " in joined_up
+    lg_fn = next(s for s in up_sql if "FUNCTION pa_leaderboard_groups()" in s)
+    assert (
+        "CASE WHEN dataset_id IS NOT NULL "
+        "THEN md5(dataset_id::text || '/' || group_id::text)::uuid END" in lg_fn
+    )
+    assert (
+        "CASE WHEN dataset_id IS NOT NULL AND kind = 'public' "
+        "THEN md5('dataset_auto/' || dataset_id::text)::uuid END" in lg_fn
+    )
+    settle_fn = next(s for s in up_sql if "FUNCTION settle_public_analyze()" in s)
+    assert "FROM analyze_dataset_stats d" in settle_fn
+    assert "FROM analyze_dataset_model_stats dm" in settle_fn
+    assert settle_fn.count("'org_member:%'") == 3
+    assert "'member:%'" not in settle_fn
+    seed_sql = up_sql[-1]
+    assert "INSERT INTO public_analyze_asks (board_id)" in seed_sql
+    assert "analyze_dataset_stats" in seed_sql
+    assert "analyze_dataset_model_stats" in seed_sql
+    assert "ON CONFLICT DO NOTHING" in seed_sql
+
+    down_sql: list[str] = []
+    monkeypatch.setattr(op, "execute", down_sql.append)
+    mod["downgrade"]()
+    joined_down = "\n".join(down_sql)
+    for table in (
+        "analyze_dataset_stats",
+        "analyze_dataset_judge_stats",
+        "analyze_dataset_model_stats",
+    ):
+        assert f"DROP FUNCTION pa_{table}()" in joined_down
+        for ev in ("insert", "delete", "update", "truncate"):
+            assert f"DROP TRIGGER pa_{ev}_{table} ON {table}" in joined_down
+    assert "FROM analyze_dataset_stats d" not in next(
+        s for s in down_sql if "FUNCTION settle_public_analyze()" in s
+    )
+
+
+def test_dataset_inputs_versions_and_startup_seed_cover_dataset_boards() -> None:
+    """`board_inputs`, `_versions`, and `_SEED_MISSING_ASKS` all include dataset
+    group, judge, and model setup tables with custom-creator and auto watches."""
+    inputs_sql = " ".join(public_analyze_inputs._INPUTS.split())
+    assert (
+        "FROM analyze_dataset_stats d LEFT JOIN analyze_dataset_judge_stats j"
+        in inputs_sql
+    )
+    assert (
+        "FROM analyze_dataset_model_stats WHERE board_id = ANY(:boards)" in inputs_sql
+    )
+    assert "md5('dataset_auto/' || b.dataset_id::text)::uuid" in inputs_sql
+    assert "g.kind = 'custom' AND g.created_by IS NOT NULL" in inputs_sql
+    assert "s.kind = 'custom' AND s.created_by IS NOT NULL" in inputs_sql
+
+    versions_sql = str(board_keys._versions([uuid4()]))
+    assert "analyze_dataset_stats" in versions_sql
+    assert "analyze_dataset_judge_stats" in versions_sql
+    assert "analyze_dataset_model_stats" in versions_sql
+
+    seed_sql = " ".join(authorized_analyze_grants._SEED_MISSING_ASKS.split())
+    assert "FROM analyze_dataset_stats" in seed_sql
+    assert "FROM analyze_dataset_model_stats" in seed_sql
+    assert "JOIN canonical_dataset_publications dp USING (dataset_id)" in seed_sql

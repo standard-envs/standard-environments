@@ -395,3 +395,153 @@ async def test_empty_keys_short_circuit_authorized_lookup(
     )
     assert found == _stored()
     assert session.statements == []
+
+
+async def test_dataset_status_reads_authorized_grant_in_priority_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dataset status reads query `owner_kind='dataset'` in `(priority, key)` order."""
+    dataset_id = uuid4()
+    stored = _stored()
+    monkeypatch.setattr(
+        analyze_stats,
+        "viewer_run_keys",
+        AsyncMock(return_value=["audience:signed_in", "audience:evidence"]),
+    )
+    checked = AsyncMock()
+    monkeypatch.setattr(analyze_stats, "_checked_dataset_board", checked)
+    monkeypatch.setattr(
+        analyze_stats,
+        "_replication",
+        AsyncMock(side_effect=lambda _s, _p, s, **_kw: {**s, "replicated": True}),
+    )
+    session = _session([(stored, None, False)])
+    found = await analyze_stats.read_dataset_status(
+        session, ADMIN, dataset_id, GROUP, "", include_pending=True
+    )
+    assert found["board_id"] == str(BOARD)
+    assert found["replicated"] is True
+    checked.assert_not_awaited()
+    sql = _sql(session.statements[0])
+    assert "analyze_board_grants.owner_kind = 'dataset'" in sql
+    assert f"analyze_board_grants.owner_id = '{dataset_id}'" in sql
+    assert (
+        "ORDER BY analyze_board_grants.priority ASC, analyze_board_grants.key ASC"
+        in sql
+    )
+
+
+async def test_dataset_document_splices_stored_grant_without_checked_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dataset board reads splice `owner_kind='dataset'` grant status and part texts."""
+    dataset_id = uuid4()
+    stored = _stored()
+    texts = _texts(_document())
+    monkeypatch.setattr(
+        analyze_stats,
+        "viewer_run_keys",
+        AsyncMock(return_value=["audience:signed_in"]),
+    )
+    checked = AsyncMock()
+    monkeypatch.setattr(analyze_stats, "_checked_dataset_board", checked)
+    rows = [
+        (None, None, json.dumps(stored)),
+        *[(BOARD, part, body) for part, body in texts],
+        *[(JUDGE, part, body) for part, body in texts],
+    ]
+    session = _session(rows)
+    body = await analyze_stats.read_dataset_stats(session, OWNER, dataset_id, GROUP, "")
+    parsed = _loads(body.decode())
+    assert parsed["board_id"] == str(BOARD)
+    expected = assemble([(part, json.loads(text)) for part, text in texts])
+    expected["stats"].update(
+        {k: stored[k] for k in ("regrades", "judging", "invented_claims")}
+    )
+    assert parsed["board"] == expected
+    assert parsed["judge"] == assemble(
+        [(part, json.loads(text)) for part, text in texts]
+    )
+    checked.assert_not_awaited()
+    sql = _sql(session.statements[0])
+    assert "analyze_board_grants.owner_kind = 'dataset'" in sql
+
+
+async def test_dataset_status_pending_isolates_other_users_custom_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unanswered dataset default checks `readable_group` before reading asks, so a
+    non-creator never receives `pending` for another user's custom group."""
+    dataset_id = uuid4()
+    picked = SimpleNamespace(board_id=BOARD)
+    monkeypatch.setattr(
+        analyze_stats,
+        "viewer_run_keys",
+        AsyncMock(return_value=["audience:signed_in", f"user:{SHAREE.user_id}"]),
+    )
+    monkeypatch.setattr(analyze_stats, "readable_group", AsyncMock(return_value=None))
+    checked = AsyncMock(
+        side_effect=analyze_stats.AnalyzeStatsUnavailable("no such leaderboard group")
+    )
+    monkeypatch.setattr(analyze_stats, "_checked_dataset_board", checked)
+    session = _session([(None, None, False)])
+    with pytest.raises(
+        analyze_stats.AnalyzeStatsUnavailable, match="no such leaderboard group"
+    ):
+        await analyze_stats.read_dataset_status(
+            session, SHAREE, dataset_id, GROUP, "", include_pending=True
+        )
+    assert len(session.statements) == 1
+
+    # Public group with an active ask returns pending when opted in.
+    public_group = SimpleNamespace(kind="public")
+    monkeypatch.setattr(
+        analyze_stats, "readable_group", AsyncMock(return_value=public_group)
+    )
+    monkeypatch.setattr(
+        analyze_stats, "dataset_partition", AsyncMock(return_value=(picked, False))
+    )
+    session_pub = _session([(None, None, False)], [(True,)])
+    found = await analyze_stats.read_dataset_status(
+        session_pub, SHAREE, dataset_id, GROUP, "", include_pending=True
+    )
+    assert found == {"kind": "pending"}
+    assert f"public_analyze_asks.board_id IN ('{BOARD}')" in _sql(
+        session_pub.statements[1]
+    )
+
+
+async def test_dataset_status_http_route_forwards_include_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`GET /datasets/{id}/analyze/status?include_pending=true` returns pending JSON."""
+    import httpx
+    from fastapi import FastAPI
+
+    from ge_api.deps import get_current_user, get_session
+    from ge_api.routers import datasets
+
+    dataset_id = uuid4()
+    session = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace()))
+    read = AsyncMock(return_value={"kind": "pending"})
+    monkeypatch.setattr(datasets, "read_dataset_status", read)
+    app = FastAPI()
+    app.include_router(datasets.router)
+    app.dependency_overrides[get_current_user] = lambda: OWNER
+
+    async def _db():
+        """Yield mocked session."""
+        yield session
+
+    app.dependency_overrides[get_session] = _db
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        resp = await client.get(
+            f"/datasets/{dataset_id}/analyze/status",
+            params={"group_id": str(GROUP), "include_pending": "true"},
+        )
+    assert resp.status_code == 200
+    assert resp.json() == {"kind": "pending"}
+    assert read.await_args is not None
+    assert read.await_args.kwargs["include_pending"] is True

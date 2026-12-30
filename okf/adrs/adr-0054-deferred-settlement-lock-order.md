@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/services/stored_dataset_round_withdrawal.py"
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
+  - "services/api/migrations/versions/20261230_dataset_analyze_board_grants.py"
 related:
   - "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
@@ -88,7 +89,9 @@ later locks and writes, breaking the commit-end lock order.
      `analyze_board_grants`, deletes asked boards' denied outcomes (revision `1e2ab0933b2e`),
      swaps grants changed only by a rebuild for `waiting=true` outcomes (revision `5b0e71c4da92`),
      applies selective archive withdrawal through `public_analyze_archives` while skipping
-     `deletion_started_at IS NOT NULL` discovery (revision `1034a9c2e4f1`), and records requests.
+     `deletion_started_at IS NOT NULL` discovery (revision `1034a9c2e4f1`), discovers published
+     dataset boards (`analyze_dataset_stats`, `analyze_dataset_model_stats`) alongside custom
+     boards (revision `1034d4a7c8b2`), and records requests.
      The worker takes this lock only for registration and publication after its source reads.
      Neither path writes earlier sources or locks their rows. See
      [ADR-0061](adr-0061-public-analyze-boards.md) and

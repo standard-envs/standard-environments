@@ -460,6 +460,40 @@ it("clears an obsolete public withdrawal once an authorized replacement grant ar
   expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
 });
 
+it("reads authorized grants directly with ownerKind='dataset' for dataset boards, without opening public queries", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
+  const dataset = "c01beb85-f6c3-41d8-969c-cd36a344ef8e", group = "aaaaaaaa-0000-4000-8000-000000000000";
+  /** Format one grant or state answer for assertion. */
+  const said = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest"
+    : typeof answer === "object" && answer && "zeroReadRevokedAt" in answer ? "revoked" : JSON.stringify(answer));
+  /** Probe `useZeroAnalyzeGrant` for a dataset group source. */
+  function Probe() {
+    const { grant, state, withdrawn } = useZeroAnalyzeGrant({ kind: "dataset", id: dataset, groupId: group, partitionId: "" }, true);
+    return <><span data-testid="grant">{said(grant)}</span><span data-testid="state">{said(state)}</span><span data-testid="withdrawn">{String(Boolean(withdrawn))}</span></>;
+  }
+  const part = { boardId: "b1", part: '["board"]', digest: "d", content: { cells: [], first_view: {} } };
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(sync.queries).toEqual([
+    { grantView: { ownerKind: "dataset", ownerId: dataset, groupId: group, partitionId: null } },
+    { grantState: { ownerKind: "dataset", ownerId: dataset, groupId: group, partitionId: null } },
+  ]);
+  act(() => {
+    sync.listeners[0]({ boardId: "b1", key: "audience:signed_in", priority: 5, status: { board_id: "b1", judge_board_id: null }, parts: [part], judgeParts: [] }, "complete");
+    sync.listeners[1](undefined, "complete");
+  });
+  expect(screen.getByTestId("grant")).toHaveTextContent('"channel":"authorized"');
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("false");
+  // Rebuild swaps grant for waiting=true state, then withdrawal drops both.
+  act(() => {
+    sync.listeners[0](undefined, "complete");
+    sync.listeners[1]({ boardId: "b1", key: "audience:signed_in", priority: 5, waiting: true }, "complete");
+  });
+  expect(screen.getByTestId("state")).toHaveTextContent('{"waiting":true}');
+  expect(screen.getByTestId("withdrawn")).toHaveTextContent("true");
+});
+
 it("returns a campaign's tiles once they arrive complete, and a revocation when they go", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));

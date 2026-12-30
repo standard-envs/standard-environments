@@ -164,7 +164,7 @@ it("reads a public dataset group's stored board from the dataset's own route", a
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK, groupId: "group", partitionId: null }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
-  expect(urls(fetchMock)).toEqual([apiUrl(`/datasets/${BENCHMARK}/analyze/status?group_id=group`), apiUrl(`/datasets/${BENCHMARK}/analyze?group_id=group`)]);
+  expect(urls(fetchMock)).toEqual([apiUrl(`/datasets/${BENCHMARK}/analyze/status?group_id=group&include_pending=true`), apiUrl(`/datasets/${BENCHMARK}/analyze?group_id=group`)]);
 });
 
 it("names a public board's failed read a dataset request when the server sends no detail", async () => {
@@ -1856,16 +1856,26 @@ const answer = (fetchMock: ReturnType<typeof serve>, body: unknown, status = 200
   fetchMock.mockImplementation(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 const SHARED_STATUS = apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}&include_pending=true`);
 
-it.each([
-  ["a dataset board", { kind: "dataset", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const],
-  ["a dataset board marked shared", { kind: "dataset", id: BENCHMARK, groupId: GROUP, partitionId: "", shared: true } as const],
-])("opens no grant read for %s", async (_name, source) => {
-  serve();
-  zero.shared = { grant: grant(), state: undefined };
-  render(sharedBoard(freshClient(), source));
-  await screen.findByRole("heading", { name: "Outcome and quality" });
-  expect(zero.sharedReads.length).toBeGreaterThan(0);
-  expect(zero.sharedReads.every((enabled) => !enabled)).toBe(true);
+it("draws a dataset board's authorized grant with zero REST calls, keeps charts on rebuild, and hides on withdrawal", async () => {
+  const datasetSource = { kind: "dataset", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const;
+  const datasetStatus = apiUrl(`/datasets/${BENCHMARK}/analyze/status?group_id=${GROUP}&include_pending=true`);
+  const fetchMock = serve({}, 404);
+  zero.shared = { grant: { ...grant(), channel: "authorized" }, state: undefined };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client, datasetSource));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(zero.sharedReads.some(Boolean)).toBe(true);
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: { waiting: true }, withdrawn: true };
+  rerender(sharedBoard(client, datasetSource));
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(screen.getByText("Scores are being recalculated; this board refreshes when the new statistics are stored.")).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+  zero.shared = { grant: { zeroReadRevokedAt: 2 }, state: undefined, withdrawn: true };
+  rerender(sharedBoard(client, datasetSource));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  expect((await screen.findByRole("alert")).textContent).toBe("no statistics stored for this group yet");
+  expect(urls(fetchMock)).toEqual([datasetStatus]);
 });
 
 it("draws a private custom benchmark's authorized grant with zero REST calls, keeps charts on rebuild, and hides on withdrawal", async () => {

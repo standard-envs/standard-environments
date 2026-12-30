@@ -7,7 +7,14 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import AnalyzeGroupStats, AnalyzeModelStats, CustomBenchmark
+from ge_api.db.tables import (
+    AnalyzeDatasetModelStats,
+    AnalyzeDatasetStats,
+    AnalyzeGroupStats,
+    AnalyzeModelStats,
+    CanonicalDatasetPublication,
+    CustomBenchmark,
+)
 from ge_api.services.run_group_membership import MEMBERSHIP_TABLES
 
 #: Every membership can supply shared evidence to a descendant of its job.
@@ -22,15 +29,26 @@ _MEMBERSHIPS = " UNION ALL ".join(
 _INPUTS = f"""
 WITH RECURSIVE
 boards AS (
-    SELECT g.board_id, g.benchmark_id, j.board_id judge_id,
+    SELECT g.board_id, g.benchmark_id, NULL::uuid dataset_id, j.board_id judge_id,
            g.trial_ids || j.trial_ids trials, g.run_group_ids || j.run_group_ids runs,
            g.group_id, NULL::uuid settings_id, g.task_ids
     FROM analyze_group_stats g LEFT JOIN analyze_judge_stats j USING (benchmark_id)
     WHERE g.board_id = ANY(:boards)
     UNION ALL
-    SELECT board_id, benchmark_id, NULL, trial_ids, run_group_ids, NULL,
-           settings_id, task_ids
+    SELECT board_id, benchmark_id, NULL::uuid, NULL::uuid, trial_ids, run_group_ids,
+           NULL::uuid, settings_id, task_ids
     FROM analyze_model_stats WHERE board_id = ANY(:boards)
+    UNION ALL
+    SELECT d.board_id, NULL::uuid, d.dataset_id, j.board_id judge_id,
+           d.trial_ids || j.trial_ids trials, d.run_group_ids || j.run_group_ids runs,
+           d.group_id, NULL::uuid settings_id, d.task_ids
+    FROM analyze_dataset_stats d
+    LEFT JOIN analyze_dataset_judge_stats j USING (dataset_id)
+    WHERE d.board_id = ANY(:boards)
+    UNION ALL
+    SELECT board_id, NULL::uuid, dataset_id, NULL::uuid, trial_ids, run_group_ids,
+           NULL::uuid, settings_id, task_ids
+    FROM analyze_dataset_model_stats WHERE board_id = ANY(:boards)
 ),
 covered AS (SELECT board_id, unnest(trials) trial_id FROM boards),
 roots AS (
@@ -97,6 +115,9 @@ named AS (
     UNION SELECT b.board_id, jsonb_array_elements_text(g.definition->'task_ids')::uuid
     FROM boards b JOIN leaderboard_groups g ON g.custom_benchmark_id=b.benchmark_id
         AND g.group_id=b.group_id
+    UNION SELECT b.board_id, jsonb_array_elements_text(g.definition->'task_ids')::uuid
+    FROM boards b JOIN leaderboard_groups g ON g.dataset_id=b.dataset_id
+        AND g.group_id=b.group_id
 ),
 origins(board_id, task_id) AS (
     SELECT * FROM named
@@ -128,14 +149,43 @@ grant_boards AS (
         SELECT 1 FROM analyze_board_states g
         WHERE g.board_id = b.board_id
     )
+    UNION ALL
+    SELECT b.board_id, g.created_by, NULL::uuid
+    FROM boards b
+    JOIN leaderboard_groups g
+      ON g.dataset_id = b.dataset_id AND g.group_id = b.group_id
+    WHERE b.dataset_id IS NOT NULL
+      AND g.kind = 'custom'
+      AND g.created_by IS NOT NULL
+    UNION ALL
+    SELECT b.board_id, s.created_by, NULL::uuid
+    FROM boards b
+    JOIN leaderboard_model_settings s ON s.id = b.settings_id
+    WHERE b.dataset_id IS NOT NULL
+      AND s.kind = 'custom'
+      AND s.created_by IS NOT NULL
 ),
 inputs(board_id, id) AS (
-    SELECT board_id, unnest(ARRAY[board_id, benchmark_id, judge_id, settings_id])
+    SELECT board_id,
+           unnest(ARRAY[board_id, benchmark_id, dataset_id, judge_id, settings_id])
     FROM boards
     UNION ALL SELECT board_id, md5('judge/' || benchmark_id::text)::uuid
-        FROM boards WHERE group_id IS NOT NULL
+        FROM boards WHERE benchmark_id IS NOT NULL AND group_id IS NOT NULL
     UNION ALL SELECT board_id, md5(benchmark_id::text || '/' || group_id::text)::uuid
-        FROM boards WHERE group_id IS NOT NULL
+        FROM boards WHERE benchmark_id IS NOT NULL AND group_id IS NOT NULL
+    UNION ALL SELECT board_id, md5('judge/' || dataset_id::text)::uuid
+        FROM boards WHERE dataset_id IS NOT NULL AND group_id IS NOT NULL
+    UNION ALL SELECT board_id, md5(dataset_id::text || '/' || group_id::text)::uuid
+        FROM boards WHERE dataset_id IS NOT NULL AND group_id IS NOT NULL
+    UNION ALL SELECT b.board_id, md5('dataset_auto/' || b.dataset_id::text)::uuid
+        FROM boards b
+        WHERE b.dataset_id IS NOT NULL AND b.group_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM leaderboard_groups lg
+              WHERE lg.dataset_id = b.dataset_id
+                AND lg.group_id = b.group_id
+                AND lg.system_key IS DISTINCT FROM 'automatic'
+          )
     UNION ALL SELECT board_id, md5(jsonb_build_array(t.org,t.name)::text)::uuid
         FROM named JOIN tasks t USING(task_id)
     UNION ALL SELECT board_id, trial_id FROM evidence
@@ -180,6 +230,10 @@ inputs(board_id, id) AS (
 )
 SELECT i.board_id, array_agg(DISTINCT i.id),
        EXISTS (SELECT 1 FROM grant_boards g WHERE g.board_id = i.board_id)
+       OR EXISTS (
+           SELECT 1 FROM boards b
+           WHERE b.board_id = i.board_id AND b.dataset_id IS NOT NULL
+       )
 FROM inputs i
 WHERE i.id IS NOT NULL GROUP BY i.board_id
 """
@@ -188,7 +242,7 @@ WHERE i.id IS NOT NULL GROUP BY i.board_id
 async def board_inputs(
     session: AsyncSession, board_ids: Collection[UUID]
 ) -> tuple[dict[UUID, set[UUID]], set[UUID]]:
-    """List watched inputs for live custom boards and which watch owner/org ids."""
+    """List watched inputs for live custom and dataset boards and grant watches."""
     named = sa.any_(uuid_array(board_ids))
     live = list(
         await session.scalars(
@@ -204,7 +258,16 @@ async def board_inputs(
                         CustomBenchmark.deletion_started_at.is_(None),
                     )
                     for table in (AnalyzeGroupStats, AnalyzeModelStats)
-                )
+                ),
+                *(
+                    sa.select(table.board_id)
+                    .join(
+                        CanonicalDatasetPublication,
+                        CanonicalDatasetPublication.dataset_id == table.dataset_id,
+                    )
+                    .where(table.board_id == named)
+                    for table in (AnalyzeDatasetStats, AnalyzeDatasetModelStats)
+                ),
             )
         )
     )

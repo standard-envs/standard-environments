@@ -95,6 +95,7 @@ covers:
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
   - "services/api/migrations/versions/20261230_shared_analyze_grants.py"
+  - "services/api/migrations/versions/20261230_dataset_analyze_board_grants.py"
   - "services/api/migrations/versions/20261130_analyze_board_keys.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
@@ -3687,14 +3688,23 @@ and public-proof-failed custom benchmarks:
   Pending `public_analyze_asks` lookups in `_authorized_status` run only when `include_pending=true`
   and `_authorized_grant_audience` matches a key for the non-deleting benchmark after owner
   exclusion. This includes a direct share and, while unarchived, the benchmark's organization.
-- In `web/src`, `boardJson` sends `include_pending=true` for all `source.kind === "custom"` status
-  reads; `useAnalyzeBoardStatus` calls `useZeroAnalyzeGrant(source, enabled && source.kind === "custom")`.
-  Live public benchmarks (`source.shared`) stay on `public_*` while pending, granted, or waiting, and
-  open `grant*` only once the public channel settles without a grant or `waiting=true` (keeping
-  `grantView`/`grantState` mounted across proof-failed public rebuilds when pass five deletes
-  `public_analyze_states(waiting=false)`). Non-public custom benchmarks open `grant*` directly, and
-  `useZeroLaterParts` reads `grantValues` when the grant came from the `"authorized"` channel. Dataset
-  sources (`source.kind === "dataset"`) open neither channel yet (`STA-1034-G4`).
+- In `web/src`, `boardJson` sends `include_pending=true` for both custom and dataset status reads;
+  `useAnalyzeBoardStatus` calls `useZeroAnalyzeGrant(source, enabled)` for both `custom` and
+  `dataset` sources. Live public custom benchmarks (`source.shared`) stay on `public_*` while
+  pending, granted, or waiting, and open `grant*` only once the public channel settles without a
+  grant or `waiting=true` (keeping `grantView`/`grantState` mounted across proof-failed public
+  rebuilds when pass five deletes `public_analyze_states(waiting=false)`). Non-public custom
+  benchmarks and dataset sources (`source.kind === "dataset"`) open `grant*` directly (datasets
+  never open `public_*`), and `useZeroLaterParts` reads `grantValues` when the grant came from the
+  `"authorized"` channel.
+- Since STA-1034-G4 ([ADR-0125](../adrs/adr-0125-authorized-analyze-board-grants.md)),
+  `read_dataset_status` and `read_dataset_stats` (`analyze_stats.py`) check `analyze_board_grants`
+  and `analyze_board_states` with `owner_kind = 'dataset'` in `(priority ASC, key ASC)` order
+  before falling back to `_checked_dataset_board`, and `GET /datasets/{id}/analyze/status` accepts
+  `include_pending=true` (checking `readable_group` / setup ownership before reading
+  `public_analyze_asks` so non-creators never see pending for another user's custom group). Dataset
+  delivery uses Zero's existing `analyze_board_grants`/`analyze_board_states` publication without
+  changing `STA-967` default dataset Standard group leaderboard selection.
 
 ## Delivery through Zero
 
@@ -4491,7 +4501,16 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     which nothing stores. The member branch of `board_inputs` covers Model setups' boards too,
     and watches `md5('user/' || owner_id)::uuid`, per-share `md5('bench_share/' || ...)`, and
     `organization_id` only for non-public boards or live public boards holding
-    `public_analyze_states(waiting=false)` or authorized grant/state rows.
+    `public_analyze_states(waiting=false)` or authorized grant/state rows. Since revision
+    `1034d4a7c8b2` (`STA-1034-G4`), pass five also captures `analyze_dataset_stats`,
+    `analyze_dataset_judge_stats`, and `analyze_dataset_model_stats` as rebuilds, scopes
+    `pa_leaderboard_groups` per dataset group (`md5(dataset_id || '/' || group_id)`) plus
+    `dataset_auto` for public groups, withdraws on `canonical_dataset_publications` delete and
+    `canonical_dataset_tasks` delete (`dataset_auto`), and extends `board_inputs`, `_versions`,
+    `_SEED_MISSING_ASKS`, and `authorized_answers` to write `owner_kind = 'dataset'` rows:
+    `audience:evidence` (priority 2) + `audience:signed_in` (priority 5) for public/automatic
+    dataset groups and setups, and `user:<creator>` (priority 1, active users only) for custom
+    dataset groups and setups (enforcing `viewer_sees_every_task` on `AnalyzeDatasetModelStats`).
   - Migration `20261217_public_analyze_status` captures `custom_benchmarks`,
     `custom_benchmark_tasks` and the compared `tasks` fields with withdrawal: a change to an id a
     board watches deletes its grant at commit and asks again. Since revision `7fccea373e13`

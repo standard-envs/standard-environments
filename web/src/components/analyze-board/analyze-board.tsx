@@ -283,9 +283,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
-  const grantCapable = source.kind === "custom";
-  // A custom benchmark's selection reads its public or authorized grant from Zero (ADR-0061, ADR-0125).
-  const shared = useZeroAnalyzeGrant(source, enabled && grantCapable);
+  // Both custom benchmark and dataset selections read their public or authorized grant from Zero (ADR-0061, ADR-0125).
+  const shared = useZeroAnalyzeGrant(source, enabled);
   const granted = isRow(shared.grant) ? shared.grant : undefined;
   const stored = useMemo(() => granted && sharedStatus(granted.status), [granted]);
   const grant = stored && granted;
@@ -305,7 +304,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   useEffect(() => {
     if (served) queryClient.setQueryData<number>(["analyze-board-replica", scope], /** One more count. */ (count) => (count ?? 0) + 1);
   }, [served, queryClient, scope]);
-  const key = [...boardStatusKey(board, revision, scores), ...(grantCapable ? [grant ? "grant" : observed(shared.grant), observed(shared.state), epoch] : [])];
+  const key = [...boardStatusKey(board, revision, scores), grant ? "grant" : observed(shared.grant), observed(shared.state), epoch];
   const asks = enabled && rest;
   // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it; while a
   // grant or waiting outcome holds the read off, the report's own ask rebuilds the shared rate instead.
@@ -321,7 +320,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     // A pending answer, any answer after a withdrawal, or one from an earlier count is never drawn in place of the next one.
-    placeholderData: (previous, query) => (withdrawn || (previous && "kind" in previous) || (grantCapable && query?.queryKey.at(-1) !== epoch)
+    placeholderData: (previous, query) => (withdrawn || (previous && "kind" in previous) || query?.queryKey.at(-1) !== epoch
       ? undefined : keep(previous, query)),
     retry: boardRetry,
     enabled: readStatus,
@@ -397,7 +396,6 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // Whether a rebuild shows without a reload: a stored grant read over REST is written after its rebuild's event.
   // Review finding (false for a dataset whose rows are hidden) shown invalid: with no rows the page draws no dataset board.
   // Review finding (a board given neither `rows` nor a moving `revision` never refreshes) shown invalid: both mounts pass one.
-  const grantCapable = source.kind === "custom";
   const refreshes = (!source.shared && !status.pending) || status.served || (!!replica && !!ids?.replicated);
   const assembled = useMemo(() => (ids && Array.isArray(delivered) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, delivered, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, delivered, judgeParts]);
@@ -495,14 +493,14 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // that source's data, error, refusal and refetch state count, and no REST answer carries over between the viewer and a grant.
   const answering = !grant ? "viewer" : viaRest ? "fallback" : "grant";
   // Beside old parts a build is one read, however often its rows are read: a custom board's `revision` moves with each.
-  const restKey = [...board, outrun ? null : revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : grantCapable ? [status.epoch] : [])] as const;
+  const restKey = [...board, outrun ? null : revision ?? null, ids?.computed_at ?? null, grant ? "grant" : status.epoch] as const;
   const rest = holdRefusal(queryClient, board, useQuery({
     queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
     // As with the status, the viewer's read from before the replica last answered is never drawn in place of the next one.
     placeholderData: (previous, query) => (query && query.queryKey.includes("grant") === !!grant
-      && (!!grant || !grantCapable || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
+      && (!!grant || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
     retry: boardRetry,
   }), viaRest && answering === "viewer");
   const queryCache = queryClient.getQueryCache();

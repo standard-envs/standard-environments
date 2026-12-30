@@ -16,7 +16,7 @@ from functools import partial
 from heapq import nsmallest
 from math import fsum
 from statistics import fmean, median, stdev
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -156,7 +156,12 @@ from ge_api.services.custom_benchmark_run_scores import (
     rounds_for_store,
     stored_rounds_behind,
 )
-from ge_api.services.dataset_groups import readable_group, score_saved_group
+from ge_api.services.dataset_groups import (
+    AUTOMATIC_GROUP_KEY,
+    automatic_group_id,
+    readable_group,
+    score_saved_group,
+)
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
     attempted_datasets,
@@ -5339,6 +5344,11 @@ def _live_benchmark(benchmark_id: UUID) -> sa.ColumnElement[bool]:
     )
 
 
+def _live_dataset(dataset_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether *dataset_id* is still a published canonical dataset."""
+    return sa.exists().where(CanonicalDatasetPublication.dataset_id == dataset_id)
+
+
 def _authorized_grant_keys(benchmark_id: UUID, held: Sequence[str]) -> list[str]:
     """Viewer keys eligible for `analyze_board_grants` / `analyze_board_states`,
     excluding sharee and org-member keys for the benchmark's owner (ADR-0125)."""
@@ -5393,15 +5403,81 @@ def _selection_boards(
     return None
 
 
-def _authorized_row(
-    table: type[AnalyzeBoardGrant] | type[AnalyzeBoardState],
-    benchmark_id: UUID,
+def _dataset_selection_boards(
+    dataset_id: UUID,
+    principal: Principal,
     group_id: UUID | None,
     partition_id: str | None,
     settings_id: UUID | None,
     keys: Sequence[str],
+) -> sa.Select[Any] | None:
+    """Board-id subquery for an accessible dataset setup or named partition."""
+    public_ok = SIGNED_IN_KEY in keys or EVIDENCE_KEY in keys
+    own_ok = f"user:{principal.user_id}" in keys
+    if settings_id is not None:
+        access = sa.or_(
+            sa.and_(LeaderboardModelSettings.kind == "public", sa.literal(public_ok)),
+            sa.and_(
+                LeaderboardModelSettings.kind == "custom",
+                LeaderboardModelSettings.created_by == principal.user_id,
+                sa.literal(own_ok),
+            ),
+        )
+        return (
+            sa.select(AnalyzeDatasetModelStats.board_id)
+            .join(
+                LeaderboardModelSettings,
+                LeaderboardModelSettings.id == AnalyzeDatasetModelStats.settings_id,
+            )
+            .where(
+                AnalyzeDatasetModelStats.dataset_id == dataset_id,
+                AnalyzeDatasetModelStats.settings_id == settings_id,
+                LeaderboardModelSettings.dataset_id == dataset_id,
+                access,
+            )
+        )
+    if partition_id:
+        saved_access = sa.exists().where(
+            LeaderboardGroup.dataset_id == dataset_id,
+            LeaderboardGroup.group_id == group_id,
+            LeaderboardGroup.system_key.is_distinct_from(AUTOMATIC_GROUP_KEY),
+            sa.or_(
+                sa.and_(LeaderboardGroup.kind == "public", sa.literal(public_ok)),
+                sa.and_(
+                    LeaderboardGroup.kind == "custom",
+                    LeaderboardGroup.created_by == principal.user_id,
+                    sa.literal(own_ok),
+                ),
+            ),
+        )
+        auto_access = sa.and_(
+            sa.literal(group_id == automatic_group_id(dataset_id) and public_ok),
+            ~sa.exists().where(
+                LeaderboardGroup.dataset_id == dataset_id,
+                LeaderboardGroup.kind == "public",
+                LeaderboardGroup.system_key.is_distinct_from(AUTOMATIC_GROUP_KEY),
+            ),
+        )
+        return sa.select(AnalyzeDatasetStats.board_id).where(
+            AnalyzeDatasetStats.dataset_id == dataset_id,
+            AnalyzeDatasetStats.group_id == group_id,
+            AnalyzeDatasetStats.partition_id == partition_id,
+            sa.or_(saved_access, auto_access),
+        )
+    return None
+
+
+def _authorized_row(
+    table: type[AnalyzeBoardGrant] | type[AnalyzeBoardState],
+    owner_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+    keys: Sequence[str],
+    *,
+    owner_kind: Literal["benchmark", "dataset"] = "benchmark",
 ) -> sa.ColumnElement[bool]:
-    """A live custom benchmark selection's authorized grant or state predicate."""
+    """A live benchmark or dataset selection's authorized grant or state predicate."""
     chosen = (
         table.settings_id == settings_id
         if settings_id is not None
@@ -5410,12 +5486,17 @@ def _authorized_row(
             table.partition_id == partition_id if partition_id else table.is_default,
         )
     )
+    live = (
+        _live_dataset(owner_id)
+        if owner_kind == "dataset"
+        else _live_benchmark(owner_id)
+    )
     return sa.and_(
-        table.owner_kind == "benchmark",
-        table.owner_id == benchmark_id,
+        table.owner_kind == owner_kind,
+        table.owner_id == owner_id,
         table.key == sa.any_(text_array(keys)),
         chosen,
-        _live_benchmark(benchmark_id),
+        live,
     )
 
 
@@ -5458,28 +5539,38 @@ async def _public_status(
 async def _authorized_status(
     session: AsyncSession,
     principal: Principal,
-    benchmark: CustomBenchmark,
+    benchmark: CustomBenchmark | None,
     group_id: UUID | None,
     partition_id: str | None,
     settings_id: UUID | None,
     include_pending: bool,
+    *,
+    dataset_id: UUID | None = None,
 ) -> tuple[dict[str, Any] | None, bool, list[str]]:
-    """Read a custom selection's highest-priority authorized grant or owed state."""
+    """Read a benchmark or dataset selection's highest-priority grant or owed state."""
     held = await viewer_run_keys(session, principal)
-    keys = _authorized_grant_keys(benchmark.benchmark_id, held)
+    owner_kind: Literal["benchmark", "dataset"] = (
+        "dataset" if dataset_id is not None else "benchmark"
+    )
+    owner_id = dataset_id if dataset_id is not None else benchmark.benchmark_id  # type: ignore[union-attr]
+    keys = (
+        list(held)
+        if owner_kind == "dataset"
+        else _authorized_grant_keys(owner_id, held)
+    )
     if not keys:
         return None, False, held
-    benchmark_id = benchmark.benchmark_id
     grant = (
         sa.select(AnalyzeBoardGrant.status)
         .where(
             _authorized_row(
                 AnalyzeBoardGrant,
-                benchmark_id,
+                owner_id,
                 group_id,
                 partition_id,
                 settings_id,
                 keys,
+                owner_kind=owner_kind,
             )
         )
         .order_by(AnalyzeBoardGrant.priority.asc(), AnalyzeBoardGrant.key.asc())
@@ -5491,29 +5582,44 @@ async def _authorized_status(
         .where(
             _authorized_row(
                 AnalyzeBoardState,
-                benchmark_id,
+                owner_id,
                 group_id,
                 partition_id,
                 settings_id,
                 keys,
+                owner_kind=owner_kind,
             )
         )
         .order_by(AnalyzeBoardState.priority.asc(), AnalyzeBoardState.key.asc())
         .limit(1)
         .scalar_subquery()
     )
-    audience = include_pending and _authorized_grant_audience(
-        principal, benchmark, keys
-    )
-    boards = (
-        _selection_boards(benchmark_id, group_id, partition_id, settings_id)
-        if audience
-        else None
-    )
-    asked_expr: sa.ColumnElement[bool] = (
-        sa.exists().where(
-            PublicAnalyzeAsk.board_id.in_(boards), _live_benchmark(benchmark_id)
+    if owner_kind == "dataset":
+        audience = include_pending and (
+            SIGNED_IN_KEY in keys
+            or EVIDENCE_KEY in keys
+            or f"user:{principal.user_id}" in keys
         )
+        boards = (
+            _dataset_selection_boards(
+                owner_id, principal, group_id, partition_id, settings_id, keys
+            )
+            if audience
+            else None
+        )
+        live = _live_dataset(owner_id)
+    else:
+        audience = include_pending and _authorized_grant_audience(
+            principal, benchmark, keys
+        )
+        boards = (
+            _selection_boards(owner_id, group_id, partition_id, settings_id)
+            if audience
+            else None
+        )
+        live = _live_benchmark(owner_id)
+    asked_expr: sa.ColumnElement[bool] = (
+        sa.exists().where(PublicAnalyzeAsk.board_id.in_(boards), live)
         if boards is not None
         else sa.literal(False)
     )
@@ -5526,15 +5632,35 @@ async def _authorized_status(
         return None, True, held
     if not audience or waiting is False or boards is not None or group_id is None:
         return None, False, held
-    try:
-        picked, _ = await benchmark_partition(session, benchmark, group_id, None)
-    except AnalyzeStatsUnavailable:
-        return None, False, held
+    if owner_kind == "dataset":
+        group = await readable_group(session, owner_id, principal, group_id)
+        if group is None:
+            return None, False, held
+        group_ok = (
+            SIGNED_IN_KEY in keys or EVIDENCE_KEY in keys
+            if group.kind == "public"
+            else f"user:{principal.user_id}" in keys
+        )
+        if not group_ok:
+            return None, False, held
+        try:
+            picked_board: StoredBoard
+            picked_board, _ = await dataset_partition(session, owner_id, group_id, None)
+        except AnalyzeStatsUnavailable:
+            return None, False, held
+    else:
+        assert benchmark is not None
+        try:
+            picked_board, _ = await benchmark_partition(
+                session, benchmark, group_id, None
+            )
+        except AnalyzeStatsUnavailable:
+            return None, False, held
     found = await session.execute(
         sa.select(
             sa.exists().where(
-                PublicAnalyzeAsk.board_id.in_([picked.board_id]),
-                _live_benchmark(benchmark_id),
+                PublicAnalyzeAsk.board_id.in_([picked_board.board_id]),
+                live,
             )
         )
     )
@@ -5603,14 +5729,20 @@ async def _public_document(
 async def _authorized_document(
     session: AsyncSession,
     principal: Principal,
-    benchmark_id: UUID,
+    owner_id: UUID,
     group_id: UUID | None,
     partition_id: str | None,
     settings_id: UUID | None,
+    *,
+    owner_kind: Literal["benchmark", "dataset"] = "benchmark",
 ) -> bytes | None:
-    """Read a custom selection's highest-priority authorized grant and part texts."""
+    """Read a benchmark or dataset selection's highest-priority grant and part texts."""
     held = await viewer_run_keys(session, principal)
-    keys = _authorized_grant_keys(benchmark_id, held)
+    keys = (
+        list(held)
+        if owner_kind == "dataset"
+        else _authorized_grant_keys(owner_id, held)
+    )
     if not keys:
         return None
     grant = (
@@ -5622,11 +5754,12 @@ async def _authorized_document(
         .where(
             _authorized_row(
                 AnalyzeBoardGrant,
-                benchmark_id,
+                owner_id,
                 group_id,
                 partition_id,
                 settings_id,
                 keys,
+                owner_kind=owner_kind,
             )
         )
         .order_by(AnalyzeBoardGrant.priority.asc(), AnalyzeBoardGrant.key.asc())
@@ -5944,6 +6077,23 @@ async def benchmark_partition(
     return stored, pending
 
 
+async def dataset_partition(
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+) -> tuple[AnalyzeDatasetStats, bool]:
+    """Select a dataset group's built or pending partition for reads and defaults."""
+    rows, pending = await _partition_rows(
+        session,
+        AnalyzeDatasetStats,
+        AnalyzeDatasetStats.dataset_id == dataset_id,
+        group_id,
+        partition_id,
+    )
+    return rows[0], pending
+
+
 async def _checked_group(
     session: AsyncSession,
     principal: Principal,
@@ -5967,8 +6117,19 @@ async def read_dataset_stats(
     partition_id: str | None,
     settings_id: UUID | None = None,
 ) -> bytes:
-    """A dataset group's or model setup's stored board and public judge pairing as JSON,
-    refused for a source or trial the viewer cannot read, a hidden task aliased."""
+    """A dataset group's or model setup's stored board and public judge pairing as JSON:
+    an authorized grant, else refused for an unreadable trial with hidden aliased."""
+    granted = await _authorized_document(
+        session,
+        principal,
+        dataset_id,
+        group_id,
+        partition_id,
+        settings_id,
+        owner_kind="dataset",
+    )
+    if granted is not None:
+        return granted
     return await _served(
         session,
         principal,
@@ -5985,9 +6146,25 @@ async def read_dataset_status(
     group_id: UUID | None,
     partition_id: str | None,
     settings_id: UUID | None = None,
+    *,
+    include_pending: bool = False,
 ) -> dict[str, Any]:
-    """One dataset group's or model setup's board status under the board read's rule,
-    as the custom status read gives it."""
+    """One dataset group's or model setup's board status: an authorized grant's stored
+    status, `{"kind": "pending"}` when owed, else the checked board read's status."""
+    granted, auth_owed, held = await _authorized_status(
+        session,
+        principal,
+        None,
+        group_id,
+        partition_id,
+        settings_id,
+        include_pending,
+        dataset_id=dataset_id,
+    )
+    if granted is not None:
+        return await _replication(session, principal, granted, held=held)
+    if include_pending and auth_owed:
+        return {"kind": "pending"}
     return await _replication(
         session,
         principal,
@@ -5998,6 +6175,7 @@ async def read_dataset_status(
                 session, principal, dataset_id, group_id, partition_id, settings_id
             ),
         ),
+        held=held,
     )
 
 
@@ -6082,14 +6260,9 @@ async def _checked_dataset(
     group = await readable_group(session, dataset_id, principal, group_id)
     if group is None:
         raise AnalyzeStatsUnavailable("no such leaderboard group")
-    rows, pending = await _partition_rows(
-        session,
-        AnalyzeDatasetStats,
-        AnalyzeDatasetStats.dataset_id == dataset_id,
-        group_id,
-        partition_id,
+    stored, pending = await dataset_partition(
+        session, dataset_id, group_id, partition_id
     )
-    stored = rows[0]
     judge = await session.get(AnalyzeDatasetJudgeStats, dataset_id)
     # A public board stores no run, and a custom board's runs are its creator's, the
     # one reader its group has, so the trial-set check is the whole rule.
