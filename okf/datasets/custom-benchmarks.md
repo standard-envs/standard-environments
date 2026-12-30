@@ -2230,16 +2230,16 @@ next read.
 outside the benchmark's organization, has the benchmark published and live or shared with them,
 and, unless the benchmark is published and live, holds on it no private or unapproved run group,
 owner-only trial, private-configuration job or task version the ordinary audience lacks, is
-served the page stored for ordinary readers while it is current (`ordinary_reader.py:68-131`,
-`leaderboard_model_groups.py:622-639`). On a published and live benchmark every account is
-scored on the shared scope, so the check on a reader's own rows is not run
-(`ordinary_reader.py:165-178`). Every other reader keeps the owner's stored page, the live read
+served the page stored for ordinary readers while it is current (`reader_stored_page` in
+`ordinary_reader.py`, called by `_stored_model_page`). A live published benchmark scores
+every account on the shared scope, so the check on a reader's own rows is skipped
+(`reader_stored_page`). Every other reader keeps the owner's stored page, the live read
 or Building, and so does a reader whose stored page is absent or not current (this read never
 answers Building itself); each miss logs
 `leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no account
 or benchmark id, and each read then logs which stored page answered it, or why none did
-(`leaderboard_store_read answer=`, [Analyze boards](../architectures/analyze-board.md)). Standard
-pages, comparison summaries, settings and `POST /preview` and dataset setups are unchanged.
+(`leaderboard_store_read answer=`, [Analyze boards](../architectures/analyze-board.md)).
+The Standard reader path is described under its saved-group GET below.
 **Public history (STA-1292, 2026-12-22).** The REST check for the owner’s stored Model
 and Standard pages and the Standard summary accepts earlier versions under the
 [Analyze history rule](../architectures/analyze-board.md#reading-a-board). It still checks
@@ -2693,8 +2693,12 @@ STA-879a also builds the current Standard pages for ordinary readers in a separa
 `reader_folded_evidence` with no account. The builder selects runs and legacy task sources
 through the benchmark's share or publication. A private source leaves the legacy page marked
 `source_unavailable`. A saved comparison that requires a hidden run gets no page. The builder
-stores the readers' partitions and evidence privately, outside the GET and Zero paths
-([Analyze board](../architectures/analyze-board.md)).
+stores the readers' partitions and evidence privately. Since STA-881 R6, a current
+saved group's Standard GET can read that audience's named or default partition and
+restore its evidence if the signed-in reader passes the grant, membership, extra-evidence
+and freshness checks. Zero does not publish reader rows. Owners, operators and readers
+the page does not cover keep the existing read paths
+([Analyze board](../architectures/analyze-board.md#the-readers-standard-group-pages-sta-879a)).
 
 Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,

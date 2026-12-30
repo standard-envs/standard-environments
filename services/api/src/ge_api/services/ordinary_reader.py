@@ -1,5 +1,4 @@
-"""The Model page stored for ordinary readers, served only to a reader who is one:
-granted, outside the organization, counted on the audience's evidence (ADR-0056, 11)."""
+"""Stored Model and Standard pages for authorized ordinary readers (ADR-0056)."""
 
 from collections.abc import Sequence
 from typing import Any
@@ -11,15 +10,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
+    AnalyzeGroupStats,
+    AnalyzeReaderGroupStats,
     AnalyzeReaderModelStats,
     CustomBenchmark,
     JobSubmission,
+    LeaderboardTotalsAudience,
     RunGroup,
     Task,
     Trial,
     TrialOutcome,
 )
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage
+from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.leaderboard_facets import FacetFilter, requires_workflow_enrichment
@@ -27,6 +30,7 @@ from ge_api.services.leaderboard_sort import SortKey
 from ge_api.services.leaderboard_workflows import WORKFLOW_ENRICHED
 from ge_api.services.organization_access import own_organizations
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import stored_page_window
 from ge_api.services.task_access import benchmark_grant, public_benchmark, visible_to
 from ge_api.services.visibility import job_evidence_allowed
@@ -87,8 +91,17 @@ def audience_statement(principal: Principal, benchmark_id: UUID) -> sa.Select[An
 def extra_terms(
     principal: Principal, benchmark_id: UUID, settings_id: UUID
 ) -> list[sa.ColumnElement[bool]]:
-    """Each way *principal* can hold something the ordinary audience lacks: a group, a
-    trial or a job of their own, or a task version; each starts at their own rows."""
+    """Ways a Model reader can hold evidence the ordinary audience lacks."""
+    covered = sa.select(sa.func.unnest(AnalyzeReaderModelStats.task_ids)).where(
+        AnalyzeReaderModelStats.settings_id == settings_id
+    )
+    return _extra_terms(principal, benchmark_id, covered)
+
+
+def _extra_terms(
+    principal: Principal, benchmark_id: UUID, covered: sa.Select[Any]
+) -> list[sa.ColumnElement[bool]]:
+    """Find extra evidence from the reader's own runs, trials, jobs or task access."""
     uid = principal.user_id
     launched = group_job_membership(
         group_ids=sa.select(RunGroup.group_id).where(
@@ -113,9 +126,6 @@ def extra_terms(
         Trial.job_id == JobSubmission.job_id,
         TrialOutcome.trial_id == Trial.trial_id,
         rooted_here,
-    )
-    covered = sa.select(sa.func.unnest(AnalyzeReaderModelStats.task_ids)).where(
-        AnalyzeReaderModelStats.settings_id == settings_id
     )
     page_task = aliased(Task)
     families = (
@@ -187,6 +197,150 @@ async def reader_stored_page(
     row = (
         await session.execute(stored_page_statement(benchmark_id, settings_id))
     ).one_or_none()
+    return await _answer_reader_page(
+        session,
+        row,
+        LeaderboardModelPage,
+        flags,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+        filters=filters,
+    )
+
+
+def _group_selection(
+    benchmark_id: UUID, group_id: UUID, partition_id: str | None
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """Select a saved group's named or default reader partition if it has a page."""
+    row = AnalyzeReaderGroupStats
+    return (
+        row.benchmark_id == benchmark_id,
+        row.group_id == group_id,
+        row.partition_id == partition_id if partition_id else row.is_default.is_(True),
+        row.page.is_not(None),
+        row.page_id.is_not(None),
+    )
+
+
+def stored_group_page_statement(
+    principal: Principal, benchmark_id: UUID, group_id: UUID, partition_id: str | None
+) -> sa.Select[Any]:
+    """Check admission, extra evidence and freshness in the snapshot of the page."""
+    # Both modules load analyze_stats, which imports the page readers.
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+    from ge_api.services.reader_changes import reader_fresh
+
+    row, owner, manifest = (
+        AnalyzeReaderGroupStats,
+        AnalyzeGroupStats,
+        LeaderboardTotalsAudience,
+    )
+    audience = (
+        audience_statement(principal, benchmark_id)
+        .where(CustomBenchmark.owner_id != principal.user_id)
+        .subquery()
+    )
+    # A response also names the other partitions, so check the families of the group.
+    covered = sa.select(sa.func.unnest(row.task_ids)).where(
+        row.benchmark_id == benchmark_id, row.group_id == group_id
+    )
+    owner_time = (
+        sa.select(owner.computed_at)
+        .where(
+            owner.benchmark_id == row.benchmark_id,
+            owner.group_id == row.group_id,
+            owner.partition_id == row.partition_id,
+            owner.page_id.is_not(None),
+        )
+        .scalar_subquery()
+    )
+    return (
+        sa.select(
+            row.page,
+            row.page_id,
+            row.board_id,
+            row.computed_at,
+            row.evidence_parts,
+            owner_time.label("owner_computed_at"),
+        )
+        .select_from(row)
+        .join(manifest, manifest.benchmark_id == row.benchmark_id)
+        .join(audience, sa.true())
+        .where(
+            *_group_selection(benchmark_id, group_id, partition_id),
+            manifest.audience == ORDINARY_AUDIENCE,
+            row.reader_generation == manifest.generation,
+            row.base_generation == manifest.base_generation,
+            audience.c.granted,
+            ~audience.c.member,
+            sa.or_(
+                audience.c.live,
+                ~sa.or_(*_extra_terms(principal, benchmark_id, covered)),
+            ),
+            reader_fresh(benchmark_id),
+        )
+    )
+
+
+async def reader_stored_group_page(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+    *,
+    sort: Sequence[SortKey],
+    offset: int,
+    limit: int,
+    filters: FacetFilter | None = None,
+) -> BenchmarkLeaderboardPage | None:
+    """Read a fresh Standard partition for an ordinary non-owner reader."""
+    if principal.is_admin:
+        _miss("operator")
+        return None
+    task_ids = await session.scalar(
+        sa.select(AnalyzeReaderGroupStats.task_ids).where(
+            *_group_selection(benchmark_id, group_id, partition_id)
+        )
+    )
+    if task_ids is None:
+        _miss("stored")
+        return None
+    flags = await scores_state(session, task_ids)
+    statement = stored_group_page_statement(
+        principal, benchmark_id, group_id, partition_id
+    )
+    # Read flags first and keep them paired with the coverage they describe.
+    row = (
+        await session.execute(
+            statement.where(AnalyzeReaderGroupStats.task_ids == task_ids)
+        )
+    ).one_or_none()
+    return await _answer_reader_page(
+        session,
+        row,
+        BenchmarkLeaderboardPage,
+        flags,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+        filters=filters,
+    )
+
+
+async def _answer_reader_page[PageT: BenchmarkLeaderboardPage](
+    session: AsyncSession,
+    row: Any,
+    model: type[PageT],
+    flags: tuple[bool, bool],
+    *,
+    sort: Sequence[SortKey],
+    offset: int,
+    limit: int,
+    filters: FacetFilter | None,
+) -> PageT | None:
+    """Restore and validate stored evidence before applying the request's window."""
     page = None
     if (
         row is not None
@@ -199,7 +353,7 @@ async def reader_stored_page(
         )
     ):
         try:
-            page = LeaderboardModelPage.model_validate(row.page)
+            page = model.model_validate(row.page)
         except ValidationError:
             page = None
     if row is None or page is None:

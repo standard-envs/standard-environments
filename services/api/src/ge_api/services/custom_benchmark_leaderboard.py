@@ -61,6 +61,7 @@ from ge_api.services.leaderboard_workflows import (
     load_task_workflow_flags,
     scored_workflows,
 )
+from ge_api.services.ordinary_reader import reader_stored_group_page
 from ge_api.services.run_groups import (
     custom_benchmark_membership_digest,
 )
@@ -70,6 +71,7 @@ from ge_api.services.run_groups import (
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
     benchmark_read_evidence,
+    store_read,
     stored_leaderboard_page,
 )
 from ge_api.services.task_access import (
@@ -424,7 +426,28 @@ async def read_leaderboard(
     sort: Sequence[SortKey] = (),
     filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
-    """A page for a viewer: the stored page answers first, else the live computation."""
+    """Serve an authorized stored page or score the viewer's current evidence."""
+    if (
+        group_id is not None
+        and revision is None
+        and principal.user_id != benchmark.owner_id
+        and (
+            reader_page := await reader_stored_group_page(
+                session,
+                principal,
+                benchmark.benchmark_id,
+                group_id,
+                partition_id,
+                sort=sort,
+                offset=offset,
+                limit=limit,
+                filters=filters,
+            )
+        )
+        is not None
+    ):
+        store_read(("benchmark", benchmark.benchmark_id), "readers")
+        return reader_page
     if stored := await stored_leaderboard_page(
         session,
         benchmark,
