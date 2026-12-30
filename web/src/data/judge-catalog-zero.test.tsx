@@ -237,6 +237,21 @@ it("asks once for a re-probe when a stored verdict newly says one is due, from t
   } finally { view.close(); }
 });
 
+it("asks for one re-probe from a judge form with no credential picked, where both of its reads are plain", async () => {
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const reprobe = vi.spyOn(api, "reprobeAgentEndpoints").mockResolvedValue();
+  const answer = clear(ROWS, [{ userId: "alice", context: "trial", harness: "codex", position: 0, verdict: {}, reprobeDue: true }]);
+  zero.judges.mockImplementation(() => answer);
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => useJudgeSetup("alice"), { wrapper: Wrapper });
+  try {
+    await settle();
+    expect(reprobe).toHaveBeenCalledTimes(1);
+  } finally { view.unmount(); client.clear(); }
+});
+
 it("refuses launch while a rebuild hides the judges, then lets the rebuilt catalog through", async () => {
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
   vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);

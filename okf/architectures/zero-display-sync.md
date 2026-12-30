@@ -286,9 +286,9 @@ for REST. A set mark withdraws the rows shown and any earlier REST answer, and t
 picker waits for the rebuild up to the shared deadline before `GET /judges/models`
 answers. REST also answers when the deadline passes on a pending replica, when the
 connection drops, or when the rows hold no default source, miss a shared list they
-name or do not parse. The read naming no credential asks for the endpoint re-probe
-through the same `useEndpointReprobe` the roster uses, since no `GET /judges/models`
-queues it.
+name or do not parse. A judge form's default read, and not its picked one,
+asks for the endpoint re-probe through the same `useEndpointReprobe` the roster uses,
+since no `GET /judges/models` queues it.
 
 `cards_version` is published for that gate. `agentPickCards.own` filters on
 `dirty_version` alone, and a `cards_version` mark re-sends its row with unchanged

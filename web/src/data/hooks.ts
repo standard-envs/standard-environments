@@ -1750,7 +1750,7 @@ export function useVersionFallbackRows(
 
 /** Account judge catalogs from the viewer's stored rows, or from REST when Zero has no whole answer,
  *  with a bounded wait per credential for a listing the main VM has yet to store. */
-export function useJudgeCatalog(devUserId: string, credentialId = "") {
+export function useJudgeCatalog(devUserId: string, credentialId = "", asksReprobe = credentialId === "") {
   const queryClient = useQueryClient();
   const key = JSON.stringify([devUserId, credentialId]);
   const [wait, setWait] = useState<{
@@ -1765,8 +1765,8 @@ export function useJudgeCatalog(devUserId: string, credentialId = "") {
   const stored = useZeroJudgeSources(devUserId);
   const marker = Array.isArray(stored) && stored[0]?.userId === devUserId ? stored[0] : undefined;
   const sources = useMemo(() => marker && api.judgeCatalogFromStored(marker.judgeSources, credentialId), [credentialId, marker]);
-  // The plain read asks for the re-probe the GET made; a picked credential's read beside it would only repeat it.
-  useEndpointReprobe(`judges:${devUserId}`, marker?.verdicts, credentialId === "", useZeroReadRevokedAt());
+  // The form's default read asks for the re-probe the GET made; its picked read, plain too with no key picked, would repeat it.
+  useEndpointReprobe(`judges:${devUserId}`, marker?.verdicts, asksReprobe, useZeroReadRevokedAt());
   const withdrawal = isZeroRevoked(stored) ? stored : undefined;
   const waiting = stored === ZERO_PENDING || (withdrawal !== undefined && "rebuilding" in withdrawal && withdrawal.rebuilding === true);
   const fromZero = sources !== undefined;

@@ -593,7 +593,7 @@ watched, so the viewer is marked and its rebuild clears the flag. A re-probe tha
 down without writing (its claim had no time left) leaves the flag, and the next open asks
 again. `plugin` rows never carry it, because a plugin pick reads no self-hosted catalog.
 The judge picker asks by the same rules from the trial rows it reads beside its judge
-sources (STA-1920 P3), in its read that names no credential.
+sources (STA-1920 P3). Its form mounts two reads, and only the default one asks.
 
 The migration marks every existing account. At its first pass, each worker process also
 compares a fingerprint of its commit, registry key and the settings the verdicts read with

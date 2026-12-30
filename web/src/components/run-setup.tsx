@@ -887,7 +887,7 @@ export function useJudgeSetup(devUserId: string) {
         ? judgeCredentialChoice
         : "";
   // The picked credential's own listing, so a refused sibling key cannot hide it.
-  const selectedCatalog = useJudgeCatalog(devUserId, judgeCredentialId);
+  const selectedCatalog = useJudgeCatalog(devUserId, judgeCredentialId, false);
   const judgeSources = selectedCatalog.data ?? catalogSources;
   // Every reader (the control, a summary, the request) sees the level the judge runs at.
   const judgeEffort = judgeLevel(
