@@ -287,7 +287,7 @@ rounds, original files, and live refresh. The guide also covers
 alignment, exact equality comparison, bounded line diffs with collapsed context, non-text guards,
 and 409 **Reload current files** recovery.
 STA-1898 adds `tasks-evals-resume-p` covering
-Resume mapping, Resume map and build, fixed roles, which credentials apply, editable time
+Resume mapping, Resume map and build, fixed roles, picking a credential for each, editable time
 limits, refusal, a lane being deleted and lost-answer retry.
 The Evals guide covers Retry team build, its fixed settings, adjustable limits,
 per-role sign-ins and keys, machine cost and how to recover a lost response (`tasks-evals-retry-p`, STA-1895).

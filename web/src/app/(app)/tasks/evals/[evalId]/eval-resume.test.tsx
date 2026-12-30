@@ -11,6 +11,9 @@ import { EvalPageView } from "./eval-page";
 const USER = identityStore.PRESETS.contributor.userId;
 const CHILD = "eval-child-01";
 const ROUND = "round-1";
+const WORKFLOW = "11111111-1111-4111-8111-111111111111";
+const FIRST_KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const SECOND_KEY = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const SLOT = `ge.eval-resume.v1:${USER}:${EVAL}`;
 
 /** Build a mock `resume-form` API response payload. */
@@ -25,12 +28,14 @@ function resumePayload({
         builder: { cli: "codex", model: "gpt-6-luna", effort: "high" },
         solver: { cli: "codex", model: "gpt-6-luna", effort: "medium" },
       },
+  scope = { workflow_id: WORKFLOW, workflow_name: "Tickets", lane: "mac" },
 }: {
   mapOnly?: boolean;
   refused?: { code: string; summary: string } | null;
   warning?: string | null;
   actions?: { id: string; label: string }[];
   roles?: Record<string, { cli: string; model: string; effort: string }> | null;
+  scope?: { workflow_id?: string | null; workflow_name?: string | null; lane?: string | null };
 } = {}) {
   return {
     format: 1,
@@ -66,6 +71,25 @@ function resumePayload({
       actions: refused ? [] : actions,
       refused,
     },
+    ...scope,
+  };
+}
+
+/** The owner's Codex sign-ins, as `GET /refinement/workflows/{id}/credentials` answers. */
+function credentialsBody(over: Record<string, unknown> = {}) {
+  return {
+    clis: [{
+      cli: "codex",
+      credentials: [
+        { credential_id: FIRST_KEY, label: "First", kind: "oauth_subscription", provider: "openai" },
+        { credential_id: SECOND_KEY, label: "Second", kind: "oauth_subscription", provider: "openai" },
+      ],
+      default_id: FIRST_KEY,
+      default_problem: null,
+      ...over,
+    }],
+    choices: [],
+    picks: [],
   };
 }
 
@@ -74,17 +98,19 @@ function setup({
   evalOverrides = {},
   resumeStatus = 200,
   resumeBody = resumePayload(),
+  credentials = () => Response.json(credentialsBody()),
   onResume,
 }: {
   evalOverrides?: Record<string, unknown>;
   resumeStatus?: number;
   resumeBody?: unknown;
+  credentials?: (lane: string | null) => Response | Promise<Response>;
   onResume?: (body: Record<string, unknown>) => Response | Promise<Response>;
 } = {}) {
   const sent: Record<string, unknown>[] = [];
-  const state = { resumeStatus, resumeBody };
+  const state = { resumeStatus, resumeBody, credentials };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const { pathname } = new URL(String(input), "http://localhost");
+    const { pathname, searchParams } = new URL(String(input), "http://localhost");
     const base = `/refinement/evals/${EVAL}`;
     if (pathname.endsWith(base) && (init?.method ?? "GET") === "GET") {
       return new Response(
@@ -107,11 +133,18 @@ function setup({
       if (onResume) return onResume(body);
       return new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 });
     }
+    if (pathname.endsWith(`/refinement/workflows/${WORKFLOW}/credentials`)) return state.credentials(searchParams.get("lane"));
     throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
   }));
   const { client, Wrapper } = liveWrapper();
   render(<EvalPageView evalId={EVAL} />, { wrapper: Wrapper });
   return { client, sent, state };
+}
+
+/** The panel's own button, once the sign-ins are read and it can be pressed. */
+async function ready(name: string): Promise<HTMLElement> {
+  await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
+  return screen.getByRole("button", { name });
 }
 
 beforeEach(() => {
@@ -136,12 +169,11 @@ it("renders Resume mapping with its warning and fixed role, and clears a limit t
   expect(within(section).getByText("Resuming starts a new builder call with the original settings.")).toBeInTheDocument();
   expect(within(section).getByText(/Resuming this eval runs on a new machine/)).toBeInTheDocument();
   expect(within(section).getByText("Codex · gpt-6-luna · high")).toBeInTheDocument();
-  expect(within(section).getByText(/sign-in or key saved for its lane, workflow or plugin/)).toBeInTheDocument();
   expect(within(section).queryByText("Solver")).not.toBeInTheDocument();
-  expect(within(section).queryByRole("combobox")).not.toBeInTheDocument();
+  expect(await within(section).findByRole("combobox")).toHaveAccessibleName("Builder sign-in or key");
 
   await user.clear(within(section).getByLabelText("Map workflow"));
-  await user.click(within(section).getByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({ id: expect.any(String), map_timeout_minutes: null });
 
@@ -161,7 +193,7 @@ it.each([
   const limit = await screen.findByLabelText("Map workflow");
   await user.clear(limit);
   await user.type(limit, "25");
-  await user.click(screen.getByRole("button", { name: "Resume map and build" }));
+  await user.click(await ready("Resume map and build"));
   await screen.findByRole("button", { name: "Retry resume" });
   expect(first.sent).toEqual([{ id: expect.any(String), map_timeout_minutes: 25 }]);
 
@@ -182,11 +214,13 @@ it.each([
   ["null limits", { id: SAVED_ID, values: null, submitted: null, startedId: null }],
   ["limits that are not text", { id: SAVED_ID, values: { map_timeout_minutes: { a: 1 } }, submitted: null, startedId: null }],
   ["a damaged request", { id: SAVED_ID, values: {}, submitted: { id: "x", map_timeout_minutes: "9" }, startedId: null }],
+  ["damaged picks", { id: SAVED_ID, values: {}, picks: { builder: 7 }, submitted: null, startedId: null }],
+  ["a damaged pick in its request", { id: SAVED_ID, values: {}, picks: {}, submitted: { id: SAVED_ID, roles: { builder: "x" } }, startedId: null }],
   ["a damaged child", { id: SAVED_ID, values: {}, submitted: null, startedId: { id: CHILD } }],
 ])("opens a usable form when the saved draft has %s", async (_name, saved) => {
   window.sessionStorage.setItem(SLOT, JSON.stringify(saved));
   const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }) });
-  const button = await screen.findByRole("button", { name: "Resume mapping" });
+  const button = await ready("Resume mapping");
   expect(screen.getByLabelText("Map workflow")).toHaveValue(15);
   await userEvent.click(button);
   await waitFor(() => expect(sent).toHaveLength(1));
@@ -266,7 +300,7 @@ it("says it is waiting while a press is in flight, then names Retry resume and w
     resumeBody: resumePayload({ mapOnly: true }),
     onResume: () => new Promise<Response>((resolve) => { answer = resolve; }),
   });
-  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
   expect(screen.queryByText(/couldn't confirm/)).not.toBeInTheDocument();
 
@@ -294,7 +328,7 @@ it("locks edits while pending, replays unchanged payload on Retry resume, and un
   const limit = await screen.findByLabelText("Map workflow");
   await user.clear(limit);
   await user.type(limit, "25");
-  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   await screen.findByRole("button", { name: "Retry resume" });
   expect(sent[0].map_timeout_minutes).toBe(25);
   expect(screen.queryByLabelText("Map workflow")).not.toBeInTheDocument();
@@ -302,7 +336,7 @@ it("locks edits while pending, replays unchanged payload on Retry resume, and un
   // Start over mints a new UUID so other settings cannot be answered with the earlier request.
   await user.click(screen.getByRole("button", { name: "Start over" }));
   await user.clear(await screen.findByLabelText("Map workflow"));
-  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1].id).not.toBe(sent[0].id);
   expect(sent[1].map_timeout_minutes).toBeNull();
@@ -315,7 +349,7 @@ it("clears the submitted snapshot and unlocks the form after a definite 409 refu
     onResume: () => new Response(JSON.stringify({ detail: "The lane is being deleted." }), { status: 409 }),
   });
 
-  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   expect(await screen.findByText("The lane is being deleted.")).toBeInTheDocument();
   expect(screen.getByLabelText("Map workflow")).toBeInTheDocument();
   const stored = JSON.parse(window.sessionStorage.getItem(SLOT) ?? "{}");
@@ -335,7 +369,7 @@ it("preserves in-memory limits on submit when sessionStorage is unavailable", as
   const mapLimit = await screen.findByLabelText("Map workflow");
   await user.clear(mapLimit);
   await user.type(mapLimit, "25");
-  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
 
   expect(await screen.findByText("The lane is being deleted.")).toBeInTheDocument();
   expect(screen.getByLabelText("Map workflow")).toHaveValue(25);
@@ -343,7 +377,7 @@ it("preserves in-memory limits on submit when sessionStorage is unavailable", as
 
 it("stores the exact request before the click returns, so a reload at any later moment can replay it", async () => {
   const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }), onResume: () => new Promise<Response>(() => {}) });
-  const button = await screen.findByRole("button", { name: "Resume mapping" });
+  const button = await ready("Resume mapping");
   let stored: { submitted?: unknown } = {};
   await act(async () => {
     // A native click, read back at once: React has not rendered or run effects yet.
@@ -366,7 +400,7 @@ it("keeps the started child across a reload when storage only starts working aft
       return new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 });
     },
   });
-  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   await screen.findByRole("link", { name: "Open resumed eval" });
 
   cleanup();
@@ -382,7 +416,7 @@ it("leaves a newer draft alone when the answer to an earlier press arrives after
     resumeBody: resumePayload({ mapOnly: true }),
     onResume: () => new Promise<Response>((resolve) => { answer = resolve; }),
   });
-  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   await waitFor(() => expect(first.sent).toHaveLength(1));
   // The form is read again while the press waits: after that render React runs even a closed panel's updater.
   first.state.resumeBody = resumePayload({ refused: { code: "map_changed", summary: "Inputs changed." } });
@@ -407,7 +441,7 @@ it("starts another child only after Resume again, so a second click cannot", asy
   const user = userEvent.setup();
   const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }) });
 
-  const button = await screen.findByRole("button", { name: "Resume mapping" });
+  const button = await ready("Resume mapping");
   await user.click(button);
   await screen.findByRole("link", { name: "Open resumed eval" });
   expect(sent).toHaveLength(1);
@@ -418,7 +452,123 @@ it("starts another child only after Resume again, so a second click cannot", asy
 
   await user.click(screen.getByRole("button", { name: "Resume again" }));
   expect(screen.queryByRole("link", { name: "Open resumed eval" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+  await user.click(await ready("Resume mapping"));
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1].id).not.toBe(sent[0].id);
+});
+
+it("sends only the picked roles, reads the lane's sign-ins, and repeats the picks after a reload", async () => {
+  const user = userEvent.setup();
+  const lanes: (string | null)[] = [];
+  const first = setup({
+    credentials: (lane) => { lanes.push(lane); return Response.json(credentialsBody()); },
+    onResume: () => new Response(JSON.stringify({ detail: "Refinement is unavailable." }), { status: 503 }),
+  });
+  await user.selectOptions(await screen.findByLabelText("Solver sign-in or key"), SECOND_KEY);
+  await user.click(await ready("Resume map and build"));
+  await screen.findByRole("button", { name: "Retry resume" });
+  expect(first.sent).toEqual([{ id: expect.any(String), roles: { solver: SECOND_KEY } }]);
+  expect(new Set(lanes)).toEqual(new Set(["mac"]));
+
+  cleanup();
+  const second = setup({ resumeBody: resumePayload({
+    refused: { code: "map_changed", summary: "Inputs changed." },
+    scope: { workflow_id: null, workflow_name: null, lane: null },
+  }) });
+  await user.click(await screen.findByRole("button", { name: "Retry resume" }));
+  await waitFor(() => expect(second.sent).toEqual(first.sent));
+});
+
+it("gives an edited draft a new id, so a copied tab can't send other picks or limits under the same one", async () => {
+  const user = userEvent.setup();
+  window.sessionStorage.setItem(SLOT, JSON.stringify({ id: SAVED_ID, values: {}, picks: {}, submitted: null, startedId: null }));
+  const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }) });
+  /** The id the tab keeps now. */
+  const kept = () => (JSON.parse(window.sessionStorage.getItem(SLOT)!) as { id: string }).id;
+  await user.selectOptions(await screen.findByLabelText("Builder sign-in or key"), SECOND_KEY);
+  const picked = kept();
+  await user.type(screen.getByLabelText("Map workflow"), "0");
+  const limited = kept();
+  expect(new Set([SAVED_ID, picked, limited]).size).toBe(3);
+  await user.click(await ready("Resume mapping"));
+  await waitFor(() => expect(sent).toEqual([{ id: limited, roles: { builder: SECOND_KEY }, map_timeout_minutes: 150 }]));
+});
+
+it("sends a new id after a refused first press, so a pick withdrawn since can't clash with the kept ones", async () => {
+  const user = userEvent.setup();
+  const { sent } = setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => new Response(JSON.stringify({ detail: "This key can't be used." }), { status: 409 }),
+  });
+  await user.click(await ready("Resume mapping"));
+  await screen.findByText("This key can't be used.");
+  await user.click(await ready("Resume mapping"));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1].id).not.toBe(sent[0].id);
+});
+
+it("keeps the unanswered request when repeating it is refused, and says why", async () => {
+  const user = userEvent.setup();
+  const answers = [503, 409, 200];
+  const { sent } = setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => {
+      const status = answers.shift()!;
+      return new Response(
+        JSON.stringify(status === 200 ? { format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] } : { detail: "The lane is being deleted." }),
+        { status },
+      );
+    },
+  });
+  await user.click(await ready("Resume mapping"));
+  await user.click(await screen.findByRole("button", { name: "Retry resume" }));
+  expect(await screen.findByText("The lane is being deleted.")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Retry resume" }));
+  expect(await screen.findByRole("link", { name: "Open resumed eval" })).toBeInTheDocument();
+  expect(sent).toEqual([sent[0], sent[0], sent[0]]);
+});
+
+it("holds Resume until the sign-ins are read, and offers to read them again when they can't be", async () => {
+  const user = userEvent.setup();
+  const { state } = setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    credentials: () => Response.json({ detail: "Unavailable" }, { status: 503 }),
+  });
+  expect(await screen.findByText("Could not load your sign-ins and keys.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resume mapping" })).toBeDisabled();
+  state.credentials = () => Response.json(credentialsBody());
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await ready("Resume mapping")).toBeEnabled();
+  expect(screen.queryByText("Could not load your sign-ins and keys.")).not.toBeInTheDocument();
+});
+
+it("holds Resume while a role has no usable sign-in, until one is picked", async () => {
+  const user = userEvent.setup();
+  const { sent } = setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    credentials: () => Response.json(credentialsBody({ default_id: null, default_problem: "credential_ambiguous" })),
+  });
+  expect(await screen.findByText("Choose a sign-in or key for builder.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resume mapping" })).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("Builder sign-in or key"), FIRST_KEY);
+  await user.click(await ready("Resume mapping"));
+  await waitFor(() => expect(sent).toEqual([{ id: expect.any(String), roles: { builder: FIRST_KEY } }]));
+});
+
+it("resumes on the saved sign-ins when the form names no workflow", async () => {
+  const user = userEvent.setup();
+  const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true, scope: {} }) });
+  await user.click(await ready("Resume mapping"));
+  await waitFor(() => expect(sent).toEqual([{ id: expect.any(String) }]));
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+});
+
+it("shows a saved pick that is no longer offered as not picked, and doesn't send it", async () => {
+  const user = userEvent.setup();
+  const gone = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  window.sessionStorage.setItem(SLOT, JSON.stringify({ id: SAVED_ID, values: {}, picks: { builder: gone }, submitted: null, startedId: null }));
+  const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }) });
+  expect(await screen.findByLabelText("Builder sign-in or key")).toHaveDisplayValue("Your default: First");
+  await user.click(await ready("Resume mapping"));
+  await waitFor(() => expect(sent).toEqual([{ id: SAVED_ID }]));
 });
