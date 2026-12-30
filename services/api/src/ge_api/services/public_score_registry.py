@@ -427,8 +427,8 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             score_unit=ScoreUnit.NORMALIZED_0_1,
             artifact_path_hint=_DEEPSEARCHQA_RESULTS,
             notes=(
-                "Single model minimax/minimax-m3 on completed rows (892/900 tasks); "
-                "durationMs in ms. 11/2,542 completed rows carry gradable=false."
+                "Single model minimax/minimax-m3 on completed, gradable rows "
+                "(888/900 tasks); durationMs in ms."
             ),
             field_map=PublicScoreFieldMap(
                 task_id_col="taskId",
@@ -438,6 +438,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 runtime_unit=RuntimeUnit.MILLISECONDS,
                 eligibility_col="status",
                 eligible_values=frozenset({"completed"}),
+                extra_eligibility=(("gradable", frozenset({True})),),
                 task_id_map=_DEEPSEARCHQA_TASKS,
             ),
         ),

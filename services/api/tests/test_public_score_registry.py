@@ -408,6 +408,7 @@ def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
             "score": 0.75,
             "durationMs": 4000,
             "status": "completed",
+            "gradable": True,
         },
         {
             "taskId": "deepsearchqa-5",
@@ -415,6 +416,15 @@ def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
             "score": 0.25,
             "durationMs": 6000,
             "status": "completed",
+            "gradable": True,
+        },
+        {
+            "taskId": "deepsearchqa-5",
+            "model": "minimax/minimax-m3",
+            "score": 0.0,
+            "durationMs": 1000,
+            "status": "completed",
+            "gradable": False,
         },
         {
             "taskId": "deepsearchqa-5",
@@ -422,6 +432,7 @@ def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
             "score": 0.0,
             "durationMs": 9000,
             "status": "timed_out",
+            "gradable": True,
         },
     ]
     artifact.write_text(
@@ -436,4 +447,4 @@ def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
     assert record["typical_runtime_sec"] == 5.0
     assert record["runtime_field_name"] == "durationMs"
     assert record["runtime_unit"] == "milliseconds"
-    assert report["excluded_rows"] == 1
+    assert report["excluded_rows"] == 2

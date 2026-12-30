@@ -42,7 +42,9 @@ retrieval, canonical task matching and storage.
 
 The `hf_github_per_task` adapter takes field mappings for JSON, JSONL, CSV,
 TSV and Parquet. A mapping can select a JSON array, include rows with named
-eligibility values, and transform a valid string task id in a fixed order:
+eligibility values (and optional `extra_eligibility` `(column, values)` pairs
+matching exact strings or booleans), and transform a valid string task id in a
+fixed order:
 prepend a literal `task_id_prefix`, replace it through `task_id_map` (keyed by
 the id joined with `task_id_from_col` when that column is set, passing an
 absent key through unchanged), collapse runs of non-alphanumeric characters to
@@ -139,12 +141,12 @@ Two more general single-file sources are registered from full pinned artifacts:
   (`binary_pass`), measured `model_time_s` in seconds, and
   `task_id_slugify=True` with `task_id_lowercase=True` (600/600 exact match).
 - `deepsearchqa` reads `results.jsonl`
-  (`1a01f157ada5b267cdaa50e134ac936b3ebb13de`, 2,700 total rows, 2,542
-  `completed`, 158 excluded), mapping `deepsearchqa-0..899` to `dsqa-000..899`
-  (892/900 Dev tasks), using `score` (`normalized_0_1`) for single model
-  `minimax/minimax-m3` and `durationMs` in milliseconds. Eleven of the 2,542
-  `completed` rows have `gradable = false`; single-column `eligibility_col`
-  cannot filter both `status` and boolean `gradable`.
+  (`1a01f157ada5b267cdaa50e134ac936b3ebb13de`, 2,700 total rows, 2,531
+  `completed` with `gradable = true`, 169 excluded: 158 non-completed and 11
+  ungradable completed rows across `dsqa-110`, `dsqa-132`, `dsqa-707`, and
+  `dsqa-892`), mapping `deepsearchqa-0..899` to `dsqa-000..899` (888/900 Dev
+  tasks), using `score` (`normalized_0_1`) for single model
+  `minimax/minimax-m3` and `durationMs` in milliseconds.
 
 `tau2-bench-v2`, `tau3-bench`, `vals-ai/finance-agent-benchmark`, and
 `openai/simpleqa` are deferred from Wave 4: `tau2`/`tau3` match 201/278 IDs

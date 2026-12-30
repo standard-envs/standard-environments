@@ -252,6 +252,7 @@ class PublicScoreFieldMap:
     records_key: str | None = None
     eligibility_col: str | None = None
     eligible_values: frozenset[str] = frozenset()
+    extra_eligibility: tuple[tuple[str, frozenset[str | bool]], ...] = ()
     task_id_prefix: str | None = None
     task_id_map: Mapping[str, str] | None = None
     task_id_from_col: str | None = None
@@ -266,6 +267,12 @@ class PublicScoreFieldMap:
             raise ValueError("runtime_col and runtime_unit must be set together")
         if (self.eligibility_col is None) != (not self.eligible_values):
             raise ValueError("eligibility_col and eligible_values must be set together")
+        for col, allowed in self.extra_eligibility:
+            _label(col, "extra_eligibility column")
+            if not allowed or any(type(v) not in (str, bool) for v in allowed):
+                raise ValueError(
+                    "extra_eligibility values must be non-empty strings or booleans"
+                )
         for value in (self.task_id_col, self.model_col, self.score_col):
             _label(value, "required column")
         for optional_col in (self.runtime_col, self.records_key, self.eligibility_col):
@@ -454,6 +461,11 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
     return task_id
 
 
+def _matches_eligibility(value: object, allowed: frozenset[str | bool]) -> bool:
+    """Match a string or boolean cell without treating ints as booleans."""
+    return any(type(item) is type(value) and item == value for item in allowed)
+
+
 def _mapped_rows(
     path: Path, mapping: PublicScoreFieldMap
 ) -> Iterator[_ScoreRow | None]:
@@ -468,6 +480,12 @@ def _mapped_rows(
                 ):
                     yield None
                     continue
+            if any(
+                not _matches_eligibility(_value(row, col), allowed)
+                for col, allowed in mapping.extra_eligibility
+            ):
+                yield None
+                continue
             task_id = _transform_task_id(row, mapping)
             yield _ScoreRow(
                 task_id,

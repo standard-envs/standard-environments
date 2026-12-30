@@ -547,3 +547,31 @@ def test_mapped_directory_single_file_remains_compatible(tmp_path: Path) -> None
     )
     (record,) = result.records
     assert (record.task_name, record.per_model_scores) == ("t1", {"alpha": 0.75})
+
+
+def test_extra_eligibility_matches_exact_string_or_boolean_types(
+    tmp_path: Path,
+) -> None:
+    """Require exact bool/str matches so ints do not satisfy boolean filters."""
+    path = tmp_path / "scores.jsonl"
+    rows = [
+        {"task": "t1", "model": "m", "score": 0.8, "status": "ok", "gradable": True},
+        {"task": "t1", "model": "m", "score": 0.0, "status": "ok", "gradable": False},
+        {"task": "t1", "model": "m", "score": 0.0, "status": "ok", "gradable": 1},
+        {"task": "t1", "model": "m", "score": 0.0, "status": "ok"},
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    mapping = replace(
+        _MAPPING,
+        eligibility_col="status",
+        eligible_values=frozenset({"ok"}),
+        extra_eligibility=(("gradable", frozenset({True})),),
+    )
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=mapping
+    )
+    (record,) = result.records
+    assert record.per_model_scores == {"m": 0.8}
+    assert result.summary.excluded_rows == 3
+    with pytest.raises(ValueError, match="extra_eligibility"):
+        replace(_MAPPING, extra_eligibility=(("gradable", frozenset()),))
