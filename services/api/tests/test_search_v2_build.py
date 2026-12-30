@@ -416,9 +416,16 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
         opened_streams.append(part)
         return part
 
+    real_task_commit = build._OffLoopTaskWriter._commit_sync
     real_commit = build._commit_writer
     real_write_benchmarks = build._write_benchmark_index
     post_tx_steps: list[str] = []
+
+    def observed_task_commit(writer_handle: build._OffLoopTaskWriter) -> None:
+        """Require Task index commit/merge to run after the PG transaction closes."""
+        assert transaction.__aexit__.await_count == 1
+        post_tx_steps.append("commit_task")
+        real_task_commit(writer_handle)
 
     def observed_commit(writer: tantivy.IndexWriter) -> None:
         """Require Tantivy commits/merges to run after the PG transaction closes."""
@@ -432,6 +439,7 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
         post_tx_steps.append("write_benchmark")
         real_write_benchmarks(*args, **kwargs)  # type: ignore[arg-type]
 
+    monkeypatch.setattr(build._OffLoopTaskWriter, "_commit_sync", observed_task_commit)
     monkeypatch.setattr(build, "_commit_writer", observed_commit)
     monkeypatch.setattr(build, "_write_benchmark_index", observed_write_benchmarks)
 
@@ -455,7 +463,7 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     assert (manifest.content_generation, manifest.access_generation) == (73, 9)
     assert factory.call_count == session.begin.call_count == 1
     assert post_tx_steps == [
-        "commit_writer",
+        "commit_task",
         "write_benchmark",
         "commit_writer",
         "put_dir",
@@ -1084,3 +1092,281 @@ async def test_streaming_publish_drops_uncommitted_writer_off_event_loop(
         )
     assert len(dropped_threads) == 1
     assert dropped_threads[0] != loop_thread
+
+
+def _one_task_session(task_count: int = 1) -> MagicMock:
+    """Build a mock sessionmaker returning *task_count* benchmark task rows."""
+    rows = [
+        SimpleNamespace(
+            task_id=uuid4(),
+            digest=f"sha256:{i:064x}",
+            org="studio",
+            name=f"task-{i}",
+            title=f"Task {i}",
+            summary=None,
+            domain=None,
+            category=None,
+            difficulty=None,
+            tags=None,
+            app_slugs=None,
+            declared_agent_timeout_sec=None,
+            declared_mcp_servers=None,
+            visibility=TaskVisibility.BENCHMARK,
+            state=ReviewState.ACCEPTED,
+            superseded_by_task_id=None,
+            document=None,
+            assigned=None,
+            is_community_member=False,
+            is_returned_fork=False,
+        )
+        for i in range(task_count)
+    ]
+    session = MagicMock(spec=AsyncSession)
+    session.__aenter__.return_value = session
+    dialect = postgresql.dialect()
+
+    async def execute(statement: object) -> MagicMock | None:
+        if not isinstance(statement, sa.Select):
+            return None
+        sql = str(statement.compile(dialect=dialect))
+        res = MagicMock()
+        if "FROM search_v2_revisions" in sql:
+            res.one.return_value = (1, 1)
+        else:
+            res.all.return_value = []
+        return res
+
+    session.execute.side_effect = execute
+    session.stream.return_value = _FakePartitionStream(rows)
+    return MagicMock(return_value=session)
+
+
+@pytest.mark.timeout(2, func_only=True)
+async def test_streaming_publish_releases_writer_off_loop_on_cancelled_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling during open still drops the writer off-loop before _remove_pair."""
+    loop_thread = threading.get_ident()
+    events: list[tuple[str, int]] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    class _Writer:
+        def __del__(self) -> None:
+            events.append(("drop", threading.get_ident()))
+
+    def slow_open(path: Path, _schema: tantivy.Schema) -> _Writer:
+        path.mkdir(parents=True)
+        entered.set()
+        release.wait(timeout=1.5)
+        return _Writer()
+
+    real_remove = build._remove_pair
+
+    def tracked_remove(path: Path) -> None:
+        events.append(("remove", threading.get_ident()))
+        real_remove(path)
+
+    monkeypatch.setattr(build, "_open_writer", slow_open)
+    monkeypatch.setattr(build, "_remove_pair", tracked_remove)
+
+    task = asyncio.create_task(
+        build.publish_search_v2_index(
+            _one_task_session(), LocalFileStorage(tmp_path / "cas"), tmp_path / "build"
+        )
+    )
+    while not entered.is_set():
+        await asyncio.sleep(0.005)
+    task.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert [name for name, _ in events] == ["drop", "remove"]
+    assert events[0][1] != loop_thread
+
+
+@pytest.mark.timeout(2, func_only=True)
+async def test_streaming_publish_releases_writer_off_loop_on_batch_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error inside add_document drops the writer off-loop before _remove_pair."""
+    loop_thread = threading.get_ident()
+    events: list[tuple[str, int]] = []
+
+    class _Writer:
+        def __del__(self) -> None:
+            events.append(("drop", threading.get_ident()))
+
+    def _fail_add(_doc: object) -> None:
+        raise RuntimeError("disk full in add_document")
+
+    def open_writer(path: Path, _schema: tantivy.Schema) -> _Writer:
+        path.mkdir(parents=True)
+        writer = _Writer()
+        # Plain function attribute matches PyO3 C-extension frame (no bound self).
+        writer.add_document = _fail_add  # type: ignore[attr-defined]
+        return writer
+
+    real_remove = build._remove_pair
+
+    def tracked_remove(path: Path) -> None:
+        events.append(("remove", threading.get_ident()))
+        real_remove(path)
+
+    monkeypatch.setattr(build, "_open_writer", open_writer)
+    monkeypatch.setattr(build, "_remove_pair", tracked_remove)
+
+    with pytest.raises(RuntimeError, match="disk full in add_document"):
+        await build.publish_search_v2_index(
+            _one_task_session(), LocalFileStorage(tmp_path / "cas"), tmp_path / "build"
+        )
+
+    assert [name for name, _ in events] == ["drop", "remove"]
+    assert events[0][1] != loop_thread
+
+
+@pytest.mark.timeout(2, func_only=True)
+async def test_streaming_publish_releases_writer_off_loop_on_cancelled_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling mid-batch drops the writer off-loop before _remove_pair."""
+    loop_thread = threading.get_ident()
+    events: list[tuple[str, int]] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    class _Writer:
+        def add_document(self, _doc: object) -> None:
+            entered.set()
+            release.wait(timeout=1.5)
+
+        def __del__(self) -> None:
+            events.append(("drop", threading.get_ident()))
+
+    def open_writer(path: Path, _schema: tantivy.Schema) -> _Writer:
+        path.mkdir(parents=True)
+        return _Writer()
+
+    real_remove = build._remove_pair
+
+    def tracked_remove(path: Path) -> None:
+        events.append(("remove", threading.get_ident()))
+        real_remove(path)
+
+    monkeypatch.setattr(build, "_open_writer", open_writer)
+    monkeypatch.setattr(build, "_remove_pair", tracked_remove)
+
+    task = asyncio.create_task(
+        build.publish_search_v2_index(
+            _one_task_session(), LocalFileStorage(tmp_path / "cas"), tmp_path / "build"
+        )
+    )
+    while not entered.is_set():
+        await asyncio.sleep(0.005)
+    task.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert [name for name, _ in events] == ["drop", "remove"]
+    assert events[0][1] != loop_thread
+
+
+@pytest.mark.timeout(2, func_only=True)
+async def test_streaming_publish_releases_writer_off_loop_on_commit_error_and_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Commit error or cancellation drops the writer off-loop before _remove_pair."""
+    loop_thread = threading.get_ident()
+    real_remove = build._remove_pair
+
+    # 1. Error inside commit()
+    err_events: list[tuple[str, int]] = []
+
+    class _ErrorCommitWriter:
+        def add_document(self, _doc: object) -> None:
+            pass
+
+        def wait_merging_threads(self) -> None:
+            pass
+
+        def __del__(self) -> None:
+            err_events.append(("drop", threading.get_ident()))
+
+    def _fail_commit() -> None:
+        raise RuntimeError("commit io error")
+
+    def _open_error_commit_writer(
+        path: Path, _schema: tantivy.Schema
+    ) -> _ErrorCommitWriter:
+        path.mkdir(parents=True)
+        writer = _ErrorCommitWriter()
+        # Plain function attribute matches PyO3 C-extension frame (no bound self).
+        writer.commit = _fail_commit  # type: ignore[attr-defined]
+        return writer
+
+    def _remove_err(path: Path) -> None:
+        err_events.append(("remove", threading.get_ident()))
+        real_remove(path)
+
+    monkeypatch.setattr(build, "_open_writer", _open_error_commit_writer)
+    monkeypatch.setattr(build, "_remove_pair", _remove_err)
+
+    with pytest.raises(RuntimeError, match="commit io error"):
+        await build.publish_search_v2_index(
+            _one_task_session(),
+            LocalFileStorage(tmp_path / "cas1"),
+            tmp_path / "build1",
+        )
+    assert [name for name, _ in err_events] == ["drop", "remove"]
+    assert err_events[0][1] != loop_thread
+
+    # 2. Cancellation during commit()
+    cancel_events: list[tuple[str, int]] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    class _SlowCommitWriter:
+        def add_document(self, _doc: object) -> None:
+            pass
+
+        def commit(self) -> None:
+            entered.set()
+            release.wait(timeout=1.5)
+
+        def wait_merging_threads(self) -> None:
+            pass
+
+        def __del__(self) -> None:
+            cancel_events.append(("drop", threading.get_ident()))
+
+    def _open_slow_commit_writer(
+        path: Path, _schema: tantivy.Schema
+    ) -> _SlowCommitWriter:
+        path.mkdir(parents=True)
+        return _SlowCommitWriter()
+
+    def _remove_cancel(path: Path) -> None:
+        cancel_events.append(("remove", threading.get_ident()))
+        real_remove(path)
+
+    monkeypatch.setattr(build, "_open_writer", _open_slow_commit_writer)
+    monkeypatch.setattr(build, "_remove_pair", _remove_cancel)
+
+    task = asyncio.create_task(
+        build.publish_search_v2_index(
+            _one_task_session(),
+            LocalFileStorage(tmp_path / "cas2"),
+            tmp_path / "build2",
+        )
+    )
+    while not entered.is_set():
+        await asyncio.sleep(0.005)
+    task.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert [name for name, _ in cancel_events] == ["drop", "remove"]
+    assert cancel_events[0][1] != loop_thread

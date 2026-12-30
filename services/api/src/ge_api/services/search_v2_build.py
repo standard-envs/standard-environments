@@ -222,28 +222,82 @@ def _accumulate_memberships(
     return len(rows)
 
 
-def _write_task_batch(
-    writer: tantivy.IndexWriter,
-    schema: tantivy.Schema,
-    rows: Sequence[Any],
-    task_metrics: Mapping[tuple[UUID, str], TaskEmpiricalMetrics],
-    counts: Counter[UUID],
-    memberships: dict[tuple[UUID, str], list[str]],
-) -> int:
-    """Project one streamed batch of task rows and add them to *writer*."""
-    docs = (
-        project_task_doc(
-            row,
-            metadata_document=row.document,
-            assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
-            empirical_metrics=task_metrics.get((row.task_id, str(row.digest))),
-            visibility_scope=classify_task_visibility_scope(row),
+class _OffLoopTaskWriter:
+    """Own a Tantivy Task writer exclusively on worker threads."""
+
+    def __init__(self, path: Path, schema: tantivy.Schema) -> None:
+        """Bind target path and schema without opening the writer yet."""
+        self._path = path
+        self._schema = schema
+        self._writer: tantivy.IndexWriter | None = None
+
+    def _open_sync(self) -> None:
+        """Open the Task writer off-loop and store it without returning it."""
+        self._writer = _open_writer(self._path, self._schema)
+
+    def _write_batch_sync(
+        self,
+        rows: Sequence[Any],
+        task_metrics: Mapping[tuple[UUID, str], TaskEmpiricalMetrics],
+        counts: Counter[UUID],
+        memberships: dict[tuple[UUID, str], list[str]],
+    ) -> int:
+        """Project one streamed batch and add documents via the owned writer."""
+        if self._writer is None:
+            raise RuntimeError("task writer is closed")
+        docs = (
+            project_task_doc(
+                row,
+                metadata_document=row.document,
+                assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
+                empirical_metrics=task_metrics.get((row.task_id, str(row.digest))),
+                visibility_scope=classify_task_visibility_scope(row),
+            )
+            for row in rows
         )
-        for row in rows
-    )
-    for values in _documents(SearchSurface.TASK, docs, counts, memberships):
-        writer.add_document(tantivy.Document.from_dict(values, schema))
-    return len(rows)
+        for values in _documents(SearchSurface.TASK, docs, counts, memberships):
+            self._writer.add_document(tantivy.Document.from_dict(values, self._schema))
+        return len(rows)
+
+    def _commit_sync(self) -> None:
+        """Commit and merge the owned Task writer without binding a local."""
+        if self._writer is None:
+            raise RuntimeError("task writer is closed")
+        self._writer.commit()
+        self._writer.wait_merging_threads()
+
+    def _close_sync(self) -> None:
+        """Release the last reference to the Task writer on a worker thread."""
+        self._writer = None
+
+    async def write_batch(
+        self,
+        rows: Sequence[Any],
+        task_metrics: Mapping[tuple[UUID, str], TaskEmpiricalMetrics],
+        counts: Counter[UUID],
+        memberships: dict[tuple[UUID, str], list[str]],
+    ) -> int:
+        """Project and index one streamed Task batch off the event loop."""
+        return await shielded_thread(
+            self._write_batch_sync, rows, task_metrics, counts, memberships
+        )
+
+    async def commit(self) -> None:
+        """Commit and merge the Task index off the event loop."""
+        await shielded_thread(self._commit_sync)
+
+
+@asynccontextmanager
+async def _open_task_writer(
+    path: Path, schema: tantivy.Schema
+) -> AsyncIterator[_OffLoopTaskWriter]:
+    """Open and always drop the streaming Task writer on worker threads."""
+    handle = _OffLoopTaskWriter(path, schema)
+    try:
+        await shielded_thread(handle._open_sync)
+        yield handle
+    finally:
+        await shielded_thread(handle._close_sync)
 
 
 def _write_benchmark_index(
@@ -391,12 +445,9 @@ async def publish_search_v2_index(
         memberships: dict[tuple[UUID, str], list[str]] = defaultdict(list)
         membership_count = 0
         task_count = 0
-        writer_ref: list[tantivy.IndexWriter] = [
-            await shielded_thread(
-                _open_writer, target / SearchSurface.TASK.value, task_schema
-            )
-        ]
-        try:
+        async with _open_task_writer(
+            target / SearchSurface.TASK.value, task_schema
+        ) as task_writer:
             async with sessionmaker() as session, session.begin():
                 await session.execute(
                     sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -448,10 +499,7 @@ async def publish_search_v2_index(
                         task_metrics = await load_task_search_metrics_for_audience(
                             session, batch_keys, audience="public"
                         )
-                        task_count += await shielded_thread(
-                            _write_task_batch,
-                            writer_ref[0],
-                            task_schema,
+                        task_count += await task_writer.write_batch(
                             rows,
                             task_metrics,
                             counts,
@@ -463,9 +511,7 @@ async def publish_search_v2_index(
             snapshot_ms = _elapsed_ms(started_at)
             memberships.clear()
             commit_started = time.monotonic()
-            await shielded_thread(_commit_writer, writer_ref[0])
-        finally:
-            await shielded_thread(writer_ref.clear)
+            await task_writer.commit()
 
         await shielded_thread(
             _write_benchmark_index,
