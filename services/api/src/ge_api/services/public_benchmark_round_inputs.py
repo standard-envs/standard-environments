@@ -29,6 +29,10 @@ owner_account AS (
     SELECT owner_id, organization_id FROM custom_benchmarks
     WHERE benchmark_id = :benchmark
 ),
+accounts AS (
+    SELECT owner_id AS account_id FROM owner_account
+    UNION SELECT user_id FROM custom_benchmark_shares WHERE benchmark_id = :benchmark
+),
 runs(group_id) AS (
     SELECT group_id FROM run_groups WHERE custom_benchmark_id = :benchmark
     UNION SELECT unnest(run_group_ids || named_run_group_ids) FROM header
@@ -98,9 +102,9 @@ versions(task_id) AS (
         JOIN tasks v ON (v.org,v.name) = (n.org,n.name)
 ),
 inputs(kind, source_id) AS (
-    SELECT 'user', md5(owner_id)::uuid FROM owner_account
+    SELECT 'user', md5(account_id)::uuid FROM accounts
     UNION ALL SELECT 'identity', md5(jsonb_build_array(provider, subject)::text)::uuid
-        FROM owner_account JOIN identities ON user_id = owner_id
+        FROM accounts JOIN identities ON user_id = account_id
     UNION ALL SELECT 'board', board_id
         FROM analyze_group_stats WHERE benchmark_id = :benchmark
     UNION ALL SELECT 'board', board_id

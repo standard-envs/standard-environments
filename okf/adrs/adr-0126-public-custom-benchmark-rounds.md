@@ -72,8 +72,9 @@ revision marker even for changes that leave the counter untouched.
 
 Header, child, benchmark, membership, run group and board changes can name a
 benchmark directly. The reverse index on `public_benchmark_round_watches`
-also finds dependent benchmarks by kind and source ID. Watch the owner's
-account and identities, related benchmarks, tasks and families, board marks,
+also finds dependent benchmarks by kind and source ID. Watch the accounts
+and identities of the owner and each direct recipient, including those currently
+denied access. Also watch related benchmarks, tasks and families, board marks,
 groups, slots, jobs and trials. Include absent inputs and both membership
 arms so a new execution, grade or permission can change a denied answer.
 A truncate loses the old IDs, so it targets the benchmarks known through
@@ -98,9 +99,10 @@ Request writes wake the page-key consumer at commit.
 
 ## Register before answering
 
-At startup the control worker requests stored pages with neither kind of
-grant, skipping benchmarks under deletion and preserving pending requests.
-This recovers requests an earlier worker consumed without granting a page.
+At startup the control worker skips benchmarks under deletion and pages with
+a public grant. It requests stored pages with no authorized grant and those
+with direct shares but no priority 3 grant. It preserves pending requests.
+If every recipient is refused, the next startup can ask again.
 
 The worker drains each benchmark separately. For a stored header on a
 benchmark outside deletion, it lists dependencies in a read-only
@@ -133,13 +135,21 @@ it writes no authorized grants.
    with membership in that organization.
 
 A sharee may see a private run hidden from the stand-in. On private or
-archived benchmarks, priorities 2–4 therefore require
+archived benchmarks, the stand-ins for priorities 2–4 therefore require
 every group to be visible to the owner and `rounds_candidates` to return
-an empty list for the owner's unfiltered page. An unknown result or a
-candidate outside that page leaves those audiences without a grant.
+an empty list for the owner's unfiltered page.
 Live public benchmarks use the shared run scope. Viewer-specific checks
 for missing trials bind the reader's identity and share or membership
 on each call.
+
+Without a public or `bench:<id>` answer, the worker checks each direct
+recipient who can sign in, excluding the owner and operators. It runs
+`checked_stored_rounds` for that reader even when a group is hidden from
+the owner. A successful check grants the complete stored page with its
+flags under `user:<recipient>` at priority 3 with no organization. A refusal
+leaves that reader without an individual grant. The worker never publishes
+the live fallback. Removing a share withdraws the user grant in pass 3 of
+the same transaction.
 
 ## Publish under the withdrawal lock
 

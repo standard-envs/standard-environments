@@ -163,6 +163,7 @@ def member_task(principal: QueryViewer) -> sa.ColumnElement[bool]:
     """Whether the task belongs to a shared organization *principal* is in now and is no
     unapproved generated task; members read and run it, and edit only by a share."""
     return sa.and_(
+        Task.organization_id.is_not(None),
         Task.organization_id.in_(viewer_organizations(principal)),
         Task.generated_origin.is_distinct_from(GENERATED_ORIGIN_UNAPPROVED),
     )

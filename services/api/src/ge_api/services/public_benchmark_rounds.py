@@ -21,14 +21,16 @@ from ge_api.db.tables import (
     RunGroup,
     StoredBenchmarkRounds,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import custom_benchmark_run_scores as scores
 from ge_api.services.authorized_analyze_grants import (
     GRANT_PRIORITY_MEMBER,
     GRANT_PRIORITY_OWNER,
+    GRANT_PRIORITY_SHARE,
     benchmark_audiences,
     benchmark_sharing,
 )
-from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity import DatabasePrincipalRepository, read_principals
 from ge_api.services.leaderboard_groups import visible_run_scope
 from ge_api.services.public_benchmark_round_inputs import Watch, round_inputs
 from ge_api.services.run_group_freshness import rounds_candidates
@@ -161,16 +163,14 @@ async def _answers(
     admin = next(p for p, key in _stand_ins() if key == EVIDENCE_KEY)
     common = await _common_scope(session, benchmark, owner)
     grants: list[_Grant] = []
-    for priority, key, viewer in benchmark_audiences(
-        benchmark, owner, admin, shared=shared, team=team
-    ):
-        if priority != GRANT_PRIORITY_OWNER and not common:
-            continue
+
+    async def grant(priority: int, key: str, viewer: Principal) -> None:
+        """Publish the same complete stored page the checked GET would serve."""
         checked = await scores.checked_stored_rounds(
             session, benchmark, viewer, limit=None
         )
         if isinstance(checked, str):
-            continue
+            return
         held, page = checked
         grants.append(
             AuthorizedBenchmarkRounds(
@@ -186,6 +186,26 @@ async def _answers(
                 answer=page.model_dump(mode="json"),
             )
         )
+
+    for priority, key, viewer in benchmark_audiences(
+        benchmark, owner, admin, shared=shared, team=team
+    ):
+        if priority == GRANT_PRIORITY_OWNER or common:
+            await grant(priority, key, viewer)
+
+    if shared and not any(
+        isinstance(row, AuthorizedBenchmarkRounds)
+        and row.priority == GRANT_PRIORITY_SHARE
+        for row in grants
+    ):
+        recipients = await session.scalars(
+            sa.select(CustomBenchmarkShare.user_id).where(
+                CustomBenchmarkShare.benchmark_id == bid
+            )
+        )
+        for uid, recipient in (await read_principals(session, recipients)).items():
+            if uid != owner.user_id and not recipient.is_admin:
+                await grant(GRANT_PRIORITY_SHARE, f"user:{uid}", recipient)
     return grants
 
 
@@ -271,7 +291,7 @@ async def _serve_rounds(
             await _publish(writer, benchmark_id, request, grants, seen - inputs)
 
 
-_SEED_MISSING_ASKS = sa.text("""
+_SEED_MISSING_ASKS = sa.text(f"""
 INSERT INTO public_benchmark_round_asks (benchmark_id)
 SELECT b.benchmark_id FROM custom_benchmarks b
 JOIN stored_benchmark_rounds h USING (benchmark_id)
@@ -279,15 +299,29 @@ WHERE b.deletion_started_at IS NULL
   AND NOT EXISTS (
       SELECT 1 FROM public_benchmark_rounds p WHERE p.benchmark_id = b.benchmark_id
   )
-  AND NOT EXISTS (
-      SELECT 1 FROM authorized_benchmark_rounds a WHERE a.benchmark_id = b.benchmark_id
+  AND (
+      NOT EXISTS (
+          SELECT 1 FROM authorized_benchmark_rounds a
+          WHERE a.benchmark_id = b.benchmark_id
+      )
+      OR (
+          EXISTS (
+              SELECT 1 FROM custom_benchmark_shares s
+              WHERE s.benchmark_id = b.benchmark_id
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM authorized_benchmark_rounds a
+              WHERE a.benchmark_id = b.benchmark_id
+                AND a.priority = {GRANT_PRIORITY_SHARE}
+          )
+      )
   )
 ON CONFLICT DO NOTHING
 """)
 
 
 async def seed_missing_round_asks(factory: async_sessionmaker[AsyncSession]) -> None:
-    """Recover stored headers that a public-only worker left without a grant."""
+    """Recover unserved headers and shared ones still missing a share grant."""
     async with factory.begin() as session:
         await session.execute(_SEED_MISSING_ASKS)
 

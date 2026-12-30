@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     StoredBenchmarkRounds,
     Task,
     Trial,
+    TrialOutcome,
 )
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
@@ -58,6 +59,7 @@ from ge_api.services.run_group_freshness import (
     capture_rounds_coverage,
     rounds_candidates,
 )
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.run_group_visibility import (
     bind_viewer,
@@ -507,12 +509,28 @@ class HeldRounds:
     async def tasks_for_access(
         self, session: AsyncSession, benchmark: CustomBenchmark
     ) -> tuple[UUID, ...]:
-        """Public rounds authorize counted versions through their trials. The full
-        task list still drives freshness, including superseded versions."""
-        if not self.page_trial_ids or not is_live_public(benchmark):
-            return self.task_ids
-        counted = await _trial_task_ids(session, self.page_trial_ids)
-        return tuple(task for task in self.task_ids if task not in counted)
+        """Check uncounted public tasks or private trials beyond their launched slot."""
+        if is_live_public(benchmark):
+            counted = await _trial_task_ids(session, self.page_trial_ids)
+            return tuple(task for task in self.task_ids if task not in counted)
+        if not self.page_trial_ids:
+            return ()
+        launched = group_job_membership(
+            group_ids=sa.select(RunGroup.group_id).where(
+                RunGroup.custom_benchmark_id == self.benchmark_id
+            )
+        )
+        tasks = await session.scalars(
+            sa.select(Trial.task_id)
+            .outerjoin(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
+            .outerjoin(launched, launched.c.job_id == TrialOutcome.root_agent_job_id)
+            .where(
+                Trial.trial_id == sa.any_(uuid_array(self.page_trial_ids)),
+                Trial.task_id.is_distinct_from(launched.c.task_id),
+            )
+            .distinct()
+        )
+        return tuple(task for task in tasks if task is not None)
 
 
 async def checked_stored_rounds(

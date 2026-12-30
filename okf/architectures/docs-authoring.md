@@ -569,8 +569,8 @@ benchmark can include on stored Standard and Model groups pages (STA-1292).
 The guide's Run scores paragraph explains when stored rounds can include a readable
 trial on a task version the reader cannot open and when the tab calculates scores live.
 It also names the readers who get checked results on a benchmark with no shared ones,
-when everyone but the owner loses the stored ones, and that the tab then asks the server
-(STA-870).
+when a direct recipient can qualify individually and when the tab asks the server
+for results (STA-870).
 The Benchmarks guide lists the three fork destinations. It and the Custom benchmarks
 guide explain why even admins cannot fork into a published benchmark. The Tasks and
 Benchmarks guides say a refused fork shows the platform's reason, and the Benchmarks

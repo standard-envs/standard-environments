@@ -668,8 +668,9 @@ Run scores grants independently of page keys and Analyze. Zero delivers both
 kinds. The web client falls back to REST when it has neither a usable public
 answer nor a usable authorized one.
 
-At startup the worker requests stored pages with neither grant unless the
-benchmark is being deleted. It preserves pending requests.
+At startup the worker skips deleting benchmarks and pages with a public
+grant. It requests stored pages lacking authorized grants and directly
+shared pages lacking a priority 3 grant. It preserves pending requests.
 A failed benchmark keeps its request for retry
 while the worker continues with the others. Check `public rounds ask failed`
 for its benchmark ID and [ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)

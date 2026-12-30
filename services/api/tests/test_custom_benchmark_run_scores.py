@@ -3,6 +3,7 @@ stored page with its updating flags, on a fake session with no database."""
 
 from __future__ import annotations
 
+import operator
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -16,6 +17,9 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import ADMIN, OWNER, Result, Session, benchmark
 from sqlalchemy.dialects import postgresql
+from sqlglot import exp, parse_one
+from sqlglot.executor import execute
+from sqlglot.executor.python import ENV
 
 import ge_api.services.custom_benchmark_run_scores as rs
 from ge_api.db.tables import (
@@ -1361,3 +1365,70 @@ async def test_invalid_omissions_force_an_exact_get(
         session, rs.HeldRounds.capture(page), OWNER, None
     ) == (True, False)
     assert not session.executes
+
+
+@pytest.mark.parametrize(
+    "shape", ["slot", "regrade", "also_slot", "missing_root", "empty"]
+)
+async def test_private_rounds_check_each_trial_against_its_own_launch(
+    monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    """A version launched elsewhere can still need access for a counted regrade."""
+    original, hidden, other = uuid4(), uuid4(), uuid4()
+    trial, second, root, replacement = uuid4(), uuid4(), uuid4(), uuid4()
+    tasks = [original, hidden] if shape != "missing_root" else [original, hidden, other]
+    held = benchmark()
+    ids = [] if shape == "empty" else [trial, second]
+    page = rs.HeldRounds.capture(header(held, task_ids=tasks, page_trial_ids=ids))
+    monkeypatch.setitem(ENV, "NULLSAFENEQ", operator.ne)
+    group, another = str(uuid4()), str(uuid4())
+    second_task = hidden if shape == "also_slot" else original
+    tables = {
+        "run_groups": [
+            {"group_id": gid, "custom_benchmark_id": str(held.benchmark_id)}
+            for gid in (group, another)
+        ],
+        "trials": [
+            {
+                "trial_id": str(trial),
+                "task_id": str(original if shape == "slot" else hidden),
+            },
+            {"trial_id": str(second), "task_id": str(second_task)},
+        ],
+        "trial_outcomes": [
+            {
+                "trial_id": str(trial),
+                "root_agent_job_id": str(uuid4() if shape == "missing_root" else root),
+            },
+            {"trial_id": str(second), "root_agent_job_id": str(replacement)},
+        ],
+        "run_group_jobs": [
+            {"group_id": group, "job_id": str(root), "task_id": str(original)}
+        ],
+        "run_group_attempt_executions": [
+            {
+                "group_id": another,
+                "job_id": str(replacement),
+                "task_id": str(second_task),
+            }
+        ],
+    }
+
+    async def select_ids(statement: sa.Select[Any]) -> list[UUID]:
+        """Evaluate the joins after translating array membership for SQLGlot."""
+        sql = statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+        tree = parse_one(str(sql), read="postgres")
+        for comparison in tree.find_all(exp.EQ):
+            if isinstance(comparison.expression, exp.Any):
+                array = comparison.expression.find(exp.Array)
+                assert array is not None
+                comparison.replace(comparison.this.isin(*array.expressions))
+        return [UUID(row[0]) for row in execute(tree, tables=tables).rows]
+
+    session = AsyncMock()
+    session.scalars.side_effect = select_ids
+    checked = await page.tasks_for_access(session, held)
+    assert set(checked) == (set() if shape in ("slot", "empty") else {hidden})
+    assert page.task_ids == tuple(tasks)

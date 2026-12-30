@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from custom_benchmarks_unit_support import benchmark as make_benchmark
 from fastapi import HTTPException
 
 from ge_api.db.tables import StoredBenchmarkRounds
@@ -55,7 +56,7 @@ async def _read(monkeypatch, caplog, *, header, covered=True, stored=None):
         "owned_detail",
         AsyncMock(
             return_value=SimpleNamespace(
-                benchmark=SimpleNamespace(benchmark_id=BENCHMARK_ID)
+                benchmark=make_benchmark(benchmark_id=BENCHMARK_ID)
             )
         ),
     )
