@@ -112,10 +112,15 @@ class CloudRunJobs:
 
     async def _call(self, method: str, url: str, body: Any = None) -> tuple[int, Any]:
         """One request off the event loop: its status and decoded body."""
-        response = await asyncio.to_thread(
-            self._authorized().request, method, url, json=body, timeout=TIMEOUT
-        )
-        return response.status_code, response.json() if response.content else {}
+
+        def request() -> tuple[int, Any]:
+            """Resolve ambient credentials on the same thread as the request."""
+            response = self._authorized().request(
+                method, url, json=body, timeout=TIMEOUT
+            )
+            return response.status_code, response.json() if response.content else {}
+
+        return await asyncio.to_thread(request)
 
     async def shape(self) -> JobShape:
         """The CPU and memory the job's template gives each execution."""
@@ -177,7 +182,23 @@ class CloudRunJobs:
             raise _error(status, body)
         return str(body["metadata"]["name"])
 
-    def _execution(self, name: str) -> str:
+    async def run_template(self) -> str:
+        """Invoke the configured template and return its exact execution name."""
+        status, operation = await self._call("POST", f"{API}/{self._job}:run", {})
+        if status != 200 or operation.get("error"):
+            raise _error(status, operation)
+        metadata = (operation.get("metadata") or {}).get("name")
+        response = (operation.get("response") or {}).get("name")
+        if response and (
+            not operation.get("done") or metadata and metadata != response
+        ):
+            raise ValueError("Cloud Run returned inconsistent execution names")
+        name = metadata or response
+        if not isinstance(name, str):
+            raise ValueError("Cloud Run returned no execution name")
+        return self.execution_name(name)
+
+    def execution_name(self, name: str) -> str:
         """*name* when it is one of this job's executions; anything else is refused."""
         prefix = f"{self._job}/executions/"
         tail = name.removeprefix(prefix)
@@ -187,7 +208,7 @@ class CloudRunJobs:
 
     async def get(self, name: str) -> ExecutionView | None:
         """Execution *name* as it stands; None when the API no longer has it."""
-        status, body = await self._call("GET", f"{API}/{self._execution(name)}")
+        status, body = await self._call("GET", f"{API}/{self.execution_name(name)}")
         if status == 404:
             return None
         if status != 200:
@@ -236,7 +257,7 @@ class CloudRunJobs:
 
     async def cancel(self, name: str) -> None:
         """Stop execution *name*; one that already ended counts as stopped."""
-        execution = self._execution(name)
+        execution = self.execution_name(name)
         status, body = await self._call("POST", f"{API}/{execution}:cancel", {})
         error = body.get("error") or {}
         if status == 200 or error.get("status") in ("FAILED_PRECONDITION", "NOT_FOUND"):

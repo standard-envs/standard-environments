@@ -85,19 +85,23 @@ class SearchV2Coordinator:
         holder: SearchV2Holder,
         ask_for_build: Callable[[], Awaitable[None]],
         invalidate: Callable[[], None],
+        *,
+        build_enabled: bool = False,
     ) -> None:
         """Keep revision checks independent of slow or failed loads."""
         self._sessions = sessions
         self._holder = holder
         self._invalidate = invalidate
+        self._build_enabled = build_enabled
         self._loader = _OnePass(self._load, "loading Search v2")
         self._checker = _OnePass(self._check, "checking Search v2 revisions")
         self._asker = _OnePass(ask_for_build, "requesting a Search v2 build")
 
     def resync(self) -> None:
-        """Reload any published pair after LISTEN subscribes; builds stay paused."""
+        """Reload after LISTEN subscribes and recover missed build requests."""
         self._loader.wake()
-        # Paused after 2026-12-29 outage (search_v2_build.py:288), pending chunking.
+        if self._build_enabled:
+            self._checker.wake()
 
     async def _check(self) -> None:
         """Release the session before asking Temporal to start work."""
@@ -123,9 +127,9 @@ class SearchV2Coordinator:
     def receive_changed(
         self, _connection: object, _pid: int, _channel: str, _payload: str
     ) -> None:
-        """Ignore content notices while Search v2 builds stay paused."""
-        # Paused after 2026-12-29 outage (search_v2_build.py:288), pending chunking.
-        return
+        """Ask the deployment workflow to batch committed content changes."""
+        if self._build_enabled:
+            self._asker.wake()
 
     def receive_ready(
         self, _connection: object, _pid: int, _channel: str, _payload: str

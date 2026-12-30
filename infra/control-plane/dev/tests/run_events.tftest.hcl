@@ -86,7 +86,7 @@ run "production_pulls_its_subscription_by_default" {
   }
 }
 
-run "the_sink_routes_only_ge_plugin_run_completions" {
+run "the_sink_routes_only_plugin_and_search_completions" {
   command = plan
 
   assert {
@@ -95,10 +95,27 @@ run "the_sink_routes_only_ge_plugin_run_completions" {
       && google_logging_project_sink.run_events.unique_writer_identity
       && strcontains(google_logging_project_sink.run_events.filter, "logName=\"projects/general-envs-poc-20260824/logs/cloudaudit.googleapis.com%2Fsystem_event\"")
       && strcontains(google_logging_project_sink.run_events.filter, "resource.type=\"cloud_run_job\"")
-      && strcontains(google_logging_project_sink.run_events.filter, "resource.labels.job_name=\"ge-plugin-run\"")
+      && strcontains(google_logging_project_sink.run_events.filter, "(resource.labels.job_name=\"ge-plugin-run\" OR resource.labels.job_name=\"ge-search-v2-build\")")
+      && length(regexall("resource.labels.job_name=", google_logging_project_sink.run_events.filter)) == 2
       && strcontains(google_logging_project_sink.run_events.filter, "protoPayload.methodName=\"/Jobs.RunJob\"")
     )
-    error_message = "The sink sends the system_event RunJob entries of the job plugin runs and Task QA use, and no other Cloud Run job's (the catalog sync's failures would never match a row)."
+    error_message = "The sink must restrict both job names to RunJob system events."
+  }
+}
+
+run "only_plugin_completions_without_main_vm" {
+  command = plan
+  variables {
+    main_vm_enabled = false
+    zero_enabled    = false
+  }
+  assert {
+    condition = (
+      strcontains(google_logging_project_sink.run_events.filter, "resource.labels.job_name=\"ge-plugin-run\"")
+      && length(regexall("resource.labels.job_name=", google_logging_project_sink.run_events.filter)) == 1
+      && !strcontains(google_logging_project_sink.run_events.filter, "ge-search-v2-build")
+    )
+    error_message = "Without the main VM the sink must still select just the plugin job."
   }
 }
 

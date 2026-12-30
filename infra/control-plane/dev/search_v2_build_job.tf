@@ -118,6 +118,23 @@ resource "google_cloud_run_v2_job_iam_member" "runtime_runs_search_v2" {
   member   = local.runtime_sa_member
 }
 
+resource "google_project_iam_custom_role" "search_v2_execution" {
+  for_each    = local.main_vm
+  project     = var.project_id
+  role_id     = "geSearchV2Execution"
+  title       = "GE Search v2 execution tracking"
+  permissions = ["run.executions.get", "run.executions.cancel"]
+  depends_on  = [google_project_service.required]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "runtime_follows_search_v2" {
+  for_each = local.main_vm
+  name     = google_cloud_run_v2_job.search_v2_build[each.key].name
+  location = google_cloud_run_v2_job.search_v2_build[each.key].location
+  role     = google_project_iam_custom_role.search_v2_execution[each.key].id
+  member   = local.runtime_sa_member
+}
+
 resource "google_cloud_run_v2_job_iam_member" "deployer_updates_search_v2" {
   for_each = local.main_vm
   name     = google_cloud_run_v2_job.search_v2_build[each.key].name
