@@ -657,6 +657,7 @@ const agentPickCardWireSchema = z.object({
   shared_models: sharedModelsWireSchema,
   credential_ids: z.array(z.string()),
 });
+const workflowPickCardWireSchema = z.object({ workflow: agentPickCardWireSchema });
 
 // Not strict: a tab on an older bundle must survive a key a newer API adds (442).
 export const credentialWireSchema = z
@@ -1420,10 +1421,12 @@ export interface StoredPickCard {
 }
 
 /** `name`'s stored card, or undefined when this build cannot read it, so the page sends the GET. */
-export function agentPickCardFromWire(name: string, card: unknown): StoredPickCard | undefined {
-  const parsed = agentPickCardWireSchema.safeParse(card);
-  if (!parsed.success || parsed.data.row.name !== name) return undefined;
-  const { row, shared_models: sharedModels, credential_ids: credentialIds } = parsed.data;
+export function agentPickCardFromWire(name: string, card: unknown, workflow = false): StoredPickCard | undefined {
+  const payload = workflow
+    ? workflowPickCardWireSchema.safeParse(card).data?.workflow
+    : agentPickCardWireSchema.safeParse(card).data;
+  if (!payload || payload.row.name !== name) return undefined;
+  const { row, shared_models: sharedModels, credential_ids: credentialIds } = payload;
   try {
     return { row: agentRosterEntryFromWire(row, sharedModels), credentialIds };
   } catch {

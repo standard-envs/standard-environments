@@ -764,9 +764,9 @@ async def record_listing(
     # listing, replacement or revocation (2026-11-17 ruling); a later failure for
     # another reason is no verdict on its key, and dropping it would admit launches
     # with a key its provider last refused.
-    unusable = {
-        sign_in for sign_in in unusable_sign_ins(row.versions, key) if sign_in != lister
-    } | {str(sign_in) for sign_in in refused}
+    previous_unusable = unusable_sign_ins(row.versions, key)
+    unusable = {sign_in for sign_in in previous_unusable if sign_in != lister}
+    unusable.update(map(str, refused))
     kept = _kept_list(row.versions, version, key)
     tried = bound_catalog_fields(group.harness)
     replacement_done = (
@@ -828,6 +828,9 @@ async def record_listing(
         ]
     row.updated_at = now
     await session.flush()
+    if unusable - previous_unusable:
+        # The sweep records one group at transaction end. Withdraw cards on refusal.
+        await session.execute(sa.select(sa.func.agent_verdict_mark(group.user_id)))
 
 
 def _claimable(candidate: type[UserCliModels], now: datetime) -> sa.ColumnElement[bool]:

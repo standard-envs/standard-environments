@@ -844,12 +844,16 @@ export type ZeroAgentPickCards = Row<typeof schema.tables.agentVerdictViewers> &
 const openPickCards = (zero: Zero<Schema>) => zero.materialize(queries.agentPickCards.own({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** Copy the cards while the view is live, dated as they land. */
 const pickPickCards = (row: ZeroAgentPickCards): ZeroAgentPickCards => ({ ...row, cards: [...(row.cards ?? [])], arrivedAt: Date.now() });
-/** The account's plugin-pick cards. A mark hides them until its rebuild, so an empty answer is pending until the deadline, never a revocation. */
-export function useZeroAgentPickCards(userId: string, enabled: boolean) {
+/** Wait for a clean card marker. An empty workflow result also withdraws the previous row. */
+export function useZeroAgentPickCards(userId: string, enabled: boolean, workflow = false) {
+  const providerRevokedAt = useZeroReadRevokedAt();
   const rows = useZeroRows(userId, openPickCards, pickPickCards, !!userId && enabled,
-    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "agentPickCards.own" });
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, scopeToListener: workflow, read: "agentPickCards.own" });
   const marked = Array.isArray(rows) && rows.length === 0;
-  const pending = useZeroPendingDeadline(marked ? ZERO_PENDING : undefined, `agent-pick-cards:${userId}`, false, "agentPickCards.own");
+  const rebuilding = workflow && isZeroRevoked(rows) && providerRevokedAt === undefined;
+  const pending = useZeroPendingDeadline(marked || rebuilding ? ZERO_PENDING : undefined,
+    `agent-pick-cards:${workflow}:${userId}`, false, "agentPickCards.own");
+  if (rebuilding) return { ...rows, rebuilding: pending === ZERO_PENDING };
   return marked ? pending : rows;
 }
 

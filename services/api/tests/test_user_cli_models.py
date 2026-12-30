@@ -249,6 +249,26 @@ def test_a_group_with_no_entry_has_no_unusable_sign_in() -> None:
     assert unusable_sign_ins({}, SUB.value) == frozenset()
 
 
+async def test_listing_refusal_withdraws_the_viewers_cards_once(monkeypatch) -> None:
+    """A newly refused sign-in invalidates cards before the rebuild can start."""
+    row = UserCliModels(user_id="lister", harness="codex", versions={}, requested=[])
+    session = AsyncMock(spec=AsyncSession)
+    monkeypatch.setattr(service, "_locked_row", AsyncMock(return_value=row))
+    monkeypatch.setattr(
+        service, "database_now", AsyncMock(return_value=datetime.now(UTC))
+    )
+
+    await _record(session, user_id="lister", reason="credential_unusable", models=[])
+    await _record(session, user_id="lister", reason="credential_unusable", models=[])
+
+    assert unusable_sign_ins(row.versions, SUB.value) == {str(A)}
+    assert session.execute.await_count == 1
+    (mark,) = session.execute.await_args_list
+    statement = mark.args[0]
+    assert statement.selected_columns[0].name == "agent_verdict_mark"
+    assert list(statement.compile().params.values()) == ["lister"]
+
+
 def test_the_newest_good_list_names_who_listed_it() -> None:
     """A later failed try does not replace the newest list that has models."""
     versions = {

@@ -261,9 +261,17 @@ TTL), `usePickerRoster` hides and removes that cached card before `GET /agents`
 answers. The run launcher's picked-card read, and a plugin pick's that no card covers
 ([agent roster](../schemas/agent-roster.md)), stay on REST and are invalidated by
 credential, endpoint and platform-model events.
-`usePickerRoster` marks a card as waiting for its first row while Zero has yet to
-answer or its REST read is fetching without a row or error. Loop Settings, Refine
-and Eval use this state for the [model picker's status](trace-data.md#routes-and-access).
+Loop Settings, Refine and Eval read the `workflow` payload of the same cards through
+`agentPickCards.own`. The picker uses the payload when its lists cover the credential
+offers for that CLI and skips the deferred roster reader. It waits on an initially
+pending replica or a rebuilding marker, then uses the full REST fallback when the
+deadline expires. A clean answer missing the required payload or coverage can fall
+back immediately. A withdrawing replica clears the old REST answer and cancels its
+request. The picker takes a covered card when Zero answers again, subject to REST
+access refusals, and uses the wait state for its
+[model picker status](trace-data.md#routes-and-access).
+Credential refresh, re-probes and launch admission stay on the API under
+[ADR-0124](../adrs/adr-0124-every-page-reads-from-zero.md).
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an

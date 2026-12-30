@@ -42,8 +42,7 @@ class AgentVerdict(Base):
 
 
 class AgentPickCard(Base):
-    """What a saved plugin pick's card opens on, for one viewer and harness: their
-    `GET /agents` row in full (STA-230)."""
+    """The saved plugin and workflow model payloads of one viewer and harness."""
 
     __tablename__ = "agent_pick_cards"
 
@@ -51,8 +50,8 @@ class AgentPickCard(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
     )
     harness: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    #: `{row, shared_models, credential_ids}`: the compact read's item and model table,
-    #: and the viewer's own picked keys whose model lists it holds.
+    #: Each payload has `row`, `shared_models` and `credential_ids`. Workflow nests
+    #: its payload under `workflow`. A saved plugin payload is at the top level.
     card: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
 

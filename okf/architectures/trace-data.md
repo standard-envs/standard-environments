@@ -1333,7 +1333,10 @@ checked efforts and errors. The Custom models section opens for saved additions 
 off, the card omits the section and makes no credential or model requests.
 
 For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
-workflow API offers for that CLI. It reads the plugin roster with their IDs.
+workflow API offers for that CLI. The picker reads stored model lists from the
+viewer's [workflow card](zero-display-sync.md) when it covers the offered credentials.
+A dirty marker withdraws those lists. The picker waits for the rebuild, then reads
+the full plugin row with the offered IDs if the wait deadline expires.
 The picker requests account lists for the active API key and keys used for role
 checks on mount. Opening Model loads the other API key lists.
 The credential filter sits above the list when there are multiple offered

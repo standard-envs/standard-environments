@@ -6,7 +6,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { AgentDropdown, DropdownGroup, useDropdownList } from "@/components/agent-dropdown";
 import type { AgentCatalogModel, AgentModelCatalog, CredentialKind, CredentialProvider } from "@/contracts";
 import { fetchCredentialModels } from "@/data/client";
-import { usePickerRoster } from "@/data/hooks";
+import { useWorkflowPickerRow } from "@/data/hooks";
 import { cliEfforts } from "@/data/loop-settings-defaults";
 import { appCli, type CredentialRead, type SettingModel } from "@/data/refinement-client";
 import { accessFailure } from "@/lib/benchmark-query";
@@ -97,10 +97,8 @@ function CredentialModels({ props, harness, credentials }: {
   harness: string;
   credentials: readonly CredentialRead[];
 }) {
-  const picks = useMemo(() => credentials.map(({ credential_id }) => ({ harness, credentialId: credential_id })), [credentials, harness]);
-  const { rows, rowErrors, pendingRows } = usePickerRoster(props.userId, picks, true);
-  const row = rows.get(harness);
-  const rosterPending = pendingRows.has(harness);
+  const credentialIds = useMemo(() => [...new Set(credentials.map(({ credential_id }) => credential_id))].sort(), [credentials]);
+  const { row, pending: rosterPending, failed } = useWorkflowPickerRow(props.userId, harness, credentialIds);
   const [open, setOpen] = useState(false);
   const eager = new Set([props.active, ...(props.rolesToCheck ?? []).map((role) => role.active)]);
   const keys = credentials.filter((each) => each.kind === "api_key")
@@ -146,7 +144,7 @@ function CredentialModels({ props, harness, credentials }: {
     return 1;
   };
   groups.sort((a, b) => order(a) - order(b));
-  return <Picker props={props} groups={groups} onOpenChange={setOpen} failed={rowErrors.has(harness) || reads.some((read) => read.isError)} />;
+  return <Picker props={props} groups={groups} onOpenChange={setOpen} failed={failed || reads.some((read) => read.isError)} />;
 }
 
 /** One selectable model, with its credential supplied by the group. */
