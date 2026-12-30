@@ -18,6 +18,8 @@ sources:
   - resource: ".github/workflows/release.yml"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: ".github/workflows/deploy.yml"
+  - resource: "scripts/dispatch_sandbox_bake.py"
+  - resource: "scripts/sandbox_bake_transport.py"
   - resource: "scripts/build_hosted_image.py"
   - resource: "scripts/hosted_build_record.py"
   - resource: "scripts/retry_network.sh"
@@ -1000,9 +1002,9 @@ later tick ships the tip. Its preflight log lists each commit it passed over wit
 reason, then `Shipping <sha>`. A tick
 with nothing to ship opens no Deployment at all: Deploy's `pending` job marks it a no-op
 when the gateway (against its own last apply, not the release's commit) and Terraform
-decisions find nothing to apply, and every job that names an environment skips, since
-GitHub opens one as soon as such a job starts, whatever its steps decide; a failed
-attempt, or one a pause never made, runs its job. The
+decisions find nothing to apply. The [host image job](#sandbox-host-image-bakes)
+can run without opening a Deployment. A failed attempt, or one a pause never made,
+runs its job. The
 GCP trust policy that lets a tick authenticate applies only from a Deploy, so run Release
 now once after the merge that adds the tick: a tick that finds a migration pending before
 that fails at authentication, changes nothing, and the next tick (or that dispatch) ships
@@ -2030,6 +2032,25 @@ The switch is `sandbox_settings_enabled = true` in `infra/control-plane/dev/dev.
 2. The next Deploy run after step 1 applies the metadata, because Deploy applies `infra/control-plane/dev` before `infra/sandboxes`. Check with `gcloud compute instances describe ge-dev-main --zone us-east1-b --format=json | jq '.metadata.items[] | select(.key | startswith("ge-sandbox-"))'` that the non-empty `ge-sandbox-*` keys appear and empty outputs (such as unset gateway outputs) are absent.
 3. Rerun the main VM startup script over IAP SSH so `/etc/ge/release.conf` picks up the new metadata: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --command 'sudo google_metadata_script_runner startup'`. Check with `sudo grep '^GE_SANDBOX_' /etc/ge/release.conf` that only the non-empty keys are listed, both subscriptions among them.
 4. Trigger a release (or wait for the next release) so `ge-release.sh` refreshes `/opt/ge/deploy.env` and recreates `api` and `worker`. Check with `sudo grep '^GE_SANDBOX_' /opt/ge/deploy.env` and `docker inspect` (or `docker exec <api|worker> env | grep '^GE_SANDBOX_'`) that only the configured keys are present and `score-worker`, `finish-worker`, and `web` have none. No code in this repository reads the two subscriptions yet.
+
+### Sandbox host image bakes
+
+Check Deploy's `sandbox-base` summary separately from the app release. A public-only
+selection, missing job or region metadata, or a hosted revision predating the
+controller skips the bake. For a paired release, compare the recipe tree, shell
+digest, SSH CA key version and baker version against the
+[confirmed inputs](../adrs/adr-0090-sandboxes.md#release-placement).
+
+- `accepted` means Cloud Run accepted the update. Use the operation and dispatch ID
+  to check execution logs and the two bake alerts above.
+- `busy` or `queued` leaves the active execution running. Deploy clears the shared
+  request when it queues a replacement. For `ambiguous`, inspect the job's latest
+  execution and journal owner before retrying.
+- Rollback clears pending intent without starting or cancelling a bake. The Deploy
+  run number holds back earlier automatic runs, and the release watermark holds
+  back older or equal selections. Clearing `desired` fences new promotion work.
+  Check the image family separately for a promotion already in flight.
+
 ### Sandbox gateway rollouts
 
 Deploy replaces a gateway when its image or startup hash differs from the last

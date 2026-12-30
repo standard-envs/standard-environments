@@ -495,3 +495,18 @@ def test_same_public_sha_orders_attempts_numerically(
     assert capsys.readouterr().out.strip() == (
         "SUPERSEDED=true" if skip else "SUPERSEDED=false"
     )
+
+
+def test_older_build_orders_host_target_shapes_consistently() -> None:
+    """Host-target ordering reuses older_build across run_number and attempt."""
+    sha = "d" * 40
+    older_run = {"commit": sha, "run_number": 4, "pair": {"release_id": "200-3"}}
+    newer_run = {"commit": sha, "run_number": 5, "pair": {"release_id": "201-1"}}
+    newer_attempt = {"commit": sha, "run_number": 5, "pair": {"release_id": "201-2"}}
+    unpaired = {"commit": sha}
+
+    assert deploy_decide.older_build(older_run, newer_run) is True
+    assert deploy_decide.older_build(newer_run, older_run) is False
+    assert deploy_decide.older_build(newer_run, newer_attempt) is True
+    assert deploy_decide.older_build(newer_attempt, newer_attempt) is False
+    assert deploy_decide.older_build(unpaired, newer_run) is True

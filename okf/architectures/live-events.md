@@ -107,6 +107,8 @@ covers:
   - "infra/control-plane/dev/release_events.tf"
   - "scripts/release_report_wait.py"
   - ".github/workflows/deploy.yml"
+  - "scripts/dispatch_sandbox_bake.py"
+  - "scripts/sandbox_bake_state.py"
   - ".github/workflows/release-healer.yml"
   - "infra/beast/arm-release-healer.sh"
   - "scripts/release_healer.py"
@@ -1840,6 +1842,10 @@ authorization and durable evidence rules.
   `systemctl --user start ge-cli-run-followup.service`.
 - Stripe's deliveries have no route in this repository since STA-1061 slice 1.5; a build
   that takes payments receives them ([ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)).
+- Deploy's [sandbox-base job](../runbooks/main-vm.md#sandbox-host-image-bakes) submits
+  a Cloud Run update without waiting for completion. Later eligible Deploy runs use
+  the job snapshot and, when needed, fetch an execution once per planning or dispatch
+  step. A lost conditional write retries against a changed GCS generation.
 - On beast, `.github/workflows/release-healer.yml` runs `infra/beast/arm-release-healer.sh`
   for the [workflow completions in ADR-0028](../adrs/adr-0028-deploys-ship-on-a-release.md).
   Each arm replaces pending `ge-release-healer-deadline-*.timer` units with a newly

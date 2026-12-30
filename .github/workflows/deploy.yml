@@ -106,11 +106,8 @@ jobs:
           decision="$(uv run --no-project python scripts/deploy_decide.py pending \
             "${args[@]}" --head "$app_commit")"
           printf '%s\n' "$decision" >> "$GITHUB_OUTPUT"
-          # A tick with nothing to ship skips every job that names an environment, since
-          # GitHub opens a Deployment for one as soon as it starts. Each infra job's own
-          # decision says whether it would do nothing: the gateway compares against its
-          # last apply, not the release's, and an attempt that failed or never recorded
-          # keeps its job (STA-582).
+          # Skip jobs that open Deployments on idle ticks. Check each infra job
+          # against its own last apply so a failed or missing attempt runs again.
           if [[ "${TICK}" == true && "$decision" == *deploy=false* ]]; then
             gateway_since="$(infra/main-vm/last-release.sh gateway-sha)"
             gateway_failed="$(infra/main-vm/last-release.sh gateway-failed)"
@@ -1222,3 +1219,139 @@ jobs:
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+  # Rollback must be able to invalidate a bake while automatic jobs queue.
+  sandbox-base:
+    needs: [pending, build, apply, terraform]
+    if: >-
+      !cancelled() && needs.pending.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+      && (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
+      && ((github.event_name == 'workflow_dispatch' && needs.apply.result == 'success')
+        || (github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+          && (needs.apply.result == 'success' || needs.apply.result == 'skipped')
+          && needs.pending.outputs.selected != ''))
+    concurrency:
+      group: ${{ github.event_name == 'workflow_dispatch' && 'sandbox-base-rollback' || 'sandbox-base-dispatch' }}
+      cancel-in-progress: false
+      queue: max
+    continue-on-error: ${{ github.event_name == 'workflow_run' }}
+    environment:
+      name: production
+      deployment: false
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SELECTED: ${{ needs.pending.outputs.selected }}
+      ROLLBACK: ${{ needs.pending.outputs.rollback }}
+      GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+      MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
+      MAIN_VM_ZONE: ${{ vars.MAIN_VM_ZONE }}
+      MAIN_VM_RELEASE_BUCKET: ${{ vars.MAIN_VM_RELEASE_BUCKET }}
+    steps:
+      - name: Require the configured production environment
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          test -n "$GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER"
+          test -n "$GCP_DEPLOYER_SERVICE_ACCOUNT"
+          test -n "$MAIN_VM_RELEASE_BUCKET"
+          if [ "$EVENT" = workflow_run ]; then
+            test -n "$MAIN_VM_INSTANCE"
+            test -n "$MAIN_VM_ZONE"
+          fi
+
+      - *history-checkout
+
+      - id: gcp_auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Invalidate pending automatic sandbox-base intent after rollback
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GCP_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/dispatch_sandbox_bake.py rollback \
+            --bucket "$MAIN_VM_RELEASE_BUCKET" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Plan whether sandbox-base needs private checkout and dispatch
+        id: plan
+        if: github.event_name == 'workflow_run'
+        env:
+          GCP_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          GCP_PROJECT: ${{ steps.gcp_auth.outputs.project_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/dispatch_sandbox_bake.py plan \
+            --project "$GCP_PROJECT" \
+            --zone "$MAIN_VM_ZONE" \
+            --instance "$MAIN_VM_INSTANCE" \
+            --bucket "$MAIN_VM_RELEASE_BUCKET" \
+            --output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Authorize read-only checkout of the selected hosted revision
+        id: reader
+        if: github.event_name == 'workflow_run' && steps.plan.outputs.needs_checkout == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOSTED_READER_APP_ID }}
+          private-key: ${{ secrets.HOSTED_READER_PRIVATE_KEY }}
+          owner: standard-envs
+          repositories: standard-environments-cloud
+          permission-contents: read
+
+      - name: Check out the selected hosted revision
+        id: hosted_checkout
+        if: github.event_name == 'workflow_run' && steps.plan.outputs.needs_checkout == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.plan.outputs.private_repository }}
+          ref: ${{ steps.plan.outputs.private_sha }}
+          token: ${{ steps.reader.outputs.token }}
+          path: .hosted
+          persist-credentials: false
+
+      - name: Verify both checkout roots and selected revisions
+        if: github.event_name == 'workflow_run' && steps.plan.outputs.needs_checkout == 'true'
+        env:
+          PUBLIC_SHA: ${{ steps.plan.outputs.public_sha }}
+          PRIVATE_SHA: ${{ steps.plan.outputs.private_sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/hosted_checkout.py verify
+          git cat-file -e "${PUBLIC_SHA}^{commit}"
+          test "$(git -C .hosted rev-parse HEAD)" = "$PRIVATE_SHA"
+
+      - name: Stage guest recipe and dispatch Cloud Run sandbox-base bake
+        if: github.event_name == 'workflow_run' && steps.plan.outputs.needs_checkout == 'true'
+        env:
+          GCP_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          GCP_PROJECT: ${{ steps.gcp_auth.outputs.project_id }}
+          TARGET: ${{ steps.plan.outputs.target }}
+        run: |
+          set -euo pipefail
+          python3 scripts/dispatch_sandbox_bake.py dispatch \
+            --project "$GCP_PROJECT" \
+            --zone "$MAIN_VM_ZONE" \
+            --instance "$MAIN_VM_INSTANCE" \
+            --bucket "$MAIN_VM_RELEASE_BUCKET" \
+            --hosted-dir .hosted \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the hosted checkout and temporary inputs
+        if: always() && steps.hosted_checkout.outcome != '' && steps.hosted_checkout.outcome != 'skipped'
+        run: rm -rf -- "${GITHUB_WORKSPACE:?}/.hosted"

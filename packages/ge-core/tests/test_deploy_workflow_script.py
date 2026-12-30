@@ -187,8 +187,8 @@ def test_a_step_that_builds_images_leaves_git_its_own_github_login() -> None:
         assert env["GE_RELEASES_TOKEN"] == "${{ github.token }}", name
 
 
-def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> None:
-    """Each Deploy job runs on beast, and each that releases uses `production`."""
+def test_deploy_jobs_use_expected_runners_and_production_environments() -> None:
+    """Beast jobs keep their runner; sandbox-base runs on Ubuntu without Deployments."""
     jobs = _workflow()["jobs"]
 
     assert set(jobs) == {
@@ -199,19 +199,41 @@ def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> Non
         "gateway",
         "terraform",
         "sandbox-gateway",
+        "sandbox-base",
     }
     for name, job in jobs.items():
-        assert job["runs-on"] == ["self-hosted", "beast"], name
+        if name == "sandbox-base":
+            assert job["runs-on"] == "ubuntu-latest"
+        else:
+            assert job["runs-on"] == ["self-hosted", "beast"], name
     assert jobs["build"]["environment"] == "production"
     assert jobs["apply"]["environment"] == "production"
     assert jobs["billing"]["environment"] == "production"
     assert jobs["gateway"]["environment"] == "production"
     assert jobs["sandbox-gateway"]["environment"] == "production"
+    assert jobs["sandbox-base"]["environment"] == {
+        "name": "production",
+        "deployment": False,
+    }
     assert jobs["sandbox-gateway"]["concurrency"] == {
         "group": "sandbox-gateway-apply",
         "cancel-in-progress": False,
     }
     assert jobs["sandbox-gateway"]["needs"] == [
+        "pending",
+        "build",
+        "apply",
+        "terraform",
+    ]
+    assert jobs["sandbox-base"]["concurrency"] == {
+        "group": (
+            "${{ github.event_name == 'workflow_dispatch' && "
+            "'sandbox-base-rollback' || 'sandbox-base-dispatch' }}"
+        ),
+        "cancel-in-progress": False,
+        "queue": "max",
+    }
+    assert jobs["sandbox-base"]["needs"] == [
         "pending",
         "build",
         "apply",
@@ -836,9 +858,17 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
         '"$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true*'
         in (check["run"])
     )
-    # Every job that names an environment: build and apply gate on deploy, gateway,
-    # terraform and sandbox-gateway also on noop, billing rides build.
-    assert {name for name, job in jobs.items() if "environment" in job} == {
+    # Jobs opening a Deployment gate on deploy/noop (billing rides build);
+    # sandbox-base sets deployment: false so idle ticks open no Deployment.
+    assert {
+        name
+        for name, job in jobs.items()
+        if "environment" in job
+        and not (
+            isinstance(job["environment"], dict)
+            and job["environment"].get("deployment") is False
+        )
+    } == {
         "build",
         "apply",
         "billing",
@@ -846,6 +876,12 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
         "terraform",
         "sandbox-gateway",
     }
+    assert jobs["sandbox-base"]["environment"] == {
+        "name": "production",
+        "deployment": False,
+    }
+    assert "needs.pending.outputs.noop" not in jobs["sandbox-base"]["if"]
+    assert "needs.pending.outputs.deploy" not in jobs["sandbox-base"]["if"]
     for name in ("gateway", "terraform", "sandbox-gateway"):
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
     assert "vars.SANDBOX_GATEWAY_PROJECT != ''" in jobs["sandbox-gateway"]["if"]

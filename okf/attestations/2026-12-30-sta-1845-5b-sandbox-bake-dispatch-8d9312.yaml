@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1845-5b-sandbox-bake-dispatch"
+  at: "2026-12-30T04:21:19.846232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for sandbox-base, sandbox_bake, sandbox-bake, sandbox-host-image-bakes, deploy.yml, adr-0090 and live-events. Found references to ADR-0090 and live-events. Neither note was reread or reverified."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1845-5b-sandbox-bake-dispatch"
+  at: "2026-12-30T04:21:19.846232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for sandbox-base, sandbox_bake, sandbox-bake, sandbox-host-image-bakes, deploy.yml, adr-0090 and live-events. Found references to ADR-0090 and live-events. Neither note was reread or reverified."
