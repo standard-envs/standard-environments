@@ -5,12 +5,17 @@ from __future__ import annotations
 
 from ge_api.services.campaign_keys import SETTLE_FOR_TX_FN
 
-#: Every stored-page table whose flags the wave-1 triggers maintain.
-STORED_PAGE_TABLES: tuple[str, ...] = (
+#: Preserve the original lock order and the pre-reader flag definitions.
+OWNER_PAGE_TABLES: tuple[str, ...] = (
     "analyze_group_stats",
     "analyze_model_stats",
     "analyze_dataset_model_stats",
     "analyze_dataset_stats",
+)
+STORED_PAGE_TABLES = (
+    *OWNER_PAGE_TABLES,
+    "analyze_reader_group_stats",
+    "analyze_reader_model_stats",
 )
 
 _MARKED = (
@@ -27,9 +32,12 @@ _QUEUED = _BY_FAMILY.format(failed="IS NULL")
 _STALE = _BY_FAMILY.format(failed="IS NOT NULL")
 
 
-def stored_page_flag_sql(*, ordered_keys_first: bool = True) -> tuple[str, str]:
+def stored_page_flag_sql(
+    *, ordered_keys_first: bool = True, readers: bool = True
+) -> tuple[str, str]:
     """Return queue and mark flag trigger DDL over all stored-page tables, draining
     campaign keys first when *ordered_keys_first* is True."""
+    tables = STORED_PAGE_TABLES if readers else OWNER_PAGE_TABLES
     updating = f"{_QUEUED} OR {_MARKED}"
     # Review note (PR 4073): Tests rule 5 forbids database tests in the unit suite, so
     # automated tests verify DDL parity and SQL invariants without a database; the live
@@ -43,12 +51,12 @@ def stored_page_flag_sql(*, ordered_keys_first: bool = True) -> tuple[str, str]:
  WHERE g.task_ids && ARRAY(SELECT task_id FROM tasks WHERE tasks.org = v_org
    AND tasks.name = v_name)
   AND (g.scores_updating, g.scores_stale) IS DISTINCT FROM ({updating}, {_STALE});"""
-        for table in STORED_PAGE_TABLES
+        for table in tables
     )
     mark = "\n".join(
         f""" UPDATE {table} g SET scores_updating = {updating}
  WHERE g.board_id = v_board AND g.scores_updating IS DISTINCT FROM ({updating});"""
-        for table in STORED_PAGE_TABLES
+        for table in tables
     )
     return (
         f"""CREATE OR REPLACE FUNCTION refresh_stored_page_flags() RETURNS trigger
@@ -74,4 +82,4 @@ END $$;""",
 
 def stored_page_flag_downgrade_sql() -> tuple[str, str]:
     """Return pre-STA-1026 (`9c4e7a2d5f18`) flag functions without keys-first."""
-    return stored_page_flag_sql(ordered_keys_first=False)
+    return stored_page_flag_sql(ordered_keys_first=False, readers=False)
