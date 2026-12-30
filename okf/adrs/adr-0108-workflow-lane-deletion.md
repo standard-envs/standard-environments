@@ -100,6 +100,12 @@ can be reused after deletion.
    lane-less Master jobs with `409 lane_deleting`, and `RunEndEvents` /
    `wake_due_run_end_events` hold that lane's events until `removed_at` lands.
 
+   `refinement-logs` returns `404` for an explicit deleting lane and for a round
+   that targets or draws from that lane. The round metadata check runs when the
+   workflow has an open removal, as for `patch`. For `request_id` the refinement
+   service resolves the subject within the workflow. The app has no exact request
+   lookup for its lane and applies no lane-removal guard to that selector.
+
 ## Alternatives considered
 
 - **30-day lane retention.** Lanes have no UUID or entity table; keeping soft-deleted runs for 30

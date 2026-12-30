@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T22:17:33.531216Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1944 passages against refinement.py, refinement_service.py, deps.py, traces.py, refinement_claim.py, the generated REST inventory and Tasks guide, and the trace-to-skill Logs route and service contract at 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Owner-only Logs proxy, selector and lane-removal behavior, no-store response, and public refusals."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T22:17:33.531216Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1944 passages against refinement.py, refinement_service.py, deps.py, traces.py, refinement_claim.py, the generated REST inventory and Tasks guide, and the trace-to-skill Logs route and service contract at 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Owner-only Logs proxy, selector and lane-removal behavior, no-store response, and public refusals."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T22:17:33.531216Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1944 passages against refinement.py, refinement_service.py, deps.py, traces.py, refinement_claim.py, the generated REST inventory and Tasks guide, and the trace-to-skill Logs route and service contract at 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Owner-only Logs proxy, selector and lane-removal behavior, no-store response, and public refusals."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T22:17:33.531216Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1944 passages against refinement.py, refinement_service.py, deps.py, traces.py, refinement_claim.py, the generated REST inventory and Tasks guide, and the trace-to-skill Logs route and service contract at 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Owner-only Logs proxy, selector and lane-removal behavior, no-store response, and public refusals."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T22:17:33.531216Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1944 passages against refinement.py, refinement_service.py, deps.py, traces.py, refinement_claim.py, the generated REST inventory and Tasks guide, and the trace-to-skill Logs route and service contract at 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Owner-only Logs proxy, selector and lane-removal behavior, no-store response, and public refusals."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-30T22:17:33.531216Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1944 passages against refinement.py, refinement_service.py, deps.py, traces.py, refinement_claim.py, the generated REST inventory and Tasks guide, and the trace-to-skill Logs route and service contract at 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Owner-only Logs proxy, selector and lane-removal behavior, no-store response, and public refusals."

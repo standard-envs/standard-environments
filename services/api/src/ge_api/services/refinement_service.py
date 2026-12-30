@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, status
@@ -22,6 +23,8 @@ from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Refinement is unavailable. Try again later."
+NO_SUCH_LOGS = "Refinement logs not found"
+BAD_LOG_SELECTOR = "Invalid refinement logs selector"
 #: For a press no claim could be made for. The page shows it word for word.
 NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later."
 #: For Google's token, then the call, as `LiteLlmProxyClient` gives each of its two.
@@ -100,6 +103,30 @@ class RefinementService:
             return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
+
+    async def read_logs(
+        self, owner_id: str, workflow_id: UUID, params: dict[str, str]
+    ) -> dict[str, Any]:
+        """Read one workflow's refinement logs under an acting owner claim."""
+        workflow = OwnedWorkflows(owner_id, (workflow_id,))
+        try:
+            headers = await self._headers(owner_id, workflow)
+            reply = await self._call(
+                "GET",
+                f"/v1/workflows/{workflow_id}/refinement-logs",
+                headers,
+                params=params,
+            )
+            refusal = {
+                status.HTTP_403_FORBIDDEN: "Refinement logs are owner-only",
+                status.HTTP_404_NOT_FOUND: NO_SUCH_LOGS,
+                status.HTTP_422_UNPROCESSABLE_CONTENT: BAD_LOG_SELECTOR,
+            }.get(reply.status_code)
+            if refusal is not None:
+                raise HTTPException(reply.status_code, refusal)
+            return _records(reply)
+        except _NoAnswer as exc:
+            raise _unavailable(workflow, exc) from None
 
     async def file(
         self,

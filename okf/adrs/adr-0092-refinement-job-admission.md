@@ -609,6 +609,13 @@ another: every job's machine runs as the same Google account.
     independently recorded on the run rather than inferring it from URLs,
     traces, job rows, linked repository HEAD, or live databases.
 
+21. **An owner reads one refinement's logs** ([STA-1944](https://linear.app/standard-environments/issue/STA-1944)).
+    `GET /refinement/workflows/{workflow_id}/refinement-logs` takes a browser session
+    belonging to the workflow's owner. It rejects API keys and treats another owner's
+    workflow as missing. Its upstream claim names that workflow and permits the owner to
+    act. [Trace data](../architectures/trace-data.md#routes-and-access) describes the selectors,
+    response and errors. [ADR-0108](adr-0108-workflow-lane-deletion.md) describes lane removal.
+
 ## Alternatives considered
 
 - **A Google account for each job.** Google would tell jobs apart, but the service would

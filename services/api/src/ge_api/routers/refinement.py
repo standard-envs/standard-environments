@@ -67,7 +67,11 @@ from ge_api.services.refinement_jobs import (
 )
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, RoleName, Text
-from ge_api.services.refinement_service import UNAVAILABLE
+from ge_api.services.refinement_service import (
+    BAD_LOG_SELECTOR,
+    NO_SUCH_LOGS,
+    UNAVAILABLE,
+)
 from ge_api.services.trace_ingest import Lane as TraceLane
 from ge_api.services.traces import (
     TraceNotFound,
@@ -1243,6 +1247,75 @@ async def retry_refinement_pull_request(
     return await press(
         "pull-request/retry", round_id=round_id, of=f"/v1/rounds/{round_id}"
     )
+
+
+@router.get(
+    "/workflows/{workflow_id}/refinement-logs",
+    summary="Launch progress and redacted activity for one refinement the caller owns",
+    responses={
+        200: {
+            "description": "The format and refinement_logs document",
+            "headers": {
+                "Cache-Control": {"schema": {"type": "string", "const": "no-store"}}
+            },
+        },
+        403: {"description": "A signed-in owner is required"},
+        404: {"description": "Workflow or logs not found, or refinement is not set up"},
+        422: {
+            "description": (
+                "Invalid selector. The detail is a field error list or a fixed message."
+            )
+        },
+    },
+)
+async def get_refinement_logs(
+    workflow_id: UUID,
+    response: Response,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+    round_id: Annotated[str | None, Query(pattern=f"^{ROUND_ID}$")] = None,
+    request_id: UUID | None = None,
+    lane: TraceLane | None = None,
+    run: TraceLane | None = None,
+) -> dict[str, Any]:
+    """Send exactly one of `round_id`, `request_id`, or both `lane` and `run`."""
+    try:
+        await require_owned_folder(session, principal, workflow_id)
+    except TraceNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from None
+    if (lane is None) != (run is None) or sum(
+        value is not None for value in (round_id, request_id, run)
+    ) != 1:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, BAD_LOG_SELECTOR)
+    deleting = await open_lane_removals(session, workflow_id)
+    await session.commit()
+    if lane in deleting:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_LOGS)
+    if round_id is not None:
+        await _check_round_not_deleting(
+            refinement,
+            principal.user_id,
+            OwnedWorkflows(principal.user_id, (workflow_id,)),
+            workflow_id,
+            round_id,
+            deleting,
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=NO_SUCH_LOGS,
+            missing=NO_SUCH_LOGS,
+        )
+    params = {
+        key: str(value)
+        for key, value in (
+            ("round_id", round_id),
+            ("request_id", request_id),
+            ("lane", lane),
+            ("run", run),
+        )
+        if value is not None
+    }
+    response.headers["Cache-Control"] = "no-store"
+    return await refinement.read_logs(principal.user_id, workflow_id, params)
 
 
 @router.get(
