@@ -61,3 +61,24 @@
   status: unknown
   method: "Dependency-only: Searched each body for publication, resync, converge, fingerprint, generation, ctid, MAINTAIN and the two changed notes' names: none describes how a publication change reaches Zero. The bodies were not read."
   details: "STA-1354 changed only zero-display-sync.md and live-events.md, which these depend on."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:45:53.019192Z"
+  kind: reread
+  status: pass
+  method: "Read the whole Decision, Alternatives and Consequences text against converge, record_list, announce, copy_grants and revoke_statements in zero_publication.py, openShard in in-place.ts, publication-fingerprint.ts, and Zero 1.12's schema/ddl.js, change-source.js and change-streamer/schema/tables.js; the measured figures against this ticket's scratch PG 18.7 runs."
+  details: "STA-1354: an unannounced change sets Zero's resetRequired flag; two limits and their recovery."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:45:55.127986Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Additions apply in place paragraph against openShard in in-place.ts and converge in zero_publication.py. The rest of the note was not re-read."
+  details: "STA-1354: the launcher tells Zero to copy afresh after a change nobody announced."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T00:45:57.307211Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on an in-place change and a copy that lost its permissions against converge and revoke_statements in zero_publication.py and the back-to-back converge run. The rest of the note was not re-read."
+  details: "STA-1354: how to repair added data that never copied."
