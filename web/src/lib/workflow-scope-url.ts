@@ -6,6 +6,7 @@ import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilter
 import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
 import { benchmarkDetailKind } from "@/lib/benchmark-views";
 import { replaceUrl } from "@/lib/url-view";
+import { pushLeaderboardView } from "./leaderboard-group-selection";
 
 const EVENT = "ge-leaderboard-workflow";
 const PARAMS = ["kind", "step", "group_by", "seat_filter", "min_score", "max_score", "include_unscored"];
@@ -87,7 +88,7 @@ function writeScope(filters?: FacetFilters, groupBy = "", replace = false) {
   if (groupBy) url.searchParams.set("group_by", groupBy);
   if (url.href === previous) return;
   if (replace) replaceUrl(url.href);
-  else window.history.pushState(window.history.state, "", url);
+  else pushLeaderboardView(url);
   window.dispatchEvent(new Event(EVENT));
 }
 

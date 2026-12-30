@@ -135,18 +135,23 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   const { fields, value } = workflowGrouping(workflows, groupBy);
   const clear = filters && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
   const clearGrouping = groupBy && !value && <Button size="sm" type="button" onClick={() => setScope(filters)}>Clear grouping</Button>;
-  if (!workflows || !fields.length) return filters || groupBy ? <section aria-label="Workflow leaderboard"
-    className="flex flex-wrap items-center gap-3 rounded border border-border-soft bg-panel p-3 text-sm">
-    {filters && <span className="text-muted">Filters active</span>}{clear}{clearGrouping}
-  </section> : null;
+  const stepControl = (steps.length > 0 || selectedStep) && <label className="flex items-center gap-2">Step
+    <select aria-label="Step" className="input" value={selectedStep} onChange={(event) => setScope({ ...filters, step: event.target.value || undefined }, groupBy)}>
+      <option value="">Overall</option>
+      {selectedStep && !steps.includes(selectedStep) && <option value={selectedStep}>{selectedStep}</option>}
+      {steps.map((step) => <option key={step}>{step}</option>)}
+    </select>
+  </label>;
+  const detailed = !!workflows && fields.length > 0;
+  if (!detailed && !filters && !groupBy && !stepControl) return null;
   const kinds = KINDS.filter(/** Offer each competitor kind when the benchmark supports it. */ ([kind]) =>
     kind === "all" || (kind === "unresolved" && unresolved > 0) || (kind === "single" && showSingle) || (kind === "team" && team));
 
   return <section aria-label="Workflow leaderboard" className="space-y-3 rounded border border-border-soft bg-panel p-3 text-sm">
     <div className="flex flex-wrap items-center gap-2">
-      {team && !mixed && <Chip tone="ok">Team leaderboard</Chip>}
-      {multiStep && <Chip tone="ok">Multi-step</Chip>}
-      {(mixed || unresolved > 0) && <div role="group" aria-label="Competitor kind" className="flex flex-wrap gap-2">
+      {detailed && team && !mixed && <Chip tone="ok">Team leaderboard</Chip>}
+      {detailed && multiStep && <Chip tone="ok">Multi-step</Chip>}
+      {detailed && (mixed || unresolved > 0) && <div role="group" aria-label="Competitor kind" className="flex flex-wrap gap-2">
         {kinds.map(([kind, label]) => <Button key={kind} type="button" size="sm"
           aria-pressed={(filters?.competitor_kind ?? "all") === kind}
           className="aria-pressed:border-accent aria-pressed:bg-accent-dim aria-pressed:text-accent"
@@ -154,22 +159,20 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
           {label} ({kind === "all" ? KINDS.slice(1).reduce((total, [kind]) => total + (counts[kind] ?? 0), 0) : counts[kind] ?? 0})
         </Button>)}
       </div>}
-      {(steps.length > 0 || selectedStep) && <label className="flex items-center gap-2">Step
-        <select aria-label="Step" className="input" value={selectedStep} onChange={(event) => setScope({ ...filters, step: event.target.value || undefined }, groupBy)}>
-          <option value="">Overall</option>
-          {selectedStep && !steps.includes(selectedStep) && <option value={selectedStep}>{selectedStep}</option>}
-          {steps.map((step) => <option key={step}>{step}</option>)}
-        </select>
-      </label>}
-      <label className="flex items-center gap-2">Group by
+      {!detailed && filters && <span className="text-muted">Filters active</span>}
+      {stepControl}
+      {detailed && <label className="flex items-center gap-2">Group by
         <select aria-label="Group by" className="input" value={value} onChange={(event) => setScope(filters, event.target.value)}>
           <option value="">None</option>{fields.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-      </label>
+      </label>}
+      {!detailed && clear}
       {clearGrouping}
     </div>
-    <FilterForm key={JSON.stringify([filters?.seat_filters, filters?.min_score, filters?.max_score, filters?.include_unscored])}
-      filters={filters} rows={rows} workflows={workflows} team={team} apply={(next) => setScope(next, groupBy)} />
-    {clear}
+    {detailed && <>
+      <FilterForm key={JSON.stringify([filters?.seat_filters, filters?.min_score, filters?.max_score, filters?.include_unscored])}
+        filters={filters} rows={rows} workflows={workflows} team={team} apply={(next) => setScope(next, groupBy)} />
+      {clear}
+    </>}
   </section>;
 }

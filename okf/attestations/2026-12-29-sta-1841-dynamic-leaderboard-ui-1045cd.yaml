@@ -257,3 +257,24 @@
   status: pass
   method: "Re-read the workflow withdrawal passage against useClearWorkflowScope, Custom Standard and Model Groups. Other consoles were outside this reread."
   details: "Custom Standard and both Model Groups views retain the workflow selection through disconnect with REST pending."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T03:55:12.948179Z"
+  kind: reread
+  status: pass
+  method: "Reread the saved-group history paragraph against rememberComparison, pushLeaderboardView, useLeaderboardGroupSelection, and the workflow and sort writers. Other benchmark features were outside this reread."
+  details: "Workflow and sort history record the current implicit group and partition on both entries. Explicit comparison URLs and later saved choices retain their precedence."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T03:55:14.643057Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow toolbar paragraph against TeamFacetBar stepControl and both toolbar branches. Other consoles were outside this reread."
+  details: "Single-only leaderboard viewers can choose Overall while keeping their other filters when a step remains selected."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-30T03:59:57.562167Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow toolbar paragraph against the common TeamFacetBar header and its Step value, options and change handler. Other consoles were outside this reread."
+  details: "The Step control keeps its mounted position when workflow metadata arrives and offers Overall while a step remains selected."

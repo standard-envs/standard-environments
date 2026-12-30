@@ -2397,7 +2397,9 @@ explicit links override them, and mounted screens observe navigation and storage
 changes. A Task QA group change stages a new selection for Apply without rewriting
 the chat's retained evidence, and group saves invalidate its cached inventory.
 Back restores the previous group even when that history entry omitted its group
-parameter, and Forward restores an explicit clear to the default. A later shared
+parameter, and Forward restores an explicit clear to the default. Workflow and
+sort changes carry the current implicit group and partition into the new entry
+and save them on the entry being left. A later shared
 choice or fresh mount uses the latest preference rather than that entry marker. History
 restoration never rewrites the shared preference; unrelated storage keys and Analyze
 URL cleanup preserve the entry snapshot. Each shared group

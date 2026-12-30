@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it } from "vitest";
 import { useLeaderboardGroupSelection } from "./leaderboard-group-selection";
+import { useLeaderboardSort } from "./leaderboard-sort";
+import { useWorkflowScope } from "./workflow-scope-url";
 
 /** Expose one screen's active canonical group without any evidence mutation. */
 function Screen({ user = "owner", benchmark = "benchmark", name = "group" }) {
@@ -134,3 +136,44 @@ it("does not persist Back snapshots over the latest shared preference", async ()
   mounted.unmount(); render(<Screen />);
   expect(screen.getByLabelText("group")).toHaveTextContent("shared/partition");
 });
+
+/** Push a view change through the same URL writers used by the leaderboard. */
+function ViewChange({ kind }: { kind: "workflow" | "sort" }) {
+  const workflow = useWorkflowScope();
+  const { setSort } = useLeaderboardSort();
+  return <button onClick={() => {
+    if (kind === "sort") setSort(["rank:desc"]);
+    else workflow.setScope({ min_score: 0.5 }, "role");
+  }}>Change view</button>;
+}
+
+/** Wait for one browser history traversal. */
+async function traverse(direction: "back" | "forward") {
+  await act(async () => {
+    const changed = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history[direction]();
+    await changed;
+  });
+}
+
+it.each(["workflow", "sort"] as const)("restores a saved comparison across an implicit %s history entry", async (kind) => {
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["saved", "old-partition"]));
+  render(<><Screen /><ViewChange kind={kind} /></>);
+  expect(screen.getByLabelText("group")).toHaveTextContent("saved/old-partition");
+  fireEvent.click(screen.getByText("Change view"));
+  const changed = window.location.search;
+  expect(changed).not.toContain("leaderboard_group");
+  fireEvent.click(screen.getByText("Choose group"));
+  expect(screen.getByLabelText("group")).toHaveTextContent("shared/partition");
+
+  await traverse("back");
+  expect(window.location.search).toBe(changed);
+  expect(screen.getByLabelText("group")).toHaveTextContent("saved/old-partition");
+  await traverse("back");
+  expect(window.location.search).toBe("?view=leaderboard");
+  expect(screen.getByLabelText("group")).toHaveTextContent("saved/old-partition");
+  await traverse("forward");
+  expect(window.location.search).toBe(changed);
+  expect(screen.getByLabelText("group")).toHaveTextContent("saved/old-partition");
+  expect(JSON.parse(localStorage.getItem("ge.leaderboard-group:owner:benchmark")!)).toEqual(["shared", "partition"]);
+}, 1000);

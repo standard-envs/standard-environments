@@ -533,6 +533,7 @@ seats' roles, labels, models, reasoning and harness versions. A mixed board expo
 Single, Teams and any Unresolved evidence. When unresolved rows coexist with known single-agent
 rows, the controls also offer Single. Declared multi-step workflows are shown as a capability.
 A Step selector appears on the workflow toolbar when the descriptor names steps or a step is selected.
+It remains available on single-only leaderboards when a shared link still selects a step.
 A selected step adds its score column when the descriptor includes it. Zero and REST apply
 the step in the URL until the viewer changes it. Choosing Overall leaves the other filters in place.
 A filtered Custom Standard page with zero ranked matches names completed configurations,

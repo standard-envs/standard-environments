@@ -4,9 +4,9 @@ import { useWorkflowScope } from "@/lib/workflow-scope-url";
 import { TeamFacetBar } from "./team-facet-bar";
 
 /** Exercise the actual form and the workflow scope shared by the leaderboard reads. */
-function TeamFilters() {
+function TeamFilters({ mode = "team" }: { mode?: "team" | "single" } = {}) {
   const scope = useWorkflowScope();
-  return <TeamFacetBar scope={scope} rows={[]} workflows={{ modes: ["team"], roles: [], label_keys: [], steps: [], counts: { team: 1 } }} />;
+  return <TeamFacetBar scope={scope} rows={[]} workflows={{ modes: [mode], roles: [], label_keys: [], steps: [], counts: { [mode]: 1 } }} />;
 }
 
 afterEach(() => window.history.replaceState(null, "", "/"));
@@ -29,4 +29,16 @@ it("adds three seat predicates and removes one without changing the remaining dr
 
   const predicates = new URLSearchParams(window.location.search).get("seat_filter");
   expect(JSON.parse(predicates!)).toEqual([{ role: ["reviewer"] }, { role: ["lead"] }, { role: ["observer"] }]);
+});
+
+it("clears a retired step while keeping the score bound on a single-only leaderboard", () => {
+  window.history.replaceState(null, "", "/?step=retired&min_score=0.5");
+  render(<TeamFilters mode="single" />);
+
+  const step = screen.getByRole("combobox", { name: "Step" });
+  expect(step).toHaveValue("retired");
+  fireEvent.change(step, { target: { value: "" } });
+  const search = new URLSearchParams(window.location.search);
+  expect(search.get("step")).toBeNull();
+  expect(search.get("min_score")).toBe("0.5");
 });
