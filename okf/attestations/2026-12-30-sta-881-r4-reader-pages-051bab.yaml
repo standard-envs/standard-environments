@@ -58,3 +58,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for analyze-board.md, zero-display-sync.md, ordinary readers, analyze_reader_, the leaderboard page and evidence query names, readerBenchmarkId and direct shares. The source references explain the impact. Did not reread the campaign rules or historical comparison."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-881-r4"
+  at: "2026-12-30T18:34:20.944586Z"
+  kind: reread
+  status: pass
+  method: "Compared the Model page read in Leaderboard and Analyze with usePage, listenPages, readerModelPage and readerGrant. Checked the shared editor and the Standard bar offer against ModelGroupControls, useGroupingChoice and leaderboard-group-bar."
