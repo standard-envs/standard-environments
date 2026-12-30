@@ -396,7 +396,7 @@ it("clears kept board state on 403 so a later computed_at change never redraws a
   );
 
   // Refetch hits 403: kept state must clear immediately and alert must render.
-  await client.refetchQueries({ predicate: /** Match board read query. */ (q) => q.queryKey.at(-1) === "2026-12-01T00:00:00Z" });
+  await client.refetchQueries({ predicate: /** Match board read query. */ (q) => q.queryKey.includes("2026-12-01T00:00:00Z") });
   await waitFor(/** Confirm 403 alert renders. */ () => expect(screen.getByRole("alert")).toHaveTextContent(/Forbidden/i));
 
   // Status advances computed_at: new rest key is pending with error=null and must NOT redraw kept board.
@@ -456,11 +456,11 @@ it("keeps AnalyzeBoard hidden after 403 even when a subsequent 503 replaces the 
   );
 
   // Refetch hits 403 then 503 (boardRetry retries 503 once): board must stay hidden, never redrawn.
-  await client.refetchQueries({ predicate: /** Match board read query. */ (q) => q.queryKey.at(-1) === "2026-12-01T00:00:00Z" });
+  await client.refetchQueries({ predicate: /** Match board read query. */ (q) => q.queryKey.includes("2026-12-01T00:00:00Z") });
   await waitFor(/** Confirm 403 hid the board. */ () =>
     expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull(),
   );
-  await client.refetchQueries({ predicate: /** Match board read query for 503 retry. */ (q) => q.queryKey.at(-1) === "2026-12-01T00:00:00Z" });
+  await client.refetchQueries({ predicate: /** Match board read query for 503 retry. */ (q) => q.queryKey.includes("2026-12-01T00:00:00Z") });
   await waitFor(/** Confirm 503 retry completed. */ () => expect(boardSpy.mock.calls.length).toBeGreaterThanOrEqual(3));
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
@@ -506,7 +506,7 @@ it("clears AnalyzeBoard kept state immediately when an in-flight older revision 
   /** Sibling status observer that keeps the rev 1 status read active while AnalyzeBoard moves to rev 2. */
   function SiblingStatus() {
     useQuery({
-      queryKey: [...analyzeBoardApi.analyzeBoardKey("alice", source.id), ...analyzeBoardApi.boardSourceKey(source), 1, "status", null, null],
+      queryKey: [...analyzeBoardApi.analyzeBoardKey("alice", source.id), ...analyzeBoardApi.boardSourceKey(source), 1, "status", null, null, null, null, 0],
       queryFn: /** Return the rev 1 status read. */ ({ signal }) => analyzeBoardApi.fetchAnalyzeBoardStatus(source, signal),
       retry: false,
     });
