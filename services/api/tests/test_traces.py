@@ -534,7 +534,9 @@ async def test_deleting_a_workflow_dates_its_removal_and_wakes_the_worker() -> N
     )
     assert _sql(values["remove_at"]) == "now() + make_interval(secs=>2592000.0)"
     wake = "SELECT pg_notify('ge_worker_queues', 'queue:data-removals') "
-    assert any(sql.startswith(wake) for sql in _executed(session))
+    executed = _executed(session)
+    assert any(sql.startswith(wake) for sql in executed)
+    assert any(f"refinement_evals:{OWNER.user_id}" in sql for sql in executed)
 
 
 async def test_a_deleted_workflows_database_passwords_leave_the_vault() -> None:
@@ -1259,6 +1261,7 @@ async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_remova
     )
     assert any("INSERT INTO data_removals " in sql for sql in executed)
     assert any("queue:data-removals" in sql for sql in executed)
+    assert any(f"refinement_evals:{OWNER.user_id}" in sql for sql in executed)
     assert any(f"refinement:{FOLDER_ID}:r-mac-1" in sql for sql in executed)
     assert any(f"refinement:{FOLDER_ID}:r-master-1" in sql for sql in executed)
     assert any(f"trace_run:{run_1.run_id}" in sql for sql in executed)

@@ -2461,7 +2461,7 @@ export async function startEval(workflowId: string, roundId: string, form: EvalS
   return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
 }
 
-const evalResumeRoleSchema = z.object({
+const fixedEvalRoleSchema = z.object({
   cli: z.string(),
   model: z.string(),
   effort: z.string(),
@@ -2472,7 +2472,7 @@ const evalResumeFormSchema = z.object({
     round: z.string(),
     map_only: z.boolean().nullable(),
     warning: z.string().nullable(),
-    roles: z.record(z.string(), evalResumeRoleSchema).nullable(),
+    roles: z.record(z.string(), fixedEvalRoleSchema).nullable(),
     fields: z.array(evalFieldSchema),
     time_limits_help: z.string(),
     actions: z.array(z.object({ id: z.string(), label: z.string() })),
@@ -2499,6 +2499,49 @@ export async function fetchEvalResumeForm(evalId: string, signal?: AbortSignal):
 /** Resume *evalId* under an idempotent request UUID and return the started child eval id. */
 export async function resumeEval(evalId: string, body: EvalResumeRequest): Promise<string> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/resume`;
+  return startedSchema.parse(await datasetJson(path, undefined, false, "POST", body)).evals[0].id;
+}
+
+export const retryLimit = z.enum([
+  "builder_timeout_minutes", "plan_timeout_minutes", "create_timeout_minutes", "repair_timeout_minutes",
+  "review_timeout_minutes", "image_timeout_minutes", "verifier_timeout_minutes", "max_tasks", "repair_rounds",
+]);
+const retryFormSchema = z.object({
+  retry_form: z.object({
+    parent: z.string(),
+    round: z.string(),
+    mapped: z.object({
+      repository: z.string(), folder: z.string(), commit: z.string(), must_do: z.string(), scenarios: z.string(),
+      success_criteria: z.string(), network: z.enum(["open", "allowlist"]).nullable(), mcps: z.array(z.string()),
+      use_refinement_rubric: z.boolean(), members: z.array(z.string()), runs: z.array(z.string()), team_timeout_seconds: countSchema,
+    }).nullable(),
+    roles: z.object({
+      builder: fixedEvalRoleSchema, solver: fixedEvalRoleSchema, judge: fixedEvalRoleSchema, review: fixedEvalRoleSchema.optional(),
+    }).nullable(),
+    gates: z.object({ lint: z.boolean(), check: z.boolean(), analyze: z.boolean() }).nullable(),
+    fields: z.array(evalFieldSchema.extend({
+      name: retryLimit, type: z.literal("number"), default: z.number().nullable(),
+    })),
+    time_limits_help: z.string(),
+    actions: z.array(actionSchema),
+    refused: noteSchema,
+  }),
+});
+
+export type EvalRetryForm = z.infer<typeof retryFormSchema>;
+export type EvalRetryRequest = {
+  readonly id: string;
+} & Partial<Record<z.infer<typeof retryLimit>, number | null>>;
+
+/** Read the saved build settings and editable limits or the reason retry is unavailable. */
+export async function fetchEvalRetryForm(evalId: string, signal?: AbortSignal): Promise<EvalRetryForm> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/retry-form`;
+  return retryFormSchema.parse(await datasetJson(path, signal));
+}
+
+/** Start a child or recover the child of a previous submission with the same UUID. */
+export async function retryEval(evalId: string, body: EvalRetryRequest): Promise<string> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/retry`;
   return startedSchema.parse(await datasetJson(path, undefined, false, "POST", body)).evals[0].id;
 }
 

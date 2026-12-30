@@ -518,7 +518,9 @@ async def delete_workflow_lane(
             # are omitted without a measured incident (CLAUDE.md Code rules 12 & 14;
             # see ge_worker/data_removals.py _waiting).
             await date_lane_removal(session, owner_id, workflow_id, cleaned)
-            await notify_refinement(session, workflow_id, rounds=affected_rounds)
+            await notify_refinement(
+                session, workflow_id, rounds=affected_rounds, evals_of=owner_id
+            )
     for run in runs:
         await notify_trace_run(
             session, run.run_id, session_ids=sessions_by_run.get(run.run_id, ())
@@ -535,6 +537,7 @@ async def close_trace_folder(session: AsyncSession, folder: TraceFolder) -> None
     # subjects once, at subscribe, and re-checks only owner and operator subjects on
     # events, so its `trace_folder:<id>` stays subscribed and its re-read answers 404.
     await notify_trace_folder(session, folder_id)
+    await notify_refinement(session, evals_of=folder.owner_id)
     await revoke_workflow_keys(session, folder_id)
     # Its database passwords go now, and with them the rows that name them.
     for ref in await session.scalars(

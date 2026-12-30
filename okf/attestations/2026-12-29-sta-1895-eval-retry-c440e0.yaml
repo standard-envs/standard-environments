@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1895-eval-retry"
+  at: "2026-12-29T17:38:32.504768Z"
+  kind: reread
+  status: pass
+  method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1895-eval-retry"
+  at: "2026-12-29T17:38:32.504768Z"
+  kind: reread
+  status: pass
+  method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1895-eval-retry"
+  at: "2026-12-29T17:38:32.504768Z"
+  kind: reread
+  status: pass
+  method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1895-eval-retry"
+  at: "2026-12-29T17:38:32.504768Z"
+  kind: reread
+  status: pass
+  method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-1895-eval-retry"
+  at: "2026-12-29T17:38:32.504768Z"
+  kind: reread
+  status: pass
+  method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1895-eval-retry"
+  at: "2026-12-30T01:35:20.902334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for live-events, refinement_evals, lane removal, retry team build, eval-retry and notify_refinement. The live-events source reference matched. I did not review the documentation persistence implementation."
+- note: "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  by: "codex/sta-1895-eval-retry"
+  at: "2026-12-30T01:53:20.262907Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Freshness flagged the removal worker. Searched ADR-0096 for notify_refinement, refinement_evals, lane, retry and notices. Compared the lane scope references with DataRemovals._keep and its owner eval notice on removal. I did not recheck the account and workflow retention implementation."

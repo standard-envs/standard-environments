@@ -65,6 +65,7 @@ from ge_api.services.refinement_jobs import (
 )
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, RoleName, Text
+from ge_api.services.refinement_service import UNAVAILABLE
 from ge_api.services.trace_ingest import Lane as TraceLane
 from ge_api.services.traces import (
     TraceNotFound,
@@ -1708,11 +1709,11 @@ async def get_refinement_eval_files(
     )
 
 
-async def _ask_as_owner(
+async def _ask_as_owner[T](
     principal: CurrentUser,
     session: DbSession,
-    ask: Callable[[OwnedWorkflows], Awaitable[dict[str, Any]]],
-) -> dict[str, Any]:
+    ask: Callable[[OwnedWorkflows], Awaitable[T]],
+) -> T:
     """What *ask* answers for the claim that names the eval's workflow, or 404."""
     # The service answers only a claim that names the eval's workflow, and no record
     # says which that is, so the caller's own are named, one claim's worth at a time.
@@ -1788,6 +1789,116 @@ async def _eval_press(
     if not told:
         await tell([])
     return document
+
+
+class EvalRetry(BaseModel):
+    """A request UUID and changed limits. Null resets a limit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    builder_timeout_minutes: StrictInt | None = None
+    plan_timeout_minutes: StrictInt | None = None
+    create_timeout_minutes: StrictInt | None = None
+    repair_timeout_minutes: StrictInt | None = None
+    review_timeout_minutes: StrictInt | None = None
+    image_timeout_minutes: StrictInt | None = None
+    verifier_timeout_minutes: StrictInt | None = None
+    max_tasks: StrictInt | None = None
+    repair_rounds: StrictInt | None = None
+
+
+async def _retry_form(
+    eval_id: str,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+    *,
+    starting: bool,
+) -> tuple[dict[str, Any], UUID]:
+    """Check the parent round and return its retry form and owning workflow."""
+
+    async def read(part: OwnedWorkflows) -> tuple[dict[str, Any], OwnedWorkflows]:
+        """Keep the matching claim for the round read."""
+        document = await refinement.read(
+            principal.user_id,
+            part,
+            f"/v1/evals/{eval_id}/retry-form",
+            missing=NO_SUCH_EVAL,
+        )
+        return document, part
+
+    document, claim = await _ask_as_owner(principal, session, read)
+    form = document.get("retry_form")
+    if not isinstance(form, dict) or form.get("parent") != eval_id:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    round_id = form.get("round")
+    if not isinstance(round_id, str) or not re.fullmatch(ROUND_ID, round_id):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+    plan = await refinement.read(
+        principal.user_id, claim, f"/v1/rounds/{round_id}", missing=NO_SUCH_EVAL
+    )
+    owned = {str(w): w for w in claim.workflow_ids}
+    for record in plan.get("rounds") or []:
+        if record.get("id") != round_id or record.get("workflow") not in owned:
+            continue
+        workflow_id = owned[record["workflow"]]
+        if starting:
+            try:
+                await require_owned_folder(session, principal, workflow_id)
+            except TraceNotFound as exc:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL) from exc
+        if _round_hides_lane(record, await open_lane_removals(session, workflow_id)):
+            if starting:
+                raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+        return document, workflow_id
+    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+
+
+@router.get(
+    "/evals/{eval_id}/retry-form",
+    summary="The owner's fixed team build settings and editable retry limits",
+    responses=_NO_EVAL,
+)
+async def get_eval_retry_form(
+    eval_id: EvalId, principal: CurrentUser, session: DbSession, refinement: Refinement
+) -> dict[str, Any]:
+    """Read the service's retry offer or refusal for this owner."""
+    document, _ = await _retry_form(
+        eval_id, principal, session, refinement, starting=False
+    )
+    return document
+
+
+@router.post(
+    "/evals/{eval_id}/retry",
+    summary="Retry an unfinished team build with the saved roles and gates",
+    responses={**_REFUSED, **_NO_EVAL},
+)
+async def retry_refinement_eval(
+    eval_id: EvalId,
+    sent: EvalRetry,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """Let the service start the retry or return the child of a previous submission."""
+    _, workflow_id = await _retry_form(
+        eval_id, principal, session, refinement, starting=True
+    )
+    # The service can recover an existing child even when the form refuses new builds.
+    # Review note: Release before HTTP. New jobs recheck removals under FOR SHARE.
+    await session.commit()
+    return await _eval_press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/evals/{eval_id}/retry",
+        "evals",
+        sent.model_dump(mode="json", exclude_unset=True),
+        claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
+    )
 
 
 class EvalDecision(BaseModel):

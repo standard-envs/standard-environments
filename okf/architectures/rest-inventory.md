@@ -94,6 +94,8 @@ STA-1397 (2026-12-24) adds four operations tagged `refinement`, all called from 
 
 STA-1442 (2026-12-24) adds one operation tagged `refinement`, called from `web/src/data/refinement-client.ts`: `GET /refinement/evals/{eval_id}/map` (`page-read`).
 
+STA-1895 (2026-12-29) adds two operations tagged `refinement`, called from `web/src/data/refinement-client.ts` for the eval detail page. They are `GET /refinement/evals/{eval_id}/retry-form` (`page-read`) and `POST /refinement/evals/{eval_id}/retry` (`write`).
+
 STA-1871 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (`page-read`).
 
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).

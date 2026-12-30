@@ -893,6 +893,24 @@ pull request, with distinct `shared` links newest first, then any remaining dire
 It accepts HTTPS URLs without embedded credentials through `safeHttpsUrl`.
 `accept`, `take` and `setup` start a machine, so the app puts no time limit on the service's answer.
 
+For Retry team build (STA-1895), the detail page asks for a retry form on a failed
+or cancelled team build that was not map-only. The service checks the result
+and saved inputs. The app reads the parent round under the matching owner claim.
+An open removal of the round's lane or a source lane hides the form and blocks a start.
+The signed-in owner's POST rechecks ownership and sends the service the request
+UUID and supplied numeric limits. Omission retains a limit and null resets it.
+Retry saves no credential choices. A new job uses the usual credential selection
+order in [ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16.
+
+Opening the retry form does not write a retry draft. The form saves edits
+and the submitted UUID and limits per viewer and parent when tab storage works.
+If storage fails, the open form keeps the submission but a reload can lose it.
+After a lost response, **Recover retry**
+resends those inputs unchanged even when the form refuses new builds.
+A failed recovery keeps the submission. Success clears it and renews the UUID.
+When the form offers a build, **Start over** copies the settings to an editable
+draft with a fresh UUID. Submitting that draft can start another paid build.
+
 `GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (STA-1871)
 forward the service's owner-only Eval library reads with a claim naming the caller as
 owner and no workflow. The list accepts optional `before`, `limit` (1–500), `q`, `project`,

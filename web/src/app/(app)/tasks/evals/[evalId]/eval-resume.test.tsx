@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as identityStore from "@/lib/identity-store";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 
 import { EVAL, evalDocument } from "../eval-records.test-support";
 import { EvalPageView } from "./eval-page";
@@ -94,6 +94,9 @@ function setup({
     }
     if (pathname.endsWith(`${base}/map`)) {
       return new Response(JSON.stringify({ format: 1, map: null }), { status: 200 });
+    }
+    if (pathname.endsWith(`${base}/retry-form`)) {
+      return Response.json({ detail: "Eval not found" }, { status: 404 });
     }
     if (pathname.endsWith(`${base}/resume-form`)) {
       return new Response(JSON.stringify(state.resumeBody), { status: state.resumeStatus });
@@ -239,6 +242,16 @@ it.each([
   await screen.findByRole("heading", { name: "Ticket triage" });
   expect(screen.queryByText(/Resume/)).not.toBeInTheDocument();
   expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/resume-form"))).toEqual([]);
+});
+
+it("withdraws Resume on the owner notice when the workflow closes", async () => {
+  const { state } = setup();
+  await screen.findByRole("button", { name: "Resume map and build" });
+  state.resumeStatus = 404;
+  state.resumeBody = { detail: "Eval not found" };
+  act(() => emitChange([`refinement_evals:${USER}`]));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Resume map and build" })).toBeNull());
+  expect(screen.getByRole("heading", { name: "Ticket triage" })).toBeVisible();
 });
 
 it("offers Resume on a cancelled team eval", async () => {

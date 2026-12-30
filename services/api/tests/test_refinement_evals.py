@@ -29,7 +29,7 @@ from test_refinement_routes import (
     _workflow,
 )
 
-from ge_api.db.tables import TraceFolderShare, UserCredential
+from ge_api.db.tables import DataRemoval, TraceFolderShare, UserCredential
 from ge_api.services import (
     credentials,
     refinement_claim,
@@ -1000,3 +1000,217 @@ async def test_resume_is_waited_for_while_its_machine_starts(
     form.answer = slow
     got = await form.press(OWNER, RESUME, {"id": str(FORM_ID)})
     assert got.status_code == 200, got.text
+
+
+RETRY = f"{ONE}/retry"
+RETRY_FORM = f"{RETRY}-form"
+
+
+def _retry_document(request: httpx.Request, *, master: bool = False) -> httpx.Response:
+    """A failed team build under one of the workflows in the owner's claim."""
+    claim = _claim(request)
+    if claim["owner"] != OWNER.user_id or str(WORKFLOW) not in claim["workflows"]:
+        return httpx.Response(404, json={"error": "not_found"})
+    if request.url.path == f"/v1/evals/{EVAL}/retry-form":
+        role = {**_role("codex"), "effort": ""}
+        return httpx.Response(
+            200,
+            json={
+                "format": 1,
+                "retry_form": {
+                    "parent": EVAL,
+                    "round": ROUND,
+                    "roles": {
+                        "builder": role,
+                        "solver": role,
+                        "judge": {**role, "cli": "claude-code"},
+                    },
+                    "gates": {"lint": True, "check": False, "analyze": False},
+                    "refused": None,
+                },
+            },
+        )
+    if request.url.path == f"/v1/rounds/{ROUND}":
+        record = {
+            "id": ROUND,
+            "workflow": str(WORKFLOW),
+            "kind": "master" if master else "lane",
+            "lane": None if master else "mac",
+            "sources": [{"lane": "mac", "run": "f-nightly", "round": "run-1"}]
+            if master
+            else [],
+        }
+        return httpx.Response(200, json={"format": 1, "rounds": [record]})
+    if request.url.path == f"/v1/evals/{EVAL}/retry" and request.method == "POST":
+        child = {"id": "eval-00000000000000e4", "retry_of": EVAL}
+        return httpx.Response(200, json={**DOCUMENT, "evals": [child]})
+    return httpx.Response(404, json={"error": "not_found"})
+
+
+async def test_retry_forwards_only_changed_limits_for_the_parent_workflow(
+    form: Presses,
+) -> None:
+    """Keep the parent's scope and distinguish zero, reset and omission."""
+    form.store.rows.append(_workflow(UUID(int=10), OWNER.user_id))
+    form.answer = _retry_document
+    sent = {"id": str(FORM_ID), "repair_rounds": 0, "image_timeout_minutes": None}
+    answer = await form.press(OWNER, RETRY, sent)
+    assert _kept(form) == []
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["evals"][0]["retry_of"] == EVAL
+    (retry,) = [call for call in form.calls if call.method == "POST"]
+    assert _claim(retry)["workflows"] == [str(WORKFLOW)]
+    assert json.loads(retry.content) == sent
+    assert form.store.log[-2:] == TOLD
+
+
+async def test_retry_form_uses_owned_workflows_across_claim_batches(
+    form: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Find an eval after the first claim without treating shared workflows as owned."""
+    monkeypatch.setattr(refinement_claim, "WORKFLOWS_PER_CLAIM", 1)
+    form.store.rows.insert(0, _workflow(UUID(int=10), OWNER.user_id))
+    form.answer = _retry_document
+    read = await form.get(OWNER, RETRY_FORM)
+    assert read.status_code == 200
+    assert [
+        _claim(call)["workflows"]
+        for call in form.calls
+        if call.url.path.endswith("/retry-form")
+    ] == [[str(UUID(int=10))], [str(WORKFLOW)]]
+    assert read.json()["retry_form"]["parent"] == EVAL
+    assert read.json()["retry_form"]["roles"]["builder"]["cli"] == "codex"
+
+    for who in (SHAREE, STRANGER):
+        hidden = await form.get(who, RETRY_FORM)
+        refused = await form.press(who, RETRY, {"id": str(FORM_ID)})
+        assert (hidden.status_code, hidden.content) == NOT_FOUND
+        assert (refused.status_code, refused.content) == NOT_FOUND
+    assert all(
+        str(WORKFLOW) not in _claim(call)["workflows"]
+        for call in form.calls
+        if _claim(call)["owner"] != OWNER.user_id
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"roles": {"builder": _role("agy")}},
+        {"team_smoke": True},
+        {"check": False},
+        {"repair_rounds": False},
+        {"max_tasks": 1.5},
+    ],
+)
+async def test_retry_does_not_reconfigure_a_build(
+    form: Presses, change: dict[str, Any]
+) -> None:
+    """Do not send role, gate, trial or non-integer overrides to the service."""
+    form.answer = _retry_document
+    answer = await form.press(OWNER, RETRY, {"id": str(FORM_ID), **change})
+    assert answer.status_code == 422
+    assert not any(call.method == "POST" for call in form.calls)
+
+
+async def test_retry_cannot_replace_or_clear_a_reserved_credential(
+    form: Presses,
+) -> None:
+    """Reusing a request ID must leave the original builder choice intact."""
+    original = _save(form)
+    other = _save(form, label="Another account")
+    started = await form.press(OWNER, START, _sent(builder=_role("codex", original)))
+    assert started.status_code == 200
+    form.answer = _retry_document
+    for pick in (str(other.credential_id), None):
+        sent = {"id": str(FORM_ID), "roles": {"builder": pick}}
+        answer = await form.press(OWNER, RETRY, sent)
+        assert answer.status_code == 422
+        assert _kept(form) == [
+            (WORKFLOW, FORM_ID, "", "builder", "codex", original.credential_id)
+        ]
+
+
+async def test_retry_recovers_a_lost_answer_after_the_map_expires(
+    form: Presses,
+) -> None:
+    """A refused form must still let the service look up an existing child."""
+    sent = {"id": str(FORM_ID), "max_tasks": 2}
+    lost = False
+
+    def service(request: httpx.Request) -> httpx.Response:
+        """Lose the first reply and report missing inputs on the next form read."""
+        nonlocal lost
+        response = _retry_document(request)
+        if request.method == "POST" and not lost:
+            lost = True
+            raise httpx.ReadError("reply lost")
+        if lost and request.url.path.endswith("/retry-form"):
+            doc = response.json()
+            doc["retry_form"].update(
+                refused={"code": "map_missing", "summary": "Map the workflow again."},
+                roles=None,
+                gates=None,
+                mapped=None,
+                actions=[],
+                fields=[],
+            )
+            return httpx.Response(200, json=doc)
+        return response
+
+    form.answer = service
+    assert (await form.press(OWNER, RETRY, sent)).status_code == 503
+    assert form.store.log[-2:] == TOLD
+    replay = await form.press(OWNER, RETRY, sent)
+    assert replay.status_code == 200
+    assert replay.json()["evals"][0]["retry_of"] == EVAL
+    assert json.loads(form.calls[-1].content) == sent
+    assert _kept(form) == []
+
+
+@pytest.mark.parametrize("master", [False, True], ids=["lane", "master-source"])
+async def test_retry_stops_when_the_parent_lane_is_being_removed(
+    form: Presses, master: bool
+) -> None:
+    """Removing a lane blocks retries of its own builds and masters drawing from it."""
+    form.answer = lambda request: _retry_document(request, master=master)
+    assert (await form.get(OWNER, RETRY_FORM)).status_code == 200
+    form.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=100),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=NOW,
+            attempts=0,
+            created_at=NOW,
+        )
+    )
+    hidden = await form.get(OWNER, RETRY_FORM)
+    assert (hidden.status_code, hidden.content) == NOT_FOUND
+    refused = await form.press(OWNER, RETRY, {"id": str(FORM_ID)})
+    assert refused.status_code == 409
+    assert not any(call.method == "POST" for call in form.calls)
+
+
+async def test_retry_rechecks_ownership_after_reading_the_form(form: Presses) -> None:
+    """A workflow deleted during preflight must disappear before the service write."""
+    form.answer = _retry_document
+    assert (await form.get(OWNER, RETRY_FORM)).status_code == 200
+
+    def delete_after_read(request: httpx.Request) -> httpx.Response:
+        """Remove the workflow after the service receives the owner's claim."""
+        response = _retry_document(request)
+        if request.url.path.endswith("/retry-form"):
+            form.store.rows[:] = [
+                row for row in form.store.rows if row.folder_id != WORKFLOW
+            ]
+        return response
+
+    form.answer = delete_after_read
+    refused = await form.press(OWNER, RETRY, {"id": str(FORM_ID)})
+    assert (refused.status_code, refused.content) == NOT_FOUND
+    assert not any(call.method == "POST" for call in form.calls)
+    hidden = await form.get(OWNER, RETRY_FORM)
+    assert (hidden.status_code, hidden.content) == NOT_FOUND

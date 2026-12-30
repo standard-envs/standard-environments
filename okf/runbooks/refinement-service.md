@@ -85,6 +85,9 @@ Build eval on a MAC team's form needs a service that offers `map_workflow` and `
 (STA-1889) and an app API that forwards `map_only: false` (STA-1896). Deploy the API no later than
 the web page: an API from before it drops the false, and the service refuses that start with
 `no_team_evals`. With an older service the form only maps.
+Retry team build (STA-1895) needs the hosted `GET /v1/evals/{id}/retry-form` and
+`POST /v1/evals/{id}/retry` routes (STA-1891). An app form read returning 404 hides
+the offer. A 503 shows a read error with Retry. The eval remains readable.
 The owner's Eval library reads (`GET /refinement/eval-library` and
 `GET /refinement/eval-library/{task_id}`, STA-1871) also need a service that has the hosted Eval
 library routes (STA-1860). With an older service they fail rather than returning an empty library.

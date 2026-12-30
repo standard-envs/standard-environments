@@ -46,6 +46,8 @@ function app(first: Answer = { body: evalDocument() }, evalId = EVAL) {
       answer = made.variation;
     } else if (pathname.endsWith(`${base}/reasons`)) {
       answer = { body: made.reasons };
+    } else if (pathname.endsWith(`${base}/retry-form`)) {
+      answer = { status: 404, body: { detail: "Eval not found" } };
     } else if (pathname.endsWith(`${base}/map`)) {
       answer = { body: await made.map };
     } else if (pathname.endsWith(`${base}/resume-form`)) {
