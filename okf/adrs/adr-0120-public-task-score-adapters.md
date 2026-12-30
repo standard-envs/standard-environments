@@ -168,8 +168,8 @@ Five more general sources are registered from the same pinned artifacts:
 - `research-code-bench` reads that pin's
   `adapters/research-code-bench/harbor_parity` directory. All six job
   directories under it store the untruncated `task_name`: three `gpt-4.1-mini`
-  runs and three `gpt-4o-mini` runs. A directory with no `*/result.json` falls
-  back to `*/*/result.json`, one level deeper. Repeated trials of one task
+  runs and three `gpt-4o-mini` runs. Trials are read two levels down
+  (`*/*/result.json`) and, when that matches nothing, one level down. Repeated trials of one task
   average, so the score unit is `pass_rate`.
 - `simpleqa` reads that pin's `simpleqa-parity-claude-opus4-6-trial1` job
   directory (50 of 4,326 tasks, `claude-opus-4-6`, `agent_execution` timing).
