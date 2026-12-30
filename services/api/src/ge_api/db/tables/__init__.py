@@ -280,6 +280,7 @@ from ge_api.db.tables.jobs import (
     JobTeamSeat,
     RunnerHandle,
 )
+from ge_api.db.tables.judge_sources import JudgeSharedModels, JudgeSource
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
 from ge_api.db.tables.leaderboard_totals import (
     LeaderboardTaskTotals,
@@ -636,6 +637,8 @@ __all__ = [
     "JobSubmission",
     "JobTeamLineup",
     "JobTeamSeat",
+    "JudgeSharedModels",
+    "JudgeSource",
     "LeaderboardGroup",
     "LeaderboardTaskTotals",
     "LeaderboardTotalsAudience",

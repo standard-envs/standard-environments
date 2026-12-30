@@ -60,6 +60,8 @@ CASCADE_OWNERS = {
 }
 #: Cascading rows that are the owner's own grants or attestations about the version.
 OWNERS_OWN = frozenset({"task_shares", "task_owner_trusts"})
+#: Viewer rows cascade from the account, outside the task and run-group graph.
+ACCOUNT_CASCADES = frozenset({"judge_sources"})
 #: Cascading children follow their owner (2026-10-13 rule). The group's summary and
 #: activity row both derive their submitter from the group checked by `_others`.
 CHILDREN_OF_OWNERS = frozenset(

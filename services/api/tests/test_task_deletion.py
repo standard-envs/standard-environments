@@ -30,6 +30,7 @@ from ge_api.db.tables import (
 from ge_api.services import owned_run_deletion
 from ge_api.services import task_deletion as deletion
 from ge_api.services.task_deletion import (
+    ACCOUNT_CASCADES,
     CASCADE_OWNERS,
     CHILDREN_OF_OWNERS,
     CLEARED,
@@ -352,6 +353,8 @@ def test_every_cascading_table_naming_a_person_is_classified() -> None:
 
     classified = set(CASCADE_OWNERS) | OWNERS_OWN | HELD_BY_OTHERS | CHILDREN_OF_OWNERS
     assert naming - classified == set()
+    assert set(tables) >= ACCOUNT_CASCADES
+    assert ACCOUNT_CASCADES.isdisjoint(reached)
 
 
 async def _review_resets(monkeypatch, before, after):

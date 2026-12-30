@@ -222,7 +222,7 @@ def stored_platform_catalogs(
 
 def catalogs_on_session(
     catalogs: ModelCatalogService,
-    sessions: async_sessionmaker[AsyncSession],
+    sessions: _OpenSession,
     session: AsyncSession,
 ) -> ModelCatalogService:
     """*catalogs* with stored lists read on the connection *session* holds, never on a

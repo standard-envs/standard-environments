@@ -32,6 +32,7 @@ from ge_api.services import agents as agents_service
 from ge_api.services import credentials as credentials_service
 from ge_api.services import endpoints as endpoints_service
 from ge_api.services.agent_verdict_rows import VerdictRow, rebuild_viewer
+from ge_api.services.judge_catalogs import JudgeCatalogProjection
 from ge_api.services.model_catalogs import StoredAccountCatalogs
 from ge_api.testing import InertOpenRouterGateway
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -106,6 +107,11 @@ def _roster(monkeypatch, credentials: list[Any]) -> None:
         monkeypatch.setattr(service, "list_endpoints", AsyncMock(return_value=[]))
     verdicts = AsyncMock(return_value=[VERDICT])
     monkeypatch.setattr(rows_service, "viewer_verdicts", verdicts)
+    monkeypatch.setattr(
+        rows_service,
+        "build_judge_catalogs",
+        AsyncMock(return_value=JudgeCatalogProjection({}, {}, frozenset())),
+    )
     monkeypatch.setattr(agents_router, "reprobe_after_response", AsyncMock())
 
 

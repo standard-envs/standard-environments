@@ -53,6 +53,7 @@ from ge_api.services.agent_verdict_rows import (
 )
 from ge_api.services.endpoints import effective_status, reprobe_candidate
 from ge_api.services.relay_slots import RELAY_LIVE
+from ge_cli_core.models.model_providers import providers_for_surface
 from ge_core.config import IdentityBackend
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
@@ -64,6 +65,7 @@ from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 from ge_core.ports.identity import Principal, Role
 
 MIGRATION = Path(__file__).parents[1] / "migrations/versions/20261203_agent_verdicts.py"
+JUDGE_MIGRATION = MIGRATION.with_name("20261230_judge_sources.py")
 NO_REGISTRY = HarnessRegistryView.unavailable("not built in tests")
 
 
@@ -517,7 +519,9 @@ def _fingerprint(**changes: Any) -> str | None:
         "local": False,
         "backend": IdentityBackend.DEV_HEADER,
         "gateway": True,
+        "gateway_id": "https://gateway.example",
         "providers": ["openrouter"],
+        "stored_providers": ["openrouter"],
         "catalog": {"provider": "openai", "models": ["a"]},
         "registry": "registry-1",
     } | changes
@@ -527,10 +531,19 @@ def _fingerprint(**changes: Any) -> str | None:
         is_local_environment=facts["local"],
         identity=SimpleNamespace(backend=facts["backend"]),
     )
-    catalogs: Any = SimpleNamespace(providers=set(facts["providers"]))
+    catalogs: Any = SimpleNamespace(
+        providers=set(facts["providers"]),
+        providers_for=providers_for_surface,
+        stored_provider_ids=lambda: tuple(facts["stored_providers"]),
+    )
     model_catalogs: Any = [SimpleNamespace(model_dump=lambda **_: facts["catalog"])]
     return deployment_fingerprint(
-        settings, catalogs, model_catalogs, facts["gateway"], facts["registry"]
+        settings,
+        catalogs,
+        model_catalogs,
+        facts["gateway"],
+        facts["registry"],
+        gateway_id=facts["gateway_id"],
     )
 
 
@@ -541,7 +554,9 @@ def _fingerprint(**changes: Any) -> str | None:
         {"versions": True},
         {"local": True},
         {"gateway": False},
+        {"gateway_id": "https://another-gateway.example"},
         {"providers": ["openrouter", "openai"]},
+        {"stored_providers": ["openrouter", "openai"]},
         {"catalog": {"provider": "openai", "models": ["a", "b"]}},
         {"registry": "registry-2"},
     ],
@@ -593,23 +608,104 @@ def test_a_role_change_marks_its_account() -> None:
 
 
 def test_the_migration_installs_the_triggers_this_module_states() -> None:
-    """Migration 20261203_agent_verdicts.py runs these statements, then seeds every
-    account; a later migration replacing them moves this comparison to that one."""
-    spec = importlib.util.spec_from_file_location(MIGRATION.stem, MIGRATION)
+    """The two revisions leave the trigger statements declared by the worker."""
+    statements: dict[str, str] = {}
+    for path in (MIGRATION, JUDGE_MIGRATION):
+        spec = importlib.util.spec_from_file_location(path.stem, path)
+        assert spec is not None and spec.loader is not None
+        migration: Any = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        migration.op = MagicMock()
+        migration.upgrade()
+        ran = [call.args[0] for call in migration.op.execute.call_args_list]
+        if path == MIGRATION:
+            assert ran[-1] == migration.SEED
+        for statement in ran:
+            statement = statement.replace(
+                "CREATE OR REPLACE FUNCTION agent_verdict_",
+                "CREATE FUNCTION agent_verdict_",
+                1,
+            )
+            if statement.startswith(
+                (
+                    "CREATE FUNCTION agent_verdict_",
+                    "CREATE CONSTRAINT TRIGGER agent_verdict_",
+                )
+            ):
+                name = (
+                    statement.split()[2]
+                    if statement.startswith("CREATE FUNCTION")
+                    else statement.split()[3]
+                )
+                statements[name] = statement
+    assert sorted(statements.values()) == sorted(verdict_trigger_sql())
+
+
+@pytest.mark.parametrize(
+    ("table", "update_column", "function", "scope"),
+    [
+        (
+            "endpoint_models",
+            "judge_certified_at",
+            "agent_verdict_model_changed",
+            "owner",
+        ),
+        ("platform_catalogs", "models", "agent_verdict_shared_changed", "shared"),
+        (
+            "gateway_platform_catalogs",
+            "models",
+            "agent_verdict_shared_changed",
+            "shared",
+        ),
+        ("harness_releases", "first_seen_at", "agent_card_release_changed", "release"),
+    ],
+    ids=("certification", "platform", "gateway", "release"),
+)
+def test_judge_input_migration_marks_changes_at_commit(
+    table: str, update_column: str, function: str, scope: str
+) -> None:
+    """Judge input marks watch the changed value and run at commit."""
+    spec = importlib.util.spec_from_file_location(JUDGE_MIGRATION.stem, JUDGE_MIGRATION)
     assert spec is not None and spec.loader is not None
     migration: Any = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    # Review (#3419, "never exercised by PostgreSQL"), shown invalid: Tests rule 5
-    # bars database tests (STA-107); every trigger ran by hand on scratch Postgres
-    # (`ge_test_sta224`, upgrade/downgrade/re-upgrade), as the PR body records.
     migration.op = MagicMock()
 
     migration.upgrade()
 
     ran = [call.args[0] for call in migration.op.execute.call_args_list]
-    stated = list(verdict_trigger_sql())
-    assert ran[: len(stated)] == stated
-    assert ran[len(stated) :] == [migration.SEED]
+    triggers = [
+        statement
+        for statement in ran
+        if statement.startswith("CREATE CONSTRAINT TRIGGER")
+        and f" ON {table} " in statement
+    ]
+    (update,) = [statement for statement in triggers if " AFTER UPDATE" in statement]
+    assert f"OLD.{update_column}" in update and f"NEW.{update_column}" in update
+    assert "IS DISTINCT FROM" in update
+    assert all(
+        "DEFERRABLE INITIALLY DEFERRED" in statement
+        and statement.endswith(f"EXECUTE FUNCTION {function}()")
+        for statement in triggers
+    )
+    if scope == "shared":
+        assert any(" AFTER INSERT " in statement for statement in triggers)
+        assert any(" AFTER DELETE " in statement for statement in triggers)
+        assert "openrouter" not in " ".join(triggers)
+        assert "observed_at" not in update
+    if scope == "release":
+        (release,) = [
+            statement
+            for statement in ran
+            if "CREATE OR REPLACE FUNCTION agent_card_release_changed" in statement
+        ]
+        assert "ORDER BY user_id FOR UPDATE" in release
+        assert "UPDATE agent_verdict_viewers SET cards_version" in release
+        assert "WHERE user_id IN (SELECT user_id FROM user_plugin_picks" in release
+        assert (
+            "OR user_id IN (SELECT user_id FROM user_credentials "
+            "WHERE revoked_at IS NULL)" in release
+        )
 
 
 def test_the_migration_names_its_checks_as_the_tables_declare_them() -> None:
@@ -651,7 +747,7 @@ def test_every_mark_runs_at_commit_and_the_shared_mark_locks_in_order() -> None:
     triggers = [s for s in statements if not s.startswith("CREATE FUNCTION")]
     (shared,) = [s for s in statements if "agent_verdict_shared_changed() RETURNS" in s]
 
-    assert len(triggers) == 14
+    assert len(triggers) == 17
     assert all(
         trigger.startswith("CREATE CONSTRAINT TRIGGER ")
         and " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW " in trigger

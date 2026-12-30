@@ -458,6 +458,7 @@ class ViewerRosterReads:
     settings: Settings
     model_catalogs: Sequence[CredentialModelCatalog]
     gateway_available: bool
+    gateway_id: str | None = None
 
 
 async def viewer_roster(

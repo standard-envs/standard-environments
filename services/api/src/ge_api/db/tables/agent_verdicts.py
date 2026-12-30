@@ -97,3 +97,7 @@ class AgentVerdictInputs(Base):
 
     scope: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Null provider lists are unknown while the deployment row predates the watch.
+    platform_provider_ids: Mapped[list[str] | None] = mapped_column(sa.ARRAY(sa.Text))
+    gateway_provider_ids: Mapped[list[str] | None] = mapped_column(sa.ARRAY(sa.Text))
+    gateway_address: Mapped[str | None] = mapped_column(sa.Text)

@@ -276,6 +276,11 @@ Moving that per-credential data to Zero is separate work.
 Credential refresh, re-probes and launch admission stay on the API under
 [ADR-0124](../adrs/adr-0124-every-page-reads-from-zero.md).
 
+STA-1920 P2 prepares [stored judge sources](../schemas/agent-roster.md#stored-judge-sources-sta-1920-p2).
+The launcher still reads `GET /judges/models`. The planned Zero query waits
+for both viewer marker generations to clear and reaches each shared model list
+through the viewer's own source row.
+
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an
 endpoint is revoked. **Show revoked** makes one explicit owner-authorized REST

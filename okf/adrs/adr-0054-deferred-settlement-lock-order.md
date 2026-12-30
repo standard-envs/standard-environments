@@ -18,6 +18,8 @@ sources:
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
   - "services/api/migrations/versions/20261230_dataset_analyze_board_grants.py"
+  - "services/api/migrations/versions/20261230_judge_sources.py"
+  - "services/api/src/ge_api/services/agent_verdict_rows.py"
 related:
   - "okf/adrs/adr-0126-public-custom-benchmark-rounds.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
@@ -121,6 +123,12 @@ later locks and writes, breaking the commit-end lock order.
 3. **Rollout order.** This no-migration prerequisite deploys across all API and worker binaries
    before either the STA-868A or STA-1024-A trigger migration ships; each subsequent trigger
    migration ships in a release of its own.
+4. **Judge source catalog watch (STA-1920 P2).** Worker startup and deferred catalog triggers
+   take transaction advisory lock `(1920, 1)` before the ordered viewer marker locks. The
+   trigger reads the deployment watch in a separate statement after acquiring the lock.
+   Startup persists the new watch and marks viewers in the same transaction. A catalog
+   write that commits across a gateway switch is classified against the watch it can see
+   under that lock. This lock is independent of the five-pass settlement chain.
 
 ## Real-schema verification
 

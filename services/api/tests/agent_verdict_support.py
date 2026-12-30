@@ -21,6 +21,7 @@ from ge_api.db.tables import (
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services.agent_verdict_rows import VerdictRow
 from ge_api.services.agents import ViewerRosterReads
+from ge_api.services.judge_catalogs import JudgeCatalogProjection
 from ge_api.testing import InertOpenRouterGateway
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import IdentityBackend
@@ -147,6 +148,7 @@ def _rebuild_session(
     held_cards: object = None,
     picks: Sequence[tuple[str | None, Any]] = (),
     cards: Sequence[tuple[str, dict[str, Any]]] = (),
+    judges: Sequence[tuple] = (),
 ) -> Any:
     """A session answering the role, the account's key-share lock (gone unless
     *account*), the relays' locked *heartbeats*, the held marks and the stored rows."""
@@ -156,6 +158,7 @@ def _rebuild_session(
         "FROM agent_verdict_viewers": [(held, held_cards)],
         "FROM user_plugin_picks": picks,
         "FROM agent_pick_cards": cards,
+        "FROM judge_sources": judges,
     }
 
     async def scalar(statement: Any) -> object:
@@ -186,7 +189,9 @@ def _rebuild_session(
     return session
 
 
-def _built_rows(monkeypatch, rows: list[VerdictRow]) -> None:
+def _built_rows(
+    monkeypatch, rows: list[VerdictRow], *, stub_judges: bool = True
+) -> None:
     """Serve *rows* as the viewer's verdicts and an empty vault."""
 
     async def built(_session, _reads, _user_id, _role, **_options):
@@ -200,3 +205,9 @@ def _built_rows(monkeypatch, rows: list[VerdictRow]) -> None:
     monkeypatch.setattr(rows_service, "viewer_verdicts", built)
     monkeypatch.setattr(rows_service, "list_credentials", nothing)
     monkeypatch.setattr(rows_service, "list_endpoints", nothing)
+    if stub_judges:
+        monkeypatch.setattr(
+            rows_service,
+            "build_judge_catalogs",
+            AsyncMock(return_value=JudgeCatalogProjection({}, {}, frozenset())),
+        )

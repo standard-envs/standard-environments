@@ -14,6 +14,7 @@ sources:
   - "services/api/src/ge_api/routers/trials.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/routers/judges.py"
+  - "services/api/src/ge_api/services/judge_catalogs.py"
   - "services/api/src/ge_api/routers/tasks.py"
   - "services/api/src/ge_api/routers/task_qa_sessions.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
@@ -98,15 +99,15 @@ memory across requests. The browser's event path is in
 These are boundaries the API keeps. Each is the boundary itself: a mixed
 endpoint earns no exception for the stored rows it also returns. `GET /agents`
 (`services/api/src/ge_api/routers/agents.py`, lines 92–189) and
-`GET /judges/models` (`services/api/src/ge_api/routers/judges.py`, lines
-196–268) both mix stored display with live discovery, and their stored rows
+`GET /judges/models` (`services/api/src/ge_api/routers/judges.py`) both mix
+stored display with live discovery, and their stored rows
 move to Zero like any other stored display.
 
 | Boundary | What stays at the API | Why |
 | --- | --- | --- |
 | Session, identity verification and the Zero token exchange | The app layout resolves the verified session before any protected read (`web/src/app/(app)/layout.tsx`, lines 17–48). `GET /identity/current` answers API clients (`services/api/src/ge_api/routers/identity.py`, lines 22–47). `POST /sync/token` mints the five-minute replica token (`services/api/src/ge_api/routers/sync_reads.py`, lines 9–32), which the early mint posts to (`web/src/lib/early-mint.ts`, line 12). | The session is verified and the authorization minted before a protected Zero read. Ordinary profile fields still read from Zero. |
 | File and stream bytes, and the current protected inventory | `GET /trials/{id}/artifacts` resolves the local, retained and original trees and pages them (`services/api/src/ge_api/routers/trials.py`, lines 1668–1708). The scrubbed output download (`services/api/src/ge_api/routers/trials.py`, lines 1793–1820), the trace download (`web/src/data/trial-stream.ts`, lines 830–850) and the listing that opens archives and applies the run's scrubber (`services/api/src/ge_api/services/trial_artifacts.py`, lines 2084–2128) stay here. | The object, the archive and the live stream, with request-time access and scrub rules, stay at the API. A vetted immutable summary or sanitized manifest can still move to Zero. |
-| Live service discovery, probes and admission | `POST /agents/reprobe` re-probes stale public endpoints (`services/api/src/ge_api/routers/agents.py`, lines 76–89). The live branches of the model catalog adapters, reached from roster and judge selection (`services/api/src/ge_api/routers/agents.py`, lines 129–174; `services/api/src/ge_api/routers/judges.py`, lines 201–265), list from the provider when no stored display answers (`packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py`, lines 236–272). Launch admission stays server-side. | The API and the worker hold the credentials and talk to providers. Safe persisted registry and discovery results are projected, as the harness catalog is ([ADR-0027](adr-0027-harness-catalog-through-zero.md), lines 51–105). |
+| Live service discovery, probes and admission | `POST /agents/reprobe` re-probes stale public endpoints (`services/api/src/ge_api/routers/agents.py`, lines 76–89). The live branches of the model catalog adapters, reached from roster and judge selection (`services/api/src/ge_api/routers/agents.py`, lines 129–174; `services/api/src/ge_api/services/judge_catalogs.py`, `build_judge_catalogs`), list from the provider when no stored display answers (`packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py`, lines 236–272). Launch admission stays server-side. | The API and the worker hold the credentials and talk to providers. Safe persisted registry and discovery results are projected, as the harness catalog is ([ADR-0027](adr-0027-harness-catalog-through-zero.md), lines 51–105). |
 | Ranked index-backed search | Public task-text matches in `GET /tasks?q=…` come from the index while private matches come from PostgreSQL (`services/api/src/ge_api/routers/tasks.py`, lines 225–244). Legacy `GET /datasets` task search takes its counts and task ids from the same index (`services/api/src/ge_api/services/dataset_filters.py`, lines 156–193). [ADR-0119](adr-0119-ranked-dual-tantivy-search.md) (lines 24–41) makes ranked search its own API contract. | Positional ranked lookup stays in Tantivy with PostgreSQL authorization. Browsing and simple authorized views stay on Zero. |
 | Interactive operation and event transports | The browser live stream (`web/src/lib/live-events.tsx`, line 80) and the Task QA event stream (`services/api/src/ge_api/routers/task_qa_sessions.py`, lines 564–572). A command preflight that checks current authorization or needs an authoritative operational answer. The Task QA export (`services/api/src/ge_api/routers/task_qa_sessions.py`, lines 682–693) returns the stored conversation through `read_session`, so its stored display moves to Zero like any other stored row; the export action itself stays. | The protocol and the operation stay at the API. Persisted selection and display data that a preflight or an export also returns moves once its parity is shown. |
 | CLI and programmatic clients | The CLI's task resolution reads `GET /tasks` (`cli/src/ge_cli/_task_io.py`, lines 215–233). The run-analysis plugin lists run groups with `GET /run-groups` (`packages/plugins/run-analysis/src/scripts/ra_fetch.py`, lines 161–173). | Moving a browser read to Zero leaves the API contract these clients call in place. |
@@ -119,3 +120,7 @@ sets, and the display-sync note
 reader's current source is described. A page read that still reaches the API
 for stored data is a migration, measured on its own path before it moves, and
 it lands under this rule rather than under a new exception.
+
+STA-1920 P2 stores [judge sources](../schemas/agent-roster.md#stored-judge-sources-sta-1920-p2)
+from the same builder as REST. The browser continues using the API while the
+Zero reader and its authorization are prepared.
