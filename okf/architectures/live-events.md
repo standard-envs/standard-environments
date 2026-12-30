@@ -659,8 +659,8 @@ sends nothing; the pass's upsert always names it, so a rewrite with the same dig
 too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 
 Credential inserts, deletes and supported changes to displayed metadata send
-`credentials:<owner id>` at commit. The owner's Vault REST fallback, agent roster,
-judge catalog and a workflow's settings page (STA-1441) re-read, and other users cannot
+`credentials:<owner id>` at commit. The owner's Vault and judge catalog REST fallbacks,
+agent roster and a workflow's settings page (STA-1441) re-read, and other users cannot
 subscribe. The credential PATCH
 keeps provider and kind fixed. Direct SQL changes to those two columns send only the
 internal `queue:credential-display` wake for display repair. A legacy insert or
@@ -1347,7 +1347,8 @@ wait applies to the first cold REST read. A task's
 graded runs do not wait: imports arrive with that read since 2026-12-22 (STA-1077).
 `useJudgeCatalog` uses the same one-second wait for `credentials:<viewer>`,
 `endpoints:<viewer>` and `platform_models` together before its first `/judges/models`
-read, keeping `catchUp: true`.
+read, keeping `catchUp: true`. While Zero's judge rows are shown it makes no such read
+and keeps no subscription to those subjects (STA-1920 P3).
 `useViewerRunGroups` and `useGroupActivity` (`useMembersRefreshOnSettle`) use the same
 one-second wait for each cold page's `run_group:<id>` subjects before reading `GET /run-groups`,
 keeping `catchUp: true`.

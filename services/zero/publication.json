@@ -75,6 +75,7 @@
     {
       "table": "agent_verdict_viewers",
       "columns": [
+        "cards_version",
         "dirty_version",
         "user_id"
       ]
@@ -661,6 +662,24 @@
         "status",
         "submitted_at",
         "task_id"
+      ]
+    },
+    {
+      "table": "judge_shared_models",
+      "columns": [
+        "models",
+        "provider_id"
+      ]
+    },
+    {
+      "table": "judge_sources",
+      "columns": [
+        "credential_key",
+        "position",
+        "shared_provider_id",
+        "source",
+        "source_id",
+        "user_id"
       ]
     },
     {

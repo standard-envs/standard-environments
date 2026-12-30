@@ -719,7 +719,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'analyzeBoards.publicSelection', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicState', args: {benchmarkId, groupId: taskId}},
     {name: 'analyzeBoards.grantView', args: {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.grantValues', args: {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId}},
     {name: 'analyzeBoards.grantSelection', args: {ownerKind: 'benchmark', ownerId: benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.grantState', args: {ownerKind: 'benchmark', ownerId: benchmarkId, groupId: taskId}}, {name: 'viewer.generation', args: {}},
-    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'apiKeys.runs', args: {prefix: 'key-a'}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
+    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'apiKeys.runs', args: {prefix: 'key-a'}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}}, {name: 'judgeSources.own', args: {}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
     {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}},
     {name: 'plugins.serviceCredentials', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
@@ -756,7 +756,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The Activity tables filter `owner_key` directly; that test is elsewhere, not an EXISTS on a key table.
-  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
+  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own', 'judgeSources.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks',
     'plugins.serviceCredentials', 'plugins.settings', 'plugins.roleSettings',
     'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',

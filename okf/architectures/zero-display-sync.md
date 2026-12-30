@@ -276,10 +276,23 @@ Moving that per-credential data to Zero is separate work.
 Credential refresh, re-probes and launch admission stay on the API under
 [ADR-0124](../adrs/adr-0124-every-page-reads-from-zero.md).
 
-STA-1920 P2 prepares [stored judge sources](../schemas/agent-roster.md#stored-judge-sources-sta-1920-p2).
-The launcher still reads `GET /judges/models`. The planned Zero query waits
-for both viewer marker generations to clear and reaches each shared model list
-through the viewer's own source row.
+The judge picker reads `judgeSources.own` (STA-1920 P3): the token owner's marker,
+only while `dirty_version` and `cards_version` are both null, with the viewer's
+[stored judge sources](../schemas/agent-roster.md#stored-judge-sources-sta-1920-p2),
+the shared model list each source names and the trial verdicts asking for a re-probe.
+The query takes no argument. `judgeCatalogFromStored` lays the picked credential's rows
+over the default ones in the browser, as `JudgeCatalogProjection.for_credential` does
+for REST. A set mark withdraws the rows shown and any earlier REST answer, and the
+picker waits for the rebuild up to the shared deadline before `GET /judges/models`
+answers. REST also answers when the deadline passes on a pending replica, when the
+connection drops, or when the rows hold no default source, miss a shared list they
+name or do not parse. The read naming no credential asks for the endpoint re-probe
+through the same `useEndpointReprobe` the roster uses, since no `GET /judges/models`
+queues it.
+
+`cards_version` is published for that gate. `agentPickCards.own` filters on
+`dirty_version` alone, and a `cards_version` mark re-sends its row with unchanged
+cards, so the reader keeps the time those cards landed.
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an

@@ -1175,7 +1175,42 @@ export async function fetchJudgeCatalog(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new ApiRequestError(jobErrorDetail(payload, response.status), response.status);
-  return judgeCatalogWireSchema.parse(payload).sources.map((source) => ({
+  return judgeCatalogWireSchema.parse(payload).sources.map(judgeSourceFromWire);
+}
+
+/** One stored judge source as Zero sends it, with the shared model list it names. */
+export interface StoredJudgeSource {
+  readonly credentialKey: string;
+  readonly sourceId: string;
+  readonly position: number;
+  readonly sharedProviderId: string | null;
+  readonly source: unknown;
+  readonly sharedModels?: { readonly models: unknown };
+}
+
+/** `fetchJudgeCatalog`'s answer from the viewer's stored rows (`JudgeCatalogProjection.for_credential`);
+ *  undefined when they hold no whole catalog or one this page cannot read, so REST answers. */
+export function judgeCatalogFromStored(
+  rows: readonly StoredJudgeSource[],
+  credentialId = "",
+): readonly JudgeSourceCatalog[] | undefined {
+  const picked = new Map(rows
+    .filter((row) => row.credentialKey !== "" && row.credentialKey === credentialId)
+    .map((row) => [row.sourceId, row]));
+  const shown = rows.filter((row) => row.credentialKey === "")
+    .sort((a, b) => a.position - b.position)
+    .map((row) => picked.get(row.sourceId) ?? row);
+  if (shown.length === 0 || shown.some((row) => row.sharedProviderId && !row.sharedModels)) return undefined;
+  const parsed = judgeCatalogWireSchema.safeParse({
+    sources: shown.map(({ source, sharedModels }) =>
+      sharedModels ? { ...(source as object), models: sharedModels.models } : source),
+  });
+  return parsed.success ? parsed.data.sources.map(judgeSourceFromWire) : undefined;
+}
+
+/** One wire judge source in the client contract. */
+function judgeSourceFromWire(source: z.infer<typeof judgeSourceWireSchema>): JudgeSourceCatalog {
+  return {
     id: source.id,
     state: source.state,
     ...(source.reason ? { reason: source.reason } : {}),
@@ -1200,7 +1235,7 @@ export async function fetchJudgeCatalog(
     ...(source.effort_selector ? { effortSelector: source.effort_selector } : {}),
     effortValues: source.effort_values,
     ...(source.default_effort ? { defaultEffort: source.default_effort } : {}),
-  }));
+  };
 }
 
 /** Convert one wire catalog model row into the client contract, renaming

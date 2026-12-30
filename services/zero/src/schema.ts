@@ -73,7 +73,7 @@ const credentialVaultOptions = table('credentialVaultOptions').from('credential_
 }).primaryKey('id');
 // A viewer's built marker and deferred verdicts, scoped to the token owner.
 const agentVerdictViewers = table('agentVerdictViewers').from('agent_verdict_viewers').columns({
-  userId: string().from('user_id'), dirtyVersion: string().from('dirty_version').optional(),
+  userId: string().from('user_id'), dirtyVersion: string().from('dirty_version').optional(), cardsVersion: string().from('cards_version').optional(),
 }).primaryKey('userId');
 const agentVerdicts = table('agentVerdicts').from('agent_verdicts').columns({
   userId: string().from('user_id'), context: string(), harness: string(), position: number(),
@@ -83,6 +83,15 @@ const agentVerdicts = table('agentVerdicts').from('agent_verdicts').columns({
 const agentPickCards = table('agentPickCards').from('agent_pick_cards').columns({
   userId: string().from('user_id'), harness: string(), card: json(),
 }).primaryKey('userId', 'harness');
+// One viewer's default judge sources and, under a credential's id, the sources that credential changes.
+const judgeSources = table('judgeSources').from('judge_sources').columns({
+  userId: string().from('user_id'), credentialKey: string().from('credential_key'), sourceId: string().from('source_id'),
+  position: number(), sharedProviderId: string().from('shared_provider_id').optional(), source: json(),
+}).primaryKey('userId', 'credentialKey', 'sourceId');
+// A default model list many viewers share, read only through a viewer's own source row.
+const judgeSharedModels = table('judgeSharedModels').from('judge_shared_models').columns({
+  providerId: string().from('provider_id'), models: json(),
+}).primaryKey('providerId');
 // Only owner-visible endpoint display fields; source rows and dirty versions remain private.
 const vaultEndpoints = table('vaultEndpoints').from('vault_endpoint_rows').columns({
   endpointId: string().from('endpoint_id'), userId: string().from('user_id'), createdAt: number().from('created_at'),
@@ -528,9 +537,13 @@ const runListParts = table('runListParts').from('run_list_parts').columns({
   jobId: string().from('job_id'), part: string(), key: string(), hasPreference: boolean().from('has_preference'), preference: json().optional(),
   hasOutcomes: boolean().from('has_outcomes'), outcomes: json().optional(),
 }).primaryKey('jobId', 'part', 'key');
-const agentVerdictViewerRelations = relationships(agentVerdictViewers, /** A marker and its verdicts or pick cards form one committed answer. */ ({many}) => ({
+const agentVerdictViewerRelations = relationships(agentVerdictViewers, /** A marker and its verdicts, pick cards or judge sources form one committed answer. */ ({many}) => ({
   verdicts: many({sourceField: ['userId'], destField: ['userId'], destSchema: agentVerdicts}),
   cards: many({sourceField: ['userId'], destField: ['userId'], destSchema: agentPickCards}),
+  judgeSources: many({sourceField: ['userId'], destField: ['userId'], destSchema: judgeSources}),
+}));
+const judgeSourceRelations = relationships(judgeSources, /** The shared list this source names. */ ({one}) => ({
+  sharedModels: one({sourceField: ['sharedProviderId'], destField: ['providerId'], destSchema: judgeSharedModels}),
 }));
 const trialDisplayRelations = relationships(trialDisplay, /** A trial's display rows are read through its trial's keys. */ ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
@@ -691,10 +704,10 @@ export const coreSchemaTables = {
 export type CoreSchemaTables = typeof coreSchemaTables;
 
 /** Public core Zero tables; private builds append to this tuple inside one `createSchema`. */
-export const coreTables = [agentVerdictViewers, agentVerdicts, agentPickCards, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, gatewayCallDeletions, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, userPluginCredentials, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, storedDatasetRounds, storedDatasetRoundRows, completedRounds, publicBenchmarkRounds, analyzeBoardParts, analyzeBoardKeys, publicAnalyzeBoards, publicAnalyzeStates, analyzeBoardGrants, analyzeBoardStates, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupActivity, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts] as const;
+export const coreTables = [agentVerdictViewers, agentVerdicts, agentPickCards, judgeSources, judgeSharedModels, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, gatewayCallDeletions, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, userPluginCredentials, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, storedDatasetRounds, storedDatasetRoundRows, completedRounds, publicBenchmarkRounds, analyzeBoardParts, analyzeBoardKeys, publicAnalyzeBoards, publicAnalyzeStates, analyzeBoardGrants, analyzeBoardStates, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupActivity, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts] as const;
 
 /** Public core Zero relationships; private builds append to this tuple inside one `createSchema`. */
-export const coreRelationships = [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, publicAnalyzeBoardRelations, analyzeBoardGrantRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, storedDatasetRoundRelations, storedDatasetRoundRowRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations] as const;
+export const coreRelationships = [agentVerdictViewerRelations, judgeSourceRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, publicAnalyzeBoardRelations, analyzeBoardGrantRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, storedDatasetRoundRelations, storedDatasetRoundRowRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations] as const;
 
 type SchemaTableInput = Parameters<typeof createSchema>[0]['tables'][number];
 type SchemaRelationshipInput = NonNullable<Parameters<typeof createSchema>[0]['relationships']>[number];

@@ -84,8 +84,8 @@ class AgentVerdictViewer(Base):
     dirty_version: Mapped[UUID | None] = mapped_column(sa.Uuid)
     #: The earliest moment a verdict changes with no write: a probe or key expiring.
     next_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: Set when only the viewer's cards changed: Zero publishes `dirty_version`, and an
-    #: open picker empties while that is set.
+    #: Set when only the viewer's cards or judge sources changed: a picker's cards stay
+    #: up through it, and `judgeSources.own` waits for it to clear.
     cards_version: Mapped[UUID | None] = mapped_column(sa.Uuid)
 
 
