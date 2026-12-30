@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for useRunGroups, useViewerRunGroups, run-groups-hooks, useMembersRefresh, activityForSource, idsForSource and run_group_activity: one match, the useStoredNewerVersions sentence in campaigns.md, whose hook this change does not touch. Neither note was read in full."
   details: "STA-1149: no text change needed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T04:49:03.978041Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed. Searched it for useRunGroups, useViewerRunGroups, run-groups-hooks, useMembersRefresh, activityForSource, idsForSource and run_group_activity: no match; it names live-events.md once, as a related resource. The note was not read in full."
+  details: "STA-1149: no text change needed."
