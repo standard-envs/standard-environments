@@ -2104,17 +2104,19 @@ reads it yet.
   names, identity fields, and labels via shared `leaderboard_workflows.safe_team_text` /
   `safe_team_labels` (dropping unsafe seat names, private paths, and secret markers), and no
   part holds `startup_error`, `trajectory_path`, or `trace_digest`.
-- When the seat query returns rows, `TEAM_ROLES` groups the board's counted seats across
-  configurations by role, labels, CLI, model and reasoning. Before grouping, it skips
-  compressed seat names and those whose stored size exceeds 256 bytes. It treats role
+- When the seat query returns rows, `TEAM_ROLES` applies the same sample and cumulative
+  join budgets as `TEAM_SEATS`. The role query omits the 100-seat display limit.
+  It groups retained seats across configurations by role, labels, CLI, model and reasoning.
+  Before grouping, it skips compressed seat names and those over 256 stored bytes. It treats role
   and planned or observed runtime fields outside the same bounds as missing. Each runtime
   field uses the plan first, then the observation. Missing fields group with empty strings.
   Compressed label maps and maps over 1,024 stored bytes group with the empty map.
   The query keeps up to 200 groups by descending seat count across configurations.
   Ties use role, CLI, model, reasoning and label text in C collation order.
   `lineups` counts distinct configurations and `seat_instances` counts distinct
-  configuration and seat-name pairs. For metrics, each root trial counts
-  once across overlapping configurations, with separate contributions from its seats.
+  configuration and seat-name pairs within each group. Each retained seat contributes
+  metrics once per root trial, even when overlapping configurations retain different
+  seats. Role and seat rollups use the same rules for `drifted`, cost coverage and TTFT.
   The `["team_roles"]` part holds these appearances and contributes to `first_view.team_later`.
   For Standard and Model groups on benchmarks and datasets, the startup pass requests
   a rebuild when a board has a `["team_seats"]` part but lacks `["team_roles"]`.

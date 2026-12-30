@@ -316,6 +316,33 @@ def test_role_projection_bounds_every_identity_before_grouping() -> None:
     assert execute(projection, tables={"tm": inputs}).rows == outputs
 
 
+def test_role_members_use_board_budgets_without_the_display_limit() -> None:
+    """Budget candidate names and joined rows before ranking role identities."""
+    sql = " ".join(q.TEAM_ROLES.split())
+    before, members = sql.split("raw_members AS MATERIALIZED", 1)
+    assert "LEAST(4000, 64000 / GREATEST(count(*)::integer, 1))" in before
+    assert "ORDER BY tm.trial_id, tm.seat_name LIMIT cb.max_scan" in before
+    assert 'sum(c.cfg_trials) OVER ( ORDER BY r.rn, r.config COLLATE "C"' in before
+    assert "WHERE cum_rows <= 160000" in before
+    assert "r.rn <= 100" not in before
+    assert "r.rn <= 100" in q.TEAM_SEATS
+    assert "JOIN top_seats ts ON ts.config = o.config" in members
+    assert "tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name" in members
+
+
+def test_role_drift_preserves_unknown_and_proven_mismatches() -> None:
+    """Keep uncertain drift distinct from both a match and a proven mismatch."""
+    rows = [
+        {"role": "worker", "model": model, "drifted": drift, "seat_trials": 1}
+        for model, drift in (("a", None), ("b", False), ("c", True))
+    ]
+    appearances = build_team_roles(rows)["appearances"]
+    assert [r.get("drifted", "missing") for r in appearances] == [None, False, True]
+    assert q._DRIFT_PROVEN in q.TEAM_ROLES
+    assert q._DRIFT_UNKNOWN in q.TEAM_ROLES
+    assert "ELSE false END AS drifted" in q.TEAM_ROLES
+
+
 def test_roles_rank_complete_identities_and_count_run_metrics_once() -> None:
     """Count overlapping groups separately for coverage and once for run metrics."""
     assert hasattr(q, "TEAM_ROLES")
@@ -332,8 +359,13 @@ def test_roles_rank_complete_identities_and_count_run_metrics_once() -> None:
     assert "GROUP BY role, labels, cli, model, reasoning" in sql
     assert 'ORDER BY count(*) DESC, role COLLATE "C"' in sql
     assert 'labels::text COLLATE "C" LIMIT 200 )' in sql
-    assert "FROM o_dedup o JOIN raw_members tm USING (config, root_trial_id)" in sql
-    assert "JOIN top_groups tg USING (role, labels, cli, model, reasoning)" in sql
+    # Overlapping configurations may retain different seats under the join budget.
+    assert "DISTINCT ON (root_trial_id, seat_name) * FROM raw_members" in sql
+    assert "FROM o_dedup o JOIN run_members tm USING (root_trial_id)" in sql
+    # Filtering after deduplication caused 4,000 grade rescans on PostgreSQL 18.
+    members = sql.split("run_members AS (", 1)[1].split("role_metrics AS (", 1)[0]
+    assert "JOIN top_groups tg USING (role, labels, cli, model, reasoning)" in members
+    assert "ORDER BY root_trial_id, seat_name, config" in members
     assert (
         "am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name"
         in sql

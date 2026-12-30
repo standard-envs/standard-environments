@@ -46,3 +46,24 @@
   status: pass
   method: "Compared the team sections of ADR-0089, ADR-0111 and analyze-board with the unkeyed TEAM_APART loop, holding predicates, role projection and formatting, REST assembly and Zero laterParts filters. Did not reread unrelated sections."
   details: "Team roles now use the unkeyed part registry. Startup repair checks for stored seat and role parts."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-30T03:22:17.867819Z"
+  kind: reread
+  status: pass
+  method: "Compared the team and role paragraphs with the shared seat budgets, drift and metric SQL, role formatter, board split and assembly, startup predicates and Zero laterParts filters. Unrelated sections were not reread."
+  details: "Recorded the role query budgets and per-root seat deduplication after the parent merge. Updated payload sizes from the PostgreSQL 18.7 join experiment."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-30T03:22:17.867819Z"
+  kind: reread
+  status: pass
+  method: "Compared the team and role paragraphs with the shared seat budgets, drift and metric SQL, role formatter, board split and assembly, startup predicates and Zero laterParts filters. Unrelated sections were not reread."
+  details: "Recorded the role query budgets and per-root seat deduplication after the parent merge. Updated payload sizes from the PostgreSQL 18.7 join experiment."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-30T03:22:17.867819Z"
+  kind: reread
+  status: pass
+  method: "Compared the team and role paragraphs with the shared seat budgets, drift and metric SQL, role formatter, board split and assembly, startup predicates and Zero laterParts filters. Unrelated sections were not reread."
+  details: "Recorded the role query budgets and per-root seat deduplication after the parent merge. Updated payload sizes from the PostgreSQL 18.7 join experiment."

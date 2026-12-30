@@ -401,7 +401,7 @@ o AS MATERIALIZED (
 )
 """
 
-#: Max label-map bytes kept in `TEAM_SEATS` (2026-12-29: PG 18.7 500×256 KiB bound).
+#: Max label-map bytes kept for seats and roles (2026-12-29: PG 18.7 500×256 KiB bound).
 MAX_ROLE_LABEL_BYTES = 1024
 #: Max uncompressed bytes for `trial_team_members` text columns before grouping
 #: (2026-12-29: measured PG 18.7 500×256 KiB TOAST bound).
@@ -412,13 +412,13 @@ MAX_TEAM_ROLE_GROUPS = 200
 #: Max distinct seats kept per config in `TEAM_SEATS`
 #: (2026-12-29: measured PG 18.7 500×1,000 seat bound).
 MAX_CONFIG_SEATS = 100
-#: Max `trial_team_members` rows scanned per config before grouping in `TEAM_SEATS`
+#: Max `trial_team_members` rows sampled per config for seats and roles
 #: (2026-12-29: measured PG 18.7 pre-GROUP BY scan bound).
 MAX_CONFIG_SEAT_SCAN = 4_000
-#: Max board-wide `trial_team_members` rows scanned before grouping in `TEAM_SEATS`
+#: Max board-wide `trial_team_members` rows sampled for seats and roles
 #: (2026-12-29: measured PG 18.7 pre-GROUP BY board scan bound).
 MAX_BOARD_SEAT_SCAN = 64_000
-#: Max board-wide `(config, trial, seat)` rows in final `TEAM_SEATS` join
+#: Max board-wide `(config, trial, seat)` rows per seat or role join
 #: (2026-12-30: measured PG 18.7 32×500×100 final-join bound).
 MAX_BOARD_SEAT_ROWS = 160_000
 #: Max board-wide `(config, seat_name)` rows kept in `TEAM_SEAT_TASKS`
@@ -548,7 +548,10 @@ def _seat_drifted_sql() -> tuple[str, str]:
 _DRIFT_PROVEN, _DRIFT_UNKNOWN = _seat_drifted_sql()
 
 
-_TOP_CONFIG_SEATS = f"""
+def _top_config_seats(*, for_roles: bool) -> str:
+    """Share scan and join budgets while limiting displayed seats independently."""
+    display_limit = "" if for_roles else f"WHERE r.rn <= {MAX_CONFIG_SEATS}"
+    return f"""
 cfg_trials AS MATERIALIZED (
   SELECT config, array_agg(root_trial_id ORDER BY root_trial_id) AS trial_ids,
          count(*) AS cfg_trials
@@ -586,7 +589,7 @@ top_seats AS MATERIALIZED (
             FROM config_seat_sample GROUP BY config, seat_name
         ) r
         JOIN cfg_trials c ON c.config = r.config
-       WHERE r.rn <= {MAX_CONFIG_SEATS}
+       {display_limit}
     ) budgeted
    WHERE cum_rows <= {MAX_BOARD_SEAT_ROWS}
 )"""
@@ -740,10 +743,18 @@ _SEAT_METRIC_SELECT = f"""
        avg(o.score_reward) {_SCORED} AS team_reward_mean
 """
 
+
+def _drift_select(proven: str, unknown: str) -> str:
+    """A proven mismatch takes precedence over any inconclusive comparisons."""
+    return f"""CASE WHEN bool_or({proven}) THEN true
+            WHEN bool_or({unknown}) THEN NULL
+            ELSE false END AS drifted"""
+
+
 #: Per-config × per-seat rollup joining run facts on `root_trial_id` (ADR-0067).
 TEAM_SEATS = f"""
 WITH {_TEAM_OUTCOMES},
-{_TOP_CONFIG_SEATS}
+{_top_config_seats(for_roles=False)}
 SELECT o.config,
        tm.seat_name,
        {_single_val("tm.role")},
@@ -760,9 +771,7 @@ SELECT o.config,
        {_single_val("tm.observed_model")},
        {_single_val("tm.observed_version")},
        {_single_val("tm.observed_reasoning")},
-       CASE WHEN bool_or({_DRIFT_PROVEN}) THEN true
-            WHEN bool_or({_DRIFT_UNKNOWN}) THEN NULL
-            ELSE false END AS drifted,
+       {_drift_select(_DRIFT_PROVEN, _DRIFT_UNKNOWN)},
        {_SEAT_METRIC_SELECT},
        avg(o.score_reward) {_sf("tm.assigned IS TRUE")} AS team_reward_when_assigned,
        count(o.score_reward) {_sf("tm.assigned IS TRUE")} AS assigned_scored_trials,
@@ -790,6 +799,7 @@ def _role_runtime(field: str) -> str:
 #: metrics even when two model groups count the same trial.
 TEAM_ROLES = f"""
 WITH {_TEAM_OUTCOMES},
+{_top_config_seats(for_roles=True)},
 raw_members AS MATERIALIZED (
   SELECT o.config, o.root_trial_id,
          {_bounded_text("tm.seat_name")} AS seat_name,
@@ -798,10 +808,13 @@ raw_members AS MATERIALIZED (
          {_role_runtime("cli")},
          {_role_runtime("model")},
          {_role_runtime("reasoning")},
+         ({_DRIFT_PROVEN}) AS drift_proven, ({_DRIFT_UNKNOWN}) AS drift_unknown,
          tm.lifecycle_status, tm.assigned, tm.assignment_count, tm.n_steps,
          tm.n_input_tokens, tm.n_cache_tokens, tm.n_output_tokens, tm.unpriced_requests
     FROM o
-    JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
+    JOIN top_seats ts ON ts.config = o.config
+    JOIN trial_team_members tm
+      ON tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name
    WHERE {_bounded_text("tm.seat_name")} IS NOT NULL
 ),
 top_groups AS MATERIALIZED (
@@ -816,20 +829,26 @@ top_groups AS MATERIALIZED (
 ),
 o_dedup AS (
   SELECT DISTINCT ON (o.root_trial_id)
-         o.config, o.root_trial_id, o.outcome_class, o.score_reward
+         o.root_trial_id, o.outcome_class, o.score_reward
     FROM o
    ORDER BY o.root_trial_id, (o.outcome_class = 'scored') DESC,
             (o.trial_id <> o.root_trial_id) DESC, o.trial_id DESC, o.config
 ),
+run_members AS (
+  SELECT DISTINCT ON (root_trial_id, seat_name) *
+    FROM raw_members
+    JOIN top_groups tg USING (role, labels, cli, model, reasoning)
+   ORDER BY root_trial_id, seat_name, config
+),
 role_metrics AS (
-  SELECT role, labels, cli, model, reasoning, tg.lineups, tg.seat_instances,
+  SELECT role, labels, cli, model, reasoning, tm.lineups, tm.seat_instances,
+         {_drift_select("tm.drift_proven", "tm.drift_unknown")},
          {_SEAT_METRIC_SELECT}
     FROM o_dedup o
-    JOIN raw_members tm USING (config, root_trial_id)
-    JOIN top_groups tg USING (role, labels, cli, model, reasoning)
+    JOIN run_members tm USING (root_trial_id)
     LEFT JOIN trial_actor_metric_projections am
       ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
-   GROUP BY role, labels, cli, model, reasoning, tg.lineups, tg.seat_instances
+   GROUP BY role, labels, cli, model, reasoning, tm.lineups, tm.seat_instances
 )
 SELECT * FROM role_metrics
  ORDER BY role, cli, model, reasoning, labels::text

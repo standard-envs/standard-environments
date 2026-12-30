@@ -473,11 +473,12 @@ def build_team_roles(role_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "cli": _text(row.get("cli")),
                 "model": _text(row.get("model")),
                 "reasoning": _text(row.get("reasoning")),
+                "drifted": _drifted_flag(row),
                 "lineups": _int(row.get("lineups")),
                 "seat_instances": _int(row.get("seat_instances")),
                 **_shared_metrics(row),
             },
-            keep=frozenset({"role", "labels", "cli", "model", "reasoning"}),
+            keep=frozenset({"role", "labels", "cli", "model", "reasoning", "drifted"}),
         )
         for row in role_rows
     ]

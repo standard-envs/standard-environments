@@ -92,8 +92,8 @@ they were.
      regrades ([ADR-0067](adr-0067-run-facts-and-grade-facts.md)).
    - Their digest is `first_view.team_later`. `first_view.later` keeps its meaning, so a page from an older
      release still matches it.
-   - In `["team_roles"]`, overlapping configurations each count toward coverage, but each root trial
-     contributes its seat metrics once.
+   - In `["team_roles"]`, each retained configuration counts toward lineup coverage.
+     Each retained seat contributes its metrics once per root trial.
    - No part holds `startup_error`, `trajectory_path` or `trace_digest`. A read of the trial already hides
      `startup_error` from a viewer who does not own the run.
 6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
@@ -170,12 +170,11 @@ read. The table sizes and row widths were chosen for the test and are not produc
   32 configs, 160,000 joined rows (<=160,000), 1,843.1 ms warm median, 0 disk spill. Matched Substitutions and bounded per-seat
   skill/MCP name maps (`TEAM_SEAT_MAPS`) are tracked in `STA-1840-B`; `workflow_steps` and
   `team_seats[*].steps` in `STA-1840-C`.
-- With 256 KiB repeated strings in the role, planned model and label value, 32 seats returned
-  16,299,268 bytes of SQL row JSON before the text checks and under 2 KiB after them.
-  With the checks, 500 tasks × 8 attempts with one such seat each produced one 549-byte
-  compact role part. Neither automatic nor forced generic plans wrote temporary blocks
-  at 4 MB `work_mem`. The same number of attempts with 500 short role names retained
-  200 groups in a 100,820-byte part.
+- On PostgreSQL 18.7 with 4 MB `work_mem`, 500 tasks × 8 attempts each had one seat
+  with 256 KiB repeated strings in the role, planned model and label value. The bounded
+  role query produced one 565-byte compact part. Neither automatic nor forced generic
+  plans wrote temporary blocks. The same number of attempts with 500 short role names
+  retained 200 groups in a 104,020-byte part.
 
 ## Consequences
 
