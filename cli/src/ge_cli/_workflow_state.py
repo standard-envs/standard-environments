@@ -826,6 +826,13 @@ def locked_leads(target: EndTarget) -> Iterator[tuple[_EndRows, _EndRows]]:
         yield rows, legacy
 
 
+def clear_pending_end(meta: dict[str, Any], run: str) -> None:
+    """Forget one end and its report, keeping later cuts on the same lead."""
+    if run in meta.get("end_pending", []):
+        meta["end_pending"].remove(run)
+        meta.get("end_outcomes", {}).pop(run, None)
+
+
 def lead_position(meta: dict[str, Any]) -> int | None:
     """Snapshot the same concatenated log that Session.read advances through."""
     try:

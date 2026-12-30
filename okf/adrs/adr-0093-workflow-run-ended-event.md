@@ -14,6 +14,8 @@ sources:
   - "services/worker/src/ge_worker/run_end_events.py"
   - "services/api/src/ge_api/services/trace_ingest.py"
   - "services/api/src/ge_api/services/run_end_calls.py"
+  - "packages/ge-cli-core/src/ge_cli_core/workflow_outcomes.py"
+  - "cli/src/ge_cli/_workflow.py"
   - "services/api/src/ge_api/services/workflow_events.py"
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/db/tables/traces.py"
@@ -29,6 +31,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1372"
   - "https://linear.app/standard-environments/issue/STA-1421"
   - "https://linear.app/standard-environments/issue/STA-1616"
+  - "https://linear.app/standard-environments/issue/STA-1940"
 ---
 
 # ADR-0093: A workflow's owner says when a run has ended, and the app delivers it
@@ -115,6 +118,12 @@ nothing to show why.
     holds and its order; the service adds what came of each, by its `id`. So an event the
     service never got is there, and the log still opens while the service is down. The
     service's own list could do neither.
+13. **The workflow can report outcomes at either whole-run end** (STA-1940).
+    A session close can precede the workflow's final counts. Under the existing run lock,
+    the first supplied report fills `trace_runs.outcomes`, even on a repeat. The report
+    belongs to the run, so it leaves the event and its delivery payload unchanged.
+    [Trace data](../architectures/trace-data.md#the-run-ended-event-sta-1364) describes
+    the fields and what readers see.
 
 ## Alternatives considered
 

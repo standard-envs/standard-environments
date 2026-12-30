@@ -1497,11 +1497,11 @@ Custom refinements use the request until its round appears in the response, then
 use that round. Saved rounds, plan pages and Refinements cards use their own round.
 The existing workflow, round and card notices refresh these reads.
 
-On level 3 (`workflow-page-run.tsx`), `Grades` renders any supplied `record.outcomes` as a
-collapsible summary opening to the seat table. When all seven counts are zero, the summary
-reads `"0 graded events"` (`counted(0, "graded event")`) and still opens to the ten column
-headers and any supplied seat rows, with no `vm` footer. Missing `record.outcomes` renders
-nothing, and `record.board` shows the service's safe unread summary independently.
+On level 3 (`workflow-page-run.tsx`), `Grades` uses `run.outcomes` when supplied and
+falls back to `record?.outcomes`. The summary opens to the seat table. When all seven counts
+are zero, the summary reads `"0 graded events"` (`counted(0, "graded event")`) and still opens to the ten column
+headers and any supplied seat rows, with no `vm` footer. With neither report the row
+omits the summary. The service's unread notice in `record.board` is independent.
 
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
 record and not the service's (ADR-0092), together with a read-only link to `Settings, Plugins,
@@ -2529,6 +2529,24 @@ rules for the sender:
 - **From inside an agent's turn:** what the agent still writes in that turn is kept, but a
   round may not see it.
 
+**Workflow outcomes (STA-1940).** An owner or mapped key can send `outcomes` on a
+whole-run end with or without the event. A session-only end rejects the field.
+`se workflow done --outcomes '<JSON>'` takes the report itself. A deferred end
+keeps the report by run name on its lead until that pending end clears.
+
+The object has `counts` and `seats`. Counts are nonnegative integers named
+`outcome`, `round`, `finding`, `reopen`, `regression`, `mistake` and `wrong`.
+Use an empty array for totals alone. Each seat repeats those seven fields beside
+`seat` (name), `models` (list of names) and `pr_rounds` (nonnegative integer).
+`ge_cli_core.workflow_outcomes` rejects extra fields, NUL in labels, home paths
+in seat names and paths or environment names in model labels.
+
+The first non-null report fills `trace_runs.outcomes` under the run lock. A later
+end can supply a missing report even after the event, but cannot replace one.
+The write wakes the run and folder readers. Readers see the report in the run list,
+each lane's newest run and the run detail. The run row prefers it over refinement
+counts, even when the supplied counts are zero.
+
 `workflow_run_events` keeps one row for each run: when the app took the event (`at`), the run's
 end as it was then (`ended_at`), the prefix of the key that sent it, and its delivery
 (`attempts`, `next_attempt_at`, `last_error`, `delivered_at`, `refused_at`). `last_error` is one
@@ -2549,7 +2567,7 @@ event, and refused with `{code, message}`:
 | `wrong_type` | 422 | another `type`, or none beside a `version` |
 | `wrong_version` | 422 | anything but the number 1, also `true`, `1.0` and `"1"` |
 | `no_run` | 422 | no `run`, or an empty one |
-| `bad_field` | 422 | another field, `cli` or `session`, or a name that isn't allowed |
+| `bad_field` | 422 | invalid outcomes, an unexpected field such as `cli` or `session`, or a name that isn't allowed |
 | `not_json` | 422 | not one JSON object, or no JSON content type |
 | `unknown_run` | 404 | a run this workflow doesn't have in that lane |
 

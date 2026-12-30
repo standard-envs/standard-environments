@@ -1792,6 +1792,81 @@ async def test_the_end_route_takes_the_owners_event_and_says_when_there_was_none
     assert row.se_key_prefix == "abc123"
 
 
+@pytest.mark.parametrize("event", [True, False])
+async def test_first_whole_run_outcomes_survive_retries(
+    client: httpx.AsyncClient,
+    database: Database,
+    store: LocalNamedObjectStore,
+    event: bool,
+) -> None:
+    """A late report wakes both views once without saving the run twice."""
+    await _add(database, store, _batch(1, 1))
+    url = f"/workflows/{WORKFLOW}/end"
+    counts = dict(
+        outcome=2, round=4, finding=1, reopen=0, regression=0, mistake=0, wrong=0
+    )
+    report = {
+        "counts": counts,
+        "seats": [dict(counts, seat="dev", models=["m"], pr_rounds=4)],
+    }
+    body = json.loads(_event()) if event else {"run": "r"}
+    closed = await client.post(url, json={"run": "r"})
+    saves = list(database.work)
+    database.subjects.clear()
+    sent = await client.post(
+        url,
+        json=dict(body, outcomes=report),
+        headers={"Authorization": f"Bearer {KEY}"},
+    )
+    assert sent.status_code == 200
+    changed = {"counts": dict(counts, outcome=3), "seats": []}
+    again = await client.post(url, json=dict(body, outcomes=changed))
+    omitted = await client.post(url, json=body)
+    assert sent.json() == again.json() == omitted.json()
+    assert sent.json()["ended_at"] == closed.json()["ended_at"]
+    assert (sent.json()["event_id"] is not None) is event
+    assert database.run is not None and database.run.outcomes == report
+    assert database.work == saves
+    assert database.subjects.count(f"trace_run:{database.run.run_id}") == 1
+    assert database.subjects.count(f"trace_folder:{WORKFLOW}") == 1
+
+
+async def test_only_valid_whole_run_outcomes_can_close_a_run(
+    client: httpx.AsyncClient, database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Reject a session report and invalid counts before closing any session."""
+    batch = _batch(1, 1)
+    await _add(database, store, batch)
+    url = f"/workflows/{WORKFLOW}/end"
+    counts = dict(
+        outcome=0, round=0, finding=0, reopen=0, regression=0, mistake=0, wrong=0
+    )
+    report = {"counts": counts, "seats": []}
+    body = {"run": "r", "outcomes": report}
+    session = dict(body, cli=batch.cli, session=batch.session)
+    assert (await client.post(url, json=session)).status_code == 422
+    seat = dict(counts, seat="dev", models=["m"], pr_rounds=0)
+    for invalid in (
+        *(
+            dict(report, counts=dict(counts, outcome=bad))
+            for bad in (True, -1, "2", 1.5)
+        ),
+        dict(report, seats=[dict(seat, seat="/home/dev")]),
+        dict(report, seats=[dict(seat, models=["$MODEL"])]),
+        dict(report, seats=[dict(seat, models=["m\0"])]),
+        dict(report, seats=[dict(seat, pr_rounds=-1)]),
+        dict(report, seats=[dict(seat, notes="extra")]),
+    ):
+        response = await client.post(url, json=json.loads(_event(outcomes=invalid)))
+        assert (
+            response.status_code == 422
+            and response.json()["detail"]["code"] == "bad_field"
+        )
+    assert database.session is not None and database.session.ended_at is None
+    assert (await client.post(url, json=body)).status_code == 200
+    assert database.run is not None and database.run.outcomes == report
+
+
 _JSON = "application/json"
 _LEAK = "LEAK"
 
@@ -1983,9 +2058,11 @@ async def test_no_connection_is_held_while_the_end_is_read(
 
 def test_the_log_takes_every_code_a_call_can_end_with() -> None:
     """A code its table does not know would turn that refusal into a 500."""
+    table = WorkflowRunEventCall.__table__
+    assert isinstance(table, sa.Table)
     (known,) = [
         str(rule.sqltext)
-        for rule in WorkflowRunEventCall.__table__.constraints
+        for rule in table.constraints
         if isinstance(rule, sa.CheckConstraint)
     ]
     codes = {"accepted", "repeated", *get_args(run_end_calls.RefusalCode)}

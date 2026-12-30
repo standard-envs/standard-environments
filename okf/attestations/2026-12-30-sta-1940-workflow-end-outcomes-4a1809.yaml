@@ -1,0 +1,42 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1940"
+  at: "2026-12-30T22:33:44.743154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the seven notes for trace_runs, workflow.run.ended, workflow run read models, OpenAPI and refinement-client references. Compared OpenAPI paths and schemas to HEAD and read the refinement-client diff. Changes cover the existing workflow end and run outcomes. Did not reread the seven notes in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1940"
+  at: "2026-12-30T22:33:44.743154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the seven notes for trace_runs, workflow.run.ended, workflow run read models, OpenAPI and refinement-client references. Compared OpenAPI paths and schemas to HEAD and read the refinement-client diff. Changes cover the existing workflow end and run outcomes. Did not reread the seven notes in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1940"
+  at: "2026-12-30T22:33:44.743154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the seven notes for trace_runs, workflow.run.ended, workflow run read models, OpenAPI and refinement-client references. Compared OpenAPI paths and schemas to HEAD and read the refinement-client diff. Changes cover the existing workflow end and run outcomes. Did not reread the seven notes in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1940"
+  at: "2026-12-30T22:33:44.743154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the seven notes for trace_runs, workflow.run.ended, workflow run read models, OpenAPI and refinement-client references. Compared OpenAPI paths and schemas to HEAD and read the refinement-client diff. Changes cover the existing workflow end and run outcomes. Did not reread the seven notes in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1940"
+  at: "2026-12-30T22:33:44.743154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the seven notes for trace_runs, workflow.run.ended, workflow run read models, OpenAPI and refinement-client references. Compared OpenAPI paths and schemas to HEAD and read the refinement-client diff. Changes cover the existing workflow end and run outcomes. Did not reread the seven notes in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1940"
+  at: "2026-12-30T22:33:44.743154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the seven notes for trace_runs, workflow.run.ended, workflow run read models, OpenAPI and refinement-client references. Compared OpenAPI paths and schemas to HEAD and read the refinement-client diff. Changes cover the existing workflow end and run outcomes. Did not reread the seven notes in full."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "codex/sta-1940"
+  at: "2026-12-30T22:33:44.743154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the seven notes for trace_runs, workflow.run.ended, workflow run read models, OpenAPI and refinement-client references. Compared OpenAPI paths and schemas to HEAD and read the refinement-client diff. Changes cover the existing workflow end and run outcomes. Did not reread the seven notes in full."

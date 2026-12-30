@@ -1,0 +1,65 @@
+"""Graded event counts a workflow can supply when it ends a run (ADR-0093)."""
+
+import re
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_Count = Annotated[int, Field(ge=0)]
+
+# The name and text exclusions in trace-to-skill's records-v1.json.
+_HOME = re.compile(
+    r"(?<![A-Za-z0-9._-])/(?:(?:Users|home)/[^\s/]|root(?![A-Za-z0-9._-]))"
+    r"|~(?:[A-Za-z_][A-Za-z0-9._-]*)?/|[A-Za-z]:\\[Uu][Ss][Ee][Rr][Ss]\\"
+)
+_PATH_OR_ENV = re.compile(
+    r"(?<![A-Za-z0-9._-])(?:~|\.{1,2})?/[^\s/]|~[A-Za-z0-9._-]+/"
+    r"|[A-Za-z]:\\|\$\{?[A-Za-z_]|\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\b"
+)
+
+
+class OutcomeCounts(BaseModel):
+    """Counts for the run or for one seat."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    outcome: _Count
+    round: _Count
+    finding: _Count
+    reopen: _Count
+    regression: _Count
+    mistake: _Count
+    wrong: _Count
+
+
+class SeatOutcomes(OutcomeCounts):
+    """One seat's counts, models and review rounds on its merged pull requests."""
+
+    seat: str
+    models: list[str]
+    pr_rounds: _Count
+
+    @field_validator("seat")
+    @classmethod
+    def _seat_name(cls, value: str) -> str:
+        """Keep home paths and characters JSONB cannot store out of seat labels."""
+        if "\0" in value or _HOME.search(value):
+            raise ValueError("use a seat name without a home path or NUL")
+        return value
+
+    @field_validator("models")
+    @classmethod
+    def _model_names(cls, values: list[str]) -> list[str]:
+        """Keep paths, environment names and NUL out of model labels."""
+        if any("\0" in value or _PATH_OR_ENV.search(value) for value in values):
+            raise ValueError("use model names without paths, environment names or NUL")
+        return values
+
+
+class WorkflowOutcomes(BaseModel):
+    """A run's totals and any breakdown by seat."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    counts: OutcomeCounts
+    seats: list[SeatOutcomes]

@@ -23,6 +23,7 @@ from ge_api.services.trace_ingest import (
     log_event_call,
     require_indexable,
 )
+from ge_cli_core.workflow_outcomes import WorkflowOutcomes
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +38,8 @@ _MESSAGES: dict[RefusalCode, str] = {
     "out type and version",
     "wrong_version": "version must be the number 1",
     "no_run": "run is missing; send the name the run's batches carry",
-    "bad_field": "send only type, version, lane and run; the workflow is in the "
-    "address, and the event is for the whole run",
+    "bad_field": "send type, version and run, with optional lane and outcomes "
+    "for the whole run",
     "not_json": "send one JSON object, with the header Content-Type: application/json",
     "unknown_run": "this workflow has no run of that name in that lane; without lane, "
     f'the lane is "{DEFAULT_LANE}"',
@@ -65,6 +66,7 @@ class RunEndedEvent(_NamedRun):
 
     type: Literal["workflow.run.ended"]
     version: Literal[1]
+    outcomes: WorkflowOutcomes | None = None
 
 
 class EventRefused(Exception):

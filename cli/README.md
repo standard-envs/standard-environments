@@ -557,6 +557,18 @@ If the command says it saved the end, the uploader retries once
 the platform has a batch from the lead or a subagent, even if the next run
 has started.
 
+To show counts on the run row before refinement, pass the report as one JSON argument.
+
+```bash
+se workflow done --outcomes '{"counts":{"outcome":2,"round":3,"finding":1,"reopen":0,"regression":0,"mistake":0,"wrong":0},"seats":[]}'
+```
+
+Include all seven nonnegative integer counts. For a breakdown, each object in
+`seats` has the same seven fields alongside `seat` (a name), `models` (an array of
+names) and `pr_rounds` (a nonnegative integer). Omit extra fields, home paths in
+seat names, paths or environment names in model labels and NUL in either.
+The first report supplied for a run stays in place on retries.
+
 Reusing a run name joins the existing run, so choose a new name for each run.
 After `done` on a named run, further work is added without reopening it, also from a
 session of the same project on that machine that joins later, and
