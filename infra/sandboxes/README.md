@@ -62,14 +62,14 @@ account: `api_service_account` and `launcher_token_creators` mint the launcher's
 ## Shared host image bake
 
 The dedicated sandbox baker (`baker_account`, created in `infra/control-plane/dev`
-as `ge-dev-sandbox-baker`) and, during the Cloud Run job rollout, the release
-deployer can manage `se-sbx-bake-*` VMs and disks on the VM subnet and create,
-read and update images named `sandbox-base-auto-*`. Project-wide bake reads cover
-image family lookup and zonal and global operations. Both accounts read the SSH CA
-public key, create, read and delete recipe objects under `bake/` in the outputs
-bucket, and sign recipe URLs only as themselves.
+as `ge-dev-sandbox-baker`) can manage `se-sbx-bake-*` VMs and disks on the VM
+subnet and create, read and update images named `sandbox-base-auto-*`.
+Project-wide bake reads cover image family lookup and zonal and global operations.
+It reads the SSH CA public key, creates, reads and deletes recipe objects under
+`bake/` in the outputs bucket, and signs recipe URLs only as itself. This root
+gives the release deployer no direct bake grant.
 
-Both accounts can pull from `se-sandbox-host-bake-events`. The subscription
+The baker can pull from `se-sandbox-host-bake-events`. The subscription
 receives the same sandbox VM lifecycle entries as the application subscriptions
 on `se-sandbox-events`. The full subscription name reaches the main VM as
 `ge-sandbox-bake-events-subscription` and the `ge-sandbox-base-bake` Cloud Run job
@@ -162,5 +162,5 @@ it outside the VM. The alarm stops nothing.
 | `outputs_bucket` | The bucket for saved files |
 | `sandbox_secrets_bucket` | The bucket for app keys a sandbox may use |
 | `sandbox_events_subscriptions` | Each deployment's subscription to what happens to sandbox VMs ([`events.tf`](events.tf)) |
-| `sandbox_bake_events_subscription` | The sandbox host baker's (and, during rollout, release deployer's) pull subscription on the sandbox VM event topic ([`events.tf`](events.tf)) |
+| `sandbox_bake_events_subscription` | The sandbox host baker's pull subscription on the sandbox VM event topic ([`events.tf`](events.tf)) |
 | `sandbox_build_log_subscriptions` | Each deployment's subscription to sandbox builds' log lines ([`build_events.tf`](build_events.tf)) |

@@ -148,8 +148,8 @@ nightly window this ADR first set.
    2026-11-22 it mints the alert-triage resolver's token (`alert_triage.tf`), and since
    2026-12-29 (STA-1845) it acts as `ge-dev-sandbox-baker` and holds job-scoped
    `geDevSandboxBakeDeployer` on `ge-sandbox-base-bake` (`sandbox_bake_job.tf`,
-   alongside existing sandbox gateway and temporary host-bake grants in
-   `infra/sandboxes`). For [STA-1347](https://linear.app/standard-environments/issue/STA-1347)
+   alongside its sandbox gateway grants in `infra/sandboxes`, which gives it no
+   direct host-bake grant). For [STA-1347](https://linear.app/standard-environments/issue/STA-1347)
    the deployer can act as `ge-dev-search-v2-builder` and holds
    `roles/run.developer` on `ge-search-v2-build` (`search_v2_build_job.tf`).
    The swapped `api` container (`uvicorn` via `ge_api.serve`, left unchanged by

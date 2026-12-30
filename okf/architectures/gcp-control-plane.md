@@ -456,10 +456,10 @@ per-deployment subscriptions. The main VM's `api` and `worker` get the `prod` on
 no code in this repository reads it yet, so the metric and alert above do not cover it.
 
 The same topic feeds `se-sandbox-host-bake-events`, a separate pull subscription
-that both `ge-dev-sandbox-baker` and (during rollout) the release deployer hold
-`roles/pubsub.subscriber` on. Terraform passes its full name to the main VM in
-`ge-sandbox-bake-events-subscription` and to `ge-sandbox-base-bake` in
-`GE_SANDBOX_BAKE_EVENTS_SUBSCRIPTION` once the sandboxes state exports the output.
+that `ge-dev-sandbox-baker` holds `roles/pubsub.subscriber` on. Terraform passes
+its full name to the main VM in `ge-sandbox-bake-events-subscription` and to
+`ge-sandbox-base-bake` in `GE_SANDBOX_BAKE_EVENTS_SUBSCRIPTION` once the
+sandboxes state exports the output.
 
 A second one, `se-sandbox-build-logs`, is declared in
 [`infra/sandboxes/build_events.tf`](../../infra/sandboxes/build_events.tf) (STA-1189) for what a

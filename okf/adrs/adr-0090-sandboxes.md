@@ -374,9 +374,8 @@ account, exact-object release-bucket access (`sandbox-base/input` read-only and
 `sandbox-base/state.json` create/read/delete) and job-scoped deployer dispatch
 grants (`run.executions.get`, `run.jobs.get`, `run.jobs.run`, `run.jobs.update`
 and `roles/iam.serviceAccountUser` on the baker). `infra/sandboxes` grants the
-baker [scoped bake resource access and the `se-sandbox-host-bake-events` subscription](../../infra/sandboxes/README.md#shared-host-image-bake)
-alongside the existing deployer bake grants until post-canary cleanup removes
-the deployer's direct bake bindings.
+baker [scoped bake resource access and the `se-sandbox-host-bake-events` subscription](../../infra/sandboxes/README.md#shared-host-image-bake).
+The release deployer holds no direct bake grant there.
 
 Deploy keeps its queue, dispatch, release order, rollback and input cache in
 `sandbox-base/deployer.json`, which the baker cannot write. The shared
