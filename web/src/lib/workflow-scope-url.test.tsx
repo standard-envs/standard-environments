@@ -3,7 +3,7 @@ import { renderHook } from "@testing-library/react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { invalidFilterText } from "@/data/leaderboard-filters";
 import type { FacetFilters } from "./leaderboard-facets";
-import { pageReadResult } from "./zero-leaderboard-page";
+import { pageReadResult, shareLeaderboardPage } from "./zero-leaderboard-page";
 import { useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "./workflow-scope-url";
 
 /** Read the selected workflow scope using the same URL convention as a shared link. */
@@ -52,8 +52,10 @@ function descriptor(steps: string[]) {
 
 /** Supply a TanStack page receipt with a fixed browser timestamp. */
 function receipt(steps: string[], at: number) {
-  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
-  return new QueryObserver<ReturnType<typeof descriptor>>(client, { queryKey: ["page"], initialData: descriptor(steps), initialDataUpdatedAt: at }).getCurrentResult();
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, structuralSharing: shareLeaderboardPage } } });
+  const queryKey = ["page"];
+  client.setQueryData(queryKey, descriptor(steps), { updatedAt: at });
+  return new QueryObserver<ReturnType<typeof descriptor>>(client, { queryKey }).getCurrentResult();
 }
 
 it("marks the displayed stored descriptor but leaves REST and refused pages unmarked", () => {
@@ -72,6 +74,8 @@ it.each([
   onTestFinished(() => { clock.mockRestore(); });
   const requested = { step: "review", min_score: 0, max_score: 0.8, include_unscored: true, seat_filters: [{ role: ["builder"] }] };
   const first = receipt(rest, 300);
+  const stale = receipt(rest, 399);
+  const preDisplay = receipt(rest, 400);
   const { result, rerender } = renderHook((page: ReturnType<typeof receipt>) => {
     const [filters, remember] = useLeaderboardStepFilters(requested, "comparison");
     useRememberLeaderboardSteps(remember, page, false);
@@ -81,11 +85,16 @@ it.each([
   expect(result.current).toEqual({ ...requested, step: before });
   rerender(pageReadResult(first, descriptor(zero), 0, 100));
   expect(result.current).toEqual({ ...requested, step: after });
-  rerender(receipt(rest, 399));
+  rerender(stale);
   expect(result.current?.step).toBe(after);
+  rerender(preDisplay);
+  expect(result.current?.step).toBe(after);
+  const tiedCache = receipt(zero, 400);
   rerender(receipt(rest, 400));
   expect(result.current).toEqual({ ...requested, step: before });
-  rerender(receipt(zero, 400));
+  rerender(tiedCache);
+  expect(result.current?.step).toBe(before);
+  rerender(pageReadResult(first, descriptor(zero), 0, 100));
   expect(result.current?.step).toBe(before);
   rerender(pageReadResult(first, descriptor(zero), 0, 90));
   expect(result.current?.step).toBe(before);

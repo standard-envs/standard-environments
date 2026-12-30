@@ -49,3 +49,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for retired, selected and named step, step selector, workflow-scope-url, docs_seed glob, zero-display-sync.md, benchmark-leaderboard.tsx and dataset-taxonomy-publication.md. Inspected matches and relevant excerpts, did not read the full notes or recheck campaign logic, experiments, authoring, column visibility or round eligibility."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T06:53:10.086551Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-540, zero-display-sync 802-810 and dataset-taxonomy-publication 1047-1050 against workflow-scope-url 76-93 and 102-155, TeamFacetBar 130-145 and 163-169, leaderboard-filters 22-30, pageReadResult and the Standard and Model groups readers. Other sections outside scope."
+  details: "Checked the retained step, Clear step, resolved Zero comparisons and REST receipt order."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T06:53:10.086551Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-540, zero-display-sync 802-810 and dataset-taxonomy-publication 1047-1050 against workflow-scope-url 76-93 and 102-155, TeamFacetBar 130-145 and 163-169, leaderboard-filters 22-30, pageReadResult and the Standard and Model groups readers. Other sections outside scope."
+  details: "Checked the retained step, Clear step, resolved Zero comparisons and REST receipt order."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T06:53:10.086551Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-540, zero-display-sync 802-810 and dataset-taxonomy-publication 1047-1050 against workflow-scope-url 76-93 and 102-155, TeamFacetBar 130-145 and 163-169, leaderboard-filters 22-30, pageReadResult and the Standard and Model groups readers. Other sections outside scope."
+  details: "Checked the retained step, Clear step, resolved Zero comparisons and REST receipt order."

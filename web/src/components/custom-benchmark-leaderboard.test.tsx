@@ -1569,6 +1569,28 @@ it("offers known single-agent competitors alongside unresolved rows without team
   expect(screen.queryByText("0.2750")).not.toBeInTheDocument();
 });
 
+it.each([0, -1000])("applies a fresh REST step list when the clock moves by %i ms", async (delta) => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${ID}&step=review&min_score=0.1`);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  let retired = false;
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups/summary")) return groupSettings();
+    const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: retired ? [] : ["review"], counts: { single: 1 } };
+    if (retired && url.includes("step=review")) return page({ workflows, items: [], total: 0 });
+    return page({ workflows, items: [row({ competitor_kind: "single", step_scores: retired ? {} : { review: 0.625 } })] });
+  });
+  expect(await screen.findByText("0.6250")).toBeVisible();
+  retired = true;
+  clock.mockReturnValue(now + delta);
+  await act(() => fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }));
+  await screen.findByText(/0\.1400|No completed configurations match/);
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  expect(lastPageRead(fetch)).not.toContain("step=");
+  expect(lastPageRead(fetch)).toContain("min_score=0.1");
+});
+
 it("reuses the URL step on a comparison that offers it after an empty step list", async () => {
   window.history.replaceState(null, "", `/?leaderboard_group=${ID}&step=review`);
   const fetch = mount((url) => {

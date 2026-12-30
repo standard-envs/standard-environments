@@ -1100,6 +1100,8 @@ it.each(["dataset", "custom"] as const)("applies Overall automatically for a ret
 });
 
 it.each(["dataset", "custom"] as const)("restarts %s Model groups pagination when a later page retires the step", async (kind) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  onTestFinished(() => { clock.mockRestore(); });
   window.history.replaceState(null, "", "/?view=leaderboard&step=review&min_score=0.25");
   const workflows = { modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 2 } };
   const updated = { ...workflows, steps: ["verify"] };

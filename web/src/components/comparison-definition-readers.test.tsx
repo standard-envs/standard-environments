@@ -316,6 +316,37 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
   expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").toBeNull();
 });
 
+it.each(["first group", "default partition", "same timestamp"])("updates a linked step after a Zero change to the %s", async (change) => {
+  const [alpha, beta] = standardGroups.groups;
+  const workflows = { modes: ["single", "multi_step"], steps: [], roles: [], label_keys: [], counts: { single: 1 } };
+  /** A replacement group or partition can have an older build than the one it displaces. */
+  function stored(args: Parameters<typeof pageRow>[0], replaced: boolean) {
+    const groupId = replaced && change === "first group" ? beta.group_id : alpha.group_id;
+    const partitionId = replaced && change === "default partition" ? `sha256:${"b".repeat(64)}` : standardPage.partition_id;
+    const item = { ...standardPage.items[0], competitor_kind: "single", mean_score: 0.8, step_scores: replaced ? { review: 0.625 } : {} };
+    const row = pageRow({ ...args, groupId, partitionId }, { calculation: replaced ? 2 : 1, items: [item], total: 1 });
+    return { ...row, computedAt: replaced && change !== "same timestamp" ? 1000 : 2000,
+      page: { ...row.page, benchmark_id: args.benchmarkId, group_id: groupId, partition_id: partitionId, incomplete: [],
+        workflow_enriched: true, workflows: { ...workflows, steps: replaced ? ["review"] : [] } } };
+  }
+  const replica = pageReplica((args) => stored(args, false));
+  ports.replica = replica;
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  let groups = [alpha, beta];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => jsonResponse(String(input).endsWith("/groups/summary")
+    ? { ...standardGroups, groups, workflows } : standardPage));
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  window.history.replaceState(null, "", "/?view=leaderboard&step=review&min_score=0.5");
+  mountCacheReaders(<CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} />);
+  await readyDefinitions();
+  expect(await screen.findByText("0.8000")).toBeVisible();
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  if (change === "first group") groups = [beta, alpha];
+  act(() => replica.publish((args) => stored(args, true)));
+  expect(screen.getByLabelText("Step")).toHaveValue("review");
+  expect(screen.getByText("0.6250")).toBeVisible();
+});
+
 // No notice arrives in this scene, so the stored row's delivery is the only signal (STA-970).
 it.each([
   { stamp: 1, label: "IMPLICIT_FIRST_GROUP_TIE", follows: true },

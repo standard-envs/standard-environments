@@ -1,6 +1,7 @@
 "use client";
 
 import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetRoundMembers, useZeroDatasetRounds, useZeroDatasetSearchWords, useZeroDatasets, useZeroReadRevokedAt, useZeroTaskDisplay, useZeroTaskFacets, type ZeroDatasetRounds } from "@/lib/zero-reads";
+import { withLeaderboardReceipt } from "./leaderboard-filters";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { selectZeroIncompleteRow, selectZeroRounds, selectedZeroRoundsToPage } from "@/lib/zero-dataset-rounds";
 
@@ -987,8 +988,10 @@ export function useDatasetLeaderboard(
       const page = (await (allCompleted
         ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal, filters)
         : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null;
-      if (page) readOrders.set(page, order);
-      return page;
+      if (!page) return null;
+      const received = withLeaderboardReceipt(page);
+      readOrders.set(received, order);
+      return received;
     },
     enabled: restEnabled && !resetting,
     staleTime: effectiveRevokedAt !== undefined || completedCachedRefused || zeroHeader !== undefined ? 0 : 30_000,

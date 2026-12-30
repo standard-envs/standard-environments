@@ -13,13 +13,27 @@ function TeamFilters({ mode = "team" }: { mode?: "team" | "single" } = {}) {
 afterEach(() => window.history.replaceState(null, "", "/"));
 
 /** Render a mixed leaderboard after its results have retired the step in the link. */
-function SettledFilters() {
+function SettledFilters({ steps = ["review"] }: { steps?: string[] }) {
   const scope = useWorkflowScope();
   const [filters, remember] = useLeaderboardStepFilters(scope.filters, "mixed");
-  const workflows: Workflows = { modes: ["single", "team", "mixed", "multi_step"], steps: ["review"], roles: [], label_keys: [], counts: { team: 1, single: 1 } };
+  const workflows: Workflows = { modes: ["single", "team", "mixed", "multi_step"], steps, roles: [], label_keys: [], counts: { team: 1, single: 1 } };
   useRememberLeaderboardSteps(remember, { data: { workflows }, dataUpdatedAt: 100, isPlaceholderData: false }, false);
   return <TeamFacetBar scope={{ ...scope, filters }} rows={[]} workflows={workflows} />;
 }
+
+it("clears just the linked step when Overall is the only option", () => {
+  const params = new URLSearchParams({ step: "retired", kind: "team", group_by: "role", min_score: "0.5",
+    max_score: "1", include_unscored: "true", seat_filter: JSON.stringify([{ role: ["builder"] }]) });
+  window.history.replaceState(null, "", `/?${params}`);
+  render(<SettledFilters steps={[]} />);
+  const step = screen.getByLabelText("Step");
+  expect(step).toHaveValue("");
+  expect(within(step).getAllByRole("option")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Clear step" }));
+  params.delete("step");
+  expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual(Object.fromEntries(params));
+  expect(screen.queryByRole("button", { name: "Clear step" })).toBeNull();
+});
 
 it.each(["Group by", "Clear grouping", "Teams (1)", "Apply filters"])("keeps a retired URL step through %s until an explicit step edit or reset", (action) => {
   window.history.replaceState(null, "", "/?step=retired&group_by=label:missing");

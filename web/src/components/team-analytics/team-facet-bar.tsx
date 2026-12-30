@@ -162,6 +162,7 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
       </div>}
       {!detailed && filters && <span className="text-muted">Filters active</span>}
       {stepControl}
+      {scope.requestedStep && !selectedStep && <Button size="sm" type="button" onClick={() => setScope(filters, groupBy)}>Clear step</Button>}
       {detailed && <label className="flex items-center gap-2">Group by
         <select aria-label="Group by" className="input" value={value} onChange={(event) => setScope(urlFilters, event.target.value)}>
           <option value="">None</option>{fields.map(([value, label]) => <option key={value} value={value}>{label}</option>)}

@@ -536,7 +536,8 @@ The toolbar shows Step when the workflow lists steps or the link requests one.
 A selected step adds its score column when the descriptor includes it. If the results
 list omits the requested step, Step shows Overall and subsequent reads apply the same
 score range to the overall score. The address keeps the step so another comparison
-or a later result can restore it. Choosing Overall leaves the other filters in place.
+or a later result can restore it. After this switch, Clear step removes the step from
+the address. Both Clear step and choosing Overall preserve the other filters and grouping.
 A filtered Custom Standard page with zero ranked matches names completed configurations,
 and matching in-progress configurations still appear below it. Group by operates on loaded rows,
 keeps their original ranks, and uses the same available fields in the selector and table. Team boards

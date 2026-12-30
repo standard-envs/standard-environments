@@ -801,10 +801,13 @@ If a filtered row's Details panel opens offline, the REST read uses the same fil
 
 Standard and Model groups on custom benchmarks and datasets take the step list from the
 results page. Building, placeholder rows and a missing list leave the choice unchanged.
-An empty list switches a requested step to Overall. For the current comparison, the browser
-compares Zero versions by server time and records when it displays each new version.
-A REST receipt must be newer than the last accepted REST receipt and at least as recent
-as that display. A new REST answer can therefore take over in the same millisecond.
+An empty list switches a requested step to Overall. The browser compares Zero timestamps
+within the same comparison, using the stored group and partition even when the link omits
+them. At equal timestamps a changed step list takes effect.
+The browser numbers REST results with workflow data as they arrive, before caching them.
+A REST step list must arrive after both the last accepted REST list and the last Zero
+version displayed for this selection. This lets a new answer take over even if the browser
+clock repeats or moves backwards.
 
 ## Stored dataset rounds
 

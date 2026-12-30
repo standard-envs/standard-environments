@@ -19,6 +19,16 @@ export const workflowsSchema = z.object({
 
 export type Workflows = z.infer<typeof workflowsSchema>;
 
+let lastReceipt = 0;
+
+/** Number REST descriptors before caching so switching filters cannot make a cached page new. */
+export function withLeaderboardReceipt<T extends { workflows?: unknown }>(page: T) {
+  return page.workflows ? { ...page, restReceipt: ++lastReceipt } : page;
+}
+
+/** REST answers through this receipt predate the displayed Zero version. */
+export function leaderboardReceipt() { return lastReceipt; }
+
 /** Encode a predicate list as one JSON argument, preserving zero score bounds. */
 export function appendFacetFilters(params: URLSearchParams, filters?: FacetFilters) {
   if (!filters) return;

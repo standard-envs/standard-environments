@@ -88,6 +88,24 @@ describe("Library Standard workflow controls", () => {
     expect(progress.mock.lastCall?.[2]?.filters?.competitor_kind).toBe("team");
   });
 
+  it("retires the step on a same-millisecond Library snapshot refresh", async () => {
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=review&min_score=0.25`);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    const workflows: NonNullable<datasetApi.DatasetLeaderboardPage["workflows"]> = {
+      modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 1 },
+    };
+    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(settledBoard());
+    const { client } = renderLeaderboard();
+    await waitFor(() => expect(progress.mock.lastCall?.[2]?.filters?.step).toBe("review"));
+    snapshot.mockResolvedValue(settledBoard({ workflows: { ...workflows, steps: [] } }));
+    await act(() => client.invalidateQueries({ queryKey: ["datasets", "dev-contributor", APEX_AGENTS.id, "leaderboard", "snapshot"] }));
+    await waitFor(() => expect(screen.getByLabelText("Step")).toHaveValue(""));
+    expect(snapshot.mock.lastCall?.[2]).toMatchObject({ step: undefined, min_score: 0.25 });
+    expect(window.location.search).toContain("step=review");
+  });
+
   it.each(["retired", "review"])("applies a shared Library %s step according to the settled snapshot", async (requested) => {
     window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=${requested}&min_score=0.25`);
     onTestFinished(() => window.history.replaceState(null, "", "/"));

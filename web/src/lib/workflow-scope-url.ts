@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
+import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, leaderboardReceipt, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
 import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
 import { benchmarkDetailKind } from "@/lib/benchmark-views";
 import { replaceUrl } from "@/lib/url-view";
@@ -99,14 +99,9 @@ export function useWorkflowScope() {
   return { ...scope, requestedStep: scope.filters?.step, setScope: writeScope };
 }
 
-type StepDescriptor = { steps: readonly string[]; updatedAt: number; fromZero?: boolean };
-type KnownSteps = {
-  scope: string;
-  steps: readonly string[];
-  zeroAt?: number;
-  restFenceAt?: number;
-  lastRestAt?: number;
-};
+type ZeroVersion = { comparison?: string; updatedAt: number; steps: readonly string[] };
+type StepDescriptor = { steps: readonly string[]; zero?: ZeroVersion; restReceipt?: number };
+type KnownSteps = StepDescriptor & { scope: string; restFence?: number };
 
 /** Apply the URL step wherever the current comparison still offers it. */
 export function useLeaderboardStepFilters(requested: FacetFilters | undefined, scope: string) {
@@ -118,20 +113,23 @@ export function useLeaderboardStepFilters(requested: FacetFilters | undefined, s
     return hasFacetFilters(overall) ? overall : undefined;
   }, [requested, steps]);
 
-  const remember = useCallback(/** Compare server versions and browser receipts on separate clocks. */ (answer?: StepDescriptor) => {
-    const displayedAt = Date.now();
+  const remember = useCallback(/** Keep Zero versions separate from the order of REST answers. */ (answer?: StepDescriptor) => {
+    const restFence = leaderboardReceipt();
     setKnown((previous) => {
       if (!answer) return undefined;
       const current = previous?.scope === scope ? previous : undefined;
-      const { steps, updatedAt, fromZero } = answer;
-      if (fromZero) {
-        if (current?.zeroAt !== undefined && updatedAt <= current.zeroAt) return previous;
-        return { ...current, scope, steps, zeroAt: updatedAt, restFenceAt: displayedAt };
+      const { steps, zero, restReceipt = 0 } = answer;
+      if (zero) {
+        const prior = current?.zero;
+        if (prior && prior.comparison === zero.comparison) {
+          if (zero.updatedAt < prior.updatedAt) return previous;
+          if (zero.updatedAt === prior.updatedAt && steps.length === prior.steps.length && steps.every((step, i) => step === prior.steps[i])) return previous;
+        }
+        return { ...current, scope, steps, zero, restFence };
       }
-      // A new REST answer can arrive in the same millisecond as the Zero display.
-      if (current?.restFenceAt !== undefined && updatedAt < current.restFenceAt) return previous;
-      if (current?.lastRestAt !== undefined && updatedAt <= current.lastRestAt) return previous;
-      return { ...current, scope, steps, lastRestAt: updatedAt };
+      if (current?.restFence !== undefined && restReceipt <= current.restFence) return previous;
+      if (current?.restReceipt !== undefined && restReceipt <= current.restReceipt) return previous;
+      return { ...current, scope, steps, restReceipt };
     });
   }, [scope]);
 
@@ -141,15 +139,19 @@ export function useLeaderboardStepFilters(requested: FacetFilters | undefined, s
 /** Learn from the committed page, including an empty step list, and forget revoked results. */
 export function useRememberLeaderboardSteps(
   remember: (answer?: StepDescriptor) => void,
-  read: { data?: { building?: boolean; workflows?: Workflows } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
+  read: { data?: { building?: boolean; workflows?: Workflows; restReceipt?: number } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
   refused: boolean,
+  zeroComparison?: string,
 ) {
   const { data, isPlaceholderData, dataUpdatedAt, fromZero } = read;
+  const restReceipt = data?.restReceipt;
+  // Group and model summaries declare modes from task flags. Their empty steps cannot
+  // retire a verifier step when the result page has no descriptor.
   const steps = !isPlaceholderData && !data?.building ? data?.workflows?.steps : undefined;
   useLayoutEffect(() => {
     if (refused) remember();
-    else if (steps) remember({ steps, updatedAt: dataUpdatedAt, fromZero });
-  }, [remember, refused, steps, dataUpdatedAt, fromZero]);
+    else if (steps) remember({ steps, restReceipt, zero: fromZero ? { comparison: zeroComparison, updatedAt: dataUpdatedAt, steps } : undefined });
+  }, [remember, refused, steps, dataUpdatedAt, fromZero, zeroComparison, restReceipt]);
 }
 
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */
