@@ -891,7 +891,7 @@ const currentAnswer = <Data>(read: Pick<UseQueryResult<Data>, "data" | "status" 
   (read.status === "success" && read.fetchStatus === "idle" ? read.data : undefined);
 
 /** Each group's activity by id: every listed group from Zero, with the viewer's own withheld ones read over REST,
- *  else REST's first page. Undefined while neither answers; `withdrawnAt` is when the list was taken away. */
+ *  else REST's first page. Undefined while neither answers. */
 function useGroupActivity(devUserId: string, source: BenchmarkSource, benchmarkId: string, enabled: boolean) {
   const rows = useZeroRunGroupActivity(benchmarkId, enabled);
   const { groups, gate, viaRest } = useRestRunGroups(devUserId, source, { limit: SETTLE_PAGE, offset: 0 }, enabled, rows, Array.isArray(rows), 0);
@@ -912,14 +912,14 @@ function useGroupActivity(devUserId: string, source: BenchmarkSource, benchmarkI
     if (listed) return new Map([...listed.map((row) => [row.groupId, row.active] as const), ...read(own)]);
     return page && new Map(read(page));
   }, [listed, own, page]);
-  return { active, whole: listed !== undefined, withdrawnAt: isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined };
+  return { active, whole: listed !== undefined };
 }
 
 /** Refresh members, rounds and scores as each group settles after the first answer, and follow active groups
  *  that leave REST's page until they settle; groups are read only once `enabled`. */
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string, enabled = true) {
   const queryClient = useQueryClient();
-  const { active, whole, withdrawnAt } = useGroupActivity(devUserId, source, benchmarkId, enabled);
+  const { active, whole } = useGroupActivity(devUserId, source, benchmarkId, enabled);
   // Review finding (`seen` outlives a closed gate, so reopening can reread), shown invalid: a group that settled meanwhile left
   // the cached members behind, so that reread is the update and a reset would miss it; with nothing settled, none happens.
   const seen = useRef<{ readonly viewer: string; readonly active: Map<string, boolean | null> } | null>(null);
@@ -954,9 +954,6 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     }
   }, [benchmarkId, devUserId, queryClient]);
 
-  useEffect(() => {
-    if (withdrawnAt !== undefined) seen.current = null;
-  }, [withdrawnAt]);
   useEffect(() => {
     if (!active) return;
     // Review note: the first answer is what this page opened on, so its groups restart nothing;

@@ -68,3 +68,10 @@
   status: pass
   method: "Read the bullets of the runGroups.activityForSource paragraph, two of which changed, against currentAnswer, useGroupActivity and the followed reads in useMembersRefreshOnSettle (custom-benchmarks-hooks.ts), and refusedRun in query-client.ts. The rest of the note was not read again."
   details: "STA-1149: a REST answer counts only once read anew, and an unreadable followed group is dropped."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-settlement-activity"
+  at: "2026-12-30T08:14:26.347918Z"
+  kind: reread
+  status: pass
+  method: "Read the last bullet of the runGroups.activityForSource paragraph, the only prose changed, against the list effect, the followed reads and the seen map in useMembersRefreshOnSettle and the active and whole answers of useGroupActivity (custom-benchmarks-hooks.ts). The rest of the note was not read again."
+  details: "STA-1149: a withdrawn list keeps each group's last known state."
