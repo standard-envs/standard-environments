@@ -595,7 +595,7 @@ def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
         (trial / "result.json").write_text(
             _harbor_trial("paper_task_1", model, 1.0), encoding="utf-8"
         )
-    repeat = tmp_path / "harbor_parity" / "job-a" / "repeat"
+    repeat = tmp_path / "harbor_parity" / "job-a" / "gpt-4.1-mini-repeat"
     repeat.mkdir()
     (repeat / "result.json").write_text(
         _harbor_trial("paper_task_1", "openai/gpt-4.1-mini", 0.0), encoding="utf-8"
