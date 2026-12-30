@@ -4,6 +4,7 @@ path; the heuristic lift reads any JSON or prose line no row names."""
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -477,6 +478,7 @@ class UniversalProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.total_tokens: int | None = None
+        self.carried_cost_usd: float | None = None
         self.unemitted_tokens = 0  # counted since the last flush, no step out yet
         self.pending_text: list[str] = []
         self.pending_thinking: list[str] = []
@@ -560,12 +562,37 @@ class UniversalProjector:
             return True
         return not self.pending_unanswered_call_ids
 
+    def restore_totals(
+        self,
+        total_tokens: int | None,
+        estimated_cost_usd: float | None,
+        *,
+        rotated: bool = False,
+        prior_tokens: int | None = None,
+        prior_cost_usd: float | None = None,
+    ) -> None:
+        """Restore durable token and cost baselines across rotations and restarts."""
+        del rotated, prior_tokens, prior_cost_usd
+        if type(total_tokens) is int and total_tokens >= 0:
+            self.total_tokens = total_tokens
+        if (
+            isinstance(estimated_cost_usd, (int, float))
+            and not isinstance(estimated_cost_usd, bool)
+            and math.isfinite(estimated_cost_usd)
+            and estimated_cost_usd >= 0
+        ):
+            self.carried_cost_usd = float(estimated_cost_usd)
+
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
-        cost = None
+        added_cost = None
         if self.total_usage is not None:
-            cost = estimate_cost(
+            added_cost = estimate_cost(
                 self._estimate_cost, self.model_name, dict(self.total_usage)
             )
+        if self.carried_cost_usd is not None and added_cost is not None:
+            cost: float | None = self.carried_cost_usd + added_cost
+        else:
+            cost = added_cost if added_cost is not None else self.carried_cost_usd
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={

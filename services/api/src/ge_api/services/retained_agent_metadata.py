@@ -439,10 +439,20 @@ def _session_metrics(
         return {}
     budget.remaining_files -= len(paths)
     sessions: dict[str, dict[str, Any]] = {}
+
+    def _record_session(sid: str, snapshot: dict[str, Any]) -> None:
+        """Keep the highest cumulative input total recorded for *sid*."""
+        previous = sessions.get(sid)
+        if previous is None or (atif_count(snapshot, "input_tokens") or 0) >= (
+            atif_count(previous, "input_tokens") or 0
+        ):
+            sessions[sid] = snapshot
+
     invalid_usage = budget.remaining_entries == 0
     for path in sorted(paths):
-        latest = None
+        latest: dict[str, Any] | None = None
         session_id = path.name
+        reset_seq = 0
         try:
             if isinstance(path, ManifestPath) and path.stat().st_size > _MAX_ATIF_BYTES:
                 invalid_usage = True
@@ -472,6 +482,15 @@ def _session_metrics(
                     if event.get("type") == "session_meta" and isinstance(
                         payload.get("id"), str
                     ):
+                        if latest is not None and payload["id"] != session_id:
+                            key = (
+                                session_id
+                                if reset_seq == 0
+                                else f"{session_id}#{reset_seq}"
+                            )
+                            _record_session(key, latest)
+                            latest = None
+                            reset_seq = 0
                         session_id = payload["id"]
                     info = (
                         payload.get("info")
@@ -484,16 +503,25 @@ def _session_metrics(
                         else None
                     )
                     if isinstance(usage, Mapping):
+                        if latest is not None and any(
+                            (new := atif_count(usage, field)) is not None
+                            and (prev := atif_count(latest, field)) is not None
+                            and new < prev
+                            for field in (
+                                "input_tokens",
+                                "output_tokens",
+                                "total_tokens",
+                            )
+                        ):
+                            _record_session(f"{session_id}#{reset_seq}", latest)
+                            reset_seq += 1
                         latest = dict(usage)
         except (OSError, UnicodeDecodeError):
             invalid_usage = True
             continue
         if latest is not None:
-            previous = sessions.get(session_id)
-            if previous is None or (atif_count(latest, "input_tokens") or 0) >= (
-                atif_count(previous, "input_tokens") or 0
-            ):
-                sessions[session_id] = latest
+            key = session_id if reset_seq == 0 else f"{session_id}#{reset_seq}"
+            _record_session(key, latest)
     if invalid_usage:
         return {}
     totals = list(sessions.values())

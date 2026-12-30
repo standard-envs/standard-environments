@@ -405,6 +405,28 @@ def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
     return None
 
 
+def read_prior_source_totals(
+    trial_dir: Path, *, identity: tuple[int, int]
+) -> tuple[int | None, float | None]:
+    """Return `(total_tokens, estimated_cost_usd)` of the last batch before
+    *identity*."""
+    payload = _stream_payload(trial_dir, last=None)
+    end = payload.rfind(b"\n")
+    saw_current = False
+    while end >= 0:
+        start = payload.rfind(b"\n", 0, end) + 1
+        with suppress(ValueError):
+            record = json.loads(payload[start:end])
+            if isinstance(record, dict) and "cursor" in record:
+                batch = LiveStepBatch.model_validate(record)
+                if (batch.cursor.device, batch.cursor.inode) == identity:
+                    saw_current = True
+                elif saw_current:
+                    return batch.total_tokens, batch.estimated_cost_usd
+        end = start - 1
+    return None, None
+
+
 def safe_trial_directory(output_dir: Path, trial_name: str) -> Path:
     """*trial_name*'s directory under *output_dir*, refused if it escapes."""
     validate_trial_name(trial_name)

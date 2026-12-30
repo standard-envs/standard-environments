@@ -923,3 +923,61 @@ def test_manifest_session_nonmatches_are_bounded(tmp_path):
     tree._children["agent/sessions"] = ManyNonmatches()
     assert results.collect_retained_agent_metadata(tree.root) == (None, ())
     assert count == 4096
+
+
+def test_session_metrics_accumulates_cleared_sessions_within_one_file(tmp_path):
+    """Multiple sessions or token resets in one rollout file sum without double
+    counting."""
+    path = tmp_path / "agent/sessions/rollout.jsonl"
+    path.parent.mkdir(parents=True)
+    events = [
+        {"type": "session_meta", "payload": {"id": "s1"}},
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 80,
+                        "cached_input_tokens": 10,
+                        "output_tokens": 20,
+                    }
+                },
+            },
+        },
+        # Cumulative update within s1 must replace, not double count.
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 95,
+                        "cached_input_tokens": 15,
+                        "output_tokens": 25,
+                    }
+                },
+            },
+        },
+        # Cleared session s2 inside the same file must accumulate.
+        {"type": "session_meta", "payload": {"id": "s2"}},
+        {
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 15,
+                        "cached_input_tokens": 5,
+                        "output_tokens": 5,
+                    }
+                },
+            },
+        },
+    ]
+    path.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    assert results._session_metrics(tmp_path / "agent") == {
+        "total_prompt_tokens": 110,
+        "total_cached_tokens": 20,
+        "total_completion_tokens": 30,
+    }

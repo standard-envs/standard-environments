@@ -2219,6 +2219,16 @@ the flag is strictly `true` or when its text matches the existing markers, `fals
 text-only behavior, and `tool_result_missing` still wins. `looseResults` in `trajectory-viewer`
 (`failed={false}`) and `trace_tool_metrics.py`'s `RESULT_ERROR_FIELDS` (no `grok` row) are unchanged.
 
+**Cleared-session live totals (STA-1951).** The live preview projectors (`codex_projection.py`,
+`claude_code_projection.py`, `codex_exec_projection.py`, `grok_build_projection.py`, and
+`universal_projection.py`) accumulate tokens and estimated or reported cost across cleared or
+independent sessions in one stream and across rotated files (`SessionUsageAccumulator`,
+`restore_totals`). Within one session id (or non-decreasing anonymous cumulative snapshots),
+totals update monotonically without double counting or regressing on out-of-order replays;
+distinct session ids, explicit session-start markers (`system/init`, `session_meta`,
+`thread.started`), post-`end` Grok activity, or strict counter decreases seal the earlier
+session and add the next session on top.
+
 **Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
 advances the batch, so a batch stored twice adds nothing. Each agent step is priced by

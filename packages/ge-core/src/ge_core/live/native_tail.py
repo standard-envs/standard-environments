@@ -39,6 +39,7 @@ from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveTailCursor,
     read_latest_step_batch,
+    read_prior_source_totals,
     read_tail_cursor,
 )
 
@@ -178,8 +179,16 @@ class CodexNativeTailer:
             )
             return NativeTailResult(projection, None, source_exhausted=True)
         source, descriptor, file_stat = opened
+        switched_pending = False
+        prev_drain = self._drainable_previous(
+            trial, source, file_stat, last_step_id, resume
+        )
+        if prev_drain is not None:
+            os.close(descriptor)
+            source, descriptor, file_stat = prev_drain
+            switched_pending = True
         try:
-            return self._tail_open_file(
+            result = self._tail_open_file(
                 trial,
                 source,
                 descriptor,
@@ -188,6 +197,10 @@ class CodexNativeTailer:
                 final=final,
                 resume=resume,
             )
+            if switched_pending:
+                result.has_unread_input = True
+                result.source_exhausted = False
+            return result
         except TailLimitError:
             self.evict(trial)
             raise
@@ -199,6 +212,60 @@ class CodexNativeTailer:
             raise TailLimitError("native log projection failed safely") from exc
         finally:
             os.close(descriptor)
+
+    def _drainable_previous(
+        self,
+        trial: Path,
+        newest: Path,
+        newest_stat: os.stat_result,
+        last_step_id: int,
+        resume: TailResume | None,
+    ) -> tuple[Path, int, os.stat_result] | None:
+        """Drain the previously tailed rollout while it still has unread bytes."""
+        prev_source: Path | None = None
+        prev_identity: tuple[int, int] | None = None
+        prev_offset = 0
+        cached = self._tails.get(trial)
+        if cached is not None:
+            prev_source, prev_identity, prev_offset = (
+                cached.source,
+                cached.identity,
+                cached.committed_offset,
+            )
+        elif resume is not None and resume.prior_cursor is not None:
+            prev_source = trial / resume.prior_cursor.source
+            prev_identity = (resume.prior_cursor.device, resume.prior_cursor.inode)
+            prev_offset = resume.prior_cursor.offset
+        elif last_step_id:
+            try:
+                published = _resume_batch(trial)
+            except TailLimitError:
+                published = None
+            if published is not None and published.cursor.source.startswith(
+                "agent/sessions/"
+            ):
+                prev_source = trial / published.cursor.source
+                prev_identity = (published.cursor.device, published.cursor.inode)
+                prev_offset = published.cursor.offset
+        if (
+            prev_source is None
+            or prev_identity is None
+            or prev_source == newest
+            or prev_identity == (newest_stat.st_dev, newest_stat.st_ino)
+        ):
+            return None
+        try:
+            rel = str(prev_source.relative_to(trial))
+            opened = _open_relative_file(trial, rel)
+        except (ValueError, TailLimitError):
+            return None
+        if opened is None:
+            return None
+        fd, st = opened
+        if (st.st_dev, st.st_ino) == prev_identity and st.st_size > prev_offset:
+            return prev_source, fd, st
+        os.close(fd)
+        return None
 
     def _tail_open_file(
         self,
@@ -256,6 +323,22 @@ class CodexNativeTailer:
         if continued and state is not None:
             state.source = source
         if not continued:
+            prior_tokens: int | None = None
+            prior_cost: float | None = None
+            if state is not None:
+                prior_snap = state.projector.snapshot([])
+                prior_tokens = prior_snap.total_tokens
+                prior_cost = (
+                    state.restored_cost
+                    if state.restored_cost is not None
+                    else prior_snap.estimated_cost_usd
+                )
+            projector = IncrementalCodexProjector(
+                next_step_id=last_step_id + 1,
+                estimate_cost=self._estimate_cost,
+            )
+            if prior_tokens is not None or prior_cost is not None:
+                projector.restore_totals(prior_tokens, prior_cost, rotated=True)
             state = _TailState(
                 source=source,
                 identity=identity,
@@ -266,11 +349,8 @@ class CodexNativeTailer:
                 committed_offset=0,
                 committed_event_count=0,
                 committed_checkpoint=_read_checkpoint(descriptor, 0),
-                restored_cost=None,
-                projector=IncrementalCodexProjector(
-                    next_step_id=last_step_id + 1,
-                    estimate_cost=self._estimate_cost,
-                ),
+                restored_cost=prior_cost,
+                projector=projector,
             )
             self._tails[trial] = state
         assert state is not None
@@ -556,6 +636,12 @@ class RawTextNativeTailer:
         if continued and state is not None:
             state.source = source
         if not continued:
+            prior_tokens = None
+            prior_cost = None
+            if state is not None and state.projector is not None:
+                prior_snap = state.projector.snapshot([])
+                prior_tokens = prior_snap.total_tokens
+                prior_cost = prior_snap.estimated_cost_usd
             projector = (
                 incremental_projector_for(
                     agent_name,
@@ -567,6 +653,12 @@ class RawTextNativeTailer:
             )
             if projector is not None and model_name and projector.model_name is None:
                 projector.model_name = model_name
+            if projector is not None and (
+                prior_tokens is not None or prior_cost is not None
+            ):
+                _restore_projector_totals(
+                    projector, prior_tokens, prior_cost, rotated=True
+                )
             state = _RawTailState(
                 source=source,
                 identity=identity,
@@ -1468,6 +1560,33 @@ def _read_suffix_matches(descriptor: int, chunk: bytes, offset: int) -> bool:
     return os.pread(descriptor, length, offset - length) == chunk[-length:]
 
 
+def _restore_projector_totals(
+    projector: IncrementalProjector,
+    total_tokens: int | None,
+    estimated_cost_usd: float | None,
+    *,
+    rotated: bool,
+    prior_tokens: int | None = None,
+    prior_cost_usd: float | None = None,
+) -> None:
+    """Seed a projector's durable token and cost baselines across rotations or
+    restarts."""
+    restore = getattr(projector, "restore_totals", None)
+    if restore is not None:
+        restore(
+            total_tokens,
+            estimated_cost_usd,
+            rotated=rotated,
+            prior_tokens=prior_tokens,
+            prior_cost_usd=prior_cost_usd,
+        )
+        return
+    if total_tokens is not None:
+        projector.total_usage = {"total_tokens": total_tokens}
+        if isinstance(projector, UniversalProjector):
+            projector.total_tokens = total_tokens
+
+
 def _restore_tail_state(
     trial: Path,
     source: Path,
@@ -1484,7 +1603,7 @@ def _restore_tail_state(
     published = resume.prior_batch if resume is not None else _resume_batch(trial)
     if prior_cursor is None and (resume is not None or published is None):
         return None
-    cursor = _resume_cursor(
+    cursor, rotated = _resume_cursor_with_rotation(
         trial,
         source,
         descriptor,
@@ -1501,8 +1620,18 @@ def _restore_tail_state(
         projector.model_name = published.model_name
         projector.agent_version = published.agent_version or "unknown"
         projector.agent_extra = dict(published.agent_extra)
-        if published.total_tokens is not None:
-            projector.total_usage = {"total_tokens": published.total_tokens}
+        prior_tokens = prior_cost = None
+        if not rotated:
+            prior_tokens, prior_cost = read_prior_source_totals(
+                trial, identity=identity
+            )
+        projector.restore_totals(
+            published.total_tokens,
+            published.estimated_cost_usd,
+            rotated=rotated,
+            prior_tokens=prior_tokens,
+            prior_cost_usd=prior_cost,
+        )
     state = _TailState(
         source=source,
         identity=identity,
@@ -1547,7 +1676,7 @@ def _restore_raw_state(
     published = resume.prior_batch if resume is not None else _resume_batch(trial)
     if prior_cursor is None and (resume is not None or published is None):
         return None
-    cursor = _resume_cursor(
+    cursor, rotated = _resume_cursor_with_rotation(
         trial,
         source,
         descriptor,
@@ -1567,11 +1696,19 @@ def _restore_raw_state(
         projector.model_name = published.model_name
         projector.agent_version = published.agent_version or "unknown"
         projector.agent_extra = dict(published.agent_extra)
-        if published.total_tokens is not None:
-            # Totals continue from the durable batch, as the codex restore does.
-            projector.total_usage = {"total_tokens": published.total_tokens}
-            if isinstance(projector, UniversalProjector):
-                projector.total_tokens = published.total_tokens
+        prior_tokens = prior_cost = None
+        if not rotated:
+            prior_tokens, prior_cost = read_prior_source_totals(
+                trial, identity=identity
+            )
+        _restore_projector_totals(
+            projector,
+            published.total_tokens,
+            published.estimated_cost_usd,
+            rotated=rotated,
+            prior_tokens=prior_tokens,
+            prior_cost_usd=prior_cost,
+        )
     state = _RawTailState(
         source=source,
         identity=identity,
@@ -1608,6 +1745,29 @@ def _resume_cursor(
     prior_cursor: LiveTailCursor | None = None,
 ) -> LiveTailCursor:
     """Validate a durable cursor and rebase it when the source rotated."""
+    cursor, _ = _resume_cursor_with_rotation(
+        trial,
+        source,
+        descriptor,
+        identity,
+        published=published,
+        last_step_id=last_step_id,
+        prior_cursor=prior_cursor,
+    )
+    return cursor
+
+
+def _resume_cursor_with_rotation(
+    trial: Path,
+    source: Path,
+    descriptor: int,
+    identity: tuple[int, int],
+    *,
+    published: LiveStepBatch | None,
+    last_step_id: int,
+    prior_cursor: LiveTailCursor | None = None,
+) -> tuple[LiveTailCursor, bool]:
+    """Validate a durable cursor and report whether the source rotated."""
     if prior_cursor is not None:
         cursor = prior_cursor
     elif published is not None:
@@ -1637,14 +1797,17 @@ def _resume_cursor(
         or os.fstat(descriptor).st_size < cursor.offset
     )
     if not rotated:
-        return cursor
-    return LiveTailCursor(
-        source=str(current_source),
-        device=identity[0],
-        inode=identity[1],
-        offset=0,
-        checkpoint_sha256=_read_checkpoint(descriptor, 0),
-        event_count=0,
+        return cursor, False
+    return (
+        LiveTailCursor(
+            source=str(current_source),
+            device=identity[0],
+            inode=identity[1],
+            offset=0,
+            checkpoint_sha256=_read_checkpoint(descriptor, 0),
+            event_count=0,
+        ),
+        True,
     )
 
 

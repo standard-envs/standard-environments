@@ -1068,6 +1068,12 @@ The relay seeks to its saved byte offset in `.ge-live/steps.jsonl` under a share
 It advances past complete lines and starts at zero if the file is shorter than the offset.
 The native log readers can also resume from an explicit cursor in a Harbor step archive.
 A Codex reader asked to finalize a turn waits until it has read through the end of the file.
+When a newer Codex rollout file appears while the previously tailed rollout still has unread
+bytes at the same `(device, inode)`, `CodexNativeTailer` drains the previous rollout first and
+marks unread input so the next poll switches cleanly. Across rollout switches, file rotations,
+and durable restarts, both `CodexNativeTailer` and `RawTextNativeTailer` carry prior token and
+cost baselines via `restore_totals` (recovering prior-source baselines on same-file restart from
+`live_trajectory.read_prior_source_totals`).
 
 Each wake drains the current bounded transcript input before waiting again; a fully
 read unfinished turn waits for new input rather than repeating projection work.

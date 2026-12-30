@@ -13,6 +13,7 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    SessionUsageAccumulator,
 )
 
 _NO_RESULT = "[no result recorded]"
@@ -48,6 +49,7 @@ class IncrementalCodexExecProjector:
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {"originator": "codex_exec"}
         self.total_usage: dict[str, Any] | None = None
+        self._usage = SessionUsageAccumulator()
 
     @property
     def has_pending(self) -> bool:
@@ -74,24 +76,56 @@ class IncrementalCodexExecProjector:
         if not isinstance(event, dict):
             return steps
         kind = event.get("type")
-        if kind == "error" and isinstance(event.get("message"), str):
+        if kind == "thread.started":
+            thread_id = event.get("thread_id")
+            self._usage.start_session(
+                thread_id if isinstance(thread_id, str) and thread_id else None
+            )
+        elif kind == "error" and isinstance(event.get("message"), str):
             self._emit(steps, message=f"Error: {event['message']}")
         elif kind == "turn.completed" and isinstance(event.get("usage"), dict):
-            self.total_usage = event["usage"]
+            usage = event["usage"]
+            total = _exec_tokens(usage)
+            thread_id = event.get("thread_id")
+            self._usage.record(
+                usage,
+                total_tokens=total,
+                session_id=(
+                    thread_id if isinstance(thread_id, str) and thread_id else None
+                ),
+                model_name=self.model_name,
+            )
+            self.total_usage = self._usage.aggregate_usage()
         elif kind == "item.completed":
             item = event.get("item")
             if isinstance(item, dict):
                 self._consume_item(item, steps)
         return steps
 
+    def restore_totals(
+        self,
+        total_tokens: int | None,
+        estimated_cost_usd: float | None,
+        *,
+        rotated: bool = False,
+        prior_tokens: int | None = None,
+        prior_cost_usd: float | None = None,
+    ) -> None:
+        """Restore durable token baselines on rotation or crash recovery."""
+        self._usage.restore(
+            total_tokens,
+            estimated_cost_usd,
+            rotated=rotated,
+            prior_tokens=prior_tokens,
+            prior_cost_usd=prior_cost_usd,
+        )
+        self.total_usage = self._usage.aggregate_usage()
+
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """*steps* as a supported projection, with the run's tokens totalled so far."""
-        usage = self.total_usage or {}
-        total = (
-            _count(usage.get("input_tokens")) + _count(usage.get("output_tokens"))
-            if self.total_usage
-            else None
-        )
+        total = self._usage.total_tokens()
+        if total is None and self.total_usage:
+            total = _exec_tokens(self.total_usage)
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -192,5 +226,27 @@ def _mcp_result_text(item: dict[str, Any]) -> str:
     return "\n".join(rendered)
 
 
+def _exec_tokens(usage: dict[str, Any]) -> int | None:
+    """Return input + output token sum for a codex exec usage dict, or None."""
+    has_inp = isinstance(usage.get("input_tokens"), int) and not isinstance(
+        usage.get("input_tokens"), bool
+    )
+    has_out = isinstance(usage.get("output_tokens"), int) and not isinstance(
+        usage.get("output_tokens"), bool
+    )
+    if not (has_inp or has_out):
+        total = usage.get("total_tokens")
+        return (
+            total
+            if isinstance(total, int) and not isinstance(total, bool) and total >= 0
+            else None
+        )
+    return _count(usage.get("input_tokens")) + _count(usage.get("output_tokens"))
+
+
 def _count(value: Any) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else 0
+    )
