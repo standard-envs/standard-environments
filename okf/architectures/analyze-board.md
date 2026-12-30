@@ -104,6 +104,8 @@ covers:
   - "cli/tests/test_time_group_statistics.py"
   - "web/src/components/analyze-board/**"
   - "web/src/data/analyze-board.ts"
+  - "web/src/data/analyze-team.ts"
+  - "web/src/data/board-parts.ts"
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/data/analyze-run-ownership.ts"
 ---
@@ -2627,8 +2629,12 @@ more, so each shows its title and one loading line (`LaterLine`). A ranking on a
 stored sector cells draws its bars and shows the line where its sector chips go (STA-1506). The first such line to come
 within 1,300 px of the screen asks for the later parts (`useZeroLaterParts`); one in
 a closed fold does not ask until the fold opens. They are joined (`withLater`) only when the SHA-256 of
-their part names and digests is the board's `first_view.later` (`laterDigest`). A result
-counts only for the parts it was taken of. Until they match, a page that has already drawn
+their part names and digests is the board's `first_view.later` (`laterDigest`). Opening By Role /
+Seat Viability, a breakdown or the comparison picker also asks for those parts when the board
+declares `first_view.team_later`. Returning to a selected role or breakdown panel requests the
+parts if another group has since become the target of the later request. That digest covers the stored `team_seats`, `team_roles`,
+`team_seat_tasks` and `workflow_steps` parts. The client checks both digests against the same delivery.
+A result counts only for the parts it was taken of. Until they match, a page that has already drawn
 this board's values keeps that board whole; any other page keeps the loading lines.
 Later parts still unmatched after `ZERO_WAIT_DEADLINE_MS` send the page to the REST board,
 which it then draws whole, and report the fallback reason `mismatch`; later parts that never
@@ -2737,6 +2743,38 @@ measure (defaults: the first reference judge offered and ROC-AUC) are each card'
 lasts while the card is mounted, gives way to the board's default while the board does not offer
 it, and opens on that default when the card mounts again, as it does after the board's loading,
 building or error state.
+
+## Workflow views
+
+Metrics opens Team Comparison when `workflow_modes` includes team. It uses the usual cards,
+including configuration TTFT, and draws roster labels from `configurations[*].team`. The selected
+lineup opens its roster. The paired-gap tooltips show both runtimes and name the stored match's
+changed seat when the pair matches. Other pairs compare their displayed seat runtimes.
+The comparison picker offers a pair for each stored matched substitution whose lineups are on the board.
+
+By Role / Seat Viability filters the stored `team_roles.appearances` rows without regrouping
+their statistics. With filters set, a matched pair appears when the changed seat in either lineup
+matches every filter. Matched Substitutions shows the server's per-measure shared task counts,
+both team values and their delta. Role and seat team rewards are labeled as team outcomes.
+Seat failure rate is startup failures, errors and timeouts divided by stored seat trial count.
+Role rows with different harnesses, including a mix of known and unknown harnesses, omit the
+read, search and run shares and read-to-edit ratio. Team Comparison uses the same harness
+comparison for its shell-derived rankings and keeps the lineup ordering in Tool mix when harnesses differ.
+
+Member Breakdown draws seat rollups, optional named tool-call summaries for skills and MCP,
+and per-task means from `team_seat_tasks`. Sparse task indices select the task keys for each
+seat's vectors. Older dense vectors use the task positions directly. An independent Step
+selector shows stored rollups when the board is multi-step and the selected configuration or
+seat has step rows. Rows marked
+`is_other` display as Other / overflow and keep their stored selection keys. When REST omits
+step rollups for a hidden task, Member Breakdown keeps ordinary seat metrics and omits the
+Step selector. A multi-step board without teams calls this Step Breakdown. Trial links take
+configuration-level IDs to the existing Trial route. Trial detail and its evidence keep their own access rules.
+
+These views use the authorized board document in Standard and Model groups on custom benchmarks
+and datasets, including the shared custom board. A refusal or withdrawal with no replacement
+masks team data with the board and clears the workflow view's kept controls. Boards without
+team or multi-step mode draw the ordinary comparison on its own.
 
 ## New trials
 

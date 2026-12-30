@@ -3,6 +3,7 @@ import type { BoardJudge, ReferenceAgreement } from "@/data/analyze-board";
 import { displayModelName } from "@/lib/self-hosted";
 import { allEqual, bad, failedBy, fmt, fp, gapN, isMatched, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
 import { alpha, PALETTE, stackFills } from "./board-theme";
+import { changedSeats, rosterLines } from "./team-comparison-chrome";
 import {
   base, chartFmt, drawnText, empty, esc, hot, measurePen, richSpan, tellsApart, tooltip, uprightBarOption, uprightFormat,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
@@ -66,10 +67,14 @@ export function tipNote(v: View, key: string | undefined): string {
 }
 /** Run group *id*'s harness and version, with its tasks when it ran only some. */
 const harnessOf = (v: View, id: string) => `${v.m.cfg[id].harness} ${v.m.cfg[id].harness_version ?? ""}${coverage(v, id)}`;
+/** Escape each named tooltip value before including it in the HTML. */
+const tipRows = (v: View, rows: [string, string][]) => rows.map(([label, value]) =>
+  `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(label)}</span><span style="font-family:${v.T.mono}">${esc(value)}</span></div>`).join("");
+
 /** Tooltip HTML for one run group: name, harness, the given lines, and the measure's note. */
 function tip(v: View, id: string, lines: [string, string][], key?: string): string {
   return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(harnessOf(v, id))}</div>`
-    + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("") + tipNote(v, key);
+    + tipRows(v, [...lines, ...rosterLines(v.m.cfg[id].team)]) + tipNote(v, key);
 }
 // Review finding (PR 4345, a figure drops the measure's What/Why) does not hold: the same card's heading (i) shows both
 // for `card.info ?? metric`, and the figure would print that text a second time, always visible.
@@ -590,6 +595,15 @@ export function headToHead(v: View): Built {
   };
   /** What a pair's interval is called: only a Holm family pair's is widened, and equal differences have none to widen. */
   const kind = (r: { ci_low: number | null; p_holm?: number | null }) => (bad(r.ci_low) ? "Paired t" : isMatched(v.m) && pHolm(r.p_holm) !== undefined ? "Adjusted paired t" : "95% paired t");
+  /** A lineup's seats with the lineup's label to distinguish the two sides of a pair. */
+  const roster = (id: string): [string, string][] => rosterLines(v.m.cfg[id].team).map(([seat, runtime]) => [`${v.m.label[id]} · ${seat}`, runtime]);
+  /** Use the stored match's seat, or compare the pair's displayed runtimes. */
+  const changes = (a: string, b: string): [string, string][] => {
+    const match = v.m.d.team_roles?.matched_substitutions?.find(({ config_a, config_b }) =>
+      (config_a === a && config_b === b) || (config_a === b && config_b === a));
+    const changed = match ? [match.seat_name] : changedSeats(v.m.cfg[a].team, v.m.cfg[b].team);
+    return changed.length ? [["Changed seats", changed.join(", ")]] : [];
+  };
   if (one(v)) {
     const s = v.lineup[0], col = v.colorOf(s)!;
     const rows = v.m.ids.filter((id) => id !== s).flatMap((id) => v.m.statPair(s, id) ?? []).sort((a, b) => b.delta - a.delta);
@@ -603,9 +617,10 @@ export function headToHead(v: View): Built {
       yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${gapN(r)}  ${pHolm(r.p_holm) !== undefined ? `${pIs(r.p_holm)} Holm` : `${rawP(r)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
       tooltip: tooltip(v, { formatter: (p: Params) => {
         const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], w = wtl(r);
-        return tip(v, r.b, [["Gap", gapN(r)], [`${kind(r)} interval`, interval(r)], ["Paired t p", rawP(r, fp)],
+        // tip adds the named lineup's roster after the baseline roster supplied here.
+        return tip(v, r.b, [...changes(r.a, r.b), ["Gap", gapN(r)], [`${kind(r)} interval`, interval(r)], ["Paired t p", rawP(r, fp)],
           ["Holm-adjusted p", pHolm(r.p_holm) !== undefined ? fp(r.p_holm) : "not in the family"], ["Smallest detectable gap", fmt("p", r.mde)],
-          ["Shared tasks", String(r.n)], ["Won · tied · lost", w ? `${w.a_wins} · ${w.ties} · ${w.b_wins}` : "–"]], "gap");
+          ["Shared tasks", String(r.n)], ["Won · tied · lost", w ? `${w.a_wins} · ${w.ties} · ${w.b_wins}` : "–"], ...roster(r.a)], "gap");
       } }),
       series: [
         { type: "custom", silent: true, z: 0, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [-(r.mde ?? 0), r.mde ?? 0, i]),
@@ -641,7 +656,8 @@ export function headToHead(v: View): Built {
     visualMap: { min: -span || -0.1, max: span || 0.1, dimension: 2, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 160, text: ["row ahead", "row behind"],
       textStyle: { color: v.T.muted, fontSize: 11 }, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#3fa7d6"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = (p.data as Cell).r;
-      return `<b>${esc(v.m.label[r.a])}</b> minus <b>${esc(v.m.label[r.b])}</b><br>Gap ${gapN(r)} (${kind(r)} interval ${interval(r)})<br>Holm ${pIs(r.p_holm)} · raw ${rawP(r)}<br>Smallest detectable gap ${fmt("p", r.mde)}` + tipNote(v, "gap"); } }),
+      return `<b>${esc(v.m.label[r.a])}</b> minus <b>${esc(v.m.label[r.b])}</b><br>Gap ${gapN(r)} (${kind(r)} interval ${interval(r)})<br>Holm ${pIs(r.p_holm)} · raw ${rawP(r)}<br>Smallest detectable gap ${fmt("p", r.mde)}`
+        + tipRows(v, [...changes(r.a, r.b), ...roster(r.a), ...roster(r.b)]) + tipNote(v, "gap"); } }),
     series: [{ type: "heatmap", data: cells, itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 4 },
       label: { show: true, color: DARK_LABEL, fontFamily: v.T.mono, fontSize: 11, lineHeight: 15,
         formatter: (p: Params) => { const r = (p.data as Cell).r; return `${gapN(r)}\n${r.p_holm !== undefined ? pIs(r.p_holm) : `${allEqual(r) ? "all equal" : pIs(r.p_t)}*`}`; } } }] } };

@@ -1,12 +1,14 @@
 import { z } from "zod";
-import { BOARD_PART, laterParts, type BoardPart } from "./board-parts";
+import { BOARD_PART, laterParts, teamLaterParts, type BoardPart } from "./board-parts";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
+import { analyzeTeamSchema, teamSections } from "./analyze-team";
 import { DatasetRequestError, datasetJson } from "./dataset-client";
 
 const num = z.number().nullable();
 const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num };
 
 const configurationSchema = z.object({
+  team: analyzeTeamSchema.optional(),
   key: z.string(), id: z.string(), model: z.string(), provider: z.string().nullable(), harness: z.string(),
   // A model group's saved name and id, on a model setup's board only; boards stored before the id hold the name alone.
   name: z.string().optional(), group_id: z.string().optional(),
@@ -96,7 +98,7 @@ const frontierPointSchema = z.object({ value: z.number(), reward: z.number(), ci
 const firstViewSchema = z.object({
   cell_range: z.record(z.string(), z.object({ n: z.number(), low: z.number(), high: z.number() })),
   frontier_tasks: z.record(z.string(), z.object({ reward: z.number(), cost: z.number(), wall: z.number() })),
-  later: z.string(),
+  later: z.string(), team_later: z.string().optional(),
 });
 const taskFieldSchema = z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread }));
 // Per run group, each tool name and MCP server its read traces called; a board built before it has none.
@@ -108,6 +110,8 @@ const taskValuesSchema = z.record(z.string(), z.object({ tasks: z.array(z.string
 
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
+  ...teamSections.shape,
+  workflow_modes: z.array(z.enum(["single", "team", "multi_step", "mixed"])).optional(),
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom", "model"]).optional() }),
   configurations: z.array(configurationSchema),
   metrics: z.array(metricSchema),
@@ -324,6 +328,7 @@ export function withLater(read: BoardRead, parts: readonly BoardPart[]): BoardRe
   // reads a missing list as an empty one; "draws the same page for a build that read no tool call" holds it.
   const later = laterParts(parts).map((p) => ({ ...p, keys: JSON.parse(p.part) as string[] }));
   const { task_field = [], tool_names } = assembleBoard(later.filter(({ keys }) => keys[0] !== "task_values"));
-  return { ...read, board: { ...read.board, task_field: taskFieldSchema.parse(task_field), tool_names: toolNamesSchema.parse(tool_names),
+  const team = read.board.first_view?.team_later ? teamSections.parse(assembleBoard(teamLaterParts(parts))) : {};
+  return { ...read, board: { ...read.board, ...team, task_field: taskFieldSchema.parse(task_field), tool_names: toolNamesSchema.parse(tool_names),
     task_values: taskValuesSchema.parse(Object.fromEntries(later.flatMap(({ keys, content }) => (keys[0] === "task_values" ? [[keys[1], content]] : [])))) } };
 }

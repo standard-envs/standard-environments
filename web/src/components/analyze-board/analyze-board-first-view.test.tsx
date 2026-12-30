@@ -145,6 +145,7 @@ it("draws every other card from the first view as from the whole board, and open
   await openView();
   const now = cards(), waiting = Object.keys(now).filter((name) => Object.values(LOADING).some((text) => now[name]!.endsWith(text)));
   expect(waiting.sort()).toEqual(["fold Time and speed by task", "fold Tools called"]);
+  expect(screen.queryByRole("tablist", { name: "Workflow analysis" })).toBeNull();
   expect(Object.keys(now)).toEqual(Object.keys(before));
   for (const name of Object.keys(now)) if (!waiting.includes(name)) expect(now[name], name).toBe(before[name]);
   expect(opened("values")).toBe(false);
@@ -570,4 +571,293 @@ it("keeps the drawn values through a lost connection", async () => {
   const before = byTask().textContent;
   act(() => connectTo("disconnected"));
   expect(byTask().textContent).toBe(before);
+});
+
+const TEAM_ROLES = { appearances: [{
+  role: "Reviewer", labels: { rung: "HIGH" }, cli: "codex", model: "openai/gpt-test", reasoning: "high",
+  lineups: 1, seat_instances: 1, seat_trials: 2, scored_trials: 2, assigned_trials: 2,
+  lifecycle: { completed: 2, unassigned: 0, startup_failed: 0, errored: 0, timed_out: 0, unknown: 0 },
+  assignment_rate: 1, cost_priced_trials: 1, priced_calls: 1, total_calls: 2, estimated_cost_trials: 1,
+  ttft_trials: 2, tool_errors_total: 0, unpriced_requests_total: 0, cost_coverage: 0.5,
+  ttft_p50_ms_median: 271, ttft_p90_ms_median: 812, cost_usd_mean: 0.12, estimated_cost_usd_mean: 0.23, tool_calls_mean: 7,
+}], matched_substitutions: [] };
+// Digests from the producer's compact sorted Python JSON, for the part and then its name-to-digest map.
+const TEAM_PART: BoardPart = {
+  part: '["team_roles"]', digest: "86e263140a3e32d75a835a72b53264bd54db35a0116bd302779bdb38a97860f1", content: TEAM_ROLES,
+};
+const STALE_TEAM_PART: BoardPart = {
+  ...TEAM_PART, digest: "03e18701d87ec6f782ee375109470e8999bf01fe04162f984328ec728a564cfd",
+  content: { ...TEAM_ROLES, appearances: [{ ...TEAM_ROLES.appearances[0], ttft_p50_ms_median: 999 }] },
+};
+const TEAM_DIGEST = "e8939a39dde0ccb9822b073dac2d460e4163bf0fe2b25762ca0db4d9e4069af1";
+
+/** A team build in which the ordinary deferred parts and their digest are unchanged. */
+const teamFirst = (includeDigest = true) => withBoard(VIEW, "team-board", (content) => ({
+  ...content, workflow_modes: ["single", "team", "mixed"],
+  configurations: (content.configurations as object[]).map((row, i) => i ? row : {
+    ...row, team: { lineup_digest: "team-lineup", lineup_label: "Review team", launcher: "team", n_seats: 1,
+      seats: { reviewer: { role: "Reviewer", labels: { rung: "HIGH" }, cli: "codex", model: "openai/gpt-test", reasoning: "high", drifted: false } } },
+  }),
+  first_view: { ...(content.first_view as object), ...(includeDigest ? { team_later: TEAM_DIGEST } : {}) },
+}));
+
+/** Choose the stored team role figures. */
+const openRoles = () => fireEvent.click(screen.getByRole("tab", { name: "By Role / Seat Viability" }));
+
+it("draws team roles only when their Python digest matches, alongside the same ordinary values", async () => {
+  const { paths } = await openView(serve(), teamFirst());
+  near(byTask());
+  await opens(values);
+  await deliver(values, [...LATER, STALE_TEAM_PART]);
+  openRoles();
+  expect(screen.queryByText("999 ms")).toBeNull();
+  await deliver(values, [...LATER, TEAM_PART]);
+  expect(await screen.findByText("271 ms")).toBeVisible();
+  expect(screen.getByText("812 ms")).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "Team Comparison" }));
+  expect(byTask().textContent).not.toContain(LOADING.By);
+  expect(paths).toEqual(["status"]);
+});
+
+it("opens the ordinary values when a team board has no team digest", async () => {
+  const { paths } = await openView(serve(), teamFirst(false));
+  expect(screen.getByText("Review team")).toBeVisible();
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(paths).toEqual(["status"]);
+});
+
+it("displays the REST team figures when the team digest does not match before the deadline", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const answer = { ...REST, board: { ...REST.board, ...assembleBoard(teamFirst()),
+    cells: REST.board.cells, task_field: REST.board.task_field, tool_names: REST.board.tool_names,
+    first_view: undefined, team_roles: TEAM_ROLES } };
+  const { paths } = await openView(serve(() => Response.json(answer)), teamFirst());
+  openRoles();
+  await opens(values);
+  await deliver(values, [...LATER, STALE_TEAM_PART]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS - 500); });
+  expect(screen.queryByText("999 ms")).toBeNull();
+  expect(paths).toEqual(["status"]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(await screen.findByText("271 ms")).toBeVisible();
+  expect(paths).toEqual(["status", "board"]);
+  expect(fallbacks()).toEqual(["analyzeBoards.values: mismatch"]);
+});
+
+it("clears matched role figures and the roster when a shared team grant is withdrawn", async () => {
+  const paths = serve(() => Response.json({ detail: "gone" }, { status: 404 }));
+  render(page(fresh(), SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", teamFirst());
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  openRoles();
+  await opens({ publicValues: SELECTION });
+  await grants("publicValues", [...LATER, TEAM_PART]);
+  expect(await screen.findByText("271 ms")).toBeVisible();
+  expect(paths).toEqual([]);
+  await act(async () => {
+    for (const name of ["publicView", "publicValues"]) listenerOf({ [name]: SELECTION })(undefined, "complete");
+  });
+  expect(screen.queryByText("271 ms")).toBeNull();
+  expect(screen.queryByText("Review team")).toBeNull();
+});
+
+/** A whole REST board with two compatible lineups and one stored step. */
+function teamRest() {
+  const first = assembleBoard(teamFirst(false));
+  const [left, right] = first.configurations as { key: string; team?: { seats: Record<string, object> } }[];
+  const [role] = TEAM_ROLES.appearances;
+  return {
+    ...STATUS, replicated: false, judge: null,
+    board: { ...REST.board, first_view: undefined, workflow_modes: ["team", "multi_step"],
+      configurations: [
+        { ...left, trial_ids: ["trial-a"] },
+        { ...right, team: { ...left.team, lineup_digest: "other-team", lineup_label: "Other review team",
+          seats: { reviewer: { ...left.team?.seats.reviewer, model: "anthropic/claude-test" } } } },
+      ],
+      team_roles: {
+        appearances: [role, { ...role, labels: { rung: "LOW" }, model: "anthropic/claude-test", ttft_p50_ms_median: 395 }],
+        matched_substitutions: [{ config_a: left.key, config_b: right.key, seat_name: "reviewer", fixed_seats: 0,
+          metrics: { reward: { mean_a: 0.3, mean_b: 0.5, delta: 0.2, shared_tasks: 3 } } }],
+      },
+      team_seats: [{ ...role, config: left.key, seat_name: "reviewer", drifted: true, planned_model: "openai/gpt-test",
+        observed_model: "anthropic/claude-test", tool_mix: { read: 0.5 }, skill_names: { review: 5 },
+        skill_names_other: { other_count: 2, other_calls: 3 }, mcp_servers: { workbench: 4 },
+        team_reward_when_assigned: 0.5, steps: [{ step: "review", trials: 2, ttft_p50_ms_median: 490 }] }],
+      team_seat_tasks: [{ config: left.key, tasks: ["dev-contributor/t-9b9285", "dev-contributor/t-af76ff", "dev-contributor/t-de7910"],
+        seats: { reviewer: { task_indices: [1, 2], mean: { ttft_p50_ms: [660, null] }, n: [2, 1] } } }],
+      workflow_steps: [{ config: left.key, step: "review", trials: 2, ttft_p90_ms_median: 710 }],
+    },
+  };
+}
+
+/** Open a workflow board that the replica does not hold. */
+async function openTeamRest(answer: { board: object } = teamRest()) {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
+  serve(() => Response.json(answer), () => ({ ...STATUS, replicated: false }));
+  render(page(fresh()));
+  await screen.findByRole("tab", { name: "Team Comparison" });
+}
+
+it("filters stored appearances and keeps paired reward and its baseline on Matched Substitutions", async () => {
+  await openTeamRest();
+  openRoles();
+  const appearances = screen.getByRole("table", { name: "All Appearances" });
+  expect(within(appearances).getByText("395 ms")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Label · rung"), { target: { value: "HIGH" } });
+  expect(within(appearances).queryByText("395 ms")).toBeNull();
+  expect(within(appearances).getByText("271 ms")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Measures"), { target: { value: "Cost and tokens" } });
+  expect(within(appearances).getByText("$0.12")).toBeVisible();
+  expect(within(appearances).getByText("$0.23")).toBeVisible();
+  expect(within(appearances).getByText("50%")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Measures"), { target: { value: "Behaviour" } });
+  expect(within(appearances).getByRole("columnheader", { name: "Mean tool calls" })).toBeVisible();
+  expect(within(appearances).getByText("7.0")).toBeVisible();
+  expect(within(appearances).queryByText("Team reward")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Matched Substitutions" }));
+  const matches = screen.getByRole("table", { name: "Matched Substitutions" });
+  const paired = within(matches).getByRole("row", { name: /reviewer Review team Other review team/ });
+  expect(within(paired).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "Review team", "Other review team", "0", "Team reward", "3", "0.30", "0.50", "+0.20",
+  ]);
+  expect(screen.queryByRole("table", { name: "All Appearances" })).toBeNull();
+});
+
+it("maps sparse task positions, separates step measures and links only to existing configuration trials", async () => {
+  await openTeamRest();
+  fireEvent.click(screen.getByRole("tab", { name: "Member Breakdown" }));
+  fireEvent.change(screen.getByLabelText("Lineup", { exact: true }), { target: { value: configs[0].key } });
+  expect(screen.getByText("Drift observed")).toBeVisible();
+  fireEvent.click(screen.getByText("By task", { exact: true }));
+  const tasks = screen.getByRole("table", { name: "Seat measures by task" });
+  expect(within(tasks).getByRole("row", { name: /t-af76ff/ })).toHaveTextContent("660 ms");
+  expect(within(tasks).queryByRole("row", { name: /t-9b9285/ })).toBeNull();
+  expect(within(tasks).getByRole("row", { name: /t-de7910/ })).not.toHaveTextContent("660 ms");
+  fireEvent.click(screen.getByText("Skills called", { exact: true }));
+  expect(screen.getByText("Other (2 names)")).toBeVisible();
+  fireEvent.click(screen.getByText("MCP servers called", { exact: true }));
+  expect(screen.getByText("workbench")).toBeVisible();
+  fireEvent.click(screen.getByText("Trials for this configuration", { exact: true }));
+  expect(screen.getByRole("link", { name: "Open trial trial-a" })).toHaveAttribute("href", "/trials/trial-a");
+  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "review" } });
+  expect(screen.getByText("490 ms")).toBeVisible();
+  expect(screen.getByText("710 ms")).toBeVisible();
+  expect(screen.queryByRole("table", { name: "Seat measures by task" })).toBeNull();
+  expect(screen.queryByText("271 ms")).toBeNull();
+});
+
+it.each([false, true])("labels the pooled step and keeps it separate from a retained __other__ step (collision: %s)", async (collision) => {
+  const answer = teamRest();
+  const [workflowStep] = answer.board.workflow_steps;
+  const [seat] = answer.board.team_seats;
+  const overflow = collision ? "Other / overflow" : "__other__";
+  const retained = collision ? [{ ...workflowStep, step: "__other__", ttft_p90_ms_median: 760 }] : [];
+  const pooled = { ...workflowStep, step: overflow, ttft_p90_ms_median: 890, is_other: true };
+  const pooledSeat = { step: overflow, trials: 2, ttft_p50_ms_median: 810, is_other: true };
+  answer.board.workflow_steps.push(...retained, pooled);
+  seat.steps.push(pooledSeat);
+  await openTeamRest(answer);
+  fireEvent.click(screen.getByRole("tab", { name: "Member Breakdown" }));
+  fireEvent.change(screen.getByLabelText("Lineup", { exact: true }), { target: { value: configs[0].key } });
+  const step = screen.getByLabelText("Step");
+  expect(within(step).getByRole("option", { name: "Other / overflow" })).toHaveValue(overflow);
+  if (collision) {
+    fireEvent.change(step, { target: { value: "__other__" } });
+    expect(screen.getByText("760 ms")).toBeVisible();
+    expect(screen.queryByText("890 ms")).toBeNull();
+  }
+  fireEvent.change(step, { target: { value: overflow } });
+  expect(screen.getByText("810 ms")).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "Other / overflow" })).getByText("890 ms")).toBeVisible();
+  expect(screen.queryByText("760 ms")).toBeNull();
+});
+
+it("keeps ordinary seat measures when REST aliases tasks and withholds pooled steps", async () => {
+  const answer = teamRest();
+  const board = { ...answer.board, workflow_steps: undefined,
+    team_seats: answer.board.team_seats.map((seat) => ({ ...seat, steps: undefined })) };
+  await openTeamRest({ ...answer, board });
+  fireEvent.click(screen.getByRole("tab", { name: "Member Breakdown" }));
+  fireEvent.change(screen.getByLabelText("Lineup", { exact: true }), { target: { value: configs[0].key } });
+  expect(screen.getByText("271 ms")).toBeVisible();
+  expect(screen.queryByLabelText("Step")).toBeNull();
+});
+
+it("displays the verified team figures from a private authorized grant", async () => {
+  const paths = serve();
+  render(page(fresh()));
+  await opens({ grantView: GRANT_SELECTION });
+  await act(async () => {
+    listenerOf({ grantView: GRANT_SELECTION })({ status: STATUS, parts: teamFirst(), judgeParts: [] }, "complete");
+  });
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  openRoles();
+  await opens({ grantValues: GRANT_SELECTION });
+  await act(async () => {
+    listenerOf({ grantValues: GRANT_SELECTION })({ status: STATUS, parts: [...LATER, STALE_TEAM_PART], judgeParts: [] }, "complete");
+  });
+  expect(screen.getByText("Loading workflow measures…")).toBeVisible();
+  expect(screen.queryByText("999 ms")).toBeNull();
+  await act(async () => {
+    listenerOf({ grantValues: GRANT_SELECTION })({ status: STATUS, parts: [...LATER, TEAM_PART], judgeParts: [] }, "complete");
+  });
+  expect(await screen.findByText("271 ms")).toBeVisible();
+  expect(paths).toEqual([]);
+});
+
+it("requests the deferred member breakdown again when returning to its group", async () => {
+  const paths = serve();
+  const client = fresh();
+  const another = { ...SHARED, groupId: "22222222-2222-4222-8222-222222222222" };
+  const otherSelection = { ...SELECTION, groupId: another.groupId };
+  const ownValues = { publicValues: SELECTION };
+  const { rerender } = render(page(client, SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", teamFirst());
+  await screen.findByRole("tab", { name: "Member Breakdown" });
+  fireEvent.click(screen.getByRole("tab", { name: "Member Breakdown" }));
+  const former = await opens(ownValues);
+  expect(screen.getByText("Loading workflow measures…")).toBeVisible();
+
+  rerender(page(client, another));
+  await opens({ publicView: otherSelection });
+  await act(async () => {
+    listenerOf({ publicView: otherSelection })({ status: STATUS, parts: VIEW, judgeParts: [] }, "complete");
+  });
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  near(byTask());
+  await opens({ publicValues: otherSelection });
+
+  rerender(page(client, SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", teamFirst());
+  expect(await screen.findByRole("tab", { name: "Member Breakdown", selected: true })).toBeVisible();
+  expect(listenerOf(ownValues)).not.toBe(former);
+  await grants("publicValues", [...LATER, TEAM_PART]);
+  expect(await screen.findByLabelText("Seat")).toHaveValue("reviewer");
+  expect(paths).toEqual([]);
+});
+
+it("omits shell measures when role appearances mix known and unknown CLIs", async () => {
+  const answer = teamRest();
+  const [known, other] = answer.board.team_roles.appearances;
+  const appearances = [
+    { ...known, read_edit_ratio: 2, tool_mix: { read: 0.6, edit: 0.4 } },
+    { ...other, cli: null, read_edit_ratio: 1, tool_mix: { read: 0.5, edit: 0.5 } },
+  ];
+  const board = { ...answer.board, team_roles: { ...answer.board.team_roles, appearances } };
+  await openTeamRest({ ...answer, board });
+  openRoles();
+  fireEvent.change(screen.getByLabelText("Measures"), { target: { value: "Behaviour" } });
+  const table = screen.getByRole("table", { name: "All Appearances" });
+  expect(within(table).getByRole("columnheader", { name: "Tool mix · edit" })).toBeVisible();
+  expect(within(table).queryByRole("columnheader", { name: "Read-to-edit ratio" })).toBeNull();
+  expect(within(table).queryByRole("columnheader", { name: "Tool mix · read" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Harness"), { target: { value: "codex" } });
+  expect(within(table).getByRole("columnheader", { name: "Read-to-edit ratio" })).toBeVisible();
+  expect(within(table).getByRole("columnheader", { name: "Tool mix · read" })).toBeVisible();
 });

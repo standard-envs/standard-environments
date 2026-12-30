@@ -3,7 +3,7 @@ import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
 import openingParts from "@/components/analyze-board/fixtures/first-view-parts.json";
 import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked } from "./analyze-board";
-import { viewPartsDigest, wholePartsDigest } from "./board-parts";
+import { laterDigest, teamLaterDigest, viewPartsDigest, wholePartsDigest } from "./board-parts";
 import { CustomBenchmarkRequestError } from "./custom-benchmarks-client";
 import { DatasetRequestError } from "./dataset-client";
 import { apiUrl } from "./test-support";
@@ -60,6 +60,19 @@ it("reads a board whose row has no effort label, as the API writes for a row wit
   const [first, ...rest] = stored.configurations;
   const board = { ...stored, configurations: [{ ...first, effort: null, effort_label: null }, ...rest] };
   expect(boardSchema.safeParse(board).success).toBe(true);
+});
+
+it("keeps unknown runtime drift on the roster and on stored seat rollups", () => {
+  const [first, ...rest] = stored.configurations;
+  const team = {
+    lineup_digest: "review-team", lineup_label: "Review team", launcher: "team", n_seats: 1,
+    seats: { reviewer: { role: "Reviewer", labels: {}, cli: "codex", model: "openai/gpt-test", reasoning: null, drifted: null } },
+  };
+  const teamSeats = [{ config: first.key, seat_name: "reviewer", role: "Reviewer", labels: {}, drifted: null, ttft_trials: 1 }];
+  const roster = boardSchema.safeParse({ ...stored, configurations: [{ ...first, team }, ...rest] });
+  const seats = boardSchema.safeParse({ ...stored, team_seats: teamSeats });
+  expect.soft(roster.data?.configurations[0].team?.seats.reviewer.drifted, "roster drift").toBeNull();
+  expect.soft(seats.data?.team_seats?.[0].drifted, "seat rollup drift").toBeNull();
 });
 
 /** The stored board with a sector section whose one term carries *extra*, the fields the API has written on it. */
@@ -225,4 +238,17 @@ it("computes synchronous v1 digests for first-view boards and w1 hashes for lega
   const movedField = parts.map((p, i) => (i === fieldAt ? { ...p, digest: "changed-field" } : p));
   expect(wholePartsDigest(movedField, judge), "CHANGED_TASK_FIELD").not.toBe(w1);
   expect(wholePartsDigest([...parts, { part: '["tool_names","c0"]', digest: "t1" }], judge), "CHANGED_TOOL_NAMES").not.toBe(w1);
+});
+
+it("matches the separate Python digests across every deferred team section", async () => {
+  const teamParts = [
+    { part: '["team_roles"]', digest: "role", content: {} },
+    { part: '["team_seats"]', digest: "seat", content: [] },
+    { part: '["team_seat_tasks"]', digest: "task", content: [] },
+  ];
+  const withTeam = [...teamParts, ...openingParts];
+  const withSteps = [{ part: '["workflow_steps"]', digest: "step", content: [] }, ...withTeam];
+  expect(await laterDigest(withSteps)).toBe("52a4bf75adf610e84aea7b3b4c3e004dc360f2e32f9a94cf58970564cfbb994c");
+  expect(await teamLaterDigest(withTeam)).toBe("319a5b26528db236936657a12022d68d26f0908f71bb04d993552e7dc86ec23e");
+  expect(await teamLaterDigest(withSteps)).toBe("d4512313e4b179f58ddfea0fa94e58f7e897bf45a5b65896c971219542d04f85");
 });

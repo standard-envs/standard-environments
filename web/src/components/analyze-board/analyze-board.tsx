@@ -16,6 +16,9 @@ import { ChartKey, chip, Figure, NoValue, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
 import { LaterLine, LaterValues } from "./later-values";
+import { AnalyzeRoster, WorkflowTabs, type WorkflowView } from "./team-comparison-chrome";
+import { TeamMemberBreakdown } from "./team-member-breakdown";
+import { TeamRoleViability } from "./team-role-viability";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { afterCurrentQueryReads, liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
@@ -430,7 +433,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const holding = !!firstView && kept?.key === keptKey && hasTaskValues(kept.read.board);
   if (holding && asked !== keptKey) setAsked(keptKey);
   const wanted = !!firstView && (holding || asked === keptKey);
-  const later = useZeroLaterParts(source, ids?.board_id, grant ? (grant.channel ?? "public") : false, firstView?.later, wanted);
+  const later = useZeroLaterParts(source, ids?.board_id, grant ? (grant.channel ?? "public") : false, firstView?.later, wanted, firstView?.team_later);
   const full = useMemo(() => {
     if (!live || !firstView) return live;
     return Array.isArray(later) ? withLater(live, later) : undefined;
@@ -548,6 +551,17 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const lineupElement = useRef<HTMLElement>(null);
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
   const stored = data?.board;
+  const team = stored?.workflow_modes?.includes("team") ?? false;
+  const steps = stored?.workflow_modes?.includes("multi_step") ?? false;
+  const workflow = team || steps;
+  const panel = useId();
+  const workflowScope = JSON.stringify([choices?.scope, keptKey, shown?.board_id, team, steps]);
+  const [workflowChoice, setWorkflowChoice] = useState<{ scope: string; view: WorkflowView }>();
+  if (masked && workflowChoice) setWorkflowChoice(undefined);
+  const workflowView = workflow && workflowChoice?.scope === workflowScope ? workflowChoice.view : "comparison";
+  if (workflowView !== "comparison" && stored?.first_view?.team_later && asked !== keptKey) ask();
+  /** Select a workflow panel for the current board and access scope. */
+  const chooseWorkflow = (view: WorkflowView) => setWorkflowChoice({ scope: workflowScope, view });
   const earlyModel = useMemo(() => (early ? buildModel(early.board) : null), [early]);
   const m = useMemo(() => (stored && stored !== early?.board ? buildModel(stored) : earlyModel), [stored, early, earlyModel]);
   const laterValues = useMemo(() => ({ ask, error: laterError, values: m?.hasValues ? m : undefined }), [ask, laterError, m]);
@@ -568,7 +582,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // round yet." unless the board is held, recalculating, stale or failed to refresh, and each draws a line.
   const noRunGroup = !!m && isFullRounds(m) && !m.ids.length;
   const building = (!!ids?.building || status.pending) && !shown && !status.error;
-  const showingBoard = !building && !read.isPending
+  const showingBoard = workflowView === "comparison" && !building && !read.isPending
     && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data && !noRunGroup;
   // Review finding (PR #1463, detached observed nodes) does not hold: the shown Lineup section is
   // unkeyed and stable, and both detail pages keep WorkspaceHeader mounted; a keyed detail change
@@ -628,18 +642,28 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   };
   // An every-effort preset sweeps effort alone, so its run groups agree on every other field.
   const byFamily = new Map<string, string[]>();
-  for (const id of m.ids) { const c = m.cfg[id], k = [c.model, c.provider, c.harness, c.harness_version].join("|"); byFamily.set(k, byFamily.get(k) ?? []); byFamily.get(k)!.push(id); }
+  for (const id of m.ids) {
+    const c = m.cfg[id];
+    if (c.team) continue;
+    const k = [c.model, c.provider, c.harness, c.harness_version].join("|");
+    byFamily.set(k, byFamily.get(k) ?? []); byFamily.get(k)!.push(id);
+  }
   const families = [...byFamily.values()].filter((ids) => new Set(ids.map((id) => m.cfg[id].effort)).size > 1);
   const familyNames = distinguish(families, (ids) => modelShort(m.cfg[ids[0]].model), [(ids) => m.cfg[ids[0]].harness, (ids) => m.cfg[ids[0]].provider, (ids) => m.cfg[ids[0]].harness_version, (ids) => m.cfg[ids[0]].model]);
   /** A family's preset name, adding the agent, provider, version or full model where names collide. */
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
   // Legacy model boards without `full_rounds` may compare incomplete groups; rebuilt boards pick complete ones.
   const legacyModel = m.d.group.kind === "model" && !isFullRounds(m), picked = new Set(legacyModel ? m.compared : m.complete);
+  const substitutions = picking ? (m.d.team_roles?.matched_substitutions ?? []).filter(({ config_a, config_b }) => m.cfg[config_a] && m.cfg[config_b]) : [];
   const presets: [string, string[]][] = [
     [say(m, `Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`), m.order],
     ["Top 3 by reward", m.order.filter((id) => m.compared.includes(id)).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
     [`${legacyModel ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
+    ...substitutions.map(({ config_a, config_b, seat_name }): [string, string[]] => {
+      const role = m.cfg[config_a].team?.seats[seat_name]?.role || seat_name;
+      return [`Vary ${role} · ${m.label[config_a]} / ${m.label[config_b]}`, [config_a, config_b]];
+    }),
     ["Clear", []],
   ];
   // Charts kept while their next build is owed are being recalculated, whatever their own flags said.
@@ -666,8 +690,21 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   };
   // Below the desktop width a closed lineup is one line, saying only how many rows it holds.
   const oneLine = collapsed && narrow;
-  const held = say(m, !lineup.length ? "No run group chosen" : `${lineup.length} run group${lineup.length === 1 ? "" : "s"}`);
-  return <HeldChoices place={choices}><LaterValues value={laterValues}><div className="space-y-5">
+  let selectedLabel = "Lineup";
+  if (team) selectedLabel = stored?.workflow_modes?.includes("mixed") ? "Selected configurations" : "Selected teams";
+  const runGroupCount = lineup.length === 1 ? "1 run group" : `${lineup.length} run groups`;
+  let held = say(m, lineup.length ? runGroupCount : "No run group chosen");
+  let lineupSummary = `${lineup.length} run groups: every chart compares them.`;
+  if (team) {
+    held = `${selectedLabel} (${lineup.length})`;
+    lineupSummary = held;
+  } else {
+    if (!lineup.length) lineupSummary = "No run group chosen: every chart shows every run group, except one set to Lineup.";
+    else if (lineup.length === 1) lineupSummary = "One run group: every chart shows it on its own; press All on a chart to see every run group.";
+    lineupSummary = say(m, lineupSummary);
+  }
+  const addConfigurationLabel = team ? "+ Add configuration" : say(m, "+ Add run group");
+  const boardNotices = <>
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> {m.tasks.length === 1 ? "task" : "tasks"}</span>
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, m.ids.length === 1 ? "run group" : "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
@@ -678,12 +715,15 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
+  </>;
+  const comparison = <div className="space-y-5">
+    {boardNotices}
     {noRunGroup ? null : attention?.(m, read.data.computed_at)}
 
     {noRunGroup ? null : <>
-    <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
+    <section ref={lineupElement} aria-label={selectedLabel} style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
       <div className={`flex justify-between gap-2 ${oneLine ? "items-center" : "items-start"}`}>
-        {oneLine ? <span className="min-w-0 text-sm text-text">{held}</span> : collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
+        {oneLine ? <span className="min-w-0 text-sm text-text">{held}</span> : collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">{selectedLabel}</span>}
         <button type="button" aria-expanded={!collapsed} aria-controls={lineupControls} onClick={toggleCollapsed}
           className="ml-auto flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
           {collapsed ? "Expand lineup" : "Collapse lineup"}
@@ -692,14 +732,21 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
       </div>
       <div id={lineupControls} hidden={collapsed} className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        {lineup.map((id) => <span key={id} className="flex items-center gap-1.5 rounded-full border border-border-soft px-2 py-0.5 text-sm">
-          <i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id)! }} />{m.label[id]}
+        {lineup.map((id) => {
+          const roster = m.cfg[id].team;
+          const Tag = roster ? "div" : "span";
+          return <Tag key={id} className={`flex gap-1.5 border border-border-soft px-2 py-0.5 text-sm ${roster ? "items-start rounded" : "items-center rounded-full"}`}>
+          <i className={`inline-block h-2.5 w-2.5 rounded-sm ${roster ? "mt-1" : ""}`} style={{ background: v.colorOf(id)! }} />
+          {roster ? <AnalyzeRoster team={roster} label={m.label[id]} /> : m.label[id]}
           {m.cfg[id].complete ? null : <small className="text-muted">{m.cfg[id].tasks}/{m.cfg[id].task_count}</small>}
           <button type="button" aria-label={`Remove ${m.label[id]}`} className="text-muted" onClick={() => toggle(id)}>×</button>
-        </span>)}
-        <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>{say(m, "+ Add run group")}</button>
+        </Tag>; })}
+        <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => {
+          setPicking(!picking);
+          if (!picking && stored?.first_view?.team_later) ask();
+        }}>{addConfigurationLabel}</button>
         <button type="button" className="text-sm text-muted underline" onClick={() => setLineup(m.order)}>Select all {Math.min(m.ids.length, limit)}</button>
-        <span className="text-xs text-muted">{say(m, !lineup.length ? "No run group chosen: every chart shows every run group, except one set to Lineup." : lineup.length === 1 ? "One run group: every chart shows it on its own; press All on a chart to see every run group." : `${lineup.length} run groups: every chart compares them.`)} Up to {limit}.</span>
+        <span className="text-xs text-muted">{lineupSummary} Up to {limit}.</span>
         {actions ? <span className="ml-auto flex flex-wrap items-center gap-3">{actions(lineup.map((id) => m.cfg[id]), read.data.computed_at)}</span> : null}
       </div>
       {picking ? <div className="space-y-2">
@@ -748,5 +795,21 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
       </section>)}
     </details> : null}
     </>}
-  </div></LaterValues></HeldChoices>;
+  </div>;
+  const teamPending = !!stored?.first_view?.team_later && !m.hasValues;
+  let display = comparison;
+  if (workflowView !== "comparison") {
+    if (teamPending && laterError) display = <p role="alert" className="text-sm text-warn">Could not load workflow measures: {laterError}</p>;
+    else if (teamPending) display = <p role="status" className="text-sm text-muted">Loading workflow measures…</p>;
+    else if (workflowView === "role") display = <TeamRoleViability key={workflowScope} model={m} />;
+    else display = <TeamMemberBreakdown key={workflowScope} model={m} team={team} steps={steps} />;
+  }
+  return <HeldChoices place={choices}><LaterValues value={laterValues}>
+    {workflow ? <div className="space-y-4">
+      <WorkflowTabs active={workflowView} choose={chooseWorkflow} team={team} panel={panel} />
+      <div id={panel} role="tabpanel" aria-labelledby={`${panel}-tab-${workflowView}`} tabIndex={0} className="space-y-4">
+        {workflowView !== "comparison" && boardNotices}{display}
+      </div>
+    </div> : comparison}
+  </LaterValues></HeldChoices>;
 }

@@ -121,6 +121,8 @@ Its Labels section says when to pick Robotics & Embodied AI and when Engineering
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
+Its Team and multi-step workflows section describes Team Comparison, By Role / Seat Viability, Member Breakdown and Step Breakdown.
+Read a trial explains how the breakdowns link from a configuration to its Trial pages.
 The Analyze guide also says the frontier scatters' reward axis fits their dots and intervals, and where their names stand on a phone (STA-1234).
 Its `analyze-metrics-lineup` and `analyze-metrics-p` paragraphs (STA-1233) cover the lineup before a viewer chooses and a board with no complete round; [`analyze-board.md`](analyze-board.md#reading-a-board) states the rules.
 Its `analyze-metrics-workflow-api` paragraph explains how to match step scores to seat usage and identify overflow in the board API.

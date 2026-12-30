@@ -19,10 +19,17 @@ export const isMatched = (m: Model): boolean => m.d.matched_intervals === true;
     on 2026-12-22 (STA-1218) RandomBench drew 0.67 precision for all 16 groups from 3 of their 362 tasks. */
 export const coversHalf = (n: number, of: number): boolean => of > 0 && 2 * n >= of;
 
-/** Whether *m*'s run groups run more than one harness, or one of them merges several (the API labels it `Mixed (…)`), so a measure
-    each harness records its own way ranks none of them. */
+/** Compare harness identities, keeping an unknown runtime distinct from a known one. */
+export function harnessesDiffer(harnesses: readonly (string | null | undefined)[]): boolean {
+  return new Set(harnesses.map((harness) => harness || null)).size > 1;
+}
+
+/** Whether run groups or their seats differ in harness, including groups labeled `Mixed (…)`. */
 export const mixesHarnesses = (m: Model): boolean =>
-  new Set(m.ids.map((id) => m.cfg[id].harness)).size > 1 || m.ids.some((id) => m.cfg[id].harness.startsWith("Mixed ("));
+  harnessesDiffer(m.ids.flatMap((id) => {
+    const c = m.cfg[id], clis = Object.values(c.team?.seats ?? {}).map((seat) => seat.cli);
+    return clis.length ? clis : [c.harness];
+  })) || m.ids.some((id) => m.cfg[id].harness.startsWith("Mixed ("));
 
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's reward dimensions carry no entry: they show under the grader's names. */
@@ -130,8 +137,8 @@ export function distinguish<T>(items: readonly T[], base: (item: T) => string, p
 }
 
 /** Model and effort, the name a run group goes by on the board. */
-export function labelFor(c: { model: string; effort: string | null; effort_label?: string | null }): string {
-  return [modelShort(c.model), effortName(c.effort, c.effort_label)].filter(Boolean).join(" ");
+export function labelFor(c: Pick<BoardConfiguration, "model" | "effort" | "effort_label" | "team">): string {
+  return c.team?.lineup_label || [modelShort(c.model), effortName(c.effort, c.effort_label)].filter(Boolean).join(" ");
 }
 
 /** An effort as the board names it: a known level as is, a default by the level it ran at (`shown`, else the shared label), any other as thinking. */
@@ -213,16 +220,16 @@ export function say(m: Model, text: string): string {
 function buildUprightLabels(ids: readonly string[], cfg: Record<string, BoardConfiguration>): Record<string, readonly [string, string]> {
   const shortModels = new Map<string, Set<string>>();
   for (const id of ids) {
-    const short = modelShort(cfg[id].model);
+    const short = cfg[id].team?.lineup_label || modelShort(cfg[id].model);
     const set = shortModels.get(short) ?? new Set<string>();
     set.add(cfg[id].model);
     shortModels.set(short, set);
   }
   const line1 = new Map(ids.map((id) => {
-    const m = cfg[id].model, s = modelShort(m);
-    return [id, (shortModels.get(s)?.size ?? 0) > 1 ? m : s] as const;
+    const { model, team } = cfg[id], short = team?.lineup_label || modelShort(model);
+    return [id, team?.lineup_label || ((shortModels.get(short)?.size ?? 0) > 1 ? model : short)] as const;
   }));
-  const meta = new Map(ids.map((id) => [id, [cfg[id].harness, effortName(cfg[id].effort, cfg[id].effort_label)].filter(Boolean)]));
+  const meta = new Map(ids.map((id) => [id, cfg[id].team ? [] : [cfg[id].harness, effortName(cfg[id].effort, cfg[id].effort_label)].filter(Boolean)]));
   let buckets = new Map<string, string[]>();
   for (const id of ids) {
     const key = `${line1.get(id)}\0${meta.get(id)!.join(" · ")}`;
