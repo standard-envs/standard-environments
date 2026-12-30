@@ -112,6 +112,14 @@ class _AnalysisAmbiguousError(ValueError):
     pass
 
 
+class _ArtifactRefError(ValueError):
+    """A validation failure tied to one artifact reference."""
+
+    def __init__(self, message: str, artifact_ref: str | None) -> None:
+        super().__init__(message)
+        self.artifact_ref = artifact_ref
+
+
 @dataclass(frozen=True, slots=True)
 class CliRunInventory:
     datasets: tuple[DatasetRunInventory, ...]
@@ -804,27 +812,43 @@ def _analysis_indexes(
     singular = run.get("analyze_job")
     plural = run.get("analyze_jobs")
     if singular is not None and plural is not None:
-        raise ValueError("accepted run has both analyze_job and analyze_jobs")
+        raise _ArtifactRefError(
+            "accepted run has both analyze_job and analyze_jobs",
+            singular if isinstance(singular, str) else None,
+        )
     if singular is not None:
         values: list[object] = [singular]
     elif isinstance(plural, list) and plural:
         values = list(plural)
     else:
-        raise ValueError("accepted run has no exact analyzer job reference")
-    if any(not isinstance(value, str) for value in values):
-        raise ValueError("analyzer job references must be strings")
-    if len(values) != len(set(cast(list[str], values))):
-        raise ValueError("analyzer job references must be unique")
-    trial_ids: set[UUID] = set()
-    return tuple(
-        _analysis_index(
-            jobs_root,
-            value,
-            selection=selection,
-            trial_ids=trial_ids,
+        raise _ArtifactRefError(
+            "accepted run has no exact analyzer job reference", None
         )
-        for value in values
-    )
+    if any(not isinstance(value, str) for value in values):
+        raise _ArtifactRefError(
+            "analyzer job references must be strings",
+            singular if isinstance(singular, str) else None,
+        )
+    if len(values) != len(set(cast(list[str], values))):
+        raise _ArtifactRefError(
+            "analyzer job references must be unique",
+            singular if isinstance(singular, str) else None,
+        )
+    trial_ids: set[UUID] = set()
+    indexes: list[_AnalysisIndex] = []
+    for value in values:
+        try:
+            indexes.append(
+                _analysis_index(
+                    jobs_root,
+                    value,
+                    selection=selection,
+                    trial_ids=trial_ids,
+                )
+            )
+        except (OSError, ValueError) as exc:
+            raise _ArtifactRefError(str(exc), cast(str, value)) from exc
+    return tuple(indexes)
 
 
 def _agent_and_model(payload: Mapping[str, Any]) -> tuple[str, str]:
@@ -1124,12 +1148,15 @@ def _inventory_dataset(
             selection=selection,
         )
     except (OSError, ValueError) as exc:
+        artifact_ref = job_ref if "job_ref" in locals() else None
+        if isinstance(exc, _ArtifactRefError):
+            artifact_ref = exc.artifact_ref
         return None, [
             InventoryIssue(
                 dataset_id,
                 "run_evidence_invalid",
                 str(exc),
-                job_ref if "job_ref" in locals() else None,
+                artifact_ref,
             )
         ]
 
