@@ -64,6 +64,7 @@ async def lifecycle(monkeypatch, tmp_path):
             registry=SimpleNamespace(smoke_proof_seed=None),
         ),
         gateway_route_lifecycle=None,
+        litellm_proxy=None,
     )
     service = _LifecycleService(
         _services=services,
@@ -1284,14 +1285,25 @@ async def test_relay_lapse_consumer_exit_stops_worker(lifecycle, monkeypatch):
         await asyncio.wait_for(main.run(), 2)
 
 
-@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+@pytest.mark.parametrize(
+    ("scope", "starts", "gateway_id"),
+    [
+        ("control", True, None),
+        ("control", True, "http://gateway.test"),
+        ("shared", False, "http://gateway.test"),
+    ],
+)
 async def test_agent_verdict_rows_are_served_by_the_control_worker(
-    lifecycle, monkeypatch, scope, starts
+    lifecycle, monkeypatch, scope, starts, gateway_id
 ):
-    """Only a control worker rebuilds stored verdicts, with the worker's own reads."""
+    """Only a control worker rebuilds verdicts, with its configured gateway address."""
     lifecycle.settings.serves = [scope]
+    lifecycle.services.litellm_proxy = (
+        SimpleNamespace(base_url=gateway_id) if gateway_id is not None else None
+    )
     started = asyncio.Event()
     startup_complete = asyncio.Event()
+    observed: dict[str, object] = {}
 
     def started_up(*_args):
         """Mark that the worker reached the end of its startup."""
@@ -1300,14 +1312,8 @@ async def test_agent_verdict_rows_are_served_by_the_control_worker(
     lifecycle.service.watch_supervisors.side_effect = started_up
 
     async def consume(factory, stop, **reads):
-        """Check the injected reads and remain alive until worker shutdown."""
-        assert factory is lifecycle.sessionmaker
-        assert reads == {
-            "catalogs": lifecycle.service.model_catalogs,
-            "settings": lifecycle.services.settings,
-            "model_catalogs": lifecycle.api.credential_model_catalogs,
-            "gateway_available": False,
-        }
+        """Record the injected reads and remain alive until shutdown."""
+        observed.update(factory=factory, **reads)
         started.set()
         await stop.wait()
 
@@ -1321,6 +1327,14 @@ async def test_agent_verdict_rows_are_served_by_the_control_worker(
         await asyncio.wait_for(startup_complete.wait(), 2)
         if starts:
             await asyncio.wait_for(started.wait(), 2)
+            assert observed == {
+                "factory": lifecycle.sessionmaker,
+                "catalogs": lifecycle.service.model_catalogs,
+                "settings": lifecycle.services.settings,
+                "model_catalogs": lifecycle.api.credential_model_catalogs,
+                "gateway_available": False,
+                "gateway_id": gateway_id,
+            }
         else:
             consumer.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
