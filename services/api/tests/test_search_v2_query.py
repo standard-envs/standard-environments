@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import Task
 from ge_api.services.search_v2_build import store_search_v2_snapshot
 from ge_api.services.search_v2_projection import (
     BenchmarkMembershipEdge,
@@ -130,40 +131,79 @@ def _sessions(
     sessions = MagicMock()
     session = MagicMock(spec=AsyncSession)
     sessions.return_value.__aenter__.return_value = session
-    session.scalars.return_value = [p.dataset_id for p in parents]
-    revision = MagicMock()
-    revision.one.return_value = (7, access)
-    pins = MagicMock()
-    pins.all.return_value = [
-        SimpleNamespace(
-            dataset_id=UUID(int=parent),
-            task_id=rows[index].task_id,
-            task_digest=rows[index].digest,
-            ordinal=i,
-        )
-        for i, (parent, index) in enumerate(edges)
-    ]
-    tasks = MagicMock()
-    tasks.all.return_value = rows
-    runtime = MagicMock()
-    runtime.tuples.return_value = [
-        (UUID(int=i), "studio", f"sample-{i}", 2, seconds, seconds, 0, None, None)
-        for i, seconds in (medians or {}).items()
-    ]
+    current = {p.dataset_id for p in parents}
+    memberships = {
+        row.task_id: {UUID(int=p) for p, i in edges if rows[i].task_id == row.task_id}
+        & current
+        for row in rows
+    }
+
+    def scalars(statement: sa.Select[Any]) -> list[UUID]:
+        """Supply the viewer's additional tasks or the current publications."""
+        if "task_id" in statement.selected_columns:
+            return [
+                row.task_id
+                for row in rows
+                if row.visibility is TaskVisibility.PRIVATE
+                and not row.is_community_member
+            ]
+        return list(current.intersection(_uuid_arrays(statement)[0]))
 
     def execute(statement: sa.Select[Any] | sa.TextClause) -> MagicMock | None:
-        """Resolve each result independently of which optional reads ran."""
+        """Restrict evidence and runtime rows to the requested IDs."""
         if isinstance(statement, sa.TextClause):
             return None
+        result = MagicMock()
         columns = statement.selected_columns
-        if "task_digest" in columns:
-            return pins
-        if "document" in columns:
-            return tasks
-        if "start" in columns:
-            return runtime
-        return revision
+        if "visible_count" in columns:
+            result.tuples.return_value.all.return_value = [
+                (parent, sum(parent in pins for pins in memberships.values()))
+                for parent in _uuid_arrays(statement)[0]
+            ]
+        elif "document" in columns:
+            ids = _uuid_arrays(statement)[0]
+            scope = {
+                v for v in statement.compile().params.values() if isinstance(v, UUID)
+            }
+            records = []
+            for row in rows:
+                if row.task_id not in ids:
+                    continue
+                if "dataset_ids" in columns:
+                    pins = memberships[row.task_id] & (scope or current)
+                    if pins:
+                        records.append(
+                            SimpleNamespace(**vars(row), dataset_ids=list(pins))
+                        )
+                elif row.superseded_by_task_id is None or not any(
+                    isinstance(clause, sa.ColumnElement)
+                    and clause.compare(Task.superseded_by_task_id.is_(None))
+                    for clause in sa.sql.visitors.iterate(statement.whereclause)
+                ):
+                    records.append(row)
+            result.all.return_value = records
+        elif "start" in columns:
+            ids = _uuid_arrays(statement)[0]
+            result.tuples.return_value = [
+                (
+                    UUID(int=i),
+                    "studio",
+                    f"sample-{i}",
+                    2,
+                    seconds,
+                    seconds,
+                    0,
+                    None,
+                    None,
+                )
+                for i, seconds in (medians or {}).items()
+                if UUID(int=i) in ids
+            ]
+        else:
+            result.one.return_value = (7, access)
+        return result
 
+    session.scalars.side_effect = scalars
     session.execute.side_effect = execute
     return sessions
 
@@ -547,3 +587,89 @@ async def test_direct_score_then_share_then_best_member(tmp_path: Path) -> None:
     assert [
         hit.dataset_id.int for hit in page.items if isinstance(hit, BenchmarkHit)
     ] == [2, 1, 5, 6, 4, 3]
+
+
+async def test_only_candidates_load_with_live_parent_totals(tmp_path: Path) -> None:
+    """Unmatched pins affect live totals without travelling through the collector."""
+    parents = (_parent(1, "mail"), _parent(2, "tools"), _parent(3, "other"))
+    rows = [
+        _row(10, "mail", app_slugs=["inbox"]),
+        _row(11, "calendar"),
+        _row(12, "maps"),
+        _row(13, "news"),
+    ]
+    edges = [(1, 1), (2, 0), (2, 0), (2, 2), (3, 3)]
+    sessions = _sessions(parents, rows, edges)
+    async with _pair(tmp_path, parents, rows, edges) as holder:
+        page = await query_search_v2(
+            holder,
+            sessions,
+            SearchV2Query(SearchSurface.BENCHMARK, q="mail"),
+            principal=None,
+            limit=5,
+            signing_key=b"synthetic",
+        )
+    assert [
+        (hit.dataset_id.int, hit.matching_task_count, hit.visible_member_count)
+        for hit in page.items
+        if isinstance(hit, BenchmarkHit)
+    ] == [(1, 0, 1), (2, 1, 2)]
+    assert page.facets["apps"] == {"inbox": 1}
+    session = sessions.return_value.__aenter__.return_value
+    for call in session.scalars.await_args_list:
+        assert _uuid_arrays(call.args[0]) == [[UUID(int=1)]]
+    for call in session.execute.await_args_list:
+        statement = call.args[0]
+        if isinstance(statement, sa.Select):
+            if "start" in statement.selected_columns:
+                assert ["audience:public"] in statement.compile().params.values()
+            if "dataset_ids" in statement.selected_columns:
+                # The pin join already restricts the outer task scan.
+                assert not any(
+                    isinstance(node, sa.BindParameter) and node.value == [UUID(int=10)]
+                    for node in sa.sql.visitors.iterate(statement.whereclause)
+                )
+            assert "task_digest" not in statement.selected_columns
+            for ids in _uuid_arrays(statement):
+                assert set(ids) <= {UUID(int=i) for i in (1, 2, 10)}
+
+
+def _uuid_arrays(statement: sa.Select[Any]) -> list[list[UUID]]:
+    """Extract the UUID lists bound by the real collector."""
+    return [
+        value
+        for value in statement.compile().params.values()
+        if isinstance(value, list) and value and isinstance(value[0], UUID)
+    ]
+
+
+async def test_batches_share_scores_and_viewer_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A private hit in another batch still contributes to IDF and runtime facets."""
+    monkeypatch.setattr("ge_api.services.search_v2_query.QUERY_TASK_BATCH_SIZE", 1)
+    rows = [
+        _row(10, "mail"),
+        _row(11, "post", summary="mail", visibility=TaskVisibility.PRIVATE),
+    ]
+    sessions = _sessions((), rows, [], medians={10: 3, 11: 7})
+    async with _pair(tmp_path, (), rows[:1], []) as holder:
+        page = await query_search_v2(
+            holder,
+            sessions,
+            SearchV2Query(SearchSurface.TASK, q="mail"),
+            principal=Principal(user_id="a", role=Role.CONTRIBUTOR),
+            limit=1,
+            signing_key=b"synthetic",
+        )
+    assert page.total == 2 and page.next_cursor
+    assert page.facets["runtime"] == {3: 1, 7: 1}
+    assert _tasks(page)[0].score == pytest.approx(5.54517744448)
+    session = sessions.return_value.__aenter__.return_value
+    for call in session.execute.await_args_list:
+        if isinstance(statement := call.args[0], sa.Select):
+            if "start" in statement.selected_columns:
+                assert ["audience:public", "audience:signed_in", "bench:open"] in (
+                    statement.compile().params.values()
+                )
+            assert all(len(ids) == 1 for ids in _uuid_arrays(statement))

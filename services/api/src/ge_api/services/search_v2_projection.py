@@ -1295,9 +1295,11 @@ def project_membership_edge(
     )
 
 
-def _active_task_assignments() -> sa.Subquery:
+def _active_task_assignments(
+    task_ids: sa.BindParameter[list[UUID]] | None,
+) -> sa.Subquery:
     """Active controlled taxonomy assignments grouped by `task_id`."""
-    return (
+    statement = (
         sa.select(
             TaskTaxonomyAssignment.task_id,
             sa.func.array_agg(
@@ -1308,8 +1310,10 @@ def _active_task_assignments() -> sa.Subquery:
         )
         .where(TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version)
         .group_by(TaskTaxonomyAssignment.task_id)
-        .subquery("search_v2_assignments")
     )
+    if task_ids is not None:
+        statement = statement.where(TaskTaxonomyAssignment.task_id == sa.any_(task_ids))
+    return statement.subquery("search_v2_assignments")
 
 
 def current_benchmark_snapshot_query(
@@ -1371,10 +1375,15 @@ def current_membership_snapshot_query(
     )
 
 
-def task_snapshot_query(*, principal: Principal | None = None) -> sa.Select[Any]:
+def task_snapshot_query(
+    *,
+    principal: Principal | None = None,
+    assignment_task_ids: sa.BindParameter[list[UUID]] | None = None,
+) -> sa.Select[Any]:
     """Read-only SQL query for visible task versions and matching metadata."""
     return _task_query(
         visible_to(principal),
+        assignment_task_ids=assignment_task_ids,
         community=public_member() if principal is not None else sa.literal(False),
         fork=returned_fork() if principal is not None else sa.literal(False),
     )
@@ -1385,9 +1394,10 @@ def _task_query(
     *,
     community: sa.ColumnElement[bool],
     fork: sa.ColumnElement[bool],
+    assignment_task_ids: sa.BindParameter[list[UUID]] | None = None,
 ) -> sa.Select[Any]:
     """Join task versions to metadata and taxonomy under the supplied access rules."""
-    assignments = _active_task_assignments()
+    assignments = _active_task_assignments(assignment_task_ids)
     return (
         sa.select(
             Task.task_id,

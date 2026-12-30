@@ -1,0 +1,6 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-query-scale"
+  at: "2026-12-30T18:27:35.513541Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder note and builder services for catalog search, Search v2, task_snapshot_query, query_search_v2 and task_run_times. Read the linked search and timing sections and checked builder imports and runtime calls. Did not reread the rest of the note or exercise the builder."

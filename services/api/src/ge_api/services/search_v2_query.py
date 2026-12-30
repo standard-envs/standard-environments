@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from fractions import Fraction
+from itertools import batched
 from typing import Any, Literal
 from uuid import UUID
 
@@ -16,12 +17,14 @@ import tantivy
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
+from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import Task
 from ge_api.services.dataset_filters import (
     controlled_filter_keys,
     current_publication_ids,
 )
 from ge_api.services.run_visibility import account_run_keys, audience_keys
+from ge_api.services.search_metrics_rollup import QUERY_TASK_BATCH_SIZE
 from ge_api.services.search_v2_projection import (
     SEARCH_V2_FIELD_REGISTRY,
     FieldRole,
@@ -188,54 +191,73 @@ def _task_candidates(
 
 
 def _direct_fields(
-    index: tantivy.Index, parsed: ParsedSearchQuery, allowed: set[UUID]
+    index: tantivy.Index, parsed: ParsedSearchQuery, dataset_id: UUID | None
 ) -> dict[UUID, dict[str, str]]:
-    """Read normalized Benchmark fields for direct matches still current."""
+    """Read normalized Benchmark fields for direct candidates in scope."""
     return {
         key: {
             field.name: str(doc.get_first(field.name) or "")
             for field in _TEXT[SearchSurface.BENCHMARK]
         }
         for key, doc in _index_matches(index, SearchSurface.BENCHMARK, parsed, {})
-        if key in allowed
+        if dataset_id is None or key == dataset_id
     }
 
 
-async def _memberships(
-    session: AsyncSession, principal: Principal | None, dataset_id: UUID | None
-) -> _Members:
-    """Include current publications with zero visible members for direct matches."""
-    current = set(await session.scalars(current_publication_ids()))
-    if dataset_id is not None:
-        current.intersection_update((dataset_id,))
-    members: _Members = {key: set() for key in current}
-    if members:
-        pins = await session.execute(
-            current_membership_snapshot_query(
-                principal=principal, dataset_ids=list(current)
-            )
+async def _visible_counts(
+    session: AsyncSession, principal: Principal | None, parents: set[UUID]
+) -> dict[UUID, int]:
+    """Count distinct visible versions including members that missed the query."""
+    counts: dict[UUID, int] = {}
+    for batch in batched(parents, QUERY_TASK_BATCH_SIZE):
+        pins = (
+            current_membership_snapshot_query(principal=principal, dataset_ids=batch)
+            .order_by(None)
+            .subquery()
         )
-        for row in pins.all():
-            if row.dataset_id in members:
-                members[row.dataset_id].add((row.task_id, row.task_digest))
-    return members
+        statement = sa.select(
+            pins.c.dataset_id,
+            sa.func.count(pins.c.task_id.distinct()).label("visible_count"),
+        ).group_by(pins.c.dataset_id)
+        counts.update((await session.execute(statement)).tuples().all())
+    return counts
 
 
 async def _authorized_rows(
     session: AsyncSession,
     principal: Principal | None,
-    candidates: set[_TaskKey],
-    pins: set[_TaskKey] | None,
+    batch: tuple[UUID, ...],
+    query: SearchV2Query,
 ) -> Sequence[sa.Row[Any]]:
-    """Load current evidence under visible_to, including viewer-only versions."""
-    shared = Task.task_id == sa.any_(uuid_array(key for key, _ in candidates))
-    # The shared writer excludes versions outside its anonymous and Community sets.
-    if principal is not None:
-        shared = sa.or_(shared, ~sa.or_(visible_to(None), public_member()))
-    statement = task_snapshot_query(principal=principal).where(shared)
-    if pins is not None:
+    """Read a candidate batch with exact current pins for publication searches."""
+    ids = uuid_array(batch)
+    statement = task_snapshot_query(principal=principal, assignment_task_ids=ids)
+    if query.surface is SearchSurface.BENCHMARK or query.dataset_id is not None:
+        # The pin join scopes tasks. A second ANY here made PostgreSQL's generic
+        # plan compare 25 million pairs per 5,000 candidates on 2026-12-30.
+        pins = (
+            current_membership_snapshot_query(principal=principal)
+            .order_by(None)
+            .where(Membership.task_id == sa.any_(ids))
+        )
+        if query.dataset_id is not None:
+            pins = pins.where(Membership.dataset_id == query.dataset_id)
+        groups = (
+            pins.with_only_columns(
+                Membership.task_id,
+                sa.func.array_agg(Membership.dataset_id.distinct()).label(
+                    "dataset_ids"
+                ),
+            )
+            .group_by(Membership.task_id)
+            .subquery()
+        )
+        statement = statement.join(
+            groups, groups.c.task_id == Task.task_id
+        ).add_columns(groups.c.dataset_ids)
+    else:
         statement = statement.where(
-            Task.task_id == sa.any_(uuid_array(key for key, _ in pins))
+            Task.task_id == sa.any_(ids), Task.superseded_by_task_id.is_(None)
         )
     return (await session.execute(statement)).all()
 
@@ -323,19 +345,13 @@ class _Match:
 def _matching_tasks(
     rows: Sequence[sa.Row[Any]],
     candidates: set[_TaskKey],
-    pins: set[_TaskKey] | None,
+    members: _Members | None,
     parsed: ParsedSearchQuery,
     selected: dict[str, tuple[str, ...]],
 ) -> dict[_TaskKey, _Match]:
     """Verify indexed versions and test viewer-only tasks on the same axes."""
     matches = {}
     for row in rows:
-        key = (row.task_id, row.digest)
-        if pins is not None:
-            if key not in pins:
-                continue
-        elif row.superseded_by_task_id is not None:
-            continue
         doc = project_task_doc(
             row,
             metadata_document=row.document,
@@ -355,6 +371,9 @@ def _matching_tasks(
         )
         if evidence is not None:
             matches[doc.key] = _Match(evidence, values)
+            if members is not None:
+                for parent in row.dataset_ids:
+                    members.setdefault(parent, set()).add(doc.key)
     return matches
 
 
@@ -367,6 +386,22 @@ def _in_range(query: SearchV2Query, runtime: RunTimes | None) -> bool:
         return False
     seconds = runtime.median_seconds
     return (low is None or low <= seconds) and (high is None or seconds <= high)
+
+
+def _filter_runtime(
+    query: SearchV2Query,
+    matches: dict[_TaskKey, _Match],
+    members: _Members,
+    times: dict[UUID, RunTimes],
+) -> None:
+    """Drop out-of-range tasks and their empty groups before counting or scoring."""
+    for key in list(matches):
+        if not _in_range(query, times.get(key[0])):
+            del matches[key]
+    for parent, keys in list(members.items()):
+        keys.intersection_update(matches)
+        if not keys:
+            del members[parent]
 
 
 def _count_facets(
@@ -405,34 +440,33 @@ def _title_tier(
 
 def _benchmarks(
     members: _Members,
+    counts: dict[UUID, int],
     fields: dict[UUID, dict[str, str]],
     parsed: ParsedSearchQuery,
-    filtered: bool,
     matches: dict[_TaskKey, _Match],
     scores: dict[_TaskKey, float],
     times: dict[UUID, RunTimes],
     facets: _Facets,
 ) -> list[_Hit]:
     """Rank publications by their strongest evidence and visible matching share."""
-    groups = {parent: keys.intersection(matches) for parent, keys in members.items()}
     direct = {
         parent: evidence
         for parent, values in fields.items()
-        if (not filtered or groups[parent])
+        if parent in members
         and (evidence := _evidence(SearchSurface.BENCHMARK, parsed, values, {}))
         is not None
     }
     direct_scores = _scores(SearchSurface.BENCHMARK, direct)
     ranks: dict[UUID, tuple[int, float, Fraction, float, UUID]] = {}
     hits: dict[UUID, BenchmarkHit] = {}
-    for parent, keys in groups.items():
+    for parent, keys in members.items():
         if parent in direct:
             tier, reason = _title_tier(fields[parent], parsed, direct[parent])
         elif keys:
             tier, reason = 4, MatchReason("member")
         else:
             continue
-        total = len(members[parent])
+        total = counts.get(parent, 0)
         share = Fraction(len(keys), total) if total else Fraction(0)
         best = max((scores[key] for key in keys), default=0.0)
         ranks[parent] = (tier, -direct_scores.get(parent, 0.0), -share, -best, parent)
@@ -445,24 +479,19 @@ def _rank(
     query: SearchV2Query,
     parsed: ParsedSearchQuery,
     members: _Members,
+    counts: dict[UUID, int],
     fields: dict[UUID, dict[str, str]],
-    candidates: dict[_TaskKey, _Match],
+    matches: dict[_TaskKey, _Match],
     times: dict[UUID, RunTimes],
 ) -> tuple[list[_Hit], _Facets]:
     """Reduce the same qualifying task set into either result surface."""
-    matches = {
-        key: match
-        for key, match in candidates.items()
-        if _in_range(query, times.get(key[0]))
-    }
     scores = _scores(
         SearchSurface.TASK, {key: m.evidence for key, m in matches.items()}
     )
     facets: _Facets = {axis: {} for axis in (*_AXES, "runtime")}
     if query.surface is SearchSurface.BENCHMARK:
-        filtered = bool(_selections(query)) or not _in_range(query, None)
         return _benchmarks(
-            members, fields, parsed, filtered, matches, scores, times, facets
+            members, counts, fields, parsed, matches, scores, times, facets
         ), facets
 
     hits: list[_Hit] = []
@@ -558,32 +587,58 @@ async def query_search_v2(
             revision = await pair.read_revision(session)
             context = _cursor_context(normalized, principal, revision, signing_key)
             resume = _resume(cursor, context)
-            members: _Members = {}
-            pins: set[_TaskKey] | None = None
-            if query.surface is SearchSurface.BENCHMARK or query.dataset_id is not None:
-                members = await _memberships(session, principal, query.dataset_id)
-                pins = {key for group in members.values() for key in group}
             candidates = await shielded_thread(
                 _task_candidates, pair.task, parsed, selected
             )
-            rows = await _authorized_rows(session, principal, candidates, pins)
-            matches = await shielded_thread(
-                _matching_tasks, rows, candidates, pins, parsed, selected
-            )
-            times = await task_run_times(
-                session,
-                [key[0] for key in matches],
-                run_keys=audience_keys(None)
-                if principal is None
-                else account_run_keys(),
-            )
-        fields = (
-            await shielded_thread(_direct_fields, pair.benchmark, parsed, set(members))
-            if query.surface is SearchSurface.BENCHMARK
-            else {}
-        )
+            task_ids = {key for key, _ in candidates}
+            if principal is not None:
+                # Read the complement of the shared writer's scope once per request.
+                private = sa.select(Task.task_id).where(
+                    visible_to(principal), ~sa.or_(visible_to(None), public_member())
+                )
+                task_ids.update(await session.scalars(private))
+            members: _Members = {}
+            matches: dict[_TaskKey, _Match] = {}
+            benchmarks = query.surface is SearchSurface.BENCHMARK
+            for batch in batched(task_ids, QUERY_TASK_BATCH_SIZE):
+                rows = await _authorized_rows(session, principal, batch, query)
+                matches.update(
+                    await shielded_thread(
+                        _matching_tasks,
+                        rows,
+                        candidates,
+                        members if benchmarks else None,
+                        parsed,
+                        selected,
+                    )
+                )
+            run_keys = audience_keys(None) if principal is None else account_run_keys()
+            times: dict[UUID, RunTimes] = {}
+            for batch in batched((key[0] for key in matches), QUERY_TASK_BATCH_SIZE):
+                times.update(await task_run_times(session, batch, run_keys=run_keys))
+            runtime_filter = not _in_range(query, None)
+            if runtime_filter:
+                await shielded_thread(_filter_runtime, query, matches, members, times)
+            fields: dict[UUID, dict[str, str]] = {}
+            counts: dict[UUID, int] = {}
+            if benchmarks:
+                fields = await shielded_thread(
+                    _direct_fields, pair.benchmark, parsed, query.dataset_id
+                )
+                if not selected and not runtime_filter:
+                    # Select the newest release per name before filtering IDs.
+                    current = current_publication_ids().subquery()
+                    for batch in batched(
+                        fields.keys() - members.keys(), QUERY_TASK_BATCH_SIZE
+                    ):
+                        direct = sa.select(current.c.dataset_id).where(
+                            current.c.dataset_id == sa.any_(uuid_array(batch))
+                        )
+                        for parent in await session.scalars(direct):
+                            members[parent] = set()
+                counts = await _visible_counts(session, principal, set(members))
         hits, facets = await shielded_thread(
-            _rank, query, parsed, members, fields, matches, times
+            _rank, query, parsed, members, counts, fields, matches, times
         )
         return await shielded_thread(
             _page, hits, facets, revision, limit, context, resume
