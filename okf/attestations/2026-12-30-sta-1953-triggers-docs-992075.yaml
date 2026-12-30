@@ -1,0 +1,20 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1953-triggers-docs"
+  at: "2026-12-30T21:23:30.745132Z"
+  kind: reread
+  status: pass
+  method: "read both notes against the seed diff at 9f9622d3e"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "grok/sta-1953-triggers-docs"
+  at: "2026-12-30T21:23:30.745132Z"
+  kind: reread
+  status: pass
+  method: "read both notes against the seed diff at 9f9622d3e"
+  details: "Command trigger form labels, sticky saved prompt and extra text for one run"
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "grok/sta-1953-triggers-docs"
+  at: "2026-12-30T21:23:34.284405Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for starting_command, press prompt and Command trigger; none found; not read"
