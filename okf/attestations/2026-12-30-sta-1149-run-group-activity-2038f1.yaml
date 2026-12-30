@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0127-run-group-activity-rows.md"
+  by: "agent1/sta-1149-run-group-activity"
+  at: "2026-12-30T03:17:50.900839Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against 20261230_run_group_activity.py, store_answer, ask_for_stale_rows and fill_activity in run_group_summaries.py, _reads there for the submitter's own withheld groups, and sourceIds, idsForSource and activityForSource in queries.ts. The measured figures are from this branch's scratch PostgreSQL 18.7 and Zero 1.12 runs."
+  details: "STA-1149, STA-1217: new ADR for the run_group_activity row."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-1149-run-group-activity"
+  at: "2026-12-30T03:17:53.305394Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on cancel, pause and resume and the run_group_activity paragraph against store_answer, ask_for_stale_rows and fill_activity in run_group_summaries.py, the three control routes and the migration. The rest of the note was not re-read."
+  details: "STA-1149: a control's answer is read under the group's lock; the activity row, its trigger and its fill."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1149-run-group-activity"
+  at: "2026-12-30T03:17:55.368752Z"
+  kind: reread
+  status: pass
+  method: "Read the runGroups.activityForSource paragraph and the list of keyed run group queries against sourceIds and activityForSource in queries.ts and runGroupActivity in schema.ts. The rest of the note was not re-read."
+  details: "STA-1149: the new keyed query and the row it carries."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/sta-1149-run-group-activity"
+  at: "2026-12-30T03:17:57.958896Z"
+  kind: reread
+  status: pass
+  method: "Read the run group summary consumer paragraph's worker start sentences against ask_for_stale_rows and fill_activity in run_group_summaries.py. The rest of the note was not re-read."
+  details: "STA-1149: worker start fills missing activity rows after the keys commit."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1149-run-group-activity"
+  at: "2026-12-30T03:18:42.435060Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both notes in full for run_group_activity, activityForSource, idsForSource and store_answer: no match in either. Read the three lines of campaigns.md that hold run_group, in part, and the first 30 lines of the research note. The rest of both was not read."
+  details: "STA-1149: no text change needed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-1149-run-group-activity"
+  at: "2026-12-30T03:18:42.435060Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both notes in full for run_group_activity, activityForSource, idsForSource and store_answer: no match in either. Read the three lines of campaigns.md that hold run_group, in part, and the first 30 lines of the research note. The rest of both was not read."
+  details: "STA-1149: no text change needed."

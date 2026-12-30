@@ -4424,11 +4424,12 @@ list, found by job id, because a task page refuses another task's job.
 submitter and whether any of its trials is queued or running. The trigger `project_activity`
 writes it in the commit that stores the summary, whichever worker or route that is, and
 writes nothing when neither fact moved. `active` is NULL when the group's trial data is
-withheld or a count is not a whole number, `submitted_by` when the summary's column and JSON
-disagree. A dataset group has no row, and deleting the summary deletes the row. The migration
-creates the table empty. At worker start `ask_for_stale_rows` ends with `fill_activity`, which
-writes the row of each custom benchmark group that has a summary and none, one commit per
-group. This is the same on every lane.
+withheld or a count is not a whole number, `submitted_by` when it is blank or the summary's
+column and JSON disagree, and both when the JSON names another group. A dataset group has no
+row, and deleting the summary deletes the row. The migration creates the table empty. At worker
+start `ask_for_stale_rows` ends with `fill_activity`, which writes the row of each custom
+benchmark group that has a summary and none, one commit per group. This is the same on every
+lane.
 
 `run_group_keys` (`RunGroupKey`, revision `a4d2f6b81c37`, 2026-11-29, STA-72) holds the
 keys Zero reads a group through, one row per group and key;

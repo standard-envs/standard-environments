@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0127: A benchmark group's submitter and active flag are a row of their own"
-description: "A database trigger keeps run_group_activity, one small row per custom benchmark run group, in the commit that stores the group's summary, so a page can count and sort a benchmark's groups through Zero without syncing every summary."
+description: "A database trigger keeps run_group_activity, one small row per custom benchmark run group, in the commit that stores the group's summary, so a page can learn both through Zero without syncing every summary."
 resource: "services/api/migrations/versions/20261230_run_group_activity.py"
 tags:
   - adr
@@ -37,8 +37,9 @@ so learning them through Zero means syncing every group's whole summary.
 
 1. **One small row per custom benchmark group.** `run_group_activity` holds `group_id`,
    `submitted_by` and `active`. Dataset groups have none. NULL means unknown: `active` is
-   NULL when the summary's trial data is withheld or its counts are not whole numbers, and
-   `submitted_by` is NULL when the summary's column and JSON disagree.
+   NULL when the summary's trial data is withheld or a count is not a whole number, and
+   `submitted_by` is NULL when it is blank or the summary's column and JSON disagree. Both are
+   NULL when the JSON names another group.
 2. **A trigger writes it.** `project_activity` on `run_group_summaries` runs in the commit
    that stores the summary, whichever worker or route wrote it, and writes nothing when
    neither fact moved. The calculator stays the only source of the numbers.
@@ -72,8 +73,8 @@ so learning them through Zero means syncing every group's whole summary.
   "active" or "not active" where this row says unknown. A page that needs the answer there
   asks REST for that group.
 - Measured on a busy test machine (2026-12-30, PostgreSQL 18.7, Zero 1.12, 255 custom
-  benchmark groups). The running Zero took the new table in place with no restart and no refused
-  connection, and an open tab's updates were at most 143 ms late. A stored-summary write took
-  0.3 to 0.5 ms longer (median) with the trigger, and wrote no more WAL when neither fact moved.
-  The fill took about 11 ms a group.
+  benchmark groups). In two runs the running Zero took the new table in place with no restart
+  and no refused connection, and an open tab's updates were at most 173 ms late. In three runs
+  a stored-summary write took 0.1 to 0.5 ms longer (median) with the trigger, wrote no more WAL
+  when neither fact moved, and the fill took 10 to 11 ms a group.
 - The first production fill's size and time are not known; no production read was made for them.
