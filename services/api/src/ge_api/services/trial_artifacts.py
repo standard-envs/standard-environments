@@ -79,6 +79,7 @@ from ge_api.db.tables import (
     Trial,
     TrialTeamMember,
 )
+from ge_api.performance import measure_stage, record_output_counts
 from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.job_logs import (
     SCRUBBER_JOB_OPTIONS,
@@ -1676,24 +1677,25 @@ def _output_catalog(
 ) -> list[_Entry]:
     """The manifest's openable output files and archives; *refused* collects those too
     large to serve, with sizes. A lookup of *wanted* sniffs no other large file."""
-    opened = _open_entry(_manifest_entry(resolved))
-    if opened is None:
-        return []
-    with opened:
-        if opened.size > MAX_OUTPUT_MANIFEST_BYTES:
+    with measure_stage("outputs_manifest_ms"):
+        opened = _open_entry(_manifest_entry(resolved))
+        if opened is None:
+            return []
+        with opened:
+            if opened.size > MAX_OUTPUT_MANIFEST_BYTES:
+                return []
+            try:
+                payload = opened.read_exact()
+            except OSError:
+                return []
+        if payload is None:
             return []
         try:
-            payload = opened.read_exact()
-        except OSError:
+            manifest = json.loads(payload)
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return []
-    if payload is None:
-        return []
-    try:
-        manifest = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return []
-    if not isinstance(manifest, list):
-        return []
+        if not isinstance(manifest, list):
+            return []
     declarations = [
         declaration
         for record in manifest
@@ -1717,11 +1719,12 @@ def _output_catalog(
                 continue
             expanded_directories.add(destination)
             if directory_files is None:
-                folder, _ = _run_folder(
-                    resolved,
-                    outputs_only=True,
-                    output_directories=directory_prefixes,
-                )
+                with measure_stage("outputs_dir_ms"):
+                    folder, _ = _run_folder(
+                        resolved,
+                        outputs_only=True,
+                        output_directories=directory_prefixes,
+                    )
                 prefix = resolved.trial_dir.name + "/"
                 directory_files = {}
                 for entry, _ in folder:
@@ -1777,11 +1780,12 @@ def _recorded_size(entry: _Entry) -> int | None:
 
 def _run_serves(entry: _Entry) -> bool:
     """Whether the run folder's rule serves *entry*, sniffed from its head."""
-    read = _run_file_read(entry)
-    if read is None:
-        return False
-    read[0].close()
-    return read[1].downloadable
+    with measure_stage("outputs_sniff_ms"):
+        read = _run_file_read(entry)
+        if read is None:
+            return False
+        read[0].close()
+        return read[1].downloadable
 
 
 def _is_tar_archive(name: str) -> bool:
@@ -1801,23 +1805,24 @@ def _scan_archive(
 ) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
     """One streamed pass over a retained archive: its safely named members, plus
     *wanted*'s bytes when it is one that can be served; None when refused."""
-    opened = _open_entry(entry)
-    if opened is None:
-        return None
-    with opened:
-        if opened.size > MAX_OUTPUT_ARCHIVE_BYTES:
+    with measure_stage("archive_scan_ms"):
+        opened = _open_entry(entry)
+        if opened is None:
             return None
-        try:
-            with opened.reader() as source:
-                scanned = _archive_pass(source, wanted)
-                if scanned is None:
-                    return None
-                # Read to the end, so a stored archive is checked against its digest.
-                while source.read(_DOWNLOAD_READ_BYTES):
-                    pass
-            return scanned if opened.unchanged() else None
-        except (OSError, tarfile.TarError):
-            return None
+        with opened:
+            if opened.size > MAX_OUTPUT_ARCHIVE_BYTES:
+                return None
+            try:
+                with opened.reader() as source:
+                    scanned = _archive_pass(source, wanted)
+                    if scanned is None:
+                        return None
+                    # Read to EOF so a stored archive is checked against its digest.
+                    while source.read(_DOWNLOAD_READ_BYTES):
+                        pass
+                return scanned if opened.unchanged() else None
+            except (OSError, tarfile.TarError):
+                return None
 
 
 def _archive_pass(
@@ -2165,51 +2170,74 @@ def list_artifacts(
     if not outputs:
         return rows
     refused: list[tuple[_Entry, int]] = []
-    for entry in _output_catalog(resolved, refused):
-        found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
-        if found is None:
-            continue
-        size, modified_at = found
-        members: tuple[TrialArtifactMemberRead, ...] = ()
-        discovered = None
-        if entry.kind == "output-archive":
-            discovered = _archive_members(entry)
-            members = tuple(
-                member
-                for member in discovered or ()
-                if _unmasked(resolved, member.name)
+    output_files = 0
+    output_archives = 0
+    output_archive_bytes = 0
+    output_refused = 0
+    try:
+        for entry in _output_catalog(resolved, refused):
+            found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
+            if found is None:
+                continue
+            size, modified_at = found
+            members: tuple[TrialArtifactMemberRead, ...] = ()
+            discovered = None
+            if entry.kind == "output-archive":
+                output_archives += 1
+                output_archive_bytes += size
+                discovered = _archive_members(entry)
+                members = tuple(
+                    member
+                    for member in discovered or ()
+                    if _unmasked(resolved, member.name)
+                )
+            else:
+                output_files += 1
+            rows.append(
+                TrialArtifactRead(
+                    name=entry.name,
+                    kind=entry.kind,
+                    media_type=_media_type(entry.name, entry.kind),
+                    size_bytes=size,
+                    modified_at=modified_at,
+                    truncated=(
+                        entry.kind == "output-file" and size > MAX_ARTIFACT_BYTES
+                    ),
+                    members=members,
+                    # Review finding shown invalid: `/artifacts/{name}/download` takes
+                    # only `output-file` entries from this catalog, so a refused tar
+                    # cannot leave through it.
+                    downloadable=(
+                        entry.kind != "output-archive" or discovered is not None
+                    ),
+                    previewable=not (
+                        entry.kind == "output-file" and size > MAX_OUTPUT_MEMBER_BYTES
+                    ),
+                )
             )
-        rows.append(
+        unmasked_refused = [
+            (entry, size) for entry, size in refused if _unmasked(resolved, entry.name)
+        ]
+        output_refused = len(unmasked_refused)
+        rows.extend(
             TrialArtifactRead(
                 name=entry.name,
                 kind=entry.kind,
                 media_type=_media_type(entry.name, entry.kind),
                 size_bytes=size,
-                modified_at=modified_at,
-                truncated=(entry.kind == "output-file" and size > MAX_ARTIFACT_BYTES),
-                members=members,
-                # Review finding shown invalid: `/artifacts/{name}/download` takes
-                # only `output-file` entries from this catalog, so a refused tar
-                # cannot leave through it.
-                downloadable=entry.kind != "output-archive" or discovered is not None,
-                previewable=not (
-                    entry.kind == "output-file" and size > MAX_OUTPUT_MEMBER_BYTES
-                ),
+                truncated=False,
+                downloadable=False,
+                previewable=False,
             )
+            for entry, size in unmasked_refused
         )
-    rows.extend(
-        TrialArtifactRead(
-            name=entry.name,
-            kind=entry.kind,
-            media_type=_media_type(entry.name, entry.kind),
-            size_bytes=size,
-            truncated=False,
-            downloadable=False,
-            previewable=False,
+    finally:
+        record_output_counts(
+            files=output_files,
+            archives=output_archives,
+            archive_bytes=output_archive_bytes,
+            refused=output_refused,
         )
-        for entry, size in refused
-        if _unmasked(resolved, entry.name)
-    )
     return rows
 
 

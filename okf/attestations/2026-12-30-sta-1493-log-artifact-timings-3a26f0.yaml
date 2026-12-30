@@ -1,0 +1,70 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:36.350201Z"
+  kind: reread
+  status: pass
+  method: "Read the added api_request paragraph (lines 576-586) against performance.py RequestTimings/record_artifact_list_request/record_output_counts/measure_stage/RequestTimingMiddleware, routers/trials.py list_trial_artifacts, and trial_artifacts.py _output_catalog/_run_serves/_scan_archive/list_artifacts. Rest of note not re-read."
+  details: "Documented the 12 GET /trials/{trial_id}/artifacts api_request fields, unchanged Server-Timing, and omission on other routes including shared preview/download helpers."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/adrs/adr-0124-every-page-reads-from-zero.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent4/sta-1493-log-artifact-timings"
+  at: "2026-12-30T10:48:38.044555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because gcp-control-plane.md, routers/trials.py, or services/trial_artifacts.py changed. Searched each note with rg for all 12 new field names plus api_request, Server-Timing, and list_trial_artifacts: no hits. Did not reread full notes."
+  details: "Logging-only change to api_request on GET /trials/{trial_id}/artifacts; behavior and authorization unchanged."
