@@ -1747,8 +1747,8 @@ catalog search build (54.3 MB a version on 2026-11-09), the CA certificate of a 
 database while the API tries one login there, and the GCS adapter's staged
 download of the archive the API extracts the catalog search index from, or of a guide
 seed's duplicate upload it verifies. Each is removed by its writer
-before the call returns. The worker stages the Search v2 pair under
-`search-v2-build/` and attempts cleanup after the archive upload or a failure.
+before the call returns. The [Search v2 job](#search-v2-build-job) stages
+the pair under `search-v2-build/` on the Cloud Run execution host.
 The API keeps separate `DERIVED` copies under `catalog-search/` and `search-v2/`.
 A legacy swap briefly holds two versions (109 MB at the 2026-11-09 size).
 [Search v2](../architectures/catalog-search-index.md#loading-a-search-v2-pair)
@@ -1883,6 +1883,23 @@ and missing job or region values. The update is asynchronous and does
 not start a build. Before enabling automatic builds, verify that the job
 has reconciled to the release digest and the grants are in place.
 
+Leave `GE_SEARCH_V2_BUILD_ENABLED` unset during rollout and across
+incompatible image or schema changes. Check the job's observed generation,
+successful reconciliation, [runtime permissions](../architectures/gcp-control-plane.md#search-v2-build-job)
+and the worker's `GE_WORKER_RUN_EVENTS_SUBSCRIPTION`.
+[Rerun the boot script](#3-rerun-the-boot-script) to refresh `release.conf`
+from the VM project ID, `ge-search-v2-build-job` and `ge-search-v2-build-region`.
+Check that `deploy.env` supplies nonblank `GE_SEARCH_V2_BUILD_PROJECT`,
+`GE_SEARCH_V2_BUILD_JOB` and `GE_SEARCH_V2_BUILD_REGION` to both API and worker.
+
+To enable builds, set `GE_SEARCH_V2_BUILD_ENABLED=true` in
+`ge-main-control-plane-env` and [refresh the env file](#after-a-merge-that-changes-the-vms-config).
+Confirm both containers picked up the change. If a paused worker consumed
+the API's first request, signal `ask` once on the deployment's
+[Search workflow](../architectures/temporal-orchestration.md) after cutover.
+To pause, clear the switch and refresh both processes. Keep the coordinates
+until [outstanding executions](worker-loop.md#search-v2-builds) finish or are cancelled.
+
 ## Compute usage metering (2026-10-18)
 
 The main VM alone sets `GE_WORKER_USAGE_CLOSE_ENABLED=true`, so its worker's `remote-lane-reconcile` sweep closes finished jobs' open usage attempts at the reconcile interval (300 s default). Cloud Scheduler starts the `ge-billing` Cloud Run job, which imports the billing export and splits it as the runtime account; on an image built from this repository alone the job exits 1 with `this build has no billing pass`. Each release points the job at the control-plane image (`deploy.yml`). Its `GE_WORKER_BILLING_EXPORT_TABLE` comes from `var.billing_export_table`, and `GE_API_BILLING_EXPORT_TABLE` names the same table for the API of a build that closes months; this repository's settings read neither since STA-1061 slice 1.17. The runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it ([compute usage metering](../architectures/compute-usage-metering.md)). `gcloud run jobs executions list --job ge-billing --region us-east1` shows each pass.
@@ -1905,8 +1922,8 @@ take no digest and escalate to the owner.
 
 The main VM alone sets `GE_GCPBATCH__EVENTS_TOPIC`, `GE_WORKER_BATCH_EVENTS_SUBSCRIPTION`,
 `GE_WORKER_RUN_EVENTS_SUBSCRIPTION` and `GE_WORKER_RELAY_EVENTS_SUBSCRIPTION`, the prod-only rows in `deployment_switches.py` whose values
-`env.example` shows. Batch jobs publish their state changes to `ge-batch-events`. The Cloud Run
-job's audit entries reach `ge-run-events` through a log sink. The Batch bucket's `jobs/` writes
+`env.example` shows. Batch jobs publish their state changes to `ge-batch-events`. The plugin and Search v2
+jobs' Cloud Run audit entries reach `ge-run-events` through a log sink. The Batch bucket's `jobs/` writes
 reach `ge-batch-relay-events` through a Cloud Storage notification (`infra/gcpbatch/relay_events.tf`);
 the worker keeps the live-relay objects and wakes open trial streams, so a live preview updates on
 each VM write. Without that row a stream updates only on job events. The worker pulls each
@@ -1914,9 +1931,9 @@ deployment's `-prod` subscription as `ge-batch-worker` (`temporal-orchestration.
 
 On a first rollout, apply Terraform in `infra/gcpbatch` and `infra/control-plane/dev`, then add the
 rows to `ge-main-control-plane-env` the way the snippet above does (extend its `grep -vE` and
-`printf` lists with these four names), then rerun the boot script, so no job names a topic that does not exist yet. A stack
-without the rows still closes every job, since the reconcile finds each end within
-`reconcile_interval_seconds`; the startup report shows the switches off. With them set,
+`printf` lists with these four names), then rerun the boot script, so no job names a topic that does not exist yet. Without the rows, the startup report shows the switches off.
+The reconcile checks Batch and plugin jobs every `reconcile_interval_seconds`.
+Search v2 has a separate [deadline read](worker-loop.md#search-v2-builds). With them set,
 `batch event missed` / `cloud run event missed` lines drive the `ge/missed_events` alert.
 
 `GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` (2026-11-10) is another prod-only row: the `-prod`

@@ -17,6 +17,7 @@ from ge_api.services.worker_wakes import worker_wakes
 from ge_core.adapters.cloud_run_jobs import CloudRunJobs, ExecutionState
 from ge_worker.activity_heartbeat import heartbeating
 
+CHECK_FAILED = "SearchV2CheckFailed"
 EXPIRED = "SearchV2ExecutionExpired"
 BUILD_FAILED = "SearchV2BuildFailed"
 
@@ -48,10 +49,15 @@ class SearchV2Activities:
         if not launch or not self.enabled or self.jobs is None:
             return None
         async with heartbeating():
-            async with self.sessions() as session:
-                if not await search_v2_build_owed(session):
-                    return None
-                revisions = await read_search_v2_revisions(session)
+            try:
+                async with self.sessions() as session:
+                    revisions = await read_search_v2_revisions(session)
+                    if not await search_v2_build_owed(session, revisions=revisions):
+                        return None
+            except Exception as exc:
+                raise ApplicationError(
+                    "Search build check failed before launch", type=CHECK_FAILED
+                ) from exc
             execution = await self.jobs.run_template()
             return BuildHandle(execution, revisions.content_generation)
 
@@ -71,7 +77,7 @@ class SearchV2Activities:
                         type=BUILD_FAILED,
                         non_retryable=True,
                     )
-                return await search_v2_build_owed(session)
+                return await search_v2_build_owed(session, row=row)
 
     def _job(self) -> CloudRunJobs:
         """Require trusted coordinates for reads and cancellation after restart."""

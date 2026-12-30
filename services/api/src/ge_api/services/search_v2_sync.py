@@ -15,7 +15,10 @@ from ge_api.db.tables import SearchV2IndexVersion
 from ge_api.services import search_v2_build as build
 from ge_api.services.catalog_search import _OnePass
 from ge_api.services.search_v2_reader import SearchV2Holder, SearchV2Unavailable
-from ge_api.services.search_v2_revisions import read_search_v2_revisions
+from ge_api.services.search_v2_revisions import (
+    SearchV2Revisions,
+    read_search_v2_revisions,
+)
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -43,16 +46,21 @@ async def latest_compatible_search_v2_manifest(
     )
 
 
-async def search_v2_build_owed(session: AsyncSession) -> bool:
-    """Check for a missing compatible pair or changes beyond its snapshot."""
-    row = await latest_compatible_search_v2_manifest(session)
+async def search_v2_build_owed(
+    session: AsyncSession,
+    *,
+    revisions: SearchV2Revisions | None = None,
+    row: SearchV2IndexVersion | None = None,
+) -> bool:
+    """Reuse the launch revisions or the compatible row selected during verification."""
+    if row is None:
+        row = await latest_compatible_search_v2_manifest(session)
     if row is None:
         return True
     manifest = build.SearchV2Manifest.model_validate(row, from_attributes=True)
-    return (
-        build.needs_rebuild(manifest, await read_search_v2_revisions(session))
-        is not None
-    )
+    if revisions is None:
+        revisions = await read_search_v2_revisions(session)
+    return build.needs_rebuild(manifest, revisions) is not None
 
 
 async def publish_and_announce(

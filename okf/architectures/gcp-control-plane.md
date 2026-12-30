@@ -393,8 +393,11 @@ With the main VM enabled, `search_v2_build_job.tf` provisions
 `ge-search-v2-build` as one Gen2 task with 2 vCPU, 4 GiB, a 600-second
 timeout and no retries. Its service account connects to Cloud SQL by
 private IP through the app subnet using IAM. On the CAS bucket it can
-list, read and create objects. The VM runtime has `roles/run.invoker`
-on the job. See the [grant and image rollout](../runbooks/main-vm.md#search-v2-build-job).
+list, read and create objects. On this job the VM runtime has
+`roles/run.invoker` and the custom role `geSearchV2Execution`, which
+grants `run.executions.get` and `run.executions.cancel`. The control
+worker uses the VM identity to run the template without overrides.
+See the [grant and image rollout](../runbooks/main-vm.md#search-v2-build-job).
 
 ## Retained CLI evidence storage
 
@@ -432,7 +435,9 @@ account, and lets the worker act as it (`iam.serviceAccountUser`). `ge-batch-eve
 job's `JOB_STATE_CHANGED` notification; the Batch service agent holds the publisher grant.
 `ge-run-events` (`infra/control-plane/dev/plugin_run.tf`) receives, through the
 `ge-run-events` log sink, the Cloud Audit `system_event` entry `/Jobs.RunJob` that ends an
-execution of the `ge-plugin-run` Cloud Run job, which serves plugin runs and Task QA alike.
+execution of `ge-plugin-run` (plugins and Task QA) or, when the main VM is enabled,
+`ge-search-v2-build`. The [Search waiter](../runbooks/worker-loop.md#search-v2-builds)
+uses the same subscription.
 Each deployment named in `event_deployments` (default `["prod"]`) gets its own subscription on
 each topic (`ge-batch-events-<deployment>`, `ge-run-events-<deployment>`; 60 s ack deadline,
 seven-day retention, no expiry), so stacks sharing the project never take each other's messages;

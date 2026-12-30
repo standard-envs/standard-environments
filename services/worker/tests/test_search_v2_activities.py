@@ -69,12 +69,26 @@ async def test_launch_closes_the_session_and_captures_the_prelaunch_target() -> 
     handle = await activities.build(True)
     assert handle is not None
     assert (handle.execution, handle.target_content_generation) == (NAME, 5)
+    assert sessions.return_value.execute.await_count == 1
     activities.enabled = False
     assert await activities.build(True) is None
     assert sessions.call_count == 1
     current = module.SearchV2Activities(_sessions(5, 5), jobs, True)
     assert await current.build(True) is None
     jobs.run_template.assert_awaited_once_with()
+
+
+async def test_revision_failure_is_known_to_precede_the_post() -> None:
+    """A failed revision check cannot have started a remote job."""
+    jobs = Mock(spec=CloudRunJobs)
+    sessions = _sessions(4, 5)
+    sessions.return_value.execute.side_effect = RuntimeError("lost connection")
+    activities = module.SearchV2Activities(sessions, jobs, True)
+    with pytest.raises((ApplicationError, RuntimeError)) as failure:
+        await activities.build(True)
+    assert isinstance(failure.value, ApplicationError)
+    assert failure.value.type == "SearchV2CheckFailed"
+    jobs.run_template.assert_not_awaited()
 
 
 @pytest.mark.timeout(2, func_only=True)
@@ -86,7 +100,8 @@ async def test_wait_preserves_racing_notice_and_reconnect_after_opt_out(
     wakes.resync()
     monkeypatch.setattr(module, "worker_wakes", wakes)
     jobs = Mock(spec=CloudRunJobs)
-    activities = module.SearchV2Activities(_sessions(5, 6), jobs, False)
+    sessions = _sessions(5, 6)
+    activities = module.SearchV2Activities(sessions, jobs, False)
 
     async def get(name: str) -> ExecutionView:
         """Simulate a notice, then a lost listener, then terminal success."""
@@ -105,6 +120,7 @@ async def test_wait_preserves_racing_notice_and_reconnect_after_opt_out(
     handle = module.BuildHandle(NAME, 5)
     assert await activities.wait(handle, time() + 60)
     assert jobs.get.await_count == 3
+    assert sessions.return_value.scalar.await_count == 1
     jobs.run_template.assert_not_awaited()
     jobs.cancel.assert_not_awaited()
 

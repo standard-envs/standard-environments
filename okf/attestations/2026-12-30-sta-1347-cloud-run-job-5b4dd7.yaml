@@ -1,0 +1,24 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-cloud-run-job"
+  at: "2026-12-30T19:59:23.906375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Search v2, search_v2, ge-search-v2-build, ge-run-events and the catalog, GCP, live events and Temporal note links. Checked the matching references without rereading other sections."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1347-cloud-run-job"
+  at: "2026-12-30T19:59:23.906375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Search v2, search_v2, ge-search-v2-build, ge-run-events and the catalog, GCP, live events and Temporal note links. Checked the matching references without rereading other sections."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1347-cloud-run-job"
+  at: "2026-12-30T19:59:23.906375Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Search v2, search_v2, ge-search-v2-build, ge-run-events and the catalog, GCP, live events and Temporal note links. Checked the matching references without rereading other sections."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "codex/sta-1347-cloud-run-job"
+  at: "2026-12-30T19:59:27.304540Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0019 and compared its Cloud Run decision with JobShape, the launch recorder and run_template. Did not recheck Batch pricing or database allocation."
