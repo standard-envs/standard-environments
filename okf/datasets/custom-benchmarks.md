@@ -1238,8 +1238,17 @@ looks up the task versions of the header's graded and ungraded trials in one
 query. The reader must be able to read every such trial, see every covered and
 named run and have no extra run outside the owner's scope. The separate task
 check covers the remaining header tasks, so a superseded private version on a
-readable trial can still count. On private, archived or deleting benchmarks the
-check covers every header task. Whole-page freshness uses the full task list.
+readable trial can still count. On private, archived or deleting benchmarks,
+the separate check covers a trial's task version if it differs from its
+launched slot or the root job has no matching slot. Whole-page freshness
+uses the full task list.
+
+A task with no organization grants no membership access, even to a reader
+who belongs to another shared organization. This also closes a SQL NULL
+bypass in checks for hidden tasks on every lane. Leaderboard and Model groups
+can refuse a stored page, and Analyze can replace hidden task and case names
+with aliases when no other access rule applies.
+
 After access is checked, an unchanged group revision with no
 omissions proves that the page includes every qualifying trial in that group. The reader
 rechecks changed groups and visible omissions under current access and settlement

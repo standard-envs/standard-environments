@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import operator
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import ColumnElement, operators
 from sqlalchemy.sql.elements import BooleanClauseList
+from sqlglot.executor import execute
+from sqlglot.executor.python import ENV
 
 from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.services.task_access import (
     benchmark_grant,
     is_published,
     may_run_task,
+    member_task,
     public_benchmark,
     public_member,
     returned_fork,
@@ -34,6 +40,44 @@ def _compile(clause: ColumnElement[Any]) -> str:
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )
     return " ".join(str(compiled).split())
+
+
+@pytest.mark.parametrize("member", [True, False])
+def test_null_organization_cannot_hide_a_denied_task_from_negation(
+    member: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Membership is false for unfiled tasks even with an unrelated shared team."""
+    viewer = Principal(user_id="reader", role=Role.CONTRIBUTOR)
+    org = str(uuid4())
+    monkeypatch.setitem(ENV, "NULLSAFENEQ", operator.ne)
+    ids = [str(uuid4()) for _ in range(4)]
+    query = sa.select(Task.task_id, member_task(viewer))
+    rows = execute(
+        str(
+            query.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ),
+        dialect="postgres",
+        tables={
+            "tasks": [
+                {"task_id": ids[i], "organization_id": team, "generated_origin": origin}
+                for i, (team, origin) in enumerate(
+                    [
+                        (None, None),
+                        (org, None),
+                        (org, "unapproved"),
+                        (str(uuid4()), None),
+                    ]
+                )
+            ],
+            "organization_members": [
+                {"organization_id": org, "user_id": "reader" if member else "other"}
+            ],
+            "organizations": [{"organization_id": org, "kind": "shared"}],
+        },
+    ).rows
+    assert dict(rows) == {ids[0]: False, ids[1]: member, ids[2]: False, ids[3]: False}
 
 
 def test_benchmark_grant_public_benchmark_and_is_published_predicates() -> None:
@@ -134,14 +178,8 @@ def test_may_run_task_checks_author_admin_or_benchmark_reference() -> None:
 async def test_read_task_capabilities_projects_gate_spend_separately() -> None:
     """Execution access does not grant the gate; may_run_task decides can_run_gate."""
 
-    class _Session:
-        """Answer the execution predicate true, as for a visible org member."""
-
-        async def scalar(self, _statement: Any) -> bool:
-            """Return execution permission for the capability projection."""
-            return True
-
-    session = _Session()
+    session = AsyncMock()
+    session.scalar.return_value = True
     author = Principal(user_id="author-1", role=Role.CONTRIBUTOR)
     other = Principal(user_id="other-1", role=Role.CONTRIBUTOR)
     admin = Principal(user_id="op-1", role=Role.ADMIN)

@@ -24,7 +24,7 @@ from ge_api.services import custom_benchmark_run_scores as scores
 from ge_api.services import public_benchmark_rounds as worker
 from ge_api.services.task_access import AudiencePrincipal
 from ge_api.services.task_keys import SIGNED_IN_KEY
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 
 _REQUEST = (41, True, 17, AT)
 
@@ -140,7 +140,9 @@ async def test_private_page_proves_each_audience_before_publication(
             watches,
             watches,
             [(case != "share revoked", case != "personal org")],
-            [
+            []
+            if case == "extra run"
+            else [
                 proof(
                     valid=case != "unknown coverage",
                     omissions={str(uuid4()): [str(missing)]}
@@ -159,7 +161,7 @@ async def test_private_page_proves_each_audience_before_publication(
             ),
         },
         scalar=[False, case == "extra run"],
-        scalars=[[], [missing]],
+        scalars=[[], *([[missing]] if case == "omission" else []), ["reader"]],
     )
     held = scores.HeldRounds.capture(stored)
     page = scores.CustomBenchmarkRounds([], 0, [], stale=True).page(bid, None, 0)
@@ -226,8 +228,8 @@ async def test_startup_recovers_unserved_headers_after_public_only_drain() -> No
         MagicMock(begin=MagicMock(return_value=nullcontext(session)))
     )
     insert = parse_one(str(session.execute.await_args.args[0]), read="postgres")
-    public, private, missing, deleting, no_header, archived = ids = [
-        str(uuid4()) for _ in range(6)
+    public, private, missing, deleting, no_header, archived, shared, served = ids = [
+        str(uuid4()) for _ in range(8)
     ]
     tables = {
         "custom_benchmarks": [
@@ -242,11 +244,19 @@ async def test_startup_recovers_unserved_headers_after_public_only_drain() -> No
             {"benchmark_id": bid} for bid in ids if bid != no_header
         ],
         "public_benchmark_rounds": [{"benchmark_id": public}],
-        "authorized_benchmark_rounds": [{"benchmark_id": private}],
+        "authorized_benchmark_rounds": [
+            {"benchmark_id": bid, "priority": 1} for bid in (private, shared, served)
+        ]
+        + [{"benchmark_id": served, "priority": 3}],
+        "custom_benchmark_shares": [
+            {"benchmark_id": bid, "user_id": "recipient"}
+            for bid in (public, shared, served, deleting, no_header)
+        ],
     }
     assert set(execute(insert.expression, tables=tables).rows) == {
         (missing,),
         (archived,),
+        (shared,),
     }
     assert insert.args["conflict"].args["action"].name == "DO NOTHING"
 
@@ -356,3 +366,74 @@ async def test_a_failed_read_does_not_starve_another_request(
     monkeypatch.setattr(worker, "_serve_rounds", serve)
     assert await worker.drain_public_round_asks(factory) == (True, True)
     assert completed == [other]
+
+
+@pytest.mark.parametrize(
+    "case", ["outside", "extra", "inactive", "hidden regrade", "common"]
+)
+async def test_direct_share_recipients_get_only_their_checked_page(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A hidden run rules out a common answer without disqualifying every recipient."""
+    private = benchmark()
+    bid = private.benchmark_id
+    stored = header(private)
+    held = scores.HeldRounds.capture(stored)
+    accounts = [
+        User(
+            user_id=uid,
+            role=Role.DEV if uid == "operator" else Role.CONTRIBUTOR,
+            is_active=True,
+        )
+        for uid in (OWNER.user_id, "first", "second", "operator")
+    ]
+    # read_principals filters inactive and tombstoned recipients in its SELECT.
+    active = [
+        (u, None) for u in accounts if case != "inactive" or u.user_id != "second"
+    ]
+    reader = Session(
+        gets={(User, OWNER.user_id): accounts[0], (StoredBenchmarkRounds, bid): stored},
+        scalar=[False, case in ("outside", "extra", "inactive")],
+        scalars=[[], [u.user_id for u in accounts]],
+        executes=[
+            [(True, False)],
+            *([[proof()]] if case in ("hidden regrade", "common") else []),
+            active,
+        ],
+    )
+
+    async def check(
+        session: object,
+        target: CustomBenchmark,
+        viewer: Principal,
+        *,
+        limit: int | None,
+    ) -> Any:
+        """Model a hidden regrade or an extra run for the second reader."""
+        assert limit is None
+        if isinstance(viewer, AudiencePrincipal) and case == "hidden regrade":
+            return "rounds_viewer"
+        if viewer.user_id == "second" and case in ("extra", "hidden regrade"):
+            return "rounds_viewer"
+        page = scores.CustomBenchmarkRounds(
+            [], 0, [], updating=viewer.user_id == "first"
+        )
+        return held, page.page(bid, None, 0)
+
+    monkeypatch.setattr(scores, "checked_stored_rounds", check)
+    grants = await worker._answers(reader, private, worker._Request(41, False, 17, AT))
+    expected = {f"user:{OWNER.user_id}": (1, None, False)}
+    if case in ("common", "hidden regrade"):
+        expected["audience:evidence"] = (2, None, False)
+    if case == "common":
+        expected[f"bench:{bid}"] = (3, None, False)
+    else:
+        expected["user:first"] = (3, None, True)
+    if case == "outside":
+        expected["user:second"] = (3, None, False)
+    assert len(grants) == len(expected)
+    assert {
+        row.key: (row.priority, row.organization_id, row.answer["scores_updating"])
+        for row in grants
+        if isinstance(row, AuthorizedBenchmarkRounds)
+    } == expected

@@ -220,3 +220,43 @@ def test_regrade_source_jobs_tasks_and_organizations_are_watched() -> None:
         *(("organization", job["organization_id"]) for job in jobs[:3]),
         *(("job", job["job_id"]) for job in jobs[:3]),
     }
+
+
+def test_direct_share_recipient_account_and_identities_revoke_rounds() -> None:
+    """An identity deletion or deactivation must reach the recipient's benchmark."""
+    target = str(uuid4())
+    tree = parse_one(str(_INPUTS).replace(":benchmark", f"'{target}'"), read="postgres")
+    queries = {cte.alias: cte.this for cte in tree.find_all(exp.CTE)}
+    tables = {
+        "owner_account": [{"owner_id": "owner", "organization_id": None}],
+        "custom_benchmark_shares": [
+            {"benchmark_id": target, "user_id": "reader"},
+            {"benchmark_id": str(uuid4()), "user_id": "other"},
+        ],
+        "identities": [
+            {"user_id": uid, "provider": "google", "subject": subject}
+            for uid, subject in [
+                ("owner", "one"),
+                ("reader", "two"),
+                ("other", "three"),
+            ]
+        ],
+    }
+    edges = set()
+    for query in queries["inputs"].find_all(exp.Select):
+        arm = query.copy()
+        kind, source = arm.expressions
+        if kind.this not in ("user", "identity"):
+            continue
+        # Project the inputs to the hashes before PostgreSQL converts them to UUIDs.
+        arm.set("expressions", [kind, *source.find_all(exp.Column)])
+        relation = arm.args["from_"].this.name
+        if relation not in tables:
+            arm.with_(relation, as_=queries[relation], copy=False)
+        edges.update(execute(arm, tables=tables).rows)
+    assert edges == {
+        ("user", "owner"),
+        ("user", "reader"),
+        ("identity", "google", "one"),
+        ("identity", "google", "two"),
+    }

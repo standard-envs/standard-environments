@@ -913,8 +913,12 @@ fallback as before.
 
 These readers stay on REST:
 
-- An operator, sharee or member of a private or archived benchmark, while a run on it is
-  hidden from the owner or the stored page may miss a finished trial.
+- An operator or organization member relying on a common answer for a private or
+  archived benchmark when the owner cannot see every group or the worker cannot
+  rule out missing trials. Direct recipients other than owners and operators can qualify individually
+  under their own user key at priority 3.
+- A direct recipient who sees an extra run outside the owner's scope or cannot
+  read a counted regrade's changed task version on a private or archived benchmark.
 - A member of the organization, once the benchmark is archived.
 - Any reader whose audience failed the stored-page check.
 - Every reader of a benchmark with no public answer, while its owner's account is

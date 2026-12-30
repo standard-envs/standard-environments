@@ -105,8 +105,11 @@ For a live published benchmark, the rounds GET uses the benchmark row from
 `owned_detail` in the same snapshot. It checks each counted trial, including
 ungraded trials, and checks task access separately for header tasks outside that
 trial set. A readable trial can count after its task version becomes private.
-Other benchmarks retain the separate check on every header task. Both paths keep
-the original task IDs for freshness.
+For other benchmarks, compare each graded and ungraded trial with the slot
+its root job launched in this benchmark. Check access to the trial's task
+version when it differs from that slot or no slot matches. Launching that
+version in another group cannot exempt the regrade. Both paths keep the
+original task IDs for freshness.
 
 Both readers hold the header generation and its graded plus ungraded trial IDs.
 `rounds_candidates` compares the matching header with the viewer's current
