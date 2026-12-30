@@ -133,7 +133,7 @@ hierarchy reordering while it remains published. Definitive access errors hide
 stale cached content. A passage link becomes a comment anchor only after its
 block is found in the loaded guide revision; a missing block leaves a page-level
 selection. Existing text selections still require the revision the reader saw.
-Following an app target, updating automatic context to another section, or navigating browser history (`popstate`) clears the active passage anchor so the outline and article highlight move to the newly selected section (STA-1947).
+Changing the selected guide or passage (`docs.selectedSlug` or `docs.blockId`), including via Follow, automatic context, or `popstate`, clears a stale passage anchor pointing elsewhere so the outline and article highlight move to the newly selected section (STA-1947).
 Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
 retain passage query parameters and inherited fragments; choosing a different

@@ -743,6 +743,13 @@ it("clears a prior TOC anchor highlight when following another section in the sa
   view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
   expect(buildLink.className).toContain("font-medium");
 
+  // Unrelated popstate (same docs slug and blockId) preserves the reader's anchor selection.
+  expect(screen.getByText("Section selected")).toBeInTheDocument();
+  act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+  view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+  expect(screen.getByText("Section selected")).toBeInTheDocument();
+  expect(buildLink.className).toContain("font-medium");
+
   state.blockId = "tasks-agent-traces";
   act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
   view.rerender(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
