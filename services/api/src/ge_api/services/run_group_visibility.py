@@ -30,7 +30,7 @@ from ge_api.services.benchmark_access import (
     shared_job,
 )
 from ge_api.services.run_visibility import _job_visible_with, job_visible_to
-from ge_api.services.task_access import QueryViewer
+from ge_api.services.task_access import AudiencePrincipal, QueryViewer
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import (
     _trial_readable_with,
@@ -50,6 +50,25 @@ class BoundViewer:
 
     is_admin: bool
 
+    share: bool = False
+    member: bool = False
+
+    @property
+    def granted_benchmark_id(self) -> sa.BindParameter[UUID] | None:
+        """Bind the read share without retaining a benchmark in the statement."""
+        return (
+            sa.bindparam("granted_benchmark_id", type_=sa.Uuid) if self.share else None
+        )
+
+    @property
+    def member_organization_id(self) -> sa.BindParameter[UUID] | None:
+        """Bind the member scope without retaining an organization."""
+        return (
+            sa.bindparam("member_organization_id", type_=sa.Uuid)
+            if self.member
+            else None
+        )
+
     @property
     def user_id(self) -> sa.BindParameter[str]:
         """The parameter each call binds the reader's account id to."""
@@ -61,6 +80,21 @@ class BoundViewer:
         # A read rule that starts to treat LAB or DEV apart from a contributor fails
         # `test_a_kept_statement_is_the_one_built_for_each_role` or the sharing twin.
         return Role.ADMIN if self.is_admin else Role.CONTRIBUTOR
+
+
+def bind_viewer(principal: Principal) -> tuple[BoundViewer, dict[str, Any]]:
+    """Separate reusable visibility predicates from this call's identity and scope."""
+    values: dict[str, Any] = {"viewer_id": principal.user_id}
+    if isinstance(principal, AudiencePrincipal):
+        if principal.granted_benchmark_id is not None:
+            values["granted_benchmark_id"] = principal.granted_benchmark_id
+        if principal.member_organization_id is not None:
+            values["member_organization_id"] = principal.member_organization_id
+    return BoundViewer(
+        is_admin=principal.is_admin,
+        share="granted_benchmark_id" in values,
+        member="member_organization_id" in values,
+    ), values
 
 
 def bound_ids(name: str) -> sa.BindParameter[Any]:
@@ -95,13 +129,10 @@ async def viewer_rows(
 ) -> Sequence[sa.Row[Any]]:
     """*build*'s rows for this reader, on the reusable plan: `auto` plans a connection's
     first five runs anew, each compiled longer than it reads (the cutover runbook)."""
-    statement = viewer_statement(
-        build, BoundViewer(is_admin=principal.is_admin), *shape
-    )
+    viewer, bindings = bind_viewer(principal)
+    statement = viewer_statement(build, viewer, *shape)
     async with plan_as(session, "force_generic_plan"):
-        result = await session.execute(
-            statement, {"viewer_id": principal.user_id, **values}
-        )
+        result = await session.execute(statement, {**bindings, **values})
         return result.all()
 
 
@@ -638,13 +669,10 @@ async def open_groups(
 ) -> list[RunGroup]:
     """History and detail use surviving runs. Stored verdicts can predate a purge
     while a retry is pending, so shared readers need the original evidence."""
+    viewer, bindings = bind_viewer(principal)
     found = await session.scalars(
-        viewer_statement(
-            _open_groups_query,
-            BoundViewer(is_admin=principal.is_admin),
-            original_evidence,
-        ),
-        {"viewer_id": principal.user_id, "group_ids": sorted(set(group_ids))},
+        viewer_statement(_open_groups_query, viewer, original_evidence),
+        {**bindings, "group_ids": sorted(set(group_ids))},
     )
     return list(found)
 
@@ -752,14 +780,14 @@ def shared_analysis_grants_query(
 
 @functools.cache
 def _shared_grants_statement(
-    *, admin: bool, groups: bool, jobs: bool
+    *, viewer: BoundViewer, groups: bool, jobs: bool
 ) -> sa.CompoundSelect[tuple[str, UUID]] | sa.Select[tuple[str, UUID]]:
     """The sharing statement of one shape, built once: rebuilding it on every read left
     about 31,000 objects for the garbage collector, whose passes stop every request."""
     # Query text with parameters, as a module-level SQL constant is: no viewer, id or
     # row is held, so Code rule 13 does not bar it. Any new shape input joins the key.
     return shared_analysis_grants_query(
-        BoundViewer(is_admin=admin),
+        viewer,
         analysis_ids=bound_ids("analysis_ids"),
         group_ids=bound_ids("group_ids") if groups else None,
         job_ids=bound_ids("job_ids") if jobs else None,
@@ -777,12 +805,13 @@ async def shared_analysis_grants(
     """Return `(open_analysis_ids, shared_group_ids, shared_job_ids)` in one query."""
     if not analysis_ids or (not group_ids and not job_ids):
         return set(), set(), set()
+    viewer, bindings = bind_viewer(principal)
     rows = await session.execute(
         _shared_grants_statement(
-            admin=principal.is_admin, groups=bool(group_ids), jobs=bool(job_ids)
+            viewer=viewer, groups=bool(group_ids), jobs=bool(job_ids)
         ),
         {
-            "viewer_id": principal.user_id,
+            **bindings,
             "analysis_ids": sorted(set(analysis_ids)),
             "group_ids": sorted(set(group_ids)),
             "job_ids": sorted(set(job_ids)),

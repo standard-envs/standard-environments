@@ -29,13 +29,13 @@ from ge_api.db.tables.custom_benchmarks import (
 )
 from ge_api.db.tables.jobs import HARBOR_RUN_KIND
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
-from ge_api.services.organization_access import own_organizations
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.task_access import (
     QueryViewer,
     is_published,
     public_benchmark,
     public_task,
+    viewer_organizations,
     visible_to,
 )
 from ge_api.services.task_access import (
@@ -61,7 +61,7 @@ def member_benchmark(principal: Principal) -> sa.ColumnElement[bool]:
     """Whether the selected benchmark is live and belongs to a shared organization
     *principal* is in now, so it reads and runs for them as a published one does."""
     return sa.and_(
-        CustomBenchmark.organization_id.in_(own_organizations(principal.user_id)),
+        CustomBenchmark.organization_id.in_(viewer_organizations(principal)),
         CustomBenchmark.archived_at.is_(None),
         CustomBenchmark.deletion_started_at.is_(None),
     )
@@ -365,7 +365,7 @@ def organization_run(
     # Review finding (a list builds every run the organizations open first) shown
     # invalid: with 12,008 runs, finding which of a group's runs a member opens took
     # 389 and 487 ms without this rule, 376 and 497 ms with it (2026-12-08).
-    mine = own_organizations(principal.user_id)
+    mine = viewer_organizations(principal)
     held = organization_runs(
         lambda column: column.in_(mine), candidate_job_ids=candidate_job_ids
     ).cte()
@@ -421,7 +421,7 @@ def organization_group(
 ) -> sa.ColumnElement[bool]:
     """Whether a shared organization *principal* is in now opens the group to them."""
     return sa.and_(
-        group.organization_id.in_(own_organizations(principal.user_id)),
+        group.organization_id.in_(viewer_organizations(principal)),
         open_group(group),
     )
 

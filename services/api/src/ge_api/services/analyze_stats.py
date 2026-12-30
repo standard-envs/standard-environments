@@ -5352,11 +5352,23 @@ def _authorized_grant_audience(
     principal: Principal, benchmark: Any, keys: Sequence[str]
 ) -> bool:
     """Whether the authorized grants writer emits outcomes for *principal*."""
+    if getattr(benchmark, "deletion_started_at", None) is not None:
+        return False
     owner_id = getattr(benchmark, "owner_id", None)
-    return EVIDENCE_KEY in keys or (
-        owner_id is not None
-        and principal.user_id == owner_id
-        and f"user:{principal.user_id}" in keys
+    org = getattr(benchmark, "organization_id", None)
+    return (
+        EVIDENCE_KEY in keys
+        or f"bench:{benchmark.benchmark_id}" in keys
+        or (
+            org is not None
+            and benchmark.archived_at is None
+            and f"{MEMBER_KEY}{org}" in keys
+        )
+        or (
+            owner_id is not None
+            and principal.user_id == owner_id
+            and f"user:{principal.user_id}" in keys
+        )
     )
 
 

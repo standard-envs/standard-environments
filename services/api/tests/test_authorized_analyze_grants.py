@@ -16,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 from selected_reads_support import selected_rows
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlglot import exp
 
 from ge_api.db.tables import (
     AnalyzeBoardGrant,
@@ -25,20 +26,25 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     CustomBenchmark,
     LeaderboardModelSettings,
+    Organization,
     PublicAnalyzeArchive,
     PublicAnalyzeBoard,
     PublicAnalyzeState,
     User,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import (
     analyze_stats,
     authorized_analyze_grants,
     board_keys,
+    observability,
     public_analyze_inputs,
+    run_group_visibility,
 )
-from ge_api.services.run_visibility import EVIDENCE_KEY
+from ge_api.services.run_visibility import EVIDENCE_KEY, MEMBER_KEY
+from ge_api.services.task_access import AudiencePrincipal, benchmark_grant
 from ge_api.services.task_keys import SIGNED_IN_KEY
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import OrganizationKind, Role
 
 
 def _status_inputs(
@@ -74,6 +80,10 @@ def _status_inputs(
     "case",
     [
         "private",
+        "both",
+        "archived_share",
+        "member",
+        "hidden_for_share",
         "archived",
         "public_proof_failed",
         "owner_only_trial",
@@ -98,9 +108,10 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
         benchmark_id=uuid4(),
         owner_id=owner.user_id,
         name="Private bench",
+        organization_id=uuid4(),
         visibility="public" if case == "public_proof_failed" else "private",
         published_at=now if case == "public_proof_failed" else None,
-        archived_at=now if case == "archived" else None,
+        archived_at=now if case in {"archived", "archived_share"} else None,
         deletion_started_at=None,
         domain_keys=["software_computing"],
         capability_keys=["coding_software_maintenance"],
@@ -125,14 +136,43 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
         run_group_ids=[uuid4()],
     )
 
+    org = Organization(
+        organization_id=benchmark.organization_id,
+        kind=OrganizationKind.SHARED,
+        created_by=owner.user_id,
+        name="Team",
+    )
+    share = CustomBenchmarkShare(
+        benchmark_id=benchmark.benchmark_id,
+        user_id="reader",
+        granted_by=owner.user_id,
+        can_edit=False,
+    )
+    stored: list[Any] = [benchmark, org]
+    if case not in {"both", "archived_share", "member", "hidden_for_share"}:
+        org.kind = OrganizationKind.PERSONAL
+    elif case != "member":
+        stored.append(share)
+
     async def execute(statement: Any) -> list[tuple[Any, ...]]:
-        """Return matching custom group/benchmark/user tuples."""
-        if "analyze_model_stats" in str(statement):
+        """Select audiences from the benchmark and its sharing records."""
+        columns = statement.column_descriptions
+        if columns[0]["expr"] is AnalyzeModelStats:
             return []
-        return [(main, benchmark, owner)]
+        flags = [c["expr"] for c in columns[3:]]
+        return [
+            (main, row, owner, *values)
+            for row, *values in selected_rows(
+                sa.select(CustomBenchmark, *flags), stored
+            )
+        ]
 
     async def hidden(_session, principal, ids, benchmark_id=None):
-        """Hide one task for non-admin owner when testing hidden-task refusal."""
+        """Withhold the board from a viewer who needs aliases."""
+        if case == "hidden_for_share" and getattr(
+            principal, "granted_benchmark_id", None
+        ):
+            return {"org/secret": "hidden task 1"}, {}
         if (
             case == "hidden_task"
             and not principal.is_admin
@@ -182,6 +222,19 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
 
     by_key = {row.key: row for row in grants}
     state_by_key = {row.key: row for row in states}
+    if case in {"both", "archived_share", "member", "hidden_for_share"}:
+        expected = {"user:owner": 1, EVIDENCE_KEY: 2}
+        share_key = f"bench:{benchmark.benchmark_id}"
+        if case in {"both", "archived_share"}:
+            expected[share_key] = 3
+        if case != "archived_share":
+            expected[f"org_member:{benchmark.organization_id}"] = 4
+        assert {key: item.priority for key, item in by_key.items()} == expected
+        assert [(s.key, s.priority, s.waiting) for s in states] == (
+            [(share_key, 3, False)] if case == "hidden_for_share" else []
+        )
+        assert scores_mock.await_count == 1
+        return
     if case in {"private", "archived", "public_proof_failed"}:
         assert set(by_key) == {"user:owner", EVIDENCE_KEY} and not state_by_key
         assert by_key["user:owner"].priority == 1
@@ -222,7 +275,13 @@ async def test_authorized_answers_grants_owner_and_admin_sharing_intrinsic_statu
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "case",
-    ["model", "pending_partition", "pending_partition_unauthorized", "removed_setup"],
+    [
+        "model",
+        "shared_model",
+        "pending_partition",
+        "pending_partition_unauthorized",
+        "removed_setup",
+    ],
 )
 async def test_authorized_answers_model_board_and_pending_partition(
     case: str, monkeypatch: pytest.MonkeyPatch
@@ -235,6 +294,7 @@ async def test_authorized_answers_model_board_and_pending_partition(
         benchmark_id=uuid4(),
         owner_id=owner.user_id,
         name="Model bench",
+        organization_id=uuid4(),
         visibility="private",
         published_at=None,
         archived_at=None,
@@ -287,8 +347,9 @@ async def test_authorized_answers_model_board_and_pending_partition(
         """Return group or model row tuples matching the parameterized case."""
         is_model = "analyze_model_stats" in str(statement)
         if case.startswith("pending_partition"):
-            return [] if is_model else [(requested, benchmark, owner)]
-        return [(model, benchmark, owner)] if is_model else []
+            return [] if is_model else [(requested, benchmark, owner, False, False)]
+        shared = case == "shared_model"
+        return [(model, benchmark, owner, shared, shared)] if is_model else []
 
     async def get(table: Any, key: Any) -> Any:
         """Supply setup/model rows for model cases and None for removed setup."""
@@ -352,10 +413,80 @@ async def test_authorized_answers_model_board_and_pending_partition(
         }
         return
     assert not states
-    assert {(g.key, g.priority, g.settings_id, g.judge_board_id) for g in grants} == {
+    expected = {
         ("user:owner", 1, model.settings_id, None),
         (EVIDENCE_KEY, 2, model.settings_id, None),
     }
+    if case == "shared_model":
+        expected.update(
+            {
+                (f"bench:{benchmark.benchmark_id}", 3, model.settings_id, None),
+                (f"org_member:{benchmark.organization_id}", 4, model.settings_id, None),
+            }
+        )
+    assert {
+        (g.key, g.priority, g.settings_id, g.judge_board_id) for g in grants
+    } == expected
+
+
+def test_stand_in_read_share_is_exact_and_never_grants_edit() -> None:
+    """A stand-in reads its own benchmark and cannot edit either benchmark."""
+    target, other = uuid4(), uuid4()
+    viewer = AudiencePrincipal(
+        user_id=f"stand-in:{uuid4()}",
+        role=Role.CONTRIBUTOR,
+        granted_benchmark_id=target,
+    )
+    rows = [CustomBenchmark(benchmark_id=bid) for bid in (target, other)]
+    bid = CustomBenchmark.benchmark_id
+    assert selected_rows(sa.select(bid).where(benchmark_grant(viewer, bid)), rows) == [
+        (target,)
+    ]
+    assert not selected_rows(
+        sa.select(bid).where(benchmark_grant(viewer, bid, edit=True)), rows
+    )
+
+
+@pytest.mark.parametrize("scope", ["granted_benchmark_id", "member_organization_id"])
+@pytest.mark.parametrize("report", [False, True])
+async def test_stand_in_scope_is_bound_per_trial_or_report_read(
+    scope: str, report: bool
+) -> None:
+    """Cached report and trial checks use the current audience and keep no ids."""
+    session = AsyncMock(spec=AsyncSession)
+    trial = uuid4()
+    session.scalars.return_value = [trial]
+    session.scalar.return_value = False
+    session.execute.return_value = MagicMock()
+    statements = []
+    for target in (uuid4(), uuid4()):
+        viewer = AudiencePrincipal(
+            user_id=f"stand-in:{uuid4()}",
+            role=Role.CONTRIBUTOR,
+            granted_benchmark_id=target if scope == "granted_benchmark_id" else None,
+            member_organization_id=target
+            if scope == "member_organization_id"
+            else None,
+        )
+        if report:
+            await run_group_visibility.shared_analysis_grants(
+                session,
+                viewer,
+                analysis_ids=[uuid4()],
+                group_ids=[uuid4()],
+                job_ids=[uuid4()],
+            )
+            statement, values = session.execute.await_args.args
+        else:
+            await observability.authorize_trial_set(session, viewer, frozenset({trial}))
+            statement, values = session.scalar.await_args.args
+        statements.append(statement)
+        assert values[scope] == target
+        assert values["viewer_id"] == viewer.user_id
+    assert statements[0] is statements[1]
+    params = statements[0].compile().params
+    assert params[scope] is None
+    assert params["viewer_id"] is None
 
 
 @pytest.mark.asyncio
@@ -830,7 +961,6 @@ def test_authorized_grants_tables_and_migration_contracts(
 
 def _eval_pg_expr(node: Any, env: dict[str, Any]) -> Any:
     """Evaluate a parsed Postgres boolean AST expression against *env* bindings."""
-    from sqlglot import exp
 
     if isinstance(node, exp.Paren):
         return _eval_pg_expr(node.this, env)
@@ -872,7 +1002,6 @@ def _eval_pg_expr(node: Any, env: dict[str, Any]) -> Any:
 def _parse_settle_ctes(settle_fn_sql: str) -> dict[str, Any]:
     """Extract and parse the main `WITH affected AS (...)` DML CTEs with `sqlglot`."""
     import sqlglot
-    from sqlglot import exp
 
     start = settle_fn_sql.index("WITH affected AS (")
     end = settle_fn_sql.rindex("RETURN NULL;")
@@ -897,7 +1026,6 @@ def _eval_settle_outcomes(
     row: dict[str, Any],
 ) -> tuple[bool, bool]:
     """Evaluate `closed_grants` delete & swap-to-wait predicates from parsed AST."""
-    from sqlglot import exp
 
     closed_grants = ctes["closed_grants"]
     where_node = closed_grants.args["where"].this
@@ -929,19 +1057,32 @@ def _eval_settle_outcomes(
     return deleted, swapped_to_wait
 
 
-def test_settle_selective_archive_ast_outcomes() -> None:
-    """Parse `_SETTLE_AFTER` via `sqlglot` and evaluate its real AST predicates across
-    own-board retention, member/cross-benchmark withdrawal, archive+rebuild split,
-    deletion_started_at full withdrawal, and a negated-predicate mutant."""
-    from sqlglot import exp
+@pytest.mark.parametrize("historical", [True, False])
+def test_settle_selective_archive_ast_outcomes(
+    monkeypatch: pytest.MonkeyPatch, historical: bool
+) -> None:
+    """Exercise both member prefixes on archive and rebuild."""
+    from alembic import op
 
-    migration = run_path(
-        str(
-            Path(__file__).parents[1]
-            / "migrations/versions/20261230_authorized_analyze_board_grants.py"
+    if historical:
+        migration = run_path(
+            str(
+                Path(__file__).parents[1]
+                / "migrations/versions/20261230_authorized_analyze_board_grants.py"
+            )
         )
-    )
-    settle_sql = migration["_SETTLE_AFTER"]
+        settle_sql = migration["_SETTLE_AFTER"]
+    else:
+        migration = run_path(
+            str(
+                Path(__file__).parents[1]
+                / "migrations/versions/20261230_shared_analyze_grants.py"
+            )
+        )
+        installed: list[str] = []
+        monkeypatch.setattr(op, "execute", installed.append)
+        migration["upgrade"]()
+        (settle_sql,) = installed
     ctes = _parse_settle_ctes(settle_sql)
 
     # Verify both board-discovery arms filter `cb.deletion_started_at IS NULL`.
@@ -978,7 +1119,7 @@ def test_settle_selective_archive_ast_outcomes() -> None:
         },
         "own_member": {
             "board_id": "b1",
-            "key": "member:org-1",
+            "key": "member:org-1" if historical else f"{MEMBER_KEY}{uuid4()}",
             "owner_kind": "benchmark",
             "owner_id": bench_a,
         },

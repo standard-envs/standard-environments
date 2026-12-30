@@ -55,6 +55,7 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_group_visibility import (
     BoundViewer,
+    bind_viewer,
     bound_ids,
     viewer_statement,
 )
@@ -281,15 +282,16 @@ def _hidden_trials(viewer: QueryViewer, any_one: bool) -> sa.Select[Any]:
 
 async def _left_to_lineage(
     session: AsyncSession, principal: Principal, members: frozenset[UUID] | sa.Subquery
-) -> dict[str, Any] | None:
+) -> tuple[BoundViewer, dict[str, Any]] | None:
     """What `_hidden_trials` binds to judge the listed trials the plain rule does not
     admit; None when it admits them all."""
     # Two statements, since one plans the shared-run lineage even when no member needs
     # it (APEX, 1,802 public trials: 0.7 s a check for a contributor, 2026-10-28).
+    viewer, bindings = bind_viewer(principal)
     if isinstance(members, frozenset):
         unplain = await session.scalars(
-            viewer_statement(_unplain_trials, BoundViewer(is_admin=principal.is_admin)),
-            {"viewer_id": principal.user_id, "trial_ids": sorted(members)},
+            viewer_statement(_unplain_trials, viewer),
+            {**bindings, "trial_ids": sorted(members)},
         )
     else:
         # A round's own row lists its members, so there are no ids to bind.
@@ -297,7 +299,7 @@ async def _left_to_lineage(
     pending = sorted(set(unplain))
     if not pending:
         return None
-    return {"viewer_id": principal.user_id, "trial_ids": pending}
+    return viewer, {**bindings, "trial_ids": pending}
 
 
 async def _any_inaccessible(
@@ -307,9 +309,9 @@ async def _any_inaccessible(
     left = await _left_to_lineage(session, principal, members)
     if left is None:
         return False
-    viewer = BoundViewer(is_admin=principal.is_admin)
+    viewer, bindings = left
     return bool(
-        await session.scalar(viewer_statement(_hidden_trials, viewer, True), left)
+        await session.scalar(viewer_statement(_hidden_trials, viewer, True), bindings)
     )
 
 
@@ -348,9 +350,9 @@ async def readable_trial_sets(
     left = await _left_to_lineage(session, principal, listed)
     if left is None:
         return set(sets)
-    viewer = BoundViewer(is_admin=principal.is_admin)
+    viewer, bindings = left
     hidden = set(
-        await session.scalars(viewer_statement(_hidden_trials, viewer, False), left)
+        await session.scalars(viewer_statement(_hidden_trials, viewer, False), bindings)
     )
     return {key for key, trial_ids in sets.items() if hidden.isdisjoint(trial_ids)}
 

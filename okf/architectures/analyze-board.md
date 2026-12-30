@@ -94,6 +94,7 @@ covers:
   - "services/api/src/ge_api/services/public_analyze_inputs.py"
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
+  - "services/api/migrations/versions/20261230_shared_analyze_grants.py"
   - "services/api/migrations/versions/20261130_analyze_board_keys.py"
   - "services/api/tests/test_analyze_statistics.py"
   - "services/api/tests/test_analyze_statistics_parity.py"
@@ -3632,8 +3633,8 @@ and public-proof-failed custom benchmarks:
   check `_authorized_status` / `_authorized_document` using the identical `_authorized_grant_keys`
   filter and `(priority ASC, key ASC) LIMIT 1` order before falling back to `_checked_benchmark_board`.
   Pending `public_analyze_asks` lookups in `_authorized_status` run only when `include_pending=true`
-  and `_authorized_grant_audience` holds (active owner or admin), so sharees and org members do not
-  wait on asks until `STA-1034-G3` writes their rows.
+  and `_authorized_grant_audience` matches a key for the non-deleting benchmark after owner
+  exclusion. This includes a direct share and, while unarchived, the benchmark's organization.
 - In `web/src`, `boardJson` sends `include_pending=true` for all `source.kind === "custom"` status
   reads; `useAnalyzeBoardStatus` calls `useZeroAnalyzeGrant(source, enabled && source.kind === "custom")`.
   Live public benchmarks (`source.shared`) stay on `public_*` while pending, granted, or waiting, and
@@ -4414,23 +4415,22 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   - `drain_public_asks` (`board_keys.py`) registers a board's new `board_inputs` ids and asks
     again before it answers, so a grant is written only after its watches are registered. Since
     revision `1034a9c2e4f1` ([ADR-0125](../adrs/adr-0125-authorized-analyze-board-grants.md)),
-    the same pass delegates to `authorized_analyze_grants.py` to compute owner
-    (`user:<owner_id>`, priority 1, skipped when `users.is_active` is false) and admin
-    (`audience:evidence`, priority 2) rows in `analyze_board_grants` and `analyze_board_states`
-    for live custom boards not granted in `public_analyze_boards`, sharing `_intrinsic_status`
-    (`analyze_stats.py`) per `(stored.board_id, judge.board_id, pending)`. On `_public_asks`
-    worker startup, `seed_missing_authorized_asks` queues any live custom board lacking both
-    `public_analyze_boards` and `analyze_board_grants`/`analyze_board_states`, surviving
-    migrate-before-deploy rollouts. Each pass that read an ask logs `public Analyze pass ms=<n>
+    the same pass calls `authorized_analyze_grants.py` for custom boards without a public grant.
+    Standard and Model groups use the first available grant in priority order (active owner,
+    admin, direct View or Edit share, then shared organization). The last two use the trials,
+    runs, task names, grades and reports available to that audience. Removing a share or
+    membership drops that reader's access through it at commit. On startup the worker queues
+    boards missing an admin, share or organization outcome under ADR-0125.
+    Each pass that read an ask logs `public Analyze pass ms=<n>
     stored=<n> dropped=<n> put_off=<n>` (STA-1542): its time, the boards it stored across
     `public_analyze_boards` and `analyze_board_grants`, those it threw away because a loss of
     access, archive, or rebuild moved the board's `access` meanwhile, and the boards put off for
     an unwatched input. Pass five (`settle_public_analyze`) routes `archived_at`-only updates
     through `public_analyze_archives` so `public_analyze_boards`, `public_analyze_states`,
-    `member:*` rows on the archived benchmark, and cross-benchmark watchers withdraw while
-    `user:*`, `bench:*`, and `audience:evidence` rows on the archived benchmark stay;
-    `deletion_started_at` withdraws all rows and discovery skips `deletion_started_at IS NOT
-    NULL`. A newer score change throws nothing away. New trials that keep arriving still put a
+    `org_member:*` grants and waits on the archived benchmark, and cross-benchmark watchers
+    withdraw. Its `user:*`, `bench:*` and `audience:evidence` grants survive archive alone.
+    Setting `deletion_started_at` withdraws all rows and discovery skips
+    `deletion_started_at IS NOT NULL`. A newer score change throws nothing away. New trials that keep arriving still put a
     board off, pass after pass, and its page then stays on "Building this board". Once its write
     commits it logs `public Analyze grants added boards=<n>`, the boards it granted that held no
     grant when it wrote, a first grant included. The line gives no time since the withdrawal,

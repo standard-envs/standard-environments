@@ -4619,9 +4619,9 @@ branches in the same statement) to gate
 reports published over a group, where an unreadable input fails the group branch for
 non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14, unified CTE 2026-12-23).
 That statement is built once per process and shape, and reused (STA-1242, 2026-12-23):
-`_shared_grants_statement` is keyed on whether the viewer is an operator and whether there are
-group ids and job ids. It is built for a `BoundViewer`, which carries no account, and each read
-binds its own `viewer_id` and id arrays, so no reader's values stay in the process. A new input
+`_shared_grants_statement` uses `BoundViewer` and the presence of group and job ids as its key.
+`BoundViewer` records operator status and whether an Analyze worker supplies a benchmark share
+or organization membership. Each read binds its own `viewer_id`, id arrays and any audience id. A new input
 that changes the statement's SQL must join its key. The reason is garbage, not database
 time: one build of the sharing statement for a non-operator left about 31,000 objects only the
 garbage collector frees (local measurement), and full collections of 697 to 786 ms fell inside 6 of
