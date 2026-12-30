@@ -226,8 +226,15 @@ documents in Tantivy's BM25 statistics, so the service computes BM25
 over qualifying records after authorization. It uses the registry's
 field weights and adds 12 for a multiword title phrase.
 
-The service reads task evidence through `task_snapshot_query`, including
-visible versions outside the shared catalog for signed-in viewers.
+The service batches task IDs from Tantivy with visible versions outside
+the shared catalog for signed-in viewers. Each `task_snapshot_query`
+batch restricts task evidence and taxonomy assignments to those IDs.
+For benchmark and scoped task searches, PostgreSQL groups current
+publication IDs by candidate task after checking the pinned digest and
+viewer access. For each matching benchmark, a separate count of distinct
+visible members includes tasks that missed the query. A direct match can
+have zero visible members when no task filter applies.
+
 Global Task Search skips superseded versions. A current publication
 keeps its visible pins, including superseded versions. A Community
 grant alone supplies no canonical membership.
