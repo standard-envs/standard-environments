@@ -31,6 +31,7 @@ covers:
   - "web/src/components/docs/docs-default-guide.test.tsx"
   - "web/src/lib/docs-context.tsx"
   - "web/src/lib/docs-context.test.tsx"
+  - "web/src/lib/sandboxes-docs.test.tsx"
   - "web/src/lib/docs-context.tab-reveal.test.tsx"
   - "web/src/lib/docs-reveal.test-support.tsx"
   - "web/src/components/view-tab.tsx"
@@ -147,8 +148,10 @@ rows keep one left edge, with the expand control after the label. A target's `au
 settings section it opens, so a reader never gets a control for a section they cannot see.
 `DOCS_TARGETS` omits links to Settings sections absent from the build, including links
 to controls within those sections, and omits links to Hub sections absent from
-`TASKS_SECTIONS`, so the five Agent Control Plane targets exist only in a build that
-registers `sandboxes`. A direct URL to an unknown section still opens Credentials.
+`TASKS_SECTIONS`, so the 47 Agent Control Plane targets exist only in a build that
+registers `sandboxes`. The nine sandbox-detail targets host `/tasks/sandboxes` and
+its descendants; the tab and section targets host `/tasks` exactly. A direct URL to
+an unknown section still opens Credentials.
 When the build includes them, `settings-usage` and `settings-charges-balance` open the Usage section every account has and bind to the Usage and Balance and add credit passages in the Organizations guide that build adds. `settings-charges` opens the platform owner's Charges section and binds to its passage in that build's People and compute usage guide.
 `tasks-agent-traces` has no `audience` restriction. Every signed-in user can
 reveal the Workflows panel at `/tasks?section=workflows`.
