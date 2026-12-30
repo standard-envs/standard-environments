@@ -205,10 +205,25 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
         assert sample["trial_id"] == str(_sample(T1, i)["trial_id"])
 
 
-def test_reader_groups_are_outside_the_publication() -> None:
-    """Even evidence for an identical owner's page stays private."""
+def test_reader_groups_keep_coverage_and_rebuild_inputs_private() -> None:
+    """Only the Standard page's display columns belong in the publication."""
     tables = json.loads(PUBLICATION.read_text())["tables"]
-    assert AnalyzeReaderGroupStats.__tablename__ not in {t["table"] for t in tables}
+    published = {t["table"]: set(t["columns"]) for t in tables}
+    reader = published[AnalyzeReaderGroupStats.__tablename__]
+    assert reader == published["analyze_group_stats"]
+    assert set(AnalyzeReaderGroupStats.__table__.columns.keys()) - reader == {
+        "base_generation",
+        "definition_digest",
+        "evidence_parts",
+        "named_run_group_ids",
+        "page_trial_ids",
+        "partition_count",
+        "reader_generation",
+        "revision",
+        "run_group_ids",
+        "task_ids",
+        "trial_ids",
+    }
 
 
 def test_skip_requires_all_partitions_of_this_definition_and_manifest() -> None:

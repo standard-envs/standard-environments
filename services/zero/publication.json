@@ -207,6 +207,53 @@
       ]
     },
     {
+      "table": "analyze_reader_group_stats",
+      "columns": [
+        "benchmark_id",
+        "board_id",
+        "computed_at",
+        "group_id",
+        "group_position",
+        "is_default",
+        "page",
+        "page_id",
+        "page_orders",
+        "partition_id",
+        "scores_stale",
+        "scores_updating"
+      ]
+    },
+    {
+      "table": "analyze_reader_model_stats",
+      "columns": [
+        "benchmark_id",
+        "board_id",
+        "computed_at",
+        "owner_computed_at",
+        "page",
+        "page_id",
+        "page_orders",
+        "scores_stale",
+        "scores_updating",
+        "settings_id"
+      ]
+    },
+    {
+      "table": "analyze_reader_page_grants",
+      "columns": [
+        "benchmark_id",
+        "board_id",
+        "group_id",
+        "group_position",
+        "is_default",
+        "key",
+        "page_id",
+        "partition_id",
+        "settings_id",
+        "updating"
+      ]
+    },
+    {
       "table": "api_keys",
       "columns": [
         "created_at",

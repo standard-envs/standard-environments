@@ -224,7 +224,7 @@ boards, so a second pause with nothing new asks no rebuild (2026-11-21; #2405 as
 on every pause). Dataset rounds are not this route. The rounds
 phase is that store; a dataset pass does not lap it and logs `rounds_ms=0`.
 
-Zero serves the page through `leaderboards.modelPage` (benchmark) or
+Zero serves the owner's page through `leaderboards.modelPage` (benchmark) or
 `leaderboards.datasetModelPage` (dataset) through the page's stored keys, as Standard's
 (2026-11-30, STA-74; `okf/architectures/zero-display-sync.md`, Stored page keys), with
 no call to the API. A benchmark setup's page holds the keys a Standard page of
@@ -1695,8 +1695,7 @@ the checks in the next section.
   (`task_access.py:286`, `benchmark_access.py:207`).
 - **Row.** `analyze_reader_model_stats` holds one row per setup. `_keep_page` derives its page
   id with audience `audience:ordinary`, so it differs from the owner's page id for the same
-  coverage; owner page ids are unchanged. Zero does not publish the table, so the evidence parts
-  stay in the row's `evidence_parts`, not in `analyze_board_parts`.
+  coverage. The row keeps a private copy of its evidence parts for REST.
 - **Stamp.** The row keeps the manifest generation, base generation and the owner page's
   `computed_at` it was built on (`reader_page_stamp`, no row unless `reader_fresh` holds). A pass
   whose stamp matches skips. The write transaction takes `_share_benchmark`, `lock_owners`, then
@@ -1780,7 +1779,7 @@ step leaves the stored rows alone.
   rule as the owner build, and the selected source run if the ordinary audience can see
   it. These inputs count toward the page id even when they contribute no samples.
   `_keep_page` uses the ordinary audience for the page id and keeps evidence parts in the
-  same private row as for Model. A `BenchmarkRevisionNotFound` replaces the group's partitions
+  same private column as for Model. A `BenchmarkRevisionNotFound` replaces the group's partitions
   with one stamped row without a page or evidence. A scored page with no rows keeps its page
   and empty parts. The writer deletes obsolete keys. Deleting the benchmark cascades to its rows.
 - **Freshness.** The step skips a complete set of saved groups when each group's row count
@@ -1812,6 +1811,15 @@ the same board removes evidence parts for the old version and keeps the board
 mark. Debt routing marks the grant as updating until a fresh writer replaces
 it. See [ADR-0129](../adrs/adr-0129-reader-page-grants.md) for when either
 reader page gets a grant and what withdraws it.
+
+On custom benchmarks, Leaderboard and Analyze prefer a granted reader page
+to the owner's page for a non-owner. Owners, operators and members of the
+benchmark's shared organization cannot receive that reader page through Zero.
+For `board_computed_at`, Model uses `owner_computed_at`. Standard takes
+`max(computed_at)` over the matching owner partition with a page ID,
+or null when absent. The aggregate returns the time without the owner's
+page. Either the grant's `updating` bit or the page's `scores_updating`
+sets the reader's updating flag.
 
 ## Tool names, judges and sectors (2026-11-04)
 

@@ -37,11 +37,12 @@ test('the reader returns the stored list, role and email, and empty ones for an 
  *  read from rows the test hands it. */ async () => {
   const bound: unknown[][] = [];
   const queries: string[] = [];
-  const stored = [{permissions: ['user:alice', 'org:acme'], role: 'lab', email: 'alice@example.com'}];
-  assert.deepEqual(await permissionsReader(answering(stored, bound, queries))('alice'), {keys: ['user:alice', 'org:acme'], role: 'lab', email: 'alice@example.com'});
+  const stored = [{permissions: ['user:alice', 'org:acme'], permissions_generation: '17', role: 'lab', email: 'alice@example.com'}];
+  assert.deepEqual(await permissionsReader(answering(stored, bound, queries))('alice'),
+    {keys: ['user:alice', 'org:acme'], permissionsGeneration: 17, role: 'lab', email: 'alice@example.com'});
   assert.deepEqual(await permissionsReader(answering([], bound, queries))('nobody'), {keys: [], role: '', email: null});
   assert.deepEqual(bound, [['alice'], ['nobody']]);
-  const expectedQuery = 'SELECT permissions, role, lower(email) AS email FROM public.users WHERE user_id = ?';
+  const expectedQuery = 'SELECT permissions, permissions_generation, role, lower(email) AS email FROM public.users WHERE user_id = ?';
   assert.deepEqual(queries, [expectedQuery, expectedQuery]);
 });
 

@@ -311,13 +311,23 @@ const storedPageColumns = {
   pageOrders: json().from('page_orders').optional(),
   scoresUpdating: boolean().from('scores_updating'), scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
 };
-const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').columns({
+const groupPageColumns = {
   benchmarkId: string().from('benchmark_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
   groupPosition: number().from('group_position').optional(), isDefault: boolean().from('is_default'), ...storedPageColumns,
-}).primaryKey('benchmarkId', 'groupId', 'partitionId');
+};
+const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').columns(groupPageColumns).primaryKey('benchmarkId', 'groupId', 'partitionId');
+const readerPages = table('readerPages').from('analyze_reader_group_stats').columns(groupPageColumns).primaryKey('benchmarkId', 'groupId', 'partitionId');
 /** A model setup's stored page columns, the same on its benchmark and dataset tables. */
 const modelPageColumns = {settingsId: string().from('settings_id'), ...storedPageColumns};
 const modelLeaderboardPages = table('modelLeaderboardPages').from('analyze_model_stats').columns(modelPageColumns).primaryKey('settingsId');
+const readerModelPages = table('readerModelPages').from('analyze_reader_model_stats').columns({
+  benchmarkId: string().from('benchmark_id'), ownerComputedAt: number().from('owner_computed_at').optional(), ...modelPageColumns,
+}).primaryKey('settingsId');
+const readerPageGrants = table('readerPageGrants').from('analyze_reader_page_grants').columns({
+  boardId: string().from('board_id'), key: string(), pageId: string().from('page_id'), benchmarkId: string().from('benchmark_id'),
+  settingsId: string().from('settings_id').optional(), groupId: string().from('group_id').optional(), partitionId: string().from('partition_id').optional(),
+  isDefault: boolean().from('is_default'), groupPosition: number().from('group_position').optional(), updating: boolean(),
+}).primaryKey('boardId', 'key');
 // A dataset group's stored page: no position or default, since a dataset page always names its group.
 const datasetLeaderboardPages = table('datasetLeaderboardPages').from('analyze_dataset_stats').columns({
   datasetId: string().from('dataset_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
@@ -573,6 +583,25 @@ const canonicalDatasetTaskMemberRelations = relationships(canonicalDatasetTaskMe
 }));
 const analyzeBoardPartRelations = relationships(analyzeBoardParts, /** A page's evidence is read through its page's keys. */ ({many}) => ({
   pageKeys: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzePageKeys}),
+  readerGrants: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: readerPageGrants}),
+}));
+const readerVersion = ['boardId', 'pageId', 'benchmarkId'] as const;
+const groupPartition = ['benchmarkId', 'groupId', 'partitionId'] as const;
+const readerPageRelations = relationships(readerPages, /** A Standard partition's grant and the owner timestamp REST reports. */ ({many}) => ({
+  grants: many({sourceField: readerVersion, destField: readerVersion, destSchema: readerPageGrants}),
+  ownerComputedAt: many({sourceField: groupPartition, destField: groupPartition, destSchema: leaderboardPages}),
+}));
+const readerModelPageRelations = relationships(readerModelPages, /** A Model page's matching grant. */ ({many}) => ({
+  grants: many({sourceField: readerVersion, destField: readerVersion, destSchema: readerPageGrants}),
+}));
+const readerGrantRelations = relationships(readerPageGrants, /** Check the viewer and live page version before sending reader evidence. */ ({many, one}) => ({
+  viewerShare: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkShares}),
+  benchmark: one({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarks}),
+  standard: one({sourceField: readerVersion, destField: readerVersion, destSchema: readerPages}),
+  model: one({sourceField: readerVersion, destField: readerVersion, destSchema: readerModelPages}),
+}));
+const benchmarkShareRelations = relationships(customBenchmarkShares, /** Match the generation that supplied the viewer's keys. */ ({one}) => ({
+  viewer: one({sourceField: ['userId'], destField: ['userId'], destSchema: scrubOwners}),
 }));
 const analyzeBoardKeyRelations = relationships(analyzeBoardKeys, /** A board's parts are read under one of its keys. */ ({many}) => ({
   parts: many({sourceField: ['boardId'], destField: ['boardId'], destSchema: analyzeBoardParts}),
@@ -713,10 +742,10 @@ export const coreSchemaTables = {
 export type CoreSchemaTables = typeof coreSchemaTables;
 
 /** Public core Zero tables; private builds append to this tuple inside one `createSchema`. */
-export const coreTables = [agentVerdictViewers, agentVerdicts, agentPickCards, judgeSources, judgeSharedModels, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, gatewayCallDeletions, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, userPluginCredentials, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, storedDatasetRounds, storedDatasetRoundRows, completedRounds, publicBenchmarkRounds, authorizedBenchmarkRounds, analyzeBoardParts, analyzeBoardKeys, publicAnalyzeBoards, publicAnalyzeStates, analyzeBoardGrants, analyzeBoardStates, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupActivity, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts] as const;
+export const coreTables = [agentVerdictViewers, agentVerdicts, agentPickCards, judgeSources, judgeSharedModels, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, apiKeys, gatewayCallDeletions, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, harnessCatalog, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, userPluginCredentials, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetSummaries, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetSummaryStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, benchmarkSearchChunks, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, readerPages, readerModelPages, readerPageGrants, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, storedDatasetRounds, storedDatasetRoundRows, completedRounds, publicBenchmarkRounds, authorizedBenchmarkRounds, analyzeBoardParts, analyzeBoardKeys, publicAnalyzeBoards, publicAnalyzeStates, analyzeBoardGrants, analyzeBoardStates, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupActivity, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts] as const;
 
 /** Public core Zero relationships; private builds append to this tuple inside one `createSchema`. */
-export const coreRelationships = [agentVerdictViewerRelations, judgeSourceRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, authorizedBenchmarkRoundRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, publicAnalyzeBoardRelations, analyzeBoardGrantRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, storedDatasetRoundRelations, storedDatasetRoundRowRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations] as const;
+export const coreRelationships = [agentVerdictViewerRelations, judgeSourceRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, authorizedBenchmarkRoundRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, analyzeBoardKeyRelations, publicAnalyzeBoardRelations, analyzeBoardGrantRelations, leaderboardPageRelations, readerPageRelations, readerModelPageRelations, readerGrantRelations, benchmarkShareRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, storedDatasetRoundRelations, storedDatasetRoundRowRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations] as const;
 
 type SchemaTableInput = Parameters<typeof createSchema>[0]['tables'][number];
 type SchemaRelationshipInput = NonNullable<Parameters<typeof createSchema>[0]['relationships']>[number];
@@ -743,7 +772,7 @@ export const schema = composeSchema(extraTables, createExtraRelationships(coreSc
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none, nor `runDrivers` (`queries.ts`).
  *  `email` is the viewer's own, in lower case: the server's is the stored one, a client's only narrows what it was sent. */
-export type SyncContext = {userId: string; keys?: string[]; role?: string; email?: string | null; runDrivers?: Record<string, string | null>};
+export type SyncContext = {userId: string; keys?: string[]; permissionsGeneration?: number; role?: string; email?: string | null; runDrivers?: Record<string, string | null>};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

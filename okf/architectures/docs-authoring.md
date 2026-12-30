@@ -560,8 +560,9 @@ another incomplete round or switching the model group audience or comparison gro
 It also says a refused plan shows its reason, offers another judge when that alone is
 missing, and links to a campaign holding the round.
 The Custom benchmarks guide's `custom-benchmarks-model-groups-stored` paragraph says which
-readers are served the stored Model groups page, lists each check and says which one a
-published, live benchmark skips (STA-880, 2026-12-17).
+readers can see stored Standard and Model groups pages, which extra evidence
+matters outside live publication, and how pending scores and loss of access
+affect the displayed page (STA-880, STA-881).
 The Custom benchmarks guide explains which earlier task versions a live published
 benchmark can include on stored Standard and Model groups pages (STA-1292).
 The guide's Run scores paragraph explains when stored rounds can include a readable

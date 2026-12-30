@@ -834,8 +834,21 @@ function useCustomBenchmarkRestFallback({
 /** One of the caller's custom benchmarks: served from Zero when synced (skipping REST and
  *  `freshAfter` refetches), falling back to REST across `readEpoch` boundaries when Zero is absent. */
 export function useCustomBenchmark(devUserId: string, benchmarkId: string, readEpoch = 0) {
+  const header = useCustomBenchmarkHeader(devUserId, benchmarkId);
+  return useCustomBenchmarkDetail(devUserId, benchmarkId, readEpoch, header.zeroRaw);
+}
+
+/** Resolve ownership before the leaderboard read that supplies the detail's REST boundary. */
+export function useCustomBenchmarkHeader(devUserId: string, benchmarkId: string) {
   const { identity } = useIdentity();
   const zeroRaw = useZeroHeader(benchmarkId, devUserId, identity.role);
+  const ownerId = zeroRaw === ZERO_PENDING ? null : zeroRaw && !isZeroRevoked(zeroRaw) ? zeroRaw.ownerId : undefined;
+  return {zeroRaw, ownerId};
+}
+
+/** Combine the replicated header with the fallback for the current authorization epoch. */
+export function useCustomBenchmarkDetail(devUserId: string, benchmarkId: string, readEpoch: number, zeroRaw: ReturnType<typeof useZeroHeader>) {
+  const { identity } = useIdentity();
   const zeroPending = zeroRaw === ZERO_PENDING;
   const zeroRevoked = isZeroRevoked(zeroRaw);
   const revokedAt = zeroRevoked ? zeroRaw.zeroReadRevokedAt : 0;

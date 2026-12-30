@@ -21,8 +21,8 @@ import {schema, type CoreSchema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
-/** One account's stored permission list, role and email (to find the invitations sent to it); empty keys when no row holds the account (`permissions.ts` has the reader). */
-export type ViewerAccess = {keys: string[]; role: string; email?: string | null};
+/** One account's stored permission list, generation, role and email (to find the invitations sent to it); empty keys when no row holds the account (`permissions.ts` has the reader). */
+export type ViewerAccess = {keys: string[]; permissionsGeneration?: number; role: string; email?: string | null};
 export type PermissionsReader = (userId: string) => Promise<ViewerAccess>;
 /** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline;
  *  `counts` reads what chooses where a run list starts, and a handler without it leaves Zero's planner to choose. */
@@ -180,7 +180,7 @@ export async function handleRequest(request: Request, access: Access, registry: 
     // Review finding (`GE_API_ZERO_ENABLED=false` does not stop a read that asks the API nothing) shown invalid: the flag stops
     // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
     // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
-    const ctx: SyncContext = {userId, keys: viewer.keys, role: viewer.role, email: viewer.email};
+    const ctx: SyncContext = {...viewer, userId};
     // Review finding (the count read races no deadline) left as is: the count and walk reads add no timer of their own, and the reader's
     // `statement_timeout` (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses; either read waits
     // unsent, with that timeout not yet started, while its connection opens or every connection is full, as `readerClient`'s note says.

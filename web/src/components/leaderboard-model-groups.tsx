@@ -194,7 +194,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const selection = JSON.stringify([ownerKey, settingsId, sort, filters]);
   if (position.offset !== 0 && position.key !== selection) setPosition({ key: selection, offset: 0 });
   const offset = position.key === selection ? position.offset : 0;
-  const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort, filters }, !!settingsId);
+  const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", benchmarkId, offset, sort, filters }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
   const summaryScope = modelGroupScopes.summary(ownerKey);
   const pagesScope = useMemo(/** Keep the dedicated page scope stable for its cache reads. */ () => modelGroupScopes.page(ownerKey), [ownerKey]);

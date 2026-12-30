@@ -26,7 +26,7 @@ A request with no bearer takes its own branch in `handler.ts`: `public-schema.ts
 
 The pinned postgres.js 3.4.7 driver, the exact version `@rocicorp/zero` depends on and held to it by `cli/tests/test_aikido_dependency_floors.py` (Dependabot leaves it to the Zero bump: when Zero's own pin changes, move ours in that pull request, which the test fails until you do), selects a Unix socket from `PGHOST`, not a URI `host` query parameter. The launcher gives its children hostless database URIs plus the private socket directory in `PGHOST`, port 5432 in `PGPORT`, and the IAM database identity in `PGUSER` and `PGUSERNAME`. This applies equally to upstream, CVR and change databases; a `localhost` URI authority would override `PGHOST` and attempt TCP instead.
 
-The query server reads `users.permissions` over the same socket, as the same database login: `infra/zero/bootstrap.py` and every migration's publication pass grant that login `SELECT` on `users (user_id, permissions)` (`SERVER_READS` in `services/zero/src/publication.ts`). `permissions` is in no publication, so no browser is sent it; `user_id` stays published beside `display_scrub_generation`, and `permissions_generation` joins them (a counter of list changes, not the list).
+The query server reads `users.permissions` and the published `users.permissions_generation` together over the same socket, as the same database login: `infra/zero/bootstrap.py` and every migration's publication pass grant that login `SELECT` on `users (user_id, permissions)` (`SERVER_READS` in `services/zero/src/publication.ts`). `permissions` is in no publication, so no browser is sent it; `user_id` stays published beside `display_scrub_generation`, and `permissions_generation` joins them (a counter of list changes, not the list).
 
 The PostgreSQL REPLICATION role is privileged infrastructure: logical decoding can expose WAL beyond ordinary SELECT grants. The publication allowlist limits the configured cache payload, not the authority of a compromised replication credential. Production enablement requires explicit acceptance of that role and the logical-decoding restart.
 
@@ -50,6 +50,11 @@ The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a l
 ## Stored custom-benchmark leaderboard pages
 
 `leaderboards.page` reads one `analyze_group_stats` row: the page the board refresh stored for a saved group and partition (`page`, the API's own `BenchmarkLeaderboardPage`), the row orders for every sortable column (`page_orders`), the flags `scores_updating` and `scores_stale` that a trigger on `score_refresh_queue` keeps equal to `scores_state`, and `computed_at`. The query returns the row only when its page version (`analyzePageKeys`, by board and `page_id`) holds one of the viewer's keys; the id derives from the trials, runs and tasks the page covers, so a refresh that changes coverage changes the id, and the commit that stores the page writes that version's keys. A client evaluating the query without the server's list applies no key filter. The measured cost of one 422 KB page row is in `okf/architectures/zero-display-sync.md`.
+
+`leaderboards.readerPage` and `leaderboards.readerModelPage` serve direct shares
+under [ADR-0129](../../okf/adrs/adr-0129-reader-page-grants.md#delivery-through-zero).
+Pass the page's `readerBenchmarkId` with the board and page version when
+requesting its evidence through `leaderboards.evidence` or `leaderboards.evidenceParts`.
 
 ## Shared Analyze answers of a published benchmark
 

@@ -746,7 +746,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const storedRefused = useQueryScopeAccessRefused(pageScope);
   const setupRefused = useQueryScopeAccessRefused(modelGroupScopes.summary(modelOwnerKey));
   const syncModels = custom && modelRows && !!process.env.NEXT_PUBLIC_GE_ZERO_URL;
-  const liveModel = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: "benchmark", limit: Infinity }, syncModels);
+  const liveModel = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: "benchmark", benchmarkId: source.id, limit: Infinity }, syncModels);
   // A 409 means a saved task is unavailable. A pending retry has no error of its own.
   const [unavailableScope, setUnavailableScope] = useState<string>();
   const unavailableRows = unavailableScope === modelScope;

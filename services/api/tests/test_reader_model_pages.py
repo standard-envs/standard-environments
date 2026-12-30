@@ -161,19 +161,28 @@ def test_an_owner_page_keeps_its_id_and_a_readers_page_gets_another() -> None:
     )
 
 
-def test_zero_publishes_no_part_of_the_readers_pages() -> None:
-    """The readers' pages carry their evidence in the row, so Zero must never list the
-    table or a column only it has."""
+def test_reader_models_publish_the_owner_stamp_but_keep_evidence_private() -> None:
+    """The reader's Model page adds the benchmark and owner stamp to the display."""
     tables = json.loads(PUBLICATION.read_text())["tables"]
-    columns = {column for table in tables for column in table["columns"]}
-
-    assert AnalyzeReaderModelStats.__tablename__ not in {t["table"] for t in tables}
-    assert not columns & {
-        "evidence_parts",
-        "reader_generation",
-        "base_generation",
+    published = {t["table"]: set(t["columns"]) for t in tables}
+    name = AnalyzeReaderModelStats.__tablename__
+    assert published[name] == published[AnalyzeModelStats.__tablename__] | {
+        "benchmark_id",
         "owner_computed_at",
     }
+    assert set(AnalyzeReaderModelStats.__table__.columns.keys()) - published[name] == {
+        "base_generation",
+        "evidence_parts",
+        "named_run_group_ids",
+        "page_trial_ids",
+        "reader_generation",
+        "run_group_ids",
+        "task_ids",
+        "trial_ids",
+    }
+    for table, columns in published.items():
+        assert not columns & {"evidence_parts", "reader_generation", "base_generation"}
+        assert ("owner_computed_at" in columns) == (table == name)
 
 
 async def test_the_readers_fold_waits_for_a_fresh_answer() -> None:

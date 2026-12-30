@@ -56,6 +56,19 @@ it("keeps a complete cut through reconnect, retires a missing part and restores 
   expect(result.current.complete?.items[1].evidence).toEqual(full.items[1].evidence);
 });
 
+it("keeps the reader benchmark on an Analyze batch and refuses mixed owner and reader references", async () => {
+  const readerRef = {...ref, readerBenchmarkId: boardId};
+  const items = page.items.map(row => ({...row, evidence_ref: readerRef}));
+  const {result, rerender} = open([]);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  rerender({cut: {...page, items: [items[0], page.items[1]]}, wanted: "all"});
+  expect(sync.views).toHaveLength(0);
+  rerender({cut: {...page, items}, wanted: "all"});
+  expect(sync.queries[0]).toEqual({...readerRef, parts: parts.map(row => row.part)});
+  act(() => sync.listeners[0](parts, "complete"));
+  expect(result.current.complete?.items.map(row => row.evidence)).toEqual(full.items.map(row => row.evidence));
+});
+
 it("requires the board, digest, count and valid trials together before accepting a selection", async () => {
   const {result} = open("first");
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
