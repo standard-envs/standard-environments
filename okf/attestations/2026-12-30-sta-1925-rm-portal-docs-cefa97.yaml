@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0122-in-app-docs-table-extensions.md"
+  by: "grok/sta-1925-rm-portal-docs"
+  at: "2026-12-30T20:37:55.507574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for billing, portal and payment: only the billing.json source path and the sandboxes cross-link (lines 16, 56-59). The rest of the note was not re-read."
+  details: "Named only because billing.json changed; its sandboxes cross-link is untouched."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1925-rm-portal-docs"
+  at: "2026-12-30T20:38:54.765507Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md lines 85-109 against billing.json billing-checkout-p and test_docs_seed_content.py test_billing_guide_is_a_customer_faq_without_internal_rates. The rest of the note was not re-read."
+  details: "Billing paragraph now says the guide has no link for managing saved cards (STA-1925)."
