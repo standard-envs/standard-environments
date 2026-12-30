@@ -4379,9 +4379,10 @@ An unknown package tier falls through to the job's ordinary funding calculation.
 At gateway-seat activation, an unknown package tier uses the activated seats'
 API-key funding.
 
-Launch and comparison write the first row in their own request. Cancel, pause and resume store
-what they answer (`store_answer`), so the actor's next read shows their own change; that write
-leaves an ask, which settles a pass that finished while the route calculated. Everything else
+Launch and comparison write the first row in their own request. Cancel, pause and resume commit,
+then `store_answer` takes the group's summary lock, reads what they answer and stores it, so the
+actor's next read shows their own change. A pass that committed first is read and not written
+over (2026-12-30, STA-1149). That write leaves an ask, which brings the next pass. Everything else
 arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
 writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
 other. An insert or delete asks once per group per statement (a transition table), and an
@@ -4417,6 +4418,17 @@ child names the task its current job ran (`current_job_task_id`, a newer version
 slot's Regrade), and deleting that version clears it on the job; lineage then reads that
 execution with no `job_task_id`. The runs table opens a job that names no task from the Runs
 list, found by job id, because a task page refuses another task's job.
+
+`run_group_activity` (`RunGroupActivity`, revision `5d2c9e7b1f46`, 2026-12-30, STA-1149,
+[ADR-0127](../adrs/adr-0127-run-group-activity-rows.md)) holds each custom benchmark group's
+submitter and whether any of its trials is queued or running. The trigger `project_activity`
+writes it in the commit that stores the summary, whichever worker or route that is, and
+writes nothing when neither fact moved. `active` is NULL when the group's trial data is
+withheld or a count is not a whole number, `submitted_by` when the summary's column and JSON
+disagree. A dataset group has no row, and deleting the summary deletes the row. The migration
+creates the table empty. At worker start `ask_for_stale_rows` ends with `fill_activity`, which
+writes the row of each custom benchmark group that has a summary and none, one commit per
+group. This is the same on every lane.
 
 `run_group_keys` (`RunGroupKey`, revision `a4d2f6b81c37`, 2026-11-29, STA-72) holds the
 keys Zero reads a group through, one row per group and key;
