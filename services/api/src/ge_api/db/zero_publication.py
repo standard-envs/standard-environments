@@ -253,21 +253,24 @@ SHARD_OPEN = sa.text(
 
 def applies_in_place(connection: sa.Connection) -> bool:
     """Whether the running Zero applies an announced change, not only copies afresh."""
-    if not connection.scalar(SHARD_OPEN, {"schema": SHARD_SCHEMA}):
-        return False
     detection = f'SELECT "ddlDetection" FROM {quote(SHARD_SCHEMA)}."shardConfig"'
     return bool(connection.scalar(sa.text(detection)))
+
+
+def record_list(connection: sa.Connection) -> None:
+    """Store the publication as it stands as the last list Zero knows; Zero itself
+    never does after a full copy."""
+    shard = quote(SHARD_SCHEMA)
+    baseline = f'UPDATE {shard}."publishedSchema" SET current = {shard}.schema_specs()'
+    connection.execute(sa.text(baseline))
 
 
 def announce(connection: sa.Connection, document: PublicationDocument) -> None:
     """Publish the document's list and tell Zero what changed in the same transaction,
     so it copies only that."""
-    shard = quote(SHARD_SCHEMA)
-    # Zero never refreshes its own record after a full copy, so it may be out of date.
-    baseline = f'UPDATE {shard}."publishedSchema" SET current = {shard}.schema_specs()'
-    connection.execute(sa.text(baseline))
+    record_list(connection)
     connection.execute(sa.text(set_table_statement(document)))
-    connection.execute(sa.text(f"SELECT {shard}.update_schemas()"))
+    connection.execute(sa.text(f"SELECT {quote(SHARD_SCHEMA)}.update_schemas()"))
 
 
 def copy_grants(tables: list[str], login: str) -> list[str]:
@@ -305,14 +308,22 @@ def converge(
         f"TO {quote(login)}",
     ]
     held = published(connection, name)
+    is_open = connection.scalar(SHARD_OPEN, {"schema": SHARD_SCHEMA})
     if held == wanted:
         done = f"publication {name} already lists {len(wanted)} tables"
-    elif (changed := additions(held, wanted)) and applies_in_place(connection):
+    elif (
+        (changed := additions(held, wanted))
+        and is_open
+        and applies_in_place(connection)
+    ):
         announce(connection, document)
         privileges += copy_grants(changed, login)
         done = f"publication {name} changed in place: {', '.join(changed)}"
     else:
         connection.execute(sa.text(set_table_statement(document)))
+        if is_open:
+            # Or the launcher takes this for a change nobody announced (`in-place.ts`).
+            record_list(connection)
         notify(connection, name)
         done = f"publication {name} now lists {len(wanted)} tables"
     # Privileges last: the ALTER holds each table's lock by then, and an autovacuum

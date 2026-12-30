@@ -7,8 +7,14 @@ import {SHARD_SCHEMA_VERSION, openShard} from '../src/in-place.ts';
 
 const MIGRATOR = 'ge-dev-migrator@general-envs-poc-20260824.iam';
 
+/** A published list as Zero stores it: each table's columns, with facts openShard must not compare. */
+const list = (tables: Record<string, string[]>, typeOID = 25) => ({indexes: [{name: `i${typeOID}`}], tables: Object.entries(tables)
+  .map(([name, columns]) => ({schema: 'public', name, columns: Object.fromEntries(columns.map(column => [column, {typeOID}]))}))});
+const NOW = {runs: ['run_id', 'score'], tasks: ['task_id']};
+const OLD = {runs: ['run_id'], tasks: ['task_id']};
+
 /** Run openShard against a shard at one version (undefined: no shard yet) and return the statements that changed something. */
-async function opened(version: number | undefined): Promise<string[]> {
+async function opened(version: number | undefined, told = list(NOW), copied: ReturnType<typeof list>[] = []): Promise<string[]> {
   const changes: string[] = [];
   const answers = {
     /** Answer the two catalog reads and record every change. */
@@ -16,6 +22,7 @@ async function opened(version: number | undefined): Promise<string[]> {
       if (text.includes('to_regclass')) return [{exists: version !== undefined}];
       if (text.includes('"dataVersion"')) return [{version}];
       if (text.includes('pg_get_userbyid')) return [{owner: MIGRATOR}];
+      if (text.startsWith('SELECT')) return [{now: list(NOW), told, copied}];
       changes.push(text);
       return [];
     },
@@ -32,11 +39,29 @@ test('a shard at the pinned version turns detection on and lets the migrator ann
   const changes = await opened(SHARD_SCHEMA_VERSION);
   assert.deepEqual(changes, [
     'UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = true',
+    'UPDATE "ge_display_0"."publishedSchema" SET current = "ge_display_0".schema_specs()',
     `GRANT USAGE ON SCHEMA "ge_display_0" TO "${MIGRATOR}"`,
     `GRANT SELECT, UPDATE ON "ge_display_0"."publishedSchema" TO "${MIGRATOR}"`,
     `GRANT SELECT ON "ge_display_0"."shardConfig" TO "${MIGRATOR}"`,
   ]);
 });
+
+test('a publication changed with no word to Zero starts with detection off, so Zero resets itself, and is known from then on', async () => {
+  const changes = await opened(SHARD_SCHEMA_VERSION, list(OLD), [list(OLD)]);
+  assert.equal(changes[0], 'UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = false');
+  assert.equal(changes[1], 'UPDATE "ge_display_0"."publishedSchema" SET current = "ge_display_0".schema_specs()');
+});
+
+for (const [name, told, copied] of [
+  ['Zero was told of the list', list(NOW), [list(OLD)]],
+  ['a replica was copied with the list', list(OLD), [list(OLD), list(NOW)]],
+  ['only an index, a type or the order differs', list({tasks: ['task_id'], runs: ['score', 'run_id']}, 20), []],
+] as const) {
+  test(`detection stays on when ${name}`, async () => {
+    const changes = await opened(SHARD_SCHEMA_VERSION, told, [...copied]);
+    assert.ok(changes.includes('UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = true'));
+  });
+}
 
 test('a shard this Zero will upgrade starts with detection off', async () => {
   assert.deepEqual(await opened(SHARD_SCHEMA_VERSION - 1), ['UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = false']);

@@ -356,6 +356,9 @@ def test_a_removal_still_makes_zero_copy_afresh(wanted) -> None:
     assert catalog.restarts_zero()
     assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
     assert not [sql for sql in catalog.changes if "update_schemas" in sql]
+    # Without this the launcher takes the removal for a change nobody announced.
+    alter = catalog.index("ALTER PUBLICATION")
+    assert catalog.index("SET current = ") > alter
 
 
 @pytest.mark.parametrize(
@@ -368,6 +371,8 @@ def test_an_addition_restarts_a_zero_that_cannot_apply_it(state) -> None:
     zero_publication.converge(catalog, listing({**HELD, "new": ["id"]}))
     assert catalog.restarts_zero()
     assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
+    touched = [sql for sql in catalog.changes if "publishedSchema" in sql]
+    assert len(touched) == (1 if catalog.ready else 0)
 
 
 def test_the_next_migration_takes_both_permissions_back() -> None:
