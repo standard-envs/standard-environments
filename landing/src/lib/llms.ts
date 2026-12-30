@@ -106,7 +106,7 @@ export function renderLlmsTxt({
     "## Billing",
     "",
     "- **Model calls** are billed by the provider behind the sign-in or API key a run uses (or $0 on a self-hosted server).",
-    "- **Platform compute and sandbox outbound data** are metered separately and paid from the launching organization's prepaid credit balance (Personal or shared organization). An owner can select Pay with a credit card to top up in a card popup, or on Stripe Checkout when payment in the page is unavailable.",
+    "- **Platform compute and sandbox outbound data** are metered separately and paid from the launching organization's prepaid credit balance (Personal or shared organization). An owner can select Pay with a credit card to top up in a card popup; some configurations use Stripe Checkout instead.",
     `- See [${billingTitle}](${appOrigin}/docs/billing) for details on in-flight charges, low-balance checks, and paid downloads.`,
     ...(setupEntry ? ["", "## Setup", "", formatGuideBullet(appOrigin, setupEntry)] : []),
     "",
