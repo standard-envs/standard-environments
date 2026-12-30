@@ -120,6 +120,7 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
         "se sandbox ssh review",
         "review.sandbox",
         "SSH and terminals",
+        "that page's Connect box signs you in from your own computer",
     ):
         assert phrase in after, phrase
     braces = _inline(_block("sandboxes", "sandboxes-trig-command-braces")["content"])
@@ -270,6 +271,7 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
         "sandboxes-trig-linear-head",
         "sandboxes-trig-linear-prompt",
         "sandboxes-schedules-prompt-p",
+        "sandboxes-trig-command-example-after",
     }
     for block_id in new_ids:
         assert "—" not in _text(_block("sandboxes", block_id)), block_id
