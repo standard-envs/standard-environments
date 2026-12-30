@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched for test_ask_consumer, page-key wake and reader grant. The test still exercises the Run scores queue on the same wake, and now asserts that the reader grant queue also drains. Did not reread the ADR body in full."
   details: "The Run scores consumer keeps its existing wake and drain."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-881-r3"
+  at: "2026-12-30T17:18:30.527552Z"
+  kind: reread
+  status: pass
+  method: "Reread the updated reader ask sentence against reader_page_grants._publish and drain_reader_page_asks. Other passages were not reread."
+  details: "Acknowledge each reader board in its own commit so a consumed ask cannot strand a current sibling."

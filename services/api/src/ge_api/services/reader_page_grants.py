@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Collection, Mapping
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -469,48 +468,34 @@ async def _answers(session: AsyncSession) -> dict[UUID, Answer]:
     return answers
 
 
-async def _publish(
-    session: AsyncSession, answers: dict[UUID, Answer], benchmark: UUID | None
-) -> None:
-    """Keep legacy evidence ahead of the pass-five lock and fence newer asks."""
-    if benchmark is not None:
-        await lock_owners(session, [benchmark])
+async def _publish(session: AsyncSession, board: UUID, answer: Answer) -> None:
+    """Publish one board so its generation cannot interrupt its siblings."""
+    generation, page, held, needed, fresh = answer
+    if page is not None:
+        await lock_owners(session, [page.benchmark_id])
     async with session.begin_nested() as evidence:
-        for answer in answers.values():
-            if answer.fresh and answer.page:
-                await _mirror(session, answer.page)
+        if fresh and page is not None:
+            await _mirror(session, page)
         await lock_analyze_grants(session)
-        current = dict(
-            (
-                await session.execute(
-                    sa.select(_Ask.board_id, _Ask.generation).where(
-                        _Ask.board_id == sa.any_(uuid_array(answers))
-                    )
-                )
-            )
-            .tuples()
-            .all()
+        current = await session.scalar(
+            sa.select(_Ask.generation).where(_Ask.board_id == board)
         )
-        if any(
-            current.get(board) != answer.generation for board, answer in answers.items()
-        ):
+        if current != generation:
             await evidence.rollback()
             return
 
-    for board, answer in answers.items():
-        generation, page, held, needed, fresh = answer
-        if needed - held:
-            await _register(session, board, needed, held)
-            await session.execute(
-                sa.update(_Ask)
-                .where(_Ask.board_id == board, _Ask.generation == generation)
-                .values(generation=sa.text("DEFAULT"))
-            )
-            continue
-        # Debt routing shares the lock but keeps the generation and the old grant.
-        if page is not None and fresh:
-            fresh = await session.scalar(_admission(page))
-        await _settle(session, board, page, needed, held, generation, fresh)
+    if needed - held:
+        await _register(session, board, needed, held)
+        await session.execute(
+            sa.update(_Ask)
+            .where(_Ask.board_id == board, _Ask.generation == generation)
+            .values(generation=sa.text("DEFAULT"))
+        )
+        return
+    # Debt routing shares the lock but keeps the generation and the old grant.
+    if page is not None and fresh:
+        fresh = await session.scalar(_admission(page))
+    await _settle(session, board, page, needed, held, generation, fresh)
 
 
 async def drain_reader_page_asks(
@@ -522,10 +507,7 @@ async def drain_reader_page_asks(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         )
         answers = await _answers(read)
-    by_benchmark: dict[UUID | None, dict[UUID, Answer]] = defaultdict(dict)
     for board, answer in answers.items():
-        by_benchmark[answer.page.benchmark_id if answer.page else None][board] = answer
-    for benchmark, batch in by_benchmark.items():
         async with factory.begin() as writer:
-            await _publish(writer, batch, benchmark)
+            await _publish(writer, board, answer)
     return bool(answers), False

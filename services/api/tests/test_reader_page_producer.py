@@ -81,19 +81,17 @@ def test_only_shared_organization_blocks_owner_hidden_version(
     )
 
 
-def _writer(generation: int) -> tuple[AsyncSession, Mock, AsyncMock]:
+def _writer(generation: int) -> tuple[AsyncSession, Mock, AsyncMock, AsyncMock]:
     """Return a publisher session that sees the requested generation under its lock."""
     transaction = Mock(rollback=AsyncMock())
-    observed = Mock(
-        tuples=Mock(return_value=Mock(all=Mock(return_value=[(BOARD, generation)])))
-    )
-    execute = AsyncMock(return_value=observed)
+    execute = AsyncMock()
+    scalar = AsyncMock(side_effect=[generation, True])
     writer: AsyncSession = Mock(
         execute=execute,
-        scalar=AsyncMock(return_value=True),
+        scalar=scalar,
         begin_nested=Mock(return_value=nullcontext(transaction)),
     )
-    return writer, transaction, execute
+    return writer, transaction, execute, scalar
 
 
 @pytest.mark.parametrize("observed", [9, 10])
@@ -101,12 +99,10 @@ async def test_generation_fences_the_grant_and_its_ack(
     monkeypatch: pytest.MonkeyPatch, observed: int
 ) -> None:
     """A newer withdrawal can neither gain an old grant nor lose its pending ask."""
-    writer, transaction, execute = _writer(observed)
+    writer, transaction, execute, _ = _writer(observed)
     monkeypatch.setattr(grants, "_mirror", AsyncMock())
     monkeypatch.setattr(grants, "lock_owners", AsyncMock())
-    await grants._publish(
-        writer, {BOARD: grants.Answer(9, VERSION, set(), set(), True)}, BENCHMARK
-    )
+    await grants._publish(writer, BOARD, grants.Answer(9, VERSION, set(), set(), True))
     writes = [
         call.args[0]
         for call in execute.await_args_list
@@ -129,11 +125,11 @@ async def test_new_dependencies_rearm_without_publishing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An unseen dependency becomes a watch before its next admission snapshot."""
-    writer, _, execute = _writer(9)
+    writer, _, execute, scalar = _writer(9)
     monkeypatch.setattr(grants, "lock_owners", AsyncMock())
     dependency = uuid4()
     await grants._publish(
-        writer, {BOARD: grants.Answer(9, VERSION, set(), {dependency}, None)}, BENCHMARK
+        writer, BOARD, grants.Answer(9, VERSION, set(), {dependency}, None)
     )
     put, rearm = [
         call.args[0]
@@ -143,13 +139,16 @@ async def test_new_dependencies_rearm_without_publishing(
     assert _target(put) == "analyze_reader_page_inputs"
     assert _target(rearm) == "analyze_reader_page_asks"
     assert set(_params(rearm).values()) == {BOARD, 9}
-    writer.scalar.assert_not_awaited()  # type: ignore[attr-defined]
+    assert scalar.await_count == 1
+    checked = scalar.await_args
+    assert checked is not None
+    assert set(_params(checked.args[0]).values()) == {BOARD}
 
 
 @pytest.mark.parametrize("fresh", [None, False, True])
 async def test_only_a_fresh_version_receives_a_grant(fresh: bool | None) -> None:
     """Score debt keeps the existing version updating; denial removes it."""
-    writer, _, execute = _writer(9)
+    writer, _, execute, _ = _writer(9)
     await grants._settle(writer, BOARD, VERSION, set(), set(), None, fresh)
     statements = [call.args[0] for call in execute.await_args_list]
     assert all(_target(stmt) == "analyze_reader_page_grants" for stmt in statements)
@@ -237,3 +236,50 @@ async def test_startup_seeds_missing_pages_without_replacing_pending() -> None:
         assert isinstance(eligible, exp.Is) and isinstance(
             eligible.expression, exp.Null
         )
+
+
+async def test_drain_keeps_working_when_a_sibling_ask_was_consumed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Model writer's acknowledgment leaves a Standard request actionable."""
+    model_board = uuid4()
+    model = VERSION._replace(board_id=model_board, group_id=None, settings_id=uuid4())
+    snapshot = {
+        model_board: grants.Answer(8, model, set(), set(), True),
+        BOARD: grants.Answer(9, VERSION, set(), set(), True),
+    }
+    pending = {BOARD: 9}
+
+    async def execute(statement: Any) -> Mock:
+        """Consume a matching request; the Model request is already gone."""
+        if (
+            isinstance(statement, sa.Delete)
+            and _target(statement) == "analyze_reader_page_asks"
+        ):
+            board, generation = _params(statement).values()
+            if pending.get(board) == generation:
+                del pending[board]
+        return Mock(
+            tuples=Mock(return_value=Mock(all=Mock(return_value=list(pending.items()))))
+        )
+
+    async def scalar(statement: Any) -> int | bool | None:
+        """Return a current generation or the fixture's positive admission."""
+        if "analyze_reader_page_asks" in str(statement):
+            return pending.get(next(iter(_params(statement).values())))
+        return True
+
+    transaction = Mock(rollback=AsyncMock())
+    session = Mock(
+        execute=AsyncMock(side_effect=execute),
+        scalar=AsyncMock(side_effect=scalar),
+        begin_nested=Mock(return_value=nullcontext(transaction)),
+    )
+    factory = Mock(begin=Mock(return_value=nullcontext(session)))
+    monkeypatch.setattr(grants, "_answers", AsyncMock(return_value=snapshot))
+    monkeypatch.setattr(grants, "_mirror", AsyncMock())
+    monkeypatch.setattr(grants, "lock_owners", AsyncMock())
+    monkeypatch.setattr(grants, "lock_analyze_grants", AsyncMock())
+
+    assert await grants.drain_reader_page_asks(factory) == (True, False)
+    assert pending == {}
