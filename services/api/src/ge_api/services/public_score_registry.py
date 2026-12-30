@@ -160,6 +160,18 @@ _WHATWORKED_RESULTS = "results/agent_results.json"
 _SIMPLEQA_TASKS = MappingProxyType(
     {f"simpleqa-{number}": f"simpleqa-{number:04d}" for number in range(50)}
 )
+_TAU_FIELD_MAP = PublicScoreFieldMap(
+    task_id_col="meta.task_id",
+    task_id_from_col="task_name",
+    task_id_from_sep="|",
+    task_id_slug=tau_task_id,
+    model_col="model_path",
+    score_col="eval_result.score",
+    runtime_col="meta.duration_seconds",
+    runtime_unit=RuntimeUnit.SECONDS,
+    skip_missing_task_id=True,
+    file_glob="*.jsonl",
+)
 _FINANCE_TASKS = MappingProxyType(
     {f"financeagent-{number}": str(number) for number in range(50)}
 )
@@ -644,18 +656,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 "20 of 30 model files carry meta.task_id (278/375 tasks; the "
                 "97 banking tasks are absent). The other 10 are skipped."
             ),
-            field_map=PublicScoreFieldMap(
-                task_id_col="meta.task_id",
-                task_id_from_col="task_name",
-                task_id_from_sep="|",
-                task_id_slug=tau_task_id,
-                model_col="model_path",
-                score_col="eval_result.score",
-                runtime_col="meta.duration_seconds",
-                runtime_unit=RuntimeUnit.SECONDS,
-                skip_missing_task_id=True,
-                file_glob="*.jsonl",
-            ),
+            field_map=_TAU_FIELD_MAP,
         ),
         PublicScoreSourceSpec(
             benchmark="tau3-bench",
@@ -671,18 +672,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 "Same pinned trajectories and mapping as tau2-bench-v2; "
                 "Dev holds distinct task UUIDs and digests."
             ),
-            field_map=PublicScoreFieldMap(
-                task_id_col="meta.task_id",
-                task_id_from_col="task_name",
-                task_id_from_sep="|",
-                task_id_slug=tau_task_id,
-                model_col="model_path",
-                score_col="eval_result.score",
-                runtime_col="meta.duration_seconds",
-                runtime_unit=RuntimeUnit.SECONDS,
-                skip_missing_task_id=True,
-                file_glob="*.jsonl",
-            ),
+            field_map=_TAU_FIELD_MAP,
         ),
         PublicScoreSourceSpec(
             benchmark="finance-agent-benchmark",
