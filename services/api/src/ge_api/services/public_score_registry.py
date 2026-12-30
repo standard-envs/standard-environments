@@ -18,7 +18,7 @@ from ge_api.services.public_score_adapters import (
     ScoreUnit,
     resolve_public_score_adapter,
 )
-from ge_api.services.tau_task_ids import TAU_TASKS
+from ge_api.services.tau_task_ids import tau_task_id
 
 
 @dataclass(frozen=True)
@@ -648,7 +648,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 task_id_col="meta.task_id",
                 task_id_from_col="task_name",
                 task_id_from_sep="|",
-                task_id_map=TAU_TASKS,
+                task_id_slug=tau_task_id,
                 model_col="model_path",
                 score_col="eval_result.score",
                 runtime_col="meta.duration_seconds",
@@ -675,7 +675,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 task_id_col="meta.task_id",
                 task_id_from_col="task_name",
                 task_id_from_sep="|",
-                task_id_map=TAU_TASKS,
+                task_id_slug=tau_task_id,
                 model_col="model_path",
                 score_col="eval_result.score",
                 runtime_col="meta.duration_seconds",

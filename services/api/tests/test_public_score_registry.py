@@ -8,6 +8,7 @@ import pytest
 
 from ge_api.services.public_score_extract import extract_public_scores
 from ge_api.services.public_score_registry import get_public_score_source
+from ge_api.services.tau_task_ids import tau_task_id
 
 
 def test_otel_bench_extracts_pass_rate_and_median_runtime(tmp_path: Path) -> None:
@@ -465,6 +466,18 @@ def _harbor_trial(task: str, model: str, reward: float) -> str:
     )
 
 
+def test_tau_slug_hashes_the_long_telecom_ids() -> None:
+    """Keep a short id whole and suffix a long one with the raw id's sha1."""
+    assert tau_task_id("0|airline") == "airline-0"
+    long_id = (
+        "[mms_issue]airplane_mode_on|bad_network_preference|bad_wifi_calling|"
+        "break_apn_mms_setting|break_app_both_permissions|data_mode_off|"
+        "data_usage_exceeded|unseat_sim_card|"
+        "user_abroad_roaming_disabled_on[PERSONA:Hard]"
+    )
+    assert tau_task_id(long_id + "|telecom").endswith("-c80b3b90")
+
+
 def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
     """Map meta.task_id plus the domain, and skip a row that omits the id."""
     artifact = tmp_path / "trajectories"
@@ -554,7 +567,7 @@ def test_tau_long_telecom_id_keeps_its_hash_and_unknown_keys_pass_through(
         ]["per_model_scores"]["org/model-a"]
         == 1.0
     )
-    assert records["9999"]["per_model_scores"]["org/model-a"] == 0.0
+    assert records["airline-9999"]["per_model_scores"]["org/model-a"] == 0.0
 
 
 def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:

@@ -155,10 +155,11 @@ Five more general sources are registered from the same pinned artifacts:
   `eval_result.score` as `pass_rate` and `meta.duration_seconds`. Twenty of the
   30 model files carry `meta.task_id`; the other ten store a bare number in
   `meta.id` and omit `meta.task_id`, and `skip_missing_task_id` drops them.
-  The map joins `meta.task_id` and `task_name` and spells the Dev id with the
-  generator's slug rule, including the sha1 suffix on the long telecom ids,
-  covering the 278 airline, retail and telecom tasks. The 97 banking tasks are
-  absent. Dev stores distinct task UUIDs and digests for the two publications.
+  `task_id_slug` joins `meta.task_id` and `task_name` and spells the Dev id
+  with the generator's slug rule: lowercase, non-alphanumerics to dashes, and
+  the sha1 of the raw task id once the slug passes 96 characters. It covers the
+  278 airline, retail and telecom tasks. The 97 banking tasks are absent. Dev
+  stores distinct task UUIDs and digests for the two publications.
 - `finance-agent-benchmark` reads the `trial1` job directory of
   `harborframework/parity-experiments` at
   `9e2aebde419579e58d7183136184b0071faac3a3` (50/50 tasks,

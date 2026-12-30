@@ -258,6 +258,7 @@ class PublicScoreFieldMap:
     task_id_from_col: str | None = None
     task_id_from_sep: str | None = None
     task_id_slugify: bool = False
+    task_id_slug: Callable[[str], str] | None = None
     task_id_lowercase: bool = False
     skip_missing_task_id: bool = False
     file_glob: str | None = None
@@ -307,8 +308,10 @@ class PublicScoreFieldMap:
         if self.task_id_from_col is not None:
             _label(self.task_id_from_col, "task_id_from_col")
             _label(self.task_id_from_sep, "task_id_from_sep")
-            if not self.task_id_map:
-                raise ValueError("task_id_from_col requires task_id_map")
+            if not self.task_id_map and self.task_id_slug is None:
+                raise ValueError(
+                    "task_id_from_col requires task_id_map or task_id_slug"
+                )
         if self.task_id_map is None:
             return
         seen: dict[str, str] = {}
@@ -453,9 +456,11 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
         extra = _value(row, mapping.task_id_from_col)
         if isinstance(extra, str) and extra.strip() and "\0" not in extra:
             key = f"{task_id}{mapping.task_id_from_sep}{extra}"
-    if mapping.task_id_map is not None and key in mapping.task_id_map:
+    if mapping.task_id_slug is not None:
+        task_id = mapping.task_id_slug(key)
+    elif mapping.task_id_map is not None and key in mapping.task_id_map:
         task_id = mapping.task_id_map[key]
-    if mapping.task_id_slugify:
+    elif mapping.task_id_slugify:
         task_id = _NON_ALNUM_RE.sub("-", task_id).strip("-")
     if mapping.task_id_lowercase:
         task_id = task_id.lower()
