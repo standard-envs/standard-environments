@@ -8,7 +8,13 @@ from typing import Any
 
 import pytest
 
-from ge_api.services.live_metrics import add_totals, count_batch, fold, measures
+from ge_api.services.live_metrics import (
+    add_totals,
+    count_batch,
+    fold,
+    measures,
+    totals_through,
+)
 from ge_cli_core.antigravity_session import project_antigravity_session
 from ge_cli_core.claude_code_projection import project_claude_session
 from ge_cli_core.codex_session import project_codex_session
@@ -257,6 +263,16 @@ def test_a_session_with_an_uncounted_batch_has_no_metrics() -> None:
     stored = fold(None, one, 1)
     assert fold(stored, one, 3) is None
     assert fold(stored, one, 2) is not None
+
+
+def test_totals_that_miss_the_last_batch_are_not_read() -> None:
+    """An older server may take a session's last batch and leave the column behind."""
+    batch = count_batch(_claude(), "claude-code")
+    stored = fold(fold(None, batch, 1), batch, 2)
+    assert totals_through(stored, 3) is None
+    assert totals_through(None, 0) is None
+    current = totals_through(stored, 2)
+    assert current is not None and current["model_calls"] == 4
 
 
 def test_a_counter_added_later_is_unknown_for_older_sessions() -> None:

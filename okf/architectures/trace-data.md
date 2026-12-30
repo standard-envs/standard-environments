@@ -48,6 +48,7 @@ sources:
   - resource: "services/api/src/ge_api/services/workflow_archive.py"
   - resource: "services/api/src/ge_api/services/zip_stream.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
+  - resource: "services/api/src/ge_api/services/live_metrics.py"
   - resource: "services/api/src/ge_api/services/run_end_calls.py"
   - resource: "services/api/src/ge_api/services/workflow_events.py"
   - resource: "services/api/src/ge_api/services/trace_reads.py"
@@ -123,6 +124,7 @@ covers:
   - "packages/ge-cli-core/tests/test_grok_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
+  - "services/api/tests/test_live_metrics.py"
   - "services/api/tests/test_workflow_reads.py"
   - "services/api/tests/test_workflow_archive.py"
   - "services/worker/tests/test_workflow_deletion.py"
@@ -2256,6 +2258,47 @@ as sent, including a finite non-negative `metrics.cost_usd` on an agent step.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
 resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
 and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
+
+**Running metrics (STA-1936).** `trace_sessions.metrics` holds a session's totals so far. No page
+or route shows them yet. `add_batch` counts the batch's stored steps in a thread
+(`live_metrics.count_batch`), and `_record` adds them (`fold`) only when the batch advances the
+row, so a replay, or a duplicate that lost the race, adds nothing. A retry after a crash counts
+the steps of the stored object, as the step count does.
+
+| Key | Holds |
+| -- | -- |
+| `last_batch` | the number of the last batch counted |
+| `last_step` | the time of the last timed step, and whether it was an agent's and called no tool |
+| `totals` | the counters below, each a whole number |
+
+- **Calls:** an agent step counts its `llm_call_count`, or 1 without a usable one; 0 is no call. A
+  Claude Code reply sent in two pieces is two steps, so it counts twice in `model_calls` and once
+  in `usage_calls`.
+- **Tokens:** `input_tokens` includes the cached and written ones. `net_tokens` is input minus
+  cached input plus output, so cache writes stay in. A call without usable input and output
+  counts, or with more cached than input tokens, adds to no token counter and is missing from
+  `usage_calls`. An absent cached count is 0, as in pricing.
+- **Tools:** `tool_results` counts results known to have worked or failed, and leaves out one
+  marked `tool_result_missing`. The Claude Code, Antigravity, Pi and Grok readers flag a failure,
+  so an unflagged result there succeeded. For any other CLI only a result that carries
+  `extra.tool_result_is_error` counts. Codex's reader never sets it, so the errors of a Codex
+  session that called a tool are unknown.
+- **Time:** the gap between two timed steps is `waiting_ms` when the first is an agent's step that
+  called no tool and the second is not an agent's, else `turn_ms`. It is approximate: a step has
+  one time, not a start and an end. A step without a time that names its zone is passed over, and
+  a clock that went back adds 0. Grok's steps have no times.
+- **No metrics:** the column is null, and stays null, once a batch after the first finds no
+  metrics or finds that the batch before it was not counted. So a session that was already
+  sending when the column was released has none.
+- **Left behind:** a batch taken by an older server advances the row and not its metrics. The next
+  counted batch clears them, but it may never come, so a reader takes the totals through
+  `live_metrics.totals_through`, which returns none unless `metrics.last_batch` is the row's.
+
+`live_metrics.measures` turns totals into the figures to show, each with how much it covers, and
+`add_totals` sums sessions first. A figure is null when nothing covers it though there was
+something to cover. The cache hit rate is `cached_input_tokens` over `input_tokens`, and null with
+no input. A new counter is a row in `COUNTERS`; a session stored before that row leaves it out, so
+it reads as unknown.
 
 **Gateway cost (STA-1147).** For the owner on every lane, list and detail read
 `gateway_key_runs` once per page with candidate sessions, pairing each opening key

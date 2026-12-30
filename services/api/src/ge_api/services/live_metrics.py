@@ -158,16 +158,25 @@ def count_batch(steps: list[dict[str, Any]], cli: str) -> BatchCounts:
     return BatchCounts(totals, first, last)
 
 
+def totals_through(stored: Any, last_batch: int) -> dict[str, int] | None:
+    """The totals in `trace_sessions.metrics` when they count every batch up to the
+    row's *last_batch*, else None: an older server takes a batch without counting it."""
+    if not isinstance(stored, dict) or stored.get("last_batch") != last_batch:
+        return None
+    return stored["totals"]
+
+
 def fold(stored: Any, batch: BatchCounts, number: int) -> dict[str, Any] | None:
     """The session's metrics after batch *number*, in the same time however long it is.
     None when an earlier batch went uncounted, as for a cost that began too late."""
     totals, last = batch.totals, batch.last
     if number > 1:
-        if not isinstance(stored, dict) or stored.get("last_batch") != number - 1:
+        kept = totals_through(stored, number - 1)
+        if kept is None:
             return None
         before = _Moment(**stored["last_step"]) if stored["last_step"] else None
         joined = {**totals, **add_totals(totals, _gap(before, batch.first))}
-        totals, last = add_totals(stored["totals"], joined), last or before
+        totals, last = add_totals(kept, joined), last or before
     return {
         "last_batch": number,
         "last_step": last and {"at": last.at, "agent": last.agent, "idle": last.idle},
@@ -206,7 +215,7 @@ MEASURES: dict[str, tuple[Callable[[Mapping[str, int]], Any], tuple[str, str]]] 
 
 def measures(totals: Mapping[str, int]) -> dict[str, dict[str, Any]]:
     """Every figure of a session's totals, or of several sessions' `add_totals`. One
-    that nothing covers is None, never 0."""
+    is None, not 0, when there was something to cover and nothing covers it."""
     found = {}
     for key, (formula, (covered, eligible)) in MEASURES.items():
         try:
