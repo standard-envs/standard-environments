@@ -31,6 +31,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services import agents as agents_service
+from ge_api.services import credentials as credentials_service
 from ge_api.services import endpoints as endpoints_service
 from ge_api.services import harness_registry_rows
 from ge_api.services.agent_verdict_rows import (
@@ -564,9 +565,9 @@ async def test_the_viewer_stores_its_first_live_probe_or_key_expiry(
 
 
 async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
-    """Both contexts and the deadline use the credentials one read returned."""
+    """Both verdicts and workflow cards use the credential rows one read returned."""
     reads: list[list[Any]] = []
-    handed: list[Any] = []
+    handed: dict[tuple[str | None, bool], list[Any]] = {}
 
     async def credentials(_session, *, user_id):
         """The viewer's vault, noting each read."""
@@ -576,8 +577,8 @@ async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
         return reads[-1]
 
     async def roster(_session, **options):
-        """No harnesses; notes the credentials each context was handed."""
-        handed.append(options.get("credentials"))
+        """Record the vault input to each verdict or workflow roster."""
+        handed[options.get("only"), options["plugin_picks"]] = options["credentials"]
         return []
 
     async def catalog(_session, *, user_id, endpoints):
@@ -591,6 +592,9 @@ async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
         return []
 
     monkeypatch.setattr(rows_service, "list_credentials", credentials)
+    monkeypatch.setattr(
+        credentials_service, "native_agent_definitions", _native_definitions
+    )
     monkeypatch.setattr(agents_service, "list_agent_roster", roster)
     monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     monkeypatch.setattr(rows_service, "list_endpoints", nothing)
@@ -605,7 +609,12 @@ async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
     )
 
     assert len(reads) == 1
-    assert len(handed) == 2 and all(given is reads[0] for given in handed)
+    assert handed == {
+        (None, False): reads[0],
+        (None, True): reads[0],
+        ("claude-code", True): reads[0],
+        ("codex", True): reads[0],
+    }
 
 
 @pytest.mark.parametrize(

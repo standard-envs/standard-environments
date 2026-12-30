@@ -16,6 +16,7 @@ _WORKFLOW_VIEWERS = """
 
 def _replace_release_mark(workflow_viewers: str) -> None:
     """Keep the commit-time trigger and update the audience it marks."""
+    # bounded: replaces one trigger function without executing its body.
     op.execute(f"""
 CREATE OR REPLACE FUNCTION agent_card_release_changed() RETURNS trigger
 LANGUAGE plpgsql AS $$
