@@ -1,3 +1,5 @@
+import type { DocsTargetKey } from "@/lib/docs-targets";
+
 import type { SettingsAudience } from "../settings/settings-sections";
 import { EXTRA_TASKS_SECTIONS } from "./tasks-extensions";
 
@@ -7,6 +9,7 @@ export interface TasksSectionMeta {
   readonly id: string;
   readonly label: string;
   readonly audience?: SettingsAudience;
+  readonly docsFollowTarget?: DocsTargetKey;
 }
 
 /** Core Hub sidebar sections, one row each. */

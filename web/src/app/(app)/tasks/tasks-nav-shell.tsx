@@ -64,10 +64,10 @@ export function TasksNavShell({
       >
         {TASKS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>
           sectionVisibleTo(each.audience ?? "all", capabilities),
-        ).map((each) => {
+        ).map(/** Render each visible section with its optional Follow target. */ (each) => {
           const active = section === each.id;
           const count = isCoreTasksSection(each.id) ? counts?.[each.id] : undefined;
-          const followTarget = isCoreTasksSection(each.id) ? SECTION_FOLLOW_TARGETS[each.id] : undefined;
+          const followTarget = isCoreTasksSection(each.id) ? SECTION_FOLLOW_TARGETS[each.id] : each.docsFollowTarget;
           return (
             // Review finding shown invalid (PR #4253): Links omit `docs`/`docsBlock` like `settings-surface.tsx`;
             // `DocsProvider.restore()` re-attaches them when open on the same path and keeps a closed dock closed.
