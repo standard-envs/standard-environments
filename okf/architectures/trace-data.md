@@ -2148,8 +2148,20 @@ missing or cross-workflow IDs get 404.
 `(started_at DESC, run_id ASC)` using `ix_trace_runs_workflow_id_started_at`, returns empty when
 `before` does not match a run in the workflow (and lane, when filtered), and sums `session_count`,
 `step_count`, `total_tokens` (null when no session reported tokens) and
-`estimated_cost_usd` (null while any session that stored a batch has no figure) across
-each run's sessions.
+`estimated_cost_usd` across each run's sessions.
+
+**Estimates and agents (STA-1935).** On every lane, the run list, the lane's newest run,
+run detail and each agent sum the available session estimates. A zero price counts
+toward `priced_sessions`. `total_sessions` counts every session, even before its first
+batch, and equals `session_count` on runs. The estimate is null when no price is
+available or the sum overflows.
+
+Run detail returns `agents` in order of first appearance in `sessions`. A seat groups
+sessions across CLIs. Sessions without a seat group by CLI, separately from a seat
+with the same name. Each entry gives the `label` (seat or CLI), nullable `seat`,
+`session_ids` in session order, `step_count`, `total_tokens` (null if none reported),
+and the estimate and counts above. The span from `started_at` to `last_activity_at`
+runs from the first start to the latest event or end in the group.
 
 **Lanes (STA-1611, STA-1640).** `GET /workflows/{workflow_id}/lanes` returns `{lanes: [{name, runs, has_open_run, newest}]}`
 for every lane that has a run, from one statement on `trace_runs`, with no limit or cursor. `runs`
@@ -2178,7 +2190,7 @@ record whose `status` is `CANCELED`, and marks the held tool-calling reply when 
 `aborted`, never an `error` one. When the user stops a tool, or cancels a
 reply before it writes anything, Pi's record is empty. The reader keeps it as its own step, so the
 cancel shows; with zero usage that step is priced at 0. An empty record with no usage at all is
-still dropped, since a step that cannot be priced leaves the run without a cost. Harbor leaves an
+still dropped, since a step without a price can clear the session's estimate. Harbor leaves an
 empty aborted message out of a saved Pi trial, so a saved trial has no mark for either case.
 Grok's transcript records no cancel, so its mark comes from the `StopCancelled` hook. With
 tracing on, the hook saves the prompt id and time of a cancel the user made (`cancelledBy`
@@ -2250,8 +2262,7 @@ $4/$20/$0.20 rate starting 2026-12-01. The `us.`, `eu.`, `apac.`, `au.`, `jp.`, 
 lists no Claude 5 model, so the Bedrock rows rest on those two sources. A user step costs
 nothing. An agent step whose built token counts are all zero costs nothing, whatever the
 model. One step whose model or usage has no price, or a total that is not finite, clears the
-session's figure, and a session that stored a batch while it had no figure stays empty. A run has no estimate while any session has stored a batch and has no
-figure; a session with no batch yet does not blank it. A cost the client sends is stored
+session's figure, and a session that stored a batch while it had no figure stays empty. A cost the client sends is stored
 as sent, including a finite non-negative `metrics.cost_usd` on an agent step.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
 resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
@@ -2274,8 +2285,8 @@ The API assumes the ancestor's gateway row covers that helper, so calls billed
 on another key or without the session ID do not appear in the total. The run's
 `unmatched_session_count` and `unmatched_estimated_cost_usd` exclude those helpers
 and direct matches. The latter is null with no estimates, a nonfinite sum or
-an uncovered session that stored a batch without a price. The original
-`estimated_cost_usd` still covers the same sessions as before.
+an uncovered session that stored a batch without a price. The run estimate
+`estimated_cost_usd` includes priced sessions even when they have gateway matches.
 
 `GET /workflows/{workflow_id}/sessions/{session_id}/stream` returns 503 when the shared database
 listener is disconnected, closes the request's database session before streaming, and subscribes

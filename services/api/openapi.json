@@ -40272,6 +40272,91 @@
         "title": "WorkbenchTargets",
         "type": "object"
       },
+      "WorkflowAgentRead": {
+        "description": "A seat's sessions in start order, grouped by CLI when the seat is absent.",
+        "properties": {
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "priced_sessions": {
+            "title": "Priced Sessions",
+            "type": "integer"
+          },
+          "seat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seat"
+          },
+          "session_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Session Ids",
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "total_sessions": {
+            "title": "Total Sessions",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          }
+        },
+        "required": [
+          "total_sessions",
+          "priced_sessions",
+          "step_count",
+          "total_tokens",
+          "label",
+          "seat",
+          "session_ids",
+          "started_at",
+          "last_activity_at"
+        ],
+        "title": "WorkflowAgentRead",
+        "type": "object"
+      },
       "WorkflowConnectionRead": {
         "description": "The workflow a key belongs to, proved before `se workflow connect` saves.",
         "properties": {
@@ -40878,8 +40963,15 @@
         "type": "object"
       },
       "WorkflowRunDetailRead": {
-        "description": "One workflow run with its sessions ordered oldest start first.",
+        "description": "One run with sessions in start order and agents in first appearance order.",
         "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAgentRead"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
           "ended_at": {
             "anyOf": [
               {
@@ -40930,6 +41022,10 @@
             "title": "Name",
             "type": "string"
           },
+          "priced_sessions": {
+            "title": "Priced Sessions",
+            "type": "integer"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -40966,6 +41062,10 @@
             "title": "Step Count",
             "type": "integer"
           },
+          "total_sessions": {
+            "title": "Total Sessions",
+            "type": "integer"
+          },
           "total_tokens": {
             "anyOf": [
               {
@@ -40984,6 +41084,10 @@
           }
         },
         "required": [
+          "total_sessions",
+          "priced_sessions",
+          "step_count",
+          "total_tokens",
           "run_id",
           "workflow_id",
           "lane",
@@ -40994,9 +41098,8 @@
           "last_event_at",
           "ended_at",
           "session_count",
-          "step_count",
-          "total_tokens",
-          "sessions"
+          "sessions",
+          "agents"
         ],
         "title": "WorkflowRunDetailRead",
         "type": "object"
@@ -41102,6 +41205,10 @@
             "title": "Name",
             "type": "string"
           },
+          "priced_sessions": {
+            "title": "Priced Sessions",
+            "type": "integer"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -41131,6 +41238,10 @@
             "title": "Step Count",
             "type": "integer"
           },
+          "total_sessions": {
+            "title": "Total Sessions",
+            "type": "integer"
+          },
           "total_tokens": {
             "anyOf": [
               {
@@ -41149,6 +41260,10 @@
           }
         },
         "required": [
+          "total_sessions",
+          "priced_sessions",
+          "step_count",
+          "total_tokens",
           "run_id",
           "workflow_id",
           "lane",
@@ -41158,9 +41273,7 @@
           "started_at",
           "last_event_at",
           "ended_at",
-          "session_count",
-          "step_count",
-          "total_tokens"
+          "session_count"
         ],
         "title": "WorkflowRunRead",
         "type": "object"
@@ -74159,7 +74272,7 @@
     },
     "/workflows/{workflow_id}/runs/{run_id}": {
       "get": {
-        "description": "Return one run and its sessions oldest start first for an authorized reader.",
+        "description": "Return sessions oldest first and agents in order of their first session.",
         "operationId": "getWorkflowRun",
         "parameters": [
           {

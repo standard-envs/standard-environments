@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:42:18.367049Z"
+  kind: reread
+  status: pass
+  method: "Compared the workflow reads and gateway sections with trace_reads.py, routers/workflows.py and trace_ingest.py. Other tracing paths were not reverified."
+  details: "Detail groups ordered sessions by seat or CLI. Runs and agents report known estimates and the number of priced sessions."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1935"
+  at: "2026-12-30T19:42:18.367049Z"
+  kind: reread
+  status: pass
+  method: "Compared the workflow reads and gateway sections with trace_reads.py, routers/workflows.py and trace_ingest.py. Other tracing paths were not reverified."
+  details: "Detail groups ordered sessions by seat or CLI. Runs and agents report known estimates and the number of priced sessions."

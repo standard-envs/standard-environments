@@ -31,6 +31,7 @@ related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-1935"
   - "https://linear.app/standard-environments/issue/STA-1147"
   - "https://linear.app/standard-environments/issue/STA-1104/setup-capability-to-add-realtime-tracing-to-coding-agents"
   - "https://linear.app/standard-environments/document/plan-live-tracing-for-your-own-coding-agents-sta-1104-42a207e18190"
@@ -301,6 +302,11 @@ and trace-to-skill without slowing the single-process API.
      `GET /workflows/{workflow_id}/sessions/{session_id}/stream` (non-readers get 404).
      Pages group by workflow, then its lanes, then each lane's runs newest first.
      A lane's run row keeps exact usage in a `Usage` disclosure beside its compact summary.
+   - **Agent summaries and estimates (STA-1935).** A seat can start several sessions.
+     Run detail groups them by seat and groups sessions without a seat by CLI.
+     Run and agent estimates sum the known prices and report how many sessions
+     have a price. [Trace data](../architectures/trace-data.md#live-workflow-runs-sta-1139)
+     defines the order, time span and coverage fields.
    - **Gateway spend (STA-1147).** On every lane the run list and detail look up
      [gateway summaries](adr-0051-gateway-key-run-summaries.md) for the workflow
      owner alone. A share grants access to estimates. Neither read exposes key

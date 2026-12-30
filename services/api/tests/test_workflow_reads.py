@@ -174,6 +174,9 @@ class _FakeWorkflowDb:
                 ]
             )
         if "GROUP BY trace_sessions.run_id" in sql:
+            price_count = statement.selected_columns[5]
+            assert price_count.name == "count"
+            (price_column,) = price_count.clauses
             run_ids = set(next(v for v in params.values() if isinstance(v, list)))
             by_run: dict[UUID, list[TraceSession]] = {}
             for one in self.sessions.values():
@@ -215,10 +218,7 @@ class _FakeWorkflowDb:
                         sum(s.step_count for s in items),
                         sum(tokens) if tokens else None,
                         sum(costs) if costs else None,
-                        any(
-                            s.last_batch > 0 and s.estimated_cost_usd is None
-                            for s in items
-                        ),
+                        sum(getattr(s, price_column.key) is not None for s in items),
                         *projected,
                     )
                 )
@@ -1012,10 +1012,13 @@ async def test_list_runs_orders_newest_first_paginates_filters_lane_and_sums_cou
         db.sessions[UUID(int=301)].estimated_cost_usd = 0.02
         db.sessions[UUID(int=302)].last_batch = 1
         mixed = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
-        assert mixed.json()["runs"][0]["estimated_cost_usd"] is None
+        partial = mixed.json()["runs"][0]
+        assert partial["estimated_cost_usd"] == 0.02
+        assert (partial["priced_sessions"], partial["total_sessions"]) == (1, 2)
         db.sessions[UUID(int=302)].estimated_cost_usd = 0.03
         both = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
         assert both.json()["runs"][0]["estimated_cost_usd"] == pytest.approx(0.05)
+        assert both.json()["runs"][0]["priced_sessions"] == 2
         db.sessions[UUID(int=301)].estimated_cost_usd = 1e308
         db.sessions[UUID(int=302)].estimated_cost_usd = 1e308
         overflow = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
@@ -1207,7 +1210,8 @@ async def test_gateway_cost_coverage(
         "unmatched_session_count": 1,
         "unmatched_estimated_cost_usd": None,
     }
-    assert detail["estimated_cost_usd"] is None
+    assert detail["estimated_cost_usd"] == 3.0
+    assert (detail["priced_sessions"], detail["total_sessions"]) == (2, 3)
     assert detail["sessions"][1]["gateway_cost"]["cost_usd"] == expected
 
 
@@ -1296,6 +1300,76 @@ async def test_gateway_cost_orphan_repriced_when_parent_arrives() -> None:
         detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, rid)
         cost = detail.model_dump().get("gateway_cost")
         assert cost and cost["unmatched_estimated_cost_usd"] == remainder
+
+
+async def test_agent_chains_follow_session_order_across_clis() -> None:
+    """Seat chains span overlapping sessions and stay distinct from CLI fallbacks."""
+    db = _FakeWorkflowDb(readers={SHAREE.user_id})
+    rid = UUID(int=401)
+    db.runs[rid] = _make_run(rid)
+    late = T0 + timedelta(seconds=20)
+    end = T0 + timedelta(seconds=10)
+    for number, cli, seat, tokens, price in (
+        (4, "codex", "codex", 7, None),
+        (3, "codex", None, None, None),
+        (1, "codex", "builder", 5, None),
+        (2, "claude-code", "builder", 2, 0.0),
+        (5, "codex", None, None, 2.5),
+    ):
+        sid = UUID(int=number)
+        db.sessions[sid] = _make_session(
+            sid,
+            rid,
+            cli=cli,
+            cli_session_id=str(number),
+            seat=seat,
+            last_batch=1,
+            step_count=number,
+            total_tokens=tokens,
+            estimated_cost_usd=price,
+            started_at=end if number == 1 else T0,
+            last_event_at=late if number == 2 else end if number == 1 else T0,
+            ended_at=end,
+        )
+    detail = await trace_reads.read_workflow_run(
+        cast(AsyncSession, db), SHAREE, WORKFLOW, rid
+    )
+    body = detail.model_dump()
+    assert body["estimated_cost_usd"] == 2.5
+    assert (body["priced_sessions"], body["total_sessions"]) == (2, 5)
+    builder, fallback, named = body["agents"]
+    assert builder == {
+        "label": "builder",
+        "seat": "builder",
+        "session_ids": [UUID(int=2), UUID(int=1)],
+        "started_at": T0,
+        "last_activity_at": late,
+        "step_count": 3,
+        "total_tokens": 7,
+        "estimated_cost_usd": 0.0,
+        "priced_sessions": 1,
+        "total_sessions": 2,
+    }
+    assert fallback["seat"] is None and fallback["label"] == "codex"
+    assert fallback["session_ids"] == [UUID(int=3), UUID(int=5)]
+    assert fallback["last_activity_at"] == end
+    assert fallback["total_tokens"] is None and fallback["estimated_cost_usd"] == 2.5
+    assert named["seat"] == "codex" and named["session_ids"] == [UUID(int=4)]
+    assert named["estimated_cost_usd"] is None and named["priced_sessions"] == 0
+
+
+async def test_empty_run_has_no_agents_or_prices() -> None:
+    """A run can be listed before its first agent arrives."""
+    db = _FakeWorkflowDb()
+    rid = UUID(int=501)
+    db.runs[rid] = _make_run(rid)
+    session = cast(AsyncSession, db)
+    detail = await trace_reads.read_workflow_run(session, OWNER, WORKFLOW, rid)
+    assert detail.model_dump().get("agents") == []
+    (listed,) = await trace_reads.list_workflow_runs(session, OWNER, WORKFLOW)
+    for run in (detail, listed):
+        assert run.total_sessions == run.priced_sessions == run.session_count == 0
+        assert run.estimated_cost_usd is None and run.total_tokens is None
 
 
 async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefix(
@@ -1782,6 +1856,7 @@ async def test_lanes_are_read_by_the_runs_lists_rule(tmp_path: Path) -> None:
     """The owner and a sharee get each run as GET /runs gives it; others get 404."""
     db = _gateway_db()
     db.runs[UUID(int=702)].lane = "second"
+    db.sessions[UUID(int=713)].estimated_cost_usd = None
     path = f"/workflows/{WORKFLOW}"
     for principal in (OWNER, SHAREE):
         app = _build_app(db, _SpyStore(tmp_path), principal=principal)
@@ -1792,6 +1867,9 @@ async def test_lanes_are_read_by_the_runs_lists_rule(tmp_path: Path) -> None:
             lanes = (await client.get(f"{path}/lanes")).json()["lanes"]
         listed = {run["lane"]: run for run in runs}
         assert {lane["name"]: lane["newest"] for lane in lanes} == listed
+        assert listed["default"]["estimated_cost_usd"] == 3.0
+        assert listed["default"]["priced_sessions"] == 2
+        assert listed["default"]["total_sessions"] == 3
         assert {lane["name"]: lane.get("has_open_run") for lane in lanes} == {
             "default": False,
             "second": True,
