@@ -308,6 +308,7 @@ describe("normal producer-shaped fixtures", () => {
     const row = await screen.findByRole("listitem", { name: "nightly" });
     const chip = await within(row).findByText("No repository is linked. Link one, then retry.");
     expect(chip.className).toContain("warn");
+    expect(chip.className).toContain("whitespace-normal");
     expect(within(row).queryByText("Next to refine")).toBeNull();
     expect(within(row).queryByText("Waiting")).toBeNull();
     expect(within(row).getByText("1h ago")).toBeInTheDocument();

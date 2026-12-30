@@ -212,7 +212,7 @@ function RunStatus({
   if (!record.finished) return <Chip>{LANE_CHIPS.saving[0]}</Chip>;
   if (laneOff) return <Chip>Lane off</Chip>;
   // A refusal stands in for the chip, so the row says why nothing starts.
-  if (refusalStands(record)) return <Chip tone="warn">{reasonText(record.waiting as Reason, linked)}</Chip>;
+  if (refusalStands(record)) return <Chip tone="warn" className="whitespace-normal text-left">{reasonText(record.waiting as Reason, linked)}</Chip>;
   return <Chip>{isNext ? "Next to refine" : LANE_CHIPS.waiting[0]}</Chip>;
 }
 
