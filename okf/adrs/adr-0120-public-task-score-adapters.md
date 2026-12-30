@@ -45,7 +45,9 @@ TSV and Parquet. A mapping can select a JSON array, include rows with named
 eligibility values, and transform a valid string task id in a fixed order:
 prepend a literal `task_id_prefix`, replace it through `task_id_map` (keyed by
 the id joined with `task_id_from_col` when that column is set, passing an
-absent key through unchanged), then fold it with `task_id_lowercase`. It can
+absent key through unchanged), collapse runs of non-alphanumeric characters to
+`-` and trim edge hyphens with `task_id_slugify`, then fold it with
+`task_id_lowercase`. It can
 match files inside a directory with a relative POSIX `file_glob`,
 and identify a measured duration column and unit.
 `harbor_parity` also reads Harbor trial results and job directories. It uses
@@ -128,6 +130,28 @@ artifacts:
 `job_id` values for the eight-measurement budget. It averages
 `score.effect_recovery` by `instance` and `model`, including published
 zeros for failed submissions. The artifact covers six of 36 workflows.
+
+Two more general single-file sources are registered from full pinned artifacts:
+
+- `automationbench` reads `data/tasks_all.csv`
+  (`4dcfa213b64b1f73a83f25a89aac238cbe431614`, 2,400 rows, 600 tasks x 4 model
+  keys: `base`, `gemma`, `opera`, `opsi`) using strict binary `passed`
+  (`binary_pass`), measured `model_time_s` in seconds, and
+  `task_id_slugify=True` with `task_id_lowercase=True` (600/600 exact match).
+- `deepsearchqa` reads `results.jsonl`
+  (`1a01f157ada5b267cdaa50e134ac936b3ebb13de`, 2,700 total rows, 2,542
+  `completed`, 158 excluded), mapping `deepsearchqa-0..899` to `dsqa-000..899`
+  (892/900 Dev tasks), using `score` (`normalized_0_1`) for single model
+  `minimax/minimax-m3` and `durationMs` in milliseconds. Eleven of the 2,542
+  `completed` rows have `gradable = false`; single-column `eligibility_col`
+  cannot filter both `status` and boolean `gradable`.
+
+`tau2-bench-v2`, `tau3-bench`, `vals-ai/finance-agent-benchmark`, and
+`openai/simpleqa` are deferred from Wave 4: `tau2`/`tau3` match 201/278 IDs
+via slugify+lowercase while 77 long telecom IDs truncate at 85-86 characters
+plus `-` and `sha1(raw_without_telecom_prefix)[:8]`, and `finance-agent` /
+`simpleqa` summary JSON aliases include random 7-character Harbor suffixes
+without runtimes while `_harbor_trial` does not apply `task_by_trial`.
 
 `goldibench` (`episodes_paper.parquet`) is skipped: its `task_id` values
 (`b000`, ...) collide across apps and levels against canonical IDs
@@ -217,6 +241,12 @@ The benchmark registry uses these pinned artifacts.
   scaling `[0, 100]` `Overall` (`split_name = ""`) and five category splits
   (`egocentric_videos`, `games`, `robotics`, `spatial_planning`, `web_agents`)
   across 22 models with no runtime column.
+- `aider-polyglot` reads `aider/website/_data/polyglot_leaderboard.yml`
+  (`5dc9490bb35f9729ef2c95d00a19ccd30c26339c`, 69 YAML rows, 68 unique models),
+  scaling `pass_rate_2` from `[0, 100]` (`pass_rate`) and recording median
+  `seconds_per_case` (53.9 s). `Qwen2.5-Coder-32B-Instruct` appears twice
+  (`diff` 8.0 and `whole` 16.4) and is averaged; 63 rows report
+  `test_cases = 225`, five report `224`, and one reports `223`.
 - `enterprise-bench-l1-l2-v2` reads the `leaderboard/entries/*.yaml` directory
   (`caaa5e633c8c2d9dfd346a339fe7f62a949754b8`), filtering `rows` to
   `status = "display"`, keying by `metadata.model_display_name` (averaging

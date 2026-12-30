@@ -603,6 +603,8 @@ _ENTERPRISE_BENCH_REVISION = "caaa5e633c8c2d9dfd346a339fe7f62a949754b8"
 _ENTERPRISE_BENCH_ENTRIES = "leaderboard/entries"
 _AGENTVQA_REVISION = "f3f353d887b1b2c5e683dd983ff2da379e3b82a7"
 _AGENTVQA_RESULTS = "docs/assets/results.csv"
+_AIDER_POLYGLOT_REVISION = "5dc9490bb35f9729ef2c95d00a19ccd30c26339c"
+_AIDER_POLYGLOT_RESULTS = "aider/website/_data/polyglot_leaderboard.yml"
 _BIGOBENCH_REVISION = "bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9"
 _BIGOBENCH_RESULTS = "docs/data/model_results_for_leaderboard.json"
 _MULTIVERSE_REVISION = "979f2b1f1404648eabd50f2f5b92f8a3011acf7c"
@@ -639,6 +641,28 @@ BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
                     "web_agents": "Web Agents",
                 },
                 score_scale=ScoreScale(0.0, 100.0),
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="aider-polyglot",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://raw.githubusercontent.com/Aider-AI/aider/"
+                f"{_AIDER_POLYGLOT_REVISION}/{_AIDER_POLYGLOT_RESULTS}"
+            ),
+            source_revision=_AIDER_POLYGLOT_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_AIDER_POLYGLOT_RESULTS,
+            notes=(
+                "69 YAML rows (68 unique models; Qwen2.5-Coder-32B-Instruct averaged "
+                "across diff/whole); pass_rate_2 scaled /100 with seconds_per_case."
+            ),
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="model",
+                score_col="pass_rate_2",
+                score_scale=ScoreScale(0.0, 100.0),
+                runtime_col="seconds_per_case",
+                runtime_unit=RuntimeUnit.SECONDS,
             ),
         ),
         BenchmarkPublicScoreSourceSpec(

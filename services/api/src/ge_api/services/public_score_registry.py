@@ -78,6 +78,8 @@ def build_public_score_registry(
 
 _HARBOR_REVISION = "9e2aebde419579e58d7183136184b0071faac3a3"
 _APPSCI_REVISION = "c3bb5a5c5eb90dfb1e188bee5de93a170144c62c"
+_AUTOMATIONBENCH_REVISION = "4dcfa213b64b1f73a83f25a89aac238cbe431614"
+_DEEPSEARCHQA_REVISION = "1a01f157ada5b267cdaa50e134ac936b3ebb13de"
 _ROBO_SWE_REVISION = "bbc22b944fa353cdd5016d044b23b63d2af6329b"
 _HARBOR_TRIAL = (
     "adapters/humanevalfix/harbor_parity/result_harbor_trial1/"
@@ -86,6 +88,9 @@ _HARBOR_TRIAL = (
 _APPSCI_RESULTS = (
     "scripts/paper_plots/data/results_per_trial_sheet_optimization_enabled_runs.csv"
 )
+_AUTOMATIONBENCH_RESULTS = "data/tasks_all.csv"
+_DEEPSEARCHQA_RESULTS = "results.jsonl"
+_DEEPSEARCHQA_TASKS = {f"deepsearchqa-{i}": f"dsqa-{i:03d}" for i in range(900)}
 _ROBO_SWE_RESULTS = "results/complete-cycles.csv"
 _CAD_REVISION = "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369"
 _DISTDEBUG_REVISION = "7f33ae27797ceb40e0017c71afd32ee7af702e85"
@@ -342,6 +347,30 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             ),
         ),
         PublicScoreSourceSpec(
+            benchmark="automationbench",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://raw.githubusercontent.com/Hert4/automationbench-opera-gemma4/"
+                f"{_AUTOMATIONBENCH_REVISION}/{_AUTOMATIONBENCH_RESULTS}"
+            ),
+            source_revision=_AUTOMATIONBENCH_REVISION,
+            score_unit=ScoreUnit.BINARY_PASS,
+            artifact_path_hint=_AUTOMATIONBENCH_RESULTS,
+            notes=(
+                "600 tasks x 4 model keys (base, gemma, opera, opsi); strict binary "
+                "passed outcomes with model_time_s and slugified lowercase IDs."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="task_name",
+                model_col="model",
+                score_col="passed",
+                runtime_col="model_time_s",
+                runtime_unit=RuntimeUnit.SECONDS,
+                task_id_slugify=True,
+                task_id_lowercase=True,
+            ),
+        ),
+        PublicScoreSourceSpec(
             benchmark="bigcodebench-hard",
             adapter_id="harbor_parity",
             source_url=(
@@ -384,6 +413,32 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 eligibility_col="condition",
                 eligible_values=frozenset({"tool_use"}),
                 task_id_lowercase=True,
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="deepsearchqa",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://huggingface.co/datasets/youdotcom/"
+                "minimax-m3-deepsearchqa-skill-eval/"
+                f"resolve/{_DEEPSEARCHQA_REVISION}/{_DEEPSEARCHQA_RESULTS}"
+            ),
+            source_revision=_DEEPSEARCHQA_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_DEEPSEARCHQA_RESULTS,
+            notes=(
+                "Single model minimax/minimax-m3 on completed rows (892/900 tasks); "
+                "durationMs in ms. 11/2,542 completed rows carry gradable=false."
+            ),
+            field_map=PublicScoreFieldMap(
+                task_id_col="taskId",
+                model_col="model",
+                score_col="score",
+                runtime_col="durationMs",
+                runtime_unit=RuntimeUnit.MILLISECONDS,
+                eligibility_col="status",
+                eligible_values=frozenset({"completed"}),
+                task_id_map=_DEEPSEARCHQA_TASKS,
             ),
         ),
         PublicScoreSourceSpec(

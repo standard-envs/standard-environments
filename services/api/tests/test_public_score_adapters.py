@@ -386,10 +386,10 @@ def test_field_map_rejects_invalid_task_id_prefix(prefix: str) -> None:
 
 
 def test_mapped_source_applies_task_id_transforms_in_order(tmp_path: Path) -> None:
-    """Prefix, then map by a second column, then lowercase the task id."""
+    """Prefix, map by a second column, slugify, then lowercase the task id."""
     path = tmp_path / "scores.csv"
     path.write_text(
-        "task,level,model,score\nT1,L3,m,0.5\nT1,L1,m,0.2\n",
+        "task,level,model,score\nT1,L3,m,0.5\nSales.Update_Phone,L1,m,0.2\n",
         encoding="utf-8",
     )
     mapping = replace(
@@ -398,13 +398,14 @@ def test_mapped_source_applies_task_id_transforms_in_order(tmp_path: Path) -> No
         task_id_from_col="level",
         task_id_from_sep="|",
         task_id_map={"x-T1|L3": "x-Stem"},
+        task_id_slugify=True,
         task_id_lowercase=True,
     )
     result = resolve_public_score_adapter("hf_github_per_task")(
         path, _SOURCE, mapping=mapping
     )
     names = {record.task_name for record in result.records}
-    assert names == {"x-stem", "x-t1"}
+    assert names == {"x-stem", "x-sales-update-phone"}
 
 
 @pytest.mark.parametrize(
