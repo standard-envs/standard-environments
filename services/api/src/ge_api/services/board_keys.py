@@ -15,8 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
+    AnalyzeBoardGrant,
     AnalyzeBoardKey,
     AnalyzeBoardPart,
+    AnalyzeBoardState,
     AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
@@ -38,6 +40,14 @@ from ge_api.db.tables import (
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_stats import BOARD_OWNERS, zero_readable_boards
 from ge_api.services.ask_consumer import AskQueue, serve_asks
+from ge_api.services.authorized_analyze_grants import (
+    authorized_answers,
+    clamp_grant_waits,
+    evaluate_audience_board,
+    is_default_group,
+    persist_authorized_grants,
+    seed_missing_authorized_asks,
+)
 from ge_api.services.lock_order import lock_keys
 from ge_api.services.page_keys import (
     asked_boards,
@@ -46,7 +56,7 @@ from ge_api.services.page_keys import (
     run_benchmarks,
     store_page_keys,
 )
-from ge_api.services.public_analyze_inputs import public_inputs
+from ge_api.services.public_analyze_inputs import board_inputs
 from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
@@ -150,28 +160,6 @@ async def board_keys(
     }
 
 
-async def _is_default_group(
-    session: AsyncSession,
-    benchmark: CustomBenchmark,
-    group: AnalyzeGroupStats,
-    defaults: dict[tuple[UUID, UUID], UUID | None],
-) -> bool:
-    """Whether *group* is the benchmark group's default partition."""
-    pair = (group.benchmark_id, group.group_id)
-    if pair not in defaults:
-        try:
-            chosen, _ = await analyze_stats.benchmark_partition(
-                session, benchmark, group.group_id, None
-            )
-            defaults[pair] = chosen.board_id
-        except analyze_stats.AnalyzeStatsUnavailable:
-            defaults[pair] = None
-    chosen_id = defaults[pair]
-    return (
-        chosen_id == group.board_id if chosen_id is not None else bool(group.is_default)
-    )
-
-
 def _state_row(
     row: AnalyzeGroupStats | AnalyzeModelStats,
     benchmark_id: UUID,
@@ -212,60 +200,24 @@ async def public_answers(
             group = row if isinstance(row, AnalyzeGroupStats) else None
             setup = row.settings_id if isinstance(row, AnalyzeModelStats) else None
             default = (
-                await _is_default_group(session, benchmark, group, defaults)
+                await is_default_group(session, benchmark, group, defaults)
                 if group
                 else False
             )
-            try:
-                checked = await analyze_stats._checked_benchmark_board(
-                    session,
-                    viewer,
-                    benchmark,
-                    group.group_id if group else None,
-                    group.partition_id if group else None,
-                    setup,
-                )
-            except analyze_stats.AnalyzeStatsUnavailable:
-                outcomes.append(
-                    _state_row(
-                        row,
-                        benchmark.benchmark_id,
-                        is_default=default,
-                        waiting=False,
-                    )
-                )
-                continue
-            # Review finding (r4961984141, no-trial task_ids unchecked) shown invalid:
-            # `*checked` below passes `compared` to `_status`, `_document`/`q.TASKS`
-            # carry covered-trial tasks only (no-trial tasks only affect `task_count`),
-            # and REST `_served` / custom `zero_readable_boards` check covered trials.
-            main, judge, _, pending = checked
-            # A pending request may select a different marked partition. Never
-            # grant its parts to the requested partition.
-            if main.board_id != row.board_id:
-                outcomes.append(
-                    _state_row(
-                        row,
-                        benchmark.benchmark_id,
-                        is_default=default,
-                        waiting=pending,
-                    )
-                )
-                continue
-            trials = {*main.trial_ids, *(judge.trial_ids if judge else ())}
-            hidden, _ = await analyze_stats._hidden_tasks(
-                session, viewer, trials, benchmark.benchmark_id
+            checked, waiting = await evaluate_audience_board(
+                session, viewer, benchmark, row, group, setup
             )
-            if hidden:
+            if checked is None:
                 outcomes.append(
                     _state_row(
                         row,
                         benchmark.benchmark_id,
                         is_default=default,
-                        waiting=False,
+                        waiting=waiting,
                     )
                 )
                 continue
+            main, judge, _, _ = checked
             answers.append(
                 PublicAnalyzeBoard(
                     board_id=main.board_id,
@@ -355,7 +307,7 @@ async def drain_public_asks(
             generations[b], accesses[b] = generation, access
         if not seen:
             return False, False
-        inputs = await public_inputs(session, seen.keys())
+        inputs, grant_watched = await board_inputs(session, seen.keys())
         # A newly linked input could have changed before we knew to watch it.
         # Register it first and let the resulting ask read a fresh snapshot.
         expand = {b for b, ids in inputs.items() if ids - seen[b]}
@@ -363,6 +315,19 @@ async def drain_public_asks(
         answers, outcomes = (
             await public_answers(session, eligible) if eligible else ([], [])
         )
+        public_granted = {answer.board_id for answer in answers}
+        grant_eligible = (eligible & grant_watched) - public_granted
+        grants, grant_states = (
+            await authorized_answers(session, grant_eligible)
+            if grant_eligible
+            else ([], [])
+        )
+        # A live public board whose proof just failed registers owner/org watches next.
+        needs_grant_watches = {
+            item.board_id
+            for item in outcomes
+            if not item.waiting and item.board_id not in grant_watched
+        }
 
     async with factory.begin() as writer:
         await writer.execute(sa.select(sa.func.pg_advisory_xact_lock(1034, 1)))
@@ -376,7 +341,9 @@ async def drain_public_asks(
         # A newer change that left access alone keeps its ask, worked on the next pass.
         latest = {b for b in valid if current[b][0] == generations[b]}
         moved = current.keys() - valid
-        dropped = sum(answer.board_id in moved for answer in answers)
+        dropped = sum(answer.board_id in moved for answer in answers) + len(
+            {grant.board_id for grant in grants if grant.board_id in moved}
+        )
         # Review finding (a board put off that also lost access is not `dropped`) shown
         # invalid: its answer was never worked out, and `dropped` counts answers.
         put_off = len(expand)
@@ -384,7 +351,7 @@ async def drain_public_asks(
             _log_pass(started, 0, dropped, put_off)
             return False, False
         versions = set(await writer.execute(_versions(valid)))
-        wanted = {}
+        wanted: dict[UUID, dict[str, Any]] = {}
         for answer in answers:
             b = answer.board_id
             if (
@@ -399,8 +366,28 @@ async def drain_public_asks(
                     c.name: getattr(answer, c.name)
                     for c in PublicAnalyzeBoard.__table__.columns
                 }
+        for grant in grants:
+            b = grant.board_id
+            if (
+                b,
+                grant.computed_at,
+                grant.judge_board_id,
+                grant.judge_computed_at,
+            ) not in versions:
+                valid.discard(b)
+        wanted = {b: row for b, row in wanted.items() if b in valid}
         expand &= valid
         done = valid - expand
+        reask_grants = needs_grant_watches & done
+        grant_done = done - reask_grants
+        wanted_grants: dict[tuple[UUID, str], dict[str, Any]] = {
+            (grant.board_id, grant.key): {
+                c.name: getattr(grant, c.name)
+                for c in AnalyzeBoardGrant.__table__.columns
+            }
+            for grant in grants
+            if grant.board_id in grant_done and grant.board_id not in wanted
+        }
         wanted_states = {
             item.board_id: {
                 c.name: getattr(item, c.name)
@@ -408,6 +395,16 @@ async def drain_public_asks(
             }
             for item in outcomes
             if item.board_id in done and item.board_id not in wanted
+        }
+        wanted_grant_states: dict[tuple[UUID, str], dict[str, Any]] = {
+            (item.board_id, item.key): {
+                c.name: getattr(item, c.name)
+                for c in AnalyzeBoardState.__table__.columns
+            }
+            for item in grant_states
+            if item.board_id in grant_done
+            and item.board_id not in wanted
+            and (item.board_id, item.key) not in wanted_grants
         }
         # Lost access takes the grant and any waiting outcome. A page keeps its charts
         # through a wait, so a board left with neither is refused, not left waiting.
@@ -424,13 +421,15 @@ async def drain_public_asks(
             waits &= {b for (b,) in await writer.execute(standing)}
             for b, row in wanted_states.items():
                 row["waiting"] = b in waits
+        grant_waits = await clamp_grant_waits(writer, wanted_grant_states)
         if removed := (done & latest) - inputs.keys():
             await writer.execute(
                 sa.delete(watch).where(watch.board_id == sa.any_(uuid_array(removed)))
             )
         # What an answer covered stays watched while a page may keep its charts through
         # a wait, or a slower worker may still hold it for an ask that stays.
-        keep = expand | waits | (valid - latest)
+        grant_wait_boards = {b for b, _ in grant_waits}
+        keep = expand | waits | grant_wait_boards | reask_grants | (valid - latest)
         added: list[tuple[UUID, UUID]] = []
         unwatched: list[tuple[UUID, UUID]] = []
         for b in valid & inputs.keys():
@@ -456,10 +455,10 @@ async def drain_public_asks(
                 .from_select(["source_id", "board_id"], pairs)
                 .on_conflict_do_nothing()
             )
-        if expand:
+        if reasked := expand | reask_grants:
             await writer.execute(
                 sa.update(ask)
-                .where(ask.board_id == sa.any_(uuid_array(expand)))
+                .where(ask.board_id == sa.any_(uuid_array(reasked)))
                 .values(generation=sa.text("DEFAULT"))
             )
         if gone := done - wanted.keys():
@@ -480,13 +479,17 @@ async def drain_public_asks(
                 )
             )
         await _replace_public(writer, state, list(wanted_states.values()))
-        if served := done & latest:
+        kept_grant_boards = await persist_authorized_grants(
+            writer, grant_done, wanted_grants, wanted_grant_states
+        )
+        if served := grant_done & latest:
             await writer.execute(
                 sa.delete(ask).where(ask.board_id == sa.any_(uuid_array(served)))
             )
-    if opened := wanted.keys() - kept:
+    wanted_grant_boards = {b for b, _ in wanted_grants}
+    if opened := (wanted.keys() - kept) | (wanted_grant_boards - kept_grant_boards):
         _grant_line.info("public Analyze grants added boards=%d", len(opened))
-    _log_pass(started, len(wanted), dropped, put_off)
+    _log_pass(started, len(wanted) + len(wanted_grant_boards), dropped, put_off)
     return bool(valid), False
 
 
@@ -593,15 +596,17 @@ async def _page_key_asks(
 async def _public_asks(
     factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
 ) -> None:
-    """Drain public board changes on the existing page wake with independent retries."""
+    """Drain public and authorized board changes on the existing page wake."""
+
+    async def start() -> None:
+        """Seed live custom boards missing public grants and authorized outcomes."""
+        await seed_missing_authorized_asks(factory)
 
     async def drain() -> tuple[bool, bool]:
         """Process the public requests visible at the wake."""
         return await drain_public_asks(factory)
 
-    await serve_asks(
-        AskQueue("public Analyze", PAGE_KEY_SUBJECT, _nothing_stale, drain), stop
-    )
+    await serve_asks(AskQueue("public Analyze", PAGE_KEY_SUBJECT, start, drain), stop)
 
 
 async def page_key_asks(

@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:52.894785Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of adr-0125, adr-0054, adr-0061, and analyze-board.md against db/tables/analyze_stats.py, services/public_analyze_inputs.py, services/analyze_stats.py, services/board_keys.py, migrations/versions/20261230_authorized_analyze_board_grants.py, and tests/test_public_analyze_boards.py; untouched sections of adr-0054, adr-0061, and analyze-board.md were not re-read."
+  details: "Added ADR-0125 and updated pass-five settlement and authorized Analyze board grant writer notes for revision 1034a9c2e4f1 (STA-1034-G1)."
+- note: "okf/architectures/campaigns.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/in-app-docs.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/architectures/task-qa.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T00:34:55.198097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
+  details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T01:40:24.259990Z"
+  kind: reread
+  status: pass
+  method: "Read full okf/adrs/adr-0125-authorized-analyze-board-grants.md and edited lines 4240-4272 of okf/architectures/analyze-board.md against authorized_analyze_grants.py, board_keys.py, public_analyze_inputs.py, 20261230_authorized_analyze_board_grants.py, and test_authorized_analyze_grants.py; untouched sections of analyze-board.md were not re-read."
+  details: "Updated ADR-0125 and analyze-board.md for authorized_analyze_grants.py extraction, startup backfill seed_missing_authorized_asks, and scoped bench_share/ watches (PR #5142 Round 1)."
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T01:40:24.259990Z"
+  kind: reread
+  status: pass
+  method: "Read full okf/adrs/adr-0125-authorized-analyze-board-grants.md and edited lines 4240-4272 of okf/architectures/analyze-board.md against authorized_analyze_grants.py, board_keys.py, public_analyze_inputs.py, 20261230_authorized_analyze_board_grants.py, and test_authorized_analyze_grants.py; untouched sections of analyze-board.md were not re-read."
+  details: "Updated ADR-0125 and analyze-board.md for authorized_analyze_grants.py extraction, startup backfill seed_missing_authorized_asks, and scoped bench_share/ watches (PR #5142 Round 1)."
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T02:34:30.517386Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0125 lines 50-75 against analyze_stats.py, authorized_analyze_grants.py, and test_authorized_analyze_grants.py; untouched sections of ADR-0125 were already verified on Round 1."
+  details: "Updated ADR-0125 Decision 3 for shared viewer-independent board resolution (_resolve_benchmark_board / _authorize_benchmark_board, PR #5142 Round 2 redesign)."

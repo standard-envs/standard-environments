@@ -68,7 +68,7 @@ CONSUMERS: dict[str, tuple[ModuleType, Any, str, str, list[float], str]] = {
     "public Analyze asks": (
         board_keys,
         board_keys._public_asks,
-        "_nothing_stale",
+        "seed_missing_authorized_asks",
         "drain_public_asks",
         [],
         board_keys.PAGE_KEY_SUBJECT,

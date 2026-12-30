@@ -264,6 +264,67 @@ class PublicAnalyzeState(Base):
     waiting: Mapped[bool] = mapped_column(sa.Boolean)
 
 
+class AnalyzeBoardGrant(Base):
+    """One authorized audience grant and status for a main board and its judge."""
+
+    __tablename__ = "analyze_board_grants"
+    __table_args__ = (
+        sa.Index(
+            "ix_analyze_board_grants_selection",
+            "owner_kind",
+            "owner_id",
+            "settings_id",
+            "group_id",
+            "partition_id",
+            "priority",
+            "key",
+        ),
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    priority: Mapped[int] = mapped_column(sa.SmallInteger)
+    owner_kind: Mapped[str] = mapped_column(sa.Text)
+    owner_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    settings_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    partition_id: Mapped[str | None] = mapped_column(sa.Text)
+    is_default: Mapped[bool] = mapped_column(sa.Boolean)
+    computed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    judge_board_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    judge_computed_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    status: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class AnalyzeBoardState(Base):
+    """One non-grant outcome for an authorized audience, with no relation to parts."""
+
+    __tablename__ = "analyze_board_states"
+    __table_args__ = (
+        sa.Index(
+            "ix_analyze_board_states_selection",
+            "owner_kind",
+            "owner_id",
+            "settings_id",
+            "group_id",
+            "partition_id",
+            "priority",
+            "key",
+        ),
+    )
+    board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    priority: Mapped[int] = mapped_column(sa.SmallInteger)
+    owner_kind: Mapped[str] = mapped_column(sa.Text)
+    owner_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    settings_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    partition_id: Mapped[str | None] = mapped_column(sa.Text)
+    is_default: Mapped[bool] = mapped_column(sa.Boolean)
+    waiting: Mapped[bool] = mapped_column(sa.Boolean)
+
+
 class PublicAnalyzeAsk(Base):
     """The last outstanding input change for a shared main board, including removal."""
 
@@ -306,6 +367,15 @@ class PublicAnalyzeRebuild(Base):
     pass five, which leaves their boards waiting."""
 
     __tablename__ = "public_analyze_rebuilds"
+    txid: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
+class PublicAnalyzeArchive(Base):
+    """Distinct benchmark ids whose `archived_at` changed in this transaction,
+    drained in pass five for selective withdrawal."""
+
+    __tablename__ = "public_analyze_archives"
     txid: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
     source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
 

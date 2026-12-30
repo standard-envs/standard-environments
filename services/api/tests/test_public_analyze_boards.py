@@ -504,6 +504,10 @@ async def test_drain_never_publishes_over_a_new_generation(
                 return [(main,)] if case == "waiting" else []
             if "FROM public_analyze_boards" in str(statement):
                 return [(main,)] if case == "still granted" else []
+            if "FROM analyze_board_grants" in str(
+                statement
+            ) or "FROM analyze_board_states" in str(statement):
+                return []
             stored = new if case == "replaced judge" else judge
             return _current(
                 [main],
@@ -544,8 +548,14 @@ async def test_drain_never_publishes_over_a_new_generation(
     if case.startswith("new input"):
         deps.add(new)
     live_inputs = {} if case == "not live" else {main: deps}
+    watched_grants = {main} if case in {"denied", "waiting after a loss"} else set()
     monkeypatch.setattr(
-        board_keys, "public_inputs", AsyncMock(return_value=live_inputs)
+        board_keys,
+        "board_inputs",
+        AsyncMock(return_value=(live_inputs, watched_grants)),
+    )
+    monkeypatch.setattr(
+        board_keys, "authorized_answers", AsyncMock(return_value=([], []))
     )
     factory = MagicMock(spec=async_sessionmaker, begin=begin)
     if case == "failure":
@@ -678,7 +688,7 @@ def test_a_current_answer_may_leave_out_the_stored_judge() -> None:
     setup = AnalyzeModelStats(
         board_id=uuid4(), settings_id=uuid4(), benchmark_id=judged, computed_at=built
     )
-    ids = [row.board_id for row in (*groups, setup)]
+    ids = [*(row.board_id for row in groups), setup.board_id]
 
     assert _current(ids, [judge, *groups, setup]) == {
         (groups[0].board_id, built, judge.board_id, paired),
@@ -891,16 +901,25 @@ _CAPTURED = {
         "analyses",
         "analysis_jobs",
         "custom_benchmark_tasks",
-        "custom_benchmarks",
         "draft_revision_runs",
         "leaderboard_groups",
         "leaderboard_model_settings",
+        "organization_members",
+        "organizations",
         "run_group_jobs",
         "run_group_task_revisions",
         "run_group_tasks",
         "run_groups",
         "task_run_returns",
+        "task_shares",
         "tasks",
+        "users",
+    },
+    "archive": {
+        "custom_benchmarks",
+    },
+    "split": {
+        "custom_benchmark_shares",
     },
 }
 
@@ -929,12 +948,14 @@ def _installed(monkeypatch: pytest.MonkeyPatch, step: str = "") -> dict[str, str
     for ddl in ran:
         if found := re.match(r"CREATE (?:OR REPLACE )?FUNCTION (\w+)\(\)", ddl):
             functions[found[1]] = ddl.replace("OR REPLACE ", "", 1)
+        elif found := re.match(r"DROP FUNCTION (\w+)\(\)", ddl):
+            functions.pop(found[1], None)
     return functions
 
 
 def _records(body: str) -> dict[str, list[tuple[str, str]]]:
-    """Per event, each write of a capture: the bit it records, or "rebuild", and the
-    rows it compares."""
+    """Per event, each write of a capture: the bit it records, or "rebuild"/"archive",
+    and the rows it compares."""
     import re
 
     events = dict(
@@ -945,14 +966,15 @@ def _records(body: str) -> dict[str, list[tuple[str, str]]]:
         )
     )
     write = re.compile(
-        r"INSERT INTO public_analyze_(pending|rebuilds) .*?"
+        r"INSERT INTO public_analyze_(pending|rebuilds|archives) .*?"
         r"SELECT DISTINCT txid_current\(\), changed\.id(.*?) FROM "
         r"\((SELECT .*?|\(SELECT .*?\))\) delta",
         re.S,
     )
+    kind_map = {"rebuilds": "rebuild", "archives": "archive"}
     return {
         event: [
-            ("rebuild" if into == "rebuilds" else bit.removeprefix(", "), rows)
+            (kind_map.get(into, bit.removeprefix(", ")), rows)
             for into, bit, rows in write.findall(text)
         ]
         for event, text in events.items()
@@ -977,6 +999,34 @@ def test_every_captured_table_is_sorted_and_an_unlisted_one_hides(
                     if """WHERE part = '["stale"]'""" not in rows
                 ]
                 assert bits == [bit], (table, event)
+    bench_records = _records(functions["pa_custom_benchmarks"])
+    assert [bit for bit, _ in bench_records["INSERT"]] == ["true"]
+    assert [bit for bit, _ in bench_records["DELETE"]] == ["true"]
+    assert [bit for bit, _ in bench_records["UPDATE"]] == ["true", "archive"]
+    share_fn = functions["pa_custom_benchmark_shares"]
+    share_records = _records(share_fn)
+    share_id = "md5('bench_share/' || benchmark_id::text || '/' || user_id)::uuid"
+    share_events = dict(
+        zip(
+            ("INSERT", "DELETE", "UPDATE"),
+            share_fn.split("ELSIF TG_OP = 'DELETE' THEN")[0:1]
+            + share_fn.split("ELSIF TG_OP = 'DELETE' THEN")[1].split("\n    ELSE "),
+            strict=True,
+        )
+    )
+    for event, expected_bits in (
+        ("INSERT", ["false", "false"]),
+        ("DELETE", ["true", "false"]),
+        ("UPDATE", ["true", "false"]),
+    ):
+        assert [bit for bit, _ in share_records[event]] == expected_bits
+        first_insert, second_insert = share_events[event].split(
+            "INSERT INTO public_analyze_pending"
+        )[1:3]
+        assert f"unnest(ARRAY[{share_id}])" in first_insert
+        assert f"changed.id, {expected_bits[0]} FROM" in first_insert
+        assert "unnest(ARRAY[benchmark_id])" in second_insert
+        assert "changed.id, false FROM" in second_insert
     mark = [
         [bit for bit, rows in writes if """WHERE part = '["stale"]'""" in rows]
         for writes in _records(functions["pa_analyze_board_parts"]).values()
@@ -1039,28 +1089,41 @@ def test_only_a_public_regrade_or_re_run_keeps_the_answer(
 
 
 @pytest.mark.parametrize(
-    ("loss", "table", "event", "field"),
+    ("loss", "table", "event", "field", "expected_bit"),
     [
-        ("unpublished", "custom_benchmarks", "UPDATE", "visibility"),
-        ("archived", "custom_benchmarks", "UPDATE", "archived_at"),
-        ("deleting", "custom_benchmarks", "UPDATE", "deletion_started_at"),
-        ("task made private", "tasks", "UPDATE", "visibility"),
-        ("task withdrawn", "tasks", "UPDATE", "state"),
-        ("task removed", "custom_benchmark_tasks", "DELETE", "task_id"),
-        ("run purged", "job_submissions", "UPDATE", "purged_at"),
-        ("job made owner-only", "job_submissions", "UPDATE", "AS private"),
-        ("trial made owner-only", "trials", "UPDATE", "owner_only"),
-        ("run made owner-only", "run_groups", "UPDATE", "owner_only"),
+        ("unpublished", "custom_benchmarks", "UPDATE", "visibility", "true"),
+        ("archived", "custom_benchmarks", "UPDATE", "archived_at", "archive"),
+        ("deleting", "custom_benchmarks", "UPDATE", "deletion_started_at", "true"),
+        ("owner changed", "custom_benchmarks", "UPDATE", "owner_id", "true"),
+        ("org changed", "custom_benchmarks", "UPDATE", "organization_id", "true"),
+        ("task made private", "tasks", "UPDATE", "visibility", "true"),
+        ("task withdrawn", "tasks", "UPDATE", "state", "true"),
+        ("task org changed", "tasks", "UPDATE", "organization_id", "true"),
+        ("task removed", "custom_benchmark_tasks", "DELETE", "task_id", "true"),
+        ("run purged", "job_submissions", "UPDATE", "purged_at", "true"),
+        ("job made owner-only", "job_submissions", "UPDATE", "AS private", "true"),
+        ("trial made owner-only", "trials", "UPDATE", "owner_only", "true"),
+        ("run made owner-only", "run_groups", "UPDATE", "owner_only", "true"),
+        ("task share revoked", "task_shares", "DELETE", "user_id", "true"),
+        ("org member removed", "organization_members", "DELETE", "user_id", "true"),
+        ("org kind changed", "organizations", "UPDATE", "kind", "true"),
+        ("user role changed", "users", "UPDATE", "role", "true"),
+        ("user deactivated", "users", "UPDATE", "is_active", "true"),
     ],
 )
 def test_access_lost_while_a_rebuild_waits_removes_the_waiting_outcome(
-    loss: str, table: str, event: str, field: str, monkeypatch: pytest.MonkeyPatch
+    loss: str,
+    table: str,
+    event: str,
+    field: str,
+    expected_bit: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The change records an unconditional withdrawal, and pass five then deletes the
-    grant and the waiting outcome in that commit and leaves no new one."""
+    """The change records a withdrawal (or selective archive), and pass five deletes
+    the grant and waiting outcome in that commit and leaves no new one."""
     functions = _installed(monkeypatch)
     assert any(
-        bit == "true" and field in rows
+        bit == expected_bit and field in rows
         for bit, rows in _records(functions[f"pa_{table}"])[event]
     ), loss
     settle = " ".join(functions["settle_public_analyze"].split())
@@ -1068,19 +1131,25 @@ def test_access_lost_while_a_rebuild_waits_removes_the_waiting_outcome(
     assert settle.index("PERFORM pg_advisory_xact_lock(1034, 1);") < settle.index(
         "WITH affected AS"
     )
-    assert "bool_or(withdraw) AS withdraw, bool_or(rebuilt) AS rebuilt" in settle
+    assert (
+        "bool_or(withdraw) AS withdraw, bool_or(rebuilt) AS rebuilt, "
+        "bool_or(archived) AS archived"
+    ) in settle
     assert (
         "DELETE FROM public_analyze_boards b USING targets t "
-        "WHERE b.board_id = t.board_id AND (t.withdraw OR t.rebuilt)"
+        "WHERE b.board_id = t.board_id AND (t.withdraw OR t.archived OR t.rebuilt)"
     ) in settle
     assert (
         "DELETE FROM public_analyze_states s USING targets t "
-        "WHERE s.board_id = t.board_id AND (t.withdraw OR NOT s.waiting)"
+        "WHERE s.board_id = t.board_id AND (t.withdraw OR t.archived OR NOT s.waiting)"
     ) in settle
     waits = settle[settle.index("INSERT INTO public_analyze_states") :]
     assert waits.index("FROM closed WHERE NOT withdraw") < waits.index(
         "INSERT INTO public_analyze_asks"
     )
+    assert "DELETE FROM analyze_board_grants g USING targets t" in settle
+    assert "DELETE FROM analyze_board_states s USING targets t" in settle
+    assert "INSERT INTO analyze_board_states" in settle
 
 
 def test_a_kept_job_made_private_later_withdraws_through_its_run_group(
@@ -1136,7 +1205,7 @@ def test_only_a_figures_only_change_to_a_standing_ask_leaves_access_alone(
         "RETURNING WITH (OLD AS was) board_id, was.board_id IS NULL AS added ) "
         "INSERT INTO public_analyze_access (board_id) "
         "SELECT t.board_id FROM targets t JOIN asked a USING (board_id) "
-        "WHERE t.withdraw OR t.rebuilt OR a.added "
+        "WHERE t.withdraw OR t.rebuilt OR t.archived OR a.added "
         "ON CONFLICT (board_id) DO UPDATE SET access = excluded.access; "
         "RETURN NULL; END $$"
     )
@@ -1150,6 +1219,7 @@ def test_only_a_figures_only_change_to_a_standing_ask_leaves_access_alone(
     [
         "20261224_public_analyze_rebuild_waits.py",
         "20261224_public_analyze_settle_access.py",
+        "20261230_authorized_analyze_board_grants.py",
     ],
 )
 def test_a_settlement_downgrade_restores_each_installed_body(
@@ -1159,9 +1229,13 @@ def test_a_settlement_downgrade_restores_each_installed_body(
     from pathlib import Path
 
     glob = Path.glob
-    later = "20261224_public_analyze_settle_access.py"
+    chain = (
+        "20261224_public_analyze_rebuild_waits.py",
+        "20261224_public_analyze_settle_access.py",
+        "20261230_authorized_analyze_board_grants.py",
+    )
     # A revision is taken down only once those after it are.
-    hidden = {later} - {name}
+    hidden = set(chain[chain.index(name) + 1 :])
     monkeypatch.setattr(
         Path,
         "glob",
