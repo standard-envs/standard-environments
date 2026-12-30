@@ -155,6 +155,14 @@ exempt from enrollment. Deleting without saving skips those checks
 and does not start the stopped sandbox. An accepted delete of a stopped sandbox
 whose account is suspended discards its files. At its 59-day expiry, an unenrolled,
 unfunded or suspended sandbox is deleted without starting or saving its files.
+When an enrolled organization's prepaid credit runs out while it pays for a
+stopped sandbox and it has no authorized saved payment method, the date the
+sandbox is kept until moves to 24 hours after the shortfall is first seen, or
+stays at day 59 if that is sooner. Credit that covers the usage already accrued
+and leaves a positive balance, an authorized saved payment method, or a payment
+exemption restores the 59-day date. If the shortfall lasts until the shortened
+date, the sandbox is deleted without starting or saving its files, and its
+storage usage continues until then.
 
 Listing or downloading saved files requires current sandbox access; a suspended caller
 or sandbox workspace gets HTTP 403. Listing does not check credit. Each download uses
