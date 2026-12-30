@@ -13,6 +13,7 @@ import { isTeamRun } from "@/lib/team-run";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
+import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
 
 /**
  * The host's data layer: TanStack Query over `client.ts`, assembled into the
@@ -1708,11 +1709,25 @@ export function useJudgeCatalog(devUserId: string, credentialId = "") {
     key: string; since: number; stalled: boolean;
   } | null>(null);
   const catalogKey = queryKeys.judgeCatalog(devUserId, credentialId);
+  const subjects = useMemo(
+    () => [liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId), liveSubject.platformModels]
+      .filter((subject): subject is string => Boolean(subject)),
+    [devUserId],
+  );
   // A self-hosted re-probe or a platform listing refresh finishes after the read returns; either event re-reads every judge catalog.
-  useLiveSubjects([liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.judgeCatalog(devUserId));
+  useLiveSubjects(subjects, queryKeys.judgeCatalog(devUserId));
+  const enabled = useLeaderboardRestEnabled({
+    key: hashKey(catalogKey),
+    scope: hashKey(catalogKey),
+    subject: subjects,
+    enabled: true,
+    eligible: true,
+    hasRow: false,
+  });
   const query = useQuery({
     queryKey: catalogKey,
     queryFn: ({ signal }) => api.fetchJudgeCatalog(signal, credentialId),
+    enabled,
     staleTime: 60_000,
   });
   const pending = query.data?.some((source) => source.reason === "listing") ?? false;

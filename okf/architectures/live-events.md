@@ -1330,6 +1330,9 @@ the page starts before coverage (STA-1304). See
 
 Run scores uses the same wait for `scores` and `user_runs:<viewer>` together. A task's
 graded runs do not wait: imports arrive with that read since 2026-12-22 (STA-1077).
+`useJudgeCatalog` uses the same one-second wait for `credentials:<viewer>`,
+`endpoints:<viewer>` and `platform_models` together before its first `/judges/models`
+read, keeping `catchUp: true`.
 `LiveEvents.whenSubjectsSettle` keeps the first read pending while the tab
 is visible, the stream has not dropped and either subject still awaits the
 current stream, a scheduled replacement or a handover. A ready frame that

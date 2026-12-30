@@ -932,8 +932,8 @@ export function useJudgeSetup(devUserId: string) {
   // failed refresh gate launch too, cached rows or not.
   const picked = judgeCredentialId !== "";
   const judgeCatalogLoading =
-    (judgeCatalog.data === undefined && judgeCatalog.isFetching) ||
-    (picked && selectedCatalog.isFetching);
+    (judgeCatalog.data === undefined && (judgeCatalog.isFetching || !judgeCatalog.error)) ||
+    (picked && (selectedCatalog.isFetching || (selectedCatalog.data === undefined && !selectedCatalog.error)));
   const judgeCatalogError =
     judgeCatalog.data === undefined
       ? judgeCatalog.error

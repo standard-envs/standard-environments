@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:00:20.534338Z"
+  kind: reread
+  status: pass
+  method: "Read lines 475-520 and 1095-1150 against useJudgeCatalog (web/src/data/hooks.ts) and useJudgeSetup (web/src/components/run-setup.tsx), then re-read edited lines 1128-1145. The rest of the note was not read."
+  details: "Documented the 1s live-stream ready wait in useJudgeCatalog and cold/retry loading gate in useJudgeSetup."
+- note: "okf/architectures/live-events.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:00:23.466992Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-400, 680-692 and 1300-1390 against useJudgeCatalog (web/src/data/hooks.ts) and useLeaderboardRestEnabled (web/src/lib/zero-leaderboard-page.ts), then re-read edited lines 1328-1340. The rest of the note was not read."
+  details: "Added useJudgeCatalog opening wait note beside Run scores."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:00:26.360665Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/hooks.ts changed. Searched all three notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 changes only useJudgeCatalog and useJudgeSetup's judgeCatalogLoading."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:00:26.360665Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/hooks.ts changed. Searched all three notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 changes only useJudgeCatalog and useJudgeSetup's judgeCatalogLoading."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:00:26.360665Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/hooks.ts changed. Searched all three notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 changes only useJudgeCatalog and useJudgeSetup's judgeCatalogLoading."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:01:02.332588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/live-events.md and okf/architectures/run-submission.md changed. Searched all six notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 adds only a short note on useJudgeCatalog's opening ready wait and useJudgeSetup's loading gate."
+- note: "okf/architectures/campaigns.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:01:02.332588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/live-events.md and okf/architectures/run-submission.md changed. Searched all six notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 adds only a short note on useJudgeCatalog's opening ready wait and useJudgeSetup's loading gate."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:01:02.332588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/live-events.md and okf/architectures/run-submission.md changed. Searched all six notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 adds only a short note on useJudgeCatalog's opening ready wait and useJudgeSetup's loading gate."
+- note: "okf/architectures/task-qa.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:01:02.332588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/live-events.md and okf/architectures/run-submission.md changed. Searched all six notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 adds only a short note on useJudgeCatalog's opening ready wait and useJudgeSetup's loading gate."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:01:02.332588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/live-events.md and okf/architectures/run-submission.md changed. Searched all six notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 adds only a short note on useJudgeCatalog's opening ready wait and useJudgeSetup's loading gate."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent4/sta-1920-gate-judge-catalog"
+  at: "2026-12-30T07:01:02.332588Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/architectures/live-events.md and okf/architectures/run-submission.md changed. Searched all six notes case-insensitively for useJudgeCatalog, useJudgeSetup, judgeCatalog, judge catalog, judges/models, useLeaderboardRestEnabled and whenSubjectsSettle: 0 matches. Note bodies were not read."
+  details: "STA-1920-P1 adds only a short note on useJudgeCatalog's opening ready wait and useJudgeSetup's loading gate."
