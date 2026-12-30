@@ -75,3 +75,10 @@
   status: pass
   method: "Read the updated startup and step rules, board parts and ranking decisions against analyze_queries.py, analyze_stats.py, analyze_team.py, analyze_parts.py and Zero laterParts. Did not reread unrelated sections."
   details: "Verified counted verifier names, shared ranking, collision labels and independent startup markers against the rebased code."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1840-c-workflow-steps"
+  at: "2026-12-30T07:46:26.776807Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide index in docs-authoring.md lines 122\u2013127 against docs_seed/analyze.json lines 20 and 84, the step ranking and reward queries and analyze_team._workflow_steps. Did not reread unrelated guide sections."
+  details: "The index points to analyze-metrics-workflow-api for matching step scores to seat usage and identifying overflow."
