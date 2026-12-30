@@ -810,6 +810,7 @@ def _analysis_indexes(
     *,
     selection: _TrialSelection | None,
 ) -> tuple[_AnalysisIndex, ...]:
+    """Read each analyzer job the accepted run names."""
     singular = run.get("analyze_job")
     plural = run.get("analyze_jobs")
     singular_ref = singular if isinstance(singular, str) else None
@@ -834,16 +835,13 @@ def _analysis_indexes(
     string_values = cast(list[str], values)
     if len(string_values) != len(set(string_values)):
         seen: set[str] = set()
-        repeated = ""
         for value in string_values:
             if value in seen:
-                repeated = value
-                break
+                raise _ArtifactRefError(
+                    "analyzer job references must be unique",
+                    value,
+                )
             seen.add(value)
-        raise _ArtifactRefError(
-            "analyzer job references must be unique",
-            repeated,
-        )
     trial_ids: set[UUID] = set()
     indexes: list[_AnalysisIndex] = []
     for value in string_values:
