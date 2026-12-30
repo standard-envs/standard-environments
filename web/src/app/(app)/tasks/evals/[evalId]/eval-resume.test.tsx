@@ -222,6 +222,15 @@ it("shows retryable unavailable state when resume-form returns 503", async () =>
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
 
+it("still offers Retry resume for a saved request while the form cannot be read", async () => {
+  const submitted = { id: SAVED_ID, map_timeout_minutes: 25 };
+  window.sessionStorage.setItem(SLOT, JSON.stringify({ id: SAVED_ID, values: {}, submitted, startedId: null }));
+  const { sent } = setup({ resumeStatus: 503, resumeBody: { detail: "Refinement is unavailable. Try again later." } });
+  await userEvent.click(await screen.findByRole("button", { name: "Retry resume" }));
+  expect(await screen.findByRole("link", { name: "Open resumed eval" })).toHaveAttribute("href", `/tasks/evals/${CHILD}`);
+  expect(sent).toEqual([submitted]);
+});
+
 it.each([
   ["a failed single-agent eval", { type: "single", status: "failed" }],
   ["a running team eval", { type: "mac", status: "running" }],
@@ -375,7 +384,7 @@ it("leaves a newer draft alone when the answer to an earlier press arrives after
   expect(window.sessionStorage.getItem(SLOT)).toBe(draft);
 });
 
-it("disables resume after a child eval has started so a second click cannot start another", async () => {
+it("starts another child only after Resume again, so a second click cannot", async () => {
   const user = userEvent.setup();
   const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }) });
 
@@ -387,4 +396,10 @@ it("disables resume after a child eval has started so a second click cannot star
   expect(after).toBeDisabled();
   await user.click(after);
   expect(sent).toHaveLength(1);
+
+  await user.click(screen.getByRole("button", { name: "Resume again" }));
+  expect(screen.queryByRole("link", { name: "Open resumed eval" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1].id).not.toBe(sent[0].id);
 });

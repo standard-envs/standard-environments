@@ -968,7 +968,9 @@ eval's machine (`lane_deleting`).
 
 The tab keeps the draft, the exact request sent and the started child for each viewer and eval,
 and checks each saved field on reload. A damaged field falls back to its empty value; a draft
-without a readable request ID starts afresh.
+without a readable request ID starts afresh. A kept request or child shows even while the form
+cannot be read; a 404 hides the panel. After a child has started, **Resume again** offers the
+form again with a new request ID.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the

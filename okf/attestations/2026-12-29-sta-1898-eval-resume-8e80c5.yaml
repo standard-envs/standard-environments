@@ -68,3 +68,10 @@
   status: pass
   method: "Reread the STA-1898 resume paragraphs of the three notes against _ask_as_owner, get_refinement_eval_resume_form, resume_refinement_eval, _starts_work and _eval_press in refinement.py, keptSchema and restore in eval-resume.tsx, _admission in refinement_jobs.py and decision 16 of ADR-0092; did not reread the other sections"
   details: "Resume is a plain owner-only bridge: no round read, credential choices or lane check"
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1898-eval-resume"
+  at: "2026-12-30T00:06:58.117866Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-1898 resume paragraphs against EvalResume, ResumePanel, keptSchema and restore in eval-resume.tsx; did not reread the other sections"
+  details: "A kept request shows without a form, and Resume again follows a started child"

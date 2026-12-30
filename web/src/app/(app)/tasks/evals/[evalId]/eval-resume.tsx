@@ -88,6 +88,11 @@ function limitError(field: EvalField, raw: string): string | null {
 /** Message shown when a resume request got no answer and may already have started. */
 const UNCONFIRMED = "We couldn't confirm the resume. Press Retry resume: it won't start a second eval.";
 
+/** What the panel shows while the form can't be read: only a request or child the tab kept. */
+const UNREAD: EvalResumeForm = {
+  parent: "", round: "", map_only: null, warning: null, roles: null, fields: [], time_limits_help: "", actions: [], refused: null,
+};
+
 /** Owner-only Resume panel for failed or cancelled team evals with a saved discovery draft. */
 export function EvalResume({ userId, record }: { userId: string; record: RefinementEval }) {
   const key = refinementKeys.evalResumeForm(userId, record.id);
@@ -98,16 +103,18 @@ export function EvalResume({ userId, record }: { userId: string; record: Refinem
   });
   const status = read.error instanceof DatasetRequestError ? read.error.status : undefined;
   if (status === 404) return null;
-  if (read.isError && !read.data) {
-    return (
-      <Failure
-        text={status === 503 ? UNAVAILABLE : "Could not check whether this eval can resume."}
-        onRetry={() => void read.refetch()}
-      />
-    );
-  }
-  if (!read.data) return null;
-  return <ResumePanel key={`${userId}:${record.id}`} userId={userId} evalId={record.id} form={read.data} />;
+  if (!read.data && !read.isError) return null;
+  return (
+    <>
+      {read.data ? null : (
+        <Failure
+          text={status === 503 ? UNAVAILABLE : "Could not check whether this eval can resume."}
+          onRetry={() => void read.refetch()}
+        />
+      )}
+      <ResumePanel key={`${userId}:${record.id}`} userId={userId} evalId={record.id} form={read.data ?? UNREAD} />
+    </>
+  );
 }
 
 /** Render the resume form, refusal banner, or in-tab lost-answer recovery control. */
@@ -191,6 +198,18 @@ function ResumePanel({ userId, evalId, form }: { userId: string; evalId: string;
             Open it
           </Link>
         </p>
+      ) : null}
+      {kept.startedId && canOffer ? (
+        <button
+          type="button"
+          className="button-secondary"
+          onClick={() => {
+            resume.reset();
+            change({ startedId: null });
+          }}
+        >
+          Resume again
+        </button>
       ) : null}
       {form.refused ? <p className="break-words text-err">{form.refused.summary}</p> : null}
       {kept.submitted ? (
