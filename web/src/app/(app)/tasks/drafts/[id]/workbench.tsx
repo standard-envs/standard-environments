@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { CancelRequested } from "@/components/cancel-requested";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { ForkToEditButton } from "@/components/fork-to-edit";
 import { HarborChecks } from "@/components/harbor-checks";
@@ -331,7 +332,9 @@ function DraftRunControls({
             New run
           </Button>
         ) : null}
-        {active ? (
+        {!active ? null : run.job?.cancelRequestedAt ? (
+          <CancelRequested at={run.job.cancelRequestedAt} />
+        ) : (
           <Button
             variant="danger"
             disabled={run.isCancelling}
@@ -339,7 +342,7 @@ function DraftRunControls({
           >
             {run.isCancelling ? "Cancelling…" : "Cancel"}
           </Button>
-        ) : null}
+        )}
         {!baseKnown ? (
           <Button variant="primary" disabled>
             Checking…

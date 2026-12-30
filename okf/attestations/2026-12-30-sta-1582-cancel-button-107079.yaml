@@ -1,0 +1,42 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1582-cancel-button"
+  at: "2026-12-30T21:24:02.374748Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log tab paragraph's Cancel sentences against cancelRun in web/src/app/(app)/tasks/[id]/workbench.tsx, the Cancel control in tasks/drafts/[id]/workbench.tsx, the Action cell of runs/runs-table.tsx, usePlatformRun's cancel in web/src/data/hooks.ts and cancel_job in services/api. Other paragraphs were outside this reread."
+  details: "CancelRequested replaces Cancel, with the job's cancel_requested_at, until the run ends."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1582-cancel-button"
+  at: "2026-12-30T21:24:38.842838Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for cancel requested, Cancelling, cancel_requested_at, isCancelling, cancelRun, Cancel button, usePlatformRun and live-log-cancel (zero matches). Did not reread their other content."
+  details: "The task and draft pages show when a run's cancel was asked for in place of Cancel."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1582-cancel-button"
+  at: "2026-12-30T21:24:38.842838Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for cancel requested, Cancelling, cancel_requested_at, isCancelling, cancelRun, Cancel button, usePlatformRun and live-log-cancel (zero matches). Did not reread their other content."
+  details: "The task and draft pages show when a run's cancel was asked for in place of Cancel."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "claude/sta-1582-cancel-button"
+  at: "2026-12-30T21:24:38.842838Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for cancel requested, Cancelling, cancel_requested_at, isCancelling, cancelRun, Cancel button, usePlatformRun and live-log-cancel (zero matches). Did not reread their other content."
+  details: "The task and draft pages show when a run's cancel was asked for in place of Cancel."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1582-cancel-button"
+  at: "2026-12-30T21:24:38.842838Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for cancel requested, Cancelling, cancel_requested_at, isCancelling, cancelRun, Cancel button, usePlatformRun and live-log-cancel (zero matches). Did not reread their other content."
+  details: "The task and draft pages show when a run's cancel was asked for in place of Cancel."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1582-cancel-button"
+  at: "2026-12-30T21:24:38.842838Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for cancel requested, Cancelling, cancel_requested_at, isCancelling, cancelRun, Cancel button, usePlatformRun and live-log-cancel (zero matches). Did not reread their other content."
+  details: "The task and draft pages show when a run's cancel was asked for in place of Cancel."

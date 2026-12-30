@@ -1175,6 +1175,28 @@ it("opens a running run on the log its task names, with the page's Cancel beside
   });
 });
 
+it("says when Cancel was pressed in both places until the run ends, with nothing left to press", async () => {
+  const user = userEvent.setup();
+  const ref = `${JOB_ID}:hello__abc1234`;
+  const asked = "2026-12-24T20:30:30Z";
+  const running = { status: "running", trialIds: [], liveTrialIds: [ref] } as const;
+  const { fetchJob } = await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { ...running, trialIds: [], liveTrialIds: [ref] },
+    streamImpl: liveLogStream(ref),
+  });
+  const accepted: api.PlatformJob = { ...JOB, ...running, trialIds: [], liveTrialIds: [ref], cancelRequestedAt: asked };
+  vi.spyOn(api, "cancelRun").mockResolvedValue(accepted);
+  fetchJob.mockReturnValue(new Promise(() => undefined));
+
+  await user.click(within(screen.getByRole("region", { name: "Live log" })).getByRole("button", { name: "Cancel" }));
+
+  const notices = await screen.findAllByText("cancel requested");
+  expect(notices).toHaveLength(2);
+  notices.forEach((notice) => expect(notice.querySelector("time")).toHaveAttribute("datetime", asked));
+  expect(screen.queryByRole("button", { name: /^Cancel/ })).toBeNull();
+});
+
 it("loads a running run's log only while its tab is open, whole again after coming back", async () => {
   const user = userEvent.setup();
   const ref = `${JOB_ID}:hello__abc1234`;

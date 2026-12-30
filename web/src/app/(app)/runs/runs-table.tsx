@@ -4,6 +4,7 @@ import { RowLink } from "@/components/ui/row-link";
 import { useEffect, useRef, useState } from "react";
 
 import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scroll";
+import { CancelRequested } from "@/components/cancel-requested";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { FailureTrace } from "@/components/failure-trace";
 import { OrgSlot, rawTitle } from "@/components/task-label";
@@ -532,9 +533,7 @@ function RunRow({
         </td>
         <td className="px-3.5 py-2.5 text-right">
           {active && run.cancelRequestedAt !== null ? (
-            <span className="font-mono text-[10.5px] text-warn">
-              cancel requested
-            </span>
+            <CancelRequested at={run.cancelRequestedAt} />
           ) : own && active ? (
             <Button
               variant="danger"
