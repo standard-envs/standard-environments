@@ -1,9 +1,10 @@
 import type { Role } from "@/contracts";
 import { accessFailure, ownAccessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { type QueryClient, type QueryFilters, type UseQueryResult, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, type QueryFilters, type UseQueryResult, hashKey, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { benchmarkFlags, isAdminRole, MEMBER_KEY } from "../../../services/zero/src/benchmark-flags";
+import { useFirstReadsEnabled } from "@/lib/first-read-wait";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveReads, useLiveSubjects } from "@/lib/live-events";
 import { refusedRun } from "@/lib/query-client";
@@ -943,11 +944,17 @@ function useGroupActivity(devUserId: string, source: BenchmarkSource, benchmarkI
   const ownIds = (listed ?? []).filter(({ active, submittedBy }) => active === null && (submittedBy ?? devUserId) === devUserId).map(({ groupId }) => groupId);
   const ownPages = Array.from({ length: Math.ceil(ownIds.length / SETTLE_PAGE) }, (_, index) => ownIds.slice(index * SETTLE_PAGE, (index + 1) * SETTLE_PAGE));
   const ownReads = ownPages.map((ids) => ownRunGroupsQuery(devUserId, source, SETTLE_PAGE, ids));
+  const ownSubjects = ownPages.map((ids) => ids.map(liveSubject.runGroup).filter((subject): subject is string => subject !== null));
+  // The usual catch-up stays: a withheld row never says whether anything is still running.
+  useLiveReads(ownReads.map(({ queryKey }, index) => ({ subjects: ownSubjects[index], queryKey })));
+  const ownEnabled = useFirstReadsEnabled(ownReads.map(({ queryKey }, index) => ({
+    key: hashKey(queryKey),
+    subjects: ownSubjects[index],
+  })));
   const own = useQueries({
-    queries: ownReads.map((read) => ({ ...read, staleTime: 0 })),
+    queries: ownReads.map((read, index) => ({ ...read, staleTime: 0, enabled: ownEnabled[index] })),
     combine: (reads) => reads.flatMap((read) => currentAnswer(read)?.items ?? []),
   });
-  useLiveReads(ownReads.map(({ queryKey }, index) => ({ subjects: ownPages[index].map(liveSubject.runGroup), queryKey })));
   const page = viaRest && !gate.maskCachedData ? currentAnswer(groups)?.items : undefined;
   const active = useMemo(() => {
     /** Each group's id with its known activity. */

@@ -735,9 +735,10 @@ it("reads the viewer's own withheld groups by id, and refreshes as one settles",
   const running = { ...restGroup(WITHHELD, true), submittedBy: "viewer", progress: { ...restGroup(WITHHELD, true).progress, runningCount: 1 } };
   list.mockResolvedValue({ items: [running], total: 1, limit: 50, offset: 0 });
   await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, null), listed(SAFE, false, "viewer")]);
+  await waitFor(() => expect(streamSubjects()).toEqual([`run_group:${WITHHELD}`]));
+  await act(async () => { markReady(); });
   await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
   expect(list.mock.calls[0].slice(0, 2)).toEqual([SOURCE, { limit: 50, groupIds: [WITHHELD] }]);
-  await waitFor(() => expect(streamSubjects()).toEqual([`run_group:${WITHHELD}`]));
   expect(refreshes()).toBe(0);
   list.mockResolvedValue({ items: [restGroup(WITHHELD, true)], total: 1, limit: 50, offset: 0 });
   await act(async () => { emitChange([`run_group:${WITHHELD}`]); });
@@ -748,6 +749,8 @@ it("reads every one of 51 withheld groups that are the viewer's or have no store
   const { list, answer } = await watchSettles();
   const ids = Array.from({ length: 51 }, (_, index) => nth(index));
   await answer([listed(nth(60), null), ...ids.map((id, index) => listed(id, null, index === 7 ? null : "viewer"))]);
+  await waitFor(() => expect(streamSubjects()).toHaveLength(51));
+  await act(async () => { markReady(); });
   await waitFor(() => expect(list.mock.calls.flatMap(([, page]) => page?.groupIds ?? [])).toEqual(ids));
 });
 
@@ -807,10 +810,14 @@ it("waits for a new answer when the viewer's withheld groups are ones it has rea
   const { list, refreshes, answer } = await watchSettles();
   list.mockResolvedValue({ items: [working(WITHHELD, 0)], total: 1, limit: 50, offset: 0 });
   await answer([listed(WITHHELD, null, "viewer")]);
+  await waitFor(() => expect(streamSubjects()).toEqual([`run_group:${WITHHELD}`]));
+  await act(async () => { markReady(); });
   await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
   list.mockResolvedValue({ items: [working(WITHHELD, 1), working(WITHHELD_B, 1)], total: 2, limit: 50, offset: 0 });
   await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, null, "viewer")]);
   await waitFor(() => expect(streamSubjects()).toEqual([`run_group:${WITHHELD}`, `run_group:${WITHHELD_B}`]));
+  await act(async () => { markReady(); });
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   const fresh = Promise.withResolvers<api.RunGroupPage>();
   list.mockReturnValue(fresh.promise);
   await answer([listed(WITHHELD, null, "viewer"), listed(WITHHELD_B, true, "viewer")]);

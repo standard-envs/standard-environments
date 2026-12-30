@@ -396,9 +396,13 @@ re-read once when it is up. The Runs list's read of the viewer's own withheld ro
 (`useViewerRunGroups`, STA-1516) hears `run_group:<id>` for those rows only and does not re-read
 at that expiry, so a lapsed stockout badge on one of them goes with the group's next event. It
 keeps the usual catch-up, because a withheld row never says whether anything is still running.
+A visible cold read waits up to one second for the stream to cover those subjects
+([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)), avoiding a second `GET /run-groups`
+when `ready` arrives first.
 The custom benchmark page's settle refresh (`useMembersRefreshOnSettle`, STA-1149) hears
-`run_group:<id>` the same way for the viewer's own withheld groups while Zero answers, and the
-other groups' activity reaches it through Zero.
+`run_group:<id>` the same way for the viewer's own withheld groups while Zero answers, holds each
+cold 50-group page the same way (`useFirstReadsEnabled`), and the other groups' activity reaches it
+through Zero.
 `dataset_pipeline_runs.publication_dataset_id` is
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
@@ -1344,6 +1348,9 @@ graded runs do not wait: imports arrive with that read since 2026-12-22 (STA-107
 `useJudgeCatalog` uses the same one-second wait for `credentials:<viewer>`,
 `endpoints:<viewer>` and `platform_models` together before its first `/judges/models`
 read, keeping `catchUp: true`.
+`useViewerRunGroups` and `useGroupActivity` (`useMembersRefreshOnSettle`) use the same
+one-second wait for each cold page's `run_group:<id>` subjects before reading `GET /run-groups`,
+keeping `catchUp: true`.
 
 For Run scores, `LiveEvents.whenSubjectsSettle` keeps the first REST read pending while the tab
 is visible, the stream has not dropped and either subject still awaits the

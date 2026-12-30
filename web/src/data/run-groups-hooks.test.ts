@@ -273,6 +273,65 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
   }
   /** Let a started read land. */
   const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  /** Mark the open live stream ready and let the released read land. */
+  const settleReady = async () => {
+    await settle();
+    await act(async () => {
+      if (FakeSource.instances.some((source) => !source.closed)) markReady();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await settle();
+  };
+
+  it("waits for the live stream before sending the cold own-group read, firing once when ready arrives before 1 s", async () => {
+    const mine = row(MINE, "me", false);
+    const full = row(MINE, "me", true, false);
+    stored(mine);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([full]));
+    const view = mount();
+    await settle();
+    expect(streamSubjects()).toEqual([`run_group:${MINE}`]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(view.result.current.data?.items).toEqual([mine]);
+    await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(1); });
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(view.result.current.data?.items).toEqual([full]);
+  });
+
+  it("fires the cold own-group read once at the 1 s deadline if ready never arrives, then catches up on late ready", async () => {
+    const mine = row(MINE, "me", false);
+    const full = row(MINE, "me", true, false);
+    stored(mine);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([full]));
+    mount();
+    await settle();
+    expect(streamSubjects()).toEqual([`run_group:${MINE}`]);
+    expect(fetch).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(998); });
+    expect(fetch).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { markReady(); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("catches up on stream reconnect after the initial ready", async () => {
+    const mine = row(MINE, "me", false);
+    const full = row(MINE, "me", true, false);
+    stored(mine);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([full]));
+    mount();
+    await settleReady();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      const stream = FakeSource.instances.at(-1);
+      stream?.onerror?.();
+      stream?.emit("ready");
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
 
   it("reads only the withheld rows the viewer submitted, and leaves every other row as stored", async () => {
     const [mine, theirs, open] = [row(MINE, "me", false), row(THEIRS, "you", false), row(OPEN, "me", true)];
@@ -281,7 +340,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([full]));
     const view = mount();
     expect(view.result.current.data?.items).toEqual([theirs, mine, open]);
-    await settle();
+    await settleReady();
     expect(fetch.mock.calls.map(([source, asked]) => [source, asked])).toEqual([[SOURCE, { limit: 50, groupIds: [MINE] }]]);
     expect(view.result.current.data).toEqual({ ...page([theirs, full, open]), total: 3 });
   });
@@ -313,7 +372,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     stored(mine);
     vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([answer]));
     const view = mount();
-    await settle();
+    await settleReady();
     expect(view.result.current.data?.items).toEqual([mine]);
   });
 
@@ -323,7 +382,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     stored(mine);
     const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([full]));
     const view = mount();
-    await settle();
+    await settleReady();
     expect(view.result.current.data?.items).toEqual([full]);
     view.rerender({ user: "sharee" });
     expect(view.result.current.data?.items).toEqual([mine]);
@@ -336,7 +395,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     stored(row(MINE, "me", false), row(OPEN, "me", true));
     const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([row(MINE, "me", true, false)]));
     mount();
-    await settle();
+    await settleReady();
     expect(streamSubjects()).toEqual([`run_group:${MINE}`]);
     await act(async () => { emitChange(["user_runs:me", `run_group:${OPEN}`]); await vi.advanceTimersByTimeAsync(600_000); });
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -353,7 +412,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     const replica = stored(mine);
     const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValueOnce(page([full]));
     const view = mount();
-    await settle();
+    await settleReady();
     if (refusal) {
       fetch.mockRejectedValueOnce(refusal);
       await act(async () => { emitChange([`run_group:${MINE}`]); await vi.advanceTimersByTimeAsync(1); });
@@ -361,7 +420,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     fetch.mockReturnValue(new Promise(() => undefined));
     replica.mockReturnValue([second, mine].map((summary) => ({ groupId: summary.groupId, summary })));
     view.rerender({ user: "me" });
-    await settle();
+    await settleReady();
     expect(view.result.current.data?.items).toEqual([second, refusal ? mine : full]);
   });
 
@@ -371,7 +430,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     stored(mine);
     const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValueOnce(page([full]));
     const view = mount("me", createQueryClient());
-    await settle();
+    await settleReady();
     expect(view.result.current.data?.items).toEqual([full]);
     fetch.mockRejectedValue(new ApiRequestError(`Run groups request failed with HTTP ${status}`, status));
     await act(async () => { emitChange([`run_group:${MINE}`]); await vi.advanceTimersByTimeAsync(1); });
@@ -383,7 +442,7 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     stored(mine);
     vi.spyOn(api, "fetchRunGroups").mockRejectedValue(new Error("Run groups request failed with HTTP 500"));
     const view = mount();
-    await settle();
+    await settleReady();
     expect(view.result.current.error?.message).toBe("Run groups request failed with HTTP 500");
     expect(view.result.current.data?.items).toEqual([mine]);
   });

@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:26.120142Z"
+  kind: reread
+  status: pass
+  method: "Read the added and edited withheld own run-group sections in adr-0049-leaderboard-first-read.md, live-events.md (lines 396-403, 1348-1350) and run-submission.md (lines 4643-4649) against useViewerRunGroups (run-groups-hooks.ts), useGroupActivity (custom-benchmarks-hooks.ts) and useFirstReadsEnabled/useLeaderboardRestEnabled (first-read-wait.ts). Rest of live-events.md and run-submission.md was not re-read."
+  details: "Documented subscribe-first 1-second wait for cold own withheld GET /run-groups reads in useViewerRunGroups and useGroupActivity while keeping catchUp: true."
+- note: "okf/architectures/live-events.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:26.120142Z"
+  kind: reread
+  status: pass
+  method: "Read the added and edited withheld own run-group sections in adr-0049-leaderboard-first-read.md, live-events.md (lines 396-403, 1348-1350) and run-submission.md (lines 4643-4649) against useViewerRunGroups (run-groups-hooks.ts), useGroupActivity (custom-benchmarks-hooks.ts) and useFirstReadsEnabled/useLeaderboardRestEnabled (first-read-wait.ts). Rest of live-events.md and run-submission.md was not re-read."
+  details: "Documented subscribe-first 1-second wait for cold own withheld GET /run-groups reads in useViewerRunGroups and useGroupActivity while keeping catchUp: true."
+- note: "okf/architectures/run-submission.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:26.120142Z"
+  kind: reread
+  status: pass
+  method: "Read the added and edited withheld own run-group sections in adr-0049-leaderboard-first-read.md, live-events.md (lines 396-403, 1348-1350) and run-submission.md (lines 4643-4649) against useViewerRunGroups (run-groups-hooks.ts), useGroupActivity (custom-benchmarks-hooks.ts) and useFirstReadsEnabled/useLeaderboardRestEnabled (first-read-wait.ts). Rest of live-events.md and run-submission.md was not re-read."
+  details: "Documented subscribe-first 1-second wait for cold own withheld GET /run-groups reads in useViewerRunGroups and useGroupActivity while keeping catchUp: true."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:28.151510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md or run-submission.md changed. Searched all six files case-insensitively with rg for useViewerRunGroups, useGroupActivity, useMembersRefreshOnSettle, useFirstReadsEnabled, first-read-wait, useLeaderboardRestEnabled, ADR-0049, ownRunGroupsQuery and withheld: 0 matches. The six note bodies were not read."
+  details: "No change needed; none of these notes describes the cold first read for withheld own run groups."
+- note: "okf/architectures/campaigns.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:28.151510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md or run-submission.md changed. Searched all six files case-insensitively with rg for useViewerRunGroups, useGroupActivity, useMembersRefreshOnSettle, useFirstReadsEnabled, first-read-wait, useLeaderboardRestEnabled, ADR-0049, ownRunGroupsQuery and withheld: 0 matches. The six note bodies were not read."
+  details: "No change needed; none of these notes describes the cold first read for withheld own run groups."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:28.151510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md or run-submission.md changed. Searched all six files case-insensitively with rg for useViewerRunGroups, useGroupActivity, useMembersRefreshOnSettle, useFirstReadsEnabled, first-read-wait, useLeaderboardRestEnabled, ADR-0049, ownRunGroupsQuery and withheld: 0 matches. The six note bodies were not read."
+  details: "No change needed; none of these notes describes the cold first read for withheld own run groups."
+- note: "okf/architectures/task-qa.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:28.151510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md or run-submission.md changed. Searched all six files case-insensitively with rg for useViewerRunGroups, useGroupActivity, useMembersRefreshOnSettle, useFirstReadsEnabled, first-read-wait, useLeaderboardRestEnabled, ADR-0049, ownRunGroupsQuery and withheld: 0 matches. The six note bodies were not read."
+  details: "No change needed; none of these notes describes the cold first read for withheld own run groups."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:28.151510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md or run-submission.md changed. Searched all six files case-insensitively with rg for useViewerRunGroups, useGroupActivity, useMembersRefreshOnSettle, useFirstReadsEnabled, first-read-wait, useLeaderboardRestEnabled, ADR-0049, ownRunGroupsQuery and withheld: 0 matches. The six note bodies were not read."
+  details: "No change needed; none of these notes describes the cold first read for withheld own run groups."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent4/zero-withheld-first-read"
+  at: "2026-12-30T13:09:28.151510Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md or run-submission.md changed. Searched all six files case-insensitively with rg for useViewerRunGroups, useGroupActivity, useMembersRefreshOnSettle, useFirstReadsEnabled, first-read-wait, useLeaderboardRestEnabled, ADR-0049, ownRunGroupsQuery and withheld: 0 matches. The six note bodies were not read."
+  details: "No change needed; none of these notes describes the cold first read for withheld own run groups."
