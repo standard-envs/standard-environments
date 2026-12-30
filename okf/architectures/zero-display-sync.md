@@ -876,20 +876,38 @@ in flight even if the browser clock repeats or moves backwards.
 
 ## Custom benchmark Run scores
 
-`customBenchmarks.rounds({benchmarkId})` reads one
-[public grant](../adrs/adr-0126-public-custom-benchmark-rounds.md).
-The server adds the viewer's key filter. The client filters by benchmark
-and requests one minute of retention. `roundsFromZero` checks the signed-in key,
-the version UUID, both benchmark IDs and the rounds payload. It requires
-both freshness flags, offset zero, as many rows as the total and a limit
-of `max(1, total)`.
+Two reads serve this tab, both with one minute of retention.
+`customBenchmarks.rounds({benchmarkId})` reads the benchmark's public answer under
+the viewer's stored keys. `customBenchmarks.authorizedRounds({benchmarkId})` reads the
+highest answer stored for the viewer's own audience: owner, operators, direct sharees
+or shared-organization members.
+[ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md#delivery) has the keys and
+the live share and membership checks. The browser filters by benchmark alone.
 
-`useCustomBenchmarkRounds` waits for a complete answer from the current
-listener. A miss, invalid answer, disconnect or expired wait lets REST
-answer for this viewer and benchmark. A withdrawal clears the earlier
-REST result. A valid grant cancels an outstanding fallback read unless
-REST has refused access. After a refusal, REST must succeed before the
-tab shows the grant again.
+`custom-benchmark-rounds-client.ts` accepts a page only with a version UUID, matching
+benchmark IDs, both freshness flags, offset zero, as many rows as the total and a limit
+of `max(1, total)`. `roundsFromZero` also requires the signed-in key.
+`authorizedRoundsFromZero` requires the priority, key and organization to agree: 1 with
+the viewer's user key, 2 with `audience:evidence`, 3 with this benchmark's share key, 4
+with the member key of the row's organization.
+
+`useCustomBenchmarkRounds` opens both reads and takes a valid public page, then a valid
+authorized one. It reads REST once neither read is pending and neither gave a page: a
+miss, an invalid answer, a disconnect or an expired wait. A withdrawal hides the page and
+clears the earlier REST result. A valid grant cancels an outstanding fallback read unless
+REST has refused access. After a refusal, REST must succeed before the tab shows a grant
+again. Both reads share one REST key, so a settling run group cancels and refreshes the
+fallback as before.
+
+These readers stay on REST:
+
+- An operator, sharee or member of a private or archived benchmark, while a run on it is
+  hidden from the owner or the stored page may miss a finished trial.
+- A member of the organization, once the benchmark is archived.
+- Any reader whose audience failed the stored-page check.
+- Every reader of a benchmark with no public answer, while its owner's account is
+  inactive or deleted.
+- API clients that ask for a run group, a limit or an offset.
 
 ## Stored dataset rounds
 

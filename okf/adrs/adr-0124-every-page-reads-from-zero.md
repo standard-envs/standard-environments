@@ -127,3 +127,9 @@ from the same builder as REST. STA-1920 P3 moves the judge picker to them:
 rebuild marks are clear, and `GET /judges/models` answers when Zero has no whole
 catalog ([zero display sync](../architectures/zero-display-sync.md)). While Zero
 answers, the endpoint re-probe that GET queued goes through `POST /agents/reprobe`.
+
+STA-870 moves the Run scores tab. `customBenchmarks.rounds` returns a published
+benchmark's public answer and `customBenchmarks.authorizedRounds` the answer stored for
+the owner, operators, sharees or organization members. `GET /custom-benchmarks/{id}/rounds`
+answers the tab when neither has a page
+([zero display sync](../architectures/zero-display-sync.md#custom-benchmark-run-scores)).

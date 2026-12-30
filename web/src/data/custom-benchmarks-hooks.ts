@@ -16,6 +16,7 @@ import {
   useZeroBenchmarkList,
   useZeroCommunityBenchmarks,
   useZeroCustomBenchmark,
+  useZeroAuthorizedBenchmarkRounds,
   useZeroCustomBenchmarkRounds,
   useZeroCustomMemberPage,
   useZeroRunGroupActivity,
@@ -35,7 +36,7 @@ import {
   type CustomBenchmark,
 } from "./custom-benchmarks-client";
 import { useCustomBenchmarkMembers } from "./custom-benchmark-members-hooks";
-import { fetchCustomBenchmarkRounds, roundsFromZero } from "./custom-benchmark-rounds-client";
+import { authorizedRoundsFromZero, fetchCustomBenchmarkRounds, roundsFromZero } from "./custom-benchmark-rounds-client";
 import { usePersonNames } from "./person-names-hooks";
 import { fetchRunGroup, type BenchmarkSource, type RunGroup } from "./run-groups-client";
 import { groupActive, ownRunGroupsQuery, useRestRunGroups } from "./run-groups-hooks";
@@ -1041,17 +1042,20 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   }, [followed, refresh]);
 }
 
-/** Prefer the whole grant. Keep the checked read subscribed to run and score changes during fallback. */
+/** Prefer the signed-in grant, then the viewer's own audience's. Keep the checked read subscribed to run and score changes during fallback. */
 export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
   const client = useQueryClient();
   const queryKey = useMemo(/** Scope both cancellation and refresh to this tab. */ () =>
     customBenchmarkKeys.rounds(devUserId, benchmarkId), [devUserId, benchmarkId]);
-  const row = useZeroCustomBenchmarkRounds(benchmarkId);
-  const page = useMemo(/** Decode each new answer once. */ () =>
-    row && row !== ZERO_PENDING && !isZeroRevoked(row) ? roundsFromZero(benchmarkId, row) : undefined, [benchmarkId, row]);
-  const fallback = !page && row !== ZERO_PENDING;
+  const shared = useZeroCustomBenchmarkRounds(benchmarkId);
+  const authorized = useZeroAuthorizedBenchmarkRounds(benchmarkId);
+  const page = useMemo(/** Decode each new answer once; a wait or a withdrawal decodes to none. */ () =>
+    roundsFromZero(benchmarkId, shared) ?? authorizedRoundsFromZero(devUserId, benchmarkId, authorized), [authorized, benchmarkId, devUserId, shared]);
+  // A withdrawn answer also waits for the other read, which may be about to replace it; each wait ends at its own deadline.
+  const fallback = !page && shared !== ZERO_PENDING && authorized !== ZERO_PENDING;
   const lost = useZeroFallbackBoundary(queryKey, !!page, fallback);
-  const revokedAt = isZeroRevoked(row) ? Math.max(row.zeroReadRevokedAt, lost ?? 0) : lost;
+  const withdrawals = [shared, authorized].flatMap(/** When either answer was withdrawn. */ (row) => isZeroRevoked(row) ? [row.zeroReadRevokedAt] : []);
+  const revokedAt = withdrawals.length ? Math.max(...withdrawals, lost ?? 0) : lost;
   const subscribed = useScoreReadEnabled(queryKey, devUserId);
   const { rest, gate, viaRest } = useZeroRestQuery({
     queryKey,

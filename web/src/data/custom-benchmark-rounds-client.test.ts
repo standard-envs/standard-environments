@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { fetchCustomBenchmarkRounds, roundsFromZero } from "./custom-benchmark-rounds-client";
+import { authorizedRoundsFromZero, fetchCustomBenchmarkRounds, roundsFromZero } from "./custom-benchmark-rounds-client";
 import { roundWire, roundsPageWire } from "./custom-benchmark-rounds.test-support";
 import { apiUrl } from "./test-support";
 
@@ -118,10 +118,37 @@ it("maps a whole versioned answer like REST and refuses incomplete pages", /** C
   for (const change of [{ pageVersion: undefined }, { pageVersion: "old" }, { key: "audience:public" }, { benchmarkId: GROUP_ID }]) {
     expect(roundsFromZero(BENCHMARK_ID, { ...grant, ...change })).toBeUndefined();
   }
+  // Another benchmark's whole grant, its two ids in agreement.
+  expect(roundsFromZero(BENCHMARK_ID, { ...grant, benchmarkId: GROUP_ID, answer: { ...answer, benchmark_id: GROUP_ID } })).toBeUndefined();
   for (const change of [
     { benchmark_id: GROUP_ID }, { scores_stale: undefined }, { scores_updating: undefined },
     { offset: 1 }, { limit: 500 }, { items: [roundWire()] }, { items: [roundWire(), roundWire({ score: "0" })] },
   ]) {
     expect(roundsFromZero(BENCHMARK_ID, { ...grant, answer: { ...answer, ...change } })).toBeUndefined();
+  }
+});
+
+it("maps each audience's answer like REST and refuses one stored for anyone else", /** The priority, key and organization must agree. */ async () => {
+  const answer = { ...roundsPageWire([roundWire()]), limit: 1, scores_stale: false, scores_updating: true };
+  const organizationId = crypto.randomUUID();
+  const grant = { benchmarkId: BENCHMARK_ID, pageVersion: crypto.randomUUID(), answer, organizationId: null };
+  const audiences = [
+    { priority: 1, key: "user:alice" }, { priority: 2, key: "audience:evidence" }, { priority: 3, key: `bench:${BENCHMARK_ID}` },
+    { priority: 4, key: `org_member:${organizationId}`, organizationId },
+  ];
+  serve({ ...answer, limit: 500 });
+  const rest = await fetchCustomBenchmarkRounds(BENCHMARK_ID);
+  expect(rest).toMatchObject({ scoresUpdating: true, items: [{ score: 0.5 }] });
+  for (const audience of audiences) {
+    expect(authorizedRoundsFromZero("alice", BENCHMARK_ID.toUpperCase(), { ...grant, ...audience })).toEqual(rest);
+  }
+  const [own, , share, member] = audiences;
+  for (const row of [
+    { ...own, key: "user:bob" }, { ...own, priority: 2 }, { ...own, organizationId }, { ...share, key: `bench:${GROUP_ID}` },
+    { ...member, organizationId: null }, { ...member, organizationId: GROUP_ID }, { ...member, priority: 5 }, { ...own, key: "audience:signed_in" },
+    { ...own, pageVersion: "old" }, { ...own, benchmarkId: GROUP_ID },
+    { ...own, benchmarkId: GROUP_ID, answer: { ...answer, benchmark_id: GROUP_ID } }, { ...own, answer: { ...answer, total: 2 } }, { ...own, answer: { ...answer, scores_stale: undefined } },
+  ]) {
+    expect(authorizedRoundsFromZero("alice", BENCHMARK_ID, { ...grant, ...row })).toBeUndefined();
   }
 });

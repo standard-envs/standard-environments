@@ -659,6 +659,10 @@ function requireOpenTo(ast: QueryAST, keys: string[]): void {
   assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, `${ast.table} opens by nothing else`);
 }
 
+/** Every list a row's own `key` is tested against, whichever alternative holds the test. */
+const keyLists = (condition?: Predicate): unknown[] => condition?.type === 'simple'
+  ? condition.op === 'IN' && condition.left?.name === 'key' ? [condition.right?.value] : [] : (condition?.conditions ?? []).flatMap(keyLists);
+
 const everyRunsQuery = [{name: 'runs.list', args: {}}, {name: 'runs.active', args: {}}, {name: 'runs.byIds', args: {jobIds: [taskId]}},
   {name: 'runs.byFamily', args: {family: 'acme/sort'}}];
 const everyGroupQuery = [{name: 'runGroups.reviewEvents', args: {groupId: taskId}}, {name: 'runGroups.forSource', args: {datasetId: taskId}},
@@ -737,7 +741,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'activity.inFlight', args: {}}, {name: 'activity.inFlightDeltas', args: {}}, {name: 'activity.launches', args: {}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
-    {name: 'customBenchmarks.rounds', args: {benchmarkId}},
+    {name: 'customBenchmarks.rounds', args: {benchmarkId}}, {name: 'customBenchmarks.authorizedRounds', args: {benchmarkId}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
     {name: 'customBenchmarks.own', args: {}}, {name: 'customBenchmarks.shared', args: {}},
     {name: 'customBenchmarks.members', args: {benchmarkId, limit: 50}},
@@ -771,6 +775,7 @@ test('a key taken from the stored list between two transforms is gone from the s
       if (noKeys.includes(query.name)) return [];
       if (dualKeyQueries.has(query.name)) return [held, held];
       if (query.name === 'runGroups.ownForSource') return [[`user:${ACCOUNT}`]];
+      if (query.name === 'customBenchmarks.authorizedRounds') return [`user:${ACCOUNT}`, `bench:${benchmarkId}`].filter(key => held.includes(key)).map(key => [key]);
       return [held];
     });
   const kept = ['audience:public', `user:${ACCOUNT}`];
@@ -782,6 +787,7 @@ test('a key taken from the stored list between two transforms is gone from the s
         assert.equal(ast.table, 'user_plugin_credentials');
         requireScalar(ast, 'user_id', '=', ACCOUNT);
       }
+      if (ast.table === 'authorized_benchmark_rounds') return keyLists(ast.where);
       const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
       if (viaExists.length > 0) return viaExists;
       return ['benchmark_facet_viewer_only_counts', 'public_benchmark_rounds', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states', 'analyze_board_grants', 'analyze_board_states'].includes(ast.table)
@@ -911,6 +917,57 @@ test('Run scores use the current stored keys and one benchmark', /** Exercise th
   }
 });
 
+type StoredRow = Record<string, unknown>;
+/** Whether *row* passes *condition*, following each EXISTS into the replicated *tables*. */
+function passes(row: StoredRow, condition: Predicate | undefined, tables: Record<string, StoredRow[]>): boolean {
+  if (!condition) return true;
+  if (condition.type === 'and') return condition.conditions!.every(inner => passes(row, inner, tables));
+  if (condition.type === 'or') return condition.conditions!.some(inner => passes(row, inner, tables));
+  if (condition.type === 'simple') {
+    const value = row[condition.left!.name], wanted = condition.right!.value;
+    if (condition.op === 'IN') return (wanted as unknown[]).includes(value);
+    assert.equal(condition.op, '=');
+    return value === wanted;
+  }
+  assert.equal(condition.op, 'EXISTS');
+  const {correlation, subquery} = condition.related!;
+  return tables[subquery.table]!.some(child => correlation.parentField.every((field, index) => row[field] != null && row[field] === child[correlation.childField[index]!])
+    && passes(child, subquery.where, tables));
+}
+
+test('authorized Run scores serve each reader their own highest grant while its share or membership stands', /** Evaluate the server's own filter over stored rows. */ async () => {
+  const name = 'customBenchmarks.authorizedRounds';
+  const args = {benchmarkId};
+  assert.equal((await handleRequest(request(name, args, ''))).status, 401);
+  assert.equal((await handleRequest(request(name, args), access([]))).status, 401);
+  assert.equal((await handleRequest(request(name, {...args, keys: KEYS}))).status, 400);
+  assert.equal((await handleRequest(request(name, {benchmarkId: 'bad'}))).status, 400);
+  const [own, share, member, foreign, evidence] = [`user:${ACCOUNT}`, `bench:${benchmarkId}`, `org_member:${taskId}`, `org_member:${deniedId}`, 'audience:evidence'];
+  /** One stored grant of this benchmark. */
+  const grant = (priority: number, key: string, organization_id: string | null = null): StoredRow => ({benchmark_id: benchmarkId, priority, key, organization_id});
+  const grants = [grant(1, 'user:someone-else'), grant(1, own), grant(2, evidence), grant(3, share), grant(4, member, taskId), grant(4, foreign, deniedId)];
+  const shares = [{benchmark_id: benchmarkId, user_id: ACCOUNT}, {benchmark_id: taskId, user_id: ACCOUNT}, {benchmark_id: benchmarkId, user_id: 'someone-else'}];
+  const memberships = [{organization_id: taskId, user_id: ACCOUNT}, {organization_id: deniedId, user_id: 'someone-else'}];
+  /** The grants a viewer holding *keys* may match, in served order. */
+  const served = async (keys: string[], custom_benchmark_shares: StoredRow[] = shares, organization_members: StoredRow[] = memberships) => {
+    const {asts: [ast]} = await runsAsts([{name, args}], keys);
+    assert.equal(ast.table, 'authorized_benchmark_rounds');
+    requireScalar(ast, 'benchmark_id', '=', benchmarkId);
+    assert.equal(ast.limit, 1);
+    assert.deepEqual((ast as unknown as {orderBy: unknown[]}).orderBy.slice(0, 2), [['priority', 'asc'], ['key', 'asc']]);
+    assert.deepEqual(ast.related ?? [], []);
+    return grants.filter(row => passes(row, ast.where, {custom_benchmark_shares, organization_members})).map(row => row.key);
+  };
+  const reader = ['audience:signed_in', own, share, member, foreign];
+  assert.deepEqual(await served(reader), [own, share, member], 'a membership opens only its own organization\'s grant');
+  assert.deepEqual(await served(reader, shares.slice(1)), [own, member], 'a revoked share closes before the keys refresh');
+  assert.deepEqual(await served(reader, shares, memberships.slice(1)), [own, share], 'a removed member closes before the keys refresh');
+  assert.deepEqual(await served([...reader, `bench_owner:${benchmarkId}`]), [own], 'an owner never reads a sharee\'s or a member\'s page');
+  assert.deepEqual(await served([...reader, `bench_owner:${taskId}`]), [own, share, member], 'owning another benchmark changes nothing');
+  assert.deepEqual(await served([own, evidence, share, member]), [own, evidence], 'an operator reads their own page or the evidence page');
+  assert.deepEqual(await served(['user:someone-else', 'bench:someone-else']), [], 'a key that names nobody here opens nothing');
+});
+
 /** The client holds no keys, so its own evaluation must not drop rows the server already authorized. */
 test('a client evaluating without the server keys keeps the rows the server synced', async () => {
   const {mustGetQuery} = await import('@rocicorp/zero');
@@ -920,9 +977,9 @@ test('a client evaluating without the server keys keeps the rows the server sync
     body: ['transform', [{id: 'q1', name: 'runs.list', args: [{scope: {customBenchmarkId: benchmarkId}}]},
       {id: 'q2', name: 'jobs.viewport', args: [{jobIds: [taskId]}]}, {id: 'q3', name: 'runGroups.forSource', args: [{datasetId: taskId}]},
       {id: 'q4', name: 'analyzeBoards.parts', args: [{boardId: taskId}]},
-      {id: 'q5', name: 'customBenchmarks.rounds', args: [{benchmarkId}]}]],
+      {id: 'q5', name: 'customBenchmarks.rounds', args: [{benchmarkId}]}, {id: 'q6', name: 'customBenchmarks.authorizedRounds', args: [{benchmarkId}]}]],
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
-  const [ast, jobs, groups, board, rounds] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
+  const [ast, jobs, groups, board, rounds, authorized] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
   // No viewer keys, so the one key test left is the scope's, under any key the server may have synced the row by.
   assert.deepEqual(keyTests(ast, 'IN'), []);
   const scopes = conjuncts(ast.where).filter(condition => condition.related?.subquery.table === 'run_list_keys');
@@ -932,8 +989,10 @@ test('a client evaluating without the server keys keeps the rows the server sync
   assert.deepEqual(keyTests(jobs, 'IN'), []);
   assert.deepEqual(keyTests(groups, 'IN'), []);
   assert.deepEqual(keyTests(board, 'IN'), []);
-  requireScalar(rounds, 'benchmark_id', '=', benchmarkId);
-  assert.equal(conjuncts(rounds.where).length, 1);
+  for (const page of [rounds, authorized]) {
+    requireScalar(page, 'benchmark_id', '=', benchmarkId);
+    assert.equal(conjuncts(page.where).length, 1);
+  }
 });
 
 /** Filter parity with `GET /runs`, so a page reads the same runs over either path. */

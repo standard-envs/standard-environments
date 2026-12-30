@@ -574,16 +574,25 @@ export function useZeroDatasetRoundMembers(datasetId: string | undefined, rowId:
   return enabled && valid && rowId && !ordinals.length ? [] : rows;
 }
 
-/** Subscribe to the current viewer's whole public Run scores grant. */
-export function useZeroCustomBenchmarkRounds(benchmarkId: string) {
+/** Subscribe to one of the viewer's Run scores grants, whole. */
+function useZeroRunScores(name: "rounds" | "authorizedRounds", benchmarkId: string) {
   const valid = UUID_PATTERN.test(benchmarkId) ? benchmarkId.toLowerCase() : "";
   const materialize = useCallback(
     /** Keep the singleton for a quick return to the tab. */
-    (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.rounds({ benchmarkId: valid }), { ttl: ZERO_QUERY_TTL }),
-    [valid],
+    (zero: Zero<Schema>): DisplayView => zero.materialize(queries.customBenchmarks[name]({ benchmarkId: valid }), { ttl: ZERO_QUERY_TTL }),
+    [name, valid],
   );
-  return useZeroDisplay(valid, materialize, !!valid, "customBenchmarks.rounds", true, true) as
-    ZeroPublicAnswer<NonNullable<QueryResultType<typeof queries.customBenchmarks.rounds>>>;
+  return useZeroDisplay(valid, materialize, !!valid, `customBenchmarks.${name}`, true, true);
+}
+
+/** The signed-in Run scores answer of a published benchmark. */
+export function useZeroCustomBenchmarkRounds(benchmarkId: string) {
+  return useZeroRunScores("rounds", benchmarkId) as ZeroPublicAnswer<NonNullable<QueryResultType<typeof queries.customBenchmarks.rounds>>>;
+}
+
+/** The viewer's highest audience answer, which a benchmark has only without a signed-in one (ADR-0126). */
+export function useZeroAuthorizedBenchmarkRounds(benchmarkId: string) {
+  return useZeroRunScores("authorizedRounds", benchmarkId) as ZeroPublicAnswer<NonNullable<QueryResultType<typeof queries.customBenchmarks.authorizedRounds>>>;
 }
 
 /** Read a custom benchmark header from the Zero replica; returns `ZERO_PENDING`, row, revocation, or `undefined` for REST. */

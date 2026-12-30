@@ -513,8 +513,8 @@ const grantRows = (args: z.infer<typeof publicBoardArgs>, {keys}: SyncContext) =
     : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
   return keys ? chosen.where('key', 'IN', keys) : chosen;
 };
-/** Keys a viewer may match on authorized Analyze grants or states: owners never fall through to sharee or org-member rows. */
-export function authorizedGrantKeys(args: z.output<typeof grantBoardArgs>, keys: readonly string[] | undefined): string[] | undefined {
+/** Keys a viewer may match on authorized Analyze or Run scores rows: owners never fall through to sharee or org-member rows. */
+export function authorizedGrantKeys(args: Pick<z.output<typeof grantBoardArgs>, 'ownerKind' | 'ownerId'>, keys: readonly string[] | undefined): string[] | undefined {
   if (!keys) return undefined;
   if (args.ownerKind !== 'benchmark' || !keys.includes(`bench_owner:${args.ownerId}`)) return [...keys];
   const shareKey = `bench:${args.ownerId}`;
@@ -536,6 +536,22 @@ const authorizedStateRows = (args: z.output<typeof grantBoardArgs>, {keys}: Sync
   const allowed = authorizedGrantKeys(args, keys);
   return (allowed ? chosen.where('key', 'IN', allowed) : chosen).orderBy('priority', 'asc').orderBy('key', 'asc');
 };
+/** A benchmark's audience answers the viewer may read, highest first; a share or member key also needs its live row (ADR-0126). */
+function authorizedRoundRows(benchmarkId: string, {keys, userId}: SyncContext) {
+  const rows = zql.authorizedBenchmarkRounds.where('benchmarkId', benchmarkId).orderBy('priority', 'asc').orderBy('key', 'asc');
+  if (!keys) return rows;
+  if (!userId) return rows.where(/** No viewer, no grant. */ ({or}) => or());
+  const held = authorizedGrantKeys({ownerKind: 'benchmark', ownerId: benchmarkId}, keys)!;
+  const own = held.filter(/** The viewer's own page, or the operators'. */ key => key === `user:${userId}` || key === 'audience:evidence');
+  // An operator holds no `bench_owner:` key, so this also keeps one who owns the benchmark off the member page.
+  if (held.includes('audience:evidence')) return rows.where('key', 'IN', own);
+  const share = held.filter(/** This benchmark's share key. */ key => key === `bench:${benchmarkId}`);
+  const member = memberKeys(held);
+  return rows.where(/** The viewer's own page, a live share's or a live membership's. */ ({or, and, cmp, exists}) => or(
+    cmp('key', 'IN', own),
+    ...(share.length ? [and(cmp('key', 'IN', share), exists('viewerShare', shares => shares.where('userId', userId)))] : []),
+    ...(member.length ? [and(cmp('key', 'IN', member), exists('viewerMembership', members => members.where('userId', userId)))] : [])));
+}
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
 // `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const coreQueryDefinitions = {
@@ -861,6 +877,8 @@ export const coreQueryDefinitions = {
       const row = zql.publicBenchmarkRounds.where('benchmarkId', args.benchmarkId);
       return (ctx.keys ? row.where('key', 'IN', ctx.keys) : row).one();
     }),
+    authorizedRounds: defineQuery(benchmarkArgs, /** The viewer's highest audience answer, for a benchmark with no public one. */ ({args, ctx}) =>
+      authorizedRoundRows(args.benchmarkId, ctx).one()),
     /** Published, live benchmarks with only the viewer's access metadata. */
     community: defineQuery(viewerArgs, /** Filter the list and related rows by the viewer's keys. */ ({ctx}) =>
       visibleCustomBenchmarks(zql.customBenchmarks.where('visibility', 'public')
