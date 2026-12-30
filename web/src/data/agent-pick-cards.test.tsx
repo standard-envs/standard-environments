@@ -154,10 +154,26 @@ it("loads an active proxy and an opened gateway list beside a native card withou
   zero.verdicts.mockReturnValue(undefined);
   const models = serveGet("rest-model");
   const verdicts = vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
-  const detail = vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => ({
-    freshness: "fresh", total: 1,
-    items: [{ providerModelId: id === UNPICKED ? "gpt-5-proxy" : "gateway-model", efforts: ["high"], available: true }],
-  }) as Awaited<ReturnType<typeof api.fetchCredentialModels>>);
+  const detail = vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => {
+    const model = id === UNPICKED ? "gpt-5-proxy" : "gateway-model";
+    return {
+      freshness: "fresh",
+      total: 1,
+      items: [{
+        providerModelId: model,
+        harborModelName: `openai/${model}`,
+        displayName: model,
+        contextLength: null,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        supportedParameters: ["reasoning_effort"],
+        efforts: ["high"],
+        price: null,
+        isFree: false,
+        available: true,
+      }],
+    };
+  });
   const credentials: CredentialRead[] = [
     { credential_id: PICKED, label: "Native", kind: "oauth_subscription", provider: "openai" },
     { credential_id: UNPICKED, label: "Proxy", kind: "api_proxy", provider: "openai" },

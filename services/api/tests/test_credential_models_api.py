@@ -47,17 +47,18 @@ DEEPSEEK_MODELS_BODY = (
 async def test_proxy_model_detail_applies_the_requested_harness_filter() -> None:
     """A native-only harness reads its family and an unscoped read keeps both."""
     now = datetime.now(UTC)
+    proxy_url = "https://proxy.example.net"
     proxy = UserCredential(
         credential_id=uuid4(),
         user_id="viewer",
         kind=CredentialKind.API_PROXY,
         provider=CredentialProvider.OPENAI,
-        proxy_url="https://proxy.example.net",
+        proxy_url=proxy_url,
     )
     store_proxy_catalog(
         proxy,
         make_catalog(
-            proxy.provider, proxy.proxy_url, ["gemini-2.5-pro", "gpt-5"], now, proxy
+            proxy.provider, proxy_url, ["gemini-2.5-pro", "gpt-5"], now, proxy
         ),
     )
     session = AsyncMock()
