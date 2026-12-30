@@ -2485,6 +2485,13 @@ def test_billing_guide_is_a_customer_faq_without_internal_rates():
         block for block in blocks if block.get("id") == "billing-add-credit-p"
     )
     assert "When payments are available" in _text(add_credit)
+    checkout = next(
+        block for block in blocks if block.get("id") == "billing-checkout-p"
+    )
+    assert _text(checkout).startswith("When payments are available,")
+    assert "When payments are available, select Manage payment methods" in _text(
+        checkout
+    )
     links = [
         item["href"]
         for block in blocks
