@@ -1,5 +1,5 @@
 import type { FacetFilters } from "@/lib/leaderboard-facets";
-import { appendFacetFilters, workflowsSchema } from "./leaderboard-filters";
+import { appendFacetFilters, startLeaderboardRead, workflowsSchema } from "./leaderboard-filters";
 import { z } from "zod";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import { pageSchema, rowSchema, storedEvidenceSchema } from "./custom-benchmark-leaderboard";
@@ -112,7 +112,8 @@ export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: st
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   appendFacetFilters(params, filters);
   if (sort.length) params.set("sort", sort.join(","));
-  return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
+  const withStart = startLeaderboardRead();
+  return withStart(modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal })));
 }
 
 /** Read every saved group for Analyze and Task QA in the API's largest pages. A list that misses or repeats a group, or joins pages of another

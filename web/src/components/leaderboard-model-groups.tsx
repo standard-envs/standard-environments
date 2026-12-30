@@ -6,7 +6,7 @@ import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/r
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { TeamFacetBar, mergeWorkflows, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
 import { comparisonCompetitor } from "@/components/team-analytics/workflow-table";
-import { useClearWorkflowScope, useWorkflowScope } from "@/lib/workflow-scope-url";
+import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useLeaderboardGrouping, type LeaderboardGroupingMode } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
@@ -178,7 +178,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
   const scope = useWorkflowScope();
-  const { filters, groupBy } = scope;
+  const { groupBy } = scope;
   // Memoized, so the React compiler can keep the snapshot callback below memoized.
   const ownerKey = useMemo(/** The owner's key prefix. */ () => modelGroupKey(ownerKind, devUserId, benchmarkId, audience), [ownerKind, devUserId, benchmarkId, audience]);
   const openingSetups = useQuery({ ...openingQuery(ownerKind, benchmarkId, devUserId), refetchOnMount: false, refetchOnWindowFocus: false });
@@ -189,6 +189,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     : openingSetups.data ? openingSetups.data.settings_ids[audience] ?? null : undefined;
   // A setup holding no groups has no page to read, and keeps no stored row until another editor adds one.
   const noPage = settingsId === null || summaryQuery.data?.groups.length === 0;
+  const [filters, rememberSteps] = useLeaderboardStepFilters(scope.filters, JSON.stringify([ownerKey, settingsId]));
   const [position, setPosition] = useState({ key: "", offset: 0 });
   const selection = JSON.stringify([ownerKey, settingsId, sort, filters]);
   if (position.offset !== 0 && position.key !== selection) setPosition({ key: selection, offset: 0 });
@@ -241,6 +242,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const summary = summaryRefused ? undefined : summaryQuery.data;
   const scopeUnavailable = summaryRefused || pageRefused || !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
   useClearWorkflowScope(devUserId, { refused: scopeUnavailable, removedAt: live.withdrawnAt, hasReplacement: !!query.data });
+  useRememberLeaderboardSteps(rememberSteps, query, scopeUnavailable || (!query.data && live.withdrawnAt > 0));
   const page = query.data;
   const workflows = mergeWorkflows(page?.workflows, summary?.workflows);
   const groupingField = workflowGrouping(workflows, groupBy).value;

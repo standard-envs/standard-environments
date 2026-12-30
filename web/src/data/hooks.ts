@@ -1,6 +1,7 @@
 "use client";
 
 import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasetRoundMembers, useZeroDatasetRounds, useZeroDatasetSearchWords, useZeroDatasets, useZeroReadRevokedAt, useZeroTaskDisplay, useZeroTaskFacets, type ZeroDatasetRounds } from "@/lib/zero-reads";
+import { startLeaderboardRead } from "./leaderboard-filters";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { selectZeroIncompleteRow, selectZeroRounds, selectedZeroRoundsToPage } from "@/lib/zero-dataset-rounds";
 
@@ -985,11 +986,14 @@ export function useDatasetLeaderboard(
     queryKey: completedKey,
     queryFn: /** Apply the same filters to the completed snapshot or the requested page. */ async ({ signal }) => {
       const order = ++readSequence;
+      const withStart = startLeaderboardRead();
       const page = (await (allCompleted
         ? datasetApi.fetchAllDatasetLeaderboard(datasetId, signal, filters)
         : datasetApi.fetchDatasetLeaderboard(datasetId, signal, query))) ?? null;
-      if (page) readOrders.set(page, order);
-      return page;
+      if (!page) return null;
+      const received = withStart(page);
+      readOrders.set(received, order);
+      return received;
     },
     enabled: restEnabled && !resetting,
     staleTime: effectiveRevokedAt !== undefined || completedCachedRefused || zeroHeader !== undefined ? 0 : 30_000,

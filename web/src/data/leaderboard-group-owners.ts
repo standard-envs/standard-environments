@@ -1,5 +1,5 @@
 import type { FacetFilters } from "@/lib/leaderboard-facets";
-import { appendFacetFilters } from "./leaderboard-filters";
+import { appendFacetFilters, startLeaderboardRead } from "./leaderboard-filters";
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import {
@@ -78,7 +78,8 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
       appendFacetFilters(params, filters);
       if (partitionId) params.set("partition_id", partitionId);
       if (sort?.length) params.set("sort", sort.join(","));
-      return pageSchema.parse(await fetchCustomBenchmarkJson(`${datasetGroups(id)}/${encodeURIComponent(groupId ?? "")}/leaderboard?${params}`, { signal }));
+      const withStart = startLeaderboardRead();
+      return withStart(pageSchema.parse(await fetchCustomBenchmarkJson(`${datasetGroups(id)}/${encodeURIComponent(groupId ?? "")}/leaderboard?${params}`, { signal })));
     },
     save: /** Create a new group of `kind`, or replace a saved one at the version it was read. */ (id, settings, group, kind) => {
       const saved = settings.groups.find((g) => g.group_id === group.group_id);

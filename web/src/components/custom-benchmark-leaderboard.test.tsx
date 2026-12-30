@@ -1425,7 +1425,7 @@ it("hides a previous filter's rows while applying or narrowing a workflow filter
   await act(async () => narrowed.resolve(page({ workflows, items: [], total: 0 })));
 });
 
-it.each(["retired", "review"])("applies a shared %s step with its score bound until the viewer selects Overall", async (requested) => {
+it.each(["retired", "review"])("keeps the score bound when a shared %s step is retired or cleared", async (requested) => {
   const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
   window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&step=${requested}&min_score=0.1`);
   const fetch = mount((url) => {
@@ -1436,18 +1436,23 @@ it.each(["retired", "review"])("applies a shared %s step with its score bound un
   });
 
   const step = await screen.findByRole("combobox", { name: "Step" });
-  expect(step).toHaveValue(requested);
-  if (requested === "retired") expect(await screen.findByText("No completed configurations match these filters.")).toBeVisible();
-  else expect(await screen.findByText("0.6250")).toBeVisible();
-  expect(lastPageRead(fetch)).toContain(`step=${requested}`);
-  fireEvent.change(step, { target: { value: "" } });
+  if (requested === "retired") {
+    await waitFor(() => expect(step).toHaveValue(""));
+    expect(window.location.search).toContain("step=retired");
+    expect(fetch.mock.calls.some(([url]) => url.includes("step=retired"))).toBe(true);
+  } else {
+    expect(await screen.findByText("0.6250")).toBeVisible();
+    expect(step).toHaveValue(requested);
+    expect(lastPageRead(fetch)).toContain(`step=${requested}`);
+    fireEvent.change(step, { target: { value: "" } });
+  }
   expect(await screen.findByText("0.1400")).toBeVisible();
   const filters = new URL(lastPageRead(fetch)!, "http://localhost").searchParams;
   expect(filters.get("min_score")).toBe("0.1");
   expect(filters.has("step")).toBe(false);
 });
 
-it("restarts Custom Standard pagination when the viewer deselects a step", async () => {
+it("restarts Custom Standard pagination when a later page retires the step", async () => {
   window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&step=review&min_score=0.1`);
   const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 2 } };
   const updated = { ...workflows, steps: ["verify"] };
@@ -1464,8 +1469,7 @@ it("restarts Custom Standard pagination when the viewer deselects a step", async
 
   expect(await screen.findByText("0.6250")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  expect(await screen.findByText("No completed configurations match these filters.")).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "" } });
+  await waitFor(() => expect(screen.getByLabelText("Step")).toHaveValue(""));
   expect(await screen.findByText(/0\.(2800|4200)/)).toHaveTextContent("0.4200");
   expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
   const params = new URL(lastPageRead(fetch)!, "http://localhost").searchParams;
@@ -1563,4 +1567,50 @@ it("offers known single-agent competitors alongside unresolved rows without team
   await waitFor(() => expect(lastPageRead(fetch)).toContain("competitor_kind=single"));
   expect(await screen.findByText("0.1400")).toBeVisible();
   expect(screen.queryByText("0.2750")).not.toBeInTheDocument();
+});
+
+it.each([0, -1000])("applies a fresh REST step list when the clock moves by %i ms", async (delta) => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${ID}&step=review&min_score=0.1`);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  let retired = false;
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups/summary")) return groupSettings();
+    const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: retired ? [] : ["review"], counts: { single: 1 } };
+    if (retired && url.includes("step=review")) return page({ workflows, items: [], total: 0 });
+    return page({ workflows, items: [row({ competitor_kind: "single", step_scores: retired ? {} : { review: 0.625 } })] });
+  });
+  expect(await screen.findByText("0.6250")).toBeVisible();
+  retired = true;
+  clock.mockReturnValue(now + delta);
+  await act(() => fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }));
+  await screen.findByText(/0\.1400|No completed configurations match/);
+  expect(screen.getByLabelText("Step")).toHaveValue("");
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  expect(lastPageRead(fetch)).not.toContain("step=");
+  expect(lastPageRead(fetch)).toContain("min_score=0.1");
+});
+
+it("reuses the URL step on a comparison that offers it after an empty step list", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${ID}&step=review`);
+  const fetch = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
+    const second = new URL(url, "http://localhost").searchParams.get("group_id") === SECOND;
+    const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: second ? ["review"] : [], counts: { single: 1 } };
+    return page({ workflows, items: [row({ competitor_kind: "single", step_scores: second ? { review: 0.625 } : {} })] });
+  });
+  await screen.findByText("0.1400");
+  await waitFor(() => expect(lastPageRead(fetch)).not.toContain("step="));
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Step" })).toHaveValue("");
+  expect(window.location.search).toContain("step=review");
+  fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => expect(lastPageRead(fetch)).toContain("min_score=0.1"));
+  expect(lastPageRead(fetch)).not.toContain("step=");
+  expect(window.location.search).toContain("step=review");
+  fireEvent.change(screen.getByLabelText("Leaderboard group"), { target: { value: SECOND } });
+  expect(await screen.findByText("0.6250")).toBeVisible();
+  expect(lastPageRead(fetch)).toContain("step=review");
+  expect(lastPageRead(fetch)).toContain("min_score=0.1");
 });

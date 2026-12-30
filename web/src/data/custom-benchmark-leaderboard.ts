@@ -1,5 +1,5 @@
 import type { FacetFilters } from "@/lib/leaderboard-facets";
-import { appendFacetFilters, competitorSchema, workflowsSchema } from "./leaderboard-filters";
+import { appendFacetFilters, startLeaderboardRead, competitorSchema, workflowsSchema } from "./leaderboard-filters";
 import { z } from "zod";
 import { leaderboardUsageSchema } from "@/lib/leaderboard-usage";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
@@ -85,7 +85,8 @@ export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision,
   if (groupId) params.set("group_id", groupId);
   if (partitionId) params.set("partition_id", partitionId);
   if (sort?.length) params.set("sort", sort.join(","));
-  return pageSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard?${params}`, { signal }));
+  const withStart = startLeaderboardRead();
+  return withStart(pageSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard?${params}`, { signal })));
 }
 
 const taskSchema = z.object({ task_id: z.string().uuid(), task_digest: z.string(), task_name: z.string() });

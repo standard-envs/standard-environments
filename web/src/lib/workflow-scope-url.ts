@@ -1,8 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, normalizeSeatPredicates } from "@/data/leaderboard-filters";
+import { appendFacetFilters, fitsSeatFilterBytes, hasFacetFilters, invalidFilterText, latestLeaderboardStart, normalizeSeatPredicates, type Workflows } from "@/data/leaderboard-filters";
 import { LEADERBOARD_GROUP_FIELDS, type FacetFilters } from "@/lib/leaderboard-facets";
 import { benchmarkDetailKind } from "@/lib/benchmark-views";
 import { replaceUrl } from "@/lib/url-view";
@@ -96,7 +96,62 @@ function writeScope(filters?: FacetFilters, groupBy = "", replace = false) {
 export function useWorkflowScope() {
   const url = useSyncExternalStore(subscribe, read, serverSnapshot);
   const scope = useMemo(() => parseScope(url), [url]);
-  return { ...scope, setScope: writeScope };
+  return { ...scope, requestedStep: scope.filters?.step, setScope: writeScope };
+}
+
+type ZeroVersion = { comparison?: string; updatedAt: number; steps: readonly string[] };
+type StepDescriptor = { steps: readonly string[]; zero?: ZeroVersion; restStart?: number };
+type KnownSteps = StepDescriptor & { scope: string; restFence?: number };
+
+/** Apply the URL step wherever the current comparison still offers it. */
+export function useLeaderboardStepFilters(requested: FacetFilters | undefined, scope: string) {
+  const [known, setKnown] = useState<KnownSteps>();
+  const steps = known?.scope === scope ? known.steps : undefined;
+  const filters = useMemo(/** Keep other predicates and leave the shared link intact. */ () => {
+    if (!requested?.step || !steps || steps.includes(requested.step)) return requested;
+    const overall = { ...requested, step: undefined };
+    return hasFacetFilters(overall) ? overall : undefined;
+  }, [requested, steps]);
+
+  const remember = useCallback(/** Keep Zero versions separate from REST request order. */ (answer?: StepDescriptor) => {
+    const restFence = latestLeaderboardStart();
+    setKnown((previous) => {
+      if (!answer) return undefined;
+      const current = previous?.scope === scope ? previous : undefined;
+      const { steps, zero, restStart = 0 } = answer;
+      if (zero) {
+        const prior = current?.zero;
+        if (prior && prior.comparison === zero.comparison) {
+          if (zero.updatedAt < prior.updatedAt) return previous;
+          if (zero.updatedAt === prior.updatedAt && steps.length === prior.steps.length && steps.every((step, i) => step === prior.steps[i])) return previous;
+        }
+        return { ...current, scope, steps, zero, restFence };
+      }
+      if (current?.restFence !== undefined && restStart <= current.restFence) return previous;
+      if (current?.restStart !== undefined && restStart <= current.restStart) return previous;
+      return { ...current, scope, steps, restStart };
+    });
+  }, [scope]);
+
+  return [filters, remember] as const;
+}
+
+/** Learn from the committed page, including an empty step list, and forget revoked results. */
+export function useRememberLeaderboardSteps(
+  remember: (answer?: StepDescriptor) => void,
+  read: { data?: { building?: boolean; workflows?: Workflows; restStart?: number } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
+  refused: boolean,
+  zeroComparison?: string,
+) {
+  const { data, isPlaceholderData, dataUpdatedAt, fromZero } = read;
+  const restStart = data?.restStart;
+  // Group and model summaries declare modes from task flags. Their empty steps cannot
+  // retire a verifier step when the result page has no descriptor.
+  const steps = !isPlaceholderData && !data?.building ? data?.workflows?.steps : undefined;
+  useLayoutEffect(() => {
+    if (refused) remember();
+    else if (steps) remember({ steps, restStart, zero: fromZero ? { comparison: zeroComparison, updatedAt: dataUpdatedAt, steps } : undefined });
+  }, [remember, refused, steps, dataUpdatedAt, fromZero, zeroComparison, restStart]);
 }
 
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */

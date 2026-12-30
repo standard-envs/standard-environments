@@ -1,0 +1,93 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:24.799876Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-564, zero-display-sync 787-808 and 824-839, dataset-taxonomy-publication 1047-1051 against workflow-scope-url 95-164, team-facet-bar 125-147, pageReadResult, the dataset Zero return and the three leaderboard callers. Other sections outside scope."
+  details: "Explain when Step shows Overall, which filters remain and how the browser orders step lists."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:24.799876Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-564, zero-display-sync 787-808 and 824-839, dataset-taxonomy-publication 1047-1051 against workflow-scope-url 95-164, team-facet-bar 125-147, pageReadResult, the dataset Zero return and the three leaderboard callers. Other sections outside scope."
+  details: "Explain when Step shows Overall, which filters remain and how the browser orders step lists."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:24.799876Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-564, zero-display-sync 787-808 and 824-839, dataset-taxonomy-publication 1047-1051 against workflow-scope-url 95-164, team-facet-bar 125-147, pageReadResult, the dataset Zero return and the three leaderboard callers. Other sections outside scope."
+  details: "Explain when Step shows Overall, which filters remain and how the browser orders step lists."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:26.830328Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for retired, selected and named step, step selector, workflow-scope-url, docs_seed glob, zero-display-sync.md, benchmark-leaderboard.tsx and dataset-taxonomy-publication.md. Inspected matches and relevant excerpts, did not read the full notes or recheck campaign logic, experiments, authoring, column visibility or round eligibility."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:26.830328Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for retired, selected and named step, step selector, workflow-scope-url, docs_seed glob, zero-display-sync.md, benchmark-leaderboard.tsx and dataset-taxonomy-publication.md. Inspected matches and relevant excerpts, did not read the full notes or recheck campaign logic, experiments, authoring, column visibility or round eligibility."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:26.830328Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for retired, selected and named step, step selector, workflow-scope-url, docs_seed glob, zero-display-sync.md, benchmark-leaderboard.tsx and dataset-taxonomy-publication.md. Inspected matches and relevant excerpts, did not read the full notes or recheck campaign logic, experiments, authoring, column visibility or round eligibility."
+- note: "okf/adrs/adr-0026-leaderboard-column-visibility.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:26.830328Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for retired, selected and named step, step selector, workflow-scope-url, docs_seed glob, zero-display-sync.md, benchmark-leaderboard.tsx and dataset-taxonomy-publication.md. Inspected matches and relevant excerpts, did not read the full notes or recheck campaign logic, experiments, authoring, column visibility or round eligibility."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T05:03:26.830328Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for retired, selected and named step, step selector, workflow-scope-url, docs_seed glob, zero-display-sync.md, benchmark-leaderboard.tsx and dataset-taxonomy-publication.md. Inspected matches and relevant excerpts, did not read the full notes or recheck campaign logic, experiments, authoring, column visibility or round eligibility."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T06:53:10.086551Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-540, zero-display-sync 802-810 and dataset-taxonomy-publication 1047-1050 against workflow-scope-url 76-93 and 102-155, TeamFacetBar 130-145 and 163-169, leaderboard-filters 22-30, pageReadResult and the Standard and Model groups readers. Other sections outside scope."
+  details: "Checked the retained step, Clear step, resolved Zero comparisons and REST receipt order."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T06:53:10.086551Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-540, zero-display-sync 802-810 and dataset-taxonomy-publication 1047-1050 against workflow-scope-url 76-93 and 102-155, TeamFacetBar 130-145 and 163-169, leaderboard-filters 22-30, pageReadResult and the Standard and Model groups readers. Other sections outside scope."
+  details: "Checked the retained step, Clear step, resolved Zero comparisons and REST receipt order."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T06:53:10.086551Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles 530-540, zero-display-sync 802-810 and dataset-taxonomy-publication 1047-1050 against workflow-scope-url 76-93 and 102-155, TeamFacetBar 130-145 and 163-169, leaderboard-filters 22-30, pageReadResult and the Standard and Model groups readers. Other sections outside scope."
+  details: "Checked the retained step, Clear step, resolved Zero comparisons and REST receipt order."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T08:01:20.569670Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync 787-810, analyze-board 737-755 and custom-benchmarks 2028-2047 for step ordering against leaderboard-filters 22-34, custom-benchmark-leaderboard 79-90, leaderboard-group-owners 58-61 and 76-84, leaderboard-model-groups 111-117, hooks 985-999 and 1068, zero-leaderboard-page 468-476, workflow-scope-url 102-155 and the three step hook call sites. Other sections and scoring logic outside this check."
+  details: "Checked the request start order for cached and pending REST pages across Zero updates and the links to Leaderboard filters."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T08:01:20.569670Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync 787-810, analyze-board 737-755 and custom-benchmarks 2028-2047 for step ordering against leaderboard-filters 22-34, custom-benchmark-leaderboard 79-90, leaderboard-group-owners 58-61 and 76-84, leaderboard-model-groups 111-117, hooks 985-999 and 1068, zero-leaderboard-page 468-476, workflow-scope-url 102-155 and the three step hook call sites. Other sections and scoring logic outside this check."
+  details: "Checked the request start order for cached and pending REST pages across Zero updates and the links to Leaderboard filters."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-c2-retired-steps"
+  at: "2026-12-30T08:01:20.569670Z"
+  kind: reread
+  status: pass
+  method: "Read zero-display-sync 787-810, analyze-board 737-755 and custom-benchmarks 2028-2047 for step ordering against leaderboard-filters 22-34, custom-benchmark-leaderboard 79-90, leaderboard-group-owners 58-61 and 76-84, leaderboard-model-groups 111-117, hooks 985-999 and 1068, zero-leaderboard-page 468-476, workflow-scope-url 102-155 and the three step hook call sites. Other sections and scoring logic outside this check."
+  details: "Checked the request start order for cached and pending REST pages across Zero updates and the links to Leaderboard filters."

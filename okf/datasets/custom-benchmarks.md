@@ -2045,7 +2045,8 @@ The Leaderboard puts the fields in each Seat filter into one predicate. Add seat
 another predicate up to the REST limit. Remove drops that draft predicate. The controls suggest
 values from the workflow descriptor and loaded rows and accept typed values for seats elsewhere on
 the board. Group by acts on the loaded page and shows distinct lineup counts. Step selects a named
-score without replacing the overall rank.
+score without replacing the overall rank. See [Leaderboard filters](../architectures/zero-display-sync.md#leaderboard-filters)
+for how the browser handles a late REST response after a step disappears.
 
 ### Sorting and group reads
 

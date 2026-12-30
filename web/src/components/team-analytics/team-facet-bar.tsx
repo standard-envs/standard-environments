@@ -132,10 +132,11 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   const unresolved = counts.unresolved ?? 0;
   const showSingle = mixed || (unresolved > 0 && (counts.single ?? 0) > 0);
   const { filters, groupBy, setScope } = scope;
+  const urlFilters = { ...filters, step: scope.requestedStep };
   const { fields, value } = workflowGrouping(workflows, groupBy);
-  const clear = filters && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
-  const clearGrouping = groupBy && !value && <Button size="sm" type="button" onClick={() => setScope(filters)}>Clear grouping</Button>;
-  const stepControl = (steps.length > 0 || selectedStep) && <label className="flex items-center gap-2">Step
+  const clear = (filters || scope.requestedStep) && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
+  const clearGrouping = groupBy && !value && <Button size="sm" type="button" onClick={() => setScope(urlFilters)}>Clear grouping</Button>;
+  const stepControl = (steps.length > 0 || selectedStep || scope.requestedStep) && <label className="flex items-center gap-2">Step
     <select aria-label="Step" className="input" value={selectedStep} onChange={(event) => setScope({ ...filters, step: event.target.value || undefined }, groupBy)}>
       <option value="">Overall</option>
       {selectedStep && !steps.includes(selectedStep) && <option value={selectedStep}>{selectedStep}</option>}
@@ -155,14 +156,15 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
         {kinds.map(([kind, label]) => <Button key={kind} type="button" size="sm"
           aria-pressed={(filters?.competitor_kind ?? "all") === kind}
           className="aria-pressed:border-accent aria-pressed:bg-accent-dim aria-pressed:text-accent"
-          onClick={() => setScope({ ...filters, competitor_kind: kind }, groupBy)}>
+          onClick={() => setScope({ ...urlFilters, competitor_kind: kind }, groupBy)}>
           {label} ({kind === "all" ? KINDS.slice(1).reduce((total, [kind]) => total + (counts[kind] ?? 0), 0) : counts[kind] ?? 0})
         </Button>)}
       </div>}
       {!detailed && filters && <span className="text-muted">Filters active</span>}
       {stepControl}
+      {scope.requestedStep && !selectedStep && <Button size="sm" type="button" onClick={() => setScope(filters, groupBy)}>Clear step</Button>}
       {detailed && <label className="flex items-center gap-2">Group by
-        <select aria-label="Group by" className="input" value={value} onChange={(event) => setScope(filters, event.target.value)}>
+        <select aria-label="Group by" className="input" value={value} onChange={(event) => setScope(urlFilters, event.target.value)}>
           <option value="">None</option>{fields.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>}
@@ -171,7 +173,7 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
     </div>
     {detailed && <>
       <FilterForm key={JSON.stringify([filters?.seat_filters, filters?.min_score, filters?.max_score, filters?.include_unscored])}
-        filters={filters} rows={rows} workflows={workflows} team={team} apply={(next) => setScope(next, groupBy)} />
+        filters={urlFilters} rows={rows} workflows={workflows} team={team} apply={(next) => setScope(next, groupBy)} />
       {clear}
     </>}
   </section>;
