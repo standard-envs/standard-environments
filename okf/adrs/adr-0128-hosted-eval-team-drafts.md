@@ -38,7 +38,8 @@ previews or indexed problems for the submitted draft.
 **Map the workflow** sends the typed team changes for this eval. The service
 checks them again before queuing, applies them to the eval's own team, and
 leaves the saved round team and existing maps intact. The app carries indexed
-Start refusals back to the affected rows.
+Start refusals back to the affected rows. A sign-in or key picked for this eval that is no longer
+offered shows as Unavailable and holds the start until another is chosen (STA-1921).
 
 ## Rollout
 

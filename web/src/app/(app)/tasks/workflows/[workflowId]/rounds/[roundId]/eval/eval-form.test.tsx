@@ -1615,6 +1615,29 @@ function buildFormPayload(over: Record<string, unknown> = {}, workflow: string =
   };
 }
 
+it("holds a withdrawn pick on the build form, and clears a refusal once it is edited", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.buildForms[MAP_A] = { body: buildFormPayload() };
+  made.buildAnswers = [{ status: 409, body: { detail: "This key can't be used." } }];
+  const { client } = renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  await screen.findByRole("button", { name: "Build from this map" });
+  await chooseJudge();
+  await user.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other");
+  await user.click(screen.getByRole("button", { name: "Build from this map" }));
+  await screen.findByText("This key can't be used.");
+  const reads = () => made.read.mock.calls.filter((call) => String(call[0]).includes("/credentials")).length;
+  const before = reads();
+  made.keys = { ...KEYS, clis: KEYS.clis.map((each) => ({ ...each, credentials: each.credentials.slice(0, 1) })) };
+  await act(() => client.invalidateQueries({ queryKey: refinementKeys.credentials(USER, WF) }));
+  expect(reads()).toBeGreaterThan(before);
+  expect(await screen.findByRole("option", { name: "Unavailable" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Build from this map" })).toBeDisabled();
+  await user.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "");
+  expect(screen.queryByText("This key can't be used.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Build from this map" })).toBeEnabled();
+});
+
 it("renders locked plain-text mapped inputs, submits only build fields + roles, and isolates drafts across map IDs and fresh form", async () => {
   const user = userEvent.setup();
   const made = app();

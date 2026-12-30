@@ -434,7 +434,10 @@ find best-effort hosted recovery branches (`trace-to-skill/recover-<Plan ID>-`) 
 round's Plan ID from `Round details & index`, noting they stay in the linked repository without auto-merging and are
 separate from the final pull request. Its eval paragraph
 (`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
-asks, what each role starts on, when Start eval stays off and what an eval costs. STA-1896 adds a MAC
+asks, what each role starts on, when Start eval stays off and what an eval costs. STA-1921 adds
+that a sign-in or key picked for this eval that is no longer offered shows as Unavailable and holds
+Start eval until another is chosen, and that a CLI the credentials read no longer lists holds its
+pick until another CLI is chosen or Start over is pressed. STA-1896 adds a MAC
 team's choice between Map the workflow and Build eval: what each asks for and shows, and that the form
 only maps where Build eval is not offered.
 It also explains how to choose or clear a MAC team's sanitized starting state and
