@@ -96,3 +96,17 @@
   status: pass
   method: "Read the consequence on late updates against every 100,000-row run recorded for this ticket on 2026-12-30, five of them beside a full copy. The other sections are unchanged since the previous reread."
   details: "STA-1354: the measured delay range while Zero copies."
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:20:36.368855Z"
+  kind: reread
+  status: pass
+  method: "Read the whole Decision, Alternatives and Consequences text against converge, applies_in_place and announce in zero_publication.py and openShard in in-place.ts; the change-back limits against six scratch PG 18.7 runs of this design."
+  details: "STA-1354: one list says what Zero holds; converge compares it before an addition; two limits after a removal by hand."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1354-keep-sync-during-publication-expansion"
+  at: "2026-12-30T01:20:38.259036Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Additions apply in place paragraph against openShard in in-place.ts and converge and applies_in_place in zero_publication.py. The rest of the note was not re-read."
+  details: "STA-1354: which list the launcher and converge compare the publication with."

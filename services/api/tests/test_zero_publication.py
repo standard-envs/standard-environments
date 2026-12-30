@@ -274,6 +274,7 @@ class Catalog:
         """A bootstrapped publication, Zero's schema open to the migrator or not."""
         self.ready = ready
         self.detection = detection
+        self.told = HELD
         self.selects: list[tuple[str, str | None]] = []
         self.maintained: list[str] = []
         self.changes: list[str] = []
@@ -289,16 +290,16 @@ class Catalog:
             return [(table, list(columns)) for table, columns in HELD.items()]
         if sql.startswith("SELECT 1 FROM"):
             return SimpleNamespace(first=lambda: (1,))
+        if '"ddlDetection"' in sql:
+            assert self.ready, "read a schema the migrator cannot use"
+            return SimpleNamespace(one=lambda: (self.detection, zero_list(self.told)))
         self.changes.append(sql)
         return None
 
     def scalar(self, statement, parameters=None):
-        """Zero's two readiness reads, and the revision table's existence."""
+        """Whether Zero's schema is open, and the revision table's existence."""
         if statement is zero_publication.SHARD_OPEN:
             return self.ready
-        if '"ddlDetection"' in str(statement):
-            assert self.ready, "read a schema the migrator cannot use"
-            return self.detection
         return "zero_publication_revisions"
 
     def index(self, part: str) -> int:
@@ -311,6 +312,20 @@ class Catalog:
         return any(
             "generation + 1" in sql or "pg_notify" in sql for sql in self.changes
         )
+
+
+def zero_list(tables: dict[str, list[str]]) -> dict:
+    """The list Zero stores for *tables*, its own metadata table among them."""
+    return {
+        "indexes": [],
+        "tables": [
+            {"schema": "ge_display_0", "name": "clients", "columns": {"clientID": {}}},
+            *(
+                {"schema": "public", "name": t, "columns": {c: {"pos": 1} for c in cs}}
+                for t, cs in tables.items()
+            ),
+        ],
+    }
 
 
 def listing(tables: dict[str, list[str]]) -> dict:
@@ -356,9 +371,8 @@ def test_a_removal_still_makes_zero_copy_afresh(wanted) -> None:
     assert catalog.restarts_zero()
     assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
     assert not [sql for sql in catalog.changes if "update_schemas" in sql]
-    # Without this the launcher takes the removal for a change nobody announced.
-    alter = catalog.index("ALTER PUBLICATION")
-    assert catalog.index("SET current = ") > alter
+    # The launcher stores the list at its next start; until then nothing is in place.
+    assert not [sql for sql in catalog.changes if "publishedSchema" in sql]
 
 
 @pytest.mark.parametrize(
@@ -371,8 +385,23 @@ def test_an_addition_restarts_a_zero_that_cannot_apply_it(state) -> None:
     zero_publication.converge(catalog, listing({**HELD, "new": ["id"]}))
     assert catalog.restarts_zero()
     assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
-    touched = [sql for sql in catalog.changes if "publishedSchema" in sql]
-    assert len(touched) == (1 if catalog.ready else 0)
+    assert not [sql for sql in catalog.changes if "publishedSchema" in sql]
+
+
+@pytest.mark.parametrize(
+    "told",
+    [{**HELD, "new": ["id"]}, {**HELD, "runs": ["run_id"]}, {"runs": HELD["runs"]}],
+    ids=["table taken away by hand", "column added by hand", "table added by hand"],
+)
+def test_an_addition_after_a_change_nobody_announced_copies_afresh(told) -> None:
+    """Zero holds the list it was told of last: adding to any other one crashed it at
+    every start on a column it already had (2026-12-30)."""
+    catalog = Catalog()
+    catalog.told = told
+    zero_publication.converge(catalog, listing({**HELD, "new": ["id"]}))
+    assert catalog.restarts_zero()
+    assert not [sql for sql in catalog.changes if "MAINTAIN" in sql]
+    assert not [sql for sql in catalog.changes if "publishedSchema" in sql]
 
 
 def test_the_next_migration_takes_both_permissions_back() -> None:

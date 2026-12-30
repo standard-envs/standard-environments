@@ -13,14 +13,15 @@ const list = (tables: Record<string, string[]>, typeOID = 25) => ({indexes: [{na
 const NOW = {runs: ['run_id', 'score'], tasks: ['task_id']};
 const OLD = {runs: ['run_id'], tasks: ['task_id']};
 
-/** Run openShard against a shard at one version (undefined: no shard yet) and return the statements that changed something. */
-async function opened(version: number | undefined, told = list(NOW), copied: ReturnType<typeof list>[] = []): Promise<string[]> {
+/** Run openShard against a shard at one version (undefined: no shard yet), detection on or not, and return the statements that changed something. */
+async function opened(version: number | undefined, told = list(NOW), copied: ReturnType<typeof list>[] = [], on = true): Promise<string[]> {
   const changes: string[] = [];
   const answers = {
-    /** Answer the two catalog reads and record every change. */
+    /** Answer the catalog reads and record every change. */
     async unsafe(text: string) {
       if (text.includes('to_regclass')) return [{exists: version !== undefined}];
       if (text.includes('"dataVersion"')) return [{version}];
+      if (text.startsWith('SELECT "ddlDetection"')) return [{on}];
       if (text.includes('pg_get_userbyid')) return [{owner: MIGRATOR}];
       if (text.startsWith('SELECT')) return [{now: list(NOW), told, copied}];
       changes.push(text);
@@ -55,14 +56,19 @@ test('a publication changed with no word to Zero makes Zero copy afresh once', a
   assert.equal(changes[2], 'UPDATE "ge_display_0"."publishedSchema" SET current = "ge_display_0".schema_specs()');
 });
 
-for (const [name, told, copied] of [
-  ['Zero was told of the list', list(NOW), [list(OLD)]],
-  ['a replica was copied with the list', list(OLD), [list(OLD), list(NOW)]],
-  ['only an index, a type or the order differs', list({tasks: ['task_id'], runs: ['score', 'run_id']}, 20), []],
+for (const [name, kept, on, told, copied] of [
+  ['detection was on and Zero was told of the list', true, true, list(NOW), [list(OLD)]],
+  // An addition in place, then a change back by hand: the replica holds more than it was first copied with.
+  ['detection was on and only its first copy had the list', false, true, list(OLD), [list(NOW)]],
+  ['detection was off and it was copied with the list', true, false, list(OLD), [list(NOW)]],
+  ['detection was off and one replica was copied with another list', false, false, list(NOW), [list(NOW), list(OLD)]],
+  ['detection was off and there is none', true, false, list(OLD), []],
+  ['only an index, a type or the order differs', true, true, list({tasks: ['task_id'], runs: ['score', 'run_id']}, 20), []],
 ] as const) {
-  test(`the replica is kept when ${name}`, async () => {
-    const changes = await opened(SHARD_SCHEMA_VERSION, told, [...copied]);
-    assert.ok(changes.length > 1 && !changes.includes(RESET));
+  test(`the replica is ${kept ? 'kept' : 'copied afresh'} when ${name}`, async () => {
+    const changes = await opened(SHARD_SCHEMA_VERSION, told, [...copied], on);
+    assert.ok(changes.length > 1);
+    assert.equal(changes.includes(RESET), !kept);
   });
 }
 

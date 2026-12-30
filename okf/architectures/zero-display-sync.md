@@ -726,7 +726,8 @@ They do not prove whole-process launcher startup or operating-system child clean
 `publication-fingerprint.test.ts` separately checks the replica reconciliation function.
 
 **Additions apply in place** (2026-12-30, STA-1354, [ADR-0123](../adrs/adr-0123-add-to-live-sync-in-place.md)).
-When the new list only adds tables or columns and the launcher has opened Zero's schema,
+When the new list only adds tables or columns, the launcher has opened Zero's schema and the
+publication still matches the list Zero stored last,
 `converge` refreshes `ge_display_0."publishedSchema"`, runs the ALTER and calls
 `ge_display_0.update_schemas()` in one transaction. The running Zero then copies only what was
 added, and the generation stays, so nothing restarts. The Zero login gets `MAINTAIN` and
@@ -734,8 +735,9 @@ added, and the generation stays, so nothing restarts. The Zero login gets `MAINT
 `openShard` in `services/zero/src/in-place.ts` opens the schema at each launcher start once Zero has created it: it sets
 `shardConfig."ddlDetection"` to whether the schema is at the version the pinned Zero writes.
 At that version it also grants the migrator what `converge` uses there, and compares the published
-table and column names with Zero's stored list and each replica's own. When none matches, nobody
-announced the change, so it sets Zero's `resetRequired` flag and Zero copies afresh. An error
+table and column names with Zero's stored list, or with every replica's first-copy list when
+detection was off until then. On a difference nobody announced the change, so it sets Zero's
+`resetRequired` flag and Zero copies afresh. An error
 there is logged and Zero starts without it.
 
 For any other change `zero_publication.converge` advances a per-publication generation and queues NOTIFY with

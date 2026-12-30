@@ -22,13 +22,15 @@ export async function openShard(sql: postgres.Sql): Promise<void> {
     if (!exists) return;
     const [row] = await tx.unsafe(`SELECT "dataVersion" AS version FROM ${SHARD}."versionHistory"`);
     const current = row?.version === SHARD_SCHEMA_VERSION;
+    const [{on}] = await tx.unsafe(`SELECT "ddlDetection" AS on FROM ${SHARD}."shardConfig"`);
     await tx.unsafe(`UPDATE ${SHARD}."shardConfig" SET "ddlDetection" = ${current}`);
     if (!current) return;
-    // Zero knows the list it was told of last, and the one a replica was copied with. Any other change was announced
-    // by nobody: Zero would crash on its first row at every start, so set the flag Zero itself sets to copy afresh.
+    // With detection on, Zero holds the list it was told of last; before that, the one its replicas were copied with.
+    // Any other list was announced by nobody and would crash Zero at every start, so set Zero's own flag to copy afresh.
     const [{now, told, copied}] = await tx.unsafe(`SELECT ${SHARD}.schema_specs() AS now, (SELECT current FROM ${SHARD}."publishedSchema") AS told,
       (SELECT coalesce(json_agg("initialSchema") FILTER (WHERE "initialSchema" IS NOT NULL), '[]') FROM ${SHARD}.replicas) AS copied`);
-    const known = [told, ...copied].some(/** Whether Zero knows today's list. */ list => names(list) === names(now));
+    const held: Schema[] = on ? [told] : copied;
+    const known = held.every(/** Whether Zero holds today's list. */ list => names(list) === names(now));
     if (!known) await tx.unsafe(`UPDATE "${ZERO_APP_ID}_0/cdc"."replicationConfig" SET "resetRequired" = true`);
     await tx.unsafe(`UPDATE ${SHARD}."publishedSchema" SET current = ${SHARD}.schema_specs()`);
     // The migrator owns the revision table; `converge` in zero_publication.py uses these grants.

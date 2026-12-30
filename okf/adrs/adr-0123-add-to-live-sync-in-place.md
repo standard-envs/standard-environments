@@ -35,8 +35,8 @@ grants do not allow.
 
 ## Decision
 
-1. **Announce additions.** When the new list only adds tables or columns, converge
-   refreshes Zero's stored list, alters the publication and calls Zero's own
+1. **Announce additions.** When the new list only adds tables or columns to the list Zero was
+   told of last, converge refreshes Zero's stored list, alters the publication and calls Zero's own
    `update_schemas()` in one transaction. The generation stays, so nothing restarts.
 2. **Lend two permissions.** Converge grants the Zero login `MAINTAIN` and `SELECT (ctid)` on
    the tables that changed, and no others. The next converge revokes both.
@@ -46,15 +46,16 @@ grants do not allow.
    `USAGE` on `ge_display_0`, `SELECT, UPDATE` on `publishedSchema` and `SELECT` on
    `shardConfig`. These stay granted. The tables hold no user data, but `publishedSchema` holds
    the secret Zero checks on each announced change, which `update_schemas()` reads as its caller.
-4. **Everything else copies afresh.** A removal, or a schema the launcher has not
-   opened, moves the generation and notifies as before.
+4. **Everything else copies afresh.** A removal, a schema the launcher has not opened, or a
+   publication that differs from Zero's stored list moves the generation and notifies as before.
 5. **A change nobody announced copies afresh.** With detection on, Zero does not compare the
    publication itself, and crashes at every start on the first row of a table it does not know.
-   So at each start the launcher compares the published table and column names with Zero's
-   stored list and with the list each replica was copied with. When none matches, it sets
-   `resetRequired` in `"ge_display_0/cdc"."replicationConfig"`, the flag Zero itself sets to
-   copy afresh, and stores the list as it stands. Converge stores it too after a full-copy
-   change, so the launcher does not take that for an unannounced one.
+   So at each start the launcher compares the published table and column names with the one list
+   that says what Zero holds. If detection was already on, that is Zero's stored list. If it was
+   off, Zero may have copied afresh without storing a list, so every replica's first-copy list
+   must match instead. On a difference it sets `resetRequired` in
+   `"ge_display_0/cdc"."replicationConfig"`, the flag Zero itself sets to copy afresh. It then
+   stores the list as it stands. Converge makes the same comparison before an addition (item 1).
 6. **The generation alone marks a replica.** The launcher no longer compares a digest of the
    table list, which an addition changes.
 7. **An error while opening the schema is logged.** Zero starts without it.
@@ -80,6 +81,10 @@ grants do not allow.
   The added data then stays missing while the rest of sync runs, until the generation moves
   (`okf/runbooks/approved-database-migrations.md` has the statements). Measured at 100,000 rows
   on 2026-12-30: still missing after 20 s, and whole 7 s after the generation moved.
+- After someone takes a table away by hand, Zero serves its old rows until Zero next starts or a
+  release changes the list. If they put the table back before either, the lists match again and
+  rows written in between stay missing until the generation moves. The second case follows from
+  the comparison and was not run.
 - The first Zero upgrade that changes its schema version copies every table once when an
   addition was applied in place before it: detection is off for that start, and Zero compares
   the publication with the list the replica was first copied with. Seen with a launcher pinned
