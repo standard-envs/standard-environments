@@ -120,7 +120,10 @@ def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
         "se sandbox ssh review",
         "review.sandbox",
         "SSH and terminals",
-        "that page's Connect box signs you in from your own computer",
+        "copy the command shown in Connect",
+        "actual name or ID",
+        "if its name is still review",
+        "review-2",
     ):
         assert phrase in after, phrase
     braces = _inline(_block("sandboxes", "sandboxes-trig-command-braces")["content"])

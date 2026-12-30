@@ -18,3 +18,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for starting_command, press prompt, command trigger and extra text; no matches; note not read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1953-triggers-docs"
+  at: "2026-12-30T22:15:21.399346Z"
+  kind: reread
+  status: pass
+  method: "Read the Command trigger note passages and guide and test diff against prior head; checked Connect command generation, launch naming and CLI name lookup"
+  details: "Clarified SSH target when a launched sandbox receives a collision suffix"
