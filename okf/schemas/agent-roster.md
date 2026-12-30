@@ -596,9 +596,9 @@ again. `plugin` rows never carry it, because a plugin pick reads no self-hosted 
 The migration marks every existing account. At its first pass, each worker process also
 compares a fingerprint of its commit, registry key and the settings the verdicts read with
 `agent_verdict_inputs`, and marks every viewer when the fingerprint differs or cannot be
-named. When it cannot be named, the stored fingerprint is deleted in the same transaction,
-so a later build of the old fingerprint marks every viewer again instead of keeping rows
-built under unknown inputs. Measured locally on 2026-12-04 against a seeded viewer (19 credentials, a public
+named. When it cannot be named, the worker records an empty fingerprint and its known
+catalog watch. A later known build compares its digest to the empty value and marks every
+viewer again. Measured locally on 2026-12-04 against a seeded viewer (19 credentials, a public
 and a relay endpoint with ten models each, the real 58-harness registry): 116 rows, and
 one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
 
@@ -1064,3 +1064,12 @@ rows in the transaction that clears matched marks. The deployment fingerprint
 includes the gateway address used to find its catalog. The future Zero query
 must gate on both `dirty_version IS NULL` and `cards_version IS NULL`, and follow
 shared model references from the requesting viewer's own source rows.
+
+At control-worker startup, `agent_verdict_inputs` records OpenRouter and the configured
+stored platform providers the judge builder reads. It also records the platform-billed
+judge providers at the selected gateway address. The deferred catalog triggers compare
+both old and new keys against that watch for inserts, deletes and changes to watched
+columns. A missing or null provider list keeps the deployment-wide mark during rollout.
+An empty gateway provider list records that the deployment reads no gateway catalog.
+Startup and those triggers take the catalog watch lock ([ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md))
+before locking any viewer markers.

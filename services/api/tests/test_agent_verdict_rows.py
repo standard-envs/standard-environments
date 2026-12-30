@@ -53,6 +53,7 @@ from ge_api.services.agent_verdict_rows import (
 )
 from ge_api.services.endpoints import effective_status, reprobe_candidate
 from ge_api.services.relay_slots import RELAY_LIVE
+from ge_cli_core.models.model_providers import providers_for_surface
 from ge_core.config import IdentityBackend
 from ge_core.harbor.harness_registry import (
     HarnessRegistryView,
@@ -520,6 +521,7 @@ def _fingerprint(**changes: Any) -> str | None:
         "gateway": True,
         "gateway_id": "https://gateway.example",
         "providers": ["openrouter"],
+        "stored_providers": ["openrouter"],
         "catalog": {"provider": "openai", "models": ["a"]},
         "registry": "registry-1",
     } | changes
@@ -529,7 +531,11 @@ def _fingerprint(**changes: Any) -> str | None:
         is_local_environment=facts["local"],
         identity=SimpleNamespace(backend=facts["backend"]),
     )
-    catalogs: Any = SimpleNamespace(providers=set(facts["providers"]))
+    catalogs: Any = SimpleNamespace(
+        providers=set(facts["providers"]),
+        providers_for=providers_for_surface,
+        stored_provider_ids=lambda: tuple(facts["stored_providers"]),
+    )
     model_catalogs: Any = [SimpleNamespace(model_dump=lambda **_: facts["catalog"])]
     return deployment_fingerprint(
         settings,
@@ -550,6 +556,7 @@ def _fingerprint(**changes: Any) -> str | None:
         {"gateway": False},
         {"gateway_id": "https://another-gateway.example"},
         {"providers": ["openrouter", "openai"]},
+        {"stored_providers": ["openrouter", "openai"]},
         {"catalog": {"provider": "openai", "models": ["a", "b"]}},
         {"registry": "registry-2"},
     ],
@@ -614,6 +621,11 @@ def test_the_migration_installs_the_triggers_this_module_states() -> None:
         if path == MIGRATION:
             assert ran[-1] == migration.SEED
         for statement in ran:
+            statement = statement.replace(
+                "CREATE OR REPLACE FUNCTION agent_verdict_",
+                "CREATE FUNCTION agent_verdict_",
+                1,
+            )
             if statement.startswith(
                 (
                     "CREATE FUNCTION agent_verdict_",

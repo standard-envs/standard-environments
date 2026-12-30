@@ -801,9 +801,10 @@ The separate table leaves the old provider-only writer working during migration.
 `stored_gateway_models` and never call the gateway (`GET /agents` loads them only for a
 caller who may spend owner keys and not on a `plugin_picks` read); `LiteLlmProxyClient`
 holds no listing and sends no event. A gateway catalog's insert, delete or change
-to its gateway address, provider or models marks the stored judge sources for
-rebuild at commit. The control worker includes the configured address in its
-deployment fingerprint so an address change marks the viewers at startup.
+to its address, provider or models marks judge sources at commit when the old or
+new key matches the deployment's watched gateway and provider. An unknown watch
+during rollout marks every viewer. The selected address is part of the deployment
+fingerprint, so a gateway switch marks the viewers at control-worker startup.
 A price keeps the time the sync priced it (stored in the row only
 when it differs from the row's `observed_at`). The sync marks a price older than 24 hours
 `cache_expired` as it fetches, and a read marks nothing again, so a model priced fresh at

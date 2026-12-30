@@ -76,3 +76,24 @@
   status: pass
   method: "Reread the harness-release paragraph against the previous release migration, the new update predicate and viewer filter, and the judge builder through surface_catalogs, listed_catalog, listing_key and newest_release. Other sections were outside this reread."
   details: "The release trigger preserves the picker and pending-build audience, adds viewers with non-revoked credentials, and watches first_seen_at. The local PostgreSQL fixture showed the first live release changes a listing reason before a saved model list exists."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T14:02:01.412327Z"
+  kind: reread
+  status: pass
+  method: "Read the modified startup, trigger scope and lock-order passages against _catalog_watch, deployment_fingerprint and mark_new_deployment in agent_verdict_rows.py and the deferred functions and columns in 20261230_judge_sources.py. Other passages were not re-read."
+  details: "Catalog writes match the active provider and gateway watch. Startup and trigger classification share a transaction lock before viewer markers."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T14:02:01.412327Z"
+  kind: reread
+  status: pass
+  method: "Read the modified startup, trigger scope and lock-order passages against _catalog_watch, deployment_fingerprint and mark_new_deployment in agent_verdict_rows.py and the deferred functions and columns in 20261230_judge_sources.py. Other passages were not re-read."
+  details: "Catalog writes match the active provider and gateway watch. Startup and trigger classification share a transaction lock before viewer markers."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1920-p2"
+  at: "2026-12-30T14:02:01.412327Z"
+  kind: reread
+  status: pass
+  method: "Read the modified startup, trigger scope and lock-order passages against _catalog_watch, deployment_fingerprint and mark_new_deployment in agent_verdict_rows.py and the deferred functions and columns in 20261230_judge_sources.py. Other passages were not re-read."
+  details: "Catalog writes match the active provider and gateway watch. Startup and trigger classification share a transaction lock before viewer markers."

@@ -58,7 +58,11 @@ from ge_api.services.platform_catalogs import catalogs_on_session
 from ge_api.services.relay_slots import RELAY_LIVE
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_api.settings import CredentialModelCatalog
-from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_cli_core.models.model_providers import (
+    ModelSurface,
+    judge_billed_by_platform_gateway,
+)
+from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID, ModelCatalogService
 from ge_core.build_info import worker_source_commit
 from ge_core.config import IdentityBackend, Settings
 from ge_core.harbor.harness_registry import (
@@ -70,6 +74,8 @@ from ge_core.ports.identity import Principal, Role
 logger = logging.getLogger(__name__)
 
 AGENT_VERDICT_SUBJECT = "queue:agent-verdicts"
+#: Serializes catalog watch changes before viewer marker locks (ADR-0054).
+CATALOG_WATCH_LOCK = (1920, 1)
 #: Each stored context and the `plugin_picks` its roster read passes.
 CONTEXTS: tuple[tuple[VerdictContext, bool], ...] = (("trial", False), ("plugin", True))
 #: The credential columns a deferred verdict reads; a change re-marks the owner.
@@ -174,7 +180,31 @@ END;
 $$"""
 _SHARED = f"""CREATE FUNCTION agent_verdict_shared_changed() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    watched text[];
+    address text;
+    is_gateway boolean := TG_TABLE_NAME = 'gateway_platform_catalogs';
+    matches boolean;
 BEGIN
+    IF TG_TABLE_NAME = 'platform_catalogs' OR is_gateway THEN
+        PERFORM pg_advisory_xact_lock({CATALOG_WATCH_LOCK[0]}, {CATALOG_WATCH_LOCK[1]});
+        SELECT CASE WHEN is_gateway THEN gateway_provider_ids
+                    ELSE platform_provider_ids END,
+               gateway_address INTO watched, address
+        FROM agent_verdict_inputs WHERE scope = 'deployment';
+        IF watched IS NOT NULL THEN
+            IF is_gateway THEN
+                matches := (OLD.gateway_id = address AND OLD.provider_id = ANY(watched))
+                    OR (NEW.gateway_id = address AND NEW.provider_id = ANY(watched));
+            ELSE
+                matches := OLD.provider_id = ANY(watched)
+                    OR NEW.provider_id = ANY(watched);
+            END IF;
+            IF matches IS NOT TRUE THEN
+                RETURN NULL;
+            END IF;
+        END IF;
+    END IF;
     -- Locked in one order, so two deployment-wide marks never deadlock.
     UPDATE agent_verdict_viewers SET dirty_version = gen_random_uuid()
     WHERE user_id IN (
@@ -706,8 +736,7 @@ def deployment_fingerprint(
     *,
     gateway_id: str | None = None,
 ) -> str | None:
-    """A digest of the code and settings every verdict reads; None when this
-    process cannot name its commit."""
+    """Digest the projection's inputs when both commit and registry are known."""
     commit = worker_source_commit()
     if commit is None or registry_key is None:
         return None
@@ -715,21 +744,45 @@ def deployment_fingerprint(
         "commit": commit,
         "registry": registry_key,
         "gateway": gateway_available,
-        "gateway_id": gateway_id,
         "byok": settings.cheaperinference_byok_enabled,
         "versions": settings.harness_versions_enabled,
         "local_owner": settings.is_local_environment
         and settings.identity.backend is IdentityBackend.DEV_HEADER,
         "providers": sorted(catalogs.providers),
+        "catalog_watch": _catalog_watch(catalogs, gateway_id),
         "catalogs": [catalog.model_dump(mode="json") for catalog in model_catalogs],
     }
     digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     return f"sha256:{digest}"
 
 
-async def mark_new_deployment(session: AsyncSession, fingerprint: str | None) -> None:
-    """Mark every viewer when the stored verdicts were built under other inputs,
-    and give any account the triggers missed its marker."""
+def _catalog_watch(
+    catalogs: ModelCatalogService, gateway_id: str | None
+) -> dict[str, list[str] | str | None]:
+    """The stored provider lists these projections can read under this deployment."""
+    judges = catalogs.providers_for(ModelSurface.JUDGE)
+    gateway = {
+        provider.id for provider in judges if judge_billed_by_platform_gateway(provider)
+    }
+    platform = ({provider.id for provider in judges} - gateway).intersection(
+        catalogs.stored_provider_ids()
+    )
+    return {
+        "platform_provider_ids": sorted(platform | {OPENROUTER_PROVIDER_ID}),
+        "gateway_provider_ids": sorted(gateway) if gateway_id is not None else [],
+        "gateway_address": gateway_id,
+    }
+
+
+async def mark_new_deployment(
+    session: AsyncSession,
+    fingerprint: str | None,
+    *,
+    catalogs: ModelCatalogService,
+    gateway_id: str | None = None,
+) -> None:
+    """Persist the catalog watch with the deployment's viewer marks."""
+    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(*CATALOG_WATCH_LOCK)))
     await session.execute(
         pg_insert(AgentVerdictViewer)
         .from_select(
@@ -745,20 +798,16 @@ async def mark_new_deployment(session: AsyncSession, fingerprint: str | None) ->
     )
     if fingerprint is None or stored != fingerprint:
         await session.execute(_mark_in_user_order())
-    if fingerprint is None:
-        # These rows are built under unknown inputs, so no later build may match.
-        await session.execute(
-            sa.delete(AgentVerdictInputs).where(
-                AgentVerdictInputs.scope == "deployment"
-            )
-        )
-    elif stored != fingerprint:
-        upsert = pg_insert(AgentVerdictInputs).values(
-            scope="deployment", fingerprint=fingerprint
-        )
+        # An unidentified build stores its watch without matching any known fingerprint.
+        values = {
+            "fingerprint": fingerprint or "",
+            **_catalog_watch(catalogs, gateway_id),
+        }
+        upsert = pg_insert(AgentVerdictInputs).values(scope="deployment", **values)
         await session.execute(
             upsert.on_conflict_do_update(
-                index_elements=["scope"], set_={"fingerprint": fingerprint}
+                index_elements=["scope"],
+                set_={key: upsert.excluded[key] for key in values},
             )
         )
     await session.commit()
@@ -806,7 +855,12 @@ async def agent_verdict_rows(
                             gateway_id=gateway_id,
                         )
                         async with factory() as session:
-                            await mark_new_deployment(session, fingerprint)
+                            await mark_new_deployment(
+                                session,
+                                fingerprint,
+                                catalogs=catalogs,
+                                gateway_id=gateway_id,
+                            )
                         started = True
                     delay = await rebuild_agent_verdicts(factory, reads)
                     backoff = FIRST_BACKOFF_SECONDS

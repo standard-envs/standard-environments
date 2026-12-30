@@ -817,7 +817,7 @@ async def test_a_new_deployment_marks_every_viewer() -> None:
     """Code or settings a verdict reads changed, so every stored row may be wrong."""
     session = _start_session("sha256:old")
 
-    await mark_new_deployment(session, "sha256:new")
+    await mark_new_deployment(session, "sha256:new", catalogs=_reads().catalogs)
 
     assert _marks_every_viewer(session)
     session.commit.assert_awaited_once()
@@ -827,7 +827,7 @@ async def test_the_same_deployment_marks_no_viewer() -> None:
     """A restart of the same build rebuilds nothing."""
     session = _start_session("sha256:same")
 
-    await mark_new_deployment(session, "sha256:same")
+    await mark_new_deployment(session, "sha256:same", catalogs=_reads().catalogs)
 
     assert not _marker_updates(_statements(session))
 
@@ -836,7 +836,7 @@ async def test_a_build_with_no_known_commit_marks_every_viewer() -> None:
     """With no commit to compare, its start cannot tell its code is the stored one."""
     session = _start_session(None)
 
-    await mark_new_deployment(session, None)
+    await mark_new_deployment(session, None, catalogs=_reads().catalogs)
 
     assert _marks_every_viewer(session)
 
@@ -878,7 +878,7 @@ async def test_a_new_deployment_locks_the_markers_in_user_id_order() -> None:
     marking them too; both lock in `user_id` order, so they queue, not deadlock."""
     session = _start_session("sha256:old")
 
-    await mark_new_deployment(session, "sha256:new")
+    await mark_new_deployment(session, "sha256:new", catalogs=_reads().catalogs)
 
     updates = _marker_updates(_statements(session))
     assert updates and all(IN_USER_ORDER in sql for sql in updates)
@@ -905,10 +905,10 @@ async def test_a_build_back_after_an_unknown_one_marks_every_viewer() -> None:
     """Verdicts built under an unknown build's inputs are not the stored
     fingerprint's, so a later build of that fingerprint rebuilds them."""
     inputs = _StoredInputs("sha256:x")
-    await mark_new_deployment(inputs.session(), None)
+    await mark_new_deployment(inputs.session(), None, catalogs=_reads().catalogs)
 
     back = inputs.session()
-    await mark_new_deployment(back, "sha256:x")
+    await mark_new_deployment(back, "sha256:x", catalogs=_reads().catalogs)
 
     assert _marks_every_viewer(back)
 

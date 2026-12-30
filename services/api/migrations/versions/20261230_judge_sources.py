@@ -45,6 +45,42 @@ _CARD_VIEWERS = """
 _JUDGE_VIEWERS = """
     OR user_id IN (SELECT user_id FROM user_credentials WHERE revoked_at IS NULL)
 """
+_SHARED_MARK = """
+    -- Locked in one order, so two deployment-wide marks never deadlock.
+    UPDATE agent_verdict_viewers SET dirty_version = gen_random_uuid()
+    WHERE user_id IN (
+        SELECT user_id FROM agent_verdict_viewers ORDER BY user_id FOR UPDATE
+    );
+    PERFORM pg_notify('ge_worker_queues', 'queue:agent-verdicts');
+    RETURN NULL;
+END;
+$$"""
+# ADR-0054 registers (1920, 1) for deciding whether a catalog change needs a mark.
+_CATALOG_WATCH = """DECLARE
+    watched text[];
+    address text;
+    is_gateway boolean := TG_TABLE_NAME = 'gateway_platform_catalogs';
+    matches boolean;
+BEGIN
+    IF TG_TABLE_NAME = 'platform_catalogs' OR is_gateway THEN
+        PERFORM pg_advisory_xact_lock(1920, 1);
+        SELECT CASE WHEN is_gateway THEN gateway_provider_ids
+                    ELSE platform_provider_ids END,
+               gateway_address INTO watched, address
+        FROM agent_verdict_inputs WHERE scope = 'deployment';
+        IF watched IS NOT NULL THEN
+            IF is_gateway THEN
+                matches := (OLD.gateway_id = address AND OLD.provider_id = ANY(watched))
+                    OR (NEW.gateway_id = address AND NEW.provider_id = ANY(watched));
+            ELSE
+                matches := OLD.provider_id = ANY(watched)
+                    OR NEW.provider_id = ANY(watched);
+            END IF;
+            IF matches IS NOT TRUE THEN
+                RETURN NULL;
+            END IF;
+        END IF;
+    END IF;"""
 
 
 def _changed(columns: tuple[str, ...]) -> str:
@@ -70,7 +106,14 @@ def _model_mark(*, judges: bool) -> None:
 
 
 def _catalog_marks(*, judges: bool) -> None:
-    """Broaden platform marks and add or remove the gateway catalog marks."""
+    """Classify catalog marks against the deployment watch, or restore the old mark."""
+    # bounded: replaces a function without executing its body.
+    op.execute(
+        "CREATE OR REPLACE FUNCTION agent_verdict_shared_changed() RETURNS trigger\n"
+        "LANGUAGE plpgsql AS $$\n"
+        + (_CATALOG_WATCH if judges else "BEGIN")
+        + _SHARED_MARK
+    )
     catalogs: list[tuple[str, tuple[str, ...]]] = [
         ("platform_catalogs", ("endpoint", "models"))
     ]
@@ -151,6 +194,13 @@ $$
 
 def upgrade() -> None:
     """Create the projections and extend the existing commit-time marks."""
+    op.add_column(
+        "agent_verdict_inputs", sa.Column("platform_provider_ids", sa.ARRAY(sa.Text()))
+    )
+    op.add_column(
+        "agent_verdict_inputs", sa.Column("gateway_provider_ids", sa.ARRAY(sa.Text()))
+    )
+    op.add_column("agent_verdict_inputs", sa.Column("gateway_address", sa.Text()))
     op.create_table(
         "judge_shared_models",
         sa.Column("provider_id", sa.Text(), primary_key=True),
@@ -187,3 +237,6 @@ def downgrade() -> None:
     _model_mark(judges=False)
     op.drop_table("judge_sources")
     op.drop_table("judge_shared_models")
+    op.drop_column("agent_verdict_inputs", "gateway_address")
+    op.drop_column("agent_verdict_inputs", "gateway_provider_ids")
+    op.drop_column("agent_verdict_inputs", "platform_provider_ids")
