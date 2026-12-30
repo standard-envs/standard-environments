@@ -525,10 +525,12 @@ describe("TasksSurface sidebar and category views", () => {
     }));
     try {
       const mockedSupport = await import("./page.test-support");
+      const mockedBenchmarksApi = await import("@/data/custom-benchmarks-client");
       const mockedSections = await import("./tasks-sections");
       const { TasksSurface: MockedTasksSurface } = await import("./tasks-surface");
       mockedSupport.mockPageDefaults();
-      mockedSupport.mockTaskLists(() => mockedSupport.EMPTY_PAGE);
+      const tasksSpy = mockedSupport.mockTaskLists(() => mockedSupport.EMPTY_PAGE);
+      const benchmarksSpy = vi.mocked(mockedBenchmarksApi.fetchCustomBenchmarks);
       const client = new QueryClient({
         defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
       });
@@ -544,12 +546,15 @@ describe("TasksSurface sidebar and category views", () => {
       expect(probeLink).toHaveAttribute("href", "/tasks?section=probe");
       expect(probeLink).toHaveAttribute("aria-current", "page");
       expect(screen.getByTestId("probe-body")).toHaveTextContent("probe:hooked:sub-x");
-      await within(nav).findByRole("link", { name: "Tasks 0" });
       expect(screen.queryByText("0 tasks")).toBeNull();
       expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Create custom benchmark" })).toBeNull();
       expect(screen.queryByRole("link", { name: "Build with agent" })).toBeNull();
       expect(document.querySelector(".workspace-header")).toBeNull();
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(within(nav).getByRole("link", { name: "Tasks" })).not.toHaveTextContent(/\d/);
+      expect(tasksSpy).not.toHaveBeenCalled();
+      expect(benchmarksSpy).not.toHaveBeenCalled();
 
       view.rerender(
         <QueryClientProvider client={client}>
@@ -559,6 +564,9 @@ describe("TasksSurface sidebar and category views", () => {
       const evalsSection = screen.getByRole("region", { name: "Evals" });
       expect(await within(evalsSection).findByText("Could not load your evals.")).toBeVisible();
       expect(screen.queryByTestId("probe-body")).toBeNull();
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(tasksSpy).not.toHaveBeenCalled();
+      expect(benchmarksSpy).not.toHaveBeenCalled();
     } finally {
       vi.doUnmock("./tasks-extensions");
       vi.doUnmock("./tasks-surface-extensions");
@@ -607,6 +615,115 @@ describe("TasksSurface sidebar and category views", () => {
       vi.doUnmock("./tasks-surface-extensions");
       vi.resetModules();
     }
+  });
+
+  it.each(["evals", "eval-library", "workflows", "refinements"] as const)(
+    "skips task, fork, and custom benchmark reads on cold %s loads",
+    async (section) => {
+      const tasksSpy = mockTaskLists(() => EMPTY_PAGE);
+      const benchmarksSpy = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks);
+      const { client } = renderPage({ section });
+
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(tasksSpy).not.toHaveBeenCalled();
+      expect(benchmarksSpy).not.toHaveBeenCalled();
+      const nav = screen.getByRole("navigation", { name: "Hub sections" });
+      expect(within(nav).getByRole("link", { name: "My benchmarks" })).not.toHaveTextContent(/\d/);
+      expect(within(nav).getByRole("link", { name: "Tasks" })).not.toHaveTextContent(/\d/);
+    },
+  );
+
+  it("loads task, fork, and benchmark reads when switching from workflows to tasks or benchmarks", async () => {
+    const tasksSpy = mockTaskLists(
+      () => ({ ...EMPTY_PAGE, total: 3, items: [ownTask({ id: "t-1", title: "Authored task" })] }),
+      { ...EMPTY_PAGE, total: 1, items: [ownTask({ id: "f-1", title: "Forked task", provenance: "benchmark_reference" })] },
+    );
+    const benchmarksSpy = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockResolvedValue([
+      customBenchmark({ benchmarkId: "b-1", name: "Suite A" }),
+      customBenchmark({ benchmarkId: "b-2", name: "Suite B" }),
+    ]);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="workflows" />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(tasksSpy).not.toHaveBeenCalled();
+    expect(benchmarksSpy).not.toHaveBeenCalled();
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="tasks" />
+      </QueryClientProvider>,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
+    expect(await within(within(nav).getByRole("link", { name: /Tasks/ })).findByText("3")).toBeVisible();
+    expect(await within(within(nav).getByRole("link", { name: /My benchmarks/ })).findByText("2")).toBeVisible();
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="benchmarks" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("link", { name: /Suite A/ })).toBeVisible();
+    expect(screen.getByText("3 tasks · 1 fork")).toBeInTheDocument();
+  });
+
+  it("keeps task and fork reads live on workflows while tasks are picked without refetching custom benchmarks", async () => {
+    let runnable = true;
+    const tasksSpy = mockTaskLists(() => ({
+      ...EMPTY_PAGE,
+      total: 1,
+      items: [
+        ownTask({
+          id: "t-1",
+          title: "Selected task",
+          runReadiness: runnable
+            ? { runnable: true, admission: "ok", reason: null }
+            : { runnable: false, admission: "blocked", reason: "No bundle" },
+        }),
+      ],
+    }));
+    const benchmarksSpy = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+    const user = userEvent.setup();
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="tasks" />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("checkbox", { name: "Select Selected task" }));
+    expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("1 task version");
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="workflows" />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    tasksSpy.mockClear();
+    benchmarksSpy.mockClear();
+    runnable = false;
+
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("0 task versions"),
+    );
+    expect(tasksSpy).toHaveBeenCalled();
+    expect(benchmarksSpy).not.toHaveBeenCalled();
   });
 
   it("throws at module load when an extension section has no body renderer", async () => {
