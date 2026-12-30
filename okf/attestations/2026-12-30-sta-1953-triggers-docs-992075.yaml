@@ -37,12 +37,12 @@
   at: "2026-12-30T21:35:06.090105Z"
   kind: reread
   status: pass
-  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 at 6bd8d5491"
+  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 at fdb0ea5f5, the commit holding this file"
   details: "Command trigger form labels, saved prompt as each press base, extra text joined by one space, and typing kept until acknowledgement"
 - note: "okf/adrs/adr-0090-sandboxes.md"
   by: "grok/sta-1953-triggers-docs"
   at: "2026-12-30T21:35:06.090105Z"
   kind: reread
   status: pass
-  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 at 6bd8d5491"
+  method: "read all 86 lines of git diff origin/main HEAD for sandboxes.json, docs-authoring.md and adr-0090 at fdb0ea5f5, the commit holding this file"
   details: "Command trigger form labels, saved prompt as each press base, extra text joined by one space, and typing kept until acknowledgement"
