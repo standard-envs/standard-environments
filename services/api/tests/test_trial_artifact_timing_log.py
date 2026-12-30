@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import tarfile
@@ -14,6 +15,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
+from ge_api import performance
 from ge_api.deps import (
     get_artifact_storage,
     get_current_user,
@@ -158,6 +160,17 @@ def _server_timing_names(response: httpx.Response) -> list[str]:
     ]
 
 
+def _tick_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin `performance.perf_counter` to a clock advancing 10 ms per read."""
+    ticks = itertools.count(0, 10)
+
+    def clock() -> float:
+        """Return the next pinned tick in seconds."""
+        return next(ticks) / 1000.0
+
+    monkeypatch.setattr(performance, "perf_counter", clock)
+
+
 @pytest.mark.asyncio
 async def test_artifacts_outputs_false_logs_reader_without_output_stages(
     monkeypatch: pytest.MonkeyPatch,
@@ -166,6 +179,7 @@ async def test_artifacts_outputs_false_logs_reader_without_output_stages(
 ) -> None:
     """`outputs=false&task_log=true` logs shape and `reader_ms` with zero outputs."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    _tick_clock(monkeypatch)
     trial_id, trial_dir, _ = _make_trial(tmp_path)
     resolved = ResolvedTrialArtifacts(trial_id, trial_dir, trial_dir.parent, "codex")
     monkeypatch.setattr(
@@ -185,7 +199,7 @@ async def test_artifacts_outputs_false_logs_reader_without_output_stages(
     assert line["artifacts_task_log"] is True
     assert line["artifacts_paged"] is False
     assert isinstance(line["reader_ms"], (int, float))
-    assert line["reader_ms"] > 0
+    assert line["reader_ms"] >= 10
     for field in (
         "outputs_manifest_ms",
         "outputs_dir_ms",
@@ -216,6 +230,7 @@ async def test_artifacts_outputs_true_propagates_thread_stage_timings_and_counts
 ) -> None:
     """`outputs=true` propagates worker-thread timings and counts to `api_request`."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    _tick_clock(monkeypatch)
     trial_id, trial_dir, archive_bytes = _make_trial(tmp_path)
     resolved = ResolvedTrialArtifacts(trial_id, trial_dir, trial_dir.parent, "codex")
     monkeypatch.setattr(
@@ -234,7 +249,7 @@ async def test_artifacts_outputs_true_propagates_thread_stage_timings_and_counts
     for field in TIMING_MS_FIELDS:
         value = line[field]
         assert isinstance(value, (int, float))
-        assert value > 0, f"expected {field} > 0, got {value!r}"
+        assert value >= 10, f"expected {field} >= 10, got {value!r}"
     assert line["output_files_count"] == 2
     assert line["output_archives_count"] == 1
     assert line["output_archives_bytes"] == archive_bytes
