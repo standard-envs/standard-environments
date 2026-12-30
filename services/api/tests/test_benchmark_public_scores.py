@@ -272,6 +272,16 @@ def test_agentvqa_csv_scales_percent_overall_and_category_splits(
     assert parsed[-1].per_model_scores == pytest.approx({"Alpha": 0.4, "Beta": 0.8})
 
 
+def test_model_key_is_row_key_requires_model_column() -> None:
+    """Refuse a keyed-object map whose model column is not the injected key."""
+    with pytest.raises(ValueError, match="model_col"):
+        BenchmarkPublicScoreFieldMap(
+            model_col="name",
+            score_col="time.generation.pass@1",
+            model_key_is_row_key=True,
+        )
+
+
 def test_bigobench_reads_model_keyed_object_and_scales_pass_at_1(
     tmp_path: Path,
 ) -> None:

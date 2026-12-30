@@ -163,6 +163,8 @@ class BenchmarkPublicScoreFieldMap:
             raise ValueError("eligibility_col and eligible_values must be set together")
         if self.model_key_is_row_key and self.records_key is not None:
             raise ValueError("model_key_is_row_key reads the whole document")
+        if self.model_key_is_row_key and self.model_col != "model":
+            raise ValueError("model_key_is_row_key injects the key as model_col")
         _label(self.model_col, "model_col")
         _label(self.score_col, "score_col")
         for optional_col in (self.runtime_col, self.records_key, self.eligibility_col):
@@ -381,12 +383,16 @@ _UniqueKeySafeLoader.add_constructor(
 def _unpack_document(
     payload: object, records_key: str | None, label: str, model_key_is_row_key: bool
 ) -> Iterator[_Row]:
-    """Yield row mappings from a decoded JSON or YAML document."""
+    """Yield row mappings, one per object key when model_key_is_row_key is set."""
     if records_key is not None:
         payload = _array(_value(_object(payload, label), records_key), records_key)
     if model_key_is_row_key:
         for model, row in _object(payload, label).items():
-            yield {**_object(row, f"{label} entry"), "model": _model_label(model)}
+            entry = _object(row, f"{label} entry")
+            # Review 2026-12-30: overwriting an entry's own "model" is intended.
+            # The object key is the model identity and no registered source
+            # stores a different name inside the entry.
+            yield {**entry, "model": _model_label(model)}
         return
     if isinstance(payload, list):
         for row in payload:
@@ -398,7 +404,7 @@ def _unpack_document(
 def _single_file_rows(
     path: Path, records_key: str | None, model_key_is_row_key: bool
 ) -> Iterator[_Row]:
-    """Decode one local Parquet, CSV, TSV, JSON, JSONL, or YAML file."""
+    """Decode one local file, reading model-keyed objects when the flag is set."""
     suffix = path.suffix.lower()
     if model_key_is_row_key and suffix not in (".json", ".yaml", ".yml"):
         raise ValueError("model_key_is_row_key requires a JSON or YAML file")
