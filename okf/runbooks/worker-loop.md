@@ -663,6 +663,12 @@ keeps them for the next. Its start writes no ask,
 because the start commit above keys every stored page. A shared worker does not start it, and a
 consumer that exits stops the worker.
 
+The control worker also serves public Run scores on that wake, independently
+of page keys and Analyze. A failed benchmark keeps its request for retry
+while the worker continues with the others. Check `public rounds ask failed`
+for its benchmark ID and [ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)
+for the conditions that leave a benchmark without a grant.
+
 It runs the reader change ask consumer (`reader_change_asks` in `services/reader_changes.py`,
 added 2026-12-16, STA-878c) the same way, subscribed to `queue:reader-changes`, which each
 capture trigger's ask sends. A pass reads every ask, inserts a debt row for each benchmark the

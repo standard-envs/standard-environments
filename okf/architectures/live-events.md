@@ -598,6 +598,12 @@ stream does not reconnect when the source changes, and a report event there read
 nothing while a grant or a waiting outcome answers, because only the API's status read
 is enabled.
 
+A third consumer on `queue:analyze-page-keys` drains
+`public_benchmark_round_asks`. Pass 3 requests a new Run scores answer
+when it withdraws a grant. Registering new inputs advances the request
+sequence and wakes another pass
+([ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)).
+
 A custom benchmark's ordinary readers' stored answer is asked for the same way (revision
 `0f5f56b23476`, 2026-12-16, STA-878c, `services/reader_changes.py`). Each table the readers'
 scope reads has its own trigger function (`capture_reader_change_<table>`): an update that
