@@ -523,10 +523,10 @@ def test_tau3_bench_uses_the_same_id_mapping(tmp_path: Path) -> None:
     assert record["typical_runtime_sec"] == 3.0
 
 
-def test_tau_long_telecom_id_keeps_its_hash_and_unknown_keys_pass_through(
+def test_tau_long_telecom_id_keeps_its_hash_and_a_missing_domain_is_marked(
     tmp_path: Path,
 ) -> None:
-    """Hash the long telecom ids, and leave a key the map does not hold as-is."""
+    """Hash the long telecom ids, and mark a row whose domain column is absent."""
     artifact = tmp_path / "trajectories"
     artifact.mkdir()
     rows = [
@@ -546,7 +546,6 @@ def test_tau_long_telecom_id_keeps_its_hash_and_unknown_keys_pass_through(
             "eval_result": {"score": 1.0},
         },
         {
-            "task_name": "airline",
             "meta": {"task_id": "9999", "duration_seconds": 2.0},
             "model_path": "org/model-a",
             "eval_result": {"score": 0.0},
@@ -567,7 +566,7 @@ def test_tau_long_telecom_id_keeps_its_hash_and_unknown_keys_pass_through(
         ]["per_model_scores"]["org/model-a"]
         == 1.0
     )
-    assert records["airline-9999"]["per_model_scores"]["org/model-a"] == 0.0
+    assert records["unknown-9999"]["per_model_scores"]["org/model-a"] == 0.0
 
 
 def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:

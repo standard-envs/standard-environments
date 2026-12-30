@@ -305,6 +305,10 @@ class PublicScoreFieldMap:
             raise ValueError(
                 "task_id_from_col and task_id_from_sep must be set together"
             )
+        if self.task_id_slug is not None and (
+            self.task_id_map is not None or self.task_id_slugify
+        ):
+            raise ValueError("task_id_slug replaces task_id_map and task_id_slugify")
         if self.task_id_from_col is not None:
             _label(self.task_id_from_col, "task_id_from_col")
             _label(self.task_id_from_sep, "task_id_from_sep")
