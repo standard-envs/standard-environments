@@ -68,13 +68,6 @@
   status: pass
   method: "read edited lines in prepared-display-reads.md (L190-210) against actor_metrics.py (L210-280); did not re-read unrelated sections"
   details: "Round 15 Class 149 redesign: _compact_actor_document enforces MAX_ACTOR_SUMMARY_BYTES (1,400 B) unconditionally by bounding metric source strings to 64 chars, trimming metrics to the 5 board-read keys when over budget, and greedily adding trace_metadata/skills/mcp_servers only if within budget"
-- note: "okf/architectures/analyze-board.md"
-  by: "agy/sta-1840-analyze-team-parts"
-  at: "2026-12-30T01:34:17.358649Z"
-  kind: reread
-  status: pass
-  method: "read edited lines in analyze-board.md (L2070-2090) and adr-0111 (L160-181) against analyze_queries.py (L540-595) and docs_seed/analyze.json; did not re-read unrelated sections"
-  details: "Round 16: added board-wide MAX_BOARD_SEAT_ROWS (160,000) cumulative cfg_trials final-join budget in TEAM_SEATS plus streaming ORDER BY root_trial_id subquery in config_seat_sample, verified on PG 18.7 (32x500x100: 320 seats, 160,000 joined rows, 1,843 ms, 0 disk spill; Limit stopped at 4,000 rows in 9.87 ms)"
 - note: "okf/adrs/adr-0111-team-agent-analytics.md"
   by: "agy/sta-1840-analyze-team-parts"
   at: "2026-12-30T01:34:17.358649Z"
@@ -82,3 +75,10 @@
   status: pass
   method: "read edited lines in analyze-board.md (L2070-2090) and adr-0111 (L160-181) against analyze_queries.py (L540-595) and docs_seed/analyze.json; did not re-read unrelated sections"
   details: "Round 16: added board-wide MAX_BOARD_SEAT_ROWS (160,000) cumulative cfg_trials final-join budget in TEAM_SEATS plus streaming ORDER BY root_trial_id subquery in config_seat_sample, verified on PG 18.7 (32x500x100: 320 seats, 160,000 joined rows, 1,843 ms, 0 disk spill; Limit stopped at 4,000 rows in 9.87 ms)"
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-30T01:44:37.178817Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2064-2106) against analyze_stats.py (L1055-1080, L5800-5880), analyze_queries.py (L545-585), and docs_seed/analyze.json (L19); did not re-read unrelated sections"
+  details: "Round 16 local review: record per-task has_steps on multi-step tasks, strip has_steps on hidden tasks in _tasks_aliased, keep multi_step in workflow_modes when any visible task has_steps"

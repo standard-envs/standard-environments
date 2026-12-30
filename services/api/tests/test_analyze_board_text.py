@@ -560,3 +560,22 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     single_step_doc = _document() | {"workflow_modes": ["single", "multi_step"]}
     single_body, _ = await _serve(monkeypatch, names, cases, _texts(single_step_doc))
     assert "workflow_modes" not in _loads(single_body)["board"]
+
+    hidden_step_doc = _document() | {"workflow_modes": ["team", "multi_step"]}
+    hidden_step_doc["tasks"] = [
+        {**t, "has_steps": True} if t["task"] == HIDDEN else t
+        for t in hidden_step_doc["tasks"]
+    ]
+    hidden_body, _ = await _serve(monkeypatch, names, cases, _texts(hidden_step_doc))
+    hidden_board = _loads(hidden_body)["board"]
+    assert hidden_board["workflow_modes"] == ["team"]
+    assert all("has_steps" not in t for t in hidden_board["tasks"])
+
+    visible_step_doc = _document() | {"workflow_modes": ["team", "multi_step"]}
+    visible_step_doc["tasks"] = [{**t, "has_steps": True} for t in _document()["tasks"]]
+    vis_body, _ = await _serve(monkeypatch, names, cases, _texts(visible_step_doc))
+    vis_board = _loads(vis_body)["board"]
+    assert vis_board["workflow_modes"] == ["team", "multi_step"]
+    by_task = {t["task"]: t for t in vis_board["tasks"]}
+    assert by_task[SEEN]["has_steps"] is True
+    assert "has_steps" not in by_task["hidden task 1"]

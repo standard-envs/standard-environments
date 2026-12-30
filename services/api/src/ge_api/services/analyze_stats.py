@@ -1073,6 +1073,7 @@ def _task_rows(
                 # hold: the trial-set read gives this viewer every covered trial's
                 # reward dimensions under the same `authorize_trial_set` check.
                 "dimensions": sorted(dimensions.get(task, ())) if case else [],
+                **({"has_steps": True} if step_flag else {}),
             }
         )
     return out, has_steps, has_team_tag
@@ -5804,6 +5805,7 @@ def _alias_edits(
 ) -> tuple[Callable[[list[Any], str], str], Callable[[dict[str, Any]], dict[str, Any]]]:
     """`assemble_text`'s edits aliasing hidden tasks; for the board (`stats` set) they
     also rewrite its task fields, trim thin sectors and add the viewer's stats."""
+    visible_steps = False
 
     def literal(found: re.Match[str]) -> str:
         """A string literal, its decoded value compared, aliased if it is hidden."""
@@ -5814,8 +5816,10 @@ def _alias_edits(
     def edit(key: list[Any], text: str) -> str:
         """A part's stored text with hidden keys aliased, parsed only for the board's
         task fields."""
+        nonlocal visible_steps
         if stats is not None and key[0] == "tasks" and (names or cases):
-            return _tasks_aliased(text, names, cases)
+            aliased, visible_steps = _tasks_aliased(text, names, cases)
+            return aliased
         if not names:
             return text
         own = {k: json.dumps(k, ensure_ascii=False) for k in key[1:] if "/" in str(k)}
@@ -5839,7 +5843,7 @@ def _alias_edits(
         # hold: on a board of RandomBench's 6,172 parts it is 1.07 MB of 34.7 MB, and
         # the whole splice, this parse included, took 18-26 ms against the old 422 ms.
         rest = _relabel(rest, names) if names else rest
-        if names and isinstance(rest.get("workflow_modes"), list):
+        if names and not visible_steps and isinstance(rest.get("workflow_modes"), list):
             modes = [m for m in rest["workflow_modes"] if m != "multi_step"]
             if modes and modes != ["single"]:
                 rest["workflow_modes"] = modes
@@ -5853,16 +5857,24 @@ def _alias_edits(
     return edit, edit_rest
 
 
-def _tasks_aliased(text: str, names: dict[str, str], cases: dict[str, str]) -> str:
-    """The board's `tasks` part, hidden tasks' keys, names, orgs and cases aliased."""
+def _tasks_aliased(
+    text: str, names: dict[str, str], cases: dict[str, str]
+) -> tuple[str, bool]:
+    """The board's `tasks` part, hidden tasks' fields aliased and step flags stripped,
+    plus whether any visible task carries `has_steps`."""
     tasks = _relabel(json.loads(text), names)
+    hidden = set(names.values())
+    visible_steps = False
     # By key, not bare name: another org's visible task of the same name keeps it. A
     # case is any author's string, so only the board's case fields change.
     for task in tasks:
-        if task["task"] in names.values():
+        if task["task"] in hidden:
             task["name"], task["org"] = task["task"], None
+            task.pop("has_steps", None)
+        elif task.get("has_steps"):
+            visible_steps = True
         task["case"] = cases.get(task["case"], task["case"])
-    return json.dumps(tasks, separators=(",", ":"))
+    return json.dumps(tasks, separators=(",", ":")), visible_steps
 
 
 async def _served(

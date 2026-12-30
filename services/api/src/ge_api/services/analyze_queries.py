@@ -544,11 +544,9 @@ def _seat_drifted_sql() -> str:
 
 _TOP_CONFIG_SEATS = f"""
 config_seat_budget AS MATERIALIZED (
-  SELECT LEAST(
-           {MAX_CONFIG_SEAT_SCAN},
-           {MAX_BOARD_SEAT_SCAN} / GREATEST(count(DISTINCT config)::integer, 1)
-         ) AS max_scan
-    FROM o
+  SELECT LEAST({MAX_CONFIG_SEAT_SCAN},
+               {MAX_BOARD_SEAT_SCAN} / GREATEST(count(DISTINCT config)::integer, 1))
+         AS max_scan FROM o
 ),
 config_seat_sample AS (
   SELECT cfgs.config, s.seat_name
@@ -556,19 +554,14 @@ config_seat_sample AS (
     CROSS JOIN config_seat_budget cb
     CROSS JOIN LATERAL (
       SELECT tm.seat_name
-        FROM (
-          SELECT root_trial_id FROM o
-           WHERE config = cfgs.config
-           ORDER BY root_trial_id
-        ) o2
+        FROM (SELECT root_trial_id FROM o
+               WHERE config = cfgs.config ORDER BY root_trial_id) o2
         JOIN trial_team_members tm ON tm.trial_id = o2.root_trial_id
        WHERE {_text_ok("tm.seat_name")}
        LIMIT cb.max_scan
     ) s
 ),
-cfg_counts AS (
-  SELECT config, count(*) AS cfg_trials FROM o GROUP BY config
-),
+cfg_counts AS (SELECT config, count(*) AS cfg_trials FROM o GROUP BY config),
 top_seats AS MATERIALIZED (
   SELECT config, seat_name
     FROM (
@@ -579,11 +572,9 @@ top_seats AS MATERIALIZED (
         FROM (
           SELECT config, seat_name,
                  row_number() OVER (
-                   PARTITION BY config
-                   ORDER BY count(*) DESC, seat_name COLLATE "C"
+                   PARTITION BY config ORDER BY count(*) DESC, seat_name COLLATE "C"
                  ) AS rn
-            FROM config_seat_sample
-           GROUP BY config, seat_name
+            FROM config_seat_sample GROUP BY config, seat_name
         ) r
         JOIN cfg_counts c ON c.config = r.config
        WHERE r.rn <= {MAX_CONFIG_SEATS}

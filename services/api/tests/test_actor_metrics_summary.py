@@ -44,7 +44,12 @@ def test_actor_metrics_persists_registry_scalar_map_counts() -> None:
     assert actor_metrics.ACTOR_EXTRACTOR_VERSION == (
         actor_metrics.EXTRACTOR_VERSION * 1000 + 2
     )
-    usage = {"prompt_tokens": 1000, "completion_tokens": 40, "cached_tokens": 400}
+    usage = {
+        "prompt_tokens": 1000,
+        "completion_tokens": 40,
+        "cached_tokens": 400,
+        "cost_usd": 0.01,
+    }
     shell_lead = _trace(
         "claude-code",
         "claude-haiku-5-5",

@@ -2072,7 +2072,7 @@ reads it yet.
   (`["workflow_steps", <config>]` and `team_seats[*].steps`) in `STA-1840-C`. Each seat inside
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
   unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
-  rows per config before `GROUP BY` (`CROSS JOIN LATERAL` ordered by `(root_trial_id, seat_name)`
+  rows per config before `GROUP BY` (`CROSS JOIN LATERAL` streaming `ORDER BY root_trial_id`
   with unconditional `LEAST(4_000, 64_000 / config_count)` scan budget), keeps up to
   `MAX_CONFIG_SEATS` (100) seats per config within a board-wide `MAX_BOARD_SEAT_ROWS` (160,000)
   cumulative `cfg_trials` final-join budget (`ORDER BY rn, config COLLATE "C", seat_name COLLATE "C"`,
@@ -2092,12 +2092,12 @@ reads it yet.
   `first_view.team_later` (omitted when none exist), leaving `first_view.later` and
   `VIEW_PARTS` unchanged. Single-agent, single-step boards run zero team SQL queries and emit
   none of these parts (`team_analytics` in `BOARD_SECTIONS` rebuilds existing built boards
-  once). REST `_alias_edits` aliases hidden task keys inside `["team_seat_tasks"]` and redacts
-  `"multi_step"` from `workflow_modes` whenever hidden tasks are present, `analyze_team`
-  sanitizes seat names, identity fields, and labels via shared
-  `leaderboard_workflows.safe_team_text` / `safe_team_labels` (dropping unsafe seat names,
-  private paths, and secret markers), and no part holds `startup_error`, `trajectory_path`, or
-  `trace_digest`.
+  once). REST `_alias_edits` aliases hidden task keys inside `["team_seat_tasks"]`, strips
+  hidden tasks' `has_steps` flags in `["tasks"]`, and redacts `"multi_step"` from
+  `workflow_modes` unless a visible task carries `has_steps`; `analyze_team` sanitizes seat
+  names, identity fields, and labels via shared `leaderboard_workflows.safe_team_text` /
+  `safe_team_labels` (dropping unsafe seat names, private paths, and secret markers), and no
+  part holds `startup_error`, `trajectory_path`, or `trace_digest`.
 
 Neither is part of the document. `document_parts` leaves the values parts out of every
 document read, and `assemble` and `assemble_text` drop both. `_stored_digests` does list the values

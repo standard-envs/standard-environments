@@ -153,8 +153,8 @@ def _tool_mix(row: Mapping[str, Any]) -> dict[str, float] | None:
     return mix or None
 
 
-#: Numeric metric specs shared across seats, roles, and workflow steps.
-_ACTOR_NUM_SPECS: tuple[tuple[str, int], ...] = (
+#: Numeric metric specs formatted on seat rollups.
+_SEAT_NUM_SPECS: tuple[tuple[str, int], ...] = (
     ("turns_mean", 2),
     ("llm_calls_mean", 2),
     ("truncated_turns_mean", 3),
@@ -187,9 +187,6 @@ _ACTOR_NUM_SPECS: tuple[tuple[str, int], ...] = (
     ("priced_calls", 0),
     ("total_calls", 0),
     ("tool_errors_total", 0),
-)
-#: Extra numeric metric specs present on seat and role rollups.
-_SEAT_EXTRA_NUM_SPECS: tuple[tuple[str, int], ...] = (
     ("assignment_count_mean", 3),
     ("n_steps_mean", 2),
     ("uncached_input_tokens_mean", 0),
@@ -202,36 +199,7 @@ _SEAT_EXTRA_NUM_SPECS: tuple[tuple[str, int], ...] = (
     ("team_reward_mean", 6),
     ("unpriced_requests_total", 0),
 )
-_ACTOR_INT_KEYS = ("ttft_trials",)
-
-
-def _actor_fields(
-    row: Mapping[str, Any],
-    trial_count: int,
-    extra_nums: Sequence[tuple[str, int]] = (),
-    extra_ints: Sequence[str] = (),
-) -> dict[str, Any]:
-    """Extract shared numeric, count, cost-coverage, and tool-mix fields."""
-    cost_priced_trials = _int(row.get("cost_priced_trials"))
-    known_cost_trials = (
-        _int(row["known_cost_trials"])
-        if "known_cost_trials" in row
-        else max(cost_priced_trials, _int(row.get("estimated_cost_trials")))
-    )
-    unmeasured_call_trials = _int(row.get("unmeasured_call_trials"))
-    return {
-        "cost_priced_trials": cost_priced_trials,
-        "cost_coverage": _coverage(
-            row.get("priced_calls"),
-            row.get("total_calls"),
-            known_cost_trials,
-            trial_count,
-            unmeasured_call_trials,
-        ),
-        "tool_mix": _tool_mix(row),
-        **{key: _int(row.get(key)) for key in (*_ACTOR_INT_KEYS, *extra_ints)},
-        **{key: _num(row.get(key), d) for key, d in (*_ACTOR_NUM_SPECS, *extra_nums)},
-    }
+_SEAT_INT_KEYS = ("ttft_trials", "estimated_cost_trials")
 
 
 def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -239,6 +207,12 @@ def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
     seat_trials = _int(row.get("seat_trials"))
     scored_trials = _int(row.get("scored_trials"))
     assigned_trials = _int(row.get("assigned_trials"))
+    cost_priced_trials = _int(row.get("cost_priced_trials"))
+    known_cost_trials = (
+        _int(row["known_cost_trials"])
+        if "known_cost_trials" in row
+        else max(cost_priced_trials, _int(row.get("estimated_cost_trials")))
+    )
     return {
         "seat_trials": seat_trials,
         "scored_trials": scored_trials,
@@ -257,12 +231,17 @@ def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
         "assignment_rate": (
             round(assigned_trials / seat_trials, 4) if seat_trials else None
         ),
-        **_actor_fields(
-            row,
+        "cost_priced_trials": cost_priced_trials,
+        "cost_coverage": _coverage(
+            row.get("priced_calls"),
+            row.get("total_calls"),
+            known_cost_trials,
             scored_trials,
-            _SEAT_EXTRA_NUM_SPECS,
-            ("estimated_cost_trials",),
+            _int(row.get("unmeasured_call_trials")),
         ),
+        "tool_mix": _tool_mix(row),
+        **{key: _int(row.get(key)) for key in _SEAT_INT_KEYS},
+        **{key: _num(row.get(key), d) for key, d in _SEAT_NUM_SPECS},
     }
 
 

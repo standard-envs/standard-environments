@@ -336,6 +336,7 @@ async def test_declared_multistep_tasks_preserve_multi_step_mode_without_phases(
     )
     assert single_doc is not None
     assert single_doc["workflow_modes"] == ["single", "multi_step"]
+    assert single_doc["tasks"][0]["has_steps"] is True
     assert "workflow_steps" not in single_doc
 
 
