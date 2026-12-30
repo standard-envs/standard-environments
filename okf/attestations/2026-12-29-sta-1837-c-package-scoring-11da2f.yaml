@@ -178,3 +178,9 @@
   kind: reread
   status: pass
   method: "Compared ADR-0113 decisions 1 and 2 and the team guide passages with the llms.txt handler, renderLlmsTxt and the scoring blocks in Runs, Analyze and Read a trial. Did not review the editor or run a site build."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T21:34:18.521364Z"
+  kind: reread
+  status: pass
+  method: "Compared the round identity decision with ROUND_EXCLUDED_PATHS, ROUND_OPTIONAL_KEYS, round_identity_document, round_identity_digest, round_identity_sql and the dataset, benchmark and public row uses of round_model_parameters. Did not verify launch controls, campaign fingerprints or migration counts."
