@@ -123,6 +123,58 @@ class StoredBenchmarkRoundRow(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
+class PublicBenchmarkRounds(Base):
+    """A complete signed-in answer and the private snapshot that authorized it."""
+
+    __tablename__ = "public_benchmark_rounds"
+
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text)
+    page_version: Mapped[UUID] = mapped_column(
+        sa.Uuid, server_default=sa.text("gen_random_uuid()")
+    )
+    answer: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    generation: Mapped[int] = mapped_column(sa.BigInteger)
+    computed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    request_seq: Mapped[int] = mapped_column(sa.BigInteger)
+
+
+class PublicBenchmarkRoundAsk(Base):
+    """The outstanding request for a benchmark, replaced even on a second withdrawal."""
+
+    __tablename__ = "public_benchmark_round_asks"
+
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    request_seq: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(cycle=False))
+
+
+class PublicBenchmarkRoundWatch(Base):
+    """An input whose change requires a new answer, including after a denial."""
+
+    __tablename__ = "public_benchmark_round_watches"
+    __table_args__ = (
+        sa.Index(
+            "ix_public_benchmark_round_source", "kind", "source_id", "benchmark_id"
+        ),
+    )
+
+    benchmark_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    kind: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
+class PublicBenchmarkRoundPending(Base):
+    """A source endpoint awaiting the transaction's pass-3 withdrawal."""
+
+    __tablename__ = "public_benchmark_round_pending"
+
+    txid: Mapped[int] = mapped_column(
+        Xid8(), primary_key=True, server_default=sa.text("pg_current_xact_id()")
+    )
+    kind: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
 class StoredDatasetRounds(Base):
     """The header of a dataset's stored leaderboard rows: the member tasks and trials
     they depend on, and the board id its marks and board parts are keyed by."""

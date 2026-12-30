@@ -33,6 +33,7 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
     CustomBenchmarkRoundRead,
+    CustomBenchmarkRoundsPage,
     CustomBenchmarkUnattributedFailuresRead,
     LeaderboardComparisonGroup,
 )
@@ -64,6 +65,10 @@ from ge_api.services.run_group_visibility import (
     viewer_statement,
 )
 from ge_api.services.score_state import scores_state
+from ge_api.services.stored_leaderboard import (
+    StoredCoverage,
+    viewer_may_read_stored_page,
+)
 from ge_api.services.task_access import QueryViewer, is_live_public, public_task
 from ge_core.ports.identity import Principal
 
@@ -79,6 +84,21 @@ class CustomBenchmarkRounds:
     #: finished eligible trial this read covers that the stored page lacks.
     updating: bool = False
     stale: bool = False
+
+    def page(
+        self, benchmark_id: UUID, limit: int | None, offset: int
+    ) -> CustomBenchmarkRoundsPage:
+        """Serialize a window or the entire answer, including an empty first page."""
+        return CustomBenchmarkRoundsPage(
+            items=self.rows,
+            total=self.total,
+            limit=max(1, self.total) if limit is None else limit,
+            offset=offset,
+            benchmark_id=benchmark_id,
+            unattributed_failures=self.unattributed,
+            scores_updating=self.updating,
+            scores_stale=self.stale,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -495,12 +515,65 @@ class HeldRounds:
         return tuple(task for task in self.task_ids if task not in counted)
 
 
+async def checked_stored_rounds(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    limit: int | None,
+    offset: int = 0,
+    group_id: UUID | None = None,
+) -> tuple[HeldRounds, CustomBenchmarkRoundsPage] | str:
+    """Return the snapshot answer or the reason to read live."""
+    header = await session.get(StoredBenchmarkRounds, benchmark.benchmark_id)
+    if header is None:
+        return "rounds_missing"
+    held = HeldRounds.capture(header)
+    coverage = StoredCoverage(
+        header.trial_ids,
+        header.run_group_ids,
+        header.named_run_group_ids,
+        await held.tasks_for_access(session, benchmark),
+        held.page_trial_ids,
+    )
+    if not await viewer_may_read_stored_page(session, principal, benchmark, coverage):
+        return "rounds_viewer"
+    rounds = await stored_rounds_page(
+        session,
+        held,
+        principal=principal,
+        limit=limit,
+        offset=offset,
+        group_id=group_id,
+    )
+    if rounds is None:
+        return "rounds_raced"
+    return held, rounds.page(held.benchmark_id, limit, offset)
+
+
+async def public_rounds_answer(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> tuple[HeldRounds, dict[str, Any]] | None:
+    """Check the signed-in audience in the caller's repeatable snapshot."""
+    from ge_api.services.board_keys import _stand_ins
+    from ge_api.services.task_keys import SIGNED_IN_KEY
+
+    if not is_live_public(benchmark):
+        return None
+    viewer = next(p for p, key in _stand_ins() if key == SIGNED_IN_KEY)
+    answer = await checked_stored_rounds(session, benchmark, viewer, limit=None)
+    if isinstance(answer, str):
+        return None
+    held, page = answer
+    return held, page.model_dump(mode="json")
+
+
 async def stored_rounds_page(
     session: AsyncSession,
     header: HeldRounds,
     *,
     principal: Principal,
-    limit: int,
+    limit: int | None,
     offset: int,
     group_id: UUID | None = None,
 ) -> CustomBenchmarkRounds | None:
@@ -603,6 +676,8 @@ async def stored_rounds_page(
     ).one_or_none()
     if header_row is None:
         return None
+    if limit is None and not isinstance(header_row.unattributed_failures, list):
+        return None
     ranked = set(header_row.ranked_ids or [])
     try:
         rows = [
@@ -614,6 +689,8 @@ async def stored_rounds_page(
             for raw in header_row.unattributed_failures
         ]
     except ValidationError:
+        return None
+    if limit is None and len(rows) != header_row.total:
         return None
     shown = {row.group_id for row in rows}
     failures = [

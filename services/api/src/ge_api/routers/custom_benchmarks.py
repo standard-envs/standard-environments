@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark, RunGroup, StoredBenchmarkRounds
+from ge_api.db.tables import CustomBenchmark, RunGroup
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
@@ -105,9 +105,8 @@ from ge_api.services.custom_benchmark_leaderboard import (
 )
 from ge_api.services.custom_benchmark_reads import benchmark_read
 from ge_api.services.custom_benchmark_run_scores import (
-    HeldRounds,
+    checked_stored_rounds,
     custom_benchmark_rounds,
-    stored_rounds_page,
 )
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
@@ -148,12 +147,10 @@ from ge_api.services.round_completion import (
 )
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import (
-    StoredCoverage,
     benchmark_opening_group,
     benchmark_read_evidence,
     reads_live,
     stored_groups_summary,
-    viewer_may_read_stored_page,
 )
 from ge_api.services.task_reads import (
     attach_fork_origin,
@@ -689,7 +686,7 @@ async def list_benchmark_rounds(
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CustomBenchmarkRoundsPage:
-    """Scored rounds of the owner's run groups, complete first; others get 404."""
+    """Scored rounds of a readable benchmark, complete first."""
     await session.execute(
         sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
     )
@@ -698,61 +695,16 @@ async def list_benchmark_rounds(
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    header = await session.get(StoredBenchmarkRounds, benchmark_id)
-    covered = False
-    rounds = None
-    if header is not None:
-        held = HeldRounds.capture(header)
-        covered = await viewer_may_read_stored_page(
-            session,
-            principal,
-            row.benchmark,
-            StoredCoverage(
-                header.trial_ids,
-                header.run_group_ids,
-                header.named_run_group_ids,
-                await held.tasks_for_access(session, row.benchmark),
-                held.page_trial_ids,
-            ),
-        )
-        if covered:
-            rounds = await stored_rounds_page(
-                session,
-                held,
-                principal=principal,
-                limit=limit,
-                offset=offset,
-                group_id=group_id,
-            )
-    if rounds is None:
-        # A covered viewer with no page: the stored generation moved mid-read, or its
-        # payload failed validation (`stored_rounds_page` returns None for both).
-        reads_live(
-            ("benchmark", benchmark_id),
-            "rounds_missing"
-            if header is None
-            else "rounds_raced"
-            if covered
-            else "rounds_viewer",
-        )
-        rounds = await custom_benchmark_rounds(
-            session,
-            row.benchmark,
-            principal,
-            limit=limit,
-            offset=offset,
-            group_id=group_id,
-        )
-    return CustomBenchmarkRoundsPage(
-        items=rounds.rows,
-        total=rounds.total,
-        limit=limit,
-        offset=offset,
-        benchmark_id=benchmark_id,
-        unattributed_failures=rounds.unattributed,
-        scores_updating=rounds.updating,
-        scores_stale=rounds.stale,
+    answer = await checked_stored_rounds(
+        session, row.benchmark, principal, limit=limit, offset=offset, group_id=group_id
     )
+    if not isinstance(answer, str):
+        return answer[1]
+    reads_live(("benchmark", benchmark_id), answer)
+    rounds = await custom_benchmark_rounds(
+        session, row.benchmark, principal, limit=limit, offset=offset, group_id=group_id
+    )
+    return rounds.page(benchmark_id, limit, offset)
 
 
 @router.put(

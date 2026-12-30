@@ -2126,7 +2126,9 @@ on the exact bytes. `private_group_scope` in
 owner's run groups of one custom benchmark (or the signed-in stranger's scope,
 `shared_group(None)` plus anchored non-direct trial lineage checks, when the benchmark
 is live and published, STA-1036..1039) and the group id as the pool, so a private
-round is one group's attempt at one target and is computed on read, never registered.
+round is one group's attempt at one target. The GET tries `checked_stored_rounds`
+before scoring live. The public whole-page read shares the stored check
+([ADR-0126](../adrs/adr-0126-public-custom-benchmark-rounds.md)).
 `eligible_round_trials(scope, ungraded=True)` returns the same scope's errored trials
 for the error rate. The aggregate columns shared by both consumers live in
 `round_score_columns`; see `okf/datasets/custom-benchmarks.md` for the metrics.
