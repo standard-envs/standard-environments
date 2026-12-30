@@ -11,4 +11,4 @@
   kind: reread
   status: pass
   method: "Read docs-authoring.md lines 85-109 against billing.json billing-checkout-p and test_docs_seed_content.py test_billing_guide_is_a_customer_faq_without_internal_rates. The rest of the note was not re-read."
-  details: "Billing paragraph now says the guide has no link for managing saved cards (STA-1925)."
+  details: "Billing paragraph lists the owner-only card top-up, the $5 minimum, the popup and the Stripe Checkout fallback, matching billing-checkout-p."
