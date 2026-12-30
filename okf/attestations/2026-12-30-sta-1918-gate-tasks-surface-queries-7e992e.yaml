@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read all 79 lines of adr-0072-evaluations-sidebar-navigation.md (after rebase onto 1174abdf2) against web/src/app/(app)/tasks/tasks-surface.tsx and web/src/data/hooks.ts (useOwnTaskRows and useInfiniteOwnTaskRows enabled parameter)."
-  details: "STA-1918: Documented that useInfiniteOwnTaskRows, useOwnTaskRows, and useCustomBenchmarks are enabled only on benchmarks and tasks (plus task/fork rows while picked.size > 0) so inactive /tasks sections do not issue those REST reads on cold load."
+  details: "STA-1918: Documented that useInfiniteOwnTaskRows, useOwnTaskRows, and useCustomBenchmarks are enabled only on benchmarks and tasks (plus task/fork rows while picked.size > 0), and that their sidebar counts render only while enabled, so inactive /tasks sections neither issue those REST reads on cold load nor show stale cached counts."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "agent4/sta-1918-gate-tasks-surface-queries"
   at: "2026-12-30T00:32:30.795083Z"

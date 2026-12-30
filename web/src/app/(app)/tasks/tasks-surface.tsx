@@ -273,8 +273,8 @@ function IdentityTasksSurface({
     /** Prevent a late redirect after unmount. */ () => benchmarkController.current?.abort(), []);
 
   const sectionCounts: Record<CoreTasksSection, number | undefined> = {
-    benchmarks: benchmarks.data?.length,
-    tasks: tasksQuery.data?.total,
+    benchmarks: needsBenchmarks ? benchmarks.data?.length : undefined,
+    tasks: needsTasks ? tasksQuery.data?.total : undefined,
     evals: undefined,
     "eval-library": undefined,
     workflows: undefined,

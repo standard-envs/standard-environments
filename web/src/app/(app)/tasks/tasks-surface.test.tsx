@@ -675,21 +675,96 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.getByText("3 tasks · 1 fork")).toBeInTheDocument();
   });
 
-  it("keeps task and fork reads live on workflows while tasks are picked without refetching custom benchmarks", async () => {
-    let runnable = true;
+  it("hides cached task and benchmark counts on inactive sections and refreshes on return", async () => {
+    let taskTotal = 2;
+    let benchmarkList = [
+      customBenchmark({ benchmarkId: "b-1", name: "Suite A" }),
+      customBenchmark({ benchmarkId: "b-2", name: "Suite B" }),
+    ];
     const tasksSpy = mockTaskLists(() => ({
       ...EMPTY_PAGE,
-      total: 1,
-      items: [
-        ownTask({
-          id: "t-1",
-          title: "Selected task",
-          runReadiness: runnable
-            ? { runnable: true, admission: "ok", reason: null }
-            : { runnable: false, admission: "blocked", reason: "No bundle" },
-        }),
-      ],
+      total: taskTotal,
+      items: [ownTask({ id: "t-1", title: "Authored task" })],
     }));
+    const benchmarksSpy = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockImplementation(
+      async () => benchmarkList,
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    });
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="tasks" />
+      </QueryClientProvider>,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Hub sections" });
+    expect(await within(within(nav).getByRole("link", { name: /Tasks/ })).findByText("2")).toBeVisible();
+    expect(await within(within(nav).getByRole("link", { name: /My benchmarks/ })).findByText("2")).toBeVisible();
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="workflows" />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    tasksSpy.mockClear();
+    benchmarksSpy.mockClear();
+    taskTotal = 1;
+    benchmarkList = [customBenchmark({ benchmarkId: "b-1", name: "Suite A" })];
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["tasks", identityStore.PRESETS.contributor.userId] });
+      await client.invalidateQueries({ queryKey: ["custom-benchmarks", identityStore.PRESETS.contributor.userId] });
+    });
+
+    expect(within(nav).getByRole("link", { name: "Tasks" })).not.toHaveTextContent(/\d/);
+    expect(within(nav).getByRole("link", { name: "My benchmarks" })).not.toHaveTextContent(/\d/);
+    expect(tasksSpy).not.toHaveBeenCalled();
+    expect(benchmarksSpy).not.toHaveBeenCalled();
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <TasksSurface section="tasks" />
+      </QueryClientProvider>,
+    );
+    expect(await within(within(nav).getByRole("link", { name: /Tasks/ })).findByText("1")).toBeVisible();
+    expect(await within(within(nav).getByRole("link", { name: /My benchmarks/ })).findByText("1")).toBeVisible();
+  });
+
+  it("keeps task and fork reads live on workflows while tasks are picked without refetching custom benchmarks", async () => {
+    let taskRunnable = true;
+    let forkRunnable = true;
+    const tasksSpy = mockTaskLists(
+      () => ({
+        ...EMPTY_PAGE,
+        total: 1,
+        items: [
+          ownTask({
+            id: "t-1",
+            title: "Selected task",
+            runReadiness: taskRunnable
+              ? { runnable: true, admission: "ok", reason: null }
+              : { runnable: false, admission: "blocked", reason: "No bundle" },
+          }),
+        ],
+      }),
+      async () => ({
+        ...EMPTY_PAGE,
+        total: 1,
+        items: [
+          ownTask({
+            id: "f-1",
+            title: "Selected fork",
+            provenance: "benchmark_reference",
+            runReadiness: forkRunnable
+              ? { runnable: true, admission: "ok", reason: null }
+              : { runnable: false, admission: "blocked", reason: "No bundle" },
+          }),
+        ],
+      }),
+    );
     const benchmarksSpy = vi.mocked(customBenchmarksApi.fetchCustomBenchmarks);
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
@@ -703,7 +778,9 @@ describe("TasksSurface sidebar and category views", () => {
     );
 
     await user.click(await screen.findByRole("checkbox", { name: "Select Selected task" }));
-    expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("1 task version");
+    await user.click(screen.getByRole("tab", { name: /Forks 1/ }));
+    await user.click(await screen.findByRole("checkbox", { name: "Select Selected fork" }));
+    expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("2 task versions");
 
     view.rerender(
       <QueryClientProvider client={client}>
@@ -713,16 +790,24 @@ describe("TasksSurface sidebar and category views", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     tasksSpy.mockClear();
     benchmarksSpy.mockClear();
-    runnable = false;
 
+    forkRunnable = false;
     await act(async () => {
       await client.invalidateQueries();
     });
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("1 task version"),
+    );
+    expect(tasksSpy.mock.calls.some(([query]) => query.forked === true)).toBe(true);
 
+    taskRunnable = false;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
     await waitFor(() =>
       expect(screen.getByRole("region", { name: "Run selection" })).toHaveTextContent("0 task versions"),
     );
-    expect(tasksSpy).toHaveBeenCalled();
+    expect(tasksSpy.mock.calls.some(([query]) => !query.forked)).toBe(true);
     expect(benchmarksSpy).not.toHaveBeenCalled();
   });
 
