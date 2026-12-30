@@ -147,3 +147,26 @@ test('an evidence part is not given through another page version\'s or another b
   db.prepare('INSERT INTO "analyzePageKeys" VALUES (?, ?, ?)').run(OPEN, OLD, 'user:viewer');
   assert.deepEqual(await evidenced(delegate, VIEWER, OLD), [OPEN]);
 });
+
+test('batch evidence follows the last matching page key and agrees with single reads', async () => {
+  const {db, delegate} = replica();
+  const args = {page: {benchmarkId: OWN}, boardId: OWN, pageId: OWN};
+  const parts = [evidence(OWN), JSON.stringify(['pageEvidence', OWN, 'second'])];
+  db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(OWN, parts[1], 'd', '[]');
+  db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(OWN, JSON.stringify(['pageEvidence', OWN, 'third']), 'd', '[]');
+  db.prepare('INSERT INTO "analyzePageKeys" VALUES (?, ?, ?)').run(OPEN, OWN, 'user:viewer');
+  db.prepare('INSERT INTO "analyzePageKeys" VALUES (?, ?, ?)').run(OWN, OLD, 'user:viewer');
+  const keys = [...VIEWER, `bench:${OWN}`];
+  /** Names visible to this viewer for the requested rows. */
+  const batch = async (held?: string[]) => (await read(delegate, 'leaderboards.evidenceParts', {...args, parts}, held) as {part: string}[])
+    .map(row => row.part).sort();
+  const singles = await Promise.all(parts.map(part => read(delegate, 'leaderboards.evidence', {...args, part}, keys)));
+  assert.deepEqual(await batch(keys), (singles.flat() as {part: string}[]).map(row => row.part).sort());
+  assert.deepEqual(await batch(['audience:public']), []);
+  const remove = db.prepare('DELETE FROM "analyzePageKeys" WHERE "boardId" = ? AND "pageId" = ? AND "key" = ?');
+  remove.run(OWN, OWN, 'user:viewer');
+  assert.deepEqual(await batch(keys), [...parts].sort());
+  remove.run(OWN, OWN, `bench:${OWN}`);
+  assert.deepEqual(await batch(keys), []);
+  assert.deepEqual(await batch(), [...parts].sort());
+});

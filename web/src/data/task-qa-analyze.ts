@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { qaRequest, type QaAnalyzeSelection, type QaContext } from "./task-qa-client";
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
-import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary, pageGroupId, type BenchmarkLeaderboardPage } from "./custom-benchmark-leaderboard";
+import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary, pageGroupId, type BenchmarkLeaderboardPage, type BenchmarkLeaderboardRow } from "./custom-benchmark-leaderboard";
 import { fetchEveryModelGroup, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "./leaderboard-model-groups";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
@@ -133,7 +133,12 @@ function selectedTrials(page: BenchmarkLeaderboardPage | ModelGroupPage | undefi
   // A Model groups page repeats its unfinished groups in `incomplete`; one not run yet stays selected and adds no attempts.
   const rows = models ? (page as ModelGroupPage).items.filter(row => selection.candidate_ids.includes(GROUPING_ROWS.models.rowId(row.model_group_id)))
     : [...page.items, ...page.incomplete].filter(row => selection.candidate_ids.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)));
-  if (rows.length !== selection.candidate_ids.length || rows.some(row => (!models && !row.evidence.length)
+  return trialsForRows(rows, selection.candidate_ids, models);
+}
+
+/** Refuse a partial handoff. A saved Model group can be selected before its first run. */
+export function trialsForRows(rows: BenchmarkLeaderboardRow[], ids: readonly string[], models = false) {
+  if (rows.length !== ids.length || rows.some(row => (!models && !row.evidence.length)
     || (row.evidence_count !== undefined && row.evidence_count !== row.evidence.length))) return;
   return rows.flatMap(row => row.evidence.map(trial => trial.trial_id));
 }

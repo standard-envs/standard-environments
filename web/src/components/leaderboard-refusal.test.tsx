@@ -12,7 +12,7 @@ import { ID, page as modelPage, settings, SETUP } from "./leaderboard-model-grou
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "owner", role: "contributor", canReview: false } }) }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
+vi.mock("@/lib/zero-reads", () => ({ useZeroRows: () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
   page: (args: unknown) => args, datasetPage: (args: unknown) => args, modelPage: (args: unknown) => args, datasetModelPage: (args: unknown) => args,
 } } }));
 

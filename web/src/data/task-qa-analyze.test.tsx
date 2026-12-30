@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as leaderboard from "./custom-benchmark-leaderboard";
-import { deferQaAnalyzeSelection, rememberQaAnalyzeSelection, useQaAnalyzeSelection } from "./task-qa-analyze";
+import { deferQaAnalyzeSelection, rememberQaAnalyzeSelection, trialsForRows, useQaAnalyzeSelection } from "./task-qa-analyze";
 import * as qa from "./task-qa-client";
 import groupPage from "./__fixtures__/code-review-leaderboard-group-page.json";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
@@ -26,6 +26,15 @@ function open(client = new QueryClient({ defaultOptions: { queries: { retry: fal
 
 beforeEach(() => { vi.spyOn(qa, "qaRequest").mockResolvedValue({ group_ids: ["run"] } as never); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+
+it("requires every picked Standard row and includes unfinished attempts in the trial set", () => {
+  const page = leaderboard.pageSchema.parse(groupPage);
+  const rows = [page.items[0], page.incomplete[0]];
+  const ids = rows.map(row => GROUPING_ROWS.standard.rowId(row.configuration_id));
+  expect(trialsForRows([rows[0]], ids)).toBeUndefined();
+  expect(trialsForRows([rows[0], {...rows[1], evidence_count: 3}], ids)).toBeUndefined();
+  expect(trialsForRows(rows, ids)).toEqual([...groupPage.items[0].evidence, ...groupPage.incomplete[0].evidence].map(item => item.trial_id));
+});
 
 it("accepts the rows of a group Analyze opened itself, sending the server no browser-only field", async () => {
   serve("first", "second");

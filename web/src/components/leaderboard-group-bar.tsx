@@ -10,6 +10,7 @@ import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import type { FacetFilters } from "@/lib/leaderboard-facets";
+import { useZeroLeaderboardEvidence, type EvidenceDemand } from "@/lib/zero-leaderboard-evidence";
 import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardStepFilters, useRememberLeaderboardSteps } from "@/lib/workflow-scope-url";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
@@ -22,9 +23,9 @@ import { GROUP_OWNERS, groupScopes, type GroupOwnerKind } from "@/data/leaderboa
 import { pageGroupId, type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
-// Review: only Analyze requests complete evidence; that read shares the selection,
+// Review: only Analyze requests evidence here; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], filters: requestedFilters, completeEvidence = false, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], filters: requestedFilters, evidence, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -39,8 +40,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   /** `column:asc|desc` items, first key first; empty keeps rank order. */
   sort?: readonly string[];
   filters?: FacetFilters;
-  /** Analyze derives its targets from every row's evidence. */
-  completeEvidence?: boolean;
+  /** Metrics names its picks, SE Analyze needs the full cut. */
+  evidence?: EvidenceDemand;
   keepComparisonFocus?: boolean;
   /** With no group in the link or remembered, open the first with a ranked row rather than the first saved. */
   openOnResults?: boolean;
@@ -103,7 +104,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   }
   const zeroPage = owner.zeroPage(benchmarkId, groupId, partitionId);
   const live = useZeroLeaderboardPage({ ...(zeroPage ?? { benchmarkId, groupId, partitionId }), revision, offset, sort, filters }, enabled && zeroPage !== null);
-  const needsFullPage = completeEvidence && !!live.page?.evidence_board_id;
+  const splitRead = evidence !== undefined && !!live.page?.evidence_board_id;
   // When the REST page last answered again, mirrored here as the summary below is declared before that page.
   const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
   const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
@@ -277,7 +278,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const drawnId = opening?.owner === ownerScope ? opening.id : undefined;
   // The checked first-position row can name the board before the catalog names the evidence GET. One that ranks
   // nothing waits for the catalog, which may open another group.
-  const split = enabled && ownerKind === "custom" && needsFullPage && navigationRestored && navigation.hydrated
+  const split = enabled && ownerKind === "custom" && splitRead && navigationRestored && navigation.hydrated
     && live.row?.pageId && "benchmarkId" in live.row && live.page && pageGroupId(live.page, live.row.groupId) === live.row.groupId
     && (live.page.partition_id ?? "") === live.row.partitionId && live.page.revision && !live.page.building && !live.page.source_unavailable
     && !groupsQuery.isError && !selectedGroup?.unavailable && (groupSettings ? selectedGroup?.group_id === live.row.groupId
@@ -286,30 +287,36 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   if (splitGroupId && effectiveGroupId === null && drawnId !== splitGroupId) setOpening({ owner: ownerScope, id: splitGroupId, named: false });
   const pageScope = groupScopes.page(ownerKey, effectiveGroupId ?? splitGroupId, partitionId);
   const pageRefused = useQueryScopeAccessRefused(pageScope);
+  const parts = useZeroLeaderboardEvidence(!summaryRefused && !pageRefused ? split : undefined, evidence, live.row);
+  const serving = Boolean(parts.pending || parts.complete || parts.selected);
+  // Keep the last loss in the REST and report keys even after the evidence returns.
+  const [lostAt, setLostAt] = useState(0);
+  if (parts.lostAt && parts.lostAt > lostAt) setLostAt(parts.lostAt);
+  const withdrawn = Math.max(live.freshAfter, lostAt);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
   const fullScope = JSON.stringify([devUserId, benchmarkId, ownerKind, effectiveGroupId, partitionId, revision, offset, orderKey, live.row?.pageId]);
   const [boundary, setBoundary] = useState({scope: "", freshAfter: 0});
-  if (needsFullPage && Number.isFinite(live.freshAfter) && (boundary.scope !== fullScope || boundary.freshAfter !== live.freshAfter)) {
-    setBoundary({scope: fullScope, freshAfter: live.freshAfter});
+  if (splitRead && Number.isFinite(withdrawn) && (boundary.scope !== fullScope || boundary.freshAfter !== withdrawn)) {
+    setBoundary({scope: fullScope, freshAfter: withdrawn});
   }
-  const unsettledFullPage = needsFullPage && !Number.isFinite(live.freshAfter);
-  let freshAfter = live.freshAfter;
+  const unsettledFullPage = splitRead && !Number.isFinite(live.freshAfter);
+  let freshAfter = withdrawn;
   if (unsettledFullPage) freshAfter = boundary.scope === fullScope ? boundary.freshAfter : 0;
   const scoreScope = { groupId: effectiveGroupId, partitionId, revision, freshAfter, filters };
   const dimensions = { ...scoreScope, offset, sort: sortKey };
-  const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
+  const restKey = splitRead ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
   const [unsettledAsked, setUnsettledAsked] = useState("");
   // Only a REST read shows a refused page again, so it runs whatever Zero holds and, once its group is known, whatever the list answers.
-  const restEnabled = enabled && (!summaryRefused || (pageRefused && effectiveGroupId !== null)) && navigationRestored && (effectiveGroupId !== null || !groupsQuery.isPending)
-    && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
-    && (!(owner.groupRequired || needsFullPage) || effectiveGroupId !== null);
+  const restEnabled = enabled && !serving && (!summaryRefused || (pageRefused && effectiveGroupId !== null)) && navigationRestored && (effectiveGroupId !== null || !groupsQuery.isPending)
+    && (splitRead ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
+    && (!(owner.groupRequired || splitRead) || effectiveGroupId !== null);
   const leaderboardSubject = liveSubject.leaderboard(benchmarkId);
   // A manual pick can arrive before Zero answers for the group Analyze opened, while its wait is still unused.
   const pickedOverOpening = navigation.groupId !== null && drawnId !== undefined;
   const readRest = useLeaderboardRestEnabled({
     key: hashKey(restKey), subject: leaderboardSubject, scope: JSON.stringify([ownerKey, openedLater]), enabled: restEnabled, hasRow: !!live.row,
-    eligible: !pickedOverOpening && live.coldNoRow && !needsFullPage && !pageRefused && !summaryRefused && revision === null && offset === 0 && sort.length <= 1,
+    eligible: !pickedOverOpening && live.coldNoRow && !splitRead && !pageRefused && !summaryRefused && revision === null && offset === 0 && sort.length <= 1,
   });
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
@@ -317,7 +324,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     enabled: readRest,
     queryKey: restKey,
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort, ...(filters && { filters }) }),
-    ...(needsFullPage ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
+    ...(splitRead ? {retry: false, refetchOnMount: false, refetchOnReconnect: false, refetchOnWindowFocus: false} : {}),
     // Review finding (public selector lost focus refresh) shown invalid: the summary already
     // opted out. Changed pages still refresh it; this branch keeps the public REST focus read.
     ...(revision === null && !keepComparisonFocus ? { refetchOnWindowFocus: false } : {}),
@@ -328,7 +335,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       const previousKey = previousQuery?.queryKey ?? [];
       const previousDimensions = previousKey[ownerKey.length] as typeof dimensions | undefined;
       const previousScope = { ...previousDimensions, offset: undefined, sort: undefined };
-      return !needsFullPage &&
+      return !splitRead &&
         previousKey.length === restKey.length &&
         partialMatchKey(previousKey, ownerKey) &&
         hashKey([previousScope]) === hashKey([scoreScope]) &&
@@ -348,7 +355,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     return /** Discard a queued latch for the old view. */ () => {active = false;};
   }, [unsettledFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
   useReadRefusedAgain(pageRefused && restEnabled, restQuery, live.row);
-  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage && !pageRefused);
+  useRestFollowsStoredRow(restKey, splitRead ? {...live, page: undefined} : live, revision, !serving && !unsettledFullPage && !pageRefused);
   const followPage = restEnabled && (revision === null ? !live.row : !!restQuery.data?.building);
   useLiveSubjects([followPage && leaderboardSubject], restKey);
   const events = useLiveEvents();
@@ -358,10 +365,11 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   }, [events, keepSubject]);
   // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
   // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.
-  // Refresh calls refetch even on a disabled query. Until the catalog names a split page, refresh the catalog.
-  const unnamedSplit = needsFullPage && effectiveGroupId === null;
-  const query = summaryRefused || unnamedSplit ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
-    : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
+  // A selected subset can finish the Metrics handoff but cannot supply SE Analyze targets.
+  const unnamedSplit = splitRead && effectiveGroupId === null;
+  const query = summaryRefused || (unnamedSplit && !parts.complete) || parts.pending || parts.selected
+    ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
+    : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), splitRead ? parts.complete : live.page, freshAfter, live.updatedAt, pageRefused);
   const zeroComparison = live.row && "groupId" in live.row ? JSON.stringify([live.row.groupId, live.row.partitionId]) : undefined;
   useRememberLeaderboardSteps(rememberSteps, query, summaryRefused || pageRefused || accessFailure(query.error) || (!query.data && live.withdrawnAt > 0), zeroComparison);
   const metricsPage = query.isPending && !summaryRefused && !pageRefused ? split : undefined;
@@ -379,8 +387,6 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   };
   /** Read the group list for a Refresh whose page read will not: a stored row keeps its stamp, a dataset's Refresh reads no page, and a first or failed page answer marks no change. */
   const refreshList = async () => {
-    // On an unnamed split, the custom Analyze page refresh already asks for the summary.
-    if (ownerKind === "custom" && unnamedSplit) return;
     if (live.updatedAt === undefined && ownerKind !== "dataset" && rest.seen && (await restQuery.refetch({ cancelRefetch: false })).isSuccess) return;
     await summaryRead.refetch();
   };
@@ -425,7 +431,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, filters, metricsPage, metricsGroupId: metricsPage ? splitGroupId : null, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, filters, metricsPage, readRest, selectedRows: parts.selected, covered: parts.covered, metricsGroupId: metricsPage ? splitGroupId : null, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live: {...live, freshAfter: withdrawn}, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

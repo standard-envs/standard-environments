@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
@@ -71,6 +71,21 @@ it("binds a split row to the authorized page version and board", () => {
   expect(out().evidence).toEqual([]);
   expect(out().evidenceRef).toEqual({page: {benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null},
     pageId: "00000000-0000-4000-8000-000000000001", boardId});
+});
+
+it("binds an incomplete row and a later cut to the replacement evidence version", () => {
+  const replica = pageReplica();
+  synced.zero = replica;
+  const input = {benchmarkId: PAGE_BENCHMARK, offset: 1};
+  const {result} = renderHook(() => useZeroLeaderboardPage(input));
+  const row = pageRow({benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null}, {calculation: 2});
+  act(() => replica.publish(() => ({...row, page: {...row.page, evidence_board_id: PAGE_BENCHMARK}})));
+  const page = result.current.page!;
+  expect(page.items.map(item => item.configuration_id)).toEqual([groupPage.items[1].configuration_id]);
+  for (const item of [page.items[0], page.incomplete[0]]) {
+    expect(item.evidence_ref).toMatchObject({boardId: PAGE_BENCHMARK, pageId: "00000000-0000-4000-8000-000000000002"});
+  }
+  expect(replica.requests).toHaveLength(1);
 });
 
 it("times a stored page's first rows from the row the replica delivers", () => {

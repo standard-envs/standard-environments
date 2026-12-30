@@ -2437,8 +2437,12 @@ incomplete row. An explicit choice, including Clear, overrides both defaults.
 A saved run selects its row in Metrics and stays in the URL for SE Analyze.
 With no group in the address and none remembered, a first group whose page ranks nothing waits
 for the group list, which may open another (STA-1240).
-The board supplies the export. SE Analyze and
-[Task QA](task-qa.md) still need the attempts behind the selected rows.
+The board supplies the export. For [Task QA](task-qa.md), Metrics reads
+the selected rows' attempts from the stored page or its evidence parts.
+A pick spanning pages waits for the missing rows. SE Analyze needs every
+ranked row on the current page and the incomplete rows to decide whether
+a run belongs to one row. Both reads use the page's keys, separate from
+the board's grants (STA-881).
 Opening from the split page lets the cold status read wait for the live
 subscription under [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 

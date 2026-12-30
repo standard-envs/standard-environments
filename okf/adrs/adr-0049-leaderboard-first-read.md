@@ -147,17 +147,26 @@ and board status twice.
 ## Standard Metrics on a custom benchmark (2026-12-22)
 
 When Zero delivers a page with separate trial evidence, the comparison reader
-can give Metrics the group, partition, lineup and score flags while the full
-page loads. Zero checks the viewer's key for that page version. Access to an
+can give Metrics the group, partition, lineup and score flags while trials
+load. Zero checks the viewer's key for that page version. Access to an
 Analyze board alone grants no access to the leaderboard page.
 
 With no group in the selection, Zero reads position zero. If that page ranks
 nothing, Metrics waits for the summary, which may open another group
 (STA-1240, below). With no partition, it reads the group's default. The stored page must match those choices or the
 explicit choices, and a conflicting group summary displaces it. A refusal of
-the summary or the named page also hides the early result. The evidence GET
+the summary or the named page also hides the early result. A fallback page GET
 still needs a group ID. Until the summary supplies it, Refresh asks for the
 summary. An unnamed GET would score the legacy comparison.
+
+On a usable stored page, Standard Analyze reads the missing trials through
+[`leaderboards.evidenceParts`](../architectures/zero-display-sync.md)
+([STA-881](https://linear.app/standard-environments/issue/STA-881), 2026-12-30).
+Metrics requests the rows selected for Task QA. SE Analyze requests the
+ranked page and its incomplete rows together, since a run can supply more
+than one row. Refresh still asks for the group list and skips the disabled
+page read. A missing or invalid batch or an expired wait lets the named
+REST page supply the trials.
 
 The default group's stored page names no group, so its row's group ID stands in
 ([STA-1501](https://linear.app/standard-environments/issue/STA-1501)). Until then
@@ -223,7 +232,7 @@ same stamp, still asks for one fresh read.
 With no group chosen, Analyze used to open the first saved group even when only
 a later one had results. The group list now also names the group to open
 ([STA-1240](https://linear.app/standard-environments/issue/STA-1240)), because
-the trial evidence already waits for that list to learn the first group's id. When the
+the fallback page read needs that list to learn the first group's id. When the
 first group has the results, or none has, the browser makes the same requests
 as before. When a later group has them, it reads that group's page. The opened
 group's first stored row counts as the page already read, so opening it asks
