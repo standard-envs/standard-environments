@@ -590,7 +590,7 @@ def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
     """Read result.json two directories down when the job holds no direct trials."""
     jobs = (("job-a", "openai/gpt-4.1-mini"), ("job-b", "openai/gpt-4o-mini"))
     for job, model in jobs:
-        trial = tmp_path / "harbor_parity" / job / f"{model}-trial"
+        trial = tmp_path / "harbor_parity" / job / "trial"
         trial.mkdir(parents=True)
         (trial / "result.json").write_text(
             _harbor_trial("paper_task_1", model, 1.0), encoding="utf-8"
