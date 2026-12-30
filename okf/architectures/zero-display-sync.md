@@ -887,9 +887,11 @@ the live share and membership checks. The browser filters by benchmark alone.
 `custom-benchmark-rounds-client.ts` accepts a page only with a version UUID, matching
 benchmark IDs, both freshness flags, offset zero, as many rows as the total and a limit
 of `max(1, total)`. `roundsFromZero` also requires the signed-in key.
-`authorizedRoundsFromZero` requires the priority, key and organization to agree: 1 with
-the viewer's user key, 2 with `audience:evidence`, 3 with this benchmark's share key, 4
-with the member key of the row's organization.
+`authorizedRoundsFromZero` also requires a key of the viewer's audience. A row with no
+organization needs the viewer's user key, `audience:evidence` or this benchmark's share
+key. A row with one needs that organization's member key. The query and the decoder take
+the first three from `roundKeys` in `services/zero/src/benchmark-flags.ts`. The priority
+orders the rows in the query, and the decoder does not check it.
 
 `useCustomBenchmarkRounds` opens both reads and takes a valid public page, then a valid
 authorized one. It reads REST once neither read is pending and neither gave a page: a

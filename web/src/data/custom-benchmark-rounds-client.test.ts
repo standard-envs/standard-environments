@@ -128,7 +128,7 @@ it("maps a whole versioned answer like REST and refuses incomplete pages", /** C
   }
 });
 
-it("maps each audience's answer like REST and refuses one stored for anyone else", /** The priority, key and organization must agree. */ async () => {
+it("maps each audience's answer like REST and refuses one stored for anyone else", /** The key and organization must agree; a stored priority only orders the rows. */ async () => {
   const answer = { ...roundsPageWire([roundWire()]), limit: 1, scores_stale: false, scores_updating: true };
   const organizationId = crypto.randomUUID();
   const grant = { benchmarkId: BENCHMARK_ID, pageVersion: crypto.randomUUID(), answer, organizationId: null };
@@ -141,11 +141,12 @@ it("maps each audience's answer like REST and refuses one stored for anyone else
   expect(rest).toMatchObject({ scoresUpdating: true, items: [{ score: 0.5 }] });
   for (const audience of audiences) {
     expect(authorizedRoundsFromZero("alice", BENCHMARK_ID.toUpperCase(), { ...grant, ...audience })).toEqual(rest);
+    expect(authorizedRoundsFromZero("alice", BENCHMARK_ID, { ...grant, ...audience, priority: 9 })).toEqual(rest);
   }
   const [own, , share, member] = audiences;
   for (const row of [
-    { ...own, key: "user:bob" }, { ...own, priority: 2 }, { ...own, organizationId }, { ...share, key: `bench:${GROUP_ID}` },
-    { ...member, organizationId: null }, { ...member, organizationId: GROUP_ID }, { ...member, priority: 5 }, { ...own, key: "audience:signed_in" },
+    { ...own, key: "user:bob" }, { ...own, organizationId }, { ...share, key: `bench:${GROUP_ID}` },
+    { ...member, organizationId: null }, { ...member, organizationId: GROUP_ID }, { ...own, key: "audience:signed_in" },
     { ...own, pageVersion: "old" }, { ...own, benchmarkId: GROUP_ID },
     { ...own, benchmarkId: GROUP_ID, answer: { ...answer, benchmark_id: GROUP_ID } }, { ...own, answer: { ...answer, total: 2 } }, { ...own, answer: { ...answer, scores_stale: undefined } },
   ]) {

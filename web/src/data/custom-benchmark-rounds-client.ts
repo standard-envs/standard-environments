@@ -1,4 +1,4 @@
-import { MEMBER_KEY } from "../../../services/zero/src/benchmark-flags";
+import { MEMBER_KEY, roundKeys } from "../../../services/zero/src/benchmark-flags";
 import { SIGNED_IN_KEY } from "../../../services/zero/src/queries";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { z } from "zod";
@@ -111,7 +111,7 @@ const grantSchema = z.object({
 });
 
 const authorizedGrantSchema = grantSchema.extend({
-  priority: z.number(),
+  // Review finding (accept an omitted `organizationId`): Zero sends SQL NULL as null (`fromSQLiteType`), so no row omits it.
   organizationId: z.uuid().nullable(),
 });
 
@@ -130,15 +130,13 @@ export function roundsFromZero(benchmarkId: string, row: unknown): CustomBenchma
   return data?.key === SIGNED_IN_KEY ? wholePage(benchmarkId, data) : undefined;
 }
 
-/** The page of one audience *viewer* belongs to: its owner, operators, sharees or members, by priority (ADR-0126). */
+/** The page of one audience *viewer* belongs to: its owner, operators, sharees or members (ADR-0126). */
 export function authorizedRoundsFromZero(viewer: string, benchmarkId: string, row: unknown): CustomBenchmarkRoundsPage | undefined {
   const { data } = authorizedGrantSchema.safeParse(row);
   if (!data) return undefined;
-  const { priority, organizationId } = data;
-  const keys: Record<number, string | undefined> = organizationId === null
-    ? { 1: `user:${viewer}`, 2: "audience:evidence", 3: `bench:${data.benchmarkId}` }
-    : { 4: `${MEMBER_KEY}${organizationId}` };
-  return keys[priority] === data.key ? wholePage(benchmarkId, data) : undefined;
+  const { own, share } = roundKeys(viewer, data.benchmarkId);
+  const keys = data.organizationId === null ? [...own, share] : [`${MEMBER_KEY}${data.organizationId}`];
+  return keys.includes(data.key) ? wholePage(benchmarkId, data) : undefined;
 }
 
 /** The benchmark's rounds, complete ones first, as `GET /custom-benchmarks/{id}/rounds`. */

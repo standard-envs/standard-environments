@@ -9,7 +9,7 @@ import {
   type Schema as ZeroSchema,
 } from '@rocicorp/zero';
 import {z} from 'zod';
-import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
+import {isAdminRole, MEMBER_KEY, roundKeys} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type CoreSchema, type Schema, type SyncContext} from './schema.ts';
 import {createExtraQueries} from './queries-extensions.ts';
@@ -542,10 +542,11 @@ function authorizedRoundRows(benchmarkId: string, {keys, userId}: SyncContext) {
   if (!keys) return rows;
   if (!userId) return rows.where(/** No viewer, no grant. */ ({or}) => or());
   const held = authorizedGrantKeys({ownerKind: 'benchmark', ownerId: benchmarkId}, keys)!;
-  const own = held.filter(/** The viewer's own page, or the operators'. */ key => key === `user:${userId}` || key === 'audience:evidence');
+  const audience = roundKeys(userId, benchmarkId);
+  const own = held.filter(/** The viewer's own page, or the operators'. */ key => audience.own.includes(key));
   // An operator holds no `bench_owner:` key, so this also keeps one who owns the benchmark off the member page.
   if (held.includes('audience:evidence')) return rows.where('key', 'IN', own);
-  const share = held.filter(/** This benchmark's share key. */ key => key === `bench:${benchmarkId}`);
+  const share = held.filter(/** This benchmark's share key. */ key => key === audience.share);
   const member = memberKeys(held);
   return rows.where(/** The viewer's own page, a live share's or a live membership's. */ ({or, and, cmp, exists}) => or(
     cmp('key', 'IN', own),
