@@ -2,7 +2,8 @@
 
 import { hashKey, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useLeaderboardRestEnabled, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { useZeroLeaderboardEvidence } from "@/lib/zero-leaderboard-evidence";
+import { hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
@@ -150,11 +151,22 @@ function roundCandidates(page: DatasetLeaderboardPage | null | undefined): Candi
 
 /** Read a Model groups lineup id saved before rows carried their group's id (`group:c` plus a prefix of
  *  that id without dashes, the board key `_config_keys` writes) as the one saved group it names. */
-function savedGroupRowId(id: string, rows: readonly Candidate[]) {
+function savedGroupRowId(id: string, rows: readonly string[]) {
   const prefix = /^group:c([0-9a-f]{8,})$/.exec(id)?.[1];
   if (!prefix) return id;
-  const named = rows.filter((row) => row.id.replace(/^group:/, "").replaceAll("-", "").startsWith(prefix));
-  return named.length === 1 ? named[0].id : id;
+  const named = rows.filter((row) => row.replace(/^group:/, "").replaceAll("-", "").startsWith(prefix));
+  return named.length === 1 ? named[0] : id;
+}
+
+/** Resolve a Model lineup against the entire setup before requesting trial details. */
+function modelPicks(page: ModelGroupPage, params: URLSearchParams) {
+  const { field, rowId } = GROUPING_ROWS.models;
+  if (!params.has(field)) {
+    const first = page.items.find(row => row.evidence_count ?? row.evidence.length);
+    return first ? [rowId(first.model_group_id)] : [];
+  }
+  const ids = page.items.map(row => rowId(row.model_group_id));
+  return boardRows(params.getAll(field).filter(Boolean).map(id => savedGroupRowId(id, ids)));
 }
 
 /** *named* as the baseline of the ticked *ids* when it is one of them, else *fallback*. */
@@ -708,17 +720,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "", ...(custom && shared ? { shared } : {}) };
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
-  const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
-  const modelPageKey = [...modelOwnerKey, "analyze-rows"];
-  // From the cache, as the read itself waits below for this status to allow the setup. The key names that setup: an
-  // owner keeps one per audience, edited in place.
-  // Review finding (removing a group from the setup starts the board over) shown invalid: Standard boards do the same, as the
-  // rows do not tell an edit from a lost right.
-  const modelScope = hashKey(modelPageKey);
-  // The replica's page, listed while it stands in for the first REST answer: a loss between the two counts too.
-  const [standIn, setStandIn] = useState<{ scope: string; page: ModelGroupPage }>();
-  // Review finding (a cache read does not subscribe) shown invalid: `modelPage` below observes this key, so each write renders again.
-  const modelLosses = useRowLosses(modelScope, client.getQueryData<ModelGroupPage>(modelPageKey) ?? (standIn?.scope === modelScope ? standIn.page : undefined));
+  const modelOwnerKey = useMemo(() => modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience),
+    [ownerKind, identity.userId, source.id, grouping.audience]);
+  const modelScope = hashKey([...modelOwnerKey, identity.role, settingsId]);
+  // Status decides whether the page is shown. Feed its loss check the page chosen below before committing the render.
+  const [listed, setListed] = useState<{ scope: string; page?: ModelGroupPage; lostAt: number }>();
+  const priorModel = listed?.scope === modelScope ? listed : undefined;
+  const modelLosses = useRowLosses(modelScope, priorModel?.page, priorModel?.lostAt);
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", modelLosses || undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
   // Ask for a refused setup's status again each time one of this owner's boards is stored: its own board is off the page, so nothing else asks.
@@ -734,22 +742,75 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
     canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), evidence, keepComparisonFocus, openOnResults: true, onCreateModelGroup: grouping.createModelGroup });
   const modelBoardShown = modelMetrics && modelRows;
+  const pageScope = modelGroupScopes.page(modelOwnerKey);
+  const storedRefused = useQueryScopeAccessRefused(pageScope);
+  const setupRefused = useQueryScopeAccessRefused(modelGroupScopes.summary(modelOwnerKey));
+  const syncModels = custom && modelRows && !!process.env.NEXT_PUBLIC_GE_ZERO_URL;
+  const liveModel = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: "benchmark", limit: Infinity }, syncModels);
+  // A 409 means a saved task is unavailable. A pending retry has no error of its own.
+  const [unavailableScope, setUnavailableScope] = useState<string>();
+  const unavailableRows = unavailableScope === modelScope;
+  const storedModel = useMemo(() => {
+    const page: ModelGroupPage | undefined = liveModel.page;
+    if (!page || storedRefused || setupRefused || unavailableRows || page.building || page.source_unavailable || !page.revision
+      || page.items.length !== page.total || new Set(page.items.map(row => row.model_group_id)).size !== page.total) return;
+    return { ...page, limit: Math.max(1, page.total) };
+  }, [liveModel.page, storedRefused, setupRefused, unavailableRows]);
+  const modelDemand = useMemo(() => storedModel && (modelMetrics ? modelPicks(storedModel, params) : "all"), [storedModel, modelMetrics, params]);
+  const parts = useZeroLeaderboardEvidence(storedModel, modelDemand, liveModel.row);
+  const selectedModels = Array.isArray(modelDemand) && parts.selected?.length === modelDemand.length ? parts.selected : undefined;
+  const servingModel = !!(parts.pending || parts.complete || selectedModels);
+  // A same-client reconnect retains its delivered page and the last finite withdrawal boundary.
+  const offline = !Number.isFinite(liveModel.freshAfter);
+  const [boundary, setBoundary] = useState({ scope: modelScope, at: 0, pageId: liveModel.row?.pageId });
+  const modelFresh = Math.max(boundary.scope === modelScope ? boundary.at : 0, parts.lostAt ?? 0, offline ? 0 : liveModel.freshAfter);
+  // A returning row asks for the refused page again. Keep its query key so it joins a retry already in flight.
+  const sameBoundary = boundary.scope === modelScope && boundary.at === modelFresh;
+  const pageId = storedRefused && sameBoundary ? boundary.pageId : liveModel.row?.pageId;
+  if (!sameBoundary || boundary.pageId !== pageId) setBoundary({ scope: modelScope, at: modelFresh, pageId });
+  const modelPageKey = custom
+    ? [...pageScope, { settingsId, role: identity.role, pageId, freshAfter: modelFresh }, settingsId ? "analyze-rows" : "no-setup"]
+    : [...modelOwnerKey, "analyze-rows"];
+  const restScope = hashKey(modelPageKey);
+  const [offlineRead, setOfflineRead] = useState("");
+  const answering = liveModel.fallbackReady || !!liveModel.row;
+  const fallback = !servingModel && !setupRefused && answering && (!offline || (!!storedModel && offlineRead !== restScope));
   // A summary cached by the Leaderboard tab enables this read at mount, so it too waits for the stream (ADR-0049).
-  const readModelRows = useLeaderboardRestEnabled({ key: hashKey(modelPageKey), subject: liveSubject.leaderboard(source.id),
-    scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
-  const modelPage = maskRefusedQueryResult(client, modelPageKey, useQuery({
+  const readModelRows = useLeaderboardRestEnabled({ key: restScope, subject: liveSubject.leaderboard(source.id),
+    scope: modelScope, selection: settingsId, enabled: modelRows && (!custom || fallback),
+    eligible: !storedRefused, hasRow: !!liveModel.row });
+  const restModel = maskRefusedQueryResult(client, modelPageKey, useQuery({
     queryKey: modelPageKey,
     queryFn: ({ signal }) => fetchEveryModelGroup(ownerKind, source.id, grouping.audience, signal),
-    enabled: readModelRows, refetchOnWindowFocus: false,
+    enabled: readModelRows, refetchOnWindowFocus: false, ...(offline ? { retry: false } : {}),
   }));
-  // Metrics opens from the setup's stored page while REST gathers its rows' trials, as Standard's `split` does;
-  // rows REST ever refused or failed, here or on the Leaderboard tab, wait for REST alone.
-  // Review finding (`modelPage.data` readers go empty while the board shows) shown invalid: Metrics reads it
-  // for the Task QA handoff, which must wait, and the group list's effort names, which waited before too.
-  const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
-  const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset", limit: Infinity },
-    modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
-  if (standIn?.page !== modelSplit) setStandIn(modelSplit && { scope: modelScope, page: modelSplit });
+  if (restModel.error instanceof CustomBenchmarkRequestError && restModel.error.status === 409) {
+    if (!unavailableRows) setUnavailableScope(modelScope);
+  } else if (unavailableRows && restModel.isSuccess && !restModel.isFetching) setUnavailableScope(undefined);
+  useEffect(/** Count an offline read after its observer starts, including one already in flight. */ () => {
+    let active = true;
+    queueMicrotask(/** Leave a replacement scope to its own read. */ () => {
+      if (!active) return;
+      if (!offline) setOfflineRead("");
+      else if (restModel.isFetching || restModel.data || restModel.error) setOfflineRead(restScope);
+    });
+    return /** Cancel a stale transition. */ () => { active = false; };
+  }, [offline, restScope, restModel.isFetching, restModel.data, restModel.error]);
+  useReadRefusedAgain(custom && readModelRows && storedRefused && !offline, restModel, liveModel.row);
+  useRestFollowsStoredRow(modelPageKey, { ...liveModel, page: undefined }, null, custom && readModelRows && !storedRefused && !offline);
+  let modelPage = restModel;
+  if (custom) {
+    if ((offline && !liveModel.row) || setupRefused || parts.pending || selectedModels) modelPage = hiddenResult<ModelGroupPage>(modelSummary);
+    else modelPage = pageReadResult<ModelGroupPage>(restModel, parts.complete, modelFresh, liveModel.updatedAt, storedRefused || unavailableRows);
+  }
+  // Datasets keep their temporary page while REST gathers the setup. Custom Metrics can finish from selected parts.
+  const showStored = modelBoardShown && modelPage.isPending && !parts.lostAt && !storedRefused && (servingModel || !restModel.errorUpdateCount);
+  const datasetSplit = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: "dataset", limit: Infinity }, !custom && showStored).page;
+  const modelSplit = showStored ? storedModel ?? datasetSplit : undefined;
+  const namedPage = modelPage.data ?? modelSplit;
+  if (listed?.scope !== modelScope || listed.page !== namedPage || listed.lostAt !== modelFresh) {
+    setListed({ scope: modelScope, page: namedPage, lostAt: modelFresh });
+  }
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
@@ -767,7 +828,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // case-folded repeats in a setup at every save route; production held 5 groups, 0 repeats, on 2026-11-03.
   // A board stored before `group_id` is matched by name through the model page, so the board draws once that page has loaded, from Zero or REST.
   const modelBoard = modelBoardShown && (modelPage.isSuccess || !!modelSplit);
-  const namedPage = modelPage.data ?? modelSplit;
   const modelBuild = rowsBuild({ data: namedPage, dataUpdatedAt: modelPage.dataUpdatedAt });
   const groupIds = useMemo(() => new Map((namedPage?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [namedPage]);
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
@@ -805,7 +865,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Stored rows name the lineup only: they hold no trials for Task QA or a launch.
   const lineupRows = useMemo(() => groupRows ?? (modelSplit && rowCandidates({ grouping: "models", page: modelSplit })), [groupRows, modelSplit]);
   const [refreshes, setRefreshes] = useState(0);
-  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, modelRows ? modelPage.data?.revision ?? null : null, refreshes]);
+  const reportFresh = modelRows ? modelFresh : group.live.freshAfter;
+  const comparisonKey = JSON.stringify([identity.userId, modelRows && modelScope, reportFresh, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, modelRows ? modelPage.data?.revision ?? null : null, refreshes]);
   const keptStored = custom && workspace === "analysis" && !modelRows && !modelDeciding ? group.metricsPage : undefined;
   const keptRows = useKeptRows(JSON.stringify([source.id, identity.role, group.offset, comparisonKey]), modelRows ? undefined : group.query.data, keptStored,
     group.query.isError || group.pageRefused || group.summaryRefused);
@@ -815,7 +876,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
-  const modelViewKey = JSON.stringify(["models", identity.userId, ownerKind, source.id, grouping.audience, modelSummary.data?.settings_id ?? null]);
+  const modelViewKey = JSON.stringify(["models", modelOwnerKey, identity.role, modelFresh, modelSummary.data?.settings_id ?? null]);
   const viewKey = modelRows ? modelViewKey : comparisonKey;
   // Review finding (PR 1260, live pages keep one pagesKey) does not apply: pages accumulate only
   // past one 50-row page, and production's largest group holds 20 run groups (2026-10-26).
@@ -833,7 +894,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     pages.set(rowsPage.offset, shown);
     setPaged({ key: pagesKey, shown, pages });
   }
-  const keepPages = !keptRows && paged.key === pagesKey && (groupRows || (rowsRead.isPending && !paged.pages.has(group.offset)));
+  const keepPages = !modelRows && !keptRows && paged.key === pagesKey && (groupRows || (rowsRead.isPending && !paged.pages.has(group.offset)));
   const flat = custom ? [...new Map([...(keepPages ? paged.pages.values() : []), currentPage ? shown : []].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const analyzeRows = custom && workspace === "analysis";
   // Metrics is the stored board on both kinds; a custom board's lineup is its group's rows.
@@ -851,7 +912,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
   /** A Model groups lineup's old ids as their groups' ids. */
-  const readRows = (ids: string[]) => modelRows && lineupRows ? ids.map((id) => savedGroupRowId(id, lineupRows)) : ids;
+  const readRows = (ids: string[]) => {
+    if (!modelRows || !lineupRows) return ids;
+    const known = lineupRows.map(row => row.id);
+    return ids.map(id => savedGroupRowId(id, known));
+  };
   /** The selection a lineup field's *ids* make, for the drawn page and a click alike. */
   const rowsNamed = (ids: string[]) => customBoard ? boardRows(readRows(ids)) : readRows(ids);
   const splitRows = split && [...split.items, ...split.incomplete].map((row) => GROUPING_ROWS.standard.rowId(row.configuration_id));
@@ -860,7 +925,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   let asked: string[];
   if (params.has(rowField)) asked = savedRows;
   else if (splitRows) asked = splitRows.slice(0, 1);
-  else if (modelSplit) asked = modelSplit.items.filter((row) => row.evidence_count ?? row.evidence.length).slice(0, 1).map((row) => GROUPING_ROWS.models.rowId(row.model_group_id));
+  else if (modelSplit) asked = modelPicks(modelSplit, params);
   else if (datasetCandidatesPending) asked = [];
   else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
   const selected = rowsNamed(asked);
@@ -939,13 +1004,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   useObserveQueryRefusals();
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
-    queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }),
+    queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: reportFresh, comparisonScope: comparisonKey }),
     queryFn: () => report(c, client, identity.userId, pickedFor(picked, c.id)),
     // The stored board reads no per-row report, and a row whose trials are loading has none to name yet.
     enabled: !boardWorkspace && !c.loading,
     // A new pick keeps this run's cached report only while no matching report for the run was refused.
     placeholderData: /** Retain the latest cached report unless this run's report scope was access-refused. */ () => {
-      const prefix = analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey });
+      const prefix = analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: reportFresh, comparisonScope: comparisonKey });
       if (isQueryScopeAccessRefused(client, { queryKey: prefix })) {
         return undefined;
       }
@@ -978,14 +1043,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Paging can leave a first-page pick selected. Only ranked rows move between cuts.
   const metricsOffset = split?.offset && split.items.some(row => selected.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)))
     ? split.offset : undefined;
-  const metricsPicks = split ? { grouping: "standard", group_id: standardGroup,
+  const standardPicks = split ? { grouping: "standard", group_id: standardGroup,
     partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, opened, metricsPage: group.live.row?.pageId, metricsOffset } : null;
-  const metricsTrials = metricsPicks && group.selectedRows ? trialsForRows(group.selectedRows, selected) : undefined;
+  const metricsPicks = custom && modelSplit ? { grouping: "models", group_id: null, partition_id: null,
+    revision: modelSplit.revision, candidate_ids: selected, analysis_ids: [] } : standardPicks;
+  const metricsRows = modelRows ? selectedModels : group.selectedRows;
+  const metricsTrials = metricsPicks && metricsRows ? trialsForRows(metricsRows, selected, modelRows) : undefined;
   const confirmed = metricsTrials ? metricsPicks : handoffRows;
   const handoff = confirmed ? JSON.stringify(confirmed) : null;
   const handoffTrials = JSON.stringify([...new Set(metricsTrials ?? available.flatMap((c) => c.trialIds ?? []))].sort());
-  const draft = metricsPicks && !metricsTrials ? JSON.stringify(metricsPicks)
-    : custom && modelSplit ? JSON.stringify({ grouping: "models", group_id: null, partition_id: null, revision: modelSplit.revision, candidate_ids: selected, analysis_ids: [] }) : null;
+  const draft = metricsPicks && !metricsTrials ? JSON.stringify(metricsPicks) : null;
   const reserved = useRef<{key: string; value?: string} | null>(null);
   useEffect(/** Reserve early picks for Task QA, then publish attempts only if this selection still owns the handoff. */ () => {
     if (draft) {
@@ -1124,8 +1191,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", standardGroup, group.partitionId]]);
   // Only the drawn board's reads refuse its cards' choices: the model setup's, or the Standard group's.
   // A model setup's rows settled on 409 refuse them too: its saved tasks are unavailable (ADR-0052).
-  const unavailableRows = modelPage.error instanceof CustomBenchmarkRequestError && modelPage.error.status === 409;
-  const modelRefused = refusal(modelSummary.error) || refusal(modelPage.error) || unavailableRows;
+  const modelRefused = (custom && (storedRefused || setupRefused)) || refusal(modelSummary.error) || refusal(modelPage.error) || unavailableRows;
   const choicesRefused = modelBoardShown ? modelRefused : group.summaryRefused || group.pageRefused || refusal(group.query.error);
   const comparisonId = params.get("comparison");
   const comparisonQueryKey = ["analyses", identity.userId, "comparison", comparisonId];
@@ -1142,7 +1208,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       audience={grouping.audience} canEdit={canEditGroups} isAdmin={capabilities.isAdmin} keepComparisonFocus={keepComparisonFocus}
       summary={refusal(modelSummary.error) ? undefined : modelSummary.data} refetchSummary={modelSummary.refetch}
       scopeUnavailable={!!modelSummary.data?.unavailable || modelRefused}
-      pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined}
+      pageScope={restScope} storedAt={liveModel.updatedAt} page={modelRows ? namedPage : undefined}
       createRequest={grouping.createRequest} onCreateTaken={grouping.takeCreateRequest} />}
     <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
@@ -1156,7 +1222,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
         if (showsStandardComparison && group.summaryRefused) void group.retry();
         else if (pageFailed) {
           if (group.query.isEnabled) void group.retry({ cancelRefetch: false });
-        } else if (!retryingPage && (!custom || modelRows || group.readRest)) void list.refetch();
+        } else if (!retryingPage && (!custom || (!modelRows && group.readRest))) void list.refetch();
         if (showsStandardComparison && !group.summaryRefused) void group.refreshList();
         void ownership.refresh?.();
         void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] });

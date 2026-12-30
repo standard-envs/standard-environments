@@ -1,0 +1,30 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-881-r5b"
+  at: "2026-12-30T13:13:32.523138Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze lineup paragraph and the corresponding guide block. Checked default groups, trial selection and Task QA reservations against BenchmarkAnalyze, useZeroLeaderboardEvidence and task-qa-analyze.ts. Other guide sections were outside this change."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-881-r5b"
+  at: "2026-12-30T13:13:34.017476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Model groups, modelPage, evidenceParts, Analyze selection and references to the edited architecture notes. Checked the references and comparison scope. Did not reread the remaining sections or rerun the historical experiment."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-881-r5b"
+  at: "2026-12-30T13:13:34.017476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Model groups, modelPage, evidenceParts, Analyze selection and references to the edited architecture notes. Checked the references and comparison scope. Did not reread the remaining sections or rerun the historical experiment."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-881-r5b"
+  at: "2026-12-30T13:13:34.017476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Model groups, modelPage, evidenceParts, Analyze selection and references to the edited architecture notes. Checked the references and comparison scope. Did not reread the remaining sections or rerun the historical experiment."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-881-r5b"
+  at: "2026-12-30T13:13:34.017476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Model groups, modelPage, evidenceParts, Analyze selection and references to the edited architecture notes. Checked the references and comparison scope. Did not reread the remaining sections or rerun the historical experiment."

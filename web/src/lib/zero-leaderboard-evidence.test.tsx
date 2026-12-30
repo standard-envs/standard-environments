@@ -102,3 +102,26 @@ it("retires a replaced digest under one stamp, falls back once and accepts the n
   act(() => sync.listeners[1]([parts[0]], "complete"));
   expect(result.current.selected).toBeUndefined();
 });
+
+it("reads a Model selection by saved id and requests an unfinished group once on the full page", async () => {
+  const ids = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
+  const modelRef = {...ref, page: {settingsId: boardId, owner: "benchmark" as const}};
+  const batch = parts.map((part, i) => ({...part, part: `["pageEvidence", "${pageId}", "${ids[i]}"]`}));
+  const items = page.items.map((row, i) => ({...row, model_group_id: ids[i], model_group_name: i ? "Late" : "Early",
+    evidence_ref: modelRef, evidence_part: batch[i].part}));
+  const setup = {...page, group_id: null, partition_id: null, items, incomplete: [items[1]]};
+  const {result, rerender} = renderHook((wanted: EvidenceDemand) => useZeroLeaderboardEvidence(setup, wanted),
+    {initialProps: [`group:${ids[1]}`] as EvidenceDemand, wrapper: ZeroReadProvider});
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({...modelRef, parts: [batch[1].part]});
+  act(() => sync.listeners[0]([batch[1]], "complete"));
+  expect(result.current.selected?.map(row => row.evidence)).toEqual([batch[1].content]);
+  rerender("all");
+  expect(sync.queries[1]).toEqual({...modelRef, parts: batch.map(row => row.part)});
+  act(() => sync.listeners[1]([...batch].reverse(), "complete"));
+  expect(result.current.complete?.items.map(row => row.evidence)).toEqual(full.items.map(row => row.evidence));
+  expect(result.current.complete?.incomplete[0].evidence).toEqual(batch[1].content);
+  act(() => sync.listeners[1]([batch[0], {...batch[1], digest: batch[0].digest}], "complete"));
+  expect(result.current.complete).toBeUndefined();
+  expect(result.current.lostAt).toBeGreaterThan(0);
+});

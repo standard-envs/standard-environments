@@ -616,9 +616,10 @@ still names a run picked before Metrics switched to whole rows, the browser
 compares that original pick and sends the row. The preview request omits the
 grouping preference, opening mark, URL pick, offset, page version and draft UUID.
 
-Model groups Metrics reserves its lineup the same way while its REST rows are
-pending (STA-1034). Before the viewer chooses, it reserves the first group with
-graded attempts. If Analyze closes first, Task QA reads every saved model group
+On a custom benchmark, Model groups Metrics uses the selected groups' trials
+from Zero when available (STA-881). It reserves the lineup while the trials
+load, defaulting to the first group with graded attempts.
+If Analyze closes first, Task QA reads every saved model group
 over REST, 500 to a page, keyed by the draft's UUID. A group on a later page
 therefore resolves as the first does. The revision and every reserved
 group must match, and each group's attempts must be complete. A group not run

@@ -34,7 +34,7 @@ const openEvidence: Parameters<typeof useZeroRows<Samples>>[1] = (zero, id) => {
       const samples: Samples[] = [];
       for (const {part, digest, count} of expected) {
         const row = byName.get(part);
-        if (row?.boardId !== ref.boardId || (digest != null && row.digest !== digest)) return listener([], result);
+        if (row?.boardId !== ref.boardId || (digest !== undefined && digest !== null && row.digest !== digest)) return listener([], result);
         const parsed = evidenceSchema.safeParse(row.content);
         if (!parsed.success || parsed.data.length !== count) return listener([], result);
         samples.push({part, evidence: parsed.data});
@@ -50,7 +50,7 @@ const openEvidence: Parameters<typeof useZeroRows<Samples>>[1] = (zero, id) => {
 const pickSamples = (row: Samples) => row;
 
 /** Restore one complete cut for Analyze or just the requested rows for the Metrics handoff. */
-export function useZeroLeaderboardEvidence(page: BenchmarkLeaderboardPage | undefined, demand?: EvidenceDemand, storedRow?: object) {
+export function useZeroLeaderboardEvidence<P extends BenchmarkLeaderboardPage>(page: P | undefined, demand?: EvidenceDemand, storedRow?: object) {
   const { identity } = useIdentity();
   const selection = JSON.stringify(demand);
   // A recut shares its source row. A replacement, including a same-stamp edit, retires every prior offset.
@@ -65,12 +65,15 @@ export function useZeroLeaderboardEvidence(page: BenchmarkLeaderboardPage | unde
     if (!page || !selection || (page.offset > 0 && !page.items.length)) return;
     const wanted: EvidenceDemand = JSON.parse(selection);
     const ranked = Array.isArray(wanted) ? [...visited.pages.values()].flatMap(cut => cut.items) : page.items;
-    const rows: Row[] = [...ranked, ...page.incomplete];
+    // Model groups already include every unfinished group in items.
+    const rows: Row[] = ranked.length && "model_group_id" in ranked[0] ? ranked : [...ranked, ...page.incomplete];
     const ref = rows[0]?.evidence_ref;
     const names = rows.flatMap(row => row.evidence_part ? [row.evidence_part] : []);
     if (names.length && (!ref || !evidencePartsArgs.safeParse({...ref, parts: names}).success || !rows.every(matchesRow))) return;
-    const selected = wanted === "all" ? rows : wanted === "first" ? rows.slice(0, 1)
-      : rows.filter(row => wanted.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)));
+    let selected = rows;
+    if (wanted === "first") selected = rows.slice(0, 1);
+    else if (wanted !== "all") selected = rows.filter(row => wanted.includes(row.model_group_id
+      ? GROUPING_ROWS.models.rowId(row.model_group_id) : GROUPING_ROWS.standard.rowId(row.configuration_id)));
     const expected: Expected[] = [];
     for (const row of selected) {
       if (row.evidence_count === undefined || row.evidence_count === row.evidence.length) continue;
