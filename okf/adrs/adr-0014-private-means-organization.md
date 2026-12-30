@@ -64,8 +64,10 @@ and a person has to know which without choosing it at every launch.
      Editing and deleting stay with whoever made one and anyone they gave edit access.
      Starting a task's gate or Harbor checks stays with its author and admins.
    - Members open each other's runs and run groups there. A run opens when its task is the
-     organization's or public. A group opens when every task and run in it does, and its
-     benchmark, if it has one, is the organization's or public.
+     organization's or public. A group opens when every task and every remaining run does,
+     and its benchmark, if it has one, is the organization's or public.
+     [STA-1525](https://linear.app/standard-environments/issue/STA-1525) excludes purged
+     runs from this check on Docker, GKE and GCP Batch.
    - Members cannot cancel, retry or delete a teammate's run, or open its raw run folder. They
      can add a judge to a group, as anyone who can see it can.
    - A run of a private task from outside the organization stays private, even when a teammate

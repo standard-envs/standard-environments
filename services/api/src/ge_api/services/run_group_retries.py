@@ -585,6 +585,7 @@ async def settled_failed_or_void_tasks(
             .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
             .where(
                 RunGroupAttemptExecution.group_id == group.group_id,
+                JobSubmission.purged_at.is_(None),
                 sa.or_(
                     failed,
                     RunGroupAttemptCurrentExecution.slot_id
@@ -1528,14 +1529,32 @@ async def list_run_group_attempt_execution_history(
     ):
         return (), 0, None
 
+    audit = can_read_run_group(group, principal)
+    conditions = [RunGroupAttemptExecution.group_id == group_id]
+    if not audit:
+        conditions.append(JobSubmission.purged_at.is_(None))
     total = int(
         await session.scalar(
             sa.select(sa.func.count())
             .select_from(RunGroupAttemptExecution)
-            .where(RunGroupAttemptExecution.group_id == group_id)
+            .join(
+                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
+            )
+            .where(*conditions)
         )
         or 0
     )
+    predecessor = aliased(JobSubmission)
+    previous: Any = RunGroupAttemptExecution.predecessor_job_id
+    if not audit:
+        previous = sa.case(
+            (
+                sa.exists().where(
+                    predecessor.job_id == previous, predecessor.purged_at.is_(None)
+                ),
+                previous,
+            )
+        )
     coordinates = sa.tuple_(
         RunGroupTask.ordinal,
         RunGroupAttemptSlot.target_ordinal,
@@ -1557,6 +1576,7 @@ async def list_run_group_attempt_execution_history(
             slot_version_readable(
                 principal, JobSubmission.task_id, RunGroupAttemptExecution.task_id
             ).label("version_readable"),
+            previous,
         )
         .join(
             RunGroupAttemptSlot,
@@ -1574,7 +1594,7 @@ async def list_run_group_attempt_execution_history(
             RunGroupAttemptCurrentExecution,
             RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptExecution.slot_id,
         )
-        .where(RunGroupAttemptExecution.group_id == group_id)
+        .where(*conditions)
         .order_by(*coordinates.clauses)
         .limit(limit + 1)
     )
@@ -1609,7 +1629,7 @@ async def list_run_group_attempt_execution_history(
                 attempt_number=execution.attempt_number,
                 job_id=execution.job_id,
                 job_task_id=source.task_id if version_readable else None,
-                predecessor_job_id=execution.predecessor_job_id,
+                predecessor_job_id=predecessor_job_id,
                 status=source.status,
                 reason_code=execution.reason_code,
                 failure_reason=source.failure_reason,
@@ -1654,6 +1674,7 @@ async def list_run_group_attempt_execution_history(
                 cancel_stopped,
                 held,
                 version_readable,
+                predecessor_job_id,
             ) in zip(first_rows, page_rows, strict=True)
         ),
         total,

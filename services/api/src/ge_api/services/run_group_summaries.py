@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    JobSubmission,
     RunGroup,
     RunGroupActivity,
     RunGroupSummary,
@@ -26,6 +27,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
 from ge_api.services.ask_consumer import AskQueue, serve_asks
+from ge_api.services.benchmark_access import group_runs
 from ge_api.services.board_keys import store_run_page_keys
 from ge_api.services.run_ends import release_paused
 from ge_api.services.run_group_keys import store_group_keys
@@ -69,7 +71,7 @@ SPACING_SECONDS = 5
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates", "skill_overlay"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 13
+CALCULATION_VERSION = 14
 _TRIAL_LINEUP_TARGETS = "trial_lineup_targets"
 #: The summary key a campaign group's newer task versions are stored under.
 NEWER_VERSIONS = "newer_version_task_ids"
@@ -98,9 +100,12 @@ SHAPE = canonical_run_group_digest(
 _LOCK_CLASS = 1525
 
 
-def _lock_key(group_id: UUID) -> tuple[int, sa.ColumnElement[int]]:
+def _lock_key(
+    group_id: UUID | sa.ColumnElement[UUID],
+) -> tuple[int, sa.ColumnElement[int]]:
     """The advisory lock a group's stored row is written under."""
-    return _LOCK_CLASS, sa.func.hashtext(str(group_id))
+    key = str(group_id) if isinstance(group_id, UUID) else sa.cast(group_id, sa.Text)
+    return _LOCK_CLASS, sa.func.hashtext(key)
 
 
 # Review (#1531, unread derived flags) does not hold: Zero publishes `summary`, not
@@ -228,11 +233,43 @@ async def store_run_group(
     await session.flush()
 
 
+def _has_purge(group_id: Any) -> sa.Exists:
+    """A shared summary cannot supply the audit detail once a job is purged."""
+    ids = (
+        [group_id]
+        if isinstance(group_id, UUID)
+        else sa.select(group_id).correlate(RunGroup)
+    )
+    runs = group_runs(ids)
+    return (
+        sa.select(1)
+        .join_from(runs, JobSubmission, JobSubmission.job_id == runs.c.job_id)
+        .where(JobSubmission.purged_at.is_not(None))
+        .exists()
+    )
+
+
+async def discard_job_summaries(session: AsyncSession, job_id: UUID) -> None:
+    """Remove pre-purge numbers in the deletion commit, after any in-flight writer.
+    The job update asks the summary pass for a replacement."""
+    runs = group_runs(job_ids=[job_id])
+    affected = sa.select(runs.c.group_id).distinct()
+    groups = affected.subquery()
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(*_lock_key(groups.c.group_id))
+        ).order_by(groups.c.group_id)
+    )
+    await session.execute(
+        sa.delete(RunGroupSummary).where(RunGroupSummary.group_id.in_(affected))
+    )
+
+
 async def store_answer(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
-    """Read what a committed control answers and store it, so the actor's next read
-    shows their change; its ask brings the pass, which also writes the keys."""
+    """Read the actor's control result under the group lock.
+    After a purge, recalculate the shared row and return the actor's audit read."""
     # Before the read, so a pass that committed first is read and never written over.
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(*_lock_key(group_id)))
@@ -241,10 +278,25 @@ async def store_answer(
     if group is None:
         raise RunGroupNotFound(f"no run group {group_id}")
     read = await read_run_group(session, group_id, principal)
-    await store_run_group(session, group, read)
+    if await session.scalar(sa.select(_has_purge(group_id))):
+        await _store_shared(session, group)
+    else:
+        await store_run_group(session, group, read)
     session.add(RunGroupSummaryAsk(group_id=group_id))
     await session.commit()
     return read
+
+
+async def _store_shared(session: AsyncSession, group: RunGroup) -> None:
+    """Calculate the shared row under the group lock, keeping the overlay in detail."""
+    [read] = await _run_group_reads(session, (group,))
+    if read.skill_overlay is None:
+        overlays = await group_skill_overlays(session, (group.group_id,))
+        if (overlay := overlays.get(group.group_id)) is not None:
+            read = read.model_copy(update={"skill_overlay": overlay})
+    await store_run_group(
+        session, group, read, shared_trial_data_visible=read.trial_data_visible
+    )
 
 
 async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
@@ -264,14 +316,7 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
     )
     group = await session.get(RunGroup, group_id, populate_existing=True)
     if group is not None:
-        [read] = await _run_group_reads(session, (group,))
-        if read.skill_overlay is None:
-            overlays = await group_skill_overlays(session, (group.group_id,))
-            if (overlay := overlays.get(group.group_id)) is not None:
-                read = read.model_copy(update={"skill_overlay": overlay})
-        await store_run_group(
-            session, group, read, shared_trial_data_visible=read.trial_data_visible
-        )
+        await _store_shared(session, group)
         if (
             group.paused_at is not None
             and await unsettled(session, [group_id])
@@ -462,10 +507,16 @@ def _stored_read(
         return None
 
 
-def _joined(*extra: Any) -> sa.Select[Any]:
-    """Each group with its stored row and the database clock its marks age on."""
+def _joined(*extra: Any, detail: Principal | None = None) -> sa.Select[Any]:
+    """Read stored values unless the group page needs the original audit totals."""
+    match: sa.ColumnElement[bool] = RunGroupSummary.group_id == RunGroup.group_id
+    if detail is not None:
+        audit = (
+            sa.true() if detail.is_admin else RunGroup.submitted_by == detail.user_id
+        )
+        match = sa.and_(match, ~sa.and_(audit, _has_purge(RunGroup.group_id)))
     return sa.select(RunGroup, RunGroupSummary, sa.func.now(), *extra).outerjoin(
-        RunGroupSummary, RunGroupSummary.group_id == RunGroup.group_id
+        RunGroupSummary, match
     )
 
 
@@ -565,7 +616,7 @@ async def read_stored_run_group(
     """Read a group's stored row for anyone who may read the group."""
     rows = (
         await session.execute(
-            _joined()
+            _joined(detail=principal)
             .where(RunGroup.group_id == group_id)
             .execution_options(populate_existing=True)
         )

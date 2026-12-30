@@ -283,7 +283,7 @@ Members of a `shared` organization read each other's runs there. The rule is in
 | Row | Opens to members while |
 | --- | --- |
 | Run: its page, logs, trials, trial files and live transcript | It goes by their organization. Its task is that organization's or public, and is not a generated task awaiting security review. It is not owner-only or a draft's run. A regrade shows the work of the run it grades, so that run's task must be open too, and it must not be a draft's run |
-| Run group | It is filed under their organization. It is not owner-only and runs no draft. Every task and run in it passes the row above. Its benchmark, if it has one, is public, or is the organization's and neither archived nor being deleted |
+| Run group | It is filed under their organization. It is not owner-only and runs no draft. Every task and every unpurged run in it passes the row above. Its benchmark, if it has one, is public, or is the organization's and neither archived nor being deleted |
 
 **Which organization a run goes by.** A group's run goes by the group's organization, and so
 does a regrade whose grade replaces one of the group's. Any other run, an added judge's
@@ -313,10 +313,10 @@ triggers. They queue the run counts of each task the organization ran, and wake 
 open transcripts, which check access again. A page open on a run loses it when the server
 answers 404 (`RUN_ROOTS`, `web/src/lib/query-client.ts`).
 
-**A purged run hides a dataset group's scores.** Every reader of the Run groups list gets one
-stored row, and members cannot read a purged run. Once a run in a dataset group open to them
-is purged, that row shows no scores to anyone, on every lane. The group's own page still shows
-its submitter every value.
+**After a deletion.** On every lane, members see [shared totals and history](run-submission.md#stored-run-group-rows-2026-11-06)
+for the remaining runs of a dataset or custom benchmark group. If the last run is purged or
+a remaining input is unreadable, members who can open the group see its settings with no
+results or history.
 
 ## Batch labels and metering accounts (step 2, PR C)
 

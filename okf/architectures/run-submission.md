@@ -2142,9 +2142,9 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   gone from the routes that serve it.** `GET /runs` leaves out `purged_at` rows
   unless `include_purged=true`, including when `graded_only=true`; grade completeness
   does not imply retention. Public projections and benchmark counts still exclude
-  purged jobs, and `RunRead.purged_at` tells audit rows apart. Run
-  groups still count the job, so a group's attempt history and totals do not
-  change. `run_outputs.phase_output_digests` returns nothing for a job whose
+  purged jobs, and `RunRead.purged_at` tells audit rows apart. The submitter and authorized operators keep the job in
+  group detail and history. [Shared group totals and history](#stored-run-group-rows-2026-11-06)
+  exclude it on Docker, GKE and GCP Batch. `run_outputs.phase_output_digests` returns nothing for a job whose
   `purged_at` is set (459) -- the one rule both `job_output_reference` (trial
   files, artifacts) and `job_logs.read_job_logs` (retained logs) resolve through,
   so none of the three routes reads a purged job's tree even though the bucket
@@ -4545,7 +4545,7 @@ can view it, one branch per benchmark for a stored batch; any other read looks b
 grants up only in its access statement (`test_benchmark_sharing_batch_reads.py`, deleted in STA-107). The
 lineage checks in a column of its own statement.
 
-Before storing a shared row, `store_run_group` checks every source trial and every successful,
+Before storing a shared row, `store_run_group` checks each surviving source trial and its successful,
 unpurged external replacement regrade with one query against the least-privileged audience
 context (`_hidden_shared_group_ids` in `run_group_visibility.py` groups non-`owner_only` rows
 by distinct `(audience, benchmark_id)` with `group_id = ANY(uuid[])` over `_hidden_group_arms`,
@@ -4557,13 +4557,15 @@ access). Owner-only groups need no check because only their submitter reads them
 groups use an identity-free operator context; both public and private custom benchmarks use
 the identity-free benchmark context `(None, custom_benchmark_id)`, and the visibility
 predicates evaluate that benchmark's visibility and read-share grants.
-Each context still excludes owner-only trial evidence and private skill-job evidence. In the
-two custom benchmark contexts, `trial_visible_to` also adds `_unpurged`, so a source trial
-whose job was purged is unreadable and withholds its benchmark group's whole shared row, on
-every lane. The dataset operator context is an admin and skips that purge check, unless the
-group's shared organization opens it to members, who read no purged run
-(`_purged_for_members`, 2026-12-08). That is a read of its own, and it asks who can open a
-group only when the group holds a purged run. A private
+Each context still excludes owner-only trial evidence and private skill-job evidence.
+On Docker, GKE and GCP Batch, owner deletion and operator purge remove the old summary
+under the group lock in the deletion transaction. The job update asks the worker to
+rebuild it. A control response after a purge also stores a fresh shared calculation.
+The shared calculation skips purged executions, including jobs without trials, when
+checking access and computing children and totals. Shared history skips them before
+counting and paging and omits a purged predecessor's id. The group's launch settings
+and planned counts stay fixed. When the last execution is purged, `_all_purged`
+withholds shared values and shared history is empty. A private
 benchmark share reaches only its current members and shared run lineage. If any
 trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
@@ -4642,8 +4644,8 @@ chart snapshot, for a benchmark-share reader, in the statement that looks up its
 An expanded row loads execution lineage only when its resolved REST
 group read says trial data is visible. The shared stored row stays universal for non-owner
 list readers.
-A group whose job has no trial row yet gets the same check at the job level. The job must be
-unpurged, must not be owner-only or a private skill job, and must be on a public task or in a
+A surviving job with no trial row yet gets the same check at the job level. It must
+not be owner-only or a private skill job, and must be on a public task or in a
 shared run. One job that fails withholds the group, as an unreadable trial would. A withheld
 row lists no jobs and fetches no comparison verdicts. `GET /run-groups/{id}/verdicts` returns a
 comparison's rows on one measure only when the reader may open every group in that comparison and
