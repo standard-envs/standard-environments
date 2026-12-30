@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -12,7 +13,9 @@ from ge_api.services.actor_metrics import (
     _compact_actor_document,
     _jsonb_size_bound,
 )
+from ge_api.services.actor_parts import actor_rows
 from ge_api.services.trace_metrics import measurement
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 
 
 def _turn(second: int, tools: tuple[Any, ...] = (), **fields: Any) -> dict[str, Any]:
@@ -38,11 +41,11 @@ def _trace(cli: str, model: str, *turns: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def test_actor_metrics_persists_registry_scalar_map_counts() -> None:
+def test_actor_metrics_persists_registry_scalar_map_counts(tmp_path: Path) -> None:
     """Available actor rows store registry-derived commands_total, skills_used, and
     mcp_servers_used scalar counts (None when CLI omits skills/MCP)."""
     assert actor_metrics.ACTOR_EXTRACTOR_VERSION == (
-        actor_metrics.EXTRACTOR_VERSION * 1000 + 2
+        actor_metrics.EXTRACTOR_VERSION * 1000 + 3
     )
     usage = {
         "prompt_tokens": 1000,
@@ -79,7 +82,7 @@ def test_actor_metrics_persists_registry_scalar_map_counts() -> None:
         uuid4(),
         "rev",
         {},
-        {"lead", "dev", "custom", "missing"},
+        dict.fromkeys(("lead", "dev", "custom", "missing")),
         {},
         {},
         str,
@@ -89,7 +92,8 @@ def test_actor_metrics_persists_registry_scalar_map_counts() -> None:
     pass_obj.observe("agent/lead/trajectory.json", shell_lead)
     pass_obj.observe("agent/dev/trajectory.json", opencode_dev)
     pass_obj.observe("agent/custom/trajectory.json", unknown_dev)
-    rows = {r["actor"]: r for r in pass_obj.rows()}
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "team-harness")
+    rows = {r["actor"]: r for r in actor_rows(pass_obj, resolved)}
 
     lead_metrics = rows["lead"]["document"]["metrics"]
     assert lead_metrics["commands_total"]["value"] == 2
@@ -116,7 +120,7 @@ def test_actor_metrics_persists_registry_scalar_map_counts() -> None:
     assert "mcp_servers_used" not in missing_metrics
 
 
-def test_compact_actor_document_enforces_budget_on_12_metric_and_huge_traces() -> None:
+def test_compact_actor_document_enforces_budget_on_14_metric_and_huge_traces() -> None:
     """`_compact_actor_document` unconditionally meets `MAX_ACTOR_SUMMARY_BYTES` by
     trimming non-board metrics and dropping oversized optional maps."""
     full_doc: dict[str, Any] = {
@@ -144,6 +148,8 @@ def test_compact_actor_document_enforces_budget_on_12_metric_and_huge_traces() -
             "skills_used": measurement(2),
             "mcp_servers_used": measurement(1),
             "known_cost_usd": measurement(0.75, "measured", 12, 12),
+            "ttft_p50_ms": measurement(220, "the CLI's saved session", 12, 12),
+            "ttft_p90_ms": measurement(316, "the CLI's saved session", 12, 12),
         },
         "skills": {f"skill_{i:03d}": 1 for i in range(120)},
         "mcp_servers": {f"server_{i:03d}": 1 for i in range(80)},
@@ -157,6 +163,9 @@ def test_compact_actor_document_enforces_budget_on_12_metric_and_huge_traces() -
         "commands_total",
         "skills_used",
         "mcp_servers_used",
+        # `refresh_seat_ttft` shows these again once the gateway's calls are gone.
+        "ttft_p50_ms",
+        "ttft_p90_ms",
     }
     assert "skills" not in compacted
     assert "mcp_servers" not in compacted

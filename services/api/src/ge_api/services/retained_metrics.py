@@ -37,6 +37,8 @@ class RetainedPricingCache(dict[str, ModelCatalog | None]):
         super().__init__()
         self.targets: dict[tuple[UUID, str], list[JobModelTarget]] = {}
         self.routes: dict[UUID, JobGatewayRoute | None] = {}
+        #: Each model's rates frozen with the job that was priced last.
+        self.rates: dict[str, tuple[Any, Any, Any, Any]] = {}
 
 
 def _provider_prefix(provider: str | None) -> str | None:
@@ -214,6 +216,7 @@ async def estimate_retained_cost(
         for name in (route.model, route.deployment_alias, route.upstream_model):
             if name is not None:
                 prices[canonical_model(name, provider) or name] = price
+    cache.rates = dict(prices)
     if catalogs is not None:
         requested = {
             _pricing_identity(trajectory, model, provider)

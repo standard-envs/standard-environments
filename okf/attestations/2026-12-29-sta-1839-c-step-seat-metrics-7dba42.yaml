@@ -1,0 +1,49 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1839-c-step-seat-metrics"
+  at: "2026-12-29T21:30:34.058769Z"
+  kind: reread
+  status: pass
+  method: "Read the display-backfill paragraph after editing it, against backfill_display_jobs in display_preparation.py. The rest of the note was not re-read."
+  details: "STA-1839-C: the backfill also queues trials with steps."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1839-c-step-seat-metrics"
+  at: "2026-12-29T22:48:14.221360Z"
+  kind: reread
+  status: pass
+  method: "Read the section on team seats against seat_session_calls and pooled_ttft in session_ttft.py, refresh_seat_ttft and ActorPass.row in actor_metrics.py and PartReader.phase in actor_parts.py. The rest of the note was not re-read."
+  details: "STA-1839-C: the session's pair is stored and shown while a seat has no gateway pair."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-c-step-seat-metrics"
+  at: "2026-12-30T03:21:16.859074Z"
+  kind: reread
+  status: pass
+  method: "Read the section on seat and step metrics, except its last paragraphs on revisions and backfill, after merging it with STA-1840's text, against _document_figures, _compact_actor_document and ActorPass.row in actor_metrics.py and _merged_document in actor_parts.py. actor_rows, PartReader, agent_paths and list_agent_files, unchanged by the rebase, were read before it. The rest of the note was not re-read."
+  details: "STA-1839-C on top of STA-1840: rows for each step and each seat of a step; the stored summary also keeps the session's first-token pair, and a skill or server used in several steps counts once."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-c-step-seat-metrics"
+  at: "2026-12-30T03:21:20.052368Z"
+  kind: reread
+  status: pass
+  method: "Read decision 4 and row 4 of the plan after merging them with STA-1840's text, against PartReader.parts and _calls in actor_parts.py and READ_BYTES in actor_metrics.py. Its times are those of earlier recorded runs. Decision 5 and its row are STA-1840's, kept as they were and not checked again, nor were the other decisions."
+  details: "STA-1839-C on top of STA-1840: steps, the call log and session files are built; the hub's own record of its seats is tracked in STA-1839-D."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1839-c-step-seat-metrics"
+  at: "2026-12-30T01:59:50.666845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for ttft, step's own reward, trial_actor_metric and TrialActorMetric: no match. The note was not read."
+  details: "STA-1839-C: three comment lines on two columns of trial_actor_metric_projections changed in harbor.py."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1839-c-step-seat-metrics"
+  at: "2026-12-30T01:59:54.577880Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for ttft, step's own reward, trial_actor_metric and TrialActorMetric: no match. The note was not read."
+  details: "STA-1839-C: three comment lines on two columns of trial_actor_metric_projections changed in harbor.py."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1839-c-step-seat-metrics"
+  at: "2026-12-30T01:59:58.136599Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for seat_cost, SeatCall, seat_prices and Route: it names seat_cost.py as a source and says once, at line 3326, that seat_cost prices each request separately, which did not change. The rest was not read."
+  details: "STA-1839-C: seat_cost.py now also takes a job's own route as a type; its pricing did not change."

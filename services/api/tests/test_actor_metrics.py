@@ -9,7 +9,6 @@ import re
 import threading
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +18,28 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from actor_metrics_support import (
+    COST,
+    DEV_BUILD,
+    DEV_CHECK,
+    LISTED,
+    PRICES,
+    TABLE,
+    SavedRun,
+    _extract,
+    _limit,
+    _one_seat,
+    _picked,
+    _sealed,
+    _team_files,
+    _trace,
+    _turn,
+    _usage,
+    _write,
+)
+from actor_metrics_support import no_bundled_prices as no_bundled_prices
+from actor_metrics_support import prepare as prepare
+from actor_metrics_support import read as read
 from session_reads_support import Rows
 from sqlalchemy.dialects import postgresql
 from test_private_family_trigger_registry import (
@@ -26,38 +47,25 @@ from test_private_family_trigger_registry import (
     _load_module,
     _replay_trigger_chain,
 )
-from test_session_ttft import CODEX, _codex
 
-from ge_api.db.tables import TrialActorMetricProjection, TrialDisplayProjection
+from ge_api.db.tables import (
+    TrialActorMetricProjection,
+    TrialDisplayProjection,
+)
 from ge_api.services import (
     actor_metrics,
     display_preparation,
     display_purge,
-    seat_cost,
-    trial_artifacts,
+    trace_metrics,
     trial_display,
 )
 from ge_api.services.actor_metrics import ActorPass
+from ge_api.services.actor_parts import actor_rows
 from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.trace_metrics import compact_trajectory
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
-from ge_cli_core.scrubber import Scrubber
-from ge_core.harbor.team_evidence import parse_team_evidence
-from ge_core.ports.model_gateway import ModelPrice
+from ge_core.harbor.team_evidence import parse_team_evidence, step_records
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
-
-TABLE = "trial_actor_metric_projections"
-FINISHED = datetime(2026, 12, 28, 15, tzinfo=UTC)
-#: No bundled price list holds this name, so only the listing below can price it.
-LISTED = "deepseek-scratch"
-PRICES = {
-    f"deepseek/{LISTED}": ModelPrice(
-        Decimal("0.000002"),
-        Decimal("0.00001"),
-        FINISHED,
-        input_cache_read_usd_per_token=Decimal("0.000001"),
-    )
-}
 
 
 def _migrate(step: str) -> MagicMock:
@@ -75,350 +83,13 @@ def _statements(step: str) -> list[str]:
     return [" ".join(str(call.args[0]).split()) for call in calls]
 
 
-def _clock(second: int) -> str:
-    """An instant of the run, as Harbor and the CLIs write one."""
-    return f"2026-12-28T14:{second // 60:02}:{second % 60:02}+00:00"
-
-
-def _span(start: int, end: int) -> dict[str, str]:
-    """A Harbor `TimingInfo`."""
-    return {"started_at": _clock(start), "finished_at": _clock(end)}
-
-
-def _turn(second: int, tools: tuple[Any, ...] = (), **fields: Any) -> dict[str, Any]:
-    """One agent turn of an ATIF trajectory; *tools* are (name, arguments)."""
-    return {
-        "source": "agent",
-        "timestamp": _clock(second),
-        "llm_call_count": 1,
-        "tool_calls": [
-            {"tool_call_id": f"{second}-{i}", "function_name": n, "arguments": a}
-            for i, (n, a) in enumerate(tools)
-        ],
-        **fields,
-    }
-
-
-def _usage(prompt: int, output: int, cached: int = 0, **fields: Any) -> dict[str, Any]:
-    """One turn's token usage, cached tokens inside the prompt's."""
-    return {
-        "prompt_tokens": prompt,
-        "completion_tokens": output,
-        "cached_tokens": cached,
-        **fields,
-    }
-
-
-def _trace(cli: str, model: str, *turns: dict[str, Any]) -> dict[str, Any]:
-    """A seat's trajectory."""
-    agent = {"name": cli, "version": "1", "model_name": model}
-    return {"schema_version": "ATIF-v1.7", "agent": agent, "steps": list(turns)}
-
-
-def _one_seat(seat: str, trace: Any) -> dict[str, Any]:
-    """The files of a team whose one seat left *trace*."""
-    return {f"agent/{seat}/trajectory.json": trace}
-
-
-LEAD = _trace(
-    "claude-code",
-    "claude-haiku-5-5",
-    _turn(
-        0,
-        (("Read", {}), ("Edit", {}), ("Skill", {"skill": "pdf"})),
-        metrics=_usage(1000, 40, 400),
-        extra={"stop_reason": "max_tokens"},
-        observation={
-            "results": [
-                {"source_call_id": "0-0", "extra": {}},
-                {"source_call_id": "0-1", "extra": {"tool_result_is_error": True}},
-                {"source_call_id": "0-2", "extra": {}},
-            ]
-        },
-    ),
-    _turn(
-        60,
-        (("mcp__github__search", {}),),
-        metrics=_usage(2000, 60, 1000),
-        extra={"stop_reason": "end_turn"},
-        observation={"results": [{"source_call_id": "60-0", "extra": {}}]},
-    ),
-)
-DEV_BUILD = _trace(
-    "codex",
-    "gpt-6-luna",
-    _turn(10, (("exec_command", {}),), metrics=_usage(100, 10, cost_usd=0.5)),
-    _turn(40, metrics=_usage(300, 30, cost_usd=0.25)),
-)
-DEV_CHECK = _trace("codex", LISTED, _turn(100, metrics=_usage(700, 7)))
-
-
-def _payload() -> dict[str, Any]:
-    """Harbor's result of a two-step team run."""
-    return {
-        "step_results": [
-            {
-                "step_name": "build",
-                "agent_execution": _span(0, 80),
-                "verifier": _span(81, 90),
-                "agent_result": {
-                    "n_input_tokens": 3400,
-                    "n_cache_tokens": 1400,
-                    "n_output_tokens": 140,
-                    "cost_usd": 0.78,
-                },
-            },
-            {
-                "step_name": "check",
-                "agent_execution": _span(95, 125),
-                "agent_result": {},
-            },
-        ]
-    }
-
-
-def _write(root: Path, files: dict[str, Any]) -> None:
-    """Save *files* under a trial, JSON unless already bytes."""
-    for name, body in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(body if isinstance(body, bytes) else json.dumps(body).encode())
-
-
-def _team_files() -> dict[str, Any]:
-    """A lead and a developer, each with its own trace, and their hub's logs and a
-    session, which are not read until STA-1839-C."""
-    launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
-    return {
-        "agent/lead/trajectory.json": LEAD,
-        "agent/dev/trajectory.json": DEV_BUILD,
-        f"agent/dev/{CODEX}": _codex(100, 300),
-        "agent/hub/lifecycle.json": {"seats": {"lead": launched}},
-        "agent/hub/usage.json": {
-            "agents": {
-                "lead": {
-                    "requests": 2,
-                    "unpriced": 0,
-                    "usd": 0.03,
-                    "tokens": {"input": 1600, "output": 100, "cache_read": 1400},
-                }
-            }
-        },
-    }
-
-
-class SavedRun:
-    """A finished run whose session knows when it is open and what was written."""
-
-    def __init__(self, payload: dict[str, Any], seats: tuple[str, ...] = ()) -> None:
-        """Hold one trial with *seats* and nothing prepared yet."""
-        self.trial = SimpleNamespace(
-            trial_id=uuid4(),
-            job_id=uuid4(),
-            agent_name="team-harness" if seats else "codex",
-            finished_at=FINISHED,
-            artifacts_digest="sha256:" + "0" * 64,
-            harbor_payload=payload,
-        )
-        self.job = SimpleNamespace(
-            job_id=self.trial.job_id,
-            status="succeeded",
-            source_agent_job_id=None,
-            submitted_by=uuid4(),
-            output_dir=None,
-        )
-        self.members = [
-            SimpleNamespace(
-                trial_id=self.trial.trial_id,
-                seat_name=seat,
-                observed_cli=None,
-                planned_cli=None,
-                observed_model=None,
-            )
-            for seat in seats
-        ]
-        self.stored: list[Any] = []
-        self.displays: dict[str, Any] = {}
-        #: Pages with a saved playback, whose files can be gone.
-        self.kept: list[str] = []
-        self.fingerprint = "fp"
-        self.generation = 1
-        self.open = False
-        self.actor_rows: dict[tuple[str, str], dict[str, Any]] = {}
-        self.cleared: list[str] = []
-        self.scrubber: Callable[[str], str] = Scrubber()
-        self.added: list[Any] = []
-
-    def _answer(self, statement: Any) -> Any:
-        """Rows for one read, chosen by the table it names; an upsert is kept."""
-        self.open = True
-        sql = str(statement.compile(dialect=postgresql.dialect()))
-        if sql.startswith("INSERT INTO " + TABLE):
-            self._keep(statement)
-            return Rows([])
-        if sql.startswith("DELETE FROM " + TABLE):
-            self.cleared.append(sql)
-        if not sql.startswith("SELECT"):
-            return Rows([])
-        for table, rows in (
-            (TABLE, self.stored),
-            ("trial_team_members", self.members),
-            ("trial_display_projections", self.kept),
-        ):
-            if f"FROM {table}" in sql:
-                return Rows(rows)
-        return Rows([])
-
-    def _keep(self, statement: Any) -> None:
-        """Rebuild each row of a multi-row insert from its bound values."""
-        rows: dict[str, dict[str, Any]] = {}
-        bound = statement.compile(dialect=postgresql.dialect()).params
-        for key, value in bound.items():
-            if found := re.fullmatch(r"(\w+?)_m(\d+)", key):
-                rows.setdefault(found[2], {})[found[1]] = value
-        for row in rows.values():
-            self.actor_rows[(row["phase"], row["actor"])] = row
-
-    def session(self) -> Any:
-        """The mocked database session."""
-
-        async def scalar(statement: Any) -> Any:
-            """The queue generation, whether the trial has seats, or nothing."""
-            self.open = True
-            sql = str(statement)
-            if "display_projection_jobs" in sql:
-                return self.generation
-            return bool(self.members) if "trial_team_members" in sql else 0
-
-        async def get(model: Any, key: Any, **_: Any) -> Any:
-            """A prepared display, when the run has one."""
-            self.open = True
-            if model is not TrialDisplayProjection:
-                return None
-            return self.displays.get(key[1])
-
-        async def close() -> None:
-            """Give the connection back."""
-            self.open = False
-
-        async def execute(statement: Any, *_: Any) -> Any:
-            """Answer a read or keep a write."""
-            return self._answer(statement)
-
-        async def scalars(statement: Any) -> Any:
-            """The stored rows' fingerprints, or the rows of another table."""
-            rows = self._answer(statement)
-            if f"SELECT {TABLE}.scrub_fingerprint" in str(statement):
-                return [row.scrub_fingerprint for row in rows]
-            return rows
-
-        return SimpleNamespace(
-            execute=execute,
-            scalars=scalars,
-            scalar=scalar,
-            get=get,
-            add=self.added.append,
-            flush=AsyncMock(),
-            commit=close,
-            close=close,
-        )
-
-
-@pytest.fixture(autouse=True)
-def no_bundled_prices(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Price calls by `PRICES` alone; loading the bundled list takes 2 s."""
-    monkeypatch.setattr(seat_cost, "litellm_module", lambda: None)
-
-
-@pytest.fixture
-def read(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
-    """How often each artifact's content was read; a look at its size is no read."""
-    counts: Counter[str] = Counter()
-    names: dict[int, str] = {}
-    held: list[Any] = []
-    open_entry = trial_artifacts._open_entry
-    read_exact = trial_artifacts._LocalFile.read_exact
-
-    def named(entry: Any, *args: Any, **kwargs: Any) -> Any:
-        """Remember which file an opened handle is."""
-        found = open_entry(entry, *args, **kwargs)
-        if found is not None:
-            held.append(found)
-            names[id(found)] = "/".join((*entry.segments, entry.filename))
-        return found
-
-    def counted(handle: Any, *args: Any, **kwargs: Any) -> Any:
-        """Count one read of the whole file."""
-        counts[names[id(handle)]] += 1
-        return read_exact(handle, *args, **kwargs)
-
-    monkeypatch.setattr(trial_artifacts, "_open_entry", named)
-    monkeypatch.setattr(trial_artifacts._LocalFile, "read_exact", counted)
-    return counts
-
-
-@pytest.fixture
-def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., Any]:
-    """Prepare one saved run's displays from the files in `tmp_path/trial`."""
-
-    async def run(saved: SavedRun, *trees: ResolvedTrialArtifacts) -> None:
-        """Save *saved*'s displays from its own tree, then its agent phase's when named;
-        no slot may be waited for in a session."""
-        located = trees or (
-            ResolvedTrialArtifacts(
-                saved.trial.trial_id,
-                tmp_path / "trial",
-                tmp_path,
-                saved.trial.agent_name,
-                team_members_enabled=bool(saved.members),
-            ),
-            None,
-        )
-        slot = trial_display.run_in_projection_slot
-
-        async def outside_session(work: Callable[[], Any]) -> Any:
-            """The real slot, refused while a connection is held."""
-            assert not saved.open, "a projection slot was awaited in a session"
-            return await slot(work)
-
-        async def loaded(*_: Any, **__: Any) -> Any:
-            """The finished trial and its job."""
-            saved.open = True
-            return saved.trial, saved.job
-
-        for name, value in {
-            "finished_trial": loaded,
-            "run_in_projection_slot": outside_session,
-            "locate_trial_artifacts": AsyncMock(side_effect=located),
-            "build_run_scrubber_with_fingerprint": AsyncMock(
-                return_value=(saved.scrubber, saved.fingerprint)
-            ),
-        }.items():
-            monkeypatch.setattr(trial_display, name, value)
-        await trial_display.save_trial_display(
-            saved.session(), saved.trial.trial_id, AsyncMock()
-        )
-
-    async def listed(_: Any) -> dict[str, ModelPrice]:
-        """The advertised prices, with no bundled list to load."""
-        return PRICES
-
-    monkeypatch.setattr(actor_metrics, "seat_prices", listed)
-    return run
-
-
-def _picked(row: dict[str, Any], *names: str) -> tuple[Any, ...]:
-    """Some of a row's columns, in order."""
-    return tuple(row[name] for name in names)
-
-
 async def test_actor_metrics_extracts_all_seat_metrics_in_one_pass_off_db_session(
     prepare: Callable[..., Any], read: Counter[str], tmp_path: Path
 ) -> None:
     """A team keeps a row per seat, read with the seat's own CLI, from one read of every
-    file; its steps get none until STA-1839-C."""
+    file, its hub's logs and its sessions included."""
     _write(tmp_path / "trial", _team_files())
-    run = SavedRun(_payload(), seats=("dev", "lead"))
+    run = SavedRun({}, seats=("dev", "lead"))
 
     await prepare(run)
 
@@ -431,53 +102,28 @@ async def test_actor_metrics_extracts_all_seat_metrics_in_one_pass_off_db_sessio
     lead = rows[("", "lead")]
     counts = ("turns", "llm_calls", "truncated_turns", "tool_calls", "tool_errors")
     assert _picked(lead, *counts, "skill_calls", "mcp_calls") == (2, 2, 1, 4, 1, 1, 1)
-    assert lead["document"]["trace_metadata"]["agent"] == "claude-code"
     assert lead["document"]["skills"] == {"pdf": 1}
     assert lead["document"]["mcp_servers"] == {"github": 1}
     classes = lead["document"]["tool_classes"]
     assert (classes["read"], classes["edit"]) == (1, 1)
     tokens = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
     assert _picked(lead, *tokens) == (3000, 1400, 100)
-    assert _picked(lead, *COST) == (None, None, 0, 2)
+    # Its trace recorded no amount, and the hub's log one for every call.
+    assert _picked(lead, *COST) == (0.03, None, 2, 2)
     assert _picked(lead, "wall_seconds", "agent_seconds") == (None, 60)
 
     dev = rows[("", "dev")]
     assert _picked(dev, "status", *tokens, "turns") == ("available", 400, 0, 40, 2)
     assert _picked(dev, *COST) == (0.75, None, 2, 2)
-    assert _picked(dev, *actor_metrics.TTFT_COLUMNS) == (None, None, None)
+    # The session's two calls waited 100 and 300 ms, and one more 220 before them.
+    assert _picked(dev, *actor_metrics.TTFT_COLUMNS) == (220, 316, "session")
+    timed = dev["document"]["metrics"]["ttft_p50_ms"]
+    assert (timed["value"], timed["covered"], timed["eligible"]) == (220, 2, 2)
     assert _picked(dev, "wall_seconds", "agent_seconds") == (None, 30)
 
-    trajectories = {n: c for n, c in read.items() if n.endswith("trajectory.json")}
-    assert trajectories == {
-        "agent/lead/trajectory.json": 1,
-        "agent/dev/trajectory.json": 1,
-    }
-    assert not {n for n in read if "/sessions/" in n or "/hub/" in n}
-
-
-@pytest.mark.parametrize("damaged", [False, True])
-async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
-    prepare: Callable[..., Any], tmp_path: Path, damaged: bool
-) -> None:
-    """Seats' files in steps are not read yet (STA-1839-C), so no figure is shown that
-    covers a part only, also when no reader takes those files."""
-    files = {
-        "agent/dev/trajectory.json": DEV_CHECK,
-        "steps/build/agent/trajectory.json": LEAD,
-        **{f"steps/build/{name}": body for name, body in _team_files().items()},
-    }
-    if damaged:
-        for seat in ("dev", "lead"):
-            files[f"steps/build/agent/{seat}/trajectory.json"] = b"{"
-    _write(tmp_path / "trial", files)
-    run = SavedRun(_payload(), seats=("dev", "lead"))
-    run.trial.agent_name = "codex"
-    await prepare(run)
-    rows = run.actor_rows
-    assert set(rows) == {("", "dev"), ("", "lead")}
-    assert {row["status"] for row in rows.values()} == {"unavailable"}
-    shown = ("turns", "n_input_tokens", *COST)
-    assert _picked(rows[("", "dev")], *shown) == (None,) * 6
+    unread = {"agent/hub/lifecycle.json", "agent/hub/usage.json"}
+    assert set(read) == set(_team_files()) - unread
+    assert max(read.values()) == 1
 
 
 async def test_a_step_that_names_seats_leaves_the_trials_own_folder_out(
@@ -492,6 +138,15 @@ async def test_a_step_that_names_seats_leaves_the_trials_own_folder_out(
     await prepare(run)
     row = run.actor_rows[("", "dev")]
     assert _picked(row, "status", "turns", *COST) == ("unavailable", *[None] * 5)
+
+    # Nor is it the work of a seat that the run's roster lacks.
+    actors = ActorPass(uuid4(), "rev", {"build": record}, {}, {}, PRICES, str, "fp", 1)
+    path = "agent/dev/trajectory.json"
+    assert actors.expect(path)
+    actors.observe(path, DEV_CHECK)
+    root = tmp_path / "trial"
+    artifacts = ResolvedTrialArtifacts(uuid4(), root, root, "team-harness")
+    assert [row["kind"] for row in actor_rows(actors, artifacts)] == ["phase"]
 
 
 async def test_a_call_is_priced_by_the_vendor_of_its_model(
@@ -555,12 +210,6 @@ ROUTE = SimpleNamespace(
     cache_creation_input_token_cost=None,
     request_cost=Decimal("0.01"),
 )
-COST = ("cost_usd", "estimated_cost_usd", "priced_calls", "total_calls")
-
-
-def _sealed(trace: dict[str, Any], **final: Any) -> dict[str, Any]:
-    """*trace* with the totals its CLI wrote at the end."""
-    return {**trace, "final_metrics": final}
 
 
 def _unknown_cache(**fields: Any) -> dict[str, Any]:
@@ -570,44 +219,35 @@ def _unknown_cache(**fields: Any) -> dict[str, Any]:
     return usage
 
 
-def test_a_seats_recorded_figures_are_those_of_its_member_row(tmp_path: Path) -> None:
-    """A trace that states its totals gives the tokens and cost of the seat's row in
-    `trial_team_members`."""
-    _write(tmp_path, _one_seat("dev", DEV_BUILD))
-    member = parse_team_evidence(tmp_path, {}).members[0]
-    row = _extract(tmp_path)[("", "dev")]
+@pytest.mark.parametrize(
+    "files",
+    [
+        _one_seat("dev", DEV_BUILD),
+        _one_seat("dev", DEV_CHECK),
+        {
+            f"steps/{step}/agent/dev/trajectory.json": trace
+            for step, trace in (("a", DEV_BUILD), ("b", DEV_BUILD))
+        },
+        {
+            f"steps/{step}/agent/dev/trajectory.json": trace
+            for step, trace in (("a", DEV_BUILD), ("b", DEV_CHECK))
+        },
+    ],
+    ids=["priced", "unpriced", "two steps", "one step unpriced"],
+)
+def test_a_seats_recorded_figures_are_those_of_its_member_row(
+    tmp_path: Path, files: dict[str, Any]
+) -> None:
+    """Tokens and recorded cost come from the functions `trial_team_members` uses, so
+    the two tables agree on every mix of files."""
+    _write(tmp_path, files)
+    payload = {"step_results": [{"step_name": "a"}, {"step_name": "b"}]}
+    stepped = any(name.startswith("steps/") for name in files)
+    member = parse_team_evidence(tmp_path, payload if stepped else {}).members[0]
+    row = _extract(tmp_path, step_records(payload) if stepped else {})[("", "dev")]
     names = ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd")
     assert _picked(row, *names) == tuple(getattr(member, name) for name in names)
     assert member.n_input_tokens
-
-
-def _extract(
-    root: Path,
-    steps: dict[str, Any] | None = None,
-    route: Any = None,
-    seats: tuple[str, ...] = ("dev",),
-) -> dict[tuple[str, str], dict[str, Any]]:
-    """The rows of the files under *root*, read as a display pass reads them."""
-    artifacts = ResolvedTrialArtifacts(
-        uuid4(), root, root, "team-harness" if seats else "codex", tree=None
-    )
-    routes = {"dev": route} if route else {}
-    actors = ActorPass(
-        artifacts.trial_id,
-        "rev",
-        steps or {},
-        dict.fromkeys(seats),
-        routes,
-        PRICES,
-        str,
-        "fp",
-        trial_display.MAX_TRIAL_BYTES,
-    )
-    for path in sorted(root.rglob("trajectory.json")):
-        name = path.relative_to(root).as_posix()
-        if actors.expect(name):
-            trial_display.extract_playback(artifacts, name, str, actors.observe)
-    return {(row["phase"], row["actor"]): row for row in actors.rows()}
 
 
 @pytest.mark.parametrize(
@@ -652,6 +292,29 @@ def test_a_turn_is_priced_by_what_it_says_of_its_cache_and_requests(
     assert _picked(row, *COST) == (None, wanted, *calls)
 
 
+@pytest.mark.parametrize("graded_again", [False, True])
+async def test_a_seat_is_priced_by_its_own_route_of_the_run_that_it_worked_in(
+    prepare: Callable[..., Any], tmp_path: Path, graded_again: bool
+) -> None:
+    """Another run has a route of the same role, and this one has routes of no seat. A
+    regrade's seats worked in its source job."""
+    trace = _trace("codex", "m-1", _turn(0, metrics=_usage(100, 10)))
+    _write(tmp_path / "trial", _one_seat("dev", trace))
+    run = SavedRun({}, seats=("dev",))
+    if graded_again:
+        run.job.source_agent_job_id = uuid4()
+    worked = run.job.source_agent_job_id or run.job.job_id
+    dear = {**vars(ROUTE), "request_cost": Decimal(9)}
+    run.seat_routes = [
+        SimpleNamespace(**vars(ROUTE), run_id=worked),
+        SimpleNamespace(**dear, run_id=uuid4()),
+        SimpleNamespace(**{**dear, "role": "dev"}, run_id=worked),
+    ]
+    await prepare(run)
+    row = run.actor_rows[("", "dev")]
+    assert _picked(row, *COST) == (None, pytest.approx(0.14), 1, 1)
+
+
 async def test_a_credential_of_the_run_is_masked_in_its_rows(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
@@ -693,8 +356,8 @@ async def test_rows_of_another_roster_are_not_current(
     run = SavedRun({}, seats=("dev",))
     await prepare(run)
     run.stored = [SimpleNamespace(**row) for row in run.actor_rows.values()]
-    source = trial_display.source_revision(run.trial, run.job, is_team=True)  # type: ignore[arg-type]
-    asked = {run.trial.trial_id: source}
+    source = trial_display.source_revision(run.trial, run.job, is_team=True)
+    asked = {run.trial.trial_id: (source, 0)}
     current = actor_metrics.current_actor_trials
     assert await current(run.session(), asked) == {run.trial.trial_id}
     run.members += SavedRun({}, seats=("late",)).members
@@ -730,12 +393,12 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     """The files are read off the session, so the write checks the run again."""
     _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD))
     run = SavedRun({}, seats=("dev",))
-    rows = actor_metrics.ActorPass.rows
+    rows = trial_display.actor_rows
 
-    def meanwhile(self: Any) -> Any:
+    def meanwhile(actors: Any, resolved: Any) -> Any:
         """Change the run while its rows are built, which must not hold the loop."""
         assert threading.current_thread() is not threading.main_thread()
-        found = rows(self)
+        found = rows(actors, resolved)
         if moved == "generation":
             run.generation += 1
         elif moved == "revision":
@@ -746,7 +409,7 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
             )
         return found
 
-    monkeypatch.setattr(actor_metrics.ActorPass, "rows", meanwhile)
+    monkeypatch.setattr(trial_display, "actor_rows", meanwhile)
     await prepare(run)
     assert run.actor_rows == {}
     assert run.added, "the playback was saved before the run moved"
@@ -773,7 +436,7 @@ async def test_a_current_playback_is_measured_and_not_written_again(
     no connection held while its rows are built."""
     _write(tmp_path / "trial", files)
     run = SavedRun({}, seats=("dev",))
-    source = trial_display.source_revision(run.trial, run.job, is_team=True)  # type: ignore[arg-type]
+    source = trial_display.source_revision(run.trial, run.job, is_team=True)
     for path in (
         "agent/trajectory.json",
         "agent/root-trajectory.json",
@@ -803,8 +466,9 @@ async def test_seats_whose_files_no_step_received_are_read_from_the_agent_folder
     _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD))
     run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=("dev",))
     await prepare(run)
-    assert set(run.actor_rows) == {("", "dev")}
+    assert set(run.actor_rows) == {("", "dev"), ("build", "")}
     assert _picked(run.actor_rows[("", "dev")], "turns", "status") == (2, "available")
+    assert run.actor_rows[("build", "")]["status"] == "unavailable"
 
 
 @pytest.mark.parametrize("whole", [True, False])
@@ -849,11 +513,20 @@ def test_a_pass_keeps_no_text_that_it_did_not_count(long: str) -> None:
     left = 1_000_000
     actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, PRICES, str, "fp", left)
     actors.observe("agent/dev/trajectory.json", _trace("codex", LISTED, turn))
-    trace = actors.traces["dev"]
+    trace = actors.traces[""]["dev"]
     assert trace is not None
     counted = left - actors.room
     assert len(pickle.dumps([trace.usage, trace.document])) < counted + 1_000
     assert len(pickle.dumps(trace)) < counted + 2_000
+
+
+def test_a_cache_write_total_that_is_no_count_is_unknown(tmp_path: Path) -> None:
+    """A trace may state anything there, and text would fail the save's comparison."""
+    for value in ("12", "many", True, [1], -3, 1.5, 2**70):
+        extra = {"total_cache_write_input_tokens": value}
+        _write(tmp_path, _one_seat("dev", _sealed(DEV_CHECK, extra=extra)))
+        row = _extract(tmp_path)[("", "dev")]
+        assert _picked(row, "n_cache_write_tokens", "n_output_tokens") == (None, 7)
 
 
 @pytest.mark.parametrize(
@@ -911,16 +584,18 @@ def test_a_trace_that_lists_no_turn_has_no_call_unless_it_cost_something(
     assert known == sealed.get("total_cost_usd")
 
 
-async def test_a_run_with_no_seat_stores_no_row(
-    prepare: Callable[..., Any], tmp_path: Path
+async def test_a_run_with_no_seat_or_step_stores_no_row(
+    prepare: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A plain run's displays are saved as before, those of its steps included."""
-    names = ("agent/trajectory.json", "steps/one/agent/trajectory.json")
-    _write(tmp_path / "trial", dict.fromkeys(names, DEV_BUILD))
-    plain = SavedRun({"step_results": [{"step_name": "one"}]})
+    """A plain run's displays are saved as before, its files listed but once."""
+    _write(tmp_path / "trial", {"agent/trajectory.json": DEV_BUILD})
+    listed = MagicMock(return_value=[])
+    monkeypatch.setattr(trial_display, "actor_rows", listed)
+    plain = SavedRun({})
     await prepare(plain)
     assert plain.actor_rows == {}
-    assert len(plain.added) == 3
+    assert not listed.called
+    assert len(plain.added) == 2
 
 
 def _older_row(run: SavedRun) -> SimpleNamespace:
@@ -936,14 +611,17 @@ def _older_row(run: SavedRun) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize("over", [0, 1])
-async def test_a_run_with_too_many_seats_stores_no_row(
-    prepare: Callable[..., Any], tmp_path: Path, over: int
+@pytest.mark.parametrize("named", ["steps", "seats"])
+async def test_a_result_that_names_too_many_parts_stores_no_row(
+    prepare: Callable[..., Any], tmp_path: Path, named: str, over: int
 ) -> None:
-    """An imported result can name 300,000 seats in 7 MB. Past the limit of the retained
-    metrics they are left unknown, as steps are there."""
+    """An imported result can name 300,000 steps, or seats, in 7 MB. Past the limit of
+    the retained metrics its parts are left unknown, as they are there."""
     _write(tmp_path / "trial", {"agent/note.txt": b""})
-    names = tuple(f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + over))
-    run = SavedRun({}, seats=names)
+    names = [f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + over)]
+    steps = [{"step_name": name} for name in names if named == "steps"]
+    seats = tuple(name for name in names if named == "seats")
+    run = SavedRun({"step_results": steps}, seats=seats)
     await prepare(run)
     assert len(run.actor_rows) == (0 if over else len(names))
 
@@ -958,27 +636,29 @@ async def test_past_the_limit_only_the_seats_that_a_run_names_get_a_row(
 ) -> None:
     """`current_actor_trials` sees no folders. Were the named seats left out too, a run
     of many folders would be queued again by each backfill."""
-    monkeypatch.setattr(actor_metrics, "_MAX_RETAINED_STEP_ENTRIES", limit)
+    _limit(monkeypatch, limit)
     traces = {**_one_seat("dev", DEV_BUILD), **_one_seat("late", DEV_BUILD)}
     _write(tmp_path / "trial", traces)
     run = SavedRun({}, seats=("dev",))
     await prepare(run)
     assert {actor for _, actor in run.actor_rows} == kept
     run.stored = [SimpleNamespace(**row) for row in run.actor_rows.values()]
-    source = trial_display.source_revision(run.trial, run.job, is_team=True)  # type: ignore[arg-type]
-    asked = {run.trial.trial_id: source}
+    source = trial_display.source_revision(run.trial, run.job, is_team=True)
+    asked = {run.trial.trial_id: (source, 0)}
     assert await actor_metrics.current_actor_trials(run.session(), asked) == set(asked)
 
 
 def test_folders_past_the_limit_are_not_noted_unless_a_run_names_them(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An import can hold 100,000 folders, and a named seat's can come after them."""
-    monkeypatch.setattr(actor_metrics, "_MAX_RETAINED_STEP_ENTRIES", 2)
-    actors = ActorPass(uuid4(), "rev", {}, {"zed"}, {}, PRICES, str, "fp", 1)
+    _limit(monkeypatch, 2)
+    members: dict[str, str | None] = {"zed": None}
+    actors = ActorPass(uuid4(), "rev", {}, members, {}, PRICES, str, "fp", 1)
     noted = [actors.expect(f"agent/{n}/trajectory.json") for n in (*"abcde", "zed")]
     assert noted == [True, True, True, False, False, True]
-    assert [row["actor"] for row in actors.rows()] == ["zed"]
+    artifacts = ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "team-harness")
+    assert [row["actor"] for row in actor_rows(actors, artifacts)] == ["zed"]
 
 
 @pytest.mark.parametrize("caller", ["a pass", "a backfill"])
@@ -1003,7 +683,9 @@ async def test_a_roster_is_read_to_one_past_the_limit(caller: str) -> None:
                 session, trial, job, "rev", str, "fp", 1
             )
     else:
-        await actor_metrics.current_actor_trials(session, {run.trial.trial_id: "rev"})
+        await actor_metrics.current_actor_trials(
+            session, {run.trial.trial_id: ("rev", 0)}
+        )
     assert asked
     for query in asked:
         found = re.findall(r"LATERAL \(SELECT .* LIMIT %\((\w+)\)s\)", str(query), re.S)
@@ -1012,13 +694,16 @@ async def test_a_roster_is_read_to_one_past_the_limit(caller: str) -> None:
         ]
 
 
-async def test_a_run_imported_again_with_too_many_seats_loses_its_rows(
-    prepare: Callable[..., Any], tmp_path: Path
+@pytest.mark.parametrize("named", ["steps", "seats"])
+async def test_a_run_imported_again_with_too_many_parts_loses_its_rows(
+    prepare: Callable[..., Any], tmp_path: Path, named: str
 ) -> None:
     """The rows of its earlier import would stay, and be shown as this one's."""
     _write(tmp_path / "trial", {"agent/note.txt": b""})
-    names = tuple(f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + 1))
-    run = SavedRun({}, seats=names)
+    names = [f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + 1)]
+    steps = [{"step_name": name} for name in names if named == "steps"]
+    seats = tuple(name for name in names if named == "seats")
+    run = SavedRun({"step_results": steps}, seats=seats)
     run.stored = [_older_row(run)]
     await prepare(run)
     assert run.actor_rows == {}
@@ -1066,18 +751,35 @@ async def test_rows_are_masked_again_when_the_runs_credentials_change(
     assert secret not in json.dumps(run.actor_rows[("", "dev")]["document"])
 
 
+@pytest.mark.parametrize(
+    ("path", "phase", "actor"),
+    [
+        ("agent/dev/trajectory.json", "", "dev"),
+        ("steps/old/agent/trajectory.json", "old", ""),
+    ],
+    ids=["seat", "step"],
+)
 @pytest.mark.parametrize("named", [False, True])
-async def test_a_seat_with_only_a_saved_playback_is_no_seat_of_the_run(
-    prepare: Callable[..., Any], tmp_path: Path, named: bool
+async def test_a_part_with_only_a_saved_playback_is_no_part_of_the_run(
+    prepare: Callable[..., Any],
+    tmp_path: Path,
+    path: str,
+    phase: str,
+    actor: str,
+    named: bool,
 ) -> None:
-    """An import that drops a seat leaves its page to be read. Its metrics go, unless
-    the run still names it and only its file is gone."""
+    """An import that drops a seat or step leaves its page to be read. Its metrics go,
+    unless the run still names it and only its file is gone."""
     _write(tmp_path / "trial", {"agent/note.txt": b""})
-    run = SavedRun({}, seats=("dev",) if named else ())
-    run.kept = ["agent/dev/trajectory.json"]
+    payload = {"step_results": [{"step_name": "old"}]} if named and phase else {}
+    run = SavedRun(payload, seats=("dev",) if named and actor else ())
+    run.kept = [
+        SimpleNamespace(trial_id=run.trial.trial_id, artifact_path=path, metadata={})
+    ]
     run.stored = [_older_row(run)]
+    run.stored[0].phase, run.stored[0].actor = phase, actor
     await prepare(run)
-    assert set(run.actor_rows) == ({("", "dev")} if named else set())
+    assert set(run.actor_rows) == ({(phase, actor)} if named else set())
     assert len(run.cleared) == (0 if named else 1)
 
 
@@ -1134,24 +836,34 @@ async def test_a_seat_whose_files_are_gone_keeps_the_row_that_was_read() -> None
     assert (query.params[old], query.params[new]) == ("available", "available")
 
 
-def _seat_row(trial: UUID, actor: str, *shown: Any) -> SimpleNamespace:
-    """One stored seat's shown first-token columns."""
+def _seat_row(
+    trial: UUID, actor: str, *shown: Any, own: tuple[Any, Any] = (None, None)
+) -> SimpleNamespace:
+    """One stored seat's shown first-token columns, and the pair of its *own* sessions
+    that its document keeps."""
     columns = dict(zip(actor_metrics.TTFT_COLUMNS, shown, strict=True))
-    return SimpleNamespace(trial_id=trial, actor=actor, **columns)
+    return SimpleNamespace(
+        trial_id=trial,
+        actor=actor,
+        session_p50=own[0],
+        session_p90=own[1],
+        **columns,
+    )
 
 
 async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A late call gives a seat its times and its expiry takes them away (ADR-0035).
+    """A late call replaces a session's times and its expiry restores them (ADR-0035).
     Only a seat that can change is read, and one saved since then is not written."""
     monkeypatch.setattr(actor_metrics, "SAVE_BATCH_ROWS", 2)
     trial, job = uuid4(), uuid4()
     rows = [
-        _seat_row(trial, "late", None, None, None),
+        _seat_row(trial, "expired", 90, 95, "gateway", own=(300, 380)),
+        _seat_row(trial, "late", 200, 280, "session", own=(200, 280)),
         _seat_row(trial, "later", 90, 95, "gateway"),
         _seat_row(trial, "gone", 90, 95, "gateway"),
-        _seat_row(trial, "same", 50, 60, "gateway"),
+        _seat_row(trial, "same", 50, 60, "gateway", own=(70, 80)),
         *(_seat_row(trial, f"s{n}", None, None, None) for n in range(5)),
     ]
     read: list[str] = []
@@ -1177,7 +889,7 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
             return Rows([])
         if statement.is_select:
             assert f"{TABLE}.ttft_source = " in sql
-            named, last, size = (bound[f"param_{n}"] for n in (3, 6, 7))
+            named, last, size = (bound[f"param_{n}"] for n in (7, 10, 11))
             page = [
                 row
                 for row in sorted(rows, key=lambda row: row.actor)
@@ -1200,23 +912,25 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     session: Any = SimpleNamespace(execute=execute)
     assert await actor_metrics.refresh_seat_ttft(session, {trial: job}) is True
     assert written == {
+        "expired": (300, 380, "session"),
         "late": (40, 45, "gateway"),
         "later": (91, 96, "gateway"),
         "gone": (None, None, None),
     }
     assert held == {
-        "late": (None, None, None),
+        "expired": (90, 95, "gateway"),
+        "late": (200, 280, "session"),
         "later": (90, 95, "gateway"),
         "gone": (90, 95, "gateway"),
     }
     timed.assert_awaited_once_with(session, {job})
-    assert read == ["gone", "late", "later", "same"]
+    assert read == ["expired", "gone", "late", "later", "same"]
     # Two seats a page: the locks come first, then one update for all that changed.
     page = ["SELECT", "lock", "UPDATE"]
-    assert sent == [*page, *page, "SELECT"]
+    assert sent == [*page, *page, "SELECT", "SELECT"]
 
     del timed.return_value[(trial, "late")], timed.return_value[(trial, "later")]
-    rows[:] = rows[3:]
+    rows[:] = rows[4:]
     assert await actor_metrics.refresh_seat_ttft(session, {trial: job}) is False
 
 
@@ -1273,23 +987,26 @@ async def test_purge_cascades_actor_metric_projections() -> None:
     assert delete.startswith(f"DELETE FROM {TABLE}")
 
 
-async def test_backfill_asks_for_seats_that_were_never_measured(
+async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A run with seats is queued while its rows are missing or older, also when its
-    page is current; one with too many, only while it has rows. Steps ask for none."""
+    """A run with seats or steps is queued while its rows are missing or older, also
+    when its page is current; one with too many parts, only while it has rows."""
     names = [f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + 1)]
-    many = SavedRun({}, seats=tuple(names))
-    team, late, plain = (
-        SavedRun({}, seats=("dev",)),
+    many_steps = SavedRun({"step_results": [{"step_name": name} for name in names]})
+    many_seats = SavedRun({}, seats=tuple(names))
+    team, steps, plain = (
         SavedRun({}, seats=("dev",)),
         SavedRun({"step_results": [{"step_name": "one"}]}),
+        SavedRun({}),
     )
-    runs = {run.trial.trial_id: run for run in (team, late, plain, many)}
+    runs = {
+        run.trial.trial_id: run for run in (team, steps, plain, many_steps, many_seats)
+    }
     sources = {
         key: trial_display.source_revision(
-            run.trial,  # type: ignore[arg-type]
-            run.job,  # type: ignore[arg-type]
+            run.trial,
+            run.job,
             is_team=bool(run.members),
         )
         for key, run in runs.items()
@@ -1317,20 +1034,26 @@ async def test_backfill_asks_for_seats_that_were_never_measured(
         )
 
     now = actor_metrics.ACTOR_EXTRACTOR_VERSION
+    seats_alone = trace_metrics.EXTRACTOR_VERSION * 1000 + 2
     queue = AsyncMock()
     monkeypatch.setattr(display_preparation, "enqueue_display", queue)
     monkeypatch.setattr(
         display_preparation,
         "trials_with_team_members",
-        AsyncMock(return_value={run.trial.trial_id for run in (team, late, many)}),
+        AsyncMock(return_value={team.trial.trial_id, many_seats.trial.trial_id}),
     )
     for rows, asked in (
-        ([], {team, late}),
-        ([stored(team, now), stored(late, now - 1)], {late}),
-        ([stored(team, now), stored(late, now)], set()),
+        ([], {team, steps}),
+        ([stored(team, now), stored(steps, now - 1)], {steps}),
+        # The version that had no steps, hub logs or sessions.
+        ([stored(team, now), stored(steps, seats_alone)], {steps}),
+        ([stored(team, now), stored(steps, now)], set()),
         # Its seats are gone and its page is current, so only its rows show it.
-        ([stored(team, now), stored(late, now), stored(plain, now - 1)], {plain}),
-        ([stored(run, now) for run in (team, late, many)], {many}),
+        ([stored(team, now), stored(steps, now), stored(plain, now - 1)], {plain}),
+        (
+            [stored(run, now) for run in (team, steps, many_steps, many_seats)],
+            {many_steps, many_seats},
+        ),
     ):
         queue.reset_mock()
 
@@ -1338,7 +1061,7 @@ async def test_backfill_asks_for_seats_that_were_never_measured(
             """The seats, or the saved rows, of the trials it asks for."""
             bound = statement.compile().params.values()
             [asked] = [value for value in bound if isinstance(value, list)]
-            members = [*team.members, *late.members, *many.members]
+            members = [*team.members, *many_seats.members]
             kept = members if "trial_team_members" in str(statement) else rows
             return Rows([row for row in kept if row.trial_id in asked])
 

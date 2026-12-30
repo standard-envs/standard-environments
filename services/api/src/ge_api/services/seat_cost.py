@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import PluginRunGatewayRoute
+from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute
 from ge_api.services.platform_catalogs import StoredPlatformCatalog
 from ge_api.services.retained_metrics import _token_cost
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
@@ -31,6 +31,9 @@ _TIER = re.compile(
     r"(?:(?:in|out)put_cost_per_token|cache_(?:read|creation)_input_token_cost)"
     r"_above_(\d+)k_tokens"
 )
+
+#: The rates a seat's calls, or those of a job's one agent, were launched with.
+type Route = PluginRunGatewayRoute | JobGatewayRoute
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,7 +190,7 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> tuple[float | None, bool]
 
 def _price(
     call: SeatCall,
-    route: PluginRunGatewayRoute | None,
+    route: Route | None,
     prices: Mapping[str, ModelPrice],
 ) -> tuple[float, str] | None:
     """Use a measured amount first, then a matching route or catalog estimate."""
@@ -254,7 +257,7 @@ def seat_cost(
     calls: Iterable[SeatCall],
     *,
     prices: Mapping[str, ModelPrice] | None = None,
-    route: PluginRunGatewayRoute | None = None,
+    route: Route | None = None,
     total_requests: int | None = None,
 ) -> SeatCostSummary:
     """Reconcile one call inventory by request ID and keep missing requests unpriced."""

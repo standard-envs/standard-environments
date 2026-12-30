@@ -1842,7 +1842,7 @@ can explicitly re-enqueue a failed projection.
 `ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
 page and prints its next cursor; pass that UUID with `--after` for the next page.
 `--drain` prepares queued work serially, and `--dry-run` rolls back the enqueue writes.
-Since 2026-12-29 (STA-1839) a page also queues finished trials with team seats whose rows in
+Since 2026-12-29 (STA-1839) a page also queues finished trials with team seats or steps whose rows in
 `trial_actor_metric_projections` are missing or old. The migration that adds the table fills nothing, so run
 `--kind trial` page by page once after that release to measure earlier trials.
 Use the release's worker restart after deploying this code; an old worker process has

@@ -8,13 +8,14 @@ import re
 import sqlite3
 import struct
 from array import array
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import chain, starmap
 from typing import Any, NamedTuple
 
+from ge_api.services.agent_files import read_agent_files
 from ge_api.services.gateway_ttft import (
     # Review note: private, as only the two first-token readers use it.
     TTFT_PERCENTILES,
@@ -24,11 +25,11 @@ from ge_api.services.trace_outline import mapping
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, agent_files
 from ge_cli_core.claude_code_projection import SYNTHETIC_MODEL
 from ge_cli_core.codex_session import own_events
-from ge_cli_core.team import is_seat_trace
 
 # Review note: private, as only Antigravity's own readers walk its wire format.
 from ge_core.agy_checkpoint import _varint
 from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.storage_stream import ReadBudget
 
 #: One model call: the model it names, and its first-token delay in ms when recorded.
 Call = tuple[str | None, float | None]
@@ -292,9 +293,14 @@ SESSION_READERS: dict[str, SessionReader] = {
     ),
 }
 
+#: A path under `agent/` that a CLI saves a session in.
+SESSION_FILE = "|".join(
+    f"(?:{reader.pattern.pattern})" for reader in SESSION_READERS.values()
+)
+
 
 @dataclass(slots=True)
-class _Timed:
+class TimedCalls:
     """One model's calls: how many were made, and each delay that was recorded."""
 
     calls: int = 0
@@ -307,12 +313,12 @@ class _Timed:
             self.delays.append(delay)
 
 
-def _own_calls(calls: Iterable[Call], model: Any) -> _Timed:
+def _own_calls(calls: Iterable[Call], model: Any) -> TimedCalls:
     """The calls to the trial's *model*, else to the only model named, since a CLI may
     write an alias; none when several are. A call naming no model is kept."""
     tail = str(model).rsplit("/", 1)[-1]
     # Two models at most are kept, as a session can name a new one in every row.
-    own, other = _Timed(), _Timed()
+    own, other = TimedCalls(), TimedCalls()
     alias = None
     matched = several = False
     for name, delay in calls:
@@ -334,8 +340,8 @@ def _own_calls(calls: Iterable[Call], model: Any) -> _Timed:
     if matched or alias is None:
         return own
     if several:
-        return _Timed()
-    return _Timed(own.calls + other.calls, own.delays + other.delays)
+        return TimedCalls()
+    return TimedCalls(own.calls + other.calls, own.delays + other.delays)
 
 
 def _percentile(ordered: list[float], percent: int) -> float:
@@ -359,51 +365,66 @@ def session_ttft(
     files = agent_files(
         resolved, step_names, reader.pattern, reader.suffixes, max_bytes
     )
-    return _timings(reader, files, model)
+    return pooled_ttft([_timed(reader, files, model)])
 
 
-def member_session_ttft(
-    artifacts: ResolvedTrialArtifacts,
-    seat_name: str,
+def seat_session_calls(
+    resolved: ResolvedTrialArtifacts,
+    step: str,
+    seat: str,
+    files: Collection[str],
     harness: str,
-    *,
-    step: str | None = None,
-    model: str | None = None,
-) -> tuple[tuple[float, ...], int, int] | None:
-    """Read just this member's sessions using its CLI and optional step and model."""
+    model: Any,
+    budget: ReadBudget,
+) -> TimedCalls | None:
+    """The *model*'s calls in one agent's sessions, to pool with other steps': those of
+    *files* under a step's `agent/` that its CLI saves in *seat*'s folder. Blocking."""
     from ge_api.services.trace_metrics import MAX_METRIC_FOLD_BYTES
 
-    reader = SESSION_READERS.get(harness)
-    path = f"agent/{seat_name}/trajectory.json"
-    if reader is None or not is_seat_trace(
-        path if step is None else f"steps/{step}/{path}"
-    ):
+    if not files:
+        return TimedCalls()
+    if (reader := SESSION_READERS.get(harness)) is None:
         return None
-    pattern = re.compile(f"{re.escape(seat_name)}/(?:{reader.pattern.pattern})")
-    files = agent_files(
-        artifacts,
-        [step] if step is not None else None,
-        pattern,
-        reader.suffixes,
-        MAX_METRIC_FOLD_BYTES,
+    home = f"{seat}/" if seat else ""
+    own = [f for f in files if reader.pattern.fullmatch(f.removeprefix(home))]
+    read = read_agent_files(
+        resolved, step, own, reader.suffixes, MAX_METRIC_FOLD_BYTES, budget
     )
-    return _timings(reader, files, model)
+    return _timed(reader, read, model)
 
 
-def _timings(
+def _timed(
     reader: SessionReader, files: Iterable[list[bytes]], model: Any
-) -> tuple[tuple[float, ...], int, int] | None:
-    """Pool calls from the selected sessions before computing both percentiles."""
+) -> TimedCalls | None:
+    """The model's calls in the selected sessions; None when one cannot be read."""
     try:
-        # Review finding (cap a trial's files, bytes or calls) does not hold: a timed
+        # Review finding (cap one agent's files, bytes or calls) does not hold: a timed
         # call keeps 8 bytes, 40 while sorted, and a file is let go before the next is
         # read. The most seen on boards was 28 MB in one of 96 trials sized, and 264
-        # calls in one of 208 counted (2026-12-23).
-        own = _own_calls(chain.from_iterable(starmap(reader.calls, files)), model)
+        # calls in one of 208 counted (2026-12-23). Many seats share a `ReadBudget`.
+        return _own_calls(chain.from_iterable(starmap(reader.calls, files)), model)
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
-    timed = sorted(own.delays)
-    if not timed:
+
+
+def pooled_ttft(
+    parts: Iterable[TimedCalls | None],
+) -> tuple[tuple[float, ...], int, int] | None:
+    """Both percentiles over every part's calls, the calls timed and the calls made;
+    None with no timed call or a part that could not be read."""
+    if (pooled := pool_calls(parts)) is None or not pooled.delays:
         return None
+    timed = sorted(pooled.delays)
     values = tuple(_percentile(timed, percent) for percent in TTFT_PERCENTILES)
-    return values, len(timed), own.calls
+    return values, len(timed), pooled.calls
+
+
+def pool_calls(parts: Iterable[TimedCalls | None]) -> TimedCalls | None:
+    """The calls of every part together, or None when one could not be read."""
+    pooled = TimedCalls()
+    for part in parts:
+        if part is None:
+            return None
+        pooled.calls += part.calls
+        pooled.delays.extend(part.delays)
+    return pooled

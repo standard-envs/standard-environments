@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     TrialDisplayProjection,
 )
 from ge_api.services.actor_metrics import actor_pass, save_actor_rows
+from ge_api.services.actor_parts import actor_rows
 from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.job_logs import (
     build_run_scrubber_with_fingerprint,
@@ -73,8 +74,10 @@ MAX_PLAYBACK_CHUNKS = 4096
 MAX_TRIAL_BYTES = 128 * 1024 * 1024
 INSERT_BATCH_CHUNKS = 32
 MAX_PREPARATION_ATTEMPTS = 5
-#: Shown a seat's path and the document read from it.
-Observer = Callable[[str, dict[str, Any]], None]
+#: The `final_metrics` of each file a document was read from.
+Sealed = tuple[dict[str, Any] | None, ...]
+#: Shown an artifact's path, the document read from it and its files' own totals.
+Observer = Callable[[str, dict[str, Any], Sealed], None]
 TERMINAL_RUN_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
@@ -165,21 +168,51 @@ def extract_playback(
     scrubber: Callable[[str], str],
     observe: Observer | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int] | None:
-    """Reuse the general artifact reader and its single-step native transcript fold;
-    *observe* is shown a seat's document, so nothing else decodes the file."""
+    """The playback of one artifact; *observe* is shown the document it was read into,
+    so nothing else decodes the file."""
+    document, sealed = read_playback(resolved, path)
+    if document is None:
+        return None
+    if observe is not None:
+        # Review finding (an error here stops the transcript) shown invalid: none of
+        # 19,699 damaged documents that the transcript takes raised one (2026-12-29).
+        observe(path, document, sealed)
+    return playback_chunks(document, scrubber)
+
+
+def measure_playback(
+    resolved: ResolvedTrialArtifacts,
+    path: str,
+    observe: Observer,
+) -> None:
+    """Show *observe* an artifact whose saved playback is already current."""
+    # Review finding (a read error fails the job) shown invalid: the job is tried again
+    # and the saved page still served, where a row stored as unread would stay.
+    try:
+        document, sealed = read_playback(resolved, path)
+    except TooLarge:
+        return
+    if document is not None:
+        observe(path, document, sealed)
+
+
+def read_playback(
+    resolved: ResolvedTrialArtifacts, path: str
+) -> tuple[dict[str, Any] | None, Sealed]:
+    """Reuse the general artifact reader and its single-step native transcript fold,
+    with the totals each file sealed, which a combined step's document drops."""
     if is_seat_trace(path):
         member = read_trajectory_metrics_source(
             resolved, member_path=path, max_bytes=MAX_PLAYBACK_BYTES
         )
-        if member is None or member.document is None:
-            return None
-        if observe is not None:
-            # Review finding (an error here stops the transcript) shown invalid: none
-            # of 19,699 damaged documents that it takes raised one (2026-12-29).
-            observe(path, member.document)
-        return playback_chunks(member.document, scrubber)
+        return (
+            (member.document, member.source_final_metrics)
+            if member is not None
+            else (None, ())
+        )
     step_name = artifact_step_name(path)
     step_names = [step_name] if step_name else None
+    sealed: Sealed = ()
     if path == "agent/root-trajectory.json":
         from ge_api.services.trial_artifacts import read_root_trajectory_source
 
@@ -190,6 +223,7 @@ def extract_playback(
             resolved, step_names=step_names, max_bytes=MAX_PLAYBACK_BYTES
         )
         document = source.document if source is not None else None
+        sealed = source.source_final_metrics if source is not None else ()
     else:
         document = read_sealed_trajectory(resolved, max_bytes=MAX_PLAYBACK_BYTES)
     if projection_eligible(resolved.agent_name) and (
@@ -208,23 +242,8 @@ def extract_playback(
                 **(document or {}),
                 **{key: value for key, value in projected.items() if value is not None},
             }
-    return playback_chunks(document, scrubber) if document is not None else None
-
-
-def measure_playback(
-    resolved: ResolvedTrialArtifacts, path: str, observe: Observer
-) -> None:
-    """Show *observe* a seat's document whose saved playback is already current."""
-    # Review finding (a read error fails the job) shown invalid: the job is tried again
-    # and the saved page still served, where a row stored as unread would stay.
-    try:
-        member = read_trajectory_metrics_source(
-            resolved, member_path=path, max_bytes=MAX_PLAYBACK_BYTES
-        )
-    except TooLarge:
-        return
-    if member is not None and member.document is not None:
-        observe(path, member.document)
+            sealed = ()
+    return document, sealed
 
 
 async def enqueue_display(
@@ -544,7 +563,7 @@ async def save_trial_display(
         for path in paths:
             if not valid_artifact_path(path):
                 continue
-            # A saved page of a seat that is gone is no part of the run.
+            # A saved page of a seat or step that is gone is no part of the run.
             part = actors is not None and path in listed and actors.expect(path)
             observe = actors.observe if actors and part else None
             cached = await session.get(TrialDisplayProjection, (trial_id, path))
@@ -657,7 +676,7 @@ async def save_trial_display(
             del content, metadata, chunks
         if actors is not None:
             await session.close()
-            rows = await run_in_projection_slot(actors.rows)
+            rows = await run_in_projection_slot(partial(actor_rows, actors, resolved))
             if await _still_asked(session, trial_id, source, generation):
                 await save_actor_rows(session, trial_id, rows)
                 await session.commit()

@@ -113,6 +113,23 @@ class TooLarge(ValueError):
     """An object is larger than the cap its reader allows; nothing was transferred."""
 
 
+@dataclass(slots=True)
+class ReadBudget:
+    """The bytes that one pass over a trial may still read."""
+
+    left: int
+    #: What a small file counts as.
+    least: int = 0
+
+    def take(self, size: int) -> None:
+        """Charge *size* bytes; past the budget this read and each later one is a
+        TooLarge."""
+        if size > self.left:
+            self.left = 0
+            raise TooLarge("agent_read_budget")
+        self.left -= size
+
+
 def validate_upload_chunk(chunk_bytes: int) -> int:
     """Return *chunk_bytes* when GCS accepts it as a resumable chunk size."""
     if chunk_bytes <= 0 or chunk_bytes % _UPLOAD_CHUNK_QUANTUM:

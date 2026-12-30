@@ -19,6 +19,9 @@ sources:
   - "services/api/src/ge_api/services/trace_metrics.py"
   - "services/api/src/ge_api/services/display_preparation.py"
   - "services/api/src/ge_api/services/actor_metrics.py"
+  - "services/api/src/ge_api/services/actor_parts.py"
+  - "services/api/src/ge_api/services/agent_files.py"
+  - "services/api/src/ge_api/services/team_hub.py"
   - "services/api/migrations/versions/20261229_trial_actor_metric_projections.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_display_queue_wakes.py"
@@ -157,63 +160,90 @@ failure state until re-enqueued, without deleting an already `ready` projection.
 Uploaded lane playback shares the transcript projection slots. Its read and
 cancellation sequence is documented in [Uploaded trace data](trace-data.md).
 
-### Seat metrics (2026-12-29, STA-1839)
+### Seat and step metrics (2026-12-29, STA-1839)
 
-The same preparation stores each seat's metrics in `trial_actor_metric_projections`, for a trial with rows in
-`trial_team_members`. Any other trial has none, and one that no longer has seats loses its rows when it is next
-prepared from a new source.
-`extract_playback` shows each seat's document to `ActorPass.observe`, so a trajectory is decoded once
+The same preparation stores each seat's and each step's metrics in `trial_actor_metric_projections`, for a trial
+with rows in `trial_team_members` or with step results. Any other trial has none, and one that no longer has seats
+or steps loses its rows when it is next prepared from a new source.
+`extract_playback` shows each seat's and step's document to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
-written. After the last trajectory, `ActorPass.rows` builds the rows in one more projection slot, with no
-database connection held. It opens no file. The rows are saved in one transaction, 500 to
-a statement, if the trial's source and queue generation have not moved.
+written. After the last trajectory, `actor_rows` builds the rows in one more projection slot, with no
+database connection held. It lists the trial once (`list_agent_files`), then reads the hub's call logs and the CLIs'
+session files. The rows are saved in one transaction, 500 to a statement, if the trial's source and queue
+generation have not moved.
 
 | `kind` | `phase` | `actor` | Holds |
 | -- | -- | -- | -- |
 | `seat` | empty | seat | the seat over the whole trial |
+| `phase` | step | empty | one step, of a team or of a lone agent |
+| `step_seat` | step | seat | one seat in one step |
 
-A trial has one row for each seat in `trial_team_members`, and one for each other seat folder with a listed
-trajectory. A trial with more than 1,024 seats in that table gets none on any lane, the limit that
-the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an earlier import of it left are
-deleted. When only the other folders bring it past 1,024, they get no row and the seats in the table keep theirs.
-The table also allows a `phase` row, one step, and a `step_seat` row, one seat in one step. Nothing writes them,
-or fills `score`, until STA-1839-C.
+A trial has one `seat` row for each seat in `trial_team_members`, and one for each other seat that its files or step
+results show. It has one `phase` row for each step, and a `step_seat` row for each seat of the trial with a trace, a
+session file or a logged call in that step.
 
-- Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, or a step's result
-  names seats, that folder does not hold the whole of their work, so each seat of the trial keeps a row with
-  status `unavailable` and no figures until STA-1839-C reads the steps. The score drain still gives those rows the
-  gateway's first-token times.
+**Until STA-1839-D, a seat that was idle in one step of a team run has no total on any lane.** Whether a seat with
+nothing else in a step was idle or failed there is in the hub's `lifecycle.json`, `usage.json` and `messages.json`,
+which are not read yet. In a step that left hub logs each such seat of `trial_team_members` gets a `step_seat` row with no
+figures, and in any step so does one that the step's result names. Its total is then unknown, and so are the turns and tool counts summed for that step;
+what Harbor recorded for the step stays. These logs also hold a seat's wall time and the calls that its trace or the
+call log missed, so `wall_seconds` is empty for a seat. A trial with more than 1,024 seats in that table, or more than 1,024 steps in its result, gets
+no row on any lane, the limit that the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an
+earlier import of it left are deleted. When only folders bring its seats past 1,024, the `seat` rows are those of the
+table alone. When only folders bring its steps past it, the steps of the result keep their `phase` rows, no `step_seat`
+row is stored, and each seat's row has no figures. The same holds when the listing alone spends the budget below.
+
+- Seats are read from the trial's own `agent/` folder. When a step's traces or logs hold a seat, or a step's
+  result names one, that folder is left out and a seat's row is the sum of its steps. A figure needs every step
+  that has a `step_seat` row for it: one unreadable step leaves the whole unknown, and the other steps keep their own rows.
+- A step's tokens, cost and times are Harbor's own (`agent_result`, `agent_execution`, `verifier`). Tokens and a cost
+  that Harbor did not record come from the lone agent's trace, or are the sum of the step's seats. A cost of Harbor's
+  that equals the estimate its CLI sealed goes in `estimated_cost_usd`, also when its calls have a price that differs.
+  `wall_seconds` runs from the agent's start to the verifier's end. `score` is picked from the step's own dimensions in
+  `trial_rewards` as the leaderboard picks it (`pick_reward`): its `reward`, else the highest.
+- A lone agent's calls are priced by the rates frozen with its job: its own-key route's, else those of the
+  admitted model, picked as `estimate_retained_cost` picks them. They have no fee for a request.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
-  large for its column is stored as unknown, and so are both counts of a seat with no readable trace and of a
-  recorded amount when no call was read.
+  large for its column, or a sum too large for a number, is stored as unknown, and so are both counts of a seat with
+  no readable trace that the call log does not name, and of a recorded amount when no call was read.
 - A count of reasoning tokens, truncated turns or tool errors is stored only when every turn or call recorded it,
   since the boards leave a partial value out. `document.metrics` keeps the partial count of the first and the last,
-  with how much it covers. Available seat rows also persist registry-derived O(1) scalar counts in
-  `document.metrics` (`commands_total`, `skills_used`, and `mcp_servers_used`, extracted via `extract_metrics` in
-  `_document_figures`; `None` when a CLI omits skills/MCP), bumping `ACTOR_EXTRACTOR_VERSION` so existing stored
-  rows regenerate on preparation/backfill. `_row()` compacts persisted `document` summaries within a
-  `<= 1,400` B binary JSONB size bound (`MAX_ACTOR_SUMMARY_BYTES`, trimming `metrics` to the 5 board-read keys
-  when needed and dropping `trace_steps`/`commands`/`tools` and oversized `trace_metadata`/`skills`/`mcp_servers`)
-  so full rows stay under PostgreSQL's ~1,996 B TOAST threshold.
-- A seat's session files are not read until STA-1839-C, so until then its first-token times are the gateway's or
-  empty. A seat whose calls do not pass GE's gateway has none.
-- A seat's tokens and cost come from its own trace. The cost is the trace's own total. Else its calls are priced,
-  each turn at its own time, and last comes the estimate that its CLI sealed, which stays in
-  `estimated_cost_usd`.
-- The files of the trial's `agent/hub/` folder (`lifecycle.json`, `usage.json` and `model_calls.json`) are not read
-  until STA-1839-C, so until then these rows can differ from `trial_team_members`, which has the hub's figures.
-  `wall_seconds` is empty, a seat with no trace has no tokens, cost or calls, and a traced seat whose cost only its
-  hub recorded has an estimate or none.
+  with how much it covers.
+- `document.metrics` of an `available` row also has `commands_total`, `skills_used` and `mcp_servers_used`, taken from
+  the metric registry (`_document_figures`), so a board reads three numbers and opens no map. A skill or server used in
+  several steps counts once (`_merged_document`). The last two are null where `skill_calls` or `mcp_calls` is.
+- The stored `document` is a summary of at most about 1,400 bytes of JSONB (`MAX_ACTOR_SUMMARY_BYTES`), so a whole row
+  stays under PostgreSQL's TOAST threshold of about 1,996 bytes. `_compact_actor_document` drops `trace_steps`,
+  `commands` and `tools`, and `trace_metadata`, `skills` and `mcp_servers` when they do not fit. Metrics that do not fit are cut to the
+  five that the boards read and the session's first-token pair, which the score drain shows again when a
+  seat's gateway calls are gone.
+- A seat's session files give its first-token times, and so do a lone agent's in a step, pooled over the seat's
+  steps before the percentiles are taken, also when the trace beside a session has no call. One session that
+  cannot be read leaves the pair empty. A team step has none, since its seats can run several models. Pi saves no
+  first-token event.
+- A seat's tokens come from its own trace, and its cost too when the trace recorded one. Otherwise each call that the
+  hub logged for the seat in `model_calls.json` is priced, else each turn of its trace at its own time. Last comes the
+  estimate that its CLI sealed, which stays in `estimated_cost_usd`. A log that is not whole is left out. A call
+  that the hub refused, or that names no model, costs nothing and is not counted.
+- One preparation reads at most 128 MiB of call logs and session files (`READ_BYTES`), every call log before any
+  session, and a step's files in the order of their names. On a local disk the listing counts too, as 512 bytes for a folder and 16
+  for a name (`agent_paths`); it follows no link and stops 16 folders deep, as the run folder does. A file counts as
+  at least 64 KiB, and pricing a logged call as 1 KiB. Past that, a session or log counts
+  as one that cannot be read. One file may have 64 MiB (`MAX_METRIC_FOLD_BYTES`).
 - LiteLLM's bundled list prices a call before OpenRouter's flat one does. No list prices a call of a model that
   the first one knows when the call lacks what its rates need: a cached or written count that has its own rate,
   the prompt of each request when their sum passes a long-context limit, or the time of an off-peak price where
   the vendor's registry row has no price either. A seat's own frozen route is used before both lists.
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
-  `MAX_TRIAL_BYTES` (128 MiB). Each trajectory is priced as it is read, so none of its calls stay in memory.
+  `MAX_TRIAL_BYTES` (128 MiB), of which each seat of each step takes 4 KiB first (`PAIR_BYTES`). When these do not
+  fit, no `step_seat` row is stored, a seat's row has no figures and a step's row has Harbor's.
+  Each trajectory is priced as it is read, so none of its calls stay in memory.
 - `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of
-  `trace_metrics.check_projection_limits`, still gives its tokens and cost. Such a row never replaces an `available` one.
+  `trace_metrics.check_projection_limits`, still gives its tokens and cost. Such a row never replaces an `available`
+  one, so a `seat` or `phase` row that a trace filled outlives its files. A `step_seat` row is deleted once its step's
+  files and result no longer show the seat.
 - The score drain owns the three first-token columns
   ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). The drain, a save
   and a purge first lock the rows of the trials they change in the order of the table's key (`lock_actor_rows`).
@@ -227,8 +257,8 @@ Its `scrub_fingerprint` names the masking rules and secrets, as a transcript's d
 another one reads the trial again. As with transcripts, a new secret alone queues nothing.
 A saved page whose file is gone does not count as a seat, so a seat that an import dropped loses its row.
 
-Historical backfill (`backfill_display_jobs`) also queues a trial with seats whose rows are missing or
-from an older source or extractor, even when its display is current, and one that lost its seats but
+Historical backfill (`backfill_display_jobs`) also queues a trial with seats or steps whose rows are missing or
+from an older source or extractor, even when its display is current, and one that lost its seats and steps but
 still has rows, which are then cleared. A trial past the 1,024 limit is queued only while it has rows. It scans bounded UUID-ordered pages across
 all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,

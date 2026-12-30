@@ -48,6 +48,7 @@ from ge_api.services.trial_display import (
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.team_evidence import step_records
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
@@ -96,10 +97,10 @@ async def backfill_display_jobs(
         await session.scalars(trial_query.order_by(Trial.trial_id).limit(limit))
     )
     with_members = await trials_with_team_members(session, [t.trial_id for t in trials])
-    # As `actor_pass`: rows can outlive a trial's seats, and are cleared then.
+    # As `actor_pass`: rows can outlive a trial's seats and steps, and are cleared then.
     saved = await trials_with_actor_rows(session, [t.trial_id for t in trials])
-    # The revision of each trial whose seats have own rows.
-    acting: dict[UUID, str] = {}
+    # The revision and count of steps of each trial whose seats or steps have own rows.
+    acting: dict[UUID, tuple[str, int]] = {}
     pending: list[UUID] = []
     for trial in trials:
         job = await session.get(JobSubmission, trial.job_id)
@@ -110,8 +111,9 @@ async def backfill_display_jobs(
         if job is None:
             continue
         source = source_revision(trial, job, is_team=is_team)
-        if trial.trial_id in with_members | saved:
-            acting[trial.trial_id] = source
+        steps = step_records(trial.harbor_payload)
+        if steps or trial.trial_id in with_members | saved:
+            acting[trial.trial_id] = source, len(steps)
         if (
             not cached_trial
             or cached_trial.source_revision != source
