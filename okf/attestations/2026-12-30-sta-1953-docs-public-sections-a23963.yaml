@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-1953-docs-public-sections"
+  at: "2026-12-30T20:47:46.442468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read ADR-0072 and searched its docs-targets and sidebar references; the change adds sandbox documentation rows without changing sidebar composition or navigation. Other ADR source files were not reverified."
