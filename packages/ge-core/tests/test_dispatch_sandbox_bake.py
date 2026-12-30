@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
+from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -708,6 +715,12 @@ def test_journal_confirmation_cannot_suppress_real_dispatch(tmp_path: Path) -> N
     [
         "promoted",
         "noop",
+        "resolved-noop",
+        "other-platform",
+        "different-repository",
+        "different-index",
+        "registry-missing",
+        "ambiguous-platform",
         "condition",
         "baked",
         "failed",
@@ -722,7 +735,7 @@ def test_journal_confirmation_cannot_suppress_real_dispatch(tmp_path: Path) -> N
     ],
 )
 def test_confirmation_requires_result_and_matching_successful_execution(
-    tmp_path: Path, case: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """Match Cloud Run evidence to the deployer's own dispatch."""
     mod = load_dispatcher()
@@ -730,6 +743,60 @@ def test_confirmation_requires_result_and_matching_successful_execution(
     _, private, tree = make_hosted(tmp_path)
     selection = make_selected(public_sha=sha, private_sha=private, recipe_tree=tree)
     did, name = "100-1-original", "ge-sandbox-base-bake-task"
+    repository = CP_A.split("@")[0]
+    amd64, arm64 = ("sha256:" + char * 64 for char in "bc")
+    index_type = "application/vnd.oci.image.index.v1+json"
+    image_type = "application/vnd.oci.image.manifest.v1+json"
+    platforms = [("amd64", amd64), ("arm64", arm64), ("unknown", "sha256:" + "d" * 64)]
+    if case == "ambiguous-platform":
+        platforms.append(("amd64", "sha256:" + "e" * 64))
+    index = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": index_type,
+            "manifests": [
+                {
+                    "mediaType": image_type,
+                    "digest": digest,
+                    "size": 1234,
+                    "platform": {
+                        "os": "unknown" if arch == "unknown" else "linux",
+                        "architecture": arch,
+                    },
+                }
+                for arch, digest in platforms
+            ],
+        }
+    ).encode()
+    parent = "sha256:" + hashlib.sha256(index).hexdigest()
+    if case == "different-index":
+        parent = "sha256:" + "f" * 64
+    pinned = f"{repository}@{parent}"
+    resolved = {
+        "resolved-noop": f"{repository}@{amd64}",
+        "other-platform": f"{repository}@{arm64}",
+        "different-repository": f"{repository.replace('/ge/', '/other/')}@{amd64}",
+        "different-index": f"{repository}@{amd64}",
+        "registry-missing": f"{repository}@{amd64}",
+        "ambiguous-platform": f"{repository}@{amd64}",
+        "image": CP_A,
+    }
+
+    @contextmanager
+    def read_index(
+        request: urllib.request.Request, *, timeout: int
+    ) -> Iterator[SimpleNamespace]:
+        """Serve the index at its by-digest registry endpoint."""
+        host, path = repository.split("/", 1)
+        assert request.full_url == f"https://{host}/v2/{path}/manifests/{parent}"
+        assert index_type in (request.get_header("Accept") or "")
+        if case == "registry-missing":
+            raise urllib.error.HTTPError(
+                request.full_url, 404, "Not Found", Message(), None
+            )
+        yield SimpleNamespace(headers={}, read=lambda: index)
+
+    monkeypatch.setattr(urllib.request, "urlopen", read_index)
     sent = {
         "dispatch_id": did,
         "status": "submitted",
@@ -739,7 +806,7 @@ def test_confirmation_requires_result_and_matching_successful_execution(
         "private_repository": "standard-envs/standard-environments-cloud",
         "run_number": 10,
         "release_id": "100-1",
-        "control_plane": CP_A,
+        "control_plane": pinned if case in resolved else CP_A,
         "ca_key_version": CA_V1,
         "shell_digest": SHELL_A,
         "baker_version": 1,
@@ -751,16 +818,16 @@ def test_confirmation_requires_result_and_matching_successful_execution(
         "execution": "other" if case == "wrong-execution" else name,
         "action": case if case in ("noop", "baked", "failed") else "promoted",
     }
+    if case == "resolved-noop":
+        result["action"] = "noop"
     journal = {
         "schema": 1,
         "result": result,
         "last_confirmed": {**sent, "baker_version": 42},
     }
-    container = {"image": CP_A, "args": [did]}
+    container = {"image": resolved.get(case, CP_A), "args": [did]}
     if case == "args":
         container["args"] = ["other"]
-    if case == "image":
-        container["image"] = CP_A[:-1] + "b"
     execution: dict[str, Any] = {
         "template": {"containers": [container]},
         "completionTime": "" if case == "incomplete" else "2026-12-29T21:00:00Z",
@@ -783,12 +850,21 @@ def test_confirmation_requires_result_and_matching_successful_execution(
         deployer={"schema": 1, "dispatched": sent},
         executions={name: execution},
     )
+    if case in resolved:
+        transport = mod.GcpHttp("test-token")
+
+        def matches(pinned_image: str, execution_image: str) -> bool:
+            """Use the production registry check for the reported execution image."""
+            return bool(
+                transport.matches_execution_image(pinned_image, execution_image)
+            )
+
+        monkeypatch.setattr(gcp, "matches_execution_image", matches, raising=False)
     args = dict(ctx=make_ctx(mod, pub), gcp=gcp, history=FakeHistory(), now=NOW)
     plan = mod.plan_dispatch(selected_raw=json.dumps(selection), **args)
-    if case in ("promoted", "noop", "condition"):
+    if case in ("promoted", "noop", "condition", "resolved-noop"):
         assert plan.outcome == "skipped"
-        assert gcp.deployer.get("last_confirmed", {}).get("baker_version") == 1
-        assert gcp.deployer["last_confirmed"]["dispatch_id"] == did
+        assert gcp.deployer["last_confirmed"] == sent
         assert gcp.exec_reads == [name]
         before = gcp.deployer_gen, gcp.state_gen
         assert (

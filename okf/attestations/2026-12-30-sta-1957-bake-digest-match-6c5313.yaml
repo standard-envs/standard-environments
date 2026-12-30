@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1957"
+  at: "2026-12-30T20:45:35.821852Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 lines 381\u2013390 and main-vm.md lines 2054\u20132067 against sandbox_bake_state.py lines 152\u2013175 and 244\u2013268 and sandbox_bake_transport.py lines 265\u2013307. Compared the read-only Artifact Registry index bytes with the saved Build ref and the Cloud Run child reported in STA-1957. The rest of each note was outside this reread."
+  details: "Document the pinned-index check for Cloud Run sandbox bake confirmation."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1957"
+  at: "2026-12-30T20:45:35.821852Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 lines 381\u2013390 and main-vm.md lines 2054\u20132067 against sandbox_bake_state.py lines 152\u2013175 and 244\u2013268 and sandbox_bake_transport.py lines 265\u2013307. Compared the read-only Artifact Registry index bytes with the saved Build ref and the Cloud Run child reported in STA-1957. The rest of each note was outside this reread."
+  details: "Document the pinned-index check for Cloud Run sandbox bake confirmation."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1957"
+  at: "2026-12-30T20:46:02.020973Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for registry, digest, pull, bake, Cloud Run and ADR-0090. Read the context, CLI push decision and alternatives. They govern user setup pushes and builder pulls. Deploy's own Cloud Run execution check changes neither. The rest of the note was not re-read."
+  details: "Named by the impact of the ADR-0090 edit."
