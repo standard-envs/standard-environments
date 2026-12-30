@@ -14,6 +14,8 @@ sources:
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/components/analyze-board/analyze-board.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
+  - "web/src/data/run-groups-hooks.ts"
+  - "web/src/lib/first-read-wait.ts"
   - "web/src/components/task-graded-runs.tsx"
 related:
   - "okf/architectures/live-events.md"
@@ -290,3 +292,14 @@ cold read waits for those two subjects under the same one-second deadline.
 Previously the tab requested the list even when closed, and the first ready
 frame could queue a second request behind it. Closing disables new reads.
 Queued reports keep their own live subjects, and row reports load independently.
+
+## Withheld own run groups (2026-12-30)
+
+The Runs list (`useViewerRunGroups`, `web/src/data/run-groups-hooks.ts`) and the
+custom benchmark settle refresh (`useGroupActivity` in `useMembersRefreshOnSettle`,
+`web/src/data/custom-benchmarks-hooks.ts`) subscribe to `run_group:<id>` before a
+visible cold `GET /run-groups` read for the viewer's own withheld groups.
+`useViewerRunGroups` reuses `useLeaderboardRestEnabled` directly; `useGroupActivity`
+uses `useFirstReadsEnabled` (`web/src/lib/first-read-wait.ts`) so each 50-group page
+holds its own cold wait and 1-second deadline independently. Both keep `catchUp: true`
+so late settlements, omitted subjects and reconnects still catch up.

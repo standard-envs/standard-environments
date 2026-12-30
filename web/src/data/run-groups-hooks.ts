@@ -1,6 +1,7 @@
 import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
+import { useLeaderboardRestEnabled } from "@/lib/first-read-wait";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroOwnRunGroupList, useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
@@ -82,14 +83,24 @@ export function useViewerRunGroups(
     .filter((group) => group.summaryFacts && !group.trialDataVisible && group.submittedBy === devUserId)
     .map((group) => group.groupId);
   const query = ownRunGroupsQuery(devUserId, source, page.limit, groupIds);
+  const subjects = groupIds.map(liveSubject.runGroup).filter((subject): subject is string => subject !== null);
+  const ownKey = hashKey(query.queryKey);
+  // The usual catch-up stays: a withheld row never says whether anything is still running.
+  useLiveSubjects(subjects, query.queryKey);
+  const ownEnabled = useLeaderboardRestEnabled({
+    key: ownKey,
+    scope: ownKey,
+    subject: subjects.length > 0 ? subjects : null,
+    enabled: groupIds.length > 0,
+    eligible: true,
+    hasRow: false,
+  });
   const own = useQuery({
     ...query,
-    enabled: groupIds.length > 0,
+    enabled: ownEnabled,
     placeholderData: /** Keep the rows already read while another joins them, unless that read was refused. */ (previous, previousQuery) =>
       isQueryAccessRefused(previousQuery) ? undefined : previous,
   });
-  // The usual catch-up stays: a withheld row never says whether anything is still running.
-  useLiveSubjects(groupIds.map(liveSubject.runGroup), query.queryKey);
   const mine = new Map((own.data?.items ?? [])
     .filter((group) => group.trialDataVisible && group.submittedBy === devUserId)
     .map((group) => [group.groupId, group]));
