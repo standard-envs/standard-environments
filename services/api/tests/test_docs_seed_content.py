@@ -2083,6 +2083,27 @@ def test_sandboxes_guide_says_failed_save_stops_and_keeps_the_sandbox():
     assert "machine's time limit ended it before it could be stopped" in lost
 
 
+def test_sandboxes_guide_documents_stopped_retention_grace():
+    """An uncovered stopped sandbox gets 24 hours, then restores or discards."""
+    kept = _inline(_block("sandboxes", "sandboxes-stop-kept-p")["content"])
+    assert "kept for 59 days" in kept
+    assert (
+        "When an enrolled organization's prepaid credit runs out while it pays for "
+        "a stopped sandbox and it has no authorized saved payment method, the date "
+        "it is kept until moves to 24 hours after the shortfall is first seen, or "
+        "to day 59 if that is sooner." in kept
+    )
+    assert (
+        "Adding enough credit to cover the usage already accrued and leave a "
+        "positive balance, adding an authorized saved payment method, or a payment "
+        "exemption restores the 59-day date." in kept
+    )
+    assert (
+        "If the shortfall lasts until that date, the sandbox is deleted without "
+        "starting or saving its files, and storage usage continues until then." in kept
+    )
+
+
 def _unknown_guide_flags(line: str) -> set[str]:
     """Check each prose segment against its own CLI group, defaulting to sandbox."""
     unknown = set()

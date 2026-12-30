@@ -1,0 +1,25 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "grok/sta-1827-stopped-reaper-docs"
+  at: "2026-12-30T01:08:38.475012Z"
+  kind: reread
+  status: pass
+  method: "Reread okf/adrs/adr-0090-sandboxes.md lines 143-172 and services/api/src/ge_api/docs_seed/sandboxes.json line 141 against the STA-1827 24-hour stopped-sandbox retention grace: shortened kept-until date, restoration when coverage returns, discard without saving."
+  details: "Adds the 24-hour stopped-sandbox grace: shortened kept-until date, restoration, discard without saving."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "grok/sta-1827-stopped-reaper-docs"
+  at: "2026-12-30T01:08:45.771235Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these because adr-0090 and docs_seed/sandboxes.json changed. Read adr-0109 front matter (lines 1-40), adr-0107 front matter and decision (lines 1-39), and docs-authoring lines 924-949. Each cites the changed files as sources or related notes and states no stopped-sandbox retention fact, so none was re-verified."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "grok/sta-1827-stopped-reaper-docs"
+  at: "2026-12-30T01:08:45.771235Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these because adr-0090 and docs_seed/sandboxes.json changed. Read adr-0109 front matter (lines 1-40), adr-0107 front matter and decision (lines 1-39), and docs-authoring lines 924-949. Each cites the changed files as sources or related notes and states no stopped-sandbox retention fact, so none was re-verified."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1827-stopped-reaper-docs"
+  at: "2026-12-30T01:08:45.771235Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these because adr-0090 and docs_seed/sandboxes.json changed. Read adr-0109 front matter (lines 1-40), adr-0107 front matter and decision (lines 1-39), and docs-authoring lines 924-949. Each cites the changed files as sources or related notes and states no stopped-sandbox retention fact, so none was re-verified."
