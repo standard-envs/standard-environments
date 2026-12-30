@@ -186,10 +186,8 @@ BEGIN
 END $$"""
 
 
-#: Revision 1034b6d2a8c3's `settle_public_analyze()` body (`org_member:%` archive checks).
-_PREVIOUS = run_path(
-    str(Path(__file__).with_name("20261230_shared_analyze_grants.py"))
-)
+#: Revision 1034b6d2a8c3's `settle_public_analyze()` (`org_member:%` archive checks).
+_PREVIOUS = run_path(str(Path(__file__).with_name("20261230_shared_analyze_grants.py")))
 _SETTLE_BEFORE: str = _PREVIOUS["_SETTLE_AFTER"]
 
 _DATASET_DISCOVERY = """        UNION ALL
@@ -204,7 +202,7 @@ _DATASET_DISCOVERY = """        UNION ALL
            OR dm.settings_id = ANY(changed)
     ), targets AS ("""
 
-#: Pass five extended with indexed dataset board discovery on top of G3 (`1034b6d2a8c3`).
+#: Pass five with indexed dataset discovery on top of G3 (`1034b6d2a8c3`).
 _SETTLE_AFTER = _SETTLE_BEFORE.replace("    ), targets AS (", _DATASET_DISCOVERY, 1)
 
 #: Bounded idempotent seed for existing dataset boards lacking authorized outcomes.

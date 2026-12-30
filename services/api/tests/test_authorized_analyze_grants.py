@@ -594,7 +594,7 @@ async def test_seed_missing_authorized_asks_queues_live_untracked_boards() -> No
     assert sql.startswith("INSERT INTO public_analyze_asks (board_id)")
     assert "analyze_group_stats" in sql and "analyze_model_stats" in sql
     assert "WHERE b.deletion_started_at IS NULL" in sql
-    assert "FROM public_analyze_boards p WHERE p.board_id = cb.board_id" in sql
+    assert "FROM public_analyze_boards p WHERE p.board_id = m.board_id" in sql
     assert "FROM analyze_board_grants g WHERE g.board_id = m.board_id" in sql
     assert "FROM analyze_board_states s WHERE s.board_id = m.board_id" in sql
     assert sql.endswith("ON CONFLICT DO NOTHING")
