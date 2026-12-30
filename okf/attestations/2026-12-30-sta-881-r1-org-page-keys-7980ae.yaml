@@ -1,0 +1,56 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:12.049688Z"
+  kind: reread
+  status: pass
+  method: "Read the stored page keys and archive passages against page_keys, custom_benchmarks, user_permissions, organization_access, mark_publication_scope_boards and drain_page_key_asks. Compared the first page paragraph to the guide. Other sections were not reread."
+  details: "Describe the shared organization key on owner pages, private archive withdrawal, definition marks and unsupported SQL changes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:12.049688Z"
+  kind: reread
+  status: pass
+  method: "Read the stored page keys and archive passages against page_keys, custom_benchmarks, user_permissions, organization_access, mark_publication_scope_boards and drain_page_key_asks. Compared the first page paragraph to the guide. Other sections were not reread."
+  details: "Describe the shared organization key on owner pages, private archive withdrawal, definition marks and unsupported SQL changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:12.049688Z"
+  kind: reread
+  status: pass
+  method: "Read the stored page keys and archive passages against page_keys, custom_benchmarks, user_permissions, organization_access, mark_publication_scope_boards and drain_page_key_asks. Compared the first page paragraph to the guide. Other sections were not reread."
+  details: "Describe the shared organization key on owner pages, private archive withdrawal, definition marks and unsupported SQL changes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:59.298782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for zero-display-sync.md, custom-benchmarks.md, stored page keys, org_member and the archive helpers. Read the Analyze board passages on history and definition marks. Other sections were not reread."
+  details: "The changed rule is in Stored page keys. The existing history and definition checks remain in place."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:59.298782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for zero-display-sync.md, custom-benchmarks.md, stored page keys, org_member and the archive helpers. Read the Analyze board passages on history and definition marks. Other sections were not reread."
+  details: "The changed rule is in Stored page keys. The existing history and definition checks remain in place."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:59.298782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for zero-display-sync.md, custom-benchmarks.md, stored page keys, org_member and the archive helpers. Read the Analyze board passages on history and definition marks. Other sections were not reread."
+  details: "The changed rule is in Stored page keys. The existing history and definition checks remain in place."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:59.298782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for zero-display-sync.md, custom-benchmarks.md, stored page keys, org_member and the archive helpers. Read the Analyze board passages on history and definition marks. Other sections were not reread."
+  details: "The changed rule is in Stored page keys. The existing history and definition checks remain in place."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-881-r1"
+  at: "2026-12-30T11:57:59.298782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for zero-display-sync.md, custom-benchmarks.md, stored page keys, org_member and the archive helpers. Read the Analyze board passages on history and definition marks. Other sections were not reread."
+  details: "The changed rule is in Stored page keys. The existing history and definition checks remain in place."

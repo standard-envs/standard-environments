@@ -506,9 +506,10 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     out_id = await publisher._publish_locked(
         session,  # type: ignore[arg-type]
         validated,  # type: ignore[arg-type]
-        SimpleNamespace(
-            tasks=[SimpleNamespace(metadata=task_obj, digest="sha256:" + "2" * 64)],
-            components=[],
+        harbor_dataset_publish.UploadedDataset(
+            tasks=(Mock(metadata=task_obj, digest="sha256:" + "2" * 64),),
+            components=(),
+            objects=(),
         ),
         SimpleNamespace(components=[], private_apps=[]),  # type: ignore[arg-type]
     )
@@ -516,6 +517,7 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     # The ingest locks every member row the publish locks later, before its writes.
     (indexed,) = ingest.await_args_list
     families = {("mercor", "task-1"), ("fork", "child")} | prior
+    assert fork_lookup.await_args is not None
     assert fork_lookup.await_args.args[1] == families
     assert indexed.kwargs["member_families"] == families | forks | {("other", "co-run")}
     lock_members.assert_awaited_once_with(
@@ -806,6 +808,7 @@ async def test_benchmark_publish_archive_delete_queue_families(
     bm = SimpleNamespace(
         benchmark_id=bid,
         owner_id="adm",
+        organization_id=None,
         visibility="private",
         published_at=None,
         published_by=None,
@@ -937,14 +940,14 @@ async def test_role_change_refreshes_shared_only_families(
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_task_counts", fake_refresh
     )
-    session = SimpleNamespace(
+    session = AsyncMock(
         execute=AsyncMock(
             return_value=_scalars_result([("shared-org", "bench-shared")])
         )
     )
     changed = await canonical_task_counts.refresh_user_canonical_task_counts(
         session,
-        "demoted-admin",  # type: ignore[arg-type]
+        "demoted-admin",
     )
     assert changed == 1
     assert captured["user_ids"] == ["demoted-admin"]
@@ -1052,6 +1055,7 @@ async def test_index_prepared_bundles_refreshes_canonical_member_readiness(
     readiness.assert_awaited_once_with(session, [tid])
     if team:
         lock.assert_awaited_once()
+        assert lock.await_args is not None
         assert tid in lock.await_args.kwargs["tasks"]
         assert existing_task.tags == ["prior", "team-harness"]
     else:

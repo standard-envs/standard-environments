@@ -100,6 +100,33 @@ async def _publish(session: AsyncSession, benchmark) -> None:
     await session.flush()
 
 
+def test_whole_pages_of_live_shared_organizations_offer_a_member_key() -> None:
+    """Members include operators who do not hold bench:open."""
+    member = "'org_member:' || CAST(custom_benchmarks.organization_id AS TEXT)"
+    common = "ARRAY['audience:public', 'audience:signed_in']"
+    for table in (AnalyzeGroupStats, AnalyzeModelStats):
+        candidates = []
+        for arm in keys._benchmark_keys(table):
+            compiled = arm.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+            sql = " ".join(str(compiled).split())
+            if f"{member} AS key" in sql:
+                candidates.append(sql)
+        assert len(candidates) == 1
+        sql = candidates[0]
+        assert f"array_append({common}, {member}) AS held" in sql
+        assert (
+            "organizations.organization_id = custom_benchmarks.organization_id" in sql
+        )
+        assert "organizations.kind = 'shared'" in sql
+        assert "cardinality(users.permissions) > 0" in sql
+        assert "run_group_keys.key = ANY (users.permissions)" in sql
+        # The live-public exception inside the whole-page check also tests both dates.
+        assert sql.count("custom_benchmarks.archived_at IS NULL") == 2
+        assert sql.count("custom_benchmarks.deletion_started_at IS NULL") == 2
+
+
 def test_a_purged_runs_trial_leaves_the_page_to_operators() -> None:
     """The rule opens a page covering a purged run's trial to the operators' key alone;
     read from the compiled statement, since only a database runs it."""

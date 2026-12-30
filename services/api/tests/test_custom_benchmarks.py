@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from custom_benchmarks_unit_support import (
     ADMIN,
     CAPABILITY,
@@ -639,6 +640,39 @@ async def test_an_archived_or_published_benchmark_refuses_its_owners_change(
     ended.assert_not_awaited()
     closed.assert_not_awaited()
     rebuilds.assert_not_called()
+
+
+@pytest.mark.parametrize("has_page", [True, False])
+async def test_private_archive_withdraws_member_access_and_asks_for_late_pages(
+    monkeypatch: pytest.MonkeyPatch, has_page: bool
+) -> None:
+    """Archive targets just the organization's key and asks even before a page lands."""
+    org, board = uuid4(), uuid4()
+    held = benchmark(organization_id=org)
+    session = Session(scalar=[held, held], scalars=[[board] if has_page else []])
+    writes = AsyncMock(wraps=session.execute)
+    monkeypatch.setattr(session, "execute", writes)
+
+    await cb.archive_custom_benchmark(session, OWNER, held.benchmark_id)
+
+    statements = [call.args[0] for call in writes.await_args_list]
+    asks = [
+        stmt.compile().params
+        for stmt in statements
+        if isinstance(stmt, sa.Insert) and stmt.table.name == "analyze_page_key_asks"
+    ]
+    assert asks == [{"benchmark_id": held.benchmark_id}]
+    drops = [
+        stmt.compile().params
+        for stmt in statements
+        if isinstance(stmt, sa.Delete)
+        and isinstance(stmt.table, sa.Table)
+        and stmt.table.name == "analyze_page_keys"
+    ]
+    assert len(drops) == int(has_page)
+    if has_page:
+        assert [board] in drops[0].values()
+        assert f"org_member:{org}" in drops[0].values()
 
 
 @pytest.mark.parametrize("visibility", ["public", "private"])

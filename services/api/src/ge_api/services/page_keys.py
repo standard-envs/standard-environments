@@ -38,8 +38,10 @@ from ge_api.db.tables import (
 # must write them, so the two modules call each other wherever the names live, through
 # the function-local imports this package uses for that (`mark_boards`, `clear_mark`).
 from ge_api.services.analyze_parts import DEFINITION, MARK
+from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_visibility import (
     EVIDENCE_KEY,
+    MEMBER_KEY,
     OPEN_BENCHMARK_KEY,
     audience_keys,
 )
@@ -155,8 +157,8 @@ def _owner_sees() -> sa.Exists:
 
 
 def _benchmark_keys(table: Any, *joined: Any) -> list[sa.Select[Any]]:
-    """A benchmark page's keys: its owner's, then its sharees', every account's when it
-    is published and the operators', each only while the owner sees all its runs."""
+    """Offer the owner's key and, for whole pages, the keys of sharees, organization
+    members, public readers and operators."""
     benchmark = CustomBenchmark.benchmark_id == table.benchmark_id
     source = sa.join(table, CustomBenchmark, benchmark).join(
         User, User.user_id == CustomBenchmark.owner_id
@@ -176,6 +178,8 @@ def _benchmark_keys(table: Any, *joined: Any) -> list[sa.Select[Any]]:
     )
     live = CustomBenchmark.deletion_started_at.is_(None)
     shared = sa.literal("bench:") + sa.cast(table.benchmark_id, sa.Text)
+    organization = CustomBenchmark.organization_id
+    member = sa.literal(MEMBER_KEY) + sa.cast(organization, sa.Text)
 
     def keyed(key: Any, held: Any, *clauses: Any) -> sa.Select[Any]:
         """The pages of a benchmark not being deleted, with *key*."""
@@ -184,6 +188,14 @@ def _benchmark_keys(table: Any, *joined: Any) -> list[sa.Select[Any]]:
     return [
         keyed(sa.literal("user:") + User.user_id, User.permissions),
         keyed(shared, sa.func.array_append(text_array(_ACCOUNTS), shared), *whole),
+        # Operators can be members too, so bench:open is not guaranteed.
+        keyed(
+            member,
+            sa.func.array_append(text_array(_EVERYONE), member),
+            *whole,
+            CustomBenchmark.archived_at.is_(None),
+            shared_organization(organization),
+        ),
         keyed(
             sa.literal(OPEN_BENCHMARK_KEY),
             text_array(_ACCOUNTS),
@@ -289,7 +301,7 @@ def _granted(board_ids: Collection[UUID]) -> sa.Select[Any]:
             )
         ),
         # A task that is gone hides nothing, as `viewer_sees_every_task` answers. Only
-        # `bench:open` takes its `public_history`: every close drops that key alone.
+        # `bench:open` takes its `public_history` exemption.
         ~some(Task).where(
             Task.task_id == sa.any_(page.c.tasks),
             ~some(TaskKey).where(TaskKey.task_id == Task.task_id, TaskKey.key == held),
@@ -380,11 +392,14 @@ async def drop_page_keys(
         await session.execute(ask.from_select(["board_id"], asked))
 
 
-async def close_benchmark_pages(session: AsyncSession, benchmark_id: UUID) -> None:
-    """Drop `bench:open` from the pages of a custom benchmark that stops being public,
-    in the commit that closes it; its owner, sharees and operators keep their keys."""
+async def close_benchmark_pages(
+    session: AsyncSession, benchmark_id: UUID, *, organization_id: UUID | None = None
+) -> None:
+    """Withdraw the organization's key on private archive, otherwise the public key,
+    and ask for a recheck even if no page has landed yet."""
+    key = f"{MEMBER_KEY}{organization_id}" if organization_id else OPEN_BENCHMARK_KEY
     boards = await session.scalars(benchmark_page_boards([benchmark_id]))
-    await drop_page_keys(session, set(boards), OPEN_BENCHMARK_KEY, benchmark_id)
+    await drop_page_keys(session, set(boards), key, benchmark_id)
 
 
 async def close_task_pages(session: AsyncSession, task_ids: Collection[UUID]) -> None:
