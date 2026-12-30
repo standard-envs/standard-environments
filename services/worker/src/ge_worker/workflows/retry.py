@@ -107,8 +107,8 @@ RESTART_EXEMPT: dict[str, str] = {
         "runs it again after a wait that doubles"
     ),
     "search_v2_build": (
-        "a failed build leaves the stored Search v2 versions as they were, and the "
-        "workflow runs it again after a wait that doubles"
+        "retrying a launch could start a second paid execution. The workflow "
+        "backs off and checks the latest publication before launching again"
     ),
     "repo_import_pending": (
         "the path query only reads, and when it keeps failing finish marks every "

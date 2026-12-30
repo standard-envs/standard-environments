@@ -55,6 +55,9 @@ ALLOWED = {
         "one builder's gap after a catalog change, so a burst shares one snapshot, or "
         "after a failed build, so asks cannot rerun it within 2 min"
     ),
+    "workflows/search_v2.py:SearchV2IndexWorkflow._dispatch": (
+        "one deadline after losing a launch result, before another paid attempt"
+    ),
     "workflows/search_v2.py:SearchV2IndexWorkflow.run": (
         "one Search v2 builder's gap after a catalog change, so a burst shares one "
         "snapshot, or after a failed build, so asks cannot rerun it within 2 min"
