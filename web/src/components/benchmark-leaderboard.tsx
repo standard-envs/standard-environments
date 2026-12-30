@@ -3,17 +3,14 @@
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderboard-columns";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
-import { TeamFacetBar, mergeWorkflows, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
+import { TeamFacetBar, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
 import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
 import { heightWithGroupHeading, roundCompetitor, stepScore, WorkflowTableRows } from "@/components/team-analytics/workflow-table";
 import { effortLabel } from "@/lib/effort-label";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
-import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { GROUP_OWNERS, groupScopes } from "@/data/leaderboard-group-owners";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { accessFailure } from "@/lib/benchmark-query";
 import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
-import { useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import type { FacetFilters } from "@/lib/leaderboard-facets";
 
 import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
@@ -126,21 +123,13 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     ...(activeHold?.progress.roundKey ? { heldRound: activeHold.progress.roundKey } : {}),
   }, true);
   const page = leaderboard.data;
-  const owner = GROUP_OWNERS.dataset;
-  const summaryKey = groupScopes.summary(owner.key(identity.userId, datasetId));
-  const fromZero = "fromZero" in leaderboard;
-  const summary = useBenchmarkQuery({ queryKey: summaryKey, enabled: fromZero,
-    queryFn: ({ signal }) => owner.summary(datasetId, signal), refetchOnWindowFocus: false });
-  useLiveSubjects([fromZero && liveSubject.comparisonDefinition(datasetId),
-    fromZero && liveSubject.comparisonDefinition(datasetId, identity.userId)], summaryKey);
-  const summaryRefused = useQueryScopeAccessRefused(summaryKey);
-  const refused = accessFailure(leaderboard.error) || (fromZero && (summaryRefused || accessFailure(summary.error)));
+  const refused = accessFailure(leaderboard.error);
   const removedAt = "withdrawnAt" in leaderboard ? leaderboard.withdrawnAt : undefined;
   const withdrawn = refused || removedAt !== undefined;
   useClearWorkflowScope(identity.userId, { refused, removedAt, hasReplacement: !!page });
   useRememberLeaderboardSteps(rememberSteps, leaderboard, withdrawn);
   if (withdrawn && activeHold) hold(null);
-  const workflows = mergeWorkflows(page?.workflows, fromZero && !summaryRefused ? summary.data?.workflows : undefined);
+  const workflows = page?.workflows;
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
   const toolbar = !withdrawn && <fieldset disabled={!!activeHold} className="m-0 min-w-0 border-0 p-0">
     <TeamFacetBar scope={{ ...scope, filters }} workflows={workflows} rows={page?.items.map(roundCompetitor) ?? []} />

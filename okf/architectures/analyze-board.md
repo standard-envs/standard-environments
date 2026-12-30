@@ -817,6 +817,8 @@ statement, then marks every unbuilt header without any mark (`stored_at` null, p
 a going run's held `score` mark) with `data` and asks for their dataset rebuilds in one
 commit (`request_rebuilds`, `cause="dataset_header_backfill"`), retrying via `retry_beside`
 on error; already-built or already-marked headers are skipped so restarts ask nothing twice.
+In a second transaction it brings each built header's `task_modes` up to date (STA-1949),
+[ADR-0053](../adrs/adr-0053-stored-dataset-rounds-withdrawal.md) §5, and writes only those that moved.
 Since 2026-12-01 (STA-135, 34a PR 3/3), `GET /datasets/{id}/leaderboard` and
 `GET /datasets/{id}/leaderboard/snapshot` read exclusively from `stored_dataset_rounds`
 and `stored_dataset_round_rows` (`stored_dataset_rounds.stored_dataset_leaderboard`) and

@@ -59,6 +59,7 @@ covers:
   - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/src/ge_api/services/stored_dataset_rounds.py"
   - "services/api/migrations/versions/20261216_stored_dataset_round_public_rows.py"
+  - "services/api/migrations/versions/20261230_stored_dataset_task_modes.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/sync_reads.py"
   - "services/api/src/ge_api/routers/sync_reads.py"
@@ -929,7 +930,7 @@ These readers stay on REST:
 
 ## Stored dataset rounds
 
-Since STA-1019 (2026-12-16, revision `cbb7dcfb00ba`, ADR-0053 part B) a public dataset's stored Standard board is published for signed-in readers. `datasets.rounds({datasetId})` returns the `stored_dataset_rounds` header (`published`, `public_rows`, `stored_at`, `task_count`, `complete_round_count`, `scores_updating`, `scores_stale`) only while `published AND public_rows`, with its rows as two relations. `completedRows` are the complete rows ordered `score desc, completedAt desc, tieRank`, each with its `completed_rounds` row (`round_id`, `latest_analysis_id`) as `completedRound`. `incompleteRows` are the incomplete rows with `has_public_gap`, ordered `coveredTasks desc, roundNumber, completedAt desc, tieRank`: these are the rounds REST's `incomplete_offset` pages. Like `people.names` and `datasetPipelines`, it matches no key, because REST serves the same board to every reader, the signed-out included; a signed-out request for it is refused with 401.
+Since STA-1019 (2026-12-16, revision `cbb7dcfb00ba`, ADR-0053 part B) a public dataset's stored Standard board is published for signed-in readers. `datasets.rounds({datasetId})` returns the `stored_dataset_rounds` header (`published`, `public_rows`, `stored_at`, `task_count`, `complete_round_count`, `scores_updating`, `scores_stale`, `task_modes`) only while `published AND public_rows`, with its rows as two relations. `completedRows` are the complete rows ordered `score desc, completedAt desc, tieRank`, each with its `completed_rounds` row (`round_id`, `latest_analysis_id`) as `completedRound`. `incompleteRows` are the incomplete rows with `has_public_gap`, ordered `coveredTasks desc, roundNumber, completedAt desc, tieRank`: these are the rounds REST's `incomplete_offset` pages. Like `people.names` and `datasetPipelines`, it matches no key, because REST serves the same board to every reader, the signed-out included; a signed-out request for it is refused with 401.
 
 Since STA-1841, rebuilt leaderboard pages carry `workflows`. Their rows and dataset round
 `public_row` documents carry `competitor_kind` and a `team` roster for resolved teams.
@@ -954,8 +955,11 @@ that dataset lacks the marker. The browser selects matching rounds before lookin
 contributors and missing tasks. Snapshot and progress cache keys include the applied filters
 under the same viewer and dataset. A settled snapshot's step list determines whether subsequent
 reads use the URL's named step or the overall score.
-On a Zero snapshot, Dataset Standard combines the groups response's declared modes with the
-snapshot's observed modes and row counts. The groups read follows the comparison-definition subjects.
+On a Zero snapshot, Dataset Standard joins the header's `task_modes` (the modes its public tasks
+declare) with the modes of its rounds (`pageWorkflows`), and makes no groups request (STA-1949).
+While `task_modes` is null, only the rounds' modes appear. While a stored round lacks its kind, or
+a team round its seats, the page has no modes at all, declared ones included. `fixtures/workflow_modes.json` runs the same cases through this and REST's
+`workflow_descriptor`.
 When a served header or comparison page is withdrawn and no authorized replacement is visible, the
 workflow URL clears. A comparison's withdrawal boundary is consumed once so a later filter on the
 authorized REST page can wait for its first response.

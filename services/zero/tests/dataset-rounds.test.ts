@@ -35,7 +35,7 @@ const ROWS: [string, number, number, number, number, number, number, string | nu
 function replica(): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
   db.exec('CREATE TABLE "storedDatasetRounds" ("datasetId" TEXT PRIMARY KEY, "published" INTEGER, "publicRows" INTEGER, "storedAt" REAL,'
-    + ' "taskCount" INTEGER, "completeRoundCount" INTEGER, "scoresUpdating" INTEGER, "scoresStale" INTEGER)');
+    + ' "taskCount" INTEGER, "completeRoundCount" INTEGER, "scoresUpdating" INTEGER, "scoresStale" INTEGER, "taskModes" TEXT)');
   db.exec('CREATE TABLE "storedDatasetRoundRows" ("rowId" TEXT PRIMARY KEY, "datasetId" TEXT, "complete" INTEGER, "score" REAL,'
     + ' "completedAt" REAL, "coveredTasks" INTEGER, "roundNumber" INTEGER, "tieRank" INTEGER, "roundId" TEXT, "hasPublicGap" INTEGER, "missingOrdinals" TEXT, "publicRow" TEXT)');
   db.exec('CREATE TABLE "completedRounds" ("roundId" TEXT PRIMARY KEY, "latestAnalysisId" TEXT)');
@@ -44,7 +44,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
     + ' "visibility" TEXT, "provenance" TEXT, "state" TEXT, "version" INTEGER, "digest" TEXT, "forkedFromDigest" TEXT, "createdAt" REAL, "searchText" TEXT,'
     + ' "signedInRunCount" INTEGER, "signedInGradedTrialCount" INTEGER, "runReadiness" TEXT, PRIMARY KEY ("datasetId", "ordinal"))');
   db.exec('CREATE TABLE "taskKeys" ("taskId" TEXT, "key" TEXT, PRIMARY KEY ("taskId", "key"))');
-  db.prepare('INSERT INTO "storedDatasetRounds" VALUES (?, 1, 1, 1000, 4, 4, 0, 0)').run(DATASET);
+  db.prepare('INSERT INTO "storedDatasetRounds" VALUES (?, 1, 1, 1000, 4, 4, 0, 0, ?)').run(DATASET, JSON.stringify(['team']));
   for (const [rowId, complete, score, completedAt, covered, number, tie, roundId, missing] of ROWS) {
     // `has_public_gap` is generated as `missing_ordinals IS NOT NULL`.
     db.prepare('INSERT INTO "storedDatasetRoundRows" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(rowId, DATASET, complete, score,
@@ -59,7 +59,7 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   return {db, delegate: new QueryDelegate(silent, db, schema)};
 }
 
-type Board = {publicRows: boolean; scoresUpdating: boolean; scoresStale: boolean; completeRoundCount: number;
+type Board = {taskModes: string[] | null; publicRows: boolean; scoresUpdating: boolean; scoresStale: boolean; completeRoundCount: number;
   completedRows: {rowId: string; publicRow: unknown; completedRound?: {latestAnalysisId: string | null}}[];
   incompleteRows: {rowId: string; missingOrdinals: number[] | null}[]};
 
@@ -76,6 +76,7 @@ test('a published header gives its rows in REST order, tie rank last, the incomp
   assert.deepEqual(shown?.incompleteRows.map(/** Its id. */ row => row.rowId), ['row-near-earlier', 'row-near', 'row-far']);
   assert.deepEqual(shown?.completedRows[0].publicRow, {row: 'row-late'});
   assert.deepEqual(shown?.incompleteRows[2].missingOrdinals, [1, 2, 3]);
+  assert.deepEqual(shown?.taskModes, ['team']);
   db.prepare('UPDATE "storedDatasetRounds" SET "published" = 0 WHERE "datasetId" = ?').run(DATASET);
   assert.equal(await board(delegate), undefined);
   db.prepare('UPDATE "storedDatasetRounds" SET "published" = 1 WHERE "datasetId" = ?').run(DATASET);

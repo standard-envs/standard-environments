@@ -1064,7 +1064,8 @@
         "scores_stale",
         "scores_updating",
         "stored_at",
-        "task_count"
+        "task_count",
+        "task_modes"
       ]
     },
     {

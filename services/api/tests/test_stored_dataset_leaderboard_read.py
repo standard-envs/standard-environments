@@ -519,11 +519,11 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
     ds_one, board_one, ds_two, board_two = uuid4(), uuid4(), uuid4(), uuid4()
     batches = [[(ds_one, board_one), (ds_two, board_two)], []]
     seen_sql: list[str] = []
+    steps: list[str] = []
 
     @asynccontextmanager
     async def session_factory() -> Any:
         """Yield a mocked session returning the next unbuilt header batch."""
-        rows = batches.pop(0)
         session = MagicMock()
         session.begin.return_value.__aenter__ = AsyncMock(return_value=None)
         session.begin.return_value.__aexit__ = AsyncMock(return_value=None)
@@ -531,10 +531,11 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
         async def _exec(stmt: Any) -> Any:
             """Record compiled backfill SQL and return the scripted header batch."""
             seen_sql.append(str(stmt.compile(dialect=postgresql.dialect())))
-            return _result(rows)
+            return _result(batches.pop(0))
 
         session.execute = AsyncMock(side_effect=_exec)
         yield session
+        steps.append("closed")
 
     marked, requested, retried = AsyncMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(
@@ -543,8 +544,15 @@ async def test_backfill_dataset_headers_marks_unbuilt_and_retries_on_error(
     monkeypatch.setattr(analyze_stats, "mark_boards", marked)
     monkeypatch.setattr(analyze_stats, "request_rebuilds", requested)
     monkeypatch.setattr(analyze_stats, "retry_beside", retried)
+    monkeypatch.setattr(
+        analyze_stats,
+        "refresh_task_modes",
+        AsyncMock(side_effect=lambda *_: steps.append("modes")),
+    )
 
     assert await analyze_stats.backfill_dataset_headers(session_factory) == 2  # type: ignore[arg-type]
+    # The marking session ends before any header is held for its modes (ADR-0053).
+    assert steps == ["closed", "modes", "closed"]
     assert "analyze_board_parts.part" in seen_sql[0]
     assert "held" not in seen_sql[0]
     assert marked.await_args is not None and requested.call_args is not None
@@ -996,6 +1004,7 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
     monkeypatch.setattr(analyze_stats, "mark_boards", AsyncMock())
     requested = MagicMock()
     monkeypatch.setattr(analyze_stats, "request_rebuilds", requested)
+    monkeypatch.setattr(analyze_stats, "refresh_task_modes", AsyncMock())
     assert await analyze_stats._backfill_dataset_headers(sessions) == 8  # type: ignore[arg-type]
     assert set(requested.call_args.args[1]) == {
         ("dataset", legacy.dataset_id),

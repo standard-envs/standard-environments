@@ -247,6 +247,7 @@ from ge_api.services.stored_dataset_rounds import (
     _lock_header,
     create_dataset_headers,
     dataset_rounds_for_store,
+    refresh_task_modes,
     write_dataset_rounds,
 )
 from ge_api.services.stored_leaderboard import (
@@ -2868,6 +2869,9 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                 [("dataset", dataset_id) for dataset_id, _ in unbuilt],
                 cause="dataset_header_backfill",
             )
+    # Its own commit: a rebuild takes a header's mark before the header (ADR-0053).
+    async with sessions() as session, session.begin():
+        await refresh_task_modes(session, sa.true())
     logger.info(
         "created dataset rounds headers marked=%d headers=%d",
         len(unbuilt),
@@ -4331,6 +4335,11 @@ async def _rebuild_rounds_header(
     pass_marks(marks)
     needs_publish = any(not (row.published and row.public_rows) for row in rows)
     if not marks and not needs_publish:
+        # A re-indexed task asks with no mark, since it moves no round.
+        async with sessions() as session, session.begin():
+            await refresh_task_modes(
+                session, StoredDatasetRounds.dataset_id == dataset_id
+            )
         return RebuildPass()
     boards = [row.board_id for row in rows]
 

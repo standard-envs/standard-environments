@@ -12,6 +12,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
+from sqlalchemy.dialects.postgresql import array as postgresql_array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -437,6 +438,7 @@ async def _replace_rows(
             task_count=len(built.task_ids),
             published=True,
             public_rows=True,
+            task_modes=_task_modes(uuid_array(built.task_ids)),
             scores_updating=updating or bool(marks),
             scores_stale=stale if built.task_ids else False,
             computed_at=now,
@@ -542,6 +544,42 @@ async def _hold_headers(
     )
     # The query keeps only headers with a task count, so none is null.
     return cast(dict[UUID, int], dict(held.tuples().all()))
+
+
+async def refresh_task_modes(
+    session: AsyncSession, which: sa.ColumnElement[bool]
+) -> None:
+    """Bring the built headers *which* names to the modes their public tasks declare
+    now, locking only those whose modes moved."""
+    header = StoredDatasetRounds
+    modes = _task_modes(header.task_ids)
+    moved = header.task_modes.is_distinct_from(modes)
+    if held := await _hold_headers(session, sa.and_(which, moved)):
+        await session.execute(
+            sa.update(header)
+            .where(header.dataset_id == sa.any_(uuid_array(held)))
+            .values(task_modes=modes)
+            .execution_options(synchronize_session=False)
+        )
+
+
+async def ask_task_modes(session: AsyncSession, task_ids: Collection[UUID]) -> None:
+    """After a re-index moved what these tasks declare, ask for their datasets' rebuild,
+    which refreshes the modes; the write itself takes no header lock (ADR-0053)."""
+    from ge_api.services.analyze_rebuild import request_rebuilds
+
+    if not task_ids:
+        return
+    held = await session.scalars(
+        sa.select(StoredDatasetRounds.dataset_id)
+        .join(
+            CanonicalDatasetTask,
+            CanonicalDatasetTask.dataset_id == StoredDatasetRounds.dataset_id,
+        )
+        .where(CanonicalDatasetTask.task_id == sa.any_(uuid_array(task_ids)))
+        .distinct()
+    )
+    request_rebuilds(session, [("dataset", each) for each in held], cause="task_modes")
 
 
 async def refresh_round_ids(session: AsyncSession, dataset_id: UUID) -> None:
@@ -975,17 +1013,41 @@ def _nearest_stored_cte(
     )
 
 
+def _declared_flags() -> dict[str, sa.ColumnElement[bool]]:
+    """Whether any task read declares each mode, as `workflow_descriptor` decides it."""
+    team = sa.literal("team-harness") == sa.any_(Task.tags)
+    return {
+        "single": sa.func.bool_or(sa.not_(team)),
+        "team": sa.func.bool_or(team),
+        "multi_step": sa.func.bool_or(
+            sa.or_(
+                sa.literal("multi-step") == sa.any_(Task.tags),
+                Task.runtime_has_explicit_steps.is_(True),
+            )
+        ),
+    }
+
+
+def _task_modes(task_ids: Any) -> sa.ScalarSelect[Any]:
+    """The modes the public tasks among *task_ids* declare, none if none is public."""
+    named = [
+        sa.case((flag, sa.literal(mode, sa.Text)))
+        for mode, flag in _declared_flags().items()
+    ]
+    modes = sa.func.array_remove(postgresql_array(named), sa.null())
+    return (
+        # The driver binds each name as varchar, and the column is `text[]`.
+        sa.select(sa.cast(modes, sa.ARRAY(sa.Text)))
+        .where(Task.task_id == sa.any_(task_ids), public_task_clause())
+        .correlate(StoredDatasetRounds)
+        .scalar_subquery()
+    )
+
+
 def _workflow_columns(dataset_id: UUID) -> tuple[sa.ColumnElement[Any], ...]:
     """Read public task flags and the header's compact facets once per statement."""
-    tags = Task.tags
-    team = sa.func.bool_or(sa.literal("team-harness") == sa.any_(tags))
-    single = sa.func.bool_or(sa.not_(sa.literal("team-harness") == sa.any_(tags)))
-    multi = sa.func.bool_or(
-        sa.or_(
-            sa.literal("multi-step") == sa.any_(tags),
-            Task.runtime_has_explicit_steps.is_(True),
-        )
-    )
+    declared = _declared_flags()
+    team, single, multi = (declared[m] for m in ("team", "single", "multi_step"))
     flags_select = sa.select(
         sa.func.jsonb_build_object("team", team, "single", single, "multi", multi)
     )

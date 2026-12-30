@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import CanonicalDatasetTask, Task
 from ge_api.services.bundles import lock_and_tag_teams, metadata_case_key
 from ge_api.services.page_keys import close_task_pages
+from ge_api.services.stored_dataset_rounds import ask_task_modes
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
     TaskRuntimeRequirements,
@@ -131,6 +132,7 @@ async def backfill_task_runtime(
     if repairs:
         await lock_and_tag_teams(session, repairs, tasks=[t.task_id for t in tasks])
     updated_task_ids: list[UUID] = []
+    declared = {task.task_id for task in repairs}
     cased: list[UUID] = []
     for task, result in zip(tasks, results, strict=True):
         if isinstance(result, str):
@@ -138,6 +140,8 @@ async def backfill_task_runtime(
             continue
         runtime, case_key = result
         task.runtime_verifier_environment_mode = runtime.verifier_environment_mode
+        if bool(task.runtime_has_explicit_steps) != runtime.has_explicit_steps:
+            declared.add(task.task_id)
         task.runtime_has_explicit_steps = runtime.has_explicit_steps
         task.runtime_image_references = list(runtime.image_references)
         task.runtime_image_policy = runtime.image_policy
@@ -152,6 +156,7 @@ async def backfill_task_runtime(
     await session.flush()
     if cased:
         await close_task_pages(session, cased)
+    await ask_task_modes(session, declared)
     if updated_task_ids:
         from ge_api.services.canonical_task_counts import (
             refresh_canonical_member_readiness,

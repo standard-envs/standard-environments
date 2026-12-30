@@ -263,10 +263,13 @@ async def test_stored_team_backfill_recovers_launcher(monkeypatch) -> None:
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_member_readiness", AsyncMock()
     )
+    ask = AsyncMock()
+    monkeypatch.setattr(task_runtime_backfill, "ask_task_modes", ask)
     report = await task_runtime_backfill.backfill_task_runtime(
         session, storage, force=True
     )
     assert not report.failures
+    ask.assert_awaited_once_with(session, {version.task_id})
     lock.assert_awaited_once_with(session, tasks=[version.task_id], families=())
     assert version.tags == ["prior", "team-harness"]
 
@@ -323,3 +326,42 @@ async def test_a_version_that_gains_a_case_closes_its_open_pages(monkeypatch):
     assert report.updated == len(versions)
     assert {name: task.case_key for name, task in versions.items()} == after
     close.assert_awaited_once_with(session, [versions["gains"].task_id])
+
+
+async def test_only_a_version_whose_steps_moved_asks_for_its_datasets(monkeypatch):
+    """An unread version that has no steps still declares what it did, so a pass over
+    the whole catalog asks for no needless rebuild."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_api.services import canonical_task_counts
+    from ge_api.services.task_runtime import TaskRuntimeRequirements
+
+    before = {"gains": None, "loses": True, "keeps": True, "reads none": None}
+    after = {"gains": True, "loses": False, "keeps": True, "reads none": False}
+    versions = {
+        name: Task(
+            task_id=uuid4(),
+            archive_digest=name,
+            tags=[],
+            runtime_has_explicit_steps=steps,
+        )
+        for name, steps in before.items()
+    }
+    session = AsyncMock()
+    session.scalars.return_value = list(versions.values())
+
+    async def facts(_storage, digest):
+        """The stored bundle's step flag."""
+        return TaskRuntimeRequirements("shared", after[digest], ()), None
+
+    monkeypatch.setattr(task_runtime_backfill, "facts_from_storage", facts)
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_member_readiness", AsyncMock()
+    )
+    ask = AsyncMock()
+    monkeypatch.setattr(task_runtime_backfill, "ask_task_modes", ask)
+    await task_runtime_backfill.backfill_task_runtime(session, AsyncMock())
+    moved = {versions[name].task_id for name in ("gains", "loses")}
+    ask.assert_awaited_once_with(session, moved)

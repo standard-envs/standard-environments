@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from test_stored_dataset_leaderboard_read import (
     DIGEST_C,
@@ -25,7 +26,7 @@ from test_stored_dataset_leaderboard_read import (
 
 from ge_api.db.tables import StoredDatasetRoundRow, StoredDatasetRounds
 from ge_api.routers import datasets as datasets_router
-from ge_api.services import analyze_stats, stored_dataset_rounds
+from ge_api.services import analyze_rebuild, analyze_stats, stored_dataset_rounds
 
 #: What REST fills when it reads a row: names, the round registry and its analyses, and
 #: the missing-task window and count it pages from public tasks.
@@ -187,6 +188,8 @@ async def test_rows_are_upserted_with_their_public_row_then_given_registered_ids
         writer.execute.call_args_list[0].args[0].compile(dialect=postgresql.dialect())
     )
     assert header.params["public_rows"] is True
+    assert "task_modes=(SELECT CAST(array_remove(" in str(header)
+    assert built.task_ids in header.params.values()
     upserts = [
         call.args
         for call in writer.execute.call_args_list
@@ -308,6 +311,84 @@ async def test_a_header_whose_rows_lack_public_rows_is_owed_and_rebuilt(
     result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
     assert result.failed is False
     assert written == [dataset_id]
+
+
+async def test_an_unmarked_rebuild_refreshes_only_its_datasets_modes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-indexed task leaves no mark, so the pass it asks for scores nothing and
+    still brings its own dataset's modes up to date."""
+    dataset_id = uuid4()
+    header = SimpleNamespace(board_id=uuid4(), published=True, public_rows=True)
+    session = MagicMock()
+    session.begin.return_value.__aenter__ = AsyncMock()
+    session.begin.return_value.__aexit__ = AsyncMock(return_value=None)
+
+    @asynccontextmanager
+    async def _sessions() -> Any:
+        """Yield the one session double."""
+        yield session
+
+    monkeypatch.setattr(
+        analyze_stats, "_owner_marks", AsyncMock(return_value=([header], {}))
+    )
+    build, refresh = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(analyze_stats, "dataset_rounds_for_store", build)
+    monkeypatch.setattr(analyze_stats, "refresh_task_modes", refresh)
+
+    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
+
+    assert result.failed is False
+    build.assert_not_awaited()
+    assert refresh.await_args is not None
+    which = refresh.await_args.args[1]
+    assert which.compare(StoredDatasetRounds.dataset_id == dataset_id)
+
+
+@pytest.mark.parametrize("moved", [True, False])
+async def test_a_mode_refresh_writes_only_the_headers_it_holds(moved: bool) -> None:
+    """It locks the headers whose modes differ, in id order, and updates those alone;
+    with none it writes nothing, so Zero receives no change."""
+    held = [uuid4()] if moved else []
+    result = MagicMock()
+    result.tuples.return_value.all.return_value = [(each, 4) for each in held]
+    session = MagicMock(execute=AsyncMock(return_value=result))
+
+    await stored_dataset_rounds.refresh_task_modes(session, sa.true())
+
+    sent = [call.args[0] for call in session.execute.call_args_list]
+    lock = " ".join(_sql(sent[0]).split())
+    # The driver binds each mode as varchar, and `text[]` compares with no `varchar[]`.
+    assert "task_modes IS DISTINCT FROM (SELECT CAST(array_remove(" in lock
+    assert "AS TEXT[])" in lock
+    assert lock.endswith("ORDER BY stored_dataset_rounds.dataset_id FOR NO KEY UPDATE")
+    assert len(sent) == (2 if moved else 1)
+    if moved:
+        update = sent[1].compile(dialect=postgresql.dialect())
+        assert "UPDATE stored_dataset_rounds SET task_modes=(SELECT" in str(update)
+        assert held in update.params.values()
+
+
+async def test_a_moved_task_asks_for_the_datasets_holding_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The re-index asks for the rebuild without locking a header itself, and reads
+    nothing when no task moved."""
+    task_id, dataset_id = uuid4(), uuid4()
+    session = MagicMock(scalars=AsyncMock(return_value=[dataset_id]))
+    asked = MagicMock()
+    monkeypatch.setattr(analyze_rebuild, "request_rebuilds", asked)
+
+    await stored_dataset_rounds.ask_task_modes(session, set())
+    session.scalars.assert_not_awaited()
+    asked.assert_not_called()
+
+    await stored_dataset_rounds.ask_task_modes(session, {task_id})
+    read = session.scalars.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "canonical_dataset_tasks.task_id = ANY" in str(read)
+    assert "FOR " not in str(read)
+    assert [task_id] in read.params.values()
+    assert asked.call_args.args[1] == [("dataset", dataset_id)]
 
 
 def _sql(statement: Any) -> str:

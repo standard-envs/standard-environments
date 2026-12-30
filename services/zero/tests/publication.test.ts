@@ -239,7 +239,7 @@ test('repo imports publish only display columns and keep internal scan and revie
 
 test('stored dataset rounds publish the header gates, the public row by its random key and the latest analysis, and never the payload or digest', /** Pin the stored rounds allowlist (STA-1019). */ () => {
   assert.deepEqual(columnsOf('stored_dataset_rounds'), [
-    'complete_round_count', 'dataset_id', 'public_rows', 'published', 'scores_stale', 'scores_updating', 'stored_at', 'task_count']);
+    'complete_round_count', 'dataset_id', 'public_rows', 'published', 'scores_stale', 'scores_updating', 'stored_at', 'task_count', 'task_modes']);
   assert.deepEqual(columnsOf('stored_dataset_round_rows'), [
     'complete', 'completed_at', 'covered_tasks', 'dataset_id', 'has_public_gap', 'missing_ordinals', 'public_row', 'round_id', 'round_number',
     'row_id', 'score', 'tie_rank']);
