@@ -8,7 +8,7 @@ import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
-import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
+import { BatchChip, reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
 import { EndRun } from "@/components/workflow-runs";
 import { refinementKeys, type RefinementOutcomes, type RefinementRound, type RefinementRun, type WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
@@ -90,6 +90,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
             {record ? (
               <RunStatus record={record} round={newest} laneOff={lane?.on === false} isNext={lane?.nextRun === run.folder} />
             ) : null}
+            {record ? <BatchChip launch={record} /> : null}
           </div>
           <div className="flex flex-wrap items-baseline gap-x-2">
             <Link className="min-w-0 break-words text-[12.5px] font-medium text-accent hover:underline" href={workflowRunHref(run.workflow_id, run.run_id)}>

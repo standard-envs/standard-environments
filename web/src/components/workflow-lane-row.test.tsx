@@ -735,3 +735,11 @@ it("dropDeletedLaneCaches clears workflow detail caches, removes mounted-page ca
     expect(client.getQueryState(untouched)?.isInvalidated).toBe(false);
   }
 });
+
+it("shows the Batch phase on a matched build", () => {
+  const doc = detail();
+  Object.assign(doc.rounds![0], { launch_phase: "SCHEDULED" });
+  const row = mount(doc);
+  expect(within(row).getByText("Build queued")).toBeVisible();
+  expect(within(row).getByText("Batch · Scheduled")).toBeVisible();
+});

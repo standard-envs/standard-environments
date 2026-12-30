@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { datasetJson } from "./dataset-client";
-import { roundSchema, stagesOf, type RefinementStage } from "./refinement-client";
+import { launchOf, roundSchema, stagesOf, type BatchLaunch, type RefinementStage } from "./refinement-client";
 
 const cardId = z.string().regex(/^[a-z0-9][a-z0-9_.-]*$/u);
 const time = z.string().refine(/** Check that the wire time can be displayed. */ (value) => Number.isFinite(Date.parse(value)));
@@ -19,14 +19,14 @@ const documentSchema = z.object({
   format: z.literal(1),
   cards: z.array(cardSchema),
   card_texts: z.array(z.object({ round: cardId, title: z.string().optional(), goal: z.string().optional() })),
-  rounds: z.array(roundSchema.pick({ id: true, workflow: true, status: true, stages: true, failure: true })),
+  rounds: z.array(roundSchema.pick({ id: true, workflow: true, status: true, stages: true, failure: true, launch_phase: true, pid: true })),
 });
 
 /** The signed card list is scoped to one viewer. */
 export const refinementCardsKey = (viewer: string) => ["refinement-cards", viewer] as const;
 
 /** A build named by the card, with its supplied status and stages. */
-interface CardRound {
+interface CardRound extends BatchLaunch {
   readonly id: string;
   readonly status: string;
   readonly stages: readonly RefinementStage[];
@@ -66,7 +66,7 @@ function cardsOf(document: z.infer<typeof documentSchema>): RefinementCard[] {
         throw new Error("Refinement card round does not match its workflow and card.");
       }
       placed.add(id);
-      return { id, status: round.status, stages: stagesOf(round.stages), failure: round.failure?.summary };
+      return { id, ...launchOf(round), status: round.status, stages: stagesOf(round.stages), failure: round.failure?.summary };
     });
     const selected = builds.find((round) => round.id === card.latest);
     if (!selected) throw new Error("Refinement card has no matching selected round.");

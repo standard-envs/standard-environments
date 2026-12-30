@@ -1967,3 +1967,28 @@ it("fetches build-from-map form with workflow and posts strict build payload", a
     check: false,
   });
 });
+
+it("keeps Batch launches on the run or round that owns them", async () => {
+  mockFetch(200, {
+    format: 1, workflows: [workflow()], lanes: [lane("web")],
+    runs: [
+      run("incoming", { importing_since: at(2), refined: false, refined_at: null, refined_by: null, launch_phase: "SCHEDULED" }),
+      run("monday", { round: "run-8", rounds: ["run-8"] }),
+    ],
+    rounds: [round("run-8", { status: "building", launch_phase: "RUNNING", pid: 42 })],
+  });
+  const records = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  expect(records.runs?.map((row) => [row.launchPhase, row.pid])).toEqual([["SCHEDULED", undefined], [undefined, undefined]]);
+  expect(records.rounds?.[0]).toMatchObject({ launchPhase: "RUNNING", pid: 42 });
+});
+
+it("keeps Batch worker details through plan reads and comment replies", async () => {
+  mockFetch(200, { ...roundPlanDocument(), rounds: [round("run-8", { status: "planning", launch_phase: "RUNNING", pid: 1 })] });
+  const replies = [await fetchRoundPlan(WF, "run-8"), await savePlanComment(WF, "run-8", "R1", "")];
+  expect(replies.map((row) => [row.launchPhase, row.pid])).toEqual([["RUNNING", 1], ["RUNNING", 1]]);
+});
+
+it.each([{ launch_phase: "DONE" }, { pid: 0 }, { pid: 1.5 }])("rejects an invalid Batch field %j", async (fields) => {
+  mockFetch(200, { ...roundPlanDocument(), rounds: [round("run-8", fields)] });
+  await expect(fetchRoundPlan(WF, "run-8")).rejects.toThrow();
+});

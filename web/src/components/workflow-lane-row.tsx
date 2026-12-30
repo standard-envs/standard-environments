@@ -26,7 +26,7 @@ import { recordWriteRefusal } from "@/lib/zero-revocation-gate";
 import { WorkflowLaneDeleteMenu, useWorkflowLaneDeletion } from "./workflow-lane-delete";
 import { GROUPING, LANE_CHIPS, LaneHeading } from "./workflow-lane-controls";
 import { counted, refusalOf } from "./workflow-refinement";
-import { RoundChip, roundState, STATE_MARKS } from "./workflow-round";
+import { BatchChip, RoundChip, roundState, STATE_MARKS } from "./workflow-round";
 
 /** Format one explicit lane setting override with its label and safe value, omitting withheld null. */
 function formatLaneOverride(entry: RefinementLaneOverride): string {
@@ -69,22 +69,24 @@ function runActivity(
     const since = run.importingSince;
     return {
       saved,
+      launch: run,
       status: null,
       detail: parseExactInstant(since) ? (
         <span>Import started <time dateTime={since}>{formatViewerTimestamp(since)}</time></span>
       ) : null,
     };
   }
-  if (run.round === null) return { saved, status: null, detail: null };
+  if (run.round === null) return { saved, launch: run, status: null, detail: null };
   if (!run.rounds.includes(run.round)) return null;
   const round = records.rounds?.find((item) =>
     item.id === run.round && item.kind === "lane" && item.lane === name && item.run === run.folder
   );
   if (!round) return null;
   const { status } = round;
-  if (!isWorking(status) && !isOver(status) && status !== "plan_ready") return { saved, status: null, detail: null };
+  if (!isWorking(status) && !isOver(status) && status !== "plan_ready") return { saved, launch: run, status: null, detail: null };
   return {
     saved,
+    launch: run.launchPhase ? run : round,
     status,
     detail: (
       <>
@@ -236,6 +238,7 @@ export function WorkflowLaneRow({
             {activity ? <>run saved {activity.saved}</> : lane && formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
           </span>
           {activity?.detail}
+          {activity ? <BatchChip launch={activity.launch} /> : null}
         </Activity>
       ) : null}
       {overrides.length > 0 ? (

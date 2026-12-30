@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
-import { RoundChip, RoundSteps } from "@/components/workflow-round";
+import { BatchChip, RoundChip, RoundSteps } from "@/components/workflow-round";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchRoundPlan, type PlanVersion, refinementKeys, type RoundPlan, withoutPresses } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -126,6 +126,7 @@ function RoundView({
           </h1>
           {/* A revision that did not finish says so below; the round's own status would say otherwise. */}
           {data && data.problem === null ? <RoundChip status={data.status} /> : null}
+          {data ? <BatchChip launch={data} /> : null}
         </div>
       </header>
       <div className="space-y-3 p-4">

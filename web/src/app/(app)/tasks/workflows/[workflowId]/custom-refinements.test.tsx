@@ -1,10 +1,10 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as identityStore from "@/lib/identity-store";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { CustomRefinements } from "./custom-refinements";
 import { keepDraft, restoreDraft, untouched } from "./refine/refine-draft";
@@ -352,4 +352,22 @@ it("shows one shared MachineCost line even when multiple rows offer Try again", 
   expect(await screen.findAllByRole("button", { name: "Try again" })).toHaveLength(2);
   expect(screen.getAllByText(/Starting a refinement runs on a new machine/)).toHaveLength(1);
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
+});
+
+it("moves Batch details to the matching round on a workflow notice", async () => {
+  const documents = { [PATH]: listed([record("a1", { status: "starting", launch_phase: "SCHEDULED" })]) };
+  service(documents);
+  renderCard();
+  await screen.findByText("Starting");
+  expect(screen.getByText("Batch · Scheduled")).toBeVisible();
+  const subject = `refinement:${WF}`;
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  documents[PATH] = listed([
+    record("a1", { status: "started", round: "r2" }), record("a2", { status: "started", round: "r1" }),
+  ], { rounds: [{ id: "r1", status: "plan_ready" }, { id: "r2", status: "planning", launch_phase: "RUNNING", pid: 42 }] });
+  act(() => emitChange([subject]));
+  await screen.findByText("Planning");
+  expect(screen.getByText("Asked in a1").closest("li")).toHaveTextContent("Batch · Running · PID 42");
+  expect(screen.getByText("Asked in a2").closest("li")).not.toHaveTextContent("Batch");
+  expect(screen.queryByText("Batch · Scheduled")).toBeNull();
 });

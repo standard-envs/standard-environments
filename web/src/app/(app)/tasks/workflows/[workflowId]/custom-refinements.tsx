@@ -9,7 +9,7 @@ import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { Chip } from "@/components/ui/chip";
 import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
-import { reasonText, RoundChip } from "@/components/workflow-round";
+import { BatchChip, reasonText, RoundChip } from "@/components/workflow-round";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { type CustomRefinement, fetchCustomRefinements, refinementKeys, startCustomRefinement } from "@/data/refinement-client";
 import { repositoryForLane, type TraceFolderDetail } from "@/data/traces-client";
@@ -140,6 +140,7 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
     <li className="space-y-1 py-2.5">
       <p className="flex flex-wrap items-center gap-2">
         <Status row={row} />
+        <BatchChip launch={row} />
         <span className="min-w-0 break-words text-[13px] font-medium">{(row.wrong.trim() || row.goal.trim()).split("\n")[0]}</span>
       </p>
       <p className="font-mono text-[10.5px] text-faint">

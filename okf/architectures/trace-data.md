@@ -1463,6 +1463,15 @@ disclosure holds the full local time and the last update for open runs. The row 
 recorded end time (`outside/hosted/runs.py`), a run reopened and ended again can have a newer
 app `run.ended_at`; when `run.ended_at !== null`, the row displays app `run.ended_at`.
 
+For STA-1943, `BatchChip` shows `Batch · Scheduled` or `Batch · Running` for a
+record with `launch_phase` (`SCHEDULED` or `RUNNING`) and adds `PID` with the
+positive integer `pid` when supplied. Without a phase the chip disappears.
+Lane run rows show the run and its rounds separately. The matched lane summary
+uses the run during import and otherwise prefers its launch over the matched round's.
+Custom refinements use the request until its round appears in the response, then
+use that round. Saved rounds, plan pages and Refinements cards use their own round.
+The existing workflow, round and card notices refresh these reads.
+
 On level 3 (`workflow-page-run.tsx`), `Grades` renders any supplied `record.outcomes` as a
 collapsible summary opening to the seat table. When all seven counts are zero, the summary
 reads `"0 graded events"` (`counted(0, "graded event")`) and still opens to the ten column

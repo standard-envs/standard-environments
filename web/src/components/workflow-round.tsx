@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { isOver, isWorking, type Reason, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
+import { isOver, isWorking, type BatchLaunch, type Reason, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
 import { formatRelative } from "@/lib/utils";
 
 /** Each round status in the words its chip says. */
@@ -45,6 +45,13 @@ export function RoundChip({ status }: { status: string }) {
   const words = ROUND_WORDS[status];
   if (words === undefined) return <Chip>{status}</Chip>;
   return <Chip tone={STATE_MARKS[roundState(status)].tone}>{words}</Chip>;
+}
+
+/** The Batch job can be scheduled before the worker reports its process ID. */
+export function BatchChip({ launch }: { launch: BatchLaunch }) {
+  if (!launch.launchPhase) return null;
+  const phase = launch.launchPhase === "SCHEDULED" ? "Scheduled" : "Running";
+  return <Chip tone="accent">Batch · {phase}{launch.pid === undefined ? "" : ` · PID ${launch.pid}`}</Chip>;
 }
 
 const STAGE_NAMES: Readonly<Record<string, string>> = { plan: "Plan", build: "Build", pull_request: "Pull request" };
@@ -90,6 +97,7 @@ export function WorkflowRound({ round, linked, withStatus = false, children }: {
     <div className="space-y-0.5">
       <p className="flex flex-wrap items-center gap-2 text-[10.5px] text-faint">
         {withStatus ? <RoundChip status={round.status} /> : null}
+        <BatchChip launch={round} />
         <span className="min-w-0 break-words font-mono">
           {["Round", cli, model, effort, round.createdAt && formatRelative(round.createdAt)].filter(Boolean).join(" · ")}
         </span>
