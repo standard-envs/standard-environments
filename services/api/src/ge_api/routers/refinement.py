@@ -1941,6 +1941,7 @@ async def _reserve_picks(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
     if sent.roles.keys() - roles.keys():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown role")
+    # Review note: the service names a CLI for every role of an offered form.
     try:
         await reserve_eval_choices(
             session,
@@ -2132,7 +2133,8 @@ async def resume_refinement_eval(
     )
     form = document["resume_form"]
     # Review note: a refused form starts nothing, so only a lost answer can come of it,
-    # and neither the round nor a pick may stand in its way.
+    # and neither the round nor a pick may stand in its way. An offered form checks both
+    # for a repeat too: the page keeps the request, so it can go again once they pass.
     if not form.get("refused"):
         scope = await _eval_round_scope(
             form["round"], claim, principal, session, refinement, starting=True
