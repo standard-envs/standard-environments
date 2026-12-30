@@ -19,6 +19,7 @@ import {
 } from "./workflow-runs-client";
 import {
   LEAD_SESSION_ID,
+  makeAgent,
   makeRun,
   makeSession,
   makeStep,
@@ -39,6 +40,49 @@ describe("workflow run client", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ runs: [run] }, { status: 200 })));
     const runs = await fetchWorkflowRuns(WORKFLOW_ID);
     expect(runs[0]?.estimated_cost_usd).toBeNull();
+  });
+
+  it("parses priced_sessions, total_sessions, and agents on run list, lanes, and detail while tolerating older payloads", async () => {
+    const agent = makeAgent();
+    const detail = makeRun({
+      estimated_cost_usd: 0.04,
+      session_count: 3,
+      total_sessions: 3,
+      priced_sessions: 2,
+      agents: [agent],
+    });
+    const listRow: Record<string, unknown> = { ...detail };
+    delete listRow.sessions;
+    delete listRow.agents;
+    const legacyDetail: Record<string, unknown> = { ...makeRun() };
+    delete legacyDetail.total_sessions;
+    delete legacyDetail.priced_sessions;
+    delete legacyDetail.agents;
+
+    const fetchMock = vi.fn<(url: string) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ runs: [listRow] }, { status: 200 }))
+      .mockResolvedValueOnce(Response.json({ lanes: [{ name: "default", runs: 1, newest: listRow, has_open_run: true }] }, { status: 200 }))
+      .mockResolvedValueOnce(Response.json(detail, { status: 200 }))
+      .mockResolvedValueOnce(Response.json(legacyDetail, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const [listed] = await fetchWorkflowRuns(WORKFLOW_ID);
+    expect(listed?.priced_sessions).toBe(2);
+    expect(listed?.total_sessions).toBe(3);
+
+    const [lane] = await fetchWorkflowLanes(WORKFLOW_ID);
+    expect(lane?.newest.priced_sessions).toBe(2);
+    expect(lane?.newest.total_sessions).toBe(3);
+
+    const parsed = await fetchWorkflowRun(WORKFLOW_ID, RUN_ID);
+    expect(parsed.priced_sessions).toBe(2);
+    expect(parsed.total_sessions).toBe(3);
+    expect(parsed.agents).toEqual([agent]);
+
+    const legacy = await fetchWorkflowRun(WORKFLOW_ID, RUN_ID);
+    expect(legacy.priced_sessions).toBeUndefined();
+    expect(legacy.total_sessions).toBeUndefined();
+    expect(legacy.agents).toBeUndefined();
   });
 
   // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.

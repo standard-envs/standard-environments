@@ -327,3 +327,30 @@ it("shows gateway cost bare beside uncovered estimates, falls back when null, an
   expect(await screen.findByRole("listitem", { name: "shared-run" })).toBeInTheDocument();
   expect(streamSubjects()).not.toContain(`gateway_calls:${OWNER}`);
 });
+
+it("shows partial cost session coverage on run list rows and keeps complete runs bare", async () => {
+  const partialRun = run({
+    run_id: "r-partial",
+    name: "partial-run",
+    session_count: 3,
+    total_sessions: 3,
+    priced_sessions: 2,
+    estimated_cost_usd: 0.18,
+  });
+  const fullRun = run({
+    run_id: "r-full",
+    name: "full-run",
+    session_count: 2,
+    total_sessions: 2,
+    priced_sessions: 2,
+    estimated_cost_usd: 0.42,
+  });
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([partialRun, fullRun]);
+
+  renderList(false);
+  const partialRow = await screen.findByRole("listitem", { name: "partial-run" });
+  expect(partialRow).toHaveTextContent("estimated $0.18 (2 of 3 sessions priced)");
+  const fullRow = screen.getByRole("listitem", { name: "full-run" });
+  expect(fullRow).toHaveTextContent("estimated $0.42");
+  expect(fullRow).not.toHaveTextContent("sessions priced");
+});

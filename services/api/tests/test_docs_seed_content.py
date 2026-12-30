@@ -365,6 +365,9 @@ def test_tasks_guide_describes_live_workflow_run_page():
     assert "This workflow run was not found." in run
     assert "Could not load this workflow run." in run
     assert "its length (from start to end, or to its last event while open)" in run
+    assert "(<priced> of <total> sessions priced)" in run
+    assert "Agents table above the transcript" in sessions
+    assert "Previous session and Next session buttons" in sessions
     assert "?session=<session_id>" in sessions
     assert "later run updates do not switch your selected lane" in sessions
     assert "once it finishes and is stored, not token by token" in stream
