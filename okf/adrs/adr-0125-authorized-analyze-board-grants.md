@@ -2,16 +2,18 @@
 type: adr
 title: "ADR-0125: Authorized Analyze board grants for non-public and proof-failed benchmarks"
 description: "Store per-audience Analyze board grants and non-grant outcomes in additive composite-key tables (analyze_board_grants, analyze_board_states) settled in ADR-0054 pass five, starting with owner (user:<owner_id>) and admin (audience:evidence) writers without altering public_analyze_boards or Zero's publication."
-resource: "services/api/src/ge_api/services/board_keys.py"
+resource: "services/api/src/ge_api/services/authorized_analyze_grants.py"
 tags: [adr, database, postgres, triggers, locking, analyze, zero]
 status: stable
 timestamp: "2026-12-30"
 sources:
   - "services/api/src/ge_api/db/tables/analyze_stats.py"
+  - "services/api/src/ge_api/services/authorized_analyze_grants.py"
   - "services/api/src/ge_api/services/board_keys.py"
   - "services/api/src/ge_api/services/public_analyze_inputs.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/migrations/versions/20261230_authorized_analyze_board_grants.py"
+  - "services/api/tests/test_authorized_analyze_grants.py"
   - "services/api/tests/test_public_analyze_boards.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
@@ -51,11 +53,14 @@ resync even after `STA-1354`.
    NULL`) custom benchmark board not granted in `public_analyze_boards`. Later slices add
    priority `3` (`bench:<benchmark_id>`) and priority `4` (`member:<org_id>`), with `bench_owner:`
    exclusion in Zero queries so an owner never falls through to a sharee or member row.
-3. **Shared intrinsic status computation.** `analyze_stats._intrinsic_status` computes the
-   viewer-independent score flags, marks, and build state once per `(stored.board_id,
-   judge.board_id, pending)` pair, and `analyze_stats._status_with_intrinsic` adds per-viewer
-   `visible_grades`, `board_judging`, and `board_invented_claims`. `analyze_stats._status` and
-   `board_keys.authorized_answers` call the same two helpers so stored and REST statuses match.
+3. **Shared eligibility and intrinsic status computation.** `authorized_analyze_grants.evaluate_audience_board`
+   shares per-audience board selection, pending-partition, and hidden-task checks across
+   `board_keys.public_answers` and `authorized_analyze_grants.authorized_answers`.
+   `analyze_stats._intrinsic_status` computes viewer-independent score flags, marks, and build
+   state once per `(stored.board_id, judge.board_id, pending)` pair, and
+   `analyze_stats._status_with_intrinsic` adds per-viewer `visible_grades`, `board_judging`, and
+   `board_invented_claims`. `analyze_stats._status` and `authorized_answers` call the same two
+   helpers so stored and REST statuses match.
 4. **Pass-five settlement and selective archive withdrawal.** Revision `1034a9c2e4f1` extends six
    existing `pa_*` functions (`custom_benchmarks`, `tasks`, `run_groups`, `trials`,
    `job_submissions`, `analyses`) to compare ownership and organization columns, installs
@@ -75,14 +80,22 @@ resync even after `STA-1354`.
      `analyze_board_states(waiting=true)` per `(board_id, key)`.
    - `public_analyze_access` bumps on `t.withdraw OR t.rebuilt OR t.archived OR a.added`, and
      board discovery skips `custom_benchmarks.deletion_started_at IS NOT NULL`.
-5. **Scoped owner and organization watches.** `public_analyze_inputs.board_inputs` covers all
-   `deletion_started_at IS NULL` custom boards and watches `md5('user/' || owner_id)::uuid` plus
-   `organization_id` (from `custom_benchmarks`, `tasks`, `run_groups`, and `job_submissions`) only
-   for boards in `grant_boards` (non-public benchmarks, or live public boards holding
+5. **Scoped owner, share, and organization watches + startup backfill.** `public_analyze_inputs.board_inputs`
+   covers all `deletion_started_at IS NULL` custom boards and watches `md5('user/' || owner_id)::uuid`,
+   per-share `md5('bench_share/' || benchmark_id::text || '/' || owner_id)::uuid` (from
+   `origins JOIN custom_benchmark_tasks` and `runs JOIN run_groups`), and `organization_id` (from
+   `custom_benchmarks`, `tasks`, `run_groups`, and `job_submissions`) only for boards in
+   `grant_boards` (non-public benchmarks, or live public boards holding
    `public_analyze_states(waiting=false)` or rows in `analyze_board_grants`/`analyze_board_states`).
-   When a live public board first fails public proof without those watches, `drain_public_asks`
-   stores `public_analyze_states(waiting=false)` and keeps its ask so the next pass registers the
-   watches before granting `analyze_board_grants`.
+   `pa_custom_benchmark_shares` emits `bench_share/` with `withdraw=false` on `INSERT` and
+   `withdraw=true` on `DELETE`/`UPDATE`, so share revocation withdraws only boards owned by the
+   revoked recipient that actually reference the shared benchmark. When a live public board first
+   fails public proof without those watches, `drain_public_asks` stores
+   `public_analyze_states(waiting=false)` and keeps its ask so the next pass registers the
+   watches before granting `analyze_board_grants`. Backfill asks are seeded by
+   `authorized_analyze_grants.seed_missing_authorized_asks` on `_public_asks` worker startup (not
+   in the migration) so an older worker running between `migrate-database.yml` and `deploy.yml`
+   cannot consume and discard the backfill before the new worker starts.
 
 ## Rollout boundary
 

@@ -158,6 +158,16 @@ inputs(board_id, id) AS (
         JOIN tasks t USING(task_id)
     UNION ALL SELECT board_id, md5('user/' || owner_id)::uuid FROM grant_boards
     UNION ALL SELECT board_id, organization_id FROM grant_boards
+    UNION ALL SELECT g.board_id,
+            md5('bench_share/' || cbt.benchmark_id::text || '/' || g.owner_id)::uuid
+        FROM origins o JOIN grant_boards g USING (board_id)
+        JOIN custom_benchmark_tasks cbt USING (task_id)
+    UNION ALL SELECT g.board_id,
+            md5('bench_share/' || rg.custom_benchmark_id::text
+                || '/' || g.owner_id)::uuid
+        FROM runs r JOIN grant_boards g USING (board_id)
+        JOIN run_groups rg USING (group_id)
+        WHERE rg.custom_benchmark_id IS NOT NULL
     UNION ALL SELECT o.board_id, t.organization_id
         FROM origins o JOIN grant_boards g USING (board_id)
         JOIN tasks t USING (task_id)
@@ -210,10 +220,3 @@ async def board_inputs(
         if watched:
             grant_watched.add(board)
     return inputs, grant_watched
-
-
-async def public_inputs(
-    session: AsyncSession, board_ids: Collection[UUID]
-) -> dict[UUID, set[UUID]]:
-    """List the inputs used by coverage, access, grades, reports and score flags."""
-    return (await board_inputs(session, board_ids))[0]

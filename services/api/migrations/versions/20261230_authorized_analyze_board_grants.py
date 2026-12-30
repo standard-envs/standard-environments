@@ -188,15 +188,16 @@ END $$"""
 
 
 def _benchmark_shares_capture() -> str:
-    """Withdraw the affected user's own boards and ask the shared benchmark cleanly."""
+    """Scope share revocation to boards referencing the shared benchmark and ask it."""
     rows = _changed("benchmark_id, user_id")
+    share_id = "md5('bench_share/' || benchmark_id::text || '/' || user_id)::uuid"
 
-    def queue_split(source: str) -> str:
-        """Emit `withdraw=true` for the user id and `withdraw=false` for benchmark."""
+    def queue_split(source: str, bit: str) -> str:
+        """Emit per-share watch (withdraw on loss) and ask the shared benchmark."""
         return f"""
         INSERT INTO public_analyze_pending (txid, source_id, withdraw)
-        SELECT DISTINCT txid_current(), changed.id, true FROM ({source}) delta
-        CROSS JOIN LATERAL unnest(ARRAY[md5('user/' || user_id)::uuid]) changed(id)
+        SELECT DISTINCT txid_current(), changed.id, {bit} FROM ({source}) delta
+        CROSS JOIN LATERAL unnest(ARRAY[{share_id}]) changed(id)
         WHERE changed.id IS NOT NULL ON CONFLICT DO NOTHING;
         IF FOUND THEN
             INSERT INTO public_analyze_markers VALUES (txid_current(), 1)
@@ -214,9 +215,9 @@ def _benchmark_shares_capture() -> str:
     return f"""CREATE OR REPLACE FUNCTION pa_custom_benchmark_shares() RETURNS trigger
 LANGUAGE plpgsql SET jit = off AS $$
 BEGIN
-    IF TG_OP = 'INSERT' THEN {queue_split(rows["INSERT"])}
-    ELSIF TG_OP = 'DELETE' THEN {queue_split(rows["DELETE"])}
-    ELSE {queue_split(rows["UPDATE"])}
+    IF TG_OP = 'INSERT' THEN {queue_split(rows["INSERT"], "false")}
+    ELSIF TG_OP = 'DELETE' THEN {queue_split(rows["DELETE"], "true")}
+    ELSE {queue_split(rows["UPDATE"], "true")}
     END IF;
     RETURN NULL;
 END $$"""
@@ -371,7 +372,10 @@ BEGIN
     RETURN NULL;
 END $$"""
 
-#: Pass five extended with parallel authorized grants settlement and selective archive.
+#: Pass five extended with authorized grants settlement and selective archive.
+#: Review finding (PR #5142, sibling CTE conflict on analyze_board_states) shown
+#: invalid: under lock (1034, 1) grants and states are disjoint per `(board_id, key)`,
+#: so `grant_waits` inserts only pairs deleted from grants (cf. 5b0e71c4da92).
 _SETTLE_AFTER = """CREATE OR REPLACE FUNCTION settle_public_analyze() RETURNS trigger
 LANGUAGE plpgsql SET jit = off AS $$
 DECLARE
@@ -604,21 +608,6 @@ def upgrade() -> None:
                 f"AFTER {event} ON {table} REFERENCING {transition} "
                 f"FOR EACH STATEMENT EXECUTE FUNCTION pa_{table}()"
             )
-    # bounded: one ask id per existing non-deleting non-public or denied-public board.
-    op.execute("""INSERT INTO public_analyze_asks (board_id)
-        SELECT m.board_id FROM (
-            SELECT board_id, benchmark_id FROM analyze_group_stats
-            UNION ALL SELECT board_id, benchmark_id FROM analyze_model_stats
-        ) m JOIN custom_benchmarks b USING (benchmark_id)
-        WHERE b.deletion_started_at IS NULL
-          AND (
-              NOT (b.visibility = 'public' AND b.archived_at IS NULL)
-              OR EXISTS (
-                  SELECT 1 FROM public_analyze_states s
-                  WHERE s.board_id = m.board_id AND NOT s.waiting
-              )
-          )
-        ON CONFLICT DO NOTHING""")
 
 
 def downgrade() -> None:

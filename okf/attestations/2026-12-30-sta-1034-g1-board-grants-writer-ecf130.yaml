@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: Searched campaigns.md, compute-usage-metering.md, in-app-docs.md, run-submission.md, and task-qa.md with rg for analyze_board_grants, analyze_board_states, public_analyze_archives, public_analyze_boards, public_analyze_inputs, authorized_answers, board_inputs, and settle_public_analyze (only match was unrelated CSV column board_inputs.class_of_failure at compute-usage-metering.md:302); full bodies of these five notes were not read."
   details: "Dependency-only impact from adding AnalyzeBoardGrant, AnalyzeBoardState, and PublicAnalyzeArchive re-exports in db/tables/__init__.py and updating analyze-board.md."
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T01:40:24.259990Z"
+  kind: reread
+  status: pass
+  method: "Read full okf/adrs/adr-0125-authorized-analyze-board-grants.md and edited lines 4240-4272 of okf/architectures/analyze-board.md against authorized_analyze_grants.py, board_keys.py, public_analyze_inputs.py, 20261230_authorized_analyze_board_grants.py, and test_authorized_analyze_grants.py; untouched sections of analyze-board.md were not re-read."
+  details: "Updated ADR-0125 and analyze-board.md for authorized_analyze_grants.py extraction, startup backfill seed_missing_authorized_asks, and scoped bench_share/ watches (PR #5142 Round 1)."
+- note: "okf/architectures/analyze-board.md"
+  by: "gemini/sta-1034-g1-board-grants-writer"
+  at: "2026-12-30T01:40:24.259990Z"
+  kind: reread
+  status: pass
+  method: "Read full okf/adrs/adr-0125-authorized-analyze-board-grants.md and edited lines 4240-4272 of okf/architectures/analyze-board.md against authorized_analyze_grants.py, board_keys.py, public_analyze_inputs.py, 20261230_authorized_analyze_board_grants.py, and test_authorized_analyze_grants.py; untouched sections of analyze-board.md were not re-read."
+  details: "Updated ADR-0125 and analyze-board.md for authorized_analyze_grants.py extraction, startup backfill seed_missing_authorized_asks, and scoped bench_share/ watches (PR #5142 Round 1)."
