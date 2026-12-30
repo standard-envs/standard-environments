@@ -57,9 +57,10 @@ export function workflowRefineHref(workflowId: string): string {
   return `${workflowHref(workflowId)}/refine`;
 }
 
-/** Where the form that starts an eval of one round is. */
-export function evalFormHref(workflowId: string, roundId: string): string {
-  return `${workflowRoundHref(workflowId, roundId)}/eval`;
+/** Where the form that starts an eval of one round is, optionally seeded from a saved map. */
+export function evalFormHref(workflowId: string, roundId: string, mapEvalId?: string): string {
+  const path = `${workflowRoundHref(workflowId, roundId)}/eval`;
+  return mapEvalId === undefined ? path : `${path}?map=${encodeURIComponent(mapEvalId)}`;
 }
 
 /** Where a workflow's settings are, or those of one of its lanes. */

@@ -869,6 +869,11 @@ One person's evals are read the same way, with a claim that names them and no wo
 An ended map-only eval or a failed eval reads its map. A null map draws no map. When the
 service includes an outlook, the page shows any missing setup, the trial status and time limit,
 and the reason if given (STA-1866). Older maps without an outlook remain readable.
+On a completed map-only eval (`mapOnly` and `status === "done"`), once its saved map loads,
+`eval-map.tsx` reads `GET /refinement/evals/{eval_id}/build-form` under the eval's query prefix
+and links `Build from this map` to `/tasks/workflows/{workflowId}/rounds/{roundId}/eval?map={evalId}`
+when `actions` offers `start`, shows a `refused` summary in `text-warn` without a link, hides
+404 responses silently, and offers non-blocking Retry on other errors (STA-1886).
 On the list and detail pages (STA-1858), the client retains optional `builder.cli`, `round`,
 task `previous`, trial `steps`, `model`, seat `cli`/`model`, and `criteria` from the same
 read; `round` renders as plain text because eval records carry no `workflow_id`, and a task
@@ -1596,6 +1601,18 @@ The tab keeps changed sections in the viewer, workflow and round slot with their
 validates them before queueing. Its indexed Start refusals are also shown by row. A service that
 cannot return an editable base leaves the saved-team path available for untouched forms.
 See [ADR-0128](../adrs/adr-0128-hosted-eval-team-drafts.md).
+
+When opened with `?map={evalId}` (STA-1886), `eval/page.tsx` and `eval-form.tsx` read
+`GET /refinement/evals/{eval_id}/build-form` (owner-only; the API resolves the parent eval's
+owning workflow across caller-owned claim batches, checks open lane removals, and attaches
+top-level `workflow`), verify the returned `round` and `workflow` match the URL (rejecting
+forged, empty, repeated or mismatched `?map` values cleanly), render `build_form.mapped` as
+read-only plain-text `<dl>` rows under `Locked from saved map` (never raw JSON), expose only
+`build_form.fields` and role picks with live team trials off, isolate the tab draft under
+`ge.eval-build-form.v1:{userId}:{draftWorkflowId}:{roundId}:{mapEvalId}`, and submit strictly
+`{id, roles, ...buildFields}` to `POST /refinement/evals/{eval_id}/build` (`SessionUser`,
+`extra="forbid"`, saving per-eval `credential_id` choices under the resolved workflow before
+forwarding unhurriedly and emitting `refinement_evals`).
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 

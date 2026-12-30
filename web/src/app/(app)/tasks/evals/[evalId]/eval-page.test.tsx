@@ -29,6 +29,8 @@ function app(first: Answer = { body: evalDocument() }, evalId = EVAL) {
     presses: 0,
     reasons: { drafts: [], rounds: [] } as unknown,
     map: { format: 1, map: null } as unknown,
+    buildForm: { status: 404, body: { detail: "Eval not found" } } as Answer,
+    buildFormReads: 0,
     /** What a cancel answers; by default it is accepted and the next read says so. */
     onCancel: (): Answer | Promise<Answer> => {
       made.read = { body: evalDocument({ cancel_requested_at: "2026-12-23T10:05:00Z" }) };
@@ -52,6 +54,9 @@ function app(first: Answer = { body: evalDocument() }, evalId = EVAL) {
       answer = { body: await made.map };
     } else if (pathname.endsWith(`${base}/resume-form`)) {
       answer = { status: 404, body: { detail: "Eval not found" } };
+    } else if (pathname.endsWith(`${base}/build-form`)) {
+      made.buildFormReads += 1;
+      answer = made.buildForm;
     } else if (pathname.endsWith(`${base}/cancel`) && init?.method === "POST") {
       made.presses += 1;
       answer = await made.onCancel();
@@ -724,4 +729,81 @@ it.each([true, false])("links to the variation form with a saved task present: %
   expect(screen.getByRole("link", { name: hasTask ? "Variation of an eval" : "Variation of a task" })).toHaveAttribute(
     "href", hasTask ? `/tasks/evals/${ancestor}` : `/tasks/eval-library/${ancestor}`,
   );
+});
+
+const WF_ID = "f0000000-0000-4000-8000-000000000001";
+const ROUND_ID = "shop-web-1";
+
+/** A minimal valid build-form response for the map action tests. */
+function buildFormDoc(over: Record<string, unknown> = {}) {
+  return {
+    format: 1,
+    workflow: WF_ID,
+    build_form: {
+      parent: EVAL,
+      round: ROUND_ID,
+      mapped: {
+        repository: "example-org/notes",
+        folder: "plugins/shop",
+        commit: "a1b2c3d",
+        must_do: "Check order",
+        scenarios: "",
+        success_criteria: "",
+        network: "open",
+        mcps: [],
+        use_refinement_rubric: false,
+        members: ["lead"],
+        runs: ["mac/run-1"],
+        team_timeout_seconds: 600,
+      },
+      fields: [],
+      roles: [],
+      time_limits_help: "",
+      actions: [{ id: "start", label: "Build from this map" }],
+      refused: null,
+      ...over,
+    },
+  };
+}
+
+it("offers Build from this map on a completed map-only eval and links to ?map=", async () => {
+  const { made, settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  made.buildForm = { body: buildFormDoc() };
+  await settleMap(mapDocument([]).map);
+  const link = await screen.findByRole("link", { name: "Build from this map" });
+  expect(link).toHaveAttribute("href", `/tasks/workflows/${WF_ID}/rounds/${ROUND_ID}/eval?map=${EVAL}`);
+});
+
+it("shows the refusal sentence instead of Build from this map when the map no longer fits", async () => {
+  const { made, settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  made.buildForm = {
+    body: buildFormDoc({
+      mapped: null,
+      actions: [],
+      refused: { code: "map_changed", summary: "The saved map no longer matches its inputs. Map the workflow again." },
+    }),
+  };
+  await settleMap(mapDocument([]).map);
+  const refusal = await screen.findByText("The saved map no longer matches its inputs. Map the workflow again.");
+  expect(refusal).toHaveClass("text-warn");
+  expect(screen.queryByRole("link", { name: "Build from this map" })).not.toBeInTheDocument();
+});
+
+it("keeps the map readable on a build-form outage and recovers on Retry", async () => {
+  const user = userEvent.setup();
+  const { made, settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  made.buildForm = { status: 503, body: { detail: "Refinement is unavailable." } };
+  await settleMap(mapDocument([]).map);
+  expect(await screen.findByText("Could not check whether this map can be built from.")).toBeInTheDocument();
+  made.buildForm = { body: buildFormDoc() };
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("link", { name: "Build from this map" })).toBeInTheDocument();
+});
+
+it("does not query build-form or offer Build from this map on a failed build eval", async () => {
+  const { made, settleMap } = mapPage({ status: "failed", map_only: false, actions: [] });
+  made.buildForm = { body: buildFormDoc() };
+  await settleMap(mapDocument([]).map);
+  expect(made.buildFormReads).toBe(0);
+  expect(screen.queryByRole("link", { name: "Build from this map" })).not.toBeInTheDocument();
 });

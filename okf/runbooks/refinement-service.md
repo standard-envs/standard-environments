@@ -88,6 +88,9 @@ the web page: an API from before it drops the false, and the service refuses tha
 Retry team build (STA-1895) needs the hosted `GET /v1/evals/{id}/retry-form` and
 `POST /v1/evals/{id}/retry` routes (STA-1891). An app form read returning 404 hides
 the offer. A 503 shows a read error with Retry. The eval remains readable.
+Building an eval from a completed map (`GET /refinement/evals/{eval_id}/build-form` and
+`POST /refinement/evals/{eval_id}/build`, STA-1886) needs a service with those routes (STA-1876).
+With an older service the build-form check returns 404 and the map stays readable without the action.
 The owner's Eval library reads (`GET /refinement/eval-library` and
 `GET /refinement/eval-library/{task_id}`, STA-1871) also need a service that has the hosted Eval
 library routes (STA-1860). With an older service they fail rather than returning an empty library.

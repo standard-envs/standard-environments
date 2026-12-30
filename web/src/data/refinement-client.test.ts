@@ -2,9 +2,11 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "./dataset-client";
 import {
+  buildEvalFromMap,
   decideEvalTask,
   DECISIONS,
   fetchEval,
+  fetchEvalBuildForm,
   fetchEvalForm,
   fetchEvalLibrary,
   fetchEvalLibraryTask,
@@ -1887,5 +1889,81 @@ it.each([
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail }, { status })));
   await expect(saveWorkflowDatabase(WF, copy, "")).rejects.toMatchObject({
     status, message: expect.stringContaining(words),
+  });
+});
+
+it("fetches build-from-map form with workflow and posts strict build payload", async () => {
+  const evalId = "eval-map-0123";
+  expect(refinementKeys.evalBuildForm("u1", evalId)).toEqual(["refinement-eval", "u1", evalId, "build-form"]);
+  mockFetch(200, {
+    format: 1,
+    workflow: WF,
+    build_form: {
+      parent: evalId,
+      round: "shop-web-1",
+      mapped: {
+        repository: "acme/toolkit",
+        folder: "plugins/shop",
+        commit: "abc1234",
+        must_do: "Check order",
+        scenarios: "Late webhook",
+        success_criteria: "Order settled",
+        network: "open",
+        mcps: ["ORDER_API"],
+        use_refinement_rubric: true,
+        members: ["lead", "worker"],
+        runs: ["mac/run-1"],
+        team_timeout_seconds: 900,
+      },
+      fields: [{ name: "max_tasks", type: "number", label: "Tasks per source", help: "", choices: null, default: null, minimum: 1 }],
+      roles: [{ role: "builder", label: "Builder", default: "codex", clis: [{ value: "codex", label: "Codex", efforts: ["high"], model: "m1", effort: "high" }] }],
+      time_limits_help: "In minutes.",
+      actions: [{ id: "start", label: "Build from this map" }],
+      refused: null,
+    },
+  });
+
+  const form = await fetchEvalBuildForm(evalId);
+  expect(form.workflow).toBe(WF);
+  expect(form.round).toBe("shop-web-1");
+  expect(form.mapped?.team_timeout_seconds).toBe(900);
+  expect(form.refused).toBeNull();
+
+  mockFetch(200, {
+    format: 1,
+    workflow: WF,
+    build_form: {
+      parent: evalId,
+      round: "shop-web-1",
+      mapped: null,
+      fields: [],
+      roles: [],
+      time_limits_help: "",
+      actions: [],
+      refused: { code: "map_changed", summary: "The saved map no longer matches its inputs. Map the workflow again." },
+    },
+  });
+  const refused = await fetchEvalBuildForm(evalId);
+  expect(refused.mapped).toBeNull();
+  expect(refused.refused?.code).toBe("map_changed");
+
+  const calls = captureFetch(200, { evals: [{ id: "eval-child-99" }] });
+  const childId = await buildEvalFromMap(evalId, {
+    id: "8516ff07-324e-4bec-b0cc-4f2f096dcdaa",
+    roles: { builder: { cli: "codex", model: "m1", effort: "high" } },
+    max_tasks: 2,
+    lint: true,
+    check: false,
+  });
+  expect(childId).toBe("eval-child-99");
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.method).toBe("POST");
+  expect(calls[0]?.url).toContain(`/refinement/evals/${evalId}/build`);
+  expect(JSON.parse(calls[0]?.rawBody ?? "null")).toEqual({
+    id: "8516ff07-324e-4bec-b0cc-4f2f096dcdaa",
+    roles: { builder: { cli: "codex", model: "m1", effort: "high" } },
+    max_tasks: 2,
+    lint: true,
+    check: false,
   });
 });

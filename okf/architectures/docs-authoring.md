@@ -310,7 +310,9 @@ normal retries on the original request, warning before replacing different form 
 handling failed tab storage writes in place, and leaving HTTP status and UUID details
 out of the user guide.
 STA-1442 adds what the map of a map-only eval shows. STA-1866 adds failed evals with a saved
-map and its setup and trial outlook where the service supplies it.
+map and its setup and trial outlook where the service supplies it. STA-1886 adds Build from this
+map on completed map-only evals and the `?map=<evalId>` form with locked mapped inputs, build-only
+fields, per-map draft isolation, idempotent retries and refusal handling.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
 `tasks-agent-traces-refinement-kept-p` tells owners what is collected of their refinements and

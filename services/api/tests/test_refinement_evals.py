@@ -1287,3 +1287,331 @@ async def test_retry_rechecks_ownership_after_reading_the_form(form: Presses) ->
     assert not any(call.method == "POST" for call in form.calls)
     hidden = await form.get(OWNER, RETRY_FORM)
     assert (hidden.status_code, hidden.content) == NOT_FOUND
+
+
+BUILD_FORM = f"{ONE}/build-form"
+BUILD_START = f"{ONE}/build"
+BUILD_FORM_DOC = {
+    "format": 1,
+    "build_form": {
+        "parent": EVAL,
+        "round": ROUND,
+        "mapped": {
+            "repository": "acme/toolkit",
+            "folder": "plugins/shop",
+            "commit": "abc1234",
+            "must_do": "Check order",
+            "scenarios": "Late webhook",
+            "success_criteria": "Order settled",
+            "network": "open",
+            "mcps": ["ORDER_API"],
+            "use_refinement_rubric": True,
+            "members": ["lead", "worker"],
+            "runs": ["mac/run-1"],
+            "team_timeout_seconds": 900,
+        },
+        "fields": [],
+        "roles": [],
+        "time_limits_help": "",
+        "actions": [{"id": "start", "label": "Build from this map"}],
+        "refused": None,
+    },
+}
+
+
+async def test_build_form_and_build_reject_forged_fields_and_scope_to_owned_workflow(
+    form: Presses,
+) -> None:
+    """Owner reads build-form with workflow; forged fields 422; build saves picks."""
+    builds = _save(form)
+
+    def _service(request: httpx.Request) -> httpx.Response:
+        claim = _claim(request)
+        if claim["owner"] != OWNER.user_id or str(WORKFLOW) not in claim["workflows"]:
+            return httpx.Response(404, json={"error": "not_found"})
+        if (
+            request.method == "GET"
+            and request.url.path == f"/v1/evals/{EVAL}/build-form"
+        ):
+            return httpx.Response(200, json=BUILD_FORM_DOC)
+        if request.method == "POST" and request.url.path == f"/v1/evals/{EVAL}/build":
+            return httpx.Response(200, json=DOCUMENT)
+        return httpx.Response(404, json={"error": "not_found"})
+
+    form.answer = _service
+    read = await form.get(OWNER, BUILD_FORM)
+    assert read.status_code == 200, read.text
+    assert read.json() == {**BUILD_FORM_DOC, "workflow": str(WORKFLOW)}
+
+    foreign = await form.get(SHAREE, BUILD_FORM)
+    assert (foreign.status_code, foreign.content) == NOT_FOUND
+
+    forged = {
+        "id": str(FORM_ID),
+        "roles": {"builder": _role("codex", builds)},
+        "must_do": "Injected objective",
+    }
+    rejected = await form.press(OWNER, BUILD_START, forged)
+    assert rejected.status_code == 422, rejected.text
+    assert _kept(form) == []
+
+    payload = {
+        "id": str(FORM_ID),
+        "roles": {"builder": _role("codex", builds), "solver": _role("codex")},
+        "max_tasks": 2,
+        "lint": True,
+        "check": False,
+    }
+    started = await form.press(OWNER, BUILD_START, payload)
+    assert (started.status_code, started.json()) == (200, DOCUMENT), started.text
+    assert _kept(form) == [
+        (WORKFLOW, FORM_ID, "", "builder", "codex", builds.credential_id)
+    ]
+    post_call = form.calls[-1]
+    assert (post_call.method, post_call.url.path) == ("POST", f"/v1/evals/{EVAL}/build")
+    assert json.loads(post_call.content) == {
+        "id": str(FORM_ID),
+        "roles": {
+            "builder": {"cli": "codex", "model": "a-model", "effort": ""},
+            "solver": {"cli": "codex", "model": "a-model", "effort": ""},
+        },
+        "max_tasks": 2,
+        "lint": True,
+        "check": False,
+    }
+
+
+async def test_build_form_and_build_resolve_owning_workflow_across_claim_batches(
+    form: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multi-workflow owners resolve the exact workflow via /v1/rounds/{round}."""
+    monkeypatch.setattr(refinement_claim, "WORKFLOWS_PER_CLAIM", 2)
+    second = UUID(int=10)
+    third = UUID(int=11)
+    form.store.rows += [
+        _workflow(second, OWNER.user_id),
+        _workflow(third, OWNER.user_id),
+    ]
+    form.store.rows.append(
+        TraceFolderShare(folder_id=ADMINS_WORKFLOW, user_id=OWNER.user_id)
+    )
+    builds = _save(form)
+
+    def _service(request: httpx.Request) -> httpx.Response:
+        claimed = _claim(request)["workflows"]
+        assert str(ADMINS_WORKFLOW) not in claimed
+        if str(second) not in claimed:
+            return httpx.Response(404, json={"error": "not_found"})
+        if (
+            request.method == "GET"
+            and request.url.path == f"/v1/evals/{EVAL}/build-form"
+        ):
+            return httpx.Response(200, json=BUILD_FORM_DOC)
+        if request.method == "GET" and request.url.path == f"/v1/rounds/{ROUND}":
+            return httpx.Response(
+                200,
+                json={
+                    "rounds": [{"id": ROUND, "workflow": str(second), "lane": "mac"}]
+                },
+            )
+        if request.method == "POST" and request.url.path == f"/v1/evals/{EVAL}/build":
+            assert claimed == [str(second)]
+            return httpx.Response(200, json=DOCUMENT)
+        return httpx.Response(404, json={"error": "not_found"})
+
+    form.answer = _service
+    read = await form.get(OWNER, BUILD_FORM)
+    assert (read.status_code, read.json()["workflow"]) == (200, str(second))
+
+    started = await form.press(
+        OWNER,
+        BUILD_START,
+        {"id": str(FORM_ID), "roles": {"builder": _role("codex", builds)}},
+    )
+    assert started.status_code == 200, started.text
+    assert _kept(form) == [
+        (second, FORM_ID, "", "builder", "codex", builds.credential_id)
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"must_do": "override"},
+        {"scenarios": "override"},
+        {"success_criteria": "override"},
+        {"network": "open"},
+        {"mcps": ["ORDER_API"]},
+        {"commit": "deadbeef"},
+        {"folder": "other"},
+        {"map_only": True},
+        {"use_refinement_rubric": False},
+        {"team_smoke": True},
+        {"team_timeout_minutes": 10},
+        {"type": "mac"},
+        {"max_tasks": True},
+    ],
+)
+async def test_build_from_map_rejects_forged_or_wrongly_typed_fields(
+    form: Presses, extra: dict[str, Any]
+) -> None:
+    """Strict extra-forbid and typed fields reject mapped or non-build inputs."""
+    body = {"id": str(FORM_ID), "roles": {"builder": _role("codex")}, **extra}
+    answer = await form.press(OWNER, BUILD_START, body)
+    assert (answer.status_code, form.calls, _kept(form)) == (422, [], [])
+
+
+@pytest.mark.parametrize(
+    ("code", "summary"),
+    [
+        ("not_mapped", "Choose a completed map-only team eval."),
+        ("map_missing", "The saved build inputs are missing. Map the workflow again."),
+        (
+            "map_changed",
+            "The saved map no longer matches its inputs. Map the workflow again.",
+        ),
+        ("different_form", "Open a new form for this eval"),
+    ],
+)
+async def test_build_from_map_refusals_pass_summary_without_notifying(
+    form: Presses, code: str, summary: str
+) -> None:
+    """409 refusals from POST /v1/evals/{id}/build surface the summary cleanly."""
+
+    def _service(request: httpx.Request) -> httpx.Response:
+        if (
+            request.method == "GET"
+            and request.url.path == f"/v1/evals/{EVAL}/build-form"
+        ):
+            return httpx.Response(200, json=BUILD_FORM_DOC)
+        return httpx.Response(409, json={"error": code, "summary": summary})
+
+    form.answer = _service
+    answer = await form.press(
+        OWNER, BUILD_START, {"id": str(FORM_ID), "roles": {"builder": _role("codex")}}
+    )
+    assert (answer.status_code, answer.json()) == (409, {"detail": summary})
+    assert not any(entry.startswith("notify ") for entry in form.store.log)
+
+
+async def test_build_from_map_is_unhurried_and_notifies_on_unavailable(
+    form: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Building from a map runs unhurried and notifies on 503 after upstream error."""
+    monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
+
+    async def _slow(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=BUILD_FORM_DOC)
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json=DOCUMENT)
+
+    form.answer = _slow
+    ok = await form.press(
+        OWNER, BUILD_START, {"id": str(FORM_ID), "roles": {"builder": _role("codex")}}
+    )
+    assert ok.status_code == 200
+
+    form.store.log.clear()
+
+    def _outage(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=BUILD_FORM_DOC)
+        return httpx.Response(503)
+
+    form.answer = _outage
+    down = await form.press(
+        OWNER, BUILD_START, {"id": str(FORM_ID), "roles": {"builder": _role("codex")}}
+    )
+    assert (down.status_code, down.json()) == (503, {"detail": UNAVAILABLE})
+    assert f"notify refinement_evals:{OWNER.user_id}" in form.store.log
+
+
+async def test_build_from_map_hides_and_blocks_deleting_lane_and_bad_credentials(
+    form: Presses,
+) -> None:
+    """Deleting lane returns 404 on GET and 409 on POST before saving credentials."""
+    from ge_api.services.data_removals import LANE_DELETING
+
+    def _service(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/v1/evals/{EVAL}/build-form":
+            return httpx.Response(200, json=BUILD_FORM_DOC)
+        if request.url.path == f"/v1/rounds/{ROUND}":
+            return httpx.Response(
+                200,
+                json={
+                    "rounds": [
+                        {
+                            "id": ROUND,
+                            "workflow": str(WORKFLOW),
+                            "kind": "lane",
+                            "lane": "mac",
+                            "sources": [],
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json=DOCUMENT)
+
+    form.answer = _service
+    bad_cred = await form.press(
+        OWNER,
+        BUILD_START,
+        {"id": str(FORM_ID), "roles": {"builder": _role("codex", uuid4())}},
+    )
+    assert bad_cred.status_code == 409
+    assert [c.method for c in form.calls] == ["GET"]
+    assert _kept(form) == []
+
+    form.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=102),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=NOW,
+            attempts=0,
+            created_at=NOW,
+        )
+    )
+    good = _save(form, label="good")
+    hidden = await form.get(OWNER, BUILD_FORM)
+    blocked = await form.press(
+        OWNER,
+        BUILD_START,
+        {"id": str(FORM_ID), "roles": {"builder": _role("codex", good)}},
+    )
+    assert (hidden.status_code, hidden.content) == NOT_FOUND
+    assert (blocked.status_code, blocked.json(), _kept(form)) == (
+        409,
+        {"detail": LANE_DELETING},
+        [],
+    )
+
+
+async def test_build_from_map_rejects_bad_ids_and_unconfigured_service(
+    world: Presses,
+) -> None:
+    """Invalid eval IDs and unconfigured refinement return 404 without calling out."""
+    for bad in ("Eval-1", "%2e%2e", ".hidden"):
+        assert (await world.get(OWNER, f"{LIST}/{bad}/build-form")).status_code == 404
+        assert (
+            await world.press(
+                OWNER,
+                f"{LIST}/{bad}/build",
+                {"id": str(FORM_ID), "roles": {"builder": _role("codex")}},
+            )
+        ).status_code == 404
+    assert world.calls == []
+
+    world.settings["refinement_service_url"] = ""
+    assert (await world.get(OWNER, BUILD_FORM)).status_code == 404
+    assert (
+        await world.press(
+            OWNER,
+            BUILD_START,
+            {"id": str(FORM_ID), "roles": {"builder": _role("codex")}},
+        )
+    ).status_code == 404
+    assert world.calls == []

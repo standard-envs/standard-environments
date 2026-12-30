@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "agy/sta-1886"
+  at: "2026-12-29T15:39:02.309795Z"
+  kind: reread
+  status: pass
+  method: "Read all five updated OKF paragraphs against routers/refinement.py, refinement-client.ts, eval-map.tsx, eval-page.tsx, eval/page.tsx, eval-form.tsx, tasks.json, openapi.json, and web/rest-inventory.json; unmodified sections of each note were not re-read."
+  details: "Document STA-1886 Build from this map API bridge, locked-inputs ?map={id} form, isolated draft key, and in-app guide updates."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1886"
+  at: "2026-12-29T15:39:02.309795Z"
+  kind: reread
+  status: pass
+  method: "Read all five updated OKF paragraphs against routers/refinement.py, refinement-client.ts, eval-map.tsx, eval-page.tsx, eval/page.tsx, eval-form.tsx, tasks.json, openapi.json, and web/rest-inventory.json; unmodified sections of each note were not re-read."
+  details: "Document STA-1886 Build from this map API bridge, locked-inputs ?map={id} form, isolated draft key, and in-app guide updates."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agy/sta-1886"
+  at: "2026-12-29T15:39:02.309795Z"
+  kind: reread
+  status: pass
+  method: "Read all five updated OKF paragraphs against routers/refinement.py, refinement-client.ts, eval-map.tsx, eval-page.tsx, eval/page.tsx, eval-form.tsx, tasks.json, openapi.json, and web/rest-inventory.json; unmodified sections of each note were not re-read."
+  details: "Document STA-1886 Build from this map API bridge, locked-inputs ?map={id} form, isolated draft key, and in-app guide updates."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1886"
+  at: "2026-12-29T15:39:02.309795Z"
+  kind: reread
+  status: pass
+  method: "Read all five updated OKF paragraphs against routers/refinement.py, refinement-client.ts, eval-map.tsx, eval-page.tsx, eval/page.tsx, eval-form.tsx, tasks.json, openapi.json, and web/rest-inventory.json; unmodified sections of each note were not re-read."
+  details: "Document STA-1886 Build from this map API bridge, locked-inputs ?map={id} form, isolated draft key, and in-app guide updates."
+- note: "okf/runbooks/refinement-service.md"
+  by: "agy/sta-1886"
+  at: "2026-12-29T15:39:02.309795Z"
+  kind: reread
+  status: pass
+  method: "Read all five updated OKF paragraphs against routers/refinement.py, refinement-client.ts, eval-map.tsx, eval-page.tsx, eval/page.tsx, eval-form.tsx, tasks.json, openapi.json, and web/rest-inventory.json; unmodified sections of each note were not re-read."
+  details: "Document STA-1886 Build from this map API bridge, locked-inputs ?map={id} form, isolated draft key, and in-app guide updates."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "agy/sta-1886"
+  at: "2026-12-30T06:47:41.735498Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0128-hosted-eval-team-drafts.md:1-47 and post-rebase code in routers/refinement.py:2315-2490 (EvalTeamCheck/check_eval_team/EvalStart/start_refinement_eval), refinement-client.ts:2470-2575 (evalTeam*Schema/checkEvalTeam/EvalStartRequest), and eval-form.tsx:920-1070,1220-1275 (draft/timing/overrides/sent/TeamEditor), plus git diff origin/main on those three files; confirmed team-check, TeamEditor, team_overrides, and Map the workflow draft paths are preserved unchanged."
+  details: "Re-read ADR-0128 against post-rebase code on d4c73941f; no ADR-0128 edits needed."

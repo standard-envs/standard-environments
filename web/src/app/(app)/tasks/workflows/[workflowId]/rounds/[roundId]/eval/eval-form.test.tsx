@@ -127,10 +127,18 @@ function app(form = formDoc(), settings: object[] = []) {
     seed: {} as Record<string, unknown>,
     /** What a start waits for before it is answered. */
     hold: undefined as Promise<void> | undefined,
+    /** Map-id keyed build-form answers for `?map=` mode. */
+    buildForms: {} as Record<string, Answer>,
+    /** Captured POST /refinement/evals/{id}/build calls. */
+    buildSent: [] as { evalId: string; body: Record<string, unknown> }[],
+    /** Ordered answers for POST /refinement/evals/{id}/build. */
+    buildAnswers: [STARTED] as Answer[],
   };
   const read = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const pathname = new URL(String(input), "http://localhost").pathname.toLowerCase();
     const workflow = `/refinement/workflows/${WF}`;
+    const buildFormMatch = pathname.match(/\/refinement\/evals\/([^/]+)\/build-form$/);
+    const buildPostMatch = pathname.match(/\/refinement\/evals\/([^/]+)\/build$/);
     let answer: Answer;
     if (made.down && pathname.endsWith(made.down)) answer = { status: made.downStatus, body: {} };
     else if (pathname.endsWith(`/eval-library/${LIBRARY}/variation`) || pathname.endsWith(`/eval-library/${PARENT}/variation`)) {
@@ -140,8 +148,16 @@ function app(form = formDoc(), settings: object[] = []) {
         use_refinement_rubric: false, scenarios: "Parent scenario", check: false, analyze: false, max_tasks: 3,
         ...made.seed,
       } } };
-    }
-    else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
+    } else if (buildFormMatch) {
+      answer = made.buildForms[buildFormMatch[1]] ?? { status: 404, body: { detail: "Eval not found" } };
+    } else if (buildPostMatch && init?.method === "POST") {
+      made.buildSent.push({
+        evalId: buildPostMatch[1],
+        body: JSON.parse(String(init.body)) as Record<string, unknown>,
+      });
+      await made.hold;
+      answer = made.buildAnswers.length > 1 ? made.buildAnswers.shift()! : made.buildAnswers[0];
+    } else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/team-check`) && made.teamCheck) {
       answer = made.teamCheck(JSON.parse(String(init?.body)));
     }
@@ -1489,4 +1505,216 @@ it("maps a team variation from its eval with the current team and a fresh builde
     roles: { builder: { cli: "codex", model: "made-up-codex", effort: "high" } }, use_refinement_rubric: false,
     values: { scenarios: "Parent scenario", type: "mac", team_timeout_minutes: 240 },
   });
+});
+
+const MAP_A = "eval-map-a";
+const MAP_B = "eval-map-b";
+
+/** A valid build-from-map form payload matching the frozen M3 contract. */
+function buildFormPayload(over: Record<string, unknown> = {}, workflow: string = WF) {
+  const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({
+    name, type, label, help: "", choices: null, default: fallback, ...extra,
+  });
+  return {
+    format: 1,
+    workflow,
+    build_form: {
+      parent: MAP_A,
+      round: ROUND,
+      mapped: {
+        repository: "acme/toolkit",
+        folder: "plugins/shop",
+        commit: "abc1234def5678",
+        must_do: "Call GET /orders first <script>alert(1)</script>",
+        scenarios: "Late webhook retry",
+        success_criteria: "Order row updated once",
+        network: "allowlist",
+        mcps: ["ORDER_API", "BILLING"],
+        use_refinement_rubric: true,
+        members: ["lead", "worker"],
+        runs: ["mac/run-1"],
+        team_timeout_seconds: 900,
+      },
+      fields: [
+        field("builder_timeout_minutes", "number", "Builder and review calls", null, { minimum: 1 }),
+        field("plan_timeout_minutes", "number", "Plan", null, { minimum: 0 }),
+        field("max_tasks", "number", "Tasks per source", null, { minimum: 1 }),
+        field("repair_rounds", "number", "Repair rounds", 2, { minimum: 0 }),
+        field("lint", "boolean", "Lint", true),
+        field("check", "boolean", "Check", true),
+        field("analyze", "boolean", "Analyze", true),
+      ],
+      roles: [role("builder", "Builder", "codex"), role("solver", "Solver", "codex"), role("judge", "Judge", null), role("review", "Review", "claude-code")],
+      time_limits_help: "In minutes. Empty: the limit of builder and review calls. 0: no limit.",
+      actions: [{ id: "start", label: "Build from this map" }],
+      refused: null,
+      ...over,
+    },
+  };
+}
+
+it("renders locked plain-text mapped inputs, submits only build fields + roles, and isolates drafts across map IDs and fresh form", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.buildForms[MAP_A] = { body: buildFormPayload() };
+  made.buildForms[MAP_B] = { body: buildFormPayload({ parent: MAP_B }) };
+
+  // Seed a fresh-form draft first to confirm `?map=` never reads or overwrites it.
+  const freshSlot = `ge.eval-form.v1:${USER}:${WF}:${ROUND}`;
+  window.sessionStorage.setItem(freshSlot, JSON.stringify({ id: "fresh-uuid-1", folder: "skills/deploy", extra: "", values: { scenarios: "Fresh scenario" }, agents: {}, picks: {}, rubric: null, sameSolver: true }));
+
+  const first = renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  const submit = await screen.findByRole("button", { name: "Build from this map" });
+  expect(screen.getByRole("heading", { name: "Build from this map" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Saved map" })).toHaveAttribute("href", `/tasks/evals/${MAP_A}`);
+
+  const locked = screen.getByRole("region", { name: "Locked from saved map" });
+  expect(locked).toHaveTextContent("acme/toolkit");
+  expect(locked).toHaveTextContent("abc1234");
+  expect(locked).toHaveTextContent("plugins/shop");
+  expect(locked).toHaveTextContent("Call GET /orders first <script>alert(1)</script>");
+  expect(locked).toHaveTextContent("Late webhook retry");
+  expect(locked).toHaveTextContent("Order row updated once");
+  expect(locked).toHaveTextContent("Allowlist");
+  expect(locked).toHaveTextContent("ORDER_API, BILLING");
+  expect(locked).toHaveTextContent("15 min");
+  expect(locked).toHaveTextContent("lead, worker");
+  expect(locked).toHaveTextContent("mac/run-1");
+  expect(within(locked).queryByRole("textbox")).toBeNull();
+  expect(locked.textContent).not.toContain('"must_do"');
+  expect(first.container.querySelector("script")).toBeNull();
+
+  // Only build fields appear; no mapped controls or live trial toggle.
+  expect(screen.queryByLabelText("Scenarios")).toBeNull();
+  expect(screen.queryByLabelText("Task type")).toBeNull();
+  expect(screen.queryByLabelText(/Use the approved refinement/)).toBeNull();
+
+  await user.type(screen.getByLabelText("Tasks per source"), "3");
+  await user.click(screen.getByLabelText("Check"));
+  await chooseJudge();
+  expect(submit).toBeEnabled();
+
+  // Fresh form draft is untouched, and MAP_A draft is stored under its own key.
+  expect(JSON.parse(window.sessionStorage.getItem(freshSlot)!).values.scenarios).toBe("Fresh scenario");
+  const mapASlot = `ge.eval-build-form.v1:${USER}:${WF}:${ROUND}:${MAP_A}`;
+  const mapBSlot = `ge.eval-build-form.v1:${USER}:${WF}:${ROUND}:${MAP_B}`;
+  expect(JSON.parse(window.sessionStorage.getItem(mapASlot)!).values.max_tasks).toBe("3");
+  expect(window.sessionStorage.getItem(mapBSlot)).toBeNull();
+
+  // Opening MAP_B starts clean and does not inherit MAP_A's edits.
+  first.unmount();
+  const second = renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_B} />);
+  await screen.findByRole("button", { name: "Build from this map" });
+  expect(screen.getByLabelText("Tasks per source")).toHaveValue(null);
+  second.unmount();
+
+  // Returning to MAP_A restores its isolated draft and submits only build fields + roles.
+  renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  const submitAgain = await screen.findByRole("button", { name: "Build from this map" });
+  expect(screen.getByLabelText("Tasks per source")).toHaveValue(3);
+  const draftId = JSON.parse(window.sessionStorage.getItem(mapASlot)!).id as string;
+
+  await user.click(submitAgain);
+  await waitFor(() => expect(made.buildSent).toHaveLength(1));
+  expect(made.buildSent[0]?.evalId).toBe(MAP_A);
+  expect(made.buildSent[0]?.body).toEqual({
+    id: draftId,
+    roles: {
+      builder: { cli: "codex", model: "made-up-codex", effort: "high" },
+      solver: { cli: "codex", model: "made-up-codex", effort: "high" },
+      judge: { cli: "codex", model: "made-up-codex", effort: "high" },
+      review: { cli: "claude-code", model: "made-up-claude", effort: "high" },
+    },
+    max_tasks: 3,
+    check: false,
+  });
+  expect(push).toHaveBeenCalledWith("/tasks/evals/eval-1");
+  expect(JSON.parse(window.sessionStorage.getItem(mapASlot)!).id).not.toBe(draftId);
+});
+
+it("preserves the idempotent UUID across 503 retries and blocks double presses while in flight", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.buildForms[MAP_A] = { body: buildFormPayload() };
+  made.buildAnswers = [{ status: 503, body: { detail: "Refinement is unavailable." } }, STARTED];
+
+  renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  const submit = await screen.findByRole("button", { name: "Build from this map" });
+  await chooseJudge();
+
+  // First press fails 503: shows unconfirmed message and retains the exact same UUID.
+  await user.click(submit);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Press Build from this map again: it won't start a second eval.");
+  expect(made.buildSent).toHaveLength(1);
+  const firstId = made.buildSent[0]?.body.id;
+
+  // Hold second press to verify double-press guard.
+  const release = Promise.withResolvers<void>();
+  made.hold = release.promise;
+  await user.click(screen.getByRole("button", { name: "Build from this map" }));
+  const pending = await screen.findByRole("button", { name: "Starting…" });
+  expect(pending).toBeDisabled();
+  await user.click(pending);
+  expect(made.buildSent).toHaveLength(2);
+  expect(made.buildSent[1]?.body.id).toBe(firstId);
+  await act(async () => release.resolve());
+  await waitFor(() => expect(push).toHaveBeenCalledWith("/tasks/evals/eval-1"));
+});
+
+it("handles stale/refused build-form, 409 submission refusal, and forged/mismatched map URLs", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.buildForms[MAP_A] = {
+    body: buildFormPayload({
+      mapped: null,
+      actions: [],
+      refused: { code: "map_changed", summary: "The saved map no longer matches its inputs. Map the workflow again." },
+    }),
+  };
+  const refusedView = renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The saved map no longer matches its inputs. Map the workflow again.");
+  expect(screen.queryByRole("button", { name: "Build from this map" })).toBeNull();
+  refusedView.unmount();
+
+  // Foreign or nonexistent map returns 404.
+  const missingView = renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId="eval-foreign" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This map was not found.");
+  missingView.unmount();
+
+  // Map belonging to a different round or workflow is refused cleanly.
+  made.buildForms[MAP_A] = { body: buildFormPayload({ round: "other-round" }) };
+  const wrongRound = renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This map does not belong to this refinement round.");
+  wrongRound.unmount();
+
+  // 409 refusal on submit surfaces service summary and reloads build-form.
+  made.buildForms[MAP_A] = { body: buildFormPayload() };
+  made.buildAnswers = [{ status: 409, body: { detail: "Open a new form for this eval" } }];
+  renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  const submit = await screen.findByRole("button", { name: "Build from this map" });
+  await chooseJudge();
+  await user.click(submit);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Open a new form for this eval");
+});
+
+it("passes searchParams.map through RoundEvalPage and rejects empty or repeated map query params", async () => {
+  const withMap = await RoundEvalPage({
+    params: Promise.resolve({ workflowId: WF, roundId: ROUND }),
+    searchParams: Promise.resolve({ map: MAP_A }),
+  });
+  expect(withMap.props).toMatchObject({ workflowId: WF, roundId: ROUND, mapEvalId: MAP_A });
+
+  const plain = await RoundEvalPage({
+    params: Promise.resolve({ workflowId: WF, roundId: ROUND }),
+    searchParams: Promise.resolve({}),
+  });
+  expect(plain.props).toMatchObject({ workflowId: WF, roundId: ROUND, mapEvalId: undefined });
+
+  for (const forged of [{ map: "" }, { map: [MAP_A, MAP_B] }]) {
+    const page = await RoundEvalPage({
+      params: Promise.resolve({ workflowId: WF, roundId: ROUND }),
+      searchParams: Promise.resolve(forged),
+    });
+    expect(page.props).toMatchObject({ mapEvalId: "" });
+  }
 });

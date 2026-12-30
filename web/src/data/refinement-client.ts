@@ -1045,6 +1045,8 @@ export const refinementKeys = {
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
   /** Nested under `eval` so eval live notices refresh the resume offer with its parent. */
   evalResumeForm: (userId: string, evalId: string) => ["refinement-eval", userId, evalId, "resume-form"] as const,
+  /** What the form that builds an eval from a saved workflow map shows. */
+  evalBuildForm: (userId: string, evalId: string) => ["refinement-eval", userId, evalId, "build-form"] as const,
   /** A saved file never changes, so no notice about the eval reads it again. */
   taskFile: (userId: string, evalId: string, taskId: string, path: string) =>
     ["refinement-task-file", userId, evalId, taskId, path] as const,
@@ -2358,6 +2360,20 @@ const evalFieldSchema = z.object({
   maximum: z.number().optional(),
   only_with: z.object({ field: z.string(), value: z.string() }).optional(),
 });
+const evalFormRoleSchema = z.object({
+  role: z.string(),
+  label: z.string(),
+  default: z.string().nullable(),
+  clis: z.array(
+    z.object({
+      value: z.string(),
+      label: z.string(),
+      efforts: z.array(z.string()),
+      model: z.string().nullable(),
+      effort: z.string().nullable(),
+    }),
+  ),
+});
 // Version 1's record `form`. `team` is for a team's eval, and a service from before teams sends none.
 const evalFormSchema = z.object({
   form: z.object({
@@ -2373,22 +2389,7 @@ const evalFormSchema = z.object({
     counts: z.object({ findings: z.number(), causes: z.number(), worked: z.number(), sessions: z.number() }).optional(),
     fields: z.array(evalFieldSchema),
     time_limits_help: z.string().optional(),
-    roles: z.array(
-      z.object({
-        role: z.string(),
-        label: z.string(),
-        default: z.string().nullable(),
-        clis: z.array(
-          z.object({
-            value: z.string(),
-            label: z.string(),
-            efforts: z.array(z.string()),
-            model: z.string().nullable(),
-            effort: z.string().nullable(),
-          }),
-        ),
-      }),
-    ),
+    roles: z.array(evalFormRoleSchema),
     team: z
       .object({
         folder: z.string().nullable(),
@@ -2425,10 +2426,44 @@ const evalFormSchema = z.object({
   }),
 });
 
+const evalBuildMappedSchema = z.object({
+  repository: z.string(),
+  folder: z.string(),
+  commit: z.string(),
+  must_do: z.string(),
+  scenarios: z.string(),
+  success_criteria: z.string(),
+  network: z.enum(["open", "allowlist"]).nullable(),
+  mcps: z.array(z.string()),
+  use_refinement_rubric: z.boolean(),
+  members: z.array(z.string()),
+  runs: z.array(z.string()),
+  team_timeout_seconds: countSchema,
+});
+
+const evalBuildFormSchema = z.object({
+  format: z.literal(1),
+  workflow: z.string().optional(),
+  build_form: z.object({
+    parent: z.string(),
+    round: z.string(),
+    mapped: evalBuildMappedSchema.nullable(),
+    fields: z.array(evalFieldSchema),
+    roles: z.array(evalFormRoleSchema),
+    time_limits_help: z.string(),
+    actions: z.array(z.object({ id: z.string(), label: z.string().optional() })),
+    refused: noteSchema,
+  }),
+});
+
 export type EvalForm = z.infer<typeof evalFormSchema>["form"];
 export type EvalField = EvalForm["fields"][number];
 export type EvalFormRole = EvalForm["roles"][number];
 export type EvalTeam = NonNullable<EvalForm["team"]>;
+export type EvalBuildMapped = z.infer<typeof evalBuildMappedSchema>;
+export type EvalBuildForm = z.infer<typeof evalBuildFormSchema>["build_form"] & {
+  readonly workflow: string | null;
+};
 
 /** What the form that starts an eval of one round shows. */
 export async function fetchEvalForm(workflowId: string, roundId: string, signal?: AbortSignal): Promise<EvalForm> {
@@ -2493,6 +2528,13 @@ export async function checkEvalTeam(
   return evalTeamCheckSchema.parse(await datasetJson(path, signal, false, "POST", body)).team_check;
 }
 
+/** What the form that builds an eval from a saved workflow map shows. */
+export async function fetchEvalBuildForm(evalId: string, signal?: AbortSignal): Promise<EvalBuildForm> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/build-form`;
+  const document = evalBuildFormSchema.parse(await datasetJson(path, signal));
+  return { ...document.build_form, workflow: document.workflow ?? null };
+}
+
 /** An eval as its form asks for it. `id` is the page's own, so the same form sent twice starts one eval. */
 export interface EvalStartRequest {
   readonly id: string;
@@ -2509,6 +2551,24 @@ export interface EvalStartRequest {
   readonly team_overrides?: EvalTeamOverrides;
   /** Visible variation settings and edits, keyed by field name. */
   readonly values: Readonly<Record<string, string | number | boolean>>;
+}
+
+/** Build-only settings and roles for starting a child eval from a completed workflow map. */
+export interface EvalBuildRequest {
+  readonly id: string;
+  readonly roles: Readonly<Record<string, { cli: string; model: string; effort: string; credential_id?: string }>>;
+  readonly builder_timeout_minutes?: number;
+  readonly plan_timeout_minutes?: number;
+  readonly create_timeout_minutes?: number;
+  readonly repair_timeout_minutes?: number;
+  readonly review_timeout_minutes?: number;
+  readonly image_timeout_minutes?: number;
+  readonly verifier_timeout_minutes?: number;
+  readonly max_tasks?: number;
+  readonly repair_rounds?: number;
+  readonly lint?: boolean;
+  readonly check?: boolean;
+  readonly analyze?: boolean;
 }
 
 const startedSchema = z.object({ evals: z.array(z.object({ id: z.string() })).min(1) });
@@ -2545,6 +2605,12 @@ export async function startEval(workflowId: string, roundId: string, form: EvalS
     throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
   }
   return startedSchema.parse(payload).evals[0].id;
+}
+
+/** Start a child eval from a completed workflow map, and give its id. */
+export async function buildEvalFromMap(evalId: string, form: EvalBuildRequest): Promise<string> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/build`;
+  return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
 }
 
 const fixedEvalRoleSchema = z.object({

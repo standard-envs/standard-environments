@@ -14,7 +14,9 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import {
   agentSettingOf,
   appCli,
+  buildEvalFromMap,
   EvalTeamStartError,
+  fetchEvalBuildForm,
   fetchEvalForm,
   fetchRefinementSettings,
   fetchRoundPlan,
@@ -23,6 +25,9 @@ import {
   refinementKeys,
   startEval,
   type AgentPick,
+  type EvalBuildForm,
+  type EvalBuildMapped,
+  type EvalBuildRequest,
   type EvalField,
   type EvalForm,
   type EvalFormRole,
@@ -41,7 +46,7 @@ import { isKeyAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocati
 import { evalHref } from "../../../../../evals-list";
 import { useEvalVariation, VariationSource } from "../../../../../eval-variation";
 import { tasksSectionHref } from "../../../../../tasks-sections";
-import { workflowHref, workflowRoundHref } from "../../../../workflow-addresses";
+import { canonicalUuid, workflowHref, workflowRoundHref } from "../../../../workflow-addresses";
 import { WorkflowFolder } from "../../../workflow-page";
 import { pressFailure, pressRefused } from "../../../workflow-run-actions";
 import { planTitle } from "../plan-group";
@@ -92,7 +97,10 @@ function prefillSummary(counts: EvalForm["counts"]): string | null {
 }
 
 /** Pick the single stage-limit inheritance hint from `time_limits_help` or identical per-field help. */
-function stageLimitsHint(form: EvalForm, limits: readonly EvalField[]): { hint: string | null; hoisted: boolean } {
+function stageLimitsHint(
+  form: Pick<EvalForm, "time_limits_help">,
+  limits: readonly EvalField[],
+): { hint: string | null; hoisted: boolean } {
   if (form.time_limits_help) return { hint: form.time_limits_help, hoisted: true };
   const stageFields = limits.filter((field) => STAGE_LIMITS.includes(field.name));
   if (stageFields.length >= 2) {
@@ -132,7 +140,7 @@ function untouched(form: EvalForm, seed?: EvalVariation): Kept {
 }
 
 /** Keep *kept* in the tab; with storage off the form holds it only while it is open. */
-function store(slot: string, kept: Kept): Kept {
+function storeSlot<T extends { readonly id: string }>(slot: string, kept: T): T {
   try {
     window.sessionStorage.setItem(slot, JSON.stringify(kept));
   } catch {
@@ -144,23 +152,188 @@ function store(slot: string, kept: Kept): Kept {
 // Review note: a form kept before builds had their own id gets one here, which `change` stores when Build eval
 // is picked. A build can't be pressed before that, so a second press sends the same id.
 /** What the tab kept of this form, or a form nobody has touched. */
-function restore(slot: string, form: EvalForm, seed?: EvalVariation): Kept {
+function restoreSlot<T extends { readonly id: string }>(slot: string, fresh: () => T): T {
   try {
-    const saved = JSON.parse(window.sessionStorage.getItem(slot) ?? "null") as Partial<Kept> | null;
-    if (saved && typeof saved.id === "string") return { ...untouched(form, seed), ...saved };
+    const saved = JSON.parse(window.sessionStorage.getItem(slot) ?? "null") as Partial<T> | null;
+    if (saved && typeof saved.id === "string") return { ...fresh(), ...saved };
   } catch {
-    return untouched(form, seed);
+    return fresh();
   }
-  return store(slot, untouched(form, seed));
+  return storeSlot(slot, fresh());
 }
 
-/** The page that starts an eval of one round, for its workflow's owner. */
-export function EvalFormView({ workflowId, draftWorkflowId, roundId, variation }: {
+/** Format a mapped team timeout duration without dropping sub-minute seconds. */
+function formatTeamDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  if (mins === 0) return `${rem}s`;
+  return rem === 0 ? `${mins} min` : `${mins}m ${rem}s`;
+}
+
+const NETWORK_WORDS = new Map<string, string>([
+  ["open", "Open"],
+  ["allowlist", "Allowlist"],
+]);
+
+/** Shared role-draft subset persisted in both fresh and build-from-map forms. */
+interface RoleDraft {
+  readonly agents: Readonly<Record<string, RoleAgent>>;
+  readonly picks: Readonly<Record<string, string>>;
+  readonly sameSolver: boolean;
+}
+
+/** What a person changed on a build-from-map form, isolated per parent map in this tab. */
+interface BuildKept extends RoleDraft {
+  /** The child eval's idempotent action UUID: resending this form starts one eval. */
+  readonly id: string;
+  readonly values: Readonly<Record<string, string | boolean>>;
+}
+
+/** A build-from-map form nobody has touched. */
+function untouchedBuild(): BuildKept {
+  return { id: crypto.randomUUID(), values: {}, agents: {}, picks: {}, sameSolver: true };
+}
+
+/** Resolve active roles with defaults, solver-same-as-builder, and credential sign-ins. */
+function resolveRoles({
+  allRoles,
+  maps,
+  reviewed,
+  draft,
+  agentSetting,
+  credentials,
+  lane,
+  workflowName,
+}: {
+  allRoles: readonly EvalFormRole[];
+  maps: boolean;
+  reviewed: boolean;
+  draft: RoleDraft;
+  agentSetting: RefinementSetting | undefined;
+  credentials: RefinementCredentials;
+  lane: string;
+  workflowName: string;
+}) {
+  const builder = allRoles.find((role) => role.role === "builder");
+  return allRoles
+    .filter((role) => (maps ? role.role === "builder" : role.role !== "review" || reviewed))
+    .map((role) => {
+      /** What a role holds: what was picked here, else what it starts with. */
+      const own = (each: EvalFormRole) =>
+        draft.agents[each.role] ?? firstAgent(each, agentSetting, picksFor(credentials, "eval-creator", each.role));
+      const builds = builder ? own(builder) : null;
+      const sameable = role.role === "solver" && builds !== null && role.clis.some((cli) => cli.value === builds.cli);
+      const same = sameable && draft.sameSolver;
+      const agent = same ? builds! : own(role);
+      const key = `${same ? "builder" : role.role} ${agent.cli}`;
+      const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
+      const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
+      /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
+      const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
+      let credential = still(agent.credentialId) || still(draft.picks[key]);
+      if (same && !credential) {
+        // The solver that is the builder signs in as the builder does: what is picked, else what is
+        // saved for it. Settings save none for the solver, so sending none leaves both on the default.
+        const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
+        credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
+      }
+      return { role, sameable, same, agent, key, signIn, credential };
+    });
+}
+
+type ResolvedRole = ReturnType<typeof resolveRoles>[number];
+
+/** Describe any missing CLI, model, or sign-in across active roles. */
+function missingRoles(roles: readonly ResolvedRole[]): string[] {
+  return roles.flatMap(({ role, same, agent, signIn, credential }) => {
+    if (same) return [];
+    const named = role.label.toLowerCase();
+    if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
+    return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];
+  });
+}
+
+/** Serialize resolved roles for eval start / build requests. */
+function rolesPayload(roles: readonly ResolvedRole[]) {
+  return Object.fromEntries(
+    roles.map(({ role, agent, credential }) => [
+      role.role,
+      { cli: agent.cli, model: agent.model ?? "", effort: agent.effort, ...(credential ? { credential_id: credential } : {}) },
+    ]),
+  );
+}
+
+/** Shared Agents card rendering CLI, model, effort, and credential choices for each role. */
+function AgentsSection({
+  id,
+  userId,
+  roles,
+  draft,
+  agentSetting,
+  onChange,
+}: {
+  id: string;
+  userId: string;
+  roles: readonly ResolvedRole[];
+  draft: RoleDraft;
+  agentSetting: RefinementSetting | undefined;
+  onChange: (patch: Partial<RoleDraft>) => void;
+}) {
+  return (
+    <section aria-labelledby={id} className="@container surface-card space-y-1 p-4">
+      <h2 id={id} className="text-[12.5px] font-medium">Agents</h2>
+      <div aria-hidden="true" className={`hidden pb-1 font-mono text-[10.5px] text-faint @[52rem]:grid ${ROLE_ROW_GRID}`}>
+        <span>Role</span>
+        <span>CLI</span>
+        <div className="@container min-w-0">
+          <div className={`grid min-w-0 gap-2 ${MODEL_EFFORT_GRID}`}>
+            <span>Model</span>
+            <span>Effort</span>
+          </div>
+        </div>
+        <span>Sign-in or key</span>
+      </div>
+      <div className="divide-y divide-border">
+        {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
+          <div key={role.role}>
+            {sameable ? (
+              <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
+                <input type="checkbox" checked={same} onChange={(event) => onChange({ sameSolver: event.target.checked })} />
+                Solver: same as builder
+              </label>
+            ) : null}
+            {same ? null : (
+              <EvalRoleField
+                userId={userId}
+                setting={setupOf(role, agentSetting)}
+                agent={agent}
+                onAgent={(next) => onChange({ agents: { ...draft.agents, [role.role]: next } })}
+                onCli={(cli) => onChange({ agents: { ...draft.agents, [role.role]: onCli(role, cli) } })}
+                signIn={signIn}
+                picked={credential}
+                onPick={(pickedId) => onChange({
+                  picks: { ...draft.picks, [key]: pickedId },
+                  ...(agent.credentialId ? { agents: { ...draft.agents, [role.role]: { ...agent, credentialId: undefined } } } : {}),
+                })}
+                help={role.role === "judge" ? JUDGE_HELP : undefined}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The page that starts an eval of one round, or builds from a completed map, for its workflow's owner. */
+export function EvalFormView({ workflowId, draftWorkflowId, roundId, variation, mapEvalId }: {
   variation?: string;
   workflowId: string;
   /** The workflow ID as written in the link that opened the draft. */
   draftWorkflowId: string;
   roundId: string;
+  /** Parent map-only eval ID from `?map=`, or empty string for a malformed/forged query value. */
+  mapEvalId?: string;
 }) {
   return (
     <WorkflowFolder workflowId={workflowId}>
@@ -169,15 +342,31 @@ export function EvalFormView({ workflowId, draftWorkflowId, roundId, variation }
           {failed}
           {folder.owner_id === userId ? (
             <SwitchedOn plugin="eval-creator">
-              <EvalLoad
-                key={JSON.stringify([userId, draftWorkflowId, roundId, variation])}
-                variation={variation}
-                userId={userId}
-                workflowId={workflowId}
-                draftWorkflowId={draftWorkflowId}
-                roundId={roundId}
-                workflowName={folder.name}
-              />
+              {mapEvalId === undefined ? (
+                <EvalLoad
+                  key={JSON.stringify([userId, draftWorkflowId, roundId, variation])}
+                  variation={variation}
+                  userId={userId}
+                  workflowId={workflowId}
+                  draftWorkflowId={draftWorkflowId}
+                  roundId={roundId}
+                  workflowName={folder.name}
+                />
+              ) : mapEvalId === "" ? (
+                <div className="p-4">
+                  <Failure text="This map was not found." />
+                </div>
+              ) : (
+                <BuildFromMapLoad
+                  key={`${userId} ${draftWorkflowId} ${roundId} ${mapEvalId}`}
+                  userId={userId}
+                  workflowId={workflowId}
+                  draftWorkflowId={draftWorkflowId}
+                  roundId={roundId}
+                  workflowName={folder.name}
+                  mapEvalId={mapEvalId}
+                />
+              )}
             </SwitchedOn>
           ) : (
             <div className="p-4">
@@ -270,6 +459,344 @@ function EvalLoad(place: Place) {
   );
 }
 
+/** Load the build-from-map contract and workflow defaults before showing locked inputs and build fields. */
+function BuildFromMapLoad(place: Place & { readonly mapEvalId: string }) {
+  const { userId, workflowId, draftWorkflowId, roundId, workflowName, mapEvalId } = place;
+  const buildFormKey = refinementKeys.evalBuildForm(userId, mapEvalId);
+  const buildForm = useQuery({
+    queryKey: buildFormKey,
+    queryFn: ({ signal }) => fetchEvalBuildForm(mapEvalId, signal),
+  });
+  const round = useQuery({
+    queryKey: refinementKeys.round(userId, workflowId, roundId),
+    queryFn: ({ signal }) => fetchRoundPlan(workflowId, roundId, signal),
+    staleTime: Infinity,
+  });
+  const lane = round.data?.lane ?? "";
+  useObserveQueryRefusals();
+  const client = useQueryClient();
+  const settingsKey = [...refinementKeys.settings(userId, workflowId), lane];
+  const refused = Boolean(round.data) && isKeyAccessRefused(client, settingsKey);
+  const settings = useQuery({
+    queryKey: settingsKey,
+    notifyOnChangeProps: refused ? "all" : undefined,
+    queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane || undefined, signal),
+    enabled: Boolean(round.data),
+  });
+  const credentials = useRefinementCredentials(userId, workflowId, lane || undefined, Boolean(round.data));
+  useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], buildFormKey);
+  useLiveSubjects([liveSubject.refinement(workflowId), liveSubject.refinementModels(userId)], refinementKeys.settings(userId, workflowId));
+
+  const mapStatus = buildForm.error instanceof DatasetRequestError ? buildForm.error.status : undefined;
+  if (mapStatus === 404) return <div className="p-4"><Failure text="This map was not found." /></div>;
+  const roundStatus = round.error instanceof DatasetRequestError ? round.error.status : undefined;
+  if (roundStatus === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;
+  if (!buildForm.data || !round.data || !settings.data || refused || !credentials.data) {
+    const failed = [buildForm, round, settings, credentials].find((read) => read.isError) ?? (refused ? settings : undefined);
+    const why = failed?.error instanceof DatasetRequestError ? failed.error.status : undefined;
+    return (
+      <div className="p-4">
+        {failed ? (
+          <Failure text={why === 503 ? UNAVAILABLE : "Could not load this form."} onRetry={() => void failed.refetch()} />
+        ) : (
+          <p role="status" className="font-mono text-[11px] text-faint">Loading form…</p>
+        )}
+      </div>
+    );
+  }
+  const wrongScope =
+    buildForm.data.round !== roundId ||
+    !buildForm.data.workflow ||
+    canonicalUuid(buildForm.data.workflow) !== canonicalUuid(workflowId);
+  if (wrongScope) {
+    return (
+      <div className="p-4">
+        <Failure text="This map does not belong to this refinement round." />
+      </div>
+    );
+  }
+  const level = lane ? settings.data.lane : settings.data.workflow;
+  return (
+    <BuildFromMapForm
+      userId={userId}
+      workflowId={workflowId}
+      draftWorkflowId={draftWorkflowId}
+      roundId={roundId}
+      workflowName={workflowName}
+      mapEvalId={mapEvalId}
+      lane={lane}
+      planLabel={planTitle(round.data)}
+      buildForm={buildForm.data}
+      agentSetting={agentSettingOf(level)}
+      credentials={credentials.data}
+    />
+  );
+}
+
+const BUILD_UNCONFIRMED =
+  "We couldn't confirm the start. Press Build from this map again: it won't start a second eval.";
+
+/** Build a child team eval from a completed map: locked mapped inputs, editable build fields and roles. */
+function BuildFromMapForm({
+  userId,
+  workflowId,
+  draftWorkflowId,
+  roundId,
+  workflowName,
+  mapEvalId,
+  lane,
+  planLabel,
+  buildForm,
+  agentSetting,
+  credentials,
+}: Place & {
+  mapEvalId: string;
+  lane: string;
+  planLabel: string;
+  buildForm: EvalBuildForm;
+  agentSetting: RefinementSetting | undefined;
+  credentials: RefinementCredentials;
+}) {
+  const slot = `ge.eval-build-form.v1:${userId}:${draftWorkflowId}:${roundId}:${mapEvalId}`;
+  const lockedId = useId();
+  const agentsId = useId();
+  const shapeId = useId();
+  const [kept, setKept] = useState(() => restoreSlot(slot, untouchedBuild));
+  const change = (patch: Partial<BuildKept>) => setKept((was) => storeSlot(slot, { ...was, ...patch }));
+  const router = useRouter();
+  const client = useQueryClient();
+  const build = useMutation({
+    mutationFn: (sent: EvalBuildRequest) => buildEvalFromMap(mapEvalId, sent),
+    onSuccess: (childEvalId, sent) => {
+      const id = crypto.randomUUID();
+      const renewed = (was: BuildKept) => (was.id === sent.id ? { ...was, id } : was);
+      setKept(renewed);
+      storeSlot(slot, renewed(restoreSlot(slot, untouchedBuild)));
+      void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
+      router.push(evalHref(childEvalId));
+    },
+    onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalBuildForm(userId, mapEvalId) }),
+  });
+  const starting = build.isPending || build.isSuccess;
+
+  const valueOf = (name: string) => kept.values[name] ?? (buildForm.fields.find((field) => field.name === name)?.default ?? "");
+  const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
+  const roles = resolveRoles({
+    allRoles: buildForm.roles,
+    maps: false,
+    reviewed,
+    draft: kept,
+    agentSetting,
+    credentials,
+    lane,
+    workflowName,
+  });
+  const missing = missingRoles(roles);
+  const typed = buildForm.fields.some((field) => field.type === "number" && Boolean(kept.values[field.name]));
+  useLeaveGuard(typed, LEAVE);
+
+  /** Build the strict build-from-map payload: only action UUID, roles, and changed build_form.fields. */
+  function sent(): EvalBuildRequest {
+    const editable: Record<string, number | boolean> = {};
+    for (const field of buildForm.fields) {
+      const value = kept.values[field.name];
+      if (value === undefined || value === "") continue;
+      editable[field.name] = field.type === "number" ? Number(value) : Boolean(value);
+    }
+    return { id: kept.id, roles: rolesPayload(roles), ...editable };
+  }
+
+  const control = (field: EvalField, hideHelp = false) => (
+    <FieldControl
+      key={field.name}
+      field={field}
+      value={valueOf(field.name)}
+      hideHelp={hideHelp}
+      onValue={(value) => change({ values: { ...kept.values, [field.name]: value } })}
+    />
+  );
+  const limits = buildForm.fields.filter((field) => field.name.endsWith("_timeout_minutes"));
+  const limitHint = stageLimitsHint(buildForm, limits);
+  const gates = buildForm.fields.filter((field) => field.type === "boolean");
+  const rest = buildForm.fields.filter((field) => !limits.includes(field) && !gates.includes(field));
+  const startable = buildForm.actions.some((action) => action.id === "start");
+
+  const error = build.error;
+  let failed: string | null = null;
+  if (error) {
+    const status = error instanceof DatasetRequestError ? error.status : undefined;
+    if (status === 404) failed = "This map was not found.";
+    else failed = pressRefused(error) ? pressFailure(error, "eval") : BUILD_UNCONFIRMED;
+  }
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (startable && !missing.length && !starting) build.mutate(sent());
+      }}
+    >
+      <header className="space-y-1.5 border-b border-border px-4 py-3">
+        <WorkflowCrumbs
+          items={[
+            { label: "Workflows", href: tasksSectionHref("workflows") },
+            { label: workflowName, href: workflowHref(workflowId) },
+            { label: planLabel, href: workflowRoundHref(workflowId, roundId) },
+          ]}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="min-w-0 flex-1 break-words text-[15px] font-medium">Build from this map</h1>
+          <Link className="button-secondary" href={evalHref(mapEvalId)}>
+            Saved map
+          </Link>
+          {startable ? (
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={starting}
+              onClick={() => {
+                build.reset();
+                setKept(storeSlot(slot, untouchedBuild()));
+              }}
+            >
+              Start over
+            </button>
+          ) : null}
+        </div>
+      </header>
+      <div className="space-y-4 p-4">
+        {buildForm.mapped ? <LockedMappedInputs id={lockedId} mapped={buildForm.mapped} /> : null}
+        {buildForm.refused ? (
+          <div role="alert" className="surface-card space-y-2 p-4 text-[12.5px]">
+            <p className="break-words text-err">{buildForm.refused.summary}</p>
+            <p className="flex flex-wrap gap-3 text-[12px]">
+              <Link className="text-accent underline" href={evalHref(mapEvalId)}>Back to saved map</Link>
+              <Link className="text-accent underline" href={workflowRoundHref(workflowId, roundId)}>Open round plan</Link>
+            </p>
+          </div>
+        ) : null}
+        {startable ? (
+          <>
+            <AgentsSection
+              id={agentsId}
+              userId={userId}
+              roles={roles}
+              draft={kept}
+              agentSetting={agentSetting}
+              onChange={change}
+            />
+            <section aria-labelledby={shapeId} className="surface-card space-y-3 p-4">
+              <h2 id={shapeId} className="text-[12.5px] font-medium">Shape &amp; gates</h2>
+              {rest.length ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {rest.map((field) => control(field))}
+                </div>
+              ) : null}
+              {gates.length ? (
+                <fieldset className="flex flex-wrap gap-4">
+                  <legend className="mb-1 text-[12px] text-muted">Gates</legend>
+                  {gates.map((field) => control(field))}
+                </fieldset>
+              ) : null}
+              {limits.length ? (
+                <details>
+                  <summary className="cursor-pointer text-[12px] text-muted">Time limits</summary>
+                  <div className="space-y-1 py-2 text-[11.5px] text-muted">
+                    <p>Blank: no limit of its own. The whole eval stops at 4 hours.</p>
+                    {limitHint.hint ? <p>{limitHint.hint}</p> : null}
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {limits.map((field) => control(field, limitHint.hoisted && STAGE_LIMITS.includes(field.name)))}
+                  </div>
+                </details>
+              ) : null}
+            </section>
+            <div className="space-y-2">
+              <MachineCost id="eval-build-cost" what="This eval" />
+              {failed ? <p role="alert" className="text-[12px] text-err"><CreditRefusalText text={failed} /></p> : null}
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  className="button-primary"
+                  disabled={missing.length > 0 || starting}
+                  aria-describedby="eval-build-cost"
+                >
+                  {starting ? "Starting…" : "Build from this map"}
+                </button>
+                {missing.length ? <p className="text-[11.5px] text-warn">Choose {listed(missing)}.</p> : null}
+              </div>
+            </div>
+          </>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+/** Read-only source inputs carried from the parent map; plain text only, never editable or raw JSON. */
+function LockedMappedInputs({ id, mapped }: { id: string; mapped: EvalBuildMapped }) {
+  const networkLabel = mapped.network === null ? "Default" : (NETWORK_WORDS.get(mapped.network) ?? mapped.network);
+  return (
+    <section aria-labelledby={id} className="surface-card space-y-3 p-4 text-[12px]">
+      <h2 id={id} className="text-[12.5px] font-medium">Locked from saved map</h2>
+      <dl className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">Source</dt>
+          <dd className="break-all">
+            {mapped.repository} · commit <span className="font-mono">{mapped.commit.slice(0, 7)}</span>
+          </dd>
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">Folder</dt>
+          <dd className="break-all font-mono">{mapped.folder}</dd>
+        </div>
+        {mapped.must_do ? (
+          <div className="min-w-0 space-y-0.5 sm:col-span-2">
+            <dt className="text-muted">Evaluation objective</dt>
+            <dd className="whitespace-pre-wrap break-words">{mapped.must_do}</dd>
+          </div>
+        ) : null}
+        {mapped.scenarios ? (
+          <div className="min-w-0 space-y-0.5">
+            <dt className="text-muted">Scenarios</dt>
+            <dd className="whitespace-pre-wrap break-words">{mapped.scenarios}</dd>
+          </div>
+        ) : null}
+        {mapped.success_criteria ? (
+          <div className="min-w-0 space-y-0.5">
+            <dt className="text-muted">What success looks like</dt>
+            <dd className="whitespace-pre-wrap break-words">{mapped.success_criteria}</dd>
+          </div>
+        ) : null}
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">Approved refinement rubric</dt>
+          <dd>{mapped.use_refinement_rubric ? "Used" : "Not used"}</dd>
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">Team time limit</dt>
+          <dd>{formatTeamDuration(mapped.team_timeout_seconds)}</dd>
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">Network</dt>
+          <dd>{networkLabel}</dd>
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">MCP servers</dt>
+          <dd className="break-words">{mapped.mcps.length > 0 ? mapped.mcps.join(", ") : "None"}</dd>
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">Team members</dt>
+          <dd className="break-words">{mapped.members.length > 0 ? mapped.members.join(", ") : "None"}</dd>
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <dt className="text-muted">Recorded runs</dt>
+          <dd className="break-all font-mono">{mapped.runs.length > 0 ? mapped.runs.join(", ") : "None"}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
 // Review note: appCli knows each CLI the service offers a role (codex, claude-code, agy), so here, in
 // firstAgent and in Team two unknown names are never compared as equal.
 /** The models a role on *cli* can take: its default, then those the workflow's settings list for that CLI. */
@@ -348,11 +875,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const briefId = useId();
   const agentsId = useId();
   const shapeId = useId();
-  const [kept, setKept] = useState(() => restore(slot, form, seed));
-  // Review note: React may run this updater twice, and `restore` as an initializer. The updater writes the
-  // same text to the same key again, and a second `restore` reads what the first one stored.
+  const [kept, setKept] = useState(() => restoreSlot(slot, () => untouched(form, seed)));
+  // Review note: React may run this updater twice, and `restoreSlot` as an initializer. The updater writes the
+  // same text to the same key again, and a second `restoreSlot` reads what the first one stored.
   /** Change what is kept. */
-  const change = (patch: Partial<Kept>) => setKept((was) => store(slot, { ...was, ...patch }));
+  const change = (patch: Partial<Kept>) => setKept((was) => storeSlot(slot, { ...was, ...patch }));
   const router = useRouter();
   const client = useQueryClient();
   const start = useMutation({
@@ -367,7 +894,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         return was.id === sent.id ? { ...was, id } : was;
       };
       setKept(renewed);
-      store(slot, renewed(restore(slot, form, seed)));
+      storeSlot(slot, renewed(restoreSlot(slot, () => untouched(form, seed))));
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(evalId));
     },
@@ -463,13 +990,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   // behind, and what a key can run is checked when the job is admitted.
   const missing = [
     ...(folder ? [] : ["a skill"]),
-    ...roles.flatMap(({ role, same, agent, signIn, credential }) => {
-      // The builder's own line covers the solver that is the builder.
-      if (same) return [];
-      const named = role.label.toLowerCase();
-      if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
-      return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];
-    }),
+    ...missingRoles(roles),
     ...(needsLimit && timing.valid && !limit ? ["a team time limit"] : []),
   ];
   const typed = Boolean(kept.teamDraft || (kept.extra.trim() && kept.extra !== seed?.folder)) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
@@ -491,12 +1012,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       // An empty commit is never sent: the service refuses an unpublished build, so its form has no Start.
       commit: commit ?? "",
       folder,
-      roles: Object.fromEntries(
-        roles.map(({ role, agent, credential }) => [
-          role.role,
-          { cli: agent.cli, model: agent.model ?? "", effort: agent.effort, ...(credential ? { credential_id: credential } : {}) },
-        ]),
-      ),
+      roles: rolesPayload(roles),
       use_refinement_rubric: rubric,
       ...(team ? { map_only: maps } : {}),
       ...(seed ? { variation_of: seed.variation_of } : {}),
@@ -574,7 +1090,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             disabled={starting}
             onClick={() => {
               start.reset();
-              setKept(store(slot, untouched(form, seed)));
+              setKept(storeSlot(slot, untouched(form, seed)));
             }}
           >
             Start over

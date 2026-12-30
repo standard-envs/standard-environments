@@ -11723,6 +11723,164 @@
         "title": "EndpointUpdate",
         "type": "object"
       },
+      "EvalBuildFromMap": {
+        "additionalProperties": false,
+        "description": "Build-only settings and roles for building an eval from a saved workflow map.",
+        "properties": {
+          "analyze": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyze"
+          },
+          "builder_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builder Timeout Minutes"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "create_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Create Timeout Minutes"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "image_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Timeout Minutes"
+          },
+          "lint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lint"
+          },
+          "max_tasks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tasks"
+          },
+          "plan_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Timeout Minutes"
+          },
+          "repair_rounds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Rounds"
+          },
+          "repair_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Timeout Minutes"
+          },
+          "review_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Timeout Minutes"
+          },
+          "roles": {
+            "patternProperties": {
+              "^[a-z0-9_-]+$": {
+                "$ref": "#/components/schemas/EvalRole"
+              }
+            },
+            "title": "Roles",
+            "type": "object"
+          },
+          "verifier_timeout_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier Timeout Minutes"
+          }
+        },
+        "required": [
+          "id",
+          "roles"
+        ],
+        "title": "EvalBuildFromMap",
+        "type": "object"
+      },
       "EvalDecision": {
         "additionalProperties": false,
         "description": "The action and the repository the owner saw when confirming publication.",
@@ -57168,6 +57326,114 @@
           }
         },
         "summary": "One of the caller's evals with its tasks and gate rounds",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/build": {
+      "post": {
+        "description": "Save per-eval credential picks and forward build-only fields to the service.",
+        "operationId": "buildRefinementEvalFromMap",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalBuildFromMap"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Buildrefinementevalfrommap",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Build an eval from one of the caller's completed workflow maps",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/build-form": {
+      "get": {
+        "description": "The service's build-from-map form for *eval_id* with its owning workflow id.",
+        "operationId": "getRefinementEvalBuildForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementevalbuildform",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "What the form that builds an eval from a saved map shows",
         "tags": [
           "refinement"
         ]
