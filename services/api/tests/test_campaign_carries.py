@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -364,6 +365,22 @@ async def test_a_follow_reopens_a_carried_tile_whose_grade_it_may_not_rest_on(
     held = row.graded_trial if readable else None
     assert write.compile().params["trial_id"] == held
     assert reopened == (set() if readable else {key})
+
+
+def test_a_carried_version_is_asked_of_its_own_campaigns_benchmark() -> None:
+    """An earlier version is carried only when the tile's own campaign's benchmark
+    holds its later one, never because another campaign's benchmark does."""
+    sql = " ".join(str(lost_carries().compile(dialect=postgresql.dialect())).split())
+    held = re.findall(
+        r"FROM ([\w, ]*held_version[\w, ]*) WHERE "
+        r"custom_benchmark_tasks\.benchmark_id = campaigns\.custom_benchmark_id",
+        sql,
+    )
+    # The labeled column and the condition each ask it; `campaigns` in either FROM
+    # would match any campaign's benchmark.
+    assert [set(tables.split(", ")) for tables in held] == [
+        {"custom_benchmark_tasks", "tasks AS held_version"}
+    ] * 2
 
 
 async def test_a_carry_with_no_covered_task_reads_nothing() -> None:
