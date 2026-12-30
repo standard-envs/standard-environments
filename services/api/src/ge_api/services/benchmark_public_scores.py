@@ -95,14 +95,20 @@ def _validate_score(value: float, unit: ScoreUnit) -> float:
 
 
 def _value(row: _Row, column: str) -> object:
-    """Read a literal column name or dotted nested field path."""
+    """Prefer literal columns, then follow dotted mapping keys and list indices."""
     if column in row:
         return row[column]
     current: object = row
     for key in column.split("."):
-        if not isinstance(current, Mapping):
+        if isinstance(current, Mapping):
+            current = current.get(key)
+        elif isinstance(current, list) and re.fullmatch(r"[0-9]+", key):
+            try:
+                current = current[int(key)]
+            except (IndexError, ValueError):
+                return None
+        else:
             return None
-        current = current.get(key)
     return current
 
 
@@ -164,8 +170,15 @@ class BenchmarkPublicScoreFieldMap:
             self, "split_score_cols", MappingProxyType(dict(sorted(splits.items())))
         )
         glob = _label(self.file_glob, "file_glob")
-        if "/" in glob or "\\" in glob or ".." in glob or glob in (".", ".."):
-            raise ValueError("file_glob must be a single-directory filename pattern")
+        posix = PurePosixPath(glob)
+        if (
+            not posix.parts
+            or posix.is_absolute()
+            or Path(glob).anchor
+            or ".." in posix.parts
+            or "\\" in glob
+        ):
+            raise ValueError("file_glob must be a relative POSIX pattern without '..'")
 
 
 @dataclass(frozen=True)
@@ -611,6 +624,10 @@ _MULTIVERSE_REVISION = "979f2b1f1404648eabd50f2f5b92f8a3011acf7c"
 _MULTIVERSE_RESULTS = "submissions/v1.1.0"
 _SCREENSPOT_PRO_REVISION = "6b9262b785f66f5ba12ad4627dc36bbdfe874374"
 _SCREENSPOT_PRO_RESULTS = "results/screenspot_pro.json"
+_SIMPLEQA_VERIFIED_REVISION = "bf710e1aa06910e92810b341a12552c6deb11eae"
+_SIMPLEQA_VERIFIED_RESULTS = "result"
+_SWEBENCH_MULTILINGUAL_REVISION = "b60530cbb6114d521646180f8365d265d0bef942"
+_SWEBENCH_MULTILINGUAL_RESULTS = "data/leaderboards.json"
 _SWTBENCH_REVISION = "be12d4c8e7a5315a6bd60b0cad72736e96a4af3e"
 _SWTBENCH_RESULTS = "docs/runs.csv"
 
@@ -739,6 +756,23 @@ BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
             ),
         ),
         BenchmarkPublicScoreSourceSpec(
+            benchmark="google/simpleqa-verified",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://github.com/runshengdu/simpleqa_verified/tree/"
+                f"{_SIMPLEQA_VERIFIED_REVISION}/{_SIMPLEQA_VERIFIED_RESULTS}"
+            ),
+            source_revision=_SIMPLEQA_VERIFIED_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_SIMPLEQA_VERIFIED_RESULTS,
+            notes="Pass the result directory containing */simpleqa_verified/*.json.",
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="model_config.name",
+                score_col="summary.mean_correct",
+                file_glob="*/simpleqa_verified/*.json",
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
             benchmark="multiverse",
             adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
             source_url=(
@@ -771,6 +805,24 @@ BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
                 model_col="model",
                 score_col="results.overall.avg",
                 model_key_is_row_key=True,
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="swebench-multilingual/swebench-multilingual",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://raw.githubusercontent.com/SWE-bench/SWE-bench.github.io/"
+                f"{_SWEBENCH_MULTILINGUAL_REVISION}/{_SWEBENCH_MULTILINGUAL_RESULTS}"
+            ),
+            source_revision=_SWEBENCH_MULTILINGUAL_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_SWEBENCH_MULTILINGUAL_RESULTS,
+            notes="Multilingual is the first leaderboard at this revision.",
+            field_map=BenchmarkPublicScoreFieldMap(
+                records_key="leaderboards.0.results",
+                model_col="model_display",
+                score_col="resolved",
+                score_scale=ScoreScale(0.0, 100.0),
             ),
         ),
         BenchmarkPublicScoreSourceSpec(

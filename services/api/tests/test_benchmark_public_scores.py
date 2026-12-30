@@ -20,7 +20,12 @@ from ge_api.services.benchmark_public_scores import (
     extract_benchmark_public_scores,
     get_benchmark_public_score_source,
 )
-from ge_api.services.public_score_adapters import RuntimeUnit, ScoreScale, ScoreUnit
+from ge_api.services.public_score_adapters import (
+    PublicScoreFieldMap,
+    RuntimeUnit,
+    ScoreScale,
+    ScoreUnit,
+)
 from ge_api.services.public_score_import import (
     ParsedPublicScoreRecord,
     parse_public_score_line,
@@ -54,8 +59,12 @@ def test_cli_benchmark_sources_lists_pinned_general_sources(
         "enterprise-bench-l1-l2-v2": "caaa5e633c8c2d9dfd346a339fe7f62a949754b8",
         "facebook/BigOBench": "bf7fc2c1e03bd1bb25cc85d15efc734f09e474b9",
         "gaia": "b8292cc23aefaee94c94fc8ebff85ed51468c459",
+        "google/simpleqa-verified": "bf710e1aa06910e92810b341a12552c6deb11eae",
         "multiverse": "979f2b1f1404648eabd50f2f5b92f8a3011acf7c",
         "screenspot-pro": "6b9262b785f66f5ba12ad4627dc36bbdfe874374",
+        "swebench-multilingual/swebench-multilingual": (
+            "b60530cbb6114d521646180f8365d265d0bef942"
+        ),
         "swtbench": "be12d4c8e7a5315a6bd60b0cad72736e96a4af3e",
     }
     assert [record["benchmark"] for record in records] == list(expected)
@@ -99,18 +108,27 @@ def test_registry_rejects_duplicate_http_and_mismatched_commit() -> None:
         ),
         ({"split_score_cols": {"": "score_l1"}}, "split_name"),
         ({"split_score_cols": {"   ": "score_l1"}}, "split_name"),
-        ({"file_glob": "../secret.yaml"}, "file_glob"),
-        ({"file_glob": "sub/*.yaml"}, "file_glob"),
     ],
 )
 def test_field_map_rejects_invalid_options(
     kwargs: dict[str, object], message: str
 ) -> None:
-    """Validate paired options, split names, and safe directory file globs."""
+    """Validate paired options and split names."""
     base: dict[str, object] = {"model_col": "model", "score_col": "score"}
     base.update(kwargs)
     with pytest.raises(ValueError, match=message):
         BenchmarkPublicScoreFieldMap(**base)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "pattern", ["../secret.yaml", "a/../b", "/a/*.json", r"a\*.json", " ", "a\0b"]
+)
+def test_score_maps_reject_unsafe_globs(pattern: str) -> None:
+    """Reject unsafe patterns for task and benchmark inputs alike."""
+    with pytest.raises(ValueError, match="file_glob"):
+        PublicScoreFieldMap("id", "model", "score", file_glob=pattern)
+    with pytest.raises(ValueError, match="file_glob"):
+        BenchmarkPublicScoreFieldMap("model", "score", file_glob=pattern)
 
 
 def test_spec_rejects_bad_adapter_and_relative_hint() -> None:
@@ -682,6 +700,92 @@ def test_cli_extract_benchmark_error_paths_preserve_existing_files(
     )
     assert "field larger than field limit" in capsys.readouterr().err
     assert output.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_simpleqa_verified_averages_only_verified_runs(tmp_path: Path) -> None:
+    """Group nested verified summaries by model, ignoring sibling suites."""
+    spec = get_benchmark_public_score_source("google/simpleqa-verified")
+    for model, suite, date, score in (
+        ("A", "simpleqa_verified", "20260429", 0.25),
+        ("A", "simpleqa_verified", "20260610", 0.75),
+        ("B", "simpleqa_verified", "20260429", 0.35),
+        ("B", "simpleqa", "20260429", 0.95),
+    ):
+        path = tmp_path / model / suite / f"{date}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        row = {"model_config": {"name": model}, "summary": {"mean_correct": score}}
+        path.write_text(json.dumps(row), encoding="utf-8")
+    (record,) = _assert_all_lines_importable(
+        extract_benchmark_public_scores(spec, tmp_path).jsonl
+    )
+    assert record.split_name == ""
+    assert record.per_model_scores == {"A": 0.5, "B": 0.35}
+
+
+def test_nested_glob_checks_symlinks(tmp_path: Path) -> None:
+    """Reject a broken leaf and an intermediate directory pointing outside the input."""
+    root = tmp_path / "input"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "score.yaml").write_text("rows: []\n", encoding="utf-8")
+    (root / "sub").symlink_to(outside, target_is_directory=True)
+    base = get_benchmark_public_score_source("enterprise-bench-l1-l2-v2")
+    pattern = "sub/*.yaml"
+    PublicScoreFieldMap("id", "model", "score", file_glob=pattern)
+    spec = replace(base, field_map=replace(base.field_map, file_glob=pattern))
+    with pytest.raises(ValueError, match="escapes directory"):
+        extract_benchmark_public_scores(spec, root)
+    (root / "sub").unlink()
+    (root / "sub").mkdir()
+    (root / "sub" / "broken.yaml").symlink_to(root / "missing.yaml")
+    with pytest.raises(ValueError, match="broken symlink"):
+        extract_benchmark_public_scores(spec, root)
+
+
+def test_swebench_multilingual_selects_pinned_split(tmp_path: Path) -> None:
+    """Scale the Multilingual resolved percentage without mixing other leaderboards."""
+    artifact = tmp_path / "leaderboards.json"
+    boards = [
+        {"name": "Multilingual", "results": [{"model_display": "A", "resolved": 72.7}]},
+        {"name": "Test", "results": [{"model_display": "A", "resolved": 20}]},
+    ]
+    artifact.write_text(json.dumps({"leaderboards": boards}), encoding="utf-8")
+    spec = get_benchmark_public_score_source(
+        "swebench-multilingual/swebench-multilingual"
+    )
+    (record,) = _assert_all_lines_importable(
+        extract_benchmark_public_scores(spec, artifact).jsonl
+    )
+    assert record.split_name == ""
+    assert record.per_model_scores == pytest.approx({"A": 0.727})
+
+
+def test_dotted_paths_distinguish_list_indices_from_keys(tmp_path: Path) -> None:
+    """Index lists while preserving numeric object keys and literal dotted columns."""
+    artifact = tmp_path / "scores.json"
+    row = {"model": "A", "scores": [{"0": 0.1}, {"0": 0.6}]}
+    override = {"model": "B", "scores.1.0": 0.9, "scores": row["scores"]}
+    artifact.write_text(json.dumps([row, override]), encoding="utf-8")
+    spec = replace(
+        get_benchmark_public_score_source("agentvqa"),
+        field_map=BenchmarkPublicScoreFieldMap("model", "scores.1.0"),
+    )
+    export = extract_benchmark_public_scores(spec, artifact)
+    assert json.loads(export.report_json)["total_model_count"] == 2
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.per_model_scores == {"A": 0.6, "B": 0.9}
+
+
+@pytest.mark.parametrize("index", ["-1", "1", "bad"])
+def test_records_key_rejects_invalid_list_indices(tmp_path: Path, index: str) -> None:
+    """Keep invalid list selectors on the missing-array error path."""
+    artifact = tmp_path / "scores.yaml"
+    artifact.write_text("boards:\n  - rows: []\n", encoding="utf-8")
+    base = get_benchmark_public_score_source("enterprise-bench-l1-l2-v2")
+    mapping = replace(base.field_map, records_key=f"boards.{index}.rows")
+    with pytest.raises(ValueError, match="must be an array"):
+        extract_benchmark_public_scores(replace(base, field_map=mapping), artifact)
 
 
 def test_multiverse_scales_bare_validation_totals(tmp_path: Path) -> None:
