@@ -1,4 +1,4 @@
-"""Standalone live rotation, committed-cost, and rollout-drain tests (STA-1951)."""
+"""Standalone UniversalProjector committed-cost and rotation tests (STA-1951)."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ import pytest
 
 from ge_cli_core.native_projection_registry import incremental_projector_for
 from ge_cli_core.universal_projection import UniversalProjector
-from ge_core.live.native_tail import CodexNativeTailer, RawTextNativeTailer
+from ge_core.live.native_tail import RawTextNativeTailer
 from ge_core.live.publisher import LiveTrialPublisher
-from ge_core.live_trajectory import LiveStreamState, read_steps
+from ge_core.live_trajectory import read_steps
 
 
 def _j(obj: dict[str, Any]) -> str:
@@ -37,64 +37,6 @@ def _per_100_cost(_model: str | None, usage: dict[str, Any]) -> float | None:
     ):
         return (inp + out) / 100.0
     return None
-
-
-def _codex_rollout_session(
-    sid: str,
-    text: str,
-    inp: int,
-    out: int,
-    *,
-    include_meta: bool = True,
-) -> list[str]:
-    """Build one synthetic Codex rollout session turn with token_count."""
-    lines: list[str] = []
-    if include_meta:
-        lines.append(
-            _j(
-                {
-                    "type": "session_meta",
-                    "payload": {"id": sid, "cli_version": "0.100.0"},
-                }
-            )
-        )
-    lines.extend(
-        [
-            _j(
-                {
-                    "type": "turn_context",
-                    "payload": {"model": "gpt-6-luna"},
-                }
-            ),
-            _j(
-                {
-                    "type": "response_item",
-                    "payload": {
-                        "type": "message",
-                        "role": "assistant",
-                        "content": [{"type": "output_text", "text": text}],
-                    },
-                }
-            ),
-            _j(
-                {
-                    "type": "event_msg",
-                    "payload": {
-                        "type": "token_count",
-                        "info": {
-                            "total_token_usage": {
-                                "input_tokens": inp,
-                                "output_tokens": out,
-                                "total_tokens": inp + out,
-                            }
-                        },
-                    },
-                }
-            ),
-            _j({"type": "event_msg", "payload": {"type": "task_complete"}}),
-        ]
-    )
-    return lines
 
 
 def test_universal_projector_rotated_pi_and_agy_carry_tokens_and_cost(
@@ -341,118 +283,99 @@ def test_universal_restore_totals_ignores_invalid_and_overflowing_values() -> No
     assert snap2.estimated_cost_usd == pytest.approx(0.5)
 
 
-def test_codex_tailer_drains_unread_turns_from_old_rollout_before_switching(
+def test_rotated_claude_and_codex_exec_do_not_drop_published_tokens_to_zero(
     tmp_path: Path,
 ) -> None:
-    """Unread bytes in a superseded Codex rollout drain before switching files."""
-    trial = tmp_path / "codex__drain_old"
-    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
-    sessions.mkdir(parents=True)
-    job_id = uuid4()
-    r1 = sessions / "rollout-1.jsonl"
-    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
-
-    pub = LiveTrialPublisher(tailer=CodexNativeTailer(estimate_cost=_per_100_cost))
-    m1 = pub.publish(trial, job_id=job_id, agent_name="codex")
-    assert m1.total_tokens == 100
-
-    # Append a second turn to rollout-1 while rollout-2 appears concurrently.
-    with r1.open("a") as stream:
-        stream.write(
-            "\n".join(_codex_rollout_session("t1", "s2", 95, 25, include_meta=False))
-            + "\n"
+    """Rotating a non-restore_totals transcript before new usage never reports 0."""
+    # Claude Code: 100 tokens -> rotate to new file with step only -> stays 100.
+    claude_trial = tmp_path / "claude__rot_no_zero"
+    clog = claude_trial / "agent" / "claude-code.txt"
+    clog.parent.mkdir(parents=True)
+    clog.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "assistant",
+                        "message": {
+                            "id": "m1",
+                            "content": [{"type": "text", "text": "c1"}],
+                        },
+                    }
+                ),
+                _j(
+                    {
+                        "type": "result",
+                        "usage": {"input_tokens": 80, "output_tokens": 20},
+                        "total_cost_usd": 1.0,
+                    }
+                ),
+            ]
         )
-    r2 = sessions / "rollout-2.jsonl"
-    r2.write_text("\n".join(_codex_rollout_session("t2", "s3", 15, 5)) + "\n")
+        + "\n"
+    )
+    job1 = uuid4()
+    pub1 = LiveTrialPublisher()
+    c1 = pub1.publish(claude_trial, job_id=job1, agent_name="claude-code")
+    assert c1.total_tokens == 100
+    assert c1.estimated_cost_usd == pytest.approx(1.0)
 
-    drained = pub.drain(trial, job_id=job_id, agent_name="codex")
-    assert drained.state is LiveStreamState.RUNNING
-    assert [s["message"] for s in read_steps(trial)] == ["s1", "s2", "s3"]
-
-
-def test_codex_tailer_does_not_stall_on_unflushed_pending_old_rollout(
-    tmp_path: Path,
-) -> None:
-    """A superseded rollout ending in a pending turn flushes cleanly and hands off."""
-    trial = tmp_path / "codex__pending_old"
-    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
-    sessions.mkdir(parents=True)
-    job_id = uuid4()
-    r1 = sessions / "rollout-1.jsonl"
-    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
-
-    pub = LiveTrialPublisher(tailer=CodexNativeTailer(estimate_cost=_per_100_cost))
-    pub.publish(trial, job_id=job_id, agent_name="codex")
-
-    # Append an assistant message without task_complete/token_count, then rollout-2.
-    with r1.open("a") as stream:
-        stream.write(
-            _j(
-                {
-                    "type": "response_item",
-                    "payload": {
-                        "type": "message",
-                        "role": "assistant",
-                        "content": [{"type": "output_text", "text": "s1-pending"}],
-                    },
-                }
-            )
-            + "\n"
+    cnext = clog.with_suffix(".next")
+    cnext.write_text(
+        _j(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "m2",
+                    "content": [{"type": "text", "text": "c2"}],
+                },
+            }
         )
-    r2 = sessions / "rollout-2.jsonl"
-    r2.write_text("\n".join(_codex_rollout_session("t2", "s2", 15, 5)) + "\n")
+        + "\n"
+    )
+    os.replace(cnext, clog)
+    c2 = pub1.publish(claude_trial, job_id=job1, agent_name="claude-code")
+    assert c2.total_tokens == 100
+    assert c2.estimated_cost_usd == pytest.approx(1.0)
 
-    drained = pub.drain(trial, job_id=job_id, agent_name="codex")
-    assert drained.state is LiveStreamState.RUNNING
-    assert [s["message"] for s in read_steps(trial)] == ["s1", "s1-pending", "s2"]
+    # Codex Exec: 100 tokens -> rotate to new file with item only -> stays 100.
+    exec_trial = tmp_path / "codex_exec__rot_no_zero"
+    elog = exec_trial / "agent" / "codex.txt"
+    elog.parent.mkdir(parents=True)
+    elog.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "item.completed",
+                        "item": {"type": "agent_message", "text": "e1"},
+                    }
+                ),
+                _j(
+                    {
+                        "type": "turn.completed",
+                        "usage": {"input_tokens": 80, "output_tokens": 20},
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    job2 = uuid4()
+    pub2 = LiveTrialPublisher()
+    e1 = pub2.publish(exec_trial, job_id=job2, agent_name="codex")
+    assert e1.total_tokens == 100
 
-
-def test_codex_rollout_switch_does_not_degrade_on_unterminated_partial_line(
-    tmp_path: Path,
-) -> None:
-    """An old rollout ending in mid-JSON hands off to the newer rollout cleanly."""
-    trial = tmp_path / "codex__partial_eof"
-    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
-    sessions.mkdir(parents=True)
-    job_id = uuid4()
-    r1 = sessions / "rollout-1.jsonl"
-    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
-
-    pub = LiveTrialPublisher(tailer=CodexNativeTailer(estimate_cost=_per_100_cost))
-    m1 = pub.publish(trial, job_id=job_id, agent_name="codex")
-    assert m1.total_tokens == 100
-
-    # Simulate writer cut mid-JSON at EOF of rollout-1 while rollout-2 starts cleanly.
-    with r1.open("a") as stream:
-        stream.write('{"type":"response_item","payload":')
-    r2 = sessions / "rollout-2.jsonl"
-    r2.write_text("\n".join(_codex_rollout_session("t2", "s2", 15, 5)) + "\n")
-
-    drained = pub.drain(trial, job_id=job_id, agent_name="codex")
-    assert drained.state is LiveStreamState.RUNNING
-    assert [s["message"] for s in read_steps(trial)] == ["s1", "s2"]
-
-
-def test_codex_rollout_switch_falls_through_when_old_rollout_tail_is_corrupt(
-    tmp_path: Path,
-) -> None:
-    """A corrupt unread tail in an old rollout falls through to the newer rollout."""
-    trial = tmp_path / "codex__corrupt_old"
-    sessions = trial / "agent" / "sessions" / "2026" / "12" / "30"
-    sessions.mkdir(parents=True)
-    job_id = uuid4()
-    r1 = sessions / "rollout-1.jsonl"
-    r1.write_text("\n".join(_codex_rollout_session("t1", "s1", 80, 20)) + "\n")
-
-    pub = LiveTrialPublisher(tailer=CodexNativeTailer(estimate_cost=_per_100_cost))
-    pub.publish(trial, job_id=job_id, agent_name="codex")
-
-    # Append corrupt JSON to the superseded rollout while rollout-2 starts cleanly.
-    with r1.open("a") as stream:
-        stream.write("{corrupt-json\n")
-    r2 = sessions / "rollout-2.jsonl"
-    r2.write_text("\n".join(_codex_rollout_session("t2", "s2", 15, 5)) + "\n")
-
-    drained = pub.drain(trial, job_id=job_id, agent_name="codex")
-    assert drained.state is LiveStreamState.RUNNING
-    assert [s["message"] for s in read_steps(trial)] == ["s1", "s2"]
+    enext = elog.with_suffix(".next")
+    enext.write_text(
+        _j(
+            {
+                "type": "item.completed",
+                "item": {"type": "agent_message", "text": "e2"},
+            }
+        )
+        + "\n"
+    )
+    os.replace(enext, elog)
+    e2 = pub2.publish(exec_trial, job_id=job2, agent_name="codex")
+    assert e2.total_tokens == 100

@@ -568,11 +568,8 @@ class UniversalProjector:
         self,
         total_tokens: int | None,
         estimated_cost_usd: float | None,
-        *,
-        rotated: bool = False,
     ) -> None:
         """Restore durable token and cost baselines across rotations and restarts."""
-        del rotated
         cleaned_tokens = _clean_int(total_tokens)
         if cleaned_tokens is not None:
             self.total_tokens = cleaned_tokens
