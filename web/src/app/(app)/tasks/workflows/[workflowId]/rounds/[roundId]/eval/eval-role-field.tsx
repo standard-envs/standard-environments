@@ -134,6 +134,9 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
       {gone ? (
         <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">Choose an available sign-in or key.</p>
       ) : null}
+      {gone && !signIn ? (
+        <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">No sign-in or key is offered for this CLI.</p>
+      ) : null}
       {signIn && !picked && signIn.problem ? (
         <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">{signIn.problem}</p>
       ) : null}

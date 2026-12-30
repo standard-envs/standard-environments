@@ -1104,6 +1104,21 @@ it.each([
   expect(screen.getByRole("button", { name: "Start eval" })).toBeEnabled();
 });
 
+it("holds a pick whose CLI the credentials read no longer lists", async () => {
+  const made = app();
+  const first = renderForm();
+  await startButton();
+  await userEvent.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other");
+  first.unmount();
+  made.keys = { ...KEYS, clis: KEYS.clis.filter((each) => each.cli !== "codex") };
+  renderForm();
+  await startButton();
+  expect(part("Builder").queryByLabelText("Sign-in or key")).toBeNull();
+  expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
+  expect(screen.getByText("No sign-in or key is offered for this CLI.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
+});
+
 it("sends no picked sign-in that has since gone", async () => {
   const made = app();
   const first = renderForm();

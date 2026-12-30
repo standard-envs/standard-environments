@@ -23,7 +23,6 @@ import {
   isVariationSource,
   picksFor,
   refinementKeys,
-  roleCredential,
   startEval,
   type AgentPick,
   type EvalBuildForm,
@@ -230,8 +229,7 @@ function resolveRoles({
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
       /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
-      let credential = signIn || roleCredential(credentials, "eval-creator", role.role, agent.cli, lane).offered !== undefined
-        ? agent.credentialId || draft.picks[key] || "" : "";
+      let credential = agent.credentialId || draft.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
@@ -1001,8 +999,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
       /** A pick kept in the tab, kept even when this CLI offers nothing, so it never falls back to a default. */
-      let credential = signIn || roleCredential(credentials, "eval-creator", role.role, agent.cli, lane).offered !== undefined
-        ? agent.credentialId || kept.picks[key] || "" : "";
+      let credential = agent.credentialId || kept.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
