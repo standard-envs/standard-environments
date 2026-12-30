@@ -10,3 +10,15 @@
   kind: reread
   status: pass
   method: "Read the related list (lines 136-141), which this diff adds the ADR-0124 link to, and the Signed-out reads section (lines 845-855), which ADR-0124 cites. The rest of this note was not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "grok/sta-1916-adr-zero-reads"
+  at: "2026-12-30T00:28:38.169360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: both notes name zero-display-sync.md as a source, and this diff adds one related link there. Searched each for zero-display-sync and read campaigns.md lines 1-15 and 160-170 plus the research note frontmatter. Did not reread either note."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "grok/sta-1916-adr-zero-reads"
+  at: "2026-12-30T00:28:38.169360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: both notes name zero-display-sync.md as a source, and this diff adds one related link there. Searched each for zero-display-sync and read campaigns.md lines 1-15 and 160-170 plus the research note frontmatter. Did not reread either note."
