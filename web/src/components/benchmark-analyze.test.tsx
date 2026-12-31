@@ -199,6 +199,11 @@ it("launches one analysis per selected public run, from SE Analyze", async () =>
   mount();
   await openAnalyze();
   expect(await screen.findByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
+  expect(screen.getByPlaceholderText("Filter task, version, model or date…")).toHaveClass("input", "h-8", "w-full", "sm:w-72");
+  expect(screen.getByRole("button", { name: "Run SE Analyze (2)" })).toHaveClass("h-8", "bg-accent");
+  for (const name of ["Compare SE Analyze reports", "Refresh"]) {
+    expect(screen.getByRole("button", { name })).toHaveClass("h-8", "bg-elev", "text-text");
+  }
   await clickWhenEnabled("Run SE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
@@ -642,6 +647,8 @@ it("lists one row per model and reasoning setting of the selected group, without
   mount("custom");
   await userEvent.setup().click(await screen.findByRole("tab", { name: "SE Analyze" }));
   const rows = await screen.findByRole("table", { name: "Model rows" });
+  expect(screen.getByText(/SE Analyze reads every graded attempt a row pools/)).toBeVisible();
+  expect(rows.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-elev");
   for (const effort of ["xhigh", "low", "medium"]) expect(await within(rows).findByRole("cell", { name: effort })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Leaderboard group" })).toHaveValue("00000000-0000-0000-0000-000000000000");
   expect(fetchRunGroups).not.toHaveBeenCalled();

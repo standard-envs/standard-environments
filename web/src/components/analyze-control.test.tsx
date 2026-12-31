@@ -288,6 +288,10 @@ it("hides a BYOK route prefix from analysis history labels", async () => {
   expect(option).toHaveTextContent("analyst: claude-haiku-5-5");
   expect(option).not.toHaveTextContent("openai/byok/");
   expect(picker).toBeInTheDocument();
+  expect(picker.parentElement).toHaveClass("min-w-0", "max-w-full", "flex-wrap");
+  expect(picker).toHaveClass("input", "min-h-0", "h-7");
+  expect(screen.getByRole("button", { name: "View analysis" })).toHaveClass("h-7", "border");
+  expect(screen.getByRole("button", { name: "SE analyze" })).toHaveClass("h-7", "bg-elev");
 });
 
 it("links an uploaded-only report to its page instead of offering to show it in place", async () => {
@@ -296,6 +300,7 @@ it("links an uploaded-only report to its page instead of offering to show it in 
   renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} onView={onView} onPick={vi.fn()} />);
   const link = await screen.findByRole("link", { name: "View analysis" });
   expect(link).toHaveAttribute("href", "/benchmarks/analyses/d893d2a4-d46d-4ef8-9141-81295a8f8bf8");
+  expect(link).toHaveClass("h-7", "border", "bg-elev");
   expect(screen.queryByRole("button", { name: "View analysis" })).toBeNull();
 });
 

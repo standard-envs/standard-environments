@@ -1,0 +1,26 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-2037-restyle-se-analyze-chrome"
+  at: "2026-12-31T06:47:59.325952Z"
+  kind: reread
+  status: pass
+  method: "Read the SE Analyze table, picker and Issues sections against benchmark-analyze.tsx, analyze-control.tsx and analyze-issues.tsx. Checked the issue subject against live-events.tsx and analysis_findings.py. Other sections were not reread."
+  details: "Describe compact tables, folding the Issues list and its benchmark notice."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-2037-restyle-se-analyze-chrome"
+  at: "2026-12-31T06:47:59.325952Z"
+  kind: reread
+  status: pass
+  method: "Read the SE Analyze table, picker and Issues sections against benchmark-analyze.tsx, analyze-control.tsx and analyze-issues.tsx. Checked the issue subject against live-events.tsx and analysis_findings.py. Other sections were not reread."
+  details: "Describe compact tables, folding the Issues list and its benchmark notice."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-2037-restyle-se-analyze-chrome"
+  at: "2026-12-31T06:58:45.710243Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for analyze-board, SE Analyze, AnalyzeIssues and report picker. The board reference concerns converting a round. Did not reread the rest of the campaign rules."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2037-restyle-se-analyze-chrome"
+  at: "2026-12-31T06:58:48.028933Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for analyze-se-analyze blocks, Issues, Verdicts, Dismissed and Refine in Task QA. Checked the guide references against the new Issues paragraph. Did not reread the other guide sections."

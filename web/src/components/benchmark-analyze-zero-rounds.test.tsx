@@ -26,7 +26,8 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }),
 }));
-vi.mock("@/components/analyze-control", () => ({
+vi.mock("@/components/analyze-control", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/analyze-control")>(),
   AnalyzeControl: ({ launchable, target }: { launchable?: boolean; target: unknown }) => (
     <span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>
   ),

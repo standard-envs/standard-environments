@@ -2540,6 +2540,10 @@ history list even when there are no reports (STA-1288, ADR-0049). Opening it
 enables the read. Closing it pauses reads. A 401, 403 or 404 hides cached
 reports and the empty notice until a successful read.
 
+On SE Analyze, the run and model tables and both report histories stack their cells
+in narrow panels. The report picker and actions wrap together. Open and resolved
+issue counts stay visible when the reader folds [Issues](../strategy/ge-analyze-implementation.md).
+
 Under Standard on a custom benchmark, SE Analyze keeps its rows and the open report while a
 rebuild's new page loads over REST (2026-12-23). `useKeptRows` lists the rows of the new stored
 page, which Zero sends only to a reader holding its key. A row with the same `evidence_digest` as in
