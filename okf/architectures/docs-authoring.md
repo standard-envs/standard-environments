@@ -121,7 +121,8 @@ The Benchmarks and Custom benchmarks guides describe how cards wrap to fit the a
 Its Labels section says when to pick Robotics & Embodied AI and when Engineering (STA-1079).
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 Its Ranked search API section explains declared and empirical difficulty, audience-specific
-summaries, runtime filters, task labels, publication selection, drill-down, paging and error recovery
+summaries, how to omit benchmark summaries, runtime filters, task labels,
+publication selection, drill-down, paging and error recovery
 on the [ranked routes](catalog-search-index.md#ranked-http-search).
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.

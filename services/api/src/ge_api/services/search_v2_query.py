@@ -23,6 +23,7 @@ from ge_api.db.tables import Task
 from ge_api.services.dataset_filters import (
     controlled_filter_keys,
     current_publication_ids,
+    member_task_join,
 )
 from ge_api.services.search_metrics_rollup import (
     QUERY_TASK_BATCH_SIZE,
@@ -89,6 +90,11 @@ class SearchV2Query:
     min_runtime_sec: float | None = None
     max_runtime_sec: float | None = None
     empirical_difficulty: tuple[str, ...] = ()
+
+    @property
+    def requires_pins(self) -> bool:
+        """Benchmark and scoped task searches include superseded pins."""
+        return self.surface is SearchSurface.BENCHMARK or self.dataset_id is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +278,21 @@ async def _visible_counts(
     return counts
 
 
+def _candidate_scope(query: SearchV2Query) -> sa.ColumnElement[bool]:
+    """Select each eligible task once even when several publications pin it."""
+    if not query.requires_pins:
+        return Task.superseded_by_task_id.is_(None)
+    pins = (
+        sa.select(1)
+        .select_from(Membership)
+        .where(member_task_join(), Membership.dataset_id.in_(current_publication_ids()))
+        .correlate(Task)
+    )
+    if query.dataset_id is not None:
+        pins = pins.where(Membership.dataset_id == query.dataset_id)
+    return pins.exists()
+
+
 async def _authorized_rows(
     session: AsyncSession,
     principal: Principal | None,
@@ -287,7 +308,7 @@ async def _authorized_rows(
         if stored
         else task_snapshot_query(principal=principal, assignment_task_ids=ids)
     )
-    if query.surface is SearchSurface.BENCHMARK or query.dataset_id is not None:
+    if query.requires_pins:
         # The pin join scopes tasks. A second ANY here made PostgreSQL's generic
         # plan compare 25 million pairs per 5,000 candidates on 2026-12-30.
         pins = (
@@ -655,11 +676,15 @@ async def _page_details(
     dataset_id: UUID | None,
     page: SearchV2Page,
     matches: dict[_TaskKey, _Match],
+    *,
+    omit_display_metrics: bool,
 ) -> SearchV2Page:
     """Load summaries or current publication labels for the returned slice."""
     if not page.items:
         return page
     if isinstance(page.items[0], BenchmarkHit):
+        if omit_display_metrics and principal is not None:
+            return page
         benchmarks = [hit for hit in page.items if isinstance(hit, BenchmarkHit)]
         metrics = await load_benchmark_search_metrics_for_audience(
             session,
@@ -767,6 +792,7 @@ async def query_search_v2(
     limit: int,
     signing_key: bytes,
     cursor: str | None = None,
+    omit_display_metrics: bool = False,
 ) -> SearchV2Page:
     """Return a ranked page from one leased pair and live access snapshot."""
     if limit <= 0 or not signing_key:
@@ -785,8 +811,11 @@ async def query_search_v2(
         revision = pair.bind_revision(live)
         context = _cursor_context(normalized, principal, revision, signing_key)
         resume = _resume(cursor, context)
+        scope = _candidate_scope(query)
         band_ids = (
-            await task_ids_in_bands(session, principal, query.empirical_difficulty)
+            await task_ids_in_bands(
+                session, principal, query.empirical_difficulty, scope=scope
+            )
             if query.empirical_difficulty
             else None
         )
@@ -797,7 +826,7 @@ async def query_search_v2(
         if principal is not None and (band_ids is None or band_ids):
             # Read the complement of the shared writer's scope once per request.
             private = sa.select(Task.task_id).where(
-                visible_to(principal), ~sa.or_(visible_to(None), public_member())
+                visible_to(principal), ~sa.or_(visible_to(None), public_member()), scope
             )
             if band_ids is not None:
                 private = private.where(Task.task_id == sa.any_(uuid_array(band_ids)))
@@ -862,4 +891,11 @@ async def query_search_v2(
         page = await shielded_thread(
             _page, hits, facets, revision, limit, context, resume
         )
-        return await _page_details(session, principal, query.dataset_id, page, matches)
+        return await _page_details(
+            session,
+            principal,
+            query.dataset_id,
+            page,
+            matches,
+            omit_display_metrics=omit_display_metrics,
+        )

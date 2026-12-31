@@ -1525,7 +1525,11 @@ async def load_benchmark_search_metrics_for_audience(
 
 
 async def task_ids_in_bands(
-    session: AsyncSession, principal: Principal | None, bands: tuple[str, ...]
+    session: AsyncSession,
+    principal: Principal | None,
+    bands: tuple[str, ...],
+    *,
+    scope: sa.ColumnElement[bool] | None = None,
 ) -> set[UUID]:
     """Narrow candidates to visible versions with a current viewer-specific band."""
     metric = TaskSearchMetric
@@ -1543,6 +1547,8 @@ async def task_ids_in_bands(
             visible_to(principal),
         )
     )
+    if scope is not None:
+        statement = statement.where(scope)
     result = await session.execute(statement)
     return await shielded_thread(set, result.scalars())
 

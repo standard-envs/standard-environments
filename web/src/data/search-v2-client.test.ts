@@ -123,6 +123,19 @@ describe("ranked search", () => {
     );
   });
 
+  it("requests a benchmark page without summaries for Zero hydration", async () => {
+    const result = { ...benchmarkPage, items: [{ ...benchmarkPage.items[0], empirical_metrics: null }] };
+    const fetcher = vi.fn(async () => Response.json(result));
+    vi.stubGlobal("fetch", fetcher);
+    const { signal } = new AbortController();
+
+    await expect(searchBenchmarks({ q: "mail", omitDisplayMetrics: true }, { signal })).resolves.toEqual(result);
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/ge/search/benchmarks?q=mail&omit_display_metrics=true",
+      expect.objectContaining({ method: "GET", signal }),
+    );
+  });
+
   it("reads a typed task page and forwards its scope and signal", async () => {
     const fetcher = vi.fn(async () => Response.json(taskPage));
     vi.stubGlobal("fetch", fetcher);

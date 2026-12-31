@@ -22,6 +22,11 @@ export interface RankedSearchQuery {
   cursor?: string | null;
 }
 
+/** Signed-in benchmark callers can hydrate display metrics through Zero. */
+export interface RankedBenchmarkSearchQuery extends RankedSearchQuery {
+  omitDisplayMetrics?: boolean;
+}
+
 /** Task Search can be limited to a benchmark's pinned versions. */
 export interface RankedTaskSearchQuery extends RankedSearchQuery {
   datasetId?: string | null;
@@ -232,8 +237,10 @@ async function requestPage<Page>(
 }
 
 /** Fetch a ranked page of current benchmark publications. */
-export function searchBenchmarks(query: RankedSearchQuery, options: RankedSearchOptions = {}): Promise<RankedPage<BenchmarkHit>> {
-  return requestPage("/search/benchmarks", buildRankedSearchParams(query), benchmarkPageSchema, options.signal);
+export function searchBenchmarks(query: RankedBenchmarkSearchQuery, options: RankedSearchOptions = {}): Promise<RankedPage<BenchmarkHit>> {
+  const params = buildRankedSearchParams(query);
+  if (query.omitDisplayMetrics) params.set("omit_display_metrics", "true");
+  return requestPage("/search/benchmarks", params, benchmarkPageSchema, options.signal);
 }
 
 /** Fetch a ranked page of task versions, optionally scoped to one publication. */

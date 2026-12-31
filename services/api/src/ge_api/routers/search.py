@@ -43,6 +43,14 @@ class SearchParams(BaseModel):
     cursor: str | None = None
 
 
+class BenchmarkSearchParams(SearchParams):
+    """Signed-in clients can load publication summaries through Zero."""
+
+    omit_display_metrics: bool = Field(
+        False, description="Return null benchmark summaries when signed in."
+    )
+
+
 class TaskSearchParams(SearchParams):
     """Optionally limit results to the exact versions pinned by a publication."""
 
@@ -103,6 +111,8 @@ async def _search(
     params: SearchParams,
     surface: SearchSurface,
     dataset_id: UUID | None = None,
+    *,
+    omit_display_metrics: bool = False,
 ) -> SearchV2Page:
     """Delegate ranking and access checks to one request-scoped query."""
     query = SearchV2Query(
@@ -130,6 +140,7 @@ async def _search(
             limit=min(params.limit, settings.max_page_size),
             signing_key=_signing_key(settings),
             cursor=params.cursor,
+            omit_display_metrics=omit_display_metrics,
         )
     except SearchV2Unavailable as exc:
         raise HTTPException(
@@ -150,10 +161,17 @@ async def search_benchmarks(
     request: Request,
     settings: ApiConfig,
     principal: OptionalUser,
-    params: Annotated[SearchParams, Query()],
+    params: Annotated[BenchmarkSearchParams, Query()],
 ) -> SearchV2Page:
     """Rank current publications by direct evidence and visible task matches."""
-    return await _search(request, settings, principal, params, SearchSurface.BENCHMARK)
+    return await _search(
+        request,
+        settings,
+        principal,
+        params,
+        SearchSurface.BENCHMARK,
+        omit_display_metrics=params.omit_display_metrics,
+    )
 
 
 @router.get("/tasks", response_model=RankedPage[TaskHit])
