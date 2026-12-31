@@ -627,6 +627,15 @@ catalog dataset has multiple published versions, repeatable
 `--publication-id DATASET=UUID` selectors pin each evidence set to one immutable
 publication instead of choosing the newest version implicitly.
 
+A run's source and analyzer job references resolve under `--jobs-root`, and one that
+leaves it through a link is refused as `run_evidence_invalid`. The optional
+`--jobs-twin-root DIR` admits one exception, for a host that keeps job folders on a
+second filesystem and links them back: the resolved directory must equal the same
+relative path under `DIR`. A link to any other path under `DIR`, a twin path that is
+itself a link elsewhere, and a link among the analyzer files being read stay refused,
+and the catalog root has no twin. `scripts/cli-run-followup.sh` does not pass the
+option, so the follow-up import still refuses linked jobs.
+
 Each selected trial must resolve by Harbor task name or its recorded source-task
 identity, together with the executed task digest, to exactly one membership
 inside that publication. A canonical Harbor-name match is checked for agreement

@@ -77,6 +77,38 @@ def test_cli_runs_parser_is_dry_run_by_default(tmp_path: Path) -> None:
     assert args.run_id == ["example=accepted-run"]
 
 
+@pytest.mark.parametrize("twin", [None, "twin-jobs"])
+async def test_jobs_twin_root_reaches_the_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, twin: str | None
+) -> None:
+    """The option is passed through as a path, and is absent by default."""
+    reached: dict[str, Any] = {}
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        """Record what the command asked for and find nothing."""
+        reached.update(kwargs)
+        return CliRunInventory((), ())
+
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    expected = None if twin is None else tmp_path / twin
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            *([] if expected is None else ["--jobs-twin-root", str(expected)]),
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    await cli._run_cli_runs(args)
+
+    assert reached["jobs_twin_root"] == expected
+
+
 async def test_explicit_publication_selection_pins_manual_inventory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

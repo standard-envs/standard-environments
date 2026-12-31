@@ -1,0 +1,14 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1926-cli-runs-twin-root"
+  at: "2026-12-31T06:27:39.946327Z"
+  kind: reread
+  status: pass
+  method: "Read the new --jobs-twin-root paragraph and the cli-runs paragraphs beside it against resolve_logical_path, _job_directory, _verification_path, _selected_analysis_directories and _assert_symlink_free_analysis_job in cli_run_artifacts.py, the cli-runs options in cli.py and scripts/cli-run-followup.sh. Did not review the rest of the note."
+  details: "The cli-runs section now says how job references resolve and which linked job --jobs-twin-root admits."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1926-cli-runs-twin-root"
+  at: "2026-12-31T06:27:41.578883Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for dataset-loading-pipeline, cli-runs, cli_run, jobs-root, symlink and linked job. The two body hits are the link to the loading note and the already-run rows sentence; neither describes how job references resolve. Not re-read otherwise."
+  details: "dataset-loading-pipeline.md, which this note depends on, gained the --jobs-twin-root paragraph. No workflow or schedule changes."

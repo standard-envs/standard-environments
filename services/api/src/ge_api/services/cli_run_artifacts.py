@@ -163,8 +163,11 @@ def resolve_logical_path(
     root: Path,
     value: str,
     expected_kind: Literal["file", "directory"],
+    *,
+    twin_root: Path | None = None,
 ) -> Path:
-    """Resolve one relative logical path without permitting root escape."""
+    """Resolve one relative logical path without permitting root escape, except to
+    the same relative path under *twin_root*."""
     logical = PurePosixPath(value)
     if (
         not value
@@ -175,9 +178,11 @@ def resolve_logical_path(
     try:
         resolved_root = root.resolve(strict=True)
         resolved = (resolved_root / Path(*logical.parts)).resolve(strict=True)
+        # Only the twin root is resolved: a twin path that is itself a link differs.
+        twin = twin_root.resolve() / Path(*logical.parts) if twin_root else None
     except (OSError, RuntimeError) as exc:
         raise ValueError("artifact reference cannot be resolved") from exc
-    if not resolved.is_relative_to(resolved_root):
+    if not resolved.is_relative_to(resolved_root) and resolved != twin:
         raise ValueError("artifact reference escapes its configured root")
     if expected_kind == "file" and not resolved.is_file():
         raise ValueError("artifact reference does not identify a file")
@@ -186,7 +191,10 @@ def resolve_logical_path(
     return resolved
 
 
-def _job_directory(jobs_root: Path, value: object) -> tuple[Path, str]:
+def _job_directory(
+    jobs_root: Path, value: object, *, jobs_twin_root: Path | None = None
+) -> tuple[Path, str]:
+    """Resolve a jobs/ reference to its directory and its normalized reference."""
     if not isinstance(value, str):
         raise ValueError("job reference is not a string")
     logical = PurePosixPath(value.rstrip("/"))
@@ -196,7 +204,10 @@ def _job_directory(jobs_root: Path, value: object) -> tuple[Path, str]:
         raise ValueError("job reference must begin with jobs/")
     job_ref = logical.as_posix()
     path = resolve_logical_path(
-        jobs_root, PurePosixPath(*logical.parts[1:]).as_posix(), "directory"
+        jobs_root,
+        PurePosixPath(*logical.parts[1:]).as_posix(),
+        "directory",
+        twin_root=jobs_twin_root,
     )
     return path, job_ref
 
@@ -687,8 +698,10 @@ def _analysis_index(
     *,
     selection: _TrialSelection | None,
     trial_ids: set[UUID],
+    jobs_twin_root: Path | None = None,
 ) -> _AnalysisIndex:
-    directory, job_ref = _job_directory(jobs_root, value)
+    """Read one analyzer job's identity, reports and trial candidates."""
+    directory, job_ref = _job_directory(jobs_root, value, jobs_twin_root=jobs_twin_root)
     included_directories = _selected_analysis_directories(
         directory, selection, trial_ids
     )
@@ -809,6 +822,7 @@ def _analysis_indexes(
     run: Mapping[str, Any],
     *,
     selection: _TrialSelection | None,
+    jobs_twin_root: Path | None = None,
 ) -> tuple[_AnalysisIndex, ...]:
     """Read each analyzer job the accepted run names."""
     singular = run.get("analyze_job")
@@ -852,6 +866,7 @@ def _analysis_indexes(
                     value,
                     selection=selection,
                     trial_ids=trial_ids,
+                    jobs_twin_root=jobs_twin_root,
                 )
             )
         except (OSError, ValueError) as exc:
@@ -1087,6 +1102,7 @@ def _inventory_dataset(
     selected_run_id: str | None,
     publication_dataset_id: UUID | None,
     existing_publication_evidence: bool = False,
+    jobs_twin_root: Path | None = None,
 ) -> tuple[DatasetRunInventory | None, list[InventoryIssue]]:
     """Pair source trials and analyzers using the requested publication policy."""
     dataset_id = entry.definition.catalog_dataset_id
@@ -1102,7 +1118,9 @@ def _inventory_dataset(
 
     run_id = cast(str, run["run_id"])
     try:
-        source_directory, job_ref = _job_directory(jobs_root, run.get("job"))
+        source_directory, job_ref = _job_directory(
+            jobs_root, run.get("job"), jobs_twin_root=jobs_twin_root
+        )
         job_payload, job_raw = _read_json_object(source_directory / "result.json")
         source_job_id = _uuid(job_payload.get("id"))
         if source_job_id is None:
@@ -1154,6 +1172,7 @@ def _inventory_dataset(
             jobs_root,
             run,
             selection=selection,
+            jobs_twin_root=jobs_twin_root,
         )
     except (OSError, ValueError) as exc:
         artifact_ref = job_ref if "job_ref" in locals() else None
@@ -1401,6 +1420,7 @@ def inventory_cli_runs(
     run_ids: Mapping[str, str] | None = None,
     publication_targets: tuple[DatasetPublicationTarget, ...] = (),
     existing_publication_evidence: bool = False,
+    jobs_twin_root: Path | None = None,
 ) -> CliRunInventory:
     """Inventory accepted real-run evidence without writing or invoking Git."""
     if dataset_ids and publication_targets:
@@ -1493,6 +1513,7 @@ def inventory_cli_runs(
                 selected_run_id=next(iter(selected_run_ids), None),
                 publication_dataset_id=publication_dataset_id,
                 existing_publication_evidence=existing_publication_evidence,
+                jobs_twin_root=jobs_twin_root,
             )
             if existing_publication_evidence and dataset is not None:
                 dataset = replace(dataset, existing_publication_evidence=True)

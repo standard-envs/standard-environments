@@ -599,6 +599,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cli_runs.add_argument("catalog_root", type=Path)
     cli_runs.add_argument("--jobs-root", type=Path, required=True)
+    cli_runs.add_argument(
+        "--jobs-twin-root",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "Also accept a job linked out of --jobs-root when the link lands on "
+            "the same relative path under DIR. Any other link stays refused."
+        ),
+    )
     cli_runs.add_argument("--dataset", action="append", default=[])
     cli_runs.add_argument(
         "--run-id", action="append", default=[], metavar="DATASET=RUN_ID"
@@ -3985,6 +3995,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                 run_ids=run_ids,
                 publication_targets=follow_up_candidates or publication_targets,
                 existing_publication_evidence=existing_publication_evidence,
+                jobs_twin_root=args.jobs_twin_root,
             )
     except (CatalogCheckoutRefused, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
