@@ -3982,7 +3982,8 @@ The import records that store's scope beside its private snapshot digest; the co
   For structured previews the publisher writes `.ge-live/usage-state.json` locally
   before appending a batch. It keeps the matching previous checkpoint, if present,
   and the proposed one. Recovery matches stream reference, full cursor and last
-  step ID. If the checkpoint is unreadable, has missing or mistyped fields,
+  step ID. The cursor includes a generation after same-inode log truncation (STA-2039).
+  If the checkpoint is unreadable, has missing or mistyped fields,
   or has no matching entry, the projector resumes from the batch's flat totals.
   Claude Code and Codex exec add their input and output counts to that earlier
   total. Terminal publication removes the file (STA-1951).

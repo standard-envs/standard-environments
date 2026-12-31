@@ -15,6 +15,9 @@ from uuid import UUID, uuid4
 import pytest
 
 import ge_core.live_trajectory as live_module
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.live.publisher import LiveTrialPublisher
+from ge_core.live_relay import LiveRelayPush, LiveRelayReader, live_prefix
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
@@ -32,6 +35,7 @@ from ge_core.live_trajectory import (
     read_meta,
     read_steps,
     read_tail_cursor,
+    read_usage_state,
     remove_tail_cursor,
     safe_trial_directory,
     write_authoritative,
@@ -448,6 +452,200 @@ def test_cursor_only_batch_cannot_regress_the_native_checkpoint(tmp_path: Path) 
         )
 
     assert read_latest_step_batch(trial) == advanced
+
+
+def _native_message(log_kind: str, message: str) -> str:
+    """Encode a single message in the trial's native log shape."""
+    if log_kind == "rollout":
+        event = {
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{"text": message}],
+            },
+        }
+    elif log_kind == "stdout":
+        event = {
+            "type": "item.completed",
+            "item": {"id": message, "type": "agent_message", "text": message},
+        }
+    else:
+        return message + "\n"
+    return json.dumps(event) + "\n"
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize(
+    ("log_kind", "agent_name", "log_name"),
+    [
+        ("rollout", "codex", "agent/sessions/rollout.jsonl"),
+        ("stdout", "codex", "agent/codex.txt"),
+        ("raw", "qwen-coder", "agent/qwen-code.txt"),
+    ],
+)
+def test_publish_after_in_place_truncation(
+    tmp_path: Path, restart: bool, log_kind: str, agent_name: str, log_name: str
+) -> None:
+    """A shorter same-inode log advances the stream and still rejects stale cursors."""
+    trial = _trial(tmp_path)
+    native = trial / log_name
+    native.parent.mkdir(parents=True)
+    before = "the prior native log can be much longer than its replacement"
+    native.write_text(_native_message(log_kind, before))
+    original = native.stat()
+    publisher = LiveTrialPublisher()
+    publisher.publish(trial, job_id=JOB_ID, agent_name=agent_name)
+    first = read_latest_step_batch(trial)
+    assert first is not None and first.last_step_id == 1
+
+    native.write_text(_native_message(log_kind, "reset"))
+    rewritten = native.stat()
+    assert (rewritten.st_dev, rewritten.st_ino) == (original.st_dev, original.st_ino)
+    assert rewritten.st_size < first.cursor.offset
+    if restart:
+        publisher = LiveTrialPublisher()
+
+    try:
+        publisher.publish(trial, job_id=JOB_ID, agent_name=agent_name)
+    except ValueError as exc:
+        pytest.fail(f"The shorter same-inode log must publish: {exc}")
+    reset = read_latest_step_batch(trial)
+    assert reset is not None and reset.last_step_id == 2
+    assert reset.cursor.offset == rewritten.st_size
+    assert reset.cursor.generation == 1
+
+    for stale in (
+        first.cursor,
+        reset.cursor.model_copy(update={"offset": 0}),
+        reset.cursor.model_copy(update={"event_count": 0}),
+        reset.cursor.model_copy(
+            update={"checkpoint_sha256": first.cursor.checkpoint_sha256}
+        ),
+    ):
+        with pytest.raises(ValueError, match="native cursor is stale"):
+            append_step_batch(
+                trial,
+                reset.model_copy(update={"cursor": stale, "steps": []}),
+            )
+    assert read_latest_step_batch(trial) == reset
+
+    with native.open("a") as output:
+        output.write(_native_message(log_kind, "continued"))
+    LiveTrialPublisher().publish(trial, job_id=JOB_ID, agent_name=agent_name)
+    latest = read_latest_step_batch(trial)
+    assert latest is not None and latest.cursor.generation == 1
+    assert [
+        (step["step_id"], step["message"].strip()) for step in read_steps(trial)
+    ] == [
+        (1, before),
+        (2, "reset"),
+        (3, "continued"),
+    ]
+
+
+def test_discarded_rollout_lookahead_keeps_the_committed_message(
+    tmp_path: Path,
+) -> None:
+    """Truncation of an unfinished record keeps the committed checkpoint."""
+    trial = _trial(tmp_path)
+    native = trial / "agent/sessions/rollout.jsonl"
+    native.parent.mkdir(parents=True)
+    committed = _native_message("rollout", "committed")
+    native.write_text(committed)
+    publisher = LiveTrialPublisher()
+    publisher.publish(trial, job_id=JOB_ID, agent_name="codex")
+    first = read_latest_step_batch(trial)
+    assert first is not None and first.last_step_id == 1
+
+    with native.open("a") as output:
+        output.write('{"type":"response_item","payload":')
+    publisher.publish(trial, job_id=JOB_ID, agent_name="codex")
+    assert read_latest_step_batch(trial) == first
+    native.write_text(committed)
+    publisher.publish(trial, job_id=JOB_ID, agent_name="codex")
+
+    assert read_latest_step_batch(trial) == first
+    assert [step["message"] for step in read_steps(trial)] == ["committed"]
+
+
+@pytest.mark.asyncio
+async def test_truncation_recovers_legacy_usage_and_relays_legacy_cursor_shape(
+    tmp_path: Path,
+) -> None:
+    """Persist the new generation locally while keeping the relay batch readable."""
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    trial = _trial(output_dir)
+    native = trial / "agent/claude-code.txt"
+    native.parent.mkdir()
+
+    def session(message: str, tokens: int, cost: float) -> str:
+        """Create a native Claude message followed by its usage receipt."""
+        events = [
+            {"type": "system", "subtype": "init", "session_id": message},
+            {
+                "type": "assistant",
+                "message": {
+                    "id": message,
+                    "content": [{"type": "text", "text": message}],
+                },
+            },
+            {
+                "type": "result",
+                "session_id": message,
+                "usage": {"input_tokens": tokens, "output_tokens": 0},
+                "total_cost_usd": cost,
+            },
+        ]
+        return "".join(json.dumps(event) + "\n" for event in events)
+
+    native.write_text(session("the first priced session", 100, 1.0))
+    previous = LiveTrialPublisher().publish(
+        trial, job_id=JOB_ID, agent_name="claude-code"
+    )
+    assert (previous.total_tokens, previous.estimated_cost_usd) == (100, 1.0)
+    first = read_latest_step_batch(trial)
+    assert first is not None
+    local_steps = trial / ".ge-live/steps.jsonl"
+    original_line = local_steps.read_bytes()
+    legacy_cursor = json.loads(original_line)["cursor"]
+    assert set(legacy_cursor) == {
+        "source",
+        "device",
+        "inode",
+        "offset",
+        "checkpoint_sha256",
+        "event_count",
+    }
+    usage = json.loads((trial / ".ge-live/usage-state.json").read_bytes())
+    assert usage["entries"][0]["key"]["cursor"] == legacy_cursor
+    assert read_usage_state(trial, first) == usage["entries"][0]["state"]
+
+    native.write_text(session("reset", 20, 0.2))
+    assert native.stat().st_size < first.cursor.offset
+    try:
+        resumed = LiveTrialPublisher().publish(
+            trial, job_id=JOB_ID, agent_name="claude-code"
+        )
+    except ValueError as exc:
+        pytest.fail(f"The shorter priced session must publish: {exc}")
+    assert (resumed.total_tokens, resumed.estimated_cost_usd) == (120, 1.2)
+    reset = read_latest_step_batch(trial)
+    assert reset is not None and reset.cursor.generation == 1
+    assert read_usage_state(trial, reset) is not None
+
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    push = LiveRelayPush(store, job_id=JOB_ID, phase="agent")
+    await push.sync(output_dir)
+    prefix = f"{live_prefix(JOB_ID, 'agent')}{trial.name}/batches/"
+    assert await store.read(f"{prefix}00000001.jsonl") == original_line
+    reset_object = json.loads(await store.read(f"{prefix}00000002.jsonl"))
+    assert set(reset_object["cursor"]) == set(legacy_cursor)
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase="agent")
+    steps, sequence = await reader.steps(trial.name, after_sequence=0, after_step=0)
+    assert sequence == 2
+    assert [step["message"] for step in steps] == ["the first priced session", "reset"]
 
 
 def test_control_reads_reject_existing_and_racing_hardlinks(

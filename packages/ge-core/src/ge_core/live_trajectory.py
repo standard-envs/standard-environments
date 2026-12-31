@@ -713,12 +713,18 @@ def _batch_append_is_current(descriptor: int, size: int, batch: LiveStepBatch) -
             incoming_cursor.inode,
         )
         if same_source and (
-            incoming_cursor.offset < previous_cursor.offset
-            or incoming_cursor.event_count < previous_cursor.event_count
+            incoming_cursor.generation < previous_cursor.generation
             or (
-                incoming_cursor.offset == previous_cursor.offset
-                and incoming_cursor.checkpoint_sha256
-                != previous_cursor.checkpoint_sha256
+                incoming_cursor.generation == previous_cursor.generation
+                and (
+                    incoming_cursor.offset < previous_cursor.offset
+                    or incoming_cursor.event_count < previous_cursor.event_count
+                    or (
+                        incoming_cursor.offset == previous_cursor.offset
+                        and incoming_cursor.checkpoint_sha256
+                        != previous_cursor.checkpoint_sha256
+                    )
+                )
             )
         ):
             raise ValueError("live trajectory native cursor is stale")

@@ -40,6 +40,7 @@ class LiveTailCursor(BaseModel):
     offset: int
     checkpoint_sha256: str
     event_count: int
+    generation: int = Field(default=0, ge=0, exclude_if=lambda value: value == 0)
 
 
 class LiveStepBatch(BaseModel):
