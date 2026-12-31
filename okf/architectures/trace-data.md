@@ -2204,6 +2204,20 @@ with the same name. Each entry gives the `label` (seat or CLI), nullable `seat`,
 and the estimate and counts above. The span from `started_at` to `last_activity_at`
 runs from the first start to the latest event or end in the group.
 
+**Exposed live metrics (STA-1942).** `read_workflow_run` reads each loaded session's
+stored totals through `live_metrics.totals_through(row.metrics, row.last_batch)`,
+combines valid sessions per run and per agent via `live_metrics.add_totals`, and
+computes display figures via `live_metrics.measures`. When at least one session in the
+run or agent has valid stored totals, `WorkflowRunDetailRead` and `WorkflowAgentRead`
+include `metrics` (`measured_sessions`, `total_sessions`, and `measures` mapping each
+measure name to `{value, source, covered, eligible}`); when no session has valid stored
+totals, `metrics` is omitted. `WorkflowMetricRead.value` keeps unbounded Python integers
+as `int` (`int | float | None`, nonnegative, finite) and `workflow-runs-client.ts` parses
+them with finite-number and `Number.isInteger` checks rather than Zod `.int()` so counts
+above `Number.MAX_SAFE_INTEGER` parse safely. `list_workflow_runs` and
+`list_workflow_lanes` do not select `trace_sessions.metrics` and omit `metrics` on
+`WorkflowRunRead` so list SQL stays free of JSONB reads.
+
 **Lanes (STA-1611, STA-1640).** `GET /workflows/{workflow_id}/lanes` returns `{lanes: [{name, runs, has_open_run, newest}]}`
 for every lane that has a run, from one statement on `trace_runs`, with no limit or cursor. `runs`
 counts the lane's runs. `has_open_run` is true if any run in that workflow and lane has a null
@@ -2822,10 +2836,21 @@ has a known `gateway_cost.cost_usd`. When `gateway_cost` is absent or its `cost_
 `0 < priced_sessions < total_sessions` (using `total_sessions ?? session_count`).
 When run detail supplies a non-empty `agents` array, `WorkflowRunAgents`
 (`workflow-run-agents.tsx`) renders a collapsible `Agents` rollup table below the header
-(columns `Agent`, `Sessions`, `Steps`, `Tokens`, `Duration` via `formatWorkflowTimeSpan`, and
-`Cost` via `formatWorkflowEstimatedCost`; keyed by seat vs seatless CLI plus label) where each
+(columns `Agent`, `Sessions`, `Steps`, `Tokens`, `Net tokens`, `Cache hit`, `Model calls`,
+`Tools / errors`, `Duration` via `formatWorkflowTimeSpan`, and `Cost` via
+`formatWorkflowEstimatedCost`; keyed by seat vs seatless CLI plus label) where each
 agent expands inline to numbered session buttons (`1 of N`, `2 of N`, ...) that select
-`?session=<session_id>`. In `SessionPane`, `SessionChainNav` shows `<label> · Session <k> of <N>`
+`?session=<session_id>`. When `agent.metrics` has `0 < measured_sessions < total_sessions`,
+the `Sessions` cell adds `(<measured> measured)`. Absent metrics or null measure values
+render `—`, `Tools / errors` renders `0` when `tool_calls == 0`, `<calls> / —` when
+`tool_errors.value` is null (such as Codex), `<calls> / <errors>` when fully covered, and
+`<calls> / <errors> (<covered>/<eligible>)` with a hover title when `0 < covered < eligible`;
+`Net tokens` and `Cache hit` show clean formatted values with a neutral hover title when
+`0 < covered < eligible` so split Claude Code replies (2 `model_calls`, 1 `usage_calls`)
+never display error wording. The run header appends non-null `formatWorkflowRunMetricParts`
+segments (`<n> net tokens`, `<pct>% cache hit`, `<n> model call(s)`, tool calls/errors, and
+`<measured> of <total> sessions measured` when partial) after cost when `run.data.metrics`
+is present, attaching matching hover titles to partial usage and tool-error segments. In `SessionPane`, `SessionChainNav` shows `<label> · Session <k> of <N>`
 with `Previous session` and `Next session` buttons whenever the selected session belongs to an
 agent with `session_ids.length > 1`. Stream `state` frames carry no gateway fields, so the
 run page overlays REST session cost props onto `stream.transcript` so a stream frame never
@@ -2835,7 +2860,7 @@ Because `gateway_calls:<user_id>` fires on any `gateway_call_records` statement 
 unrelated gateway calls also cause one event and one read per owned list or open owned run page,
 throttled by `BATCH_SECONDS` (1 s) to at most about one read a second while the tab is visible
 and held while hidden. A response that omits `estimated_cost_usd`, `gateway_cost`,
-`total_sessions`, `priced_sessions`, or `agents` parses cleanly as absent, so a page newer than
+`total_sessions`, `priced_sessions`, `agents`, or `metrics` parses cleanly as absent, so a page newer than
 its API shows the run instead of failing the read.
 
 **End run** is on each open row for the owner, and on the run page for the owner. It posts

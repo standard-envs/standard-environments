@@ -516,10 +516,11 @@ lane is on, and the run stays ended), the
 ATIF and `run.json` save in the workflow's private folder when a run with recorded steps ends
 (STA-1144), and the
 CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.
-Its sessions paragraph (`tasks-agent-traces-live-run-sessions-p`) says the open session's
+Its sessions paragraph (`tasks-agent-traces-live-run-sessions-p`) says the Agents table lists each agent's sessions (with partial measured count), steps, tokens, net tokens, cache hit percentage, model calls, tool calls and errors (dash or partial checked ratio), duration, and estimated cost, and says the open session's
 cost shows in the transcript header, marked estimated, that the server estimates a
 batch that names no cost of its own, that a cost the client sends is shown as sent, and
 that it is left out when a step's model or usage has no price and the client sent none.
+Its live run header (`tasks-agent-traces-live-run-p`) and agents API (`tasks-agent-traces-run-agents`) paragraphs also document run/agent `metrics` (`measured_sessions`, `total_sessions`, `measures`), split Claude Code replies (`2 model_calls`, `1` usage record), and Codex `null` `tool_errors` (STA-1942).
 The gateway paragraph (`tasks-agent-traces-gateway-cost`, STA-1147) explains how owners
 read gateway costs, priced call counts and uncovered estimates through the runs API.
 

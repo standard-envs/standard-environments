@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   formatMeasuredUsage,
+  formatWorkflowCacheHitRate,
   formatWorkflowEstimatedCost,
   formatWorkflowGatewayCost,
+  formatWorkflowModelCalls,
+  formatWorkflowNetTokens,
   formatWorkflowRunCostParts,
   formatWorkflowRunDuration,
+  formatWorkflowRunMetricParts,
   formatWorkflowTimeSpan,
+  formatWorkflowToolErrorCoverageTitle,
+  formatWorkflowToolsSummary,
+  formatWorkflowUsageCoverageTitle,
   leaderboardRetainedCostLabel,
   retainedCostLabel,
   retainedMetricsSchema,
@@ -333,5 +340,113 @@ describe("workflow run duration formatting", () => {
         ended_at: null,
       }),
     ).toBeNull();
+  });
+});
+
+describe("workflow live metrics formatting", () => {
+  const sample = {
+    measured_sessions: 2,
+    total_sessions: 2,
+    measures: {
+      model_calls: { value: 13, source: "live session steps", covered: 13, eligible: 13 },
+      net_tokens: { value: 38500, source: "live session steps", covered: 10, eligible: 13 },
+      cache_hit_rate: { value: 0.7, source: "live session steps", covered: 10, eligible: 13 },
+      tool_calls: { value: 20, source: "live session steps", covered: 20, eligible: 20 },
+      tool_errors: { value: 2, source: "live session steps", covered: 20, eligible: 20 },
+    },
+  };
+
+  it("formats net tokens, cache hit rate, model calls, and tool calls/errors cleanly", () => {
+    expect(formatWorkflowNetTokens(sample)).toBe("38,500");
+    expect(formatWorkflowCacheHitRate(sample)).toBe("70%");
+    expect(formatWorkflowModelCalls(sample)).toBe("13");
+    expect(formatWorkflowToolsSummary(sample)).toBe("20 / 2");
+    expect(formatWorkflowUsageCoverageTitle(sample, "net_tokens")).toBe(
+      "Based on 10 usage records across 13 model calls",
+    );
+    expect(formatWorkflowToolErrorCoverageTitle(sample)).toBeUndefined();
+    expect(formatWorkflowRunMetricParts(sample)).toEqual([
+      { text: "38,500 net tokens", title: "Based on 10 usage records across 13 model calls" },
+      { text: "70% cache hit", title: "Based on 10 usage records across 13 model calls" },
+      { text: "13 model calls" },
+      { text: "20 tools (2 errors)" },
+    ]);
+  });
+
+  it("handles zero counts, singular labels, unknown Codex tool errors, partial coverage, and absent metrics", () => {
+    expect(formatWorkflowNetTokens(null)).toBeNull();
+    expect(formatWorkflowCacheHitRate(undefined)).toBeNull();
+    expect(formatWorkflowModelCalls(null)).toBeNull();
+    expect(formatWorkflowToolsSummary(null)).toBeNull();
+    expect(formatWorkflowRunMetricParts(null)).toEqual([]);
+
+    const zeroAndSingle = {
+      measured_sessions: 1,
+      total_sessions: 1,
+      measures: {
+        model_calls: { value: 1, source: "live session steps", covered: 1, eligible: 1 },
+        net_tokens: { value: 0, source: "live session steps", covered: 1, eligible: 1 },
+        cache_hit_rate: { value: 0, source: "live session steps", covered: 1, eligible: 1 },
+        tool_calls: { value: 0, source: "live session steps", covered: 0, eligible: 0 },
+        tool_errors: { value: 0, source: "live session steps", covered: 0, eligible: 0 },
+      },
+    };
+    expect(formatWorkflowNetTokens(zeroAndSingle)).toBe("0");
+    expect(formatWorkflowCacheHitRate(zeroAndSingle)).toBe("0%");
+    expect(formatWorkflowToolsSummary(zeroAndSingle)).toBe("0");
+    expect(formatWorkflowUsageCoverageTitle(zeroAndSingle, "net_tokens")).toBeUndefined();
+    expect(formatWorkflowRunMetricParts(zeroAndSingle)).toEqual([
+      { text: "0 net tokens" },
+      { text: "0% cache hit" },
+      { text: "1 model call" },
+      { text: "0 tools" },
+    ]);
+
+    const codexUnknown = {
+      measured_sessions: 1,
+      total_sessions: 3,
+      measures: {
+        model_calls: { value: 4, source: "live session steps", covered: 4, eligible: 4 },
+        net_tokens: { value: 1e20, source: "live session steps", covered: 4, eligible: 4 },
+        cache_hit_rate: { value: null, source: "live session steps", covered: 0, eligible: 0 },
+        tool_calls: { value: 15, source: "live session steps", covered: 15, eligible: 15 },
+        tool_errors: { value: null, source: "live session steps", covered: 0, eligible: 15 },
+      },
+    };
+    expect(formatWorkflowNetTokens(codexUnknown)).toBe((1e20).toLocaleString("en-US"));
+    expect(formatWorkflowCacheHitRate(codexUnknown)).toBeNull();
+    expect(formatWorkflowToolsSummary(codexUnknown)).toBe("15 / —");
+    expect(formatWorkflowRunMetricParts(codexUnknown)).toEqual([
+      { text: `${(1e20).toLocaleString("en-US")} net tokens` },
+      { text: "4 model calls" },
+      { text: "15 tools (errors —)" },
+      { text: "1 of 3 sessions measured" },
+    ]);
+
+    const partialTools = {
+      measured_sessions: 2,
+      total_sessions: 2,
+      measures: {
+        model_calls: { value: 2, source: "live session steps", covered: 2, eligible: 2 },
+        net_tokens: { value: 500, source: "live session steps", covered: 1, eligible: 2 },
+        cache_hit_rate: { value: 0.753, source: "live session steps", covered: 1, eligible: 2 },
+        tool_calls: { value: 10, source: "live session steps", covered: 10, eligible: 10 },
+        tool_errors: { value: 1, source: "live session steps", covered: 6, eligible: 10 },
+      },
+    };
+    expect(formatWorkflowCacheHitRate(partialTools)).toBe("75.3%");
+    expect(formatWorkflowToolsSummary(partialTools)).toBe("10 / 1 (6/10)");
+    expect(formatWorkflowUsageCoverageTitle(partialTools, "net_tokens")).toBe(
+      "Based on 1 usage record across 2 model calls",
+    );
+    expect(formatWorkflowToolErrorCoverageTitle(partialTools)).toBe(
+      "6 of 10 tool calls reported error status",
+    );
+    expect(formatWorkflowRunMetricParts(partialTools)).toEqual([
+      { text: "500 net tokens", title: "Based on 1 usage record across 2 model calls" },
+      { text: "75.3% cache hit", title: "Based on 1 usage record across 2 model calls" },
+      { text: "2 model calls" },
+      { text: "10 tools (1 error, 6/10 checked)", title: "6 of 10 tool calls reported error status" },
+    ]);
   });
 });

@@ -85,6 +85,47 @@ describe("workflow run client", () => {
     expect(legacy.agents).toBeUndefined();
   });
 
+  it("parses optional live metrics on run detail and agents including integers above MAX_SAFE_INTEGER", async () => {
+    const huge = 1e20;
+    const metrics = {
+      measured_sessions: 2,
+      total_sessions: 3,
+      measures: {
+        model_calls: { value: 13, source: "live session steps", covered: 13, eligible: 13 },
+        net_tokens: { value: huge, source: "live session steps", covered: huge, eligible: huge },
+        cache_hit_rate: { value: 0.7, source: "live session steps", covered: 10, eligible: 13 },
+        tool_calls: { value: 15, source: "live session steps", covered: 15, eligible: 15 },
+        tool_errors: { value: null, source: "live session steps", covered: 0, eligible: 15 },
+      },
+    };
+    const detail = makeRun({
+      metrics,
+      agents: [makeAgent({ metrics }), makeAgent({ label: "legacy", seat: "legacy" })],
+    });
+    const badFractionalCoverage = {
+      ...detail,
+      metrics: {
+        ...metrics,
+        measures: {
+          ...metrics.measures,
+          model_calls: { value: 1, source: "live session steps", covered: 1.5, eligible: 2 },
+        },
+      },
+    };
+
+    const fetchMock = vi.fn<(url: string) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json(detail, { status: 200 }))
+      .mockResolvedValueOnce(Response.json(badFractionalCoverage, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const parsed = await fetchWorkflowRun(WORKFLOW_ID, RUN_ID);
+    expect(parsed.metrics).toEqual(metrics);
+    expect(parsed.agents?.[0]?.metrics).toEqual(metrics);
+    expect(parsed.agents?.[1]?.metrics).toBeUndefined();
+
+    await expect(fetchWorkflowRun(WORKFLOW_ID, RUN_ID)).rejects.toThrow();
+  });
+
   // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
   it.each([true, false])("asks for the next page of runs with its cursor (URLSearchParams.size: %s)", /** Asks for the next page with its cursor whether or not URLSearchParams.size exists. */ async (sized) => {
     const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;

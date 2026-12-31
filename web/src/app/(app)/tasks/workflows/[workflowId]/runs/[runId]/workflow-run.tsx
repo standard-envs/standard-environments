@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { Transcript } from "@/contracts";
 import { Chip } from "@/components/ui/chip";
@@ -32,6 +32,7 @@ import {
   formatWorkflowGatewayCost,
   formatWorkflowRunCostParts,
   formatWorkflowRunDuration,
+  formatWorkflowRunMetricParts,
 } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
@@ -313,6 +314,12 @@ function WorkflowRunBody({
               ? ` · ${run.data.total_tokens.toLocaleString()} tokens`
               : ""}
             {formatWorkflowRunCostParts(run.data).map((part) => ` · ${part}`).join("")}
+            {formatWorkflowRunMetricParts(run.data.metrics).map((part) => (
+              <Fragment key={part.text}>
+                {" · "}
+                {part.title !== undefined ? <span title={part.title}>{part.text}</span> : part.text}
+              </Fragment>
+            ))}
             {duration !== null ? ` · ${duration}` : ""}
             {" · "}
             {run.data.ended_at

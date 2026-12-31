@@ -359,6 +359,7 @@ def test_tasks_guide_describes_live_workflow_run_page():
     sessions = _inline(
         _block("tasks", "tasks-agent-traces-live-run-sessions-p")["content"]
     )
+    agents = _inline(_block("tasks", "tasks-agent-traces-run-agents")["content"])
     stream = _inline(_block("tasks", "tasks-agent-traces-live-run-stream-p")["content"])
     assert "/tasks/workflows/<workflowId>/runs/<runId>" in run
     assert "Loading workflow run…" in run
@@ -366,10 +367,19 @@ def test_tasks_guide_describes_live_workflow_run_page():
     assert "Could not load this workflow run." in run
     assert "its length (from start to end, or to its last event while open)" in run
     assert "(<priced> of <total> sessions priced)" in run
+    assert "<measured> of <total> sessions measured" in run
     assert "Agents table above the transcript" in sessions
+    assert (
+        "net tokens, cache hit percentage, model calls, tool calls and errors"
+        in sessions
+    )
+    assert "(<measured> measured)" in sessions
     assert "Previous session and Next session buttons" in sessions
     assert "?session=<session_id>" in sessions
     assert "later run updates do not switch your selected lane" in sessions
+    assert "measured_sessions, total_sessions, and measures" in agents
+    assert "two model_calls and one usage record" in agents
+    assert "Codex omits tool exit codes" in agents
     assert "once it finishes and is stored, not token by token" in stream
     assert "rows. Click + context" in stream
     assert (

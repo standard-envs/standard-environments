@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import NamedTuple
+from functools import reduce
+from typing import Annotated, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -22,6 +24,7 @@ from ge_api.db.tables import (
     TraceSession,
     TraceSource,
 )
+from ge_api.services import live_metrics
 from ge_api.services.traces import (
     TraceNotFound,
     opens_workflow,
@@ -55,6 +58,27 @@ class WorkflowRunGatewayCost(WorkflowGatewayCost):
     unmatched_estimated_cost_usd: float | None
 
 
+class WorkflowMetricRead(BaseModel):
+    """One live metric figure with its observed versus eligible coverage."""
+
+    value: (
+        Annotated[int, Field(ge=0)]
+        | Annotated[float, Field(ge=0, allow_inf_nan=False)]
+        | None
+    )
+    source: str
+    covered: int = Field(ge=0)
+    eligible: int = Field(ge=0)
+
+
+class WorkflowMetricsRead(BaseModel):
+    """Summed live session metrics and how many sessions contributed."""
+
+    measured_sessions: int = Field(ge=0)
+    total_sessions: int = Field(ge=0)
+    measures: dict[str, WorkflowMetricRead]
+
+
 class WorkflowSessionTotals(BaseModel):
     """Usage and the number of sessions contributing to the estimate."""
 
@@ -73,6 +97,9 @@ class WorkflowAgentRead(WorkflowSessionTotals):
     session_ids: list[UUID]
     started_at: datetime
     last_activity_at: datetime
+    metrics: WorkflowMetricsRead | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class WorkflowRunRead(WorkflowSessionTotals):
@@ -145,6 +172,9 @@ class WorkflowRunDetailRead(WorkflowRunRead):
 
     sessions: list[WorkflowSessionRead]
     agents: list[WorkflowAgentRead]
+    metrics: WorkflowMetricsRead | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -567,19 +597,47 @@ def _session_totals(sessions: list[WorkflowSessionRead]) -> WorkflowSessionTotal
     )
 
 
-def _agent_reads(sessions: list[WorkflowSessionRead]) -> list[WorkflowAgentRead]:
+def _live_metrics(rows: Sequence[TraceSession]) -> WorkflowMetricsRead | None:
+    """Sum stored metrics for sessions matching `last_batch`, or None if none do."""
+    valid = [
+        totals
+        for row in rows
+        if (totals := live_metrics.totals_through(row.metrics, row.last_batch))
+        is not None
+    ]
+    if not valid:
+        return None
+    # Review note (STA-1942): add_totals intentionally drops counters absent from any
+    # session so partial-schema counters never read as whole totals (ADR-0079).
+    combined = reduce(live_metrics.add_totals, valid)
+    return WorkflowMetricsRead(
+        measured_sessions=len(valid),
+        total_sessions=len(rows),
+        measures={
+            key: WorkflowMetricRead.model_validate(item)
+            for key, item in live_metrics.measures(combined).items()
+        },
+    )
+
+
+def _agent_reads(
+    sessions: list[WorkflowSessionRead], rows: Sequence[TraceSession]
+) -> list[WorkflowAgentRead]:
     """Keep session order and separate seats from CLIs with the same name."""
-    groups: dict[tuple[str | None, str], list[WorkflowSessionRead]] = defaultdict(list)
-    for session in sessions:
-        groups[session.seat, session.seat or session.cli].append(session)
+    groups: dict[
+        tuple[str | None, str], list[tuple[WorkflowSessionRead, TraceSession]]
+    ] = defaultdict(list)
+    for session, row in zip(sessions, rows, strict=True):
+        groups[session.seat, session.seat or session.cli].append((session, row))
     return [
         WorkflowAgentRead(
             label=label,
             seat=seat,
-            session_ids=[s.session_id for s in chain],
-            started_at=chain[0].started_at,
-            last_activity_at=max(map(_last_activity, chain)),
-            **_session_totals(chain).model_dump(),
+            session_ids=[s.session_id for s, _ in chain],
+            started_at=chain[0][0].started_at,
+            last_activity_at=max(_last_activity(s) for s, _ in chain),
+            metrics=_live_metrics([row for _, row in chain]),
+            **_session_totals([s for s, _ in chain]).model_dump(),
         )
         for (seat, label), chain in groups.items()
     ]
@@ -641,7 +699,8 @@ async def read_workflow_run(
             gateway_cost=gateway.runs.get(run_id),
         ).model_dump(),
         sessions=sessions,
-        agents=_agent_reads(sessions),
+        agents=_agent_reads(sessions, rows),
+        metrics=_live_metrics(rows),
     )
 
 

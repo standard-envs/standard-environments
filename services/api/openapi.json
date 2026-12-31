@@ -40895,6 +40895,16 @@
             "title": "Last Activity At",
             "type": "string"
           },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "priced_sessions": {
             "title": "Priced Sessions",
             "type": "integer"
@@ -41475,6 +41485,78 @@
         "title": "WorkflowLanesRead",
         "type": "object"
       },
+      "WorkflowMetricRead": {
+        "description": "One live metric figure with its observed versus eligible coverage.",
+        "properties": {
+          "covered": {
+            "minimum": 0.0,
+            "title": "Covered",
+            "type": "integer"
+          },
+          "eligible": {
+            "minimum": 0.0,
+            "title": "Eligible",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "source",
+          "covered",
+          "eligible"
+        ],
+        "title": "WorkflowMetricRead",
+        "type": "object"
+      },
+      "WorkflowMetricsRead": {
+        "description": "Summed live session metrics and how many sessions contributed.",
+        "properties": {
+          "measured_sessions": {
+            "minimum": 0.0,
+            "title": "Measured Sessions",
+            "type": "integer"
+          },
+          "measures": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowMetricRead"
+            },
+            "title": "Measures",
+            "type": "object"
+          },
+          "total_sessions": {
+            "minimum": 0.0,
+            "title": "Total Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "measured_sessions",
+          "total_sessions",
+          "measures"
+        ],
+        "title": "WorkflowMetricsRead",
+        "type": "object"
+      },
       "WorkflowRefinementRead": {
         "description": "The explicit repository links for the workflow and its lanes.",
         "properties": {
@@ -41617,6 +41699,16 @@
             "format": "date-time",
             "title": "Last Event At",
             "type": "string"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",

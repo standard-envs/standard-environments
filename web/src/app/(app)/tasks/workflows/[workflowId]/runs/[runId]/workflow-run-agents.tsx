@@ -5,8 +5,14 @@ import { Fragment, useId, useMemo, useState } from "react";
 import { Chip } from "@/components/ui/chip";
 import type { WorkflowAgent, WorkflowSession } from "@/data/workflow-runs-client";
 import {
+  formatWorkflowCacheHitRate,
   formatWorkflowEstimatedCost,
+  formatWorkflowModelCalls,
+  formatWorkflowNetTokens,
   formatWorkflowTimeSpan,
+  formatWorkflowToolErrorCoverageTitle,
+  formatWorkflowToolsSummary,
+  formatWorkflowUsageCoverageTitle,
 } from "@/lib/retained-metrics";
 
 /** Build a stable row key separating seats from seatless CLIs with the same name. */
@@ -59,6 +65,10 @@ export function WorkflowRunAgents({
                 <th>Sessions</th>
                 <th>Steps</th>
                 <th>Tokens</th>
+                <th>Net tokens</th>
+                <th>Cache hit</th>
+                <th>Model calls</th>
+                <th>Tools / errors</th>
                 <th>Duration</th>
                 <th>Cost</th>
               </tr>
@@ -75,6 +85,17 @@ export function WorkflowRunAgents({
                   agent.priced_sessions,
                   agent.total_sessions,
                 );
+                const measuredSessions =
+                  agent.metrics !== null &&
+                  agent.metrics !== undefined &&
+                  agent.metrics.measured_sessions > 0 &&
+                  agent.metrics.measured_sessions < agent.metrics.total_sessions
+                    ? agent.metrics.measured_sessions
+                    : null;
+                const netTokens = formatWorkflowNetTokens(agent.metrics);
+                const cacheHit = formatWorkflowCacheHitRate(agent.metrics);
+                const modelCalls = formatWorkflowModelCalls(agent.metrics);
+                const tools = formatWorkflowToolsSummary(agent.metrics);
                 const panelId = `${baseId}-agent-${agentIndex}`;
                 return (
                   <Fragment key={key}>
@@ -95,17 +116,40 @@ export function WorkflowRunAgents({
                           <span className="font-medium text-text">{agent.label}</span>
                         )}
                       </td>
-                      <td className="tabular-nums">{agent.total_sessions}</td>
+                      <td className="tabular-nums">
+                        {measuredSessions !== null
+                          ? `${agent.total_sessions} (${measuredSessions} measured)`
+                          : agent.total_sessions}
+                      </td>
                       <td className="tabular-nums">{agent.step_count.toLocaleString()}</td>
                       <td className="tabular-nums">
                         {agent.total_tokens !== null ? agent.total_tokens.toLocaleString() : "—"}
+                      </td>
+                      <td
+                        className="tabular-nums"
+                        title={formatWorkflowUsageCoverageTitle(agent.metrics, "net_tokens")}
+                      >
+                        {netTokens ?? "—"}
+                      </td>
+                      <td
+                        className="tabular-nums"
+                        title={formatWorkflowUsageCoverageTitle(agent.metrics, "cache_hit_rate")}
+                      >
+                        {cacheHit ?? "—"}
+                      </td>
+                      <td className="tabular-nums">{modelCalls ?? "—"}</td>
+                      <td
+                        className="tabular-nums"
+                        title={formatWorkflowToolErrorCoverageTitle(agent.metrics)}
+                      >
+                        {tools ?? "—"}
                       </td>
                       <td className="tabular-nums">{duration ?? "—"}</td>
                       <td className="tabular-nums">{cost ?? "—"}</td>
                     </tr>
                     {expanded && agent.session_ids.length > 0 ? (
                       <tr id={panelId} className="bg-elev/30">
-                        <td colSpan={6} className="!py-1.5 !pl-5">
+                        <td colSpan={10} className="!py-1.5 !pl-5">
                           <ul
                             aria-label={`${agent.label} sessions`}
                             className="flex flex-wrap items-center gap-1.5"
