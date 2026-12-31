@@ -2216,7 +2216,7 @@ as `int` (`int | float | None`, nonnegative, finite) and `workflow-runs-client.t
 them with finite-number and `Number.isInteger` checks rather than Zod `.int()` so counts
 above `Number.MAX_SAFE_INTEGER` parse safely. `list_workflow_runs` and
 `list_workflow_lanes` do not select `trace_sessions.metrics` and omit `metrics` on
-`WorkflowRunRead` so list SQL stays free of JSONB reads.
+`WorkflowRunRead`. Both lists read `trace_runs.outcomes` from the run row.
 
 **Lanes (STA-1611, STA-1640).** `GET /workflows/{workflow_id}/lanes` returns `{lanes: [{name, runs, has_open_run, newest}]}`
 for every lane that has a run, from one statement on `trace_runs`, with no limit or cursor. `runs`
@@ -2533,7 +2533,9 @@ rules for the sender:
 whole-run end with or without the event. A session-only end rejects a report.
 The API treats `outcomes: null` like an omitted field, including on a session close.
 `se workflow done --outcomes '<JSON>'` takes the report itself. A deferred end
-keeps the report by run name on its lead until that pending end clears.
+keeps the report by run name on its lead until that pending end clears. A retry
+reads the saved report under the lead's send lock even after a cut starts a
+new run in the same lane. The retry leaves the new run's state alone.
 
 The object has `counts` and `seats`. Counts are nonnegative integers named
 `outcome`, `round`, `finding`, `reopen`, `regression`, `mistake` and `wrong`.

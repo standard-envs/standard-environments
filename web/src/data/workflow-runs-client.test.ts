@@ -34,8 +34,8 @@ afterEach(() => {
 });
 
 describe("workflow run client", () => {
-  it("keeps run outcomes and seat counts in list responses", async () => {
-    const counts = { outcome: 2, round: 4, finding: 1, reopen: 0, regression: 0, mistake: 0, wrong: 0 };
+  it.each([2, 2 ** 53])("keeps %s outcomes and seat counts in list responses", async (outcome) => {
+    const counts = { outcome, round: 4, finding: 1, reopen: 0, regression: 0, mistake: 0, wrong: 0 };
     const outcomes = { counts, seats: [{ ...counts, seat: "dev", models: ["m"], pr_rounds: 4 }] };
     const runs = [{ ...makeRun(), outcomes }];
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ runs })));

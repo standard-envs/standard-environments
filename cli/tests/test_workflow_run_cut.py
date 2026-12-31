@@ -1116,6 +1116,66 @@ def test_done_preserves_run_outcomes(
         assert platform.ends == [event if retry == "named" else reported, reported]
 
 
+def test_done_retries_the_saved_report_after_a_cut_and_late_child_batch(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retry the old run's report without closing the lead's new run."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    monkeypatch.setattr(time, "time", lambda: 130.0)
+    monkeypatch.setattr(
+        state, "off_periods", lambda project: TracingPeriods((100.0, 110.0))
+    )
+    path.touch()
+    upload(_event(path, "SessionStart"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    counts = dict(
+        outcome=2, round=3, finding=0, reopen=0, regression=0, mistake=0, wrong=0
+    )
+    report = {"counts": counts, "seats": []}
+    runner = CliRunner()
+    done = ["workflow", "done", "--outcomes"]
+    assert runner.invoke(app, [*done, json.dumps(report)]).exit_code == 0
+    assert not platform.runs
+
+    path.write_text(_line("user", "new work", timestamp=_iso_at(140)))
+    upload(_event(path, "UserPromptSubmit", prompt="new work"))
+    child = path.with_suffix("") / "subagents" / "agent-late.jsonl"
+    child.parent.mkdir(parents=True)
+    child.write_text(
+        json.dumps({"type": "progress", "timestamp": _iso_at(120)})
+        + "\n"
+        + _line("user", "late work", timestamp=_iso_at(141))
+    )
+    platform.next_end_status.extend([200, 503])
+    upload(_event(path, "SubagentStop", agent_id="late"))
+    assert not platform.runs[("default", path.stem)]["ended"]
+    before = state.leads(root, WORKFLOW)
+    assert before[0][1]["run"] == f"{path.stem}-2"
+    assert before[0][1]["end_outcomes"][path.stem] == report
+
+    changed = dict(report, counts=dict(counts, round=9))
+    with monkeypatch.context() as retry:
+        retry.setenv("SE_WORKFLOW_RUN", path.stem)
+        retry.setenv("SE_WORKFLOW_LANE", "other")
+        assert runner.invoke(app, [*done, json.dumps(changed)]).exit_code == 0
+        assert platform.ends[-1]["lane"] == "other"
+        assert platform.ends[-1]["outcomes"] == changed
+        retry.setenv("SE_WORKFLOW_LANE", "default")
+        result = runner.invoke(app, [*done, json.dumps(changed)])
+        assert result.exit_code == 0, result.output
+    assert platform.runs[("default", path.stem)]["ended"]
+    assert platform.ends[-1]["outcomes"] == report
+    assert state.leads(root, WORKFLOW) == before
+    upload(_event(path, "Stop"))
+    after = state.leads(root, WORKFLOW)[0][1]
+    assert path.stem not in after["end_pending"]
+    assert path.stem not in after["end_outcomes"]
+    assert not platform.runs[("default", f"{path.stem}-2")]["ended"]
+
+
 def test_named_run_stays_closed_after_done_and_status_reports_it(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:

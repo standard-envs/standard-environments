@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-const count = z.number().int().nonnegative();
+// Review #5232: like live metrics, counts can exceed MAX_SAFE_INTEGER.
+// JSON numbers can round beyond that point and overflow to Infinity, which fails validation.
+const count = z.number().finite().nonnegative().refine(Number.isInteger, "Expected integer");
 const tally = z.object({
   outcome: count,
   round: count,

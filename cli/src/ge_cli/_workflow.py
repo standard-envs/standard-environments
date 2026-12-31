@@ -613,7 +613,9 @@ def done(
         if target.lane:
             body["lane"] = target.lane
         url = connection.endpoint(auth)
-        with state.locked_leads(target) as (rows, legacy):
+        with state.locked_leads(target) as (rows, legacy, saved):
+            if saved is not None:
+                report = saved
             # Review of 83a291f38, invalid: "a cut between select and lock prints Ended
             # with nothing sent". Only a run already marked `done` is ever cut, so its
             # end was sent then or is saved for the sender to retry.
@@ -629,11 +631,6 @@ def done(
                 typer.echo(auth.redact(f"Ended run {target.run}"))
                 return
             cut_at = time.time()
-            for _, meta in rows:
-                saved = meta.get("end_outcomes", {}).get(target.run)
-                if saved is not None:
-                    report = saved
-                    break
             if report is not None:
                 body["outcomes"] = report
             pending = {}
