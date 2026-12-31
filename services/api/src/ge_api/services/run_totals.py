@@ -29,7 +29,7 @@ from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import public_evaluation_configuration
 from ge_api.services.score_state import family_states
-from ge_api.services.visibility import trial_visible_to
+from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
 from ge_core.ports.identity import Principal
 
 
@@ -77,6 +77,17 @@ class _Tally:
             self.best_reward, self.best_trial_id = top, top_id
 
 
+def _groupable(principal: Principal, public_listing: bool) -> sa.ColumnElement[bool]:
+    """A public trial needs public proof outside its submitter's own task history."""
+    if public_listing:
+        return public_team_score()
+    return sa.or_(
+        Trial.submitted_by.is_not_distinct_from(principal.user_id),
+        ~public_task_trial_clause(),
+        public_team_score(),
+    )
+
+
 async def _configuration_totals(
     session: AsyncSession,
     principal: Principal,
@@ -108,7 +119,8 @@ async def _configuration_totals(
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .where(
             TrialOutcome.eligible,
-            public_team_score() if public_listing else sa.true(),
+            _groupable(principal, public_listing),
+            JobSubmission.purged_at.is_(None),
             # The family names the indexed rows; the version narrows within them.
             sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(families),
             TrialOutcome.task_id == sa.any_(uuid_array(task_ids)),
@@ -260,13 +272,13 @@ async def task_run_totals(
     )
     individual: frozenset[UUID] = frozenset()
     split_configs: dict[UUID, EvaluationConfigurationRead | None] = {}
-    if public_listing and trial_ids:
+    if trial_ids:
         # Keep visible history separate even when no eligible total exists.
         individual = frozenset(
             await session.scalars(
                 sa.select(Trial.trial_id).where(
                     Trial.trial_id == sa.any_(uuid_array(trial_ids)),
-                    ~public_team_score(),
+                    ~_groupable(principal, public_listing),
                 )
             )
         )
@@ -311,6 +323,7 @@ async def task_run_totals(
             for digest in _total_keys(row)
         )
         queued, stale = states.get(task_id, (False, False))
+        listed = {trial for row in page for trial in row.trial_ids}
         result[task_id] = TaskRunTotals(
             configurations=[totals[key] for key in keys if key in totals],
             grade_counts={
@@ -321,7 +334,9 @@ async def task_run_totals(
             },
             scores_updating=queued,
             scores_stale=stale,
-            individual_trials=individual,
-            split_configurations=split_configs,
+            individual_trials=individual.intersection(listed),
+            split_configurations={
+                t: split_configs[t] for t in listed if t in split_configs
+            },
         )
     return result

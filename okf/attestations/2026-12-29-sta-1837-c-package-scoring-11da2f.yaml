@@ -208,3 +208,21 @@
   kind: reread
   status: pass
   method: "Compared the team scoring rules for launcher values with start_sh_grading, start_sh_judge_env, safe_job_env_selectors, team_scoring and evaluate_configuration. Did not reread unrelated sections."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T03:38:42.019096Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited task history, stored outcome and totals passages with run_totals._groupable, task_run_totals, the by-tasks route, run_list_rows._readers and calculate_runs, runs.byFamily, familyTotals and completedRunGroups. Checked the private benchmark exception in leaderboard_groups."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T03:38:42.019096Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited task history, stored outcome and totals passages with run_totals._groupable, task_run_totals, the by-tasks route, run_list_rows._readers and calculate_runs, runs.byFamily, familyTotals and completedRunGroups. Checked the private benchmark exception in leaderboard_groups."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T03:38:42.019096Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited task history, stored outcome and totals passages with run_totals._groupable, task_run_totals, the by-tasks route, run_list_rows._readers and calculate_runs, runs.byFamily, familyTotals and completedRunGroups. Checked the private benchmark exception in leaderboard_groups."

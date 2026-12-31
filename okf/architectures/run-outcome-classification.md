@@ -1781,9 +1781,8 @@ region, sized to its header and first four measured rows, with sticky column
 headers. A revoked grant shows `Graded runs unavailable.` and reads no REST, as
 the Runs list's revoked window does. A run whose stored row has not landed yet joins
 the family when it does, as every Zero run list waits for its row, and the expansion
-reads no REST for it. A purged run is not published to the family, so its outcomes are
-not in these totals; an admin's REST fallback still counts them, while
-`trial_visible_to`'s unpurged predicate hides them from other readers. A fallback continuation shares requests of at most 125 tasks at
+reads no REST for it. Both readers exclude purged jobs from configuration totals,
+including for admins. A fallback continuation shares requests of at most 125 tasks at
 matching offsets, drained serially within the expanded view; loaded rows remain
 available when scrolling upward, and a failed continuation keeps those rows
 visible with a retry action. Refreshes retain the scroll viewport, and a
@@ -3253,6 +3252,14 @@ for package funding. The grading job's selectors take precedence over launcher d
 On a private custom benchmark, a verified launch keeps its setup with any login, unknown
 funding, a shared judge login or an in-place grade. The roster, agent, environment,
 verifier and judge settings must still pass their usual checks.
+
+In a task's graded history, a public team trial needs the same proof as a dataset
+score to count toward another reader's Best grade, Trials and pass@k. This includes
+admins and readers with a share. On every execution lane the trial submitter keeps
+their own eligible result. Without proof, other readers see that grade in its
+own row without pass@k.
+The rule uses `public_task_trial_clause`, so it leaves private trials and import
+comparisons alone. See [stored run rows](run-submission.md) for the reader keys.
 
 Dataset boards (including creator views), live published benchmarks and campaigns require
 `judge.team_public` to be true for a team. The grade must run separately. The agent job

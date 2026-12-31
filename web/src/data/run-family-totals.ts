@@ -10,6 +10,7 @@ import {
 const outcomeSchema = z.object({
   configuration: z.string().nullable().default(null),
   eligible: z.boolean().default(false),
+  individual: z.boolean().default(false),
   graded: z.boolean().default(false),
   solved: z.boolean().nullable().default(false),
   reward: z.number().nullable().default(null),
@@ -87,10 +88,14 @@ function outcomesOf(row: ZeroRunRow): Map<string, Collected> {
 function visibleRun(stored: ZeroRunRow, collected: Map<string, Collected>): Run {
   const run = runFromZeroRow(stored);
   const rewards = { ...run.trialRewards };
+  const individualTrials: string[] = [];
+  const splitConfigurations: Record<string, string | null> = {};
   for (const [trialId, { body }] of collected) {
     if (typeof body.reward === "number") rewards[trialId] = body.reward;
+    if (body.individual && run.trialIds.includes(trialId)) individualTrials.push(trialId);
+    splitConfigurations[trialId] = body.configuration;
   }
-  return { ...run, trialRewards: rewards };
+  return { ...run, trialRewards: rewards, individualTrials, splitConfigurations };
 }
 
 /** The digest an outcome totals under: a hosted run's configuration, or the comparison its listed import counts under. */

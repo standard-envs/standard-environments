@@ -42,6 +42,7 @@ from ge_api.services.board_keys import (
     store_covering_board_keys,
     store_job_board_keys,
 )
+from ge_api.services.dataset_leaderboard import public_team_score
 from ge_api.services.dataset_reads import run_datasets
 from ge_api.services.human_review_results import launch_preferences, regrade_sources
 from ge_api.services.organization_access import shared_organization
@@ -100,7 +101,7 @@ def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 11
+CALCULATION_VERSION = 12
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -802,6 +803,8 @@ async def _trial_outcomes(
                 TrialOutcome.root_trial_id,
                 TrialOutcome.evaluation_config_digest,
                 Trial.evaluation_config,
+                Trial.submitted_by,
+                public_team_score().label("public_team_score"),
                 TrialOutcome.eligible,
                 TrialOutcome.score_reward,
                 TrialOutcome.solved,
@@ -985,24 +988,21 @@ async def calculate_runs(
             held = readers[trial_id]
             grade_keys = grade_readers.get(outcome.root_trial_id, {})
             public = [grade for grade, by in grade_keys.items() if by is None]
-            if held is None:
-                everyone_outcomes[str(trial_id)] = _outcome_body(outcome, public)
             opening = {k for by in grade_keys.values() for k in by or ()}
+            if held is None:
+                body = _outcome_body(outcome, public)
+                everyone_outcomes[str(trial_id)] = body
+                if not outcome.public_team_score:
+                    body.update(eligible=False, individual=True)
+                    if outcome.submitted_by is not None:
+                        held = {f"user:{outcome.submitted_by}"}
             for key in (held or set()) | opening:
-                graded_for = [
-                    g for g, by in grade_keys.items() if by is None or key in by
-                ]
-                if (held is None and len(graded_for) > len(public)) or (
-                    held is not None and key in held
-                ):
-                    entry = _outcome_body(outcome, graded_for)
-                elif held is not None:
-                    # A key that reads a grade but not the trial gets only grade ids,
-                    # which a reader adds to an entry that another key gave it.
-                    opened = [g for g, by in grade_keys.items() if by and key in by]
-                    entry = {"grades": sorted(str(grade) for grade in opened)}
+                opened = [g for g, by in grade_keys.items() if by and key in by]
+                if held and key in held:
+                    entry = _outcome_body(outcome, [*public, *opened])
                 else:
-                    continue
+                    # Grade access adds ids without replacing the trial's eligibility.
+                    entry = {"grades": sorted(str(grade) for grade in opened)}
                 parts.setdefault(key, {}).setdefault("trial_outcomes", {})[
                     str(trial_id)
                 ] = entry

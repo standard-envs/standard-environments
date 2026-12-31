@@ -4866,13 +4866,15 @@ covering the run's `reach`), `row` stores `DERIVED_RUN_FIELDS` from the run's op
 returns: per trial of the run whose stored outcome is filed under the job's own task, its public
 configuration digest, `eligible`, `graded` (a `score_reward`), `solved`, its `display_reward` and
 the grade trial ids of its root run trial (`TrialGrade.run_trial_id`). A trial goes in `row` or in
-its reader keys' parts as its reward does, and each grade trial follows its own `_readers`, so a
-key that reads a grade `row` does not carries the trial again with that grade. A key that reads a
-grade but not its restricted trial gets only `{"grades": [...]}` for it, which adds to an entry
-another key gave and opens no trial alone; a reader merges a trial's entries and unions the grade
-ids. `assemble_run` skips a part that holds nothing but `trial_outcomes`, since it is no share. Zero's `runs.byFamily` folds them into the totals and
-grade counts `POST /runs/by-tasks` computes per request (`run_totals.py`), held equal by
-`test_run_list_outcomes.py` for the run owner and a stranger. A grading job's share keys come
+its reader keys' parts as its reward does. Since calculation version 12, when
+`public_team_score()` rejects an unpurged public trial on any lane, the row keeps
+its reward with `eligible: false` and `individual: true`. The trial submitter's `user:` part
+supplies the original eligibility. Without a submitter there is no override.
+Each grade follows its own `_readers`. A key that adds a grade alone carries
+`{"grades": [...]}`. The browser unions grade IDs without changing eligibility.
+`assemble_run` skips outcome-only parts. Zero's `runs.byFamily` folds the outcomes
+into the totals and grade counts `POST /runs/by-tasks` computes per request
+(`run_totals.py`). A grading job's share keys come
 from `_keys` on that job, and a `live:` share of it is never followed, so a run's parts do not
 change with the batch that stores it (`test_a_runs_outcome_parts_do_not_depend_on_its_batch`, deleted in STA-107). A
 regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
@@ -5013,13 +5015,13 @@ every run. `can_retry_agent` is computed per request for the reader's own runs
 reads no trial and no job total outside the checks over asked runs, because the row holds
 whether a run is graded. After the caller is authenticated a page sends two statements to a
 visitor, three to an operator (four when the page holds their own runs) and six to a signed-in
-account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
-eleven to a signed-in account: those five less the total, one statement that reads the build
-and the asked runs, the two that pin its plan (`plan_as`, below), and the three of
-`task_run_totals` (states, configurations and, when the page has trial ids, grades). A page
-holding a comparable import sends one more, for the import totals. A budget test holds each
-route to these counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
-the row's columns, the order `list_runs` uses.
+account (two for keys, one for live shares, the total, the page, retry access).
+For a nonempty by-tasks batch, `task_run_totals` reads projection states and
+configuration totals. With trial IDs it also reads grade counts and the IDs to show
+individually. For multi-trial runs containing such an ID, one more query reads
+visible trials' configurations. Each page supplies its own `individual_trials`
+and `split_configurations` so the table can regroup the remaining trials by digest.
+A comparable import adds a separate read for import totals.
 
 `GET /runs/active` takes a `cursor` and returns `next_cursor` (`ActiveRunPage`). The cursor
 holds the submit time and job id of the last run the page fetched, taken before the live rule

@@ -6016,7 +6016,7 @@ class TaskRunBatchRequest(BaseModel):
 
 
 class RunConfigurationTotalRead(BaseModel):
-    """One task version's configuration totalled over every run the viewer may see,
+    """One task version's configuration totalled over the viewer's eligible trials,
     keyed by the public digest or import `comparison` the page's run rows carry."""
 
     task_id: UUID
@@ -6040,6 +6040,9 @@ class TaskRunPage(BaseModel):
     offset: int = Field(default=0, ge=0)
     #: Totals for the configurations of this page's runs, from stored outcomes.
     configurations: list[RunConfigurationTotalRead] = Field(default_factory=list)
+    #: Trials shown individually and the per-trial digests for splitting mixed runs.
+    individual_trials: list[UUID] = Field(default_factory=list)
+    split_configurations: dict[UUID, str | None] = Field(default_factory=dict)
     #: Trials on this page graded more than once, by trial id.
     grade_counts: dict[UUID, int] = Field(default_factory=dict)
     #: The task family has changes the score projector has not stored yet.

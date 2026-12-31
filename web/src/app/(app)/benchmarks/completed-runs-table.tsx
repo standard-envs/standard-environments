@@ -197,6 +197,7 @@ function bestLoadedTrial(members: readonly Run[]): { id: string; reward: number 
 
 /** The digest a run is totalled under: its one proven configuration, or its import's comparison. */
 function runDigest(run: Run): string | null {
+  if (run.individualTrials?.length) return null;
   const configs = run.evaluationConfigurations ?? [];
   return configs.length === 1 && !run.evaluationConfigurationUnresolvedCount ? configs[0].digest : importedComparison(run);
 }
@@ -208,10 +209,31 @@ function groupTotal(members: readonly Run[], totals: ReadonlyMap<string, Configu
   return run.taskId && digest ? totals?.get(configurationTotalKey(run.taskId, digest)) : undefined;
 }
 
+/** Keep the configurations and grades of the trials left in a split run. */
+function trialSubset(run: Run, trialIds: string[], individual: boolean): Run {
+  const digests = trialIds.map((id) => run.splitConfigurations?.[id]);
+  const configs = run.evaluationConfigurations?.filter((config) => digests.includes(config.digest)) ?? [];
+  const trialRewards = Object.fromEntries(trialIds.map((id) => [id, run.trialRewards?.[id] ?? null]));
+  return {
+    ...run, trialIds, trialRewards, individualTrials: individual ? trialIds : [],
+    reward: null, humanPreference: undefined, evaluationConfigurations: configs,
+    evaluationConfigurationUnresolvedCount: digests.filter((digest) => !configs.some((c) => c.digest === digest)).length,
+  };
+}
+
 /** Combine only proven matching configurations of the same task version. */
 function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Run[]][] {
   const groups = new Map<string, Run[]>();
-  for (const run of runs) {
+  for (let run of runs) {
+    if (enabled && run.individualTrials?.length) {
+      const individual = new Set(run.individualTrials);
+      for (const id of individual) {
+        groups.set(`trial:${id}`, [run.trialIds.length === 1 ? run : trialSubset(run, [id], true)]);
+      }
+      const remaining = run.trialIds.filter((id) => !individual.has(id));
+      if (!remaining.length) continue;
+      run = trialSubset(run, remaining, false);
+    }
     // The public digest is the configuration the server totals: it carries skill content,
     // frozen sampling and the continuation class, so rows and totals share one identity.
     // Review finding shown invalid: no versionless import needs the executed digest here. The importer
@@ -248,7 +270,7 @@ export function CompletedRunsTable({
   /** The caller supplies scrolling; keep headers visible inside that viewport. */
   scrollContained?: boolean;
   groupRounds?: boolean;
-  /** Server totals per configuration, over every run the viewer may see. */
+  /** Totals per configuration over the viewer's eligible trials. */
   totals?: ReadonlyMap<string, ConfigurationTotal>;
   /** Trials graded more than once, with their grade counts. */
   gradeCounts?: Readonly<Record<string, number>>;
@@ -445,7 +467,7 @@ export function CompletedRunsTable({
                   votes={votesTrial ? { shown: votesShown.has(votesKey), onToggle: () => toggleVotes(votesKey) } : undefined}>{row.imported ? row.status === "failed" ? "error" : importedPoints(row.imported) : row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward><ImportedLabel imported={row.imported} />{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
-                  : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">
+                  : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over the graded trials counted for this configuration.">
                     {total?.passAtK[String(k)] !== undefined ? `${(total.passAtK[String(k)] * 100).toFixed(2)}%` : "—"}
                   </td>)}
                 <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"
