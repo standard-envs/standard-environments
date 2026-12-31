@@ -18,6 +18,7 @@ from ge_api.services.public_score_adapters import (
     ScoreUnit,
     resolve_public_score_adapter,
 )
+from ge_api.services.tau_task_ids import tau_task_id
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,16 @@ class PublicScoreSourceSpec:
         source = self.source()
         object.__setattr__(self, "score_unit", source.score_unit)
         hint = PurePosixPath(self.artifact_path_hint)
-        if not hint.parts or hint.is_absolute() or ".." in hint.parts:
+        root_glob = (
+            self.artifact_path_hint == "."
+            and self.field_map is not None
+            and self.field_map.file_glob is not None
+        )
+        if (
+            (not hint.parts and not root_glob)
+            or hint.is_absolute()
+            or ".." in hint.parts
+        ):
             raise ValueError("artifact_path_hint must be a relative artifact path")
         resolve_public_score_adapter(self.adapter_id).validate_options(
             self.field_map, self.harbor_options
@@ -85,6 +95,11 @@ _HARBOR_TRIAL = (
     "adapters/humanevalfix/harbor_parity/result_harbor_trial1/"
     "python-0__RBHQXpt/result.json"
 )
+_FINANCE_TRIAL = "adapters/financeagent/harbor_parity/trial1"
+_RESEARCH_CODE_JOBS = "adapters/research-code-bench/harbor_parity"
+_SIMPLEQA_TRIAL = (
+    "adapters/simpleqa/harbor_parity/simpleqa-parity-claude-opus4-6-trial1"
+)
 _APPSCI_RESULTS = (
     "scripts/paper_plots/data/results_per_trial_sheet_optimization_enabled_runs.csv"
 )
@@ -100,6 +115,7 @@ _ROBOCODE_REVISION = "7dec3d08af944eed88f8529d030a5e531a21f5b2"
 _WEBARENA_PRO_REVISION = "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0"
 _WHATWORKED_REVISION = "ddb68ea0f59965d2270b0334ed1fb1b4de56dd8c"
 _WILDBENCH_REVISION = "d6b8dcaf377d173d031980f97c16e1a82618c03d"
+_TAU_REVISION = "07264f1d253a618fc20966670eddc44246212916"
 _BIGCODEBENCH_HARD_RESULTS = (
     "adapters/bigcodebench_hard/results_collection/"
     "result_harbor_trial1_2025-12-24__14-21-58.json"
@@ -145,6 +161,28 @@ _ROBOCODE_VARIABLE_ENVS = (
 _WEBARENA_PRO_RESULTS = "metadata/selected.jsonl"
 _WHATWORKED_RESULTS = "results/agent_results.json"
 _WILDBENCH_RESULTS = "eval_results/v2.0625/score.v2/eval=gpt-4o-2024-05-13"
+_SIMPLEQA_TASKS = MappingProxyType(
+    {f"simpleqa-{number}": f"simpleqa-{number:04d}" for number in range(50)}
+)
+_TAU_URL = (
+    "https://huggingface.co/datasets/AgentSuite/"
+    f"tau2-bench-trajectories/tree/{_TAU_REVISION}"
+)
+_TAU_FIELD_MAP = PublicScoreFieldMap(
+    task_id_col="meta.task_id",
+    task_id_from_col="task_name",
+    task_id_from_sep="|",
+    task_id_slug=tau_task_id,
+    model_col="model_path",
+    score_col="eval_result.score",
+    runtime_col="meta.duration_seconds",
+    runtime_unit=RuntimeUnit.SECONDS,
+    skip_missing_task_id=True,
+    file_glob="*.jsonl",
+)
+_FINANCE_TASKS = MappingProxyType(
+    {f"financeagent-{number}": str(number) for number in range(50)}
+)
 # Eligibility uses strings, so select the eight-measurement budget by job ID.
 _WHATWORKED_JOBS = frozenset(
     job
@@ -610,6 +648,80 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 score_scale=ScoreScale(1.0, 10.0),
                 file_glob="*.json",
             ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="tau2-bench-v2",
+            adapter_id="hf_github_per_task",
+            source_url=_TAU_URL,
+            source_revision=_TAU_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=".",
+            notes=(
+                "20 of 30 files carry meta.task_id and cover 278 of 375 tasks. "
+                "The other 10 are skipped. Banking tasks are absent."
+            ),
+            field_map=_TAU_FIELD_MAP,
+        ),
+        PublicScoreSourceSpec(
+            benchmark="tau3-bench",
+            adapter_id="hf_github_per_task",
+            source_url=_TAU_URL,
+            source_revision=_TAU_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=".",
+            notes=(
+                "Reuses tau2-bench-v2 observations for matching task IDs. "
+                "The publications have distinct task UUIDs and digests."
+            ),
+            field_map=_TAU_FIELD_MAP,
+        ),
+        PublicScoreSourceSpec(
+            benchmark="vals-ai/finance-agent-benchmark",
+            adapter_id="harbor_parity",
+            source_url=(
+                "https://huggingface.co/datasets/harborframework/"
+                f"parity-experiments/tree/{_HARBOR_REVISION}/{_FINANCE_TRIAL}"
+            ),
+            source_revision=_HARBOR_REVISION,
+            score_unit=ScoreUnit.BINARY_PASS,
+            artifact_path_hint=_FINANCE_TRIAL,
+            notes=(
+                "50/50 trial1 tasks for openai/gpt-5.2-2025-12-11 with "
+                "agent_execution timing. Maps financeagent-N to N."
+            ),
+            harbor_options=HarborScoreOptions(task_by_trial=_FINANCE_TASKS),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="PatrickHua/ResearchCodeBench",
+            adapter_id="harbor_parity",
+            source_url=(
+                "https://huggingface.co/datasets/harborframework/"
+                f"parity-experiments/tree/{_HARBOR_REVISION}/{_RESEARCH_CODE_JOBS}"
+            ),
+            source_revision=_HARBOR_REVISION,
+            score_unit=ScoreUnit.PASS_RATE,
+            artifact_path_hint=_RESEARCH_CODE_JOBS,
+            notes=(
+                "Six jobs cover 191 of 212 tasks with agent timing. Repeated "
+                "trials are averaged per task and model."
+            ),
+            harbor_options=HarborScoreOptions(nested_jobs=True),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="openai/simpleqa",
+            adapter_id="harbor_parity",
+            source_url=(
+                "https://huggingface.co/datasets/harborframework/"
+                f"parity-experiments/tree/{_HARBOR_REVISION}/{_SIMPLEQA_TRIAL}"
+            ),
+            source_revision=_HARBOR_REVISION,
+            score_unit=ScoreUnit.BINARY_PASS,
+            artifact_path_hint=_SIMPLEQA_TRIAL,
+            notes=(
+                "50 of 4326 tasks (simpleqa-0..49 -> simpleqa-0000..0049) "
+                "for claude-opus-4-6 with agent_execution timing."
+            ),
+            harbor_options=HarborScoreOptions(task_by_trial=_SIMPLEQA_TASKS),
         ),
     )
 )

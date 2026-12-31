@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/sta-1350-scores-wave-4b"
+  at: "2026-12-31T00:13:21.715211Z"
+  kind: reread
+  status: pass
+  method: "Reread Trajectories and Harbor jobs against the five registry entries, root hint validation, tau_task_ids, mapped and Harbor adapter paths, pinned files and current publication membership. Other sections were outside this check."
+  details: "Documented shared tau observations, missing IDs, native Harbor mappings and nested ResearchCodeBench jobs."

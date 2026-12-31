@@ -239,8 +239,8 @@ class PublicScoreResult:
 class PublicScoreFieldMap:
     """Map one upstream row schema to task, model, score and optional timing.
 
-    Valid string task IDs apply prefix, map (with `task_id_from_col`),
-    slugify, then lowercase. Absent map keys pass through.
+    A string task id takes a prefix, then `task_id_slug` or else the map and
+    slugify, then lowercase. `skip_missing_task_id` drops a blank id first.
     """
 
     task_id_col: str
@@ -258,7 +258,9 @@ class PublicScoreFieldMap:
     task_id_from_col: str | None = None
     task_id_from_sep: str | None = None
     task_id_slugify: bool = False
+    task_id_slug: Callable[[str], str | None] | None = None
     task_id_lowercase: bool = False
+    skip_missing_task_id: bool = False
     file_glob: str | None = None
 
     def __post_init__(self) -> None:
@@ -303,11 +305,17 @@ class PublicScoreFieldMap:
             raise ValueError(
                 "task_id_from_col and task_id_from_sep must be set together"
             )
+        if self.task_id_slug is not None and (
+            self.task_id_map is not None or self.task_id_slugify
+        ):
+            raise ValueError("task_id_slug replaces task_id_map and task_id_slugify")
         if self.task_id_from_col is not None:
             _label(self.task_id_from_col, "task_id_from_col")
             _label(self.task_id_from_sep, "task_id_from_sep")
-            if not self.task_id_map:
-                raise ValueError("task_id_from_col requires task_id_map")
+            if not self.task_id_map and self.task_id_slug is None:
+                raise ValueError(
+                    "task_id_from_col requires task_id_map or task_id_slug"
+                )
         if self.task_id_map is None:
             return
         seen: dict[str, str] = {}
@@ -327,6 +335,7 @@ class HarborScoreOptions:
     reward_name: str = "reward"
     model_by_evaluation: Mapping[str, str] = field(default_factory=dict)
     task_by_trial: Mapping[str, str] = field(default_factory=dict)
+    nested_jobs: bool = False
 
 
 type _Row = Mapping[str, object]
@@ -441,7 +450,7 @@ def _resolve_mapped_paths(path: Path, mapping: PublicScoreFieldMap) -> list[Path
 
 
 def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
-    """Apply prefix, map, slugify and case fold to one valid string task id."""
+    """Apply prefix, the slug or map, slugify and case to one string task id."""
     task_id = _value(row, mapping.task_id_col)
     if not (isinstance(task_id, str) and task_id.strip() and "\0" not in task_id):
         return task_id
@@ -452,10 +461,16 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
         extra = _value(row, mapping.task_id_from_col)
         if isinstance(extra, str) and extra.strip() and "\0" not in extra:
             key = f"{task_id}{mapping.task_id_from_sep}{extra}"
-    if mapping.task_id_map is not None and key in mapping.task_id_map:
-        task_id = mapping.task_id_map[key]
-    if mapping.task_id_slugify:
-        task_id = _NON_ALNUM_RE.sub("-", task_id).strip("-")
+    if mapping.task_id_slug is not None:
+        slugged = mapping.task_id_slug(key)
+        if slugged is None:
+            return _UNMAPPED
+        task_id = slugged
+    else:
+        if mapping.task_id_map is not None and key in mapping.task_id_map:
+            task_id = mapping.task_id_map[key]
+        if mapping.task_id_slugify:
+            task_id = _NON_ALNUM_RE.sub("-", task_id).strip("-")
     if mapping.task_id_lowercase:
         task_id = task_id.lower()
     return task_id
@@ -472,6 +487,11 @@ def _mapped_rows(
     """Extract fields from a mapped source and mark ineligible observations."""
     for file_path in _resolve_mapped_paths(path, mapping):
         for row in _file_rows(file_path, mapping.records_key):
+            if mapping.skip_missing_task_id and _missing(
+                _value(row, mapping.task_id_col)
+            ):
+                yield None
+                continue
             if mapping.eligibility_col is not None:
                 eligibility = _value(row, mapping.eligibility_col)
                 if (
@@ -487,6 +507,9 @@ def _mapped_rows(
                 yield None
                 continue
             task_id = _transform_task_id(row, mapping)
+            if task_id is _UNMAPPED:
+                yield None
+                continue
             yield _ScoreRow(
                 task_id,
                 _value(row, mapping.model_col),
@@ -498,6 +521,7 @@ def _mapped_rows(
 
 
 _HARBOR_TIMING_FIELD = "agent_execution"
+_UNMAPPED = object()
 
 
 def _harbor_runtime(row: _Row) -> float | None:
@@ -515,7 +539,9 @@ def _harbor_runtime(row: _Row) -> float | None:
         raise ValueError("agent_execution requires compatible ISO timestamps") from exc
 
 
-def _harbor_trial(row: _Row, reward_name: str) -> _ScoreRow | None:
+def _harbor_trial(
+    row: _Row, reward_name: str, options: HarborScoreOptions
+) -> _ScoreRow | None:
     """Extract the recorded model, verifier reward and measured agent duration."""
     if row.get("reward_valid") is False:
         return None
@@ -547,8 +573,11 @@ def _harbor_trial(row: _Row, reward_name: str) -> _ScoreRow | None:
         provider = _value(row, "agent_info.model_info.provider")
         if isinstance(model, str) and isinstance(provider, str) and provider:
             model = f"{provider}/{model}"
+    task = row.get("task_name")
+    if isinstance(task, str):
+        task = options.task_by_trial.get(task, task)
     return _ScoreRow(
-        row.get("task_name"),
+        task,
         model,
         score,
         _harbor_runtime(row) if not _missing(score) else None,
@@ -589,7 +618,8 @@ def _harbor_rows(
     options = harbor or HarborScoreOptions()
     reward_name = _label(options.reward_name, "reward_name")
     if path.is_dir():
-        trials = sorted(path.glob("*/result.json"))
+        pattern = "*/*/result.json" if options.nested_jobs else "*/result.json"
+        trials = sorted(path.glob(pattern))
         for file in trials or [path / "result.json"]:
             yield from _harbor_rows(file, options)
         return
@@ -597,11 +627,13 @@ def _harbor_rows(
         trials_data = row.get("trial_results")
         if trials_data is not None and trials_data != []:
             for trial in _array(trials_data, "trial_results"):
-                yield _harbor_trial(_object(trial, "trial result"), reward_name)
+                yield _harbor_trial(
+                    _object(trial, "trial result"), reward_name, options
+                )
         elif "stats" in row:
             yield from _harbor_summary(row, options)
         elif "task_name" in row:
-            yield _harbor_trial(row, reward_name)
+            yield _harbor_trial(row, reward_name, options)
         else:
             raise ValueError("expected a structured Harbor job or trial result")
 

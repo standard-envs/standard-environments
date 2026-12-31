@@ -10,6 +10,7 @@ covers:
   - "services/api/src/ge_api/services/public_score_adapters.py"
   - "services/api/tests/test_public_score_adapters.py"
   - "services/api/src/ge_api/services/public_score_registry.py"
+  - "services/api/src/ge_api/services/tau_task_ids.py"
   - "services/api/tests/test_public_score_registry.py"
   - "services/api/src/ge_api/services/public_score_extract.py"
   - "services/api/src/ge_api/cli.py"
@@ -148,12 +149,35 @@ Two more general single-file sources are registered from full pinned artifacts:
   tasks), using `score` (`normalized_0_1`) for single model
   `minimax/minimax-m3` and `durationMs` in milliseconds.
 
-`tau2-bench-v2`, `tau3-bench`, `vals-ai/finance-agent-benchmark`, and
-`openai/simpleqa` are deferred from Wave 4: `tau2`/`tau3` match 201/278 IDs
-via slugify+lowercase while 77 long telecom IDs truncate at 85-86 characters
-plus `-` and `sha1(raw_without_telecom_prefix)[:8]`, and `finance-agent` /
-`simpleqa` summary JSON aliases include random 7-character Harbor suffixes
-without runtimes while `_harbor_trial` does not apply `task_by_trial`.
+### Trajectories and Harbor jobs
+
+`tau2-bench-v2` and `tau3-bench` use the same observations from the root
+`*.jsonl` files of `AgentSuite/tau2-bench-trajectories` at
+`07264f1d253a618fc20966670eddc44246212916`. A source with a file glob
+can use `.` as its artifact hint for the repository root. The adapter reads
+`eval_result.score` as a pass rate by `model_path` and measures runtime
+from `meta.duration_seconds`. Twenty of 30 model files include `meta.task_id`.
+The other ten omit it, so `skip_missing_task_id` excludes their rows.
+
+The field map joins the raw task ID to the domain in `task_name` for
+`task_id_slug`. The tau mapper accepts airline, retail and telecom. It
+lowercases the domain and ID, replaces runs outside `a-z0-9` with hyphens
+and trims edge hyphens. For slugs longer than 96 characters it takes the
+first 86, strips trailing hyphens and appends a hyphen and the first eight
+hex digits of the raw ID's SHA-1. The 278 matched tasks exclude the 97
+banking tasks. The two publications have distinct task UUIDs and digests.
+
+Three sources use `agent_execution` timing from `harborframework/parity-experiments`
+at `9e2aebde419579e58d7183136184b0071faac3a3`. Native trials apply
+`task_by_trial` to the recorded task name and keep unmapped names.
+
+- `vals-ai/finance-agent-benchmark` reads `trial1`, mapping
+  `financeagent-0..49` to `0..49` for 50 of 50 tasks.
+- `PatrickHua/ResearchCodeBench` sets `nested_jobs` to read
+  `*/*/result.json` under `adapters/research-code-bench/harbor_parity`.
+  Six jobs cover 191 of 212 tasks. Repeated trials average per task and model.
+- `openai/simpleqa` reads `simpleqa-parity-claude-opus4-6-trial1`, mapping
+  `simpleqa-0..49` to `simpleqa-0000..0049` for 50 of 4,326 tasks.
 
 `goldibench` (`episodes_paper.parquet`) is skipped: its `task_id` values
 (`b000`, ...) collide across apps and levels against canonical IDs

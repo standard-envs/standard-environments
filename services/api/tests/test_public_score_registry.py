@@ -8,6 +8,7 @@ import pytest
 
 from ge_api.services.public_score_extract import extract_public_scores
 from ge_api.services.public_score_registry import get_public_score_source
+from ge_api.services.tau_task_ids import tau_task_id
 
 
 def test_otel_bench_extracts_pass_rate_and_median_runtime(tmp_path: Path) -> None:
@@ -375,6 +376,36 @@ def test_wildbench_combines_model_files_and_scales_wb_scores(tmp_path: Path) -> 
     assert json.loads(export.report_json)["multi_model_task_count"] == 1
 
 
+def test_a_mapped_task_id_is_still_slugified(tmp_path: Path) -> None:
+    """Slugify the value returned by task_id_map."""
+    from ge_api.services.public_score_adapters import PublicScoreFieldMap, ScoreUnit
+    from ge_api.services.public_score_registry import PublicScoreSourceSpec
+
+    spec = PublicScoreSourceSpec(
+        benchmark="example",
+        adapter_id="hf_github_per_task",
+        source_url="https://example.com/" + "a" * 40 + "/rows.jsonl",
+        source_revision="a" * 40,
+        score_unit=ScoreUnit.PASS_RATE,
+        artifact_path_hint="rows.jsonl",
+        notes="A mapped value is slugified.",
+        field_map=PublicScoreFieldMap(
+            task_id_col="task",
+            model_col="model",
+            score_col="score",
+            task_id_map={"A": "Some Value"},
+            task_id_slugify=True,
+        ),
+    )
+    artifact = tmp_path / "rows.jsonl"
+    artifact.write_text(
+        json.dumps({"task": "A", "model": "m", "score": 1}) + "\n", encoding="utf-8"
+    )
+    export = extract_public_scores(spec, artifact)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "Some-Value"
+
+
 def test_automationbench_slugifies_task_names_and_keeps_binary_pass(
     tmp_path: Path,
 ) -> None:
@@ -448,3 +479,198 @@ def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
     assert record["runtime_field_name"] == "durationMs"
     assert record["runtime_unit"] == "milliseconds"
     assert report["excluded_rows"] == 2
+
+
+def _harbor_trial(task: str, model: str, reward: float) -> str:
+    """Build a Harbor trial with a one-second agent execution."""
+    return json.dumps(
+        {
+            "task_name": task,
+            "config": {"agent": {"model_name": model}},
+            "verifier_result": {"rewards": {"reward": reward}},
+            "agent_execution": {
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "finished_at": "2026-01-01T00:00:01+00:00",
+            },
+        }
+    )
+
+
+def test_tau_slug_hashes_the_long_telecom_ids() -> None:
+    """Keep a short id whole and suffix a long one with the raw id's sha1."""
+    assert tau_task_id("0|airline") == "airline-0"
+    long_id = (
+        "[mms_issue]airplane_mode_on|bad_network_preference|bad_wifi_calling|"
+        "break_apn_mms_setting|break_app_both_permissions|data_mode_off|"
+        "data_usage_exceeded|unseat_sim_card|"
+        "user_abroad_roaming_disabled_on[PERSONA:Hard]"
+    )
+    slug = tau_task_id(long_id + "|telecom")
+    assert slug is not None and slug.endswith("-c80b3b90")
+
+
+def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
+    """Map meta.task_id plus the domain, and skip a row that omits the id."""
+    artifact = tmp_path
+    row = {
+        "task_name": "airline",
+        "meta": {"task_id": "0", "duration_seconds": 12.5},
+        "model_path": "org/model-a",
+        "eval_result": {"score": 1.0},
+    }
+    (artifact / "a.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    row["model_path"] = "org/model-b"
+    row["eval_result"] = {"score": 0.0}
+    row["meta"] = {"id": 0, "duration_seconds": 9.0}
+    (artifact / "b.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    spec = get_public_score_source("tau2-bench-v2")
+    assert spec.artifact_path_hint == "."
+    export = extract_public_scores(spec, artifact / spec.artifact_path_hint)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "airline-0"
+    assert record["per_model_scores"] == {"org/model-a": 1.0}
+    assert record["typical_runtime_sec"] == 12.5
+    assert json.loads(export.report_json)["excluded_rows"] == 1
+
+
+def test_tau3_bench_uses_the_same_id_mapping(tmp_path: Path) -> None:
+    """tau3-bench reads the same trajectories and maps the joined id the same way."""
+    artifact = tmp_path
+    (artifact / "a.jsonl").write_text(
+        json.dumps(
+            {
+                "task_name": "retail",
+                "meta": {"task_id": "12", "duration_seconds": 3.0},
+                "model_path": "org/model-a",
+                "eval_result": {"score": 1.0},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    spec = get_public_score_source("tau3-bench")
+    assert spec.artifact_path_hint == "."
+    export = extract_public_scores(spec, artifact / spec.artifact_path_hint)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "retail-12"
+    assert record["typical_runtime_sec"] == 3.0
+
+
+def test_tau_long_telecom_id_keeps_its_hash_and_a_missing_domain_is_dropped(
+    tmp_path: Path,
+) -> None:
+    """Hash the long telecom ids, and drop a row whose domain column is absent."""
+    artifact = tmp_path
+    rows = [
+        {
+            "task_name": "telecom",
+            "meta": {
+                "task_id": (
+                    "[mms_issue]airplane_mode_on|bad_network_preference|"
+                    "bad_wifi_calling|break_apn_mms_setting|"
+                    "break_app_both_permissions|data_mode_off|"
+                    "data_usage_exceeded|unseat_sim_card|"
+                    "user_abroad_roaming_disabled_on[PERSONA:Hard]"
+                ),
+                "duration_seconds": 4.0,
+            },
+            "model_path": "org/model-a",
+            "eval_result": {"score": 1.0},
+        },
+        {
+            "meta": {"task_id": "9999", "duration_seconds": 2.0},
+            "model_path": "org/model-a",
+            "eval_result": {"score": 0.0},
+        },
+        {
+            "meta": {
+                "task_id": "[mms_issue]airplane_mode_on|data_mode_off",
+                "duration_seconds": 2.0,
+            },
+            "model_path": "org/model-a",
+            "eval_result": {"score": 1.0},
+        },
+    ]
+    (artifact / "a.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    spec = get_public_score_source("tau2-bench-v2")
+    assert spec.artifact_path_hint == "."
+    export = extract_public_scores(spec, artifact / spec.artifact_path_hint)
+    records = {
+        record["task_name"]: record
+        for record in (json.loads(line) for line in export.jsonl.splitlines())
+    }
+    assert (
+        records[
+            "telecom-mms-issue-airplane-mode-on-bad-network-preference-bad-wifi-"
+            "calling-break-apn-m-c80b3b90"
+        ]["per_model_scores"]["org/model-a"]
+        == 1.0
+    )
+    assert set(records) == {
+        "telecom-mms-issue-airplane-mode-on-bad-network-preference-bad-wifi-"
+        "calling-break-apn-m-c80b3b90"
+    }
+    assert json.loads(export.report_json)["excluded_rows"] == 2
+
+
+def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:
+    """Drop the financeagent- prefix and time the trial from agent_execution."""
+    trial = tmp_path / "trial1" / "financeagent-0__abc"
+    trial.mkdir(parents=True)
+    (trial / "result.json").write_text(
+        _harbor_trial("financeagent-0", "openai/gpt-5.2-2025-12-11", 1.0),
+        encoding="utf-8",
+    )
+    export = extract_public_scores(
+        get_public_score_source("vals-ai/finance-agent-benchmark"), tmp_path / "trial1"
+    )
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "0"
+    assert record["per_model_scores"] == {"openai/gpt-5.2-2025-12-11": 1.0}
+    assert record["typical_runtime_sec"] == 1.0
+
+
+def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
+    """Average nested trials per model and ignore the parent job summary."""
+    jobs = (("job-a", "openai/gpt-4.1-mini"), ("job-b", "openai/gpt-4o-mini"))
+    for job, model in jobs:
+        trial = tmp_path / "harbor_parity" / job / "trial"
+        trial.mkdir(parents=True)
+        (trial / "result.json").write_text(
+            _harbor_trial("paper_task_1", model, 1.0), encoding="utf-8"
+        )
+    repeat = tmp_path / "harbor_parity" / "job-a" / "gpt-4.1-mini-repeat"
+    repeat.mkdir()
+    (repeat / "result.json").write_text(
+        _harbor_trial("paper_task_1", "openai/gpt-4.1-mini", 0.0), encoding="utf-8"
+    )
+    (tmp_path / "harbor_parity" / "job-a" / "result.json").write_text(
+        json.dumps({"stats": {}}), encoding="utf-8"
+    )
+    export = extract_public_scores(
+        get_public_score_source("PatrickHua/ResearchCodeBench"),
+        tmp_path / "harbor_parity",
+    )
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "paper_task_1"
+    assert record["per_model_scores"]["openai/gpt-4.1-mini"] == 0.5
+    assert record["per_model_scores"]["openai/gpt-4o-mini"] == 1.0
+    assert record["typical_runtime_sec"] == 1.0
+
+
+def test_simpleqa_pads_task_ids(tmp_path: Path) -> None:
+    """Map simpleqa-N to the zero-padded Dev source_task_id."""
+    trial = tmp_path / "job" / "simpleqa-7__abc"
+    trial.mkdir(parents=True)
+    (trial / "result.json").write_text(
+        _harbor_trial("simpleqa-7", "anthropic/claude-opus-4-6", 1.0),
+        encoding="utf-8",
+    )
+    export = extract_public_scores(
+        get_public_score_source("openai/simpleqa"), tmp_path / "job"
+    )
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "simpleqa-0007"
+    assert record["typical_runtime_sec"] == 1.0
