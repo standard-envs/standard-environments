@@ -1,6 +1,6 @@
 import { BlockNoteSchema, createCodeBlockSpec, createHeadingBlockSpec, defaultBlockSpecs } from "@blocknote/core";
 import { EDITOR_CODE_LANGUAGES } from "@/lib/code-languages";
-import { docsEditorImageSpec } from "./docs-editor-image";
+import { docsEditorImageSpec, docsEditorVideoSpec } from "./docs-editor-image";
 
 /** Offer only block types that the documentation API validates and readers render. */
 export const docsEditorSchema = BlockNoteSchema.create({ blockSpecs: {
@@ -12,7 +12,7 @@ export const docsEditorSchema = BlockNoteSchema.create({ blockSpecs: {
   quote: defaultBlockSpecs.quote,
   codeBlock: createCodeBlockSpec({ supportedLanguages: EDITOR_CODE_LANGUAGES }),
   image: docsEditorImageSpec,
-  video: defaultBlockSpecs.video,
+  video: docsEditorVideoSpec,
   table: defaultBlockSpecs.table,
   divider: defaultBlockSpecs.divider,
 } });

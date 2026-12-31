@@ -31,6 +31,7 @@ editor. Edits preserve block IDs, support image and video upload and Mermaid pre
 are saved after 900 ms without further edits. Publishing requires an explicit
 operator action after the current local snapshot has been saved.
 The editor's file panel sends a video to the video route and any other file to the image route; a file the browser could not type goes by its `.mp4` or `.webm` extension.
+BlockNote 0.58 dropped the image and video `showPreview` property (2026-12-31), so `docs-editor-image.ts` declares it again: an edit keeps a saved page's hidden preview, and the editor shows that block as its file name. The editor has no button to change it.
 Opening an existing editor loads its draft and complete hierarchy before enabling
 editing. A failed load offers Retry; each attempt cancels the preceding request.
 

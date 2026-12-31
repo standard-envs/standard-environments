@@ -19,6 +19,10 @@ globalThis.ResizeObserver = ResizeObserverMock;
 // jsdom has no idle callback, so the benchmark pages would load every tab's code 200 ms into whichever test is running.
 globalThis.requestIdleCallback = () => 0;
 
+// jsdom's screen is fixed at 1024 px, below the desktop width; without matchMedia components take their desktop layout,
+// and a test of a narrow one stubs it.
+Reflect.deleteProperty(globalThis, "matchMedia");
+
 // jsdom has no sendBeacon, which the page-read beacons use; a fresh stub each test keeps them out of every fetch stub.
 beforeEach(() => {
   if (typeof navigator !== "undefined") Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: vi.fn(() => true) });

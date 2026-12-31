@@ -262,7 +262,7 @@ Load more. These synthetic local measurements are not production results.
 
 The authoring commit pinned BlockNote 0.56.0, which the npm registry records on 2026-10-14,
 more than 22 days before the commit was created on 2026-11-05.
-The three BlockNote packages are now pinned at 0.57.0, which the registry records on 2026-10-30.
+The three BlockNote packages are now pinned at 0.58.0, which the registry records on 2026-12-14.
 
 The private editor keeps recoverable drafts scoped to the current operator and page.
 It serializes saves across editor remounts, verifies revision changes before presenting

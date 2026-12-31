@@ -4,7 +4,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import test from 'node:test';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import {epochEnvironment} from '../src/config.ts';
 import {createStopper, startReconciled} from '../src/publication-lifecycle.ts';
 

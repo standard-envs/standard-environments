@@ -517,7 +517,7 @@ def test_workflow_checks_out_only_the_selected_pair_with_scoped_reader():
     for job in (pending, build):
         reader = next(s for s in job["steps"] if s.get("id") == "reader")
         assert reader["uses"] == (
-            "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+            "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e"
         )
         assert reader["with"]["owner"] == "standard-envs"
         assert reader["with"]["repositories"] == "standard-environments-cloud"

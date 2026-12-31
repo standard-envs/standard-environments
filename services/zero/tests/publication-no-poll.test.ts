@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test, {type TestContext} from 'node:test';
 import type postgres from 'postgres';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import {PUBLICATION_CHANNEL, watchPublication} from '../src/publication-fingerprint.ts';
 
 // Indirect launcher timer flows require implementation review; this helper checks direct intervals.

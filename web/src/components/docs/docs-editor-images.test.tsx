@@ -94,6 +94,18 @@ it("does not reserve a slot for an image with its preview disabled", /** File-on
   } finally { editor.unmount(); host.remove(); }
 });
 
+it.each(["image", "video"] as const)("keeps a saved %s's hidden preview through an edit", /** A page saved with the preview off stays that way. */ (type) => {
+  const host = document.createElement("div"); document.body.append(host);
+  const editor = BlockNoteEditor.create({ schema: docsEditorSchema, initialContent: [{ id: "media", type, props: { url: `/docs/${type}s/${"a".repeat(64)}`, name: "Clip", showPreview: false } }] });
+  try {
+    editor.mount(host);
+    editor.updateBlock("media", { type, props: { caption: "Edited" } });
+    expect(editor.getBlock("media")?.props).toMatchObject({ caption: "Edited", showPreview: false });
+    expect(host.querySelector("img, video")).toBeNull();
+    expect(host).toHaveTextContent("Clip");
+  } finally { editor.unmount(); host.remove(); }
+});
+
 it("retries editor image errors finitely and allows a manual retry", /** Keep retry behavior aligned with the reader. */ async () => {
   const host = document.createElement("div"); document.body.append(host);
   const editor = BlockNoteEditor.create({ schema: docsEditorSchema, initialContent: [{ type: "image", props: { url: `/docs/images/${"a".repeat(64)}`, name: "Example" } }], resolveFileUrl: /** Match the visual editor resolver. */ async (url) => docsImageUrl(url) ?? "" });

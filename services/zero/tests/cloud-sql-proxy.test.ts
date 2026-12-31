@@ -6,7 +6,7 @@ import {connect, type Socket} from 'node:net';
 import {join} from 'node:path';
 import {Duplex} from 'node:stream';
 import test from 'node:test';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import {AuthTypes, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
 import {serveCloudSql, serveConnector} from '../src/cloud-sql-proxy.ts';
 import {cloudSqlEnvironment} from '../src/config.ts';
