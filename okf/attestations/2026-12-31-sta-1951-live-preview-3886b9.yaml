@@ -46,3 +46,15 @@
   kind: reread
   status: pass
   method: "Checked the Exec turn paragraph against turn.started and seal_usage. Ran 87 focused tests including two turns on one thread, with and without publisher restart. No live CLI run."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T03:40:30.893818Z"
+  kind: reread
+  status: pass
+  method: "Checked checkpoint fallback and Codex drain errors against the reader, tailer, publisher and projector. Ran local restarts with damaged checkpoints and simulated read and projection failures."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T03:40:30.893818Z"
+  kind: reread
+  status: pass
+  method: "Checked checkpoint fallback and Codex drain errors against the reader, tailer, publisher and projector. Ran local restarts with damaged checkpoints and simulated read and projection failures."

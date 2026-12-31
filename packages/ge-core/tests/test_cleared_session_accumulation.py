@@ -564,3 +564,59 @@ def test_exec_turns_in_one_thread(tmp_path: Path, resume: bool, second: int) -> 
     replay = _publisher().publish(tmp_path, job_id=_JOB, agent_name="codex")
     assert replay.total_tokens == 100 + second
     assert replay.estimated_cost_usd == pytest.approx(1 + second / 100)
+
+
+@pytest.mark.parametrize("damage", ["truncated", "wrong-shape"])
+def test_restart_without_usable_checkpoint(tmp_path: Path, damage: str) -> None:
+    """A damaged checkpoint leaves the last published totals available on restart."""
+    path = _log(tmp_path, "rollout", _session("rollout", "a", 100))
+    _publisher().publish(tmp_path, job_id=_JOB, agent_name="codex")
+    checkpoint = tmp_path / ".ge-live/usage-state.json"
+    data = json.loads(checkpoint.read_bytes())
+    if damage == "truncated":
+        checkpoint.write_bytes(checkpoint.read_bytes()[:-1])
+    else:
+        data["entries"][0]["state"] = ["bad"]
+        checkpoint.write_text(json.dumps(data))
+
+    _append(path, _session("rollout", "b", 20))
+    resumed = _publisher().publish(tmp_path, job_id=_JOB, agent_name="codex")
+    assert resumed.state == LiveStreamState.RUNNING
+    assert (resumed.total_tokens, resumed.estimated_cost_usd) == (
+        120,
+        pytest.approx(1.2),
+    )
+    _append(path, _events(_count(30)))
+    continued = _publisher().publish(tmp_path, job_id=_JOB, agent_name="codex")
+    assert continued.total_tokens == 130
+
+
+def test_retry_superseded_rollout_after_read_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupted drain must retry the old file before advancing to the new one."""
+    path = _log(tmp_path, "rollout", _session("rollout", "a", 100))
+    pub = _publisher()
+    pub.publish(tmp_path, job_id=_JOB, agent_name="codex")
+    _append(path, _session("rollout", "b", 50))
+    path.with_name("rollout-2.jsonl").write_text(_session("rollout", "c", 20))
+    old = path.stat()
+    verify = native_tail._verify_native_file
+
+    def interrupted(fd: int, identity: tuple[int, int], **kwargs: Any) -> Any:
+        """Simulate an I/O failure checking the old file after projection."""
+        if identity == (old.st_dev, old.st_ino):
+            raise OSError("interrupted read")
+        return verify(fd, identity, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native_tail, "_verify_native_file", interrupted)
+        paused = pub.publish(tmp_path, job_id=_JOB, agent_name="codex")
+    assert (paused.state, paused.total_tokens) == (LiveStreamState.DEGRADED, 100)
+    result = pub.drain(tmp_path, job_id=_JOB, agent_name="codex")
+    assert [s["tool_calls"][0]["tool_call_id"] for s in read_steps(tmp_path)] == [
+        "a",
+        "b",
+        "c",
+    ]
+    assert (result.total_tokens, result.estimated_cost_usd) == (170, pytest.approx(1.7))

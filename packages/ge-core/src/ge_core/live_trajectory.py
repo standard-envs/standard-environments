@@ -354,15 +354,27 @@ def _usage_key(batch: LiveStepBatch) -> dict[str, Any]:
 
 
 def read_usage_state(trial_dir: Path, batch: LiveStepBatch) -> dict[str, Any] | None:
-    """Find the checkpoint matching the durable batch on either side of an append."""
+    """Find the matching checkpoint or leave recovery to the durable batch."""
+    key = _usage_key(batch)
     try:
         data = json.loads(_read_control(trial_dir, _USAGE_STATE, _MAX_META_BYTES))
-    except FileNotFoundError:
+        if not isinstance(data, dict) or not isinstance(data["entries"], list):
+            return None
+        for entry in data["entries"]:
+            if not isinstance(entry, dict) or not isinstance(entry["key"], dict):
+                return None
+            if entry["key"] == key:
+                state = entry["state"]
+                return state if isinstance(state, dict) else None
+    except (
+        FileNotFoundError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+    ):
         return None
-    key = _usage_key(batch)
-    for entry in data["entries"]:
-        if entry["key"] == key:
-            return entry["state"]
     return None
 
 

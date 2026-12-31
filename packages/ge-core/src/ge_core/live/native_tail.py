@@ -18,6 +18,7 @@ from ge_cli_core.codex_projection import (
     LIVE_PAUSED,
     CostEstimator,
     IncrementalCodexProjector,
+    MalformedRolloutRecord,
     Projection,
     ProjectionState,
     TailLimitError,
@@ -181,9 +182,8 @@ class CodexNativeTailer:
         try:
             try:
                 draining = self._drain_previous(trial, source, last_step_id, resume)
-            except Exception:
-                # Discard any uncommitted counters from the damaged file before
-                # reading the new rollout from the durable batch.
+            except MalformedRolloutRecord:
+                # Other failures must leave the durable cursor on the old rollout.
                 self.evict(trial)
             else:
                 if draining is not None:
@@ -386,7 +386,9 @@ class CodexNativeTailer:
                         else line.decode("utf-8")
                     )
                 except UnicodeDecodeError as exc:
-                    raise TailLimitError("native log is not valid UTF-8") from exc
+                    raise MalformedRolloutRecord(
+                        "native log is not valid UTF-8"
+                    ) from exc
                 steps.extend(state.projector.feed_line(decoded, strict=True))
             if not state.projector.has_pending:
                 state.committed_offset = line_offset

@@ -43,7 +43,7 @@ def _tool_output_text(output: Any) -> str | None:
         and output
         and all(
             isinstance(block, dict)
-            and block.get("type") in _TEXT_PART_TYPES
+            and _rollout_type(block) in _TEXT_PART_TYPES
             and isinstance(block.get("text"), str)
             for block in output
         )
@@ -121,6 +121,18 @@ LIVE_PAUSED = "live view paused; full text when the run ends"
 
 class TailLimitError(ValueError):
     """A native stream cannot be followed live; its full text appears at the end."""
+
+
+class MalformedRolloutRecord(TailLimitError):
+    """The rollout record itself cannot be decoded or projected."""
+
+
+def _rollout_type(item: dict[str, Any]) -> Any:
+    """Reject unhashable response and content types before a set lookup."""
+    kind = item.get("type")
+    if isinstance(kind, (dict, list)):
+        raise MalformedRolloutRecord("invalid native response type")
+    return kind
 
 
 class NativeProjector:
@@ -316,9 +328,11 @@ class IncrementalCodexProjector(SessionUsageAccumulator):
         steps: list[dict[str, Any]] = []
         try:
             event = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             if strict:
-                raise TailLimitError("native log contains malformed JSON") from exc
+                raise MalformedRolloutRecord(
+                    "native log contains malformed JSON"
+                ) from exc
             return steps
         if not isinstance(event, dict):
             return steps
@@ -393,7 +407,7 @@ class IncrementalCodexProjector(SessionUsageAccumulator):
         timestamp: Any,
         steps: list[dict[str, Any]],
     ) -> None:
-        kind = payload.get("type")
+        kind = _rollout_type(payload)
         if kind == "message":
             role = payload.get("role", "user")
             content = payload.get("content")

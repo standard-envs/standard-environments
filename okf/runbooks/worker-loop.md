@@ -278,7 +278,9 @@ counters. A return to A after B starts another session. In Codex exec,
 turns of 100 and 20 tokens then contribute 120 tokens.
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
-last record and discards speculative progress if projecting the old file fails.
+last record. A malformed rollout record lets the worker discard the unpublished
+part and switch files. An unexpected read or projector failure leaves the
+published cursor on the old file for the next attempt.
 
 The raw tailer
 passes the live cost estimator to every structured projector, as the codex tailer does, and also
