@@ -50,6 +50,7 @@ sources:
   - resource: "scripts/zero_runtime_inputs.py"
 covers:
   - "services/api/migrations/versions/20261231_trial_seat_score_parts.py"
+  - "web/src/lib/zero-seat-scores.ts"
   - "services/api/src/ge_api/db/zero_publication.py"
   - "services/api/migrations/versions/20261203_plugin_source_displays.py"
   - "services/api/src/ge_api/db/tables/zero_publication.py"
@@ -871,12 +872,26 @@ for a REST read. The effort backfill marks every stored page and board that show
 The seat-score migration creates `trial_seat_score_parts` for root activity, a counted
 grade overlay and regrade-to-root links, and `trial_seat_score_pending` for scoped
 source-change markers. Zero publishes these tables and their key relationships; raw
-seat-grade reports and rows remain outside the publication. The tables are created empty;
-this migration adds no named query, projection writer or score display. A later writer
-must rebuild affected roots and acknowledge markers before a reader uses the parts.
-Until then the run-list worker prunes answered or orphaned markers when no score part
-references their job; markers for referenced jobs remain for the later writer.
-The intended payload excludes `activity_provenance`; the later writer must keep it out.
+seat-grade reports and rows remain outside the publication. The run pass fills the parts
+([how](run-submission.md#a-trials-seat-score-parts)), and no payload holds `activity_provenance`.
+
+`trials.seatScores({trialId})` returns the trial's parts to a signed-in viewer, each decided alone. For every trial
+in its row, a part needs a stored key the viewer holds, no marker on that trial's job in the scope shown, and an
+unpurged job unless the viewer holds `audience:evidence`:
+
+| Part | Trials checked | Marker scope that hides it |
+| --- | --- | --- |
+| `activity` | root | `activity` |
+| `counted` | root and grade | `counted` |
+| `root_link` | regrade and root | `activity` |
+
+So a reader of the run who may not read the regrade that counts sees no score. An operator's exception is for the
+purge alone, so another account's owner-only trial stays closed to them. The rule holds for every lane. A write that
+marks both scopes, such as a purge, also hides `activity` until the pass answers it.
+
+`useZeroSeatScores` (`web/src/lib/zero-seat-scores.ts`) reads the open trial's parts and, when they hold a
+`root_link`, the parts of the trial it names. It has no REST read: with no replica, before the first answer and after a
+withdrawal every seat shows as ungraded.
 
 ## Ranked search display
 

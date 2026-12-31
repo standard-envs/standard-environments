@@ -28,3 +28,17 @@ it.each([
   render(<TrialTeamMembers members={SEATS} />);
   expect(screen.getByText(seat).closest("tr")?.children[1].textContent).toBe(shown);
 });
+
+it("shows a zero as a score, an idle seat as not used, and every other seat as ungraded", () => {
+  render(<TrialTeamMembers members={SEATS} scores={new Map([
+    ["lead", { score: 0 }], ["worker", { score: 0.625 }], ["fixed", { notUsed: true }],
+    ["kept", { notUsed: true, conflict: true }], ["lowered", { conflict: true }],
+  ])} />);
+  const column = screen.getAllByRole("columnheader").findIndex((head) => head.textContent === "Score");
+  /** One seat's Score cell. */
+  const cell = (seat: string) => screen.getByText(seat).closest("tr")!.children[column];
+  expect(["lead", "worker", "fixed", "kept", "lowered", "imported"].map((seat) => cell(seat).textContent))
+    .toEqual(["0.00", "0.63", "not used", "not usedconflict", "—conflict", "—"]);
+  expect(cell("imported").querySelector("[aria-label='Ungraded']")).not.toBeNull();
+  expect(screen.getAllByText("conflict")[0]).toHaveClass("text-warn");
+});

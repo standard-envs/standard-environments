@@ -236,7 +236,10 @@ else `planned_reasoning`, and reads `high (planned xhigh)` when both are known a
 headed "Messages received", because team-harness reports no count of assignments and ingest counts
 the direct messages addressed to the seat. `seatCostLabel` shows a dash for a cost with unpriced
 calls beside it, whatever the priced part is, since that is not the seat's cost (STA-1592). A null
-value also shows a dash. A trial with steps keeps one row per seat, merged as
+value also shows a dash. Score comes from Zero alone
+([who may read it](zero-display-sync.md#trial-seat-score-storage)): two decimals, so a zero reads `0.00`; a `not used`
+chip for a seat that did no work; else a dash labelled Ungraded. A `conflict` chip sits beside `not used` or the dash
+when the grader disagrees with the run, with no number. A trial with steps keeps one row per seat, merged as
 [run outcomes](run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
 says, and the transcript buttons have `steps/<step>/agent/<seat>/trajectory.json` once per step and seat.
 Since STA-1568 (2026-12-24) `TrialTeam` wraps that table. Under a seat's State it shows the error

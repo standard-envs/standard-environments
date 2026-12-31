@@ -23,6 +23,7 @@ sources:
   - "services/api/tests/test_seat_grade_resolution.py"
   - "services/api/src/ge_api/services/actor_parts.py"
   - "services/api/src/ge_api/services/team_hub.py"
+  - "services/api/src/ge_api/services/trial_seat_scores.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
@@ -161,6 +162,16 @@ A grader declares its seat scores in the same flat `reward.json` as the team's r
   copies and the two maps happen to be equal. From a mean, a seat is stored only when every step scored it or every step
   marked it not used, and a step with no declaration, or one that never ran, makes the report `unavailable`.
 
+### Showing it on the trial page
+
+The trial page shows each seat's score from stored parts and never from the raw rows. The run-list pass writes three
+kinds ([how](../architectures/run-submission.md#a-trials-seat-score-parts)): what the run says of each seat, what the
+counted grade adds, and a link from a regrade to the run it grades. They are separate because a regrade can have
+other readers than its run, so each part opens only to a viewer of every trial it names
+([the query](../architectures/zero-display-sync.md#trial-seat-score-storage)). A write that may change a part leaves a
+marker in its own commit, which hides that part until the pass rebuilds it. The score is of the grade the Grades panel
+counts, by the one rule both call (`counted_grade` in `trial_policy.py`).
+
 ## Why the queue row looks as it does
 
 Seat-grade storage permits at most one `trial_seat_grade_reports` row per grading trial and
@@ -171,9 +182,7 @@ can hold root-seat activity evidence. Writes to either grade table and changes t
 member columns queue a drain-only refresh when watched values change and the trial
 joins a task; the member changes also notify open pages.
 The raw grade tables are not published to Zero. Ingest fills them and the member columns
-([how](../architectures/run-outcome-classification.md#seat-scores-and-seat-use)). Display follows in a later slice.
-The seat-score projection migration creates separate activity, counted-grade and root-link
-parts plus scoped pending markers; it publishes the empty tables without a writer or query.
+([how](../architectures/run-outcome-classification.md#seat-scores-and-seat-use)).
 
 - **It names the job.** A `drain_only` row with a job is a metric re-read: it ends no run, and while the run
   is going it only holds the board's mark. A row with no job marks every board of the task family.

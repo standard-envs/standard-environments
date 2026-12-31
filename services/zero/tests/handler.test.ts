@@ -783,7 +783,7 @@ test('owners, operators and unrelated sharees cannot open reader pages or eviden
 /** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
-    {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}},
+    {name: 'trials.display', args: {trialId: taskId}}, {name: 'trials.seatScores', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}},
     {name: 'analyzeBoards.view', args: {boardId: taskId}}, {name: 'analyzeBoards.values', args: {boardId: taskId}},
     {name: 'analyzeBoards.publicView', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicValues', args: {benchmarkId, settingsId: taskId}},
     {name: 'analyzeBoards.publicSelection', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicState', args: {benchmarkId, groupId: taskId}},
@@ -842,6 +842,8 @@ test('a key taken from the stored list between two transforms is gone from the s
       if (noKeys.includes(query.name)) return [];
       if (readerPages.some(/** Reader pages narrow the list to this benchmark. */ page => page.name === query.name)) return [held.filter(/** The matching direct share. */ key => key === readerKey)];
       if (dualKeyQueries.has(query.name)) return [held, held];
+      // The root's keys for the activity, the root's and the grade's for the score, the subject's and the root's for the link.
+      if (query.name === 'trials.seatScores') return Array(5).fill(held);
       if (query.name === 'runGroups.ownForSource') return [[`user:${ACCOUNT}`]];
       if (query.name === 'customBenchmarks.authorizedRounds') return [`user:${ACCOUNT}`, `bench:${benchmarkId}`].filter(key => held.includes(key)).map(key => [key]);
       return [held];
@@ -856,6 +858,9 @@ test('a key taken from the stored list between two transforms is gone from the s
         requireScalar(ast, 'user_id', '=', ACCOUNT);
       }
       if (ast.table === 'authorized_benchmark_rounds') return keyLists(ast.where);
+      // Each seat-score part is its own alternative, and every trial it names is tested inside it.
+      if (ast.table === 'trial_seat_score_parts') return conjuncts(ast.where).filter(c => c.type === 'or').flatMap(parts => parts.conditions ?? [])
+        .flatMap(where => keyTests({...ast, where}, 'IN')).map(condition => keyTest(condition)!.right?.value);
       const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
       if (viaExists.length > 0) return viaExists;
       return ['benchmark_facet_viewer_only_counts', 'public_benchmark_rounds', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states', 'analyze_board_grants', 'analyze_board_states'].includes(ast.table)
@@ -1464,6 +1469,14 @@ test('a signed-out body over the limit is refused before it is parsed', async ()
 test('a signed-in request cannot name a public query', async () => {
   const response = await handleRequest(request('publicBenchmark.page', {}));
   assert.equal(response.status, 400);
+});
+
+test('a trial\'s seat scores are refused to a visitor, a bad token and a deactivated account', async () => {
+  const args = {trialId: taskId};
+  assert.equal((await handleRequest(request('trials.seatScores', args, ''), unread)).status, 401);
+  assert.equal((await handleRequest(request('trials.seatScores', args, 'not-a-token'), unread)).status, 401);
+  assert.equal((await handleRequest(request('trials.seatScores', args), {secret: SECRET, held: async () => ({keys: [], role: ''})})).status, 401);
+  assert.equal((await handleRequest(request('trials.seatScores', args), access(KEYS))).status, 200);
 });
 
 /** Pipeline lists have REST's signed-in audience; neither an anonymous nor a deactivated account can open them. */

@@ -65,6 +65,7 @@ import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 import { seatOfTrace } from "@/lib/team-run";
+import { useZeroSeatScores } from "@/lib/zero-seat-scores";
 import { ModuleHost } from "@/modules/host";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
@@ -179,6 +180,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
     queryFn: () => fetchTrialTraces(trialId),
     enabled: apiTrial,
   });
+
+  const seatScores = useZeroSeatScores(trialId, apiTrial && Boolean(detail.data?.team_members.length));
 
   const [drawn, setDrawn] = useState<{ trialId: string; transcript: boolean; verifier: boolean; grading: boolean }>();
   const drawnFor = drawn?.trialId === trialId ? drawn : undefined;
@@ -372,6 +375,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 trialId={trialId}
                 devUserId={identity.userId}
                 members={detail.data?.team_members ?? []}
+                scores={seatScores}
                 errors={detail.data?.ending?.seatErrors ?? {}}
                 canReadFolder={shouldOfferRunFolder(apiTrial, transcript)}
                 /* Review finding shown invalid: "agent" is the agent machine's folder of this trial's own job,

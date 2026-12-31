@@ -21,14 +21,9 @@ from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.jobs import judge_selectors_for_jobs, regrade_root_trial
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.run_visibility import job_visible_to
-from ge_api.services.trial_policy import (
-    agent_worked,
-    authoritative_trial,
-    complete_grade,
-)
+from ge_api.services.trial_policy import agent_worked, counted_grade
 from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal
-from ge_core.ports.runner import RunStatus
 
 #: `original`, `replace` (a regrade) or `additional` (another judge, never counted).
 GradingPurpose = Literal["original", "replace", "additional"]
@@ -59,19 +54,7 @@ async def trial_gradings(
     """The run *trial* stands for and every grading of it the viewer may see, the
     counted one first, then the original, then regrades oldest first."""
     root = await regrade_root_trial(session, trial)
-    # A replacing regrade counts only once its job succeeded, as `authoritative_trial`
-    # keeps the original counted until then.
-    settled = sa.or_(
-        JobSubmission.retry_of_trial_id.is_(None),
-        sa.func.coalesce(JobSubmission.replaces_grade, False).is_(False),
-        sa.and_(
-            JobSubmission.status == RunStatus.SUCCEEDED,
-            JobSubmission.purged_at.is_(None),
-        ),
-    )
-    counted = sa.and_(authoritative_trial(Trial), complete_grade(Trial), settled).label(
-        "counted"
-    )
+    counted = counted_grade(Trial).label("counted")
     rows = (
         await session.execute(
             sa.select(Trial, JobSubmission, counted)

@@ -363,6 +363,7 @@ covers:
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
   - "services/api/migrations/versions/20261231_trial_seat_score_parts.py"
+  - "services/api/src/ge_api/services/trial_seat_scores.py"
   - "services/api/migrations/versions/20261115_run_list_reads.py"
   - "services/api/migrations/versions/20261118_run_list_counted_trials.py"
   - "services/api/src/ge_api/services/run_list_reads.py"
@@ -4524,11 +4525,9 @@ which asks for a group
 
 The seat-score migration adds statement triggers that ask the affected run lineage and
 keep activity or counted-grade markers in `trial_seat_score_pending`. A marker names
-the same transaction's run-list ask. The run pass prunes answered markers whose job
-is not referenced by a seat-score part, and startup prunes orphaned markers with the
-same condition, under the run-list lock. Markers for jobs referenced by a part remain.
-Score-evidence changes and reward insertions, deletions, status changes and key changes
-mark the counted scope. The score projection writer is not installed here.
+the same transaction's run-list ask and survives deletion of that ask. Score-evidence
+changes and reward insertions, deletions, status changes and key changes mark the counted
+scope. [A trial's seat-score parts](#a-trials-seat-score-parts) says who answers them.
 
 `trial_keys` (`TrialKey`, revision `d8f2b5c6e471`, 2026-11-29, STA-73) holds the keys Zero
 reads a trial's documents through, one row per trial and key;
@@ -4749,6 +4748,33 @@ which has no server constant, ages them on its own clock; version 3 refilled the
 Measured read-only on production, 2026-11-06: the stockout ask took 47 ms on its worst row, and
 one group's calculation took a median 263 ms and at most 1.17 s, so filling all 383 groups takes
 about 100 s.
+
+## A trial's seat-score parts
+
+The run pass turns the asks and markers of a team run's lineage into the rows of `trial_seat_score_parts` that the
+trial page reads (`services/trial_seat_scores.py`, called from `_answer` after `store_runs`):
+
+1. `seat_score_scope` reads the asked jobs' markers before any source row, so a write that commits later keeps its
+   marker for the next pass. It then finds the team trials those jobs touch and walks each regrade up to the trial it
+   grades (`resolve_regrade_roots`). A lineage that loops gets no part.
+2. `store_trial_keys` keys the asked jobs and every job in those lineages, because a part is read through the keys of
+   each trial it names.
+3. `store_seat_scores` rebuilds every part of each root, writes those that changed, deletes those that no longer apply,
+   and deletes exactly the markers it read. The asks are deleted last, in the same commit.
+
+| Part | Stored for | Payload |
+| --- | --- | --- |
+| `activity` | A trial with seats and a job | Each seat as `not_used` or `ungraded`, with no grade read |
+| `counted` | The same trial, when its counted grade scores a seat or conflicts with the run | Those seats' score, or `conflict` with no number |
+| `root_link` | Each regrade below that trial, at any depth | None; the row names the trial |
+
+`resolve_seat_grade` decides each seat. The counted grade is the one trial, of the root and its direct regrades, that
+`counted_grade` in `trial_policy.py` marks for the Grades panel; when it marks more than one, no `counted` part is
+stored. A pass that fails rolls back, so markers and parts stay as they were.
+
+`drain_run_asks` first asks again for each job with a marker and no ask, which an older worker leaves when it answers
+an ask it does not know the marker of. `ask_for_stale_rows` asks at worker start for each team trial's job with no
+`activity` part, unless the job is a regrade.
 
 ## Stored run rows (2026-11-14)
 
