@@ -2706,3 +2706,33 @@ def test_evals_guide_documents_eval_library_uuid_detail_and_tests_filter():
     assert "Compare" in detail_text
     assert "Reload current files" in detail_text
     assert "Open eval" in detail_text
+
+
+def test_analyze_guide_documents_individual_seat_scores_and_precedence():
+    """Analyze guide explains Seat score precedence, coverage, and no rankings."""
+    role_text = _text(_block("analyze", "analyze-team-role"))
+    members_text = _text(_block("analyze", "analyze-team-members"))
+    for phrase in (
+        "Seat score",
+        "counted grade",
+        "0.00",
+        "not used",
+        "Ungraded",
+        "conflict",
+        "graded, ungraded, not used, unknown and conflict",
+        "not an individual ranking",
+    ):
+        assert phrase in role_text, phrase
+    for phrase in (
+        "Seat score",
+        "By task",
+        "0.00",
+        "not used",
+        "Ungraded",
+        "conflict",
+        "Selecting a Step hides Seat score",
+        "no individual ranking",
+    ):
+        assert phrase in members_text, phrase
+    assert "—" not in role_text
+    assert "—" not in members_text

@@ -1327,6 +1327,7 @@ async def _document(
                 document["workflow_modes"] = team_sections["workflow_modes"]
             if team_sections["team_seats"]:
                 document[TEAM_COMPARISONS] = True
+                document[TEAM_SEAT_SCORES] = True
             if has_steps:
                 document[STEP_ROLLUPS] = True
             for section in TEAM_APART:
@@ -3049,6 +3050,8 @@ BOARD_SECTIONS = (
 #: `BOARD_SECTIONS`: a board without it is wrong only where repeats are uneven.
 TOOLS_BY_TASK = "tools_by_task"
 TEAM_COMPARISONS = "team_comparisons"
+#: Marks a team board whose seat/role/task parts include individual seat scores.
+TEAM_SEAT_SCORES = "team_seat_scores"
 #: A declared multi-step board has tried the phase read, even before extraction.
 STEP_ROLLUPS = "step_rollups"
 #: The fields the current build writes into every usage round, held to the same rule: a
@@ -3113,12 +3116,13 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             sa.not_(AnalyzeBoardPart.content["metrics"].contains(medians)),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unlisted),
             sa.and_(~AnalyzeBoardPart.content.has_key(TOOLS_BY_TASK), uneven.exists()),
-            # Seat parts built before roles or named calls need one rebuild.
+            # Seat parts built before roles, named calls or seat scores rebuild once.
             sa.and_(
                 holding(AnalyzeBoardPart.board_id, TEAM_SEATS_PART),
                 sa.or_(
                     ~holding(AnalyzeBoardPart.board_id, TEAM_ROLES_PART),
                     ~AnalyzeBoardPart.content.has_key(TEAM_COMPARISONS),
+                    ~AnalyzeBoardPart.content.has_key(TEAM_SEAT_SCORES),
                 ),
             ),
             sa.and_(

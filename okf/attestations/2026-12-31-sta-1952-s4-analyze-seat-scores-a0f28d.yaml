@@ -1,0 +1,98 @@
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:06.525996Z"
+  kind: reread
+  status: unknown
+  method: "Read ADR-0111 (lines 1-227) and analyze-board.md (lines 1-800, 2089-2310, 2670-2850, and final edited ranges 2195-2235, 2800-2840) against seat_grade_resolution.py, analyze_queries.py, analyze_team.py, analyze_stats.py, analyze-team.ts, team-actor-metrics.tsx, team-member-breakdown.tsx, and team-role-viability.tsx."
+  details: "Documented shared seat-grade precedence, counted-grade SQL joins in TEAM_SEATS/TEAM_ROLES/TEAM_SEAT_TASKS, TEAM_SEAT_SCORES backfill marker, and Zero-backed Member Breakdown / By Role individual score cells.\nRetraction: Retracted entry recorded before re-reading edited code files and without scoping out unchanged ADR sections."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:06.525996Z"
+  kind: reread
+  status: unknown
+  method: "Read ADR-0111 (lines 1-227) and analyze-board.md (lines 1-800, 2089-2310, 2670-2850, and final edited ranges 2195-2235, 2800-2840) against seat_grade_resolution.py, analyze_queries.py, analyze_team.py, analyze_stats.py, analyze-team.ts, team-actor-metrics.tsx, team-member-breakdown.tsx, and team-role-viability.tsx."
+  details: "Documented shared seat-grade precedence, counted-grade SQL joins in TEAM_SEATS/TEAM_ROLES/TEAM_SEAT_TASKS, TEAM_SEAT_SCORES backfill marker, and Zero-backed Member Breakdown / By Role individual score cells.\nRetraction: Retracted premature reread recorded before reading ByteOffset=46080 of analyze-board.md lines 1-800."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:08.334979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze_stats.py/analyze_team.py changed; searched all 7 notes with rg for team_seats, team_roles, team_seat_tasks, TEAM_COMPARISONS, TEAM_SEAT_SCORES, seat_score, and trial_seat_grade (only adr-0089:120 matched, read lines 110-135, unchanged TEAM_APART contract); rest of these 7 notes not re-read."
+  details: "No change to rounds withdrawal, reader totals, grant keys, or Zero publication."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:08.334979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze_stats.py/analyze_team.py changed; searched all 7 notes with rg for team_seats, team_roles, team_seat_tasks, TEAM_COMPARISONS, TEAM_SEAT_SCORES, seat_score, and trial_seat_grade (only adr-0089:120 matched, read lines 110-135, unchanged TEAM_APART contract); rest of these 7 notes not re-read."
+  details: "No change to rounds withdrawal, reader totals, grant keys, or Zero publication."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:08.334979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze_stats.py/analyze_team.py changed; searched all 7 notes with rg for team_seats, team_roles, team_seat_tasks, TEAM_COMPARISONS, TEAM_SEAT_SCORES, seat_score, and trial_seat_grade (only adr-0089:120 matched, read lines 110-135, unchanged TEAM_APART contract); rest of these 7 notes not re-read."
+  details: "No change to rounds withdrawal, reader totals, grant keys, or Zero publication."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:08.334979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze_stats.py/analyze_team.py changed; searched all 7 notes with rg for team_seats, team_roles, team_seat_tasks, TEAM_COMPARISONS, TEAM_SEAT_SCORES, seat_score, and trial_seat_grade (only adr-0089:120 matched, read lines 110-135, unchanged TEAM_APART contract); rest of these 7 notes not re-read."
+  details: "No change to rounds withdrawal, reader totals, grant keys, or Zero publication."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:08.334979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze_stats.py/analyze_team.py changed; searched all 7 notes with rg for team_seats, team_roles, team_seat_tasks, TEAM_COMPARISONS, TEAM_SEAT_SCORES, seat_score, and trial_seat_grade (only adr-0089:120 matched, read lines 110-135, unchanged TEAM_APART contract); rest of these 7 notes not re-read."
+  details: "No change to rounds withdrawal, reader totals, grant keys, or Zero publication."
+- note: "okf/adrs/adr-0125-authorized-analyze-board-grants.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:08.334979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze_stats.py/analyze_team.py changed; searched all 7 notes with rg for team_seats, team_roles, team_seat_tasks, TEAM_COMPARISONS, TEAM_SEAT_SCORES, seat_score, and trial_seat_grade (only adr-0089:120 matched, read lines 110-135, unchanged TEAM_APART contract); rest of these 7 notes not re-read."
+  details: "No change to rounds withdrawal, reader totals, grant keys, or Zero publication."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:35:08.334979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze_stats.py/analyze_team.py changed; searched all 7 notes with rg for team_seats, team_roles, team_seat_tasks, TEAM_COMPARISONS, TEAM_SEAT_SCORES, seat_score, and trial_seat_grade (only adr-0089:120 matched, read lines 110-135, unchanged TEAM_APART contract); rest of these 7 notes not re-read."
+  details: "No change to rounds withdrawal, reader totals, grant keys, or Zero publication."
+- note: "okf/architectures/campaigns.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:36:18.924705Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed; searched campaigns.md with rg for team_seats, team_roles, team_seat_tasks, seat_score, and trial_seat_grade (0 matches); rest of note not re-read."
+  details: "No change to campaign tiles or campaign board follow logic."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:36:42.661084Z"
+  kind: reread
+  status: unknown
+  method: "Read analyze-board.md lines 1-800 in full (bytes 0-46080 and 46080-63152), lines 2089-2310, lines 2670-2850, and final edited ranges 2195-2235 and 2800-2840 against seat_grade_resolution.py, analyze_queries.py, analyze_team.py, analyze_stats.py, analyze-team.ts, team-actor-metrics.tsx, team-member-breakdown.tsx, and team-role-viability.tsx."
+  details: "Documented shared seat-grade precedence, counted-grade SQL joins in TEAM_SEATS/TEAM_ROLES/TEAM_SEAT_TASKS, TEAM_SEAT_SCORES backfill marker, and Zero-backed Member Breakdown / By Role individual score cells.\nRetraction: Retracted entry recorded before re-reading edited code files and without scoping out unchanged sections (lines 1-800)."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:40:02.548826Z"
+  kind: reread
+  status: pass
+  method: "Verified edited lines 85-140 of adr-0111-team-agent-analytics.md against freshly read seat_grade_resolution.py:1-203, analyze_queries.py:640-1060, analyze_team.py:35-360,670-745, analyze_stats.py:1315-1345,3045-3140, analyze-team.ts:1-209, team-actor-metrics.tsx:1-100, team-member-breakdown.tsx:1-161, and team-role-viability.tsx:1-105. Unchanged sections of ADR-0111 were not re-verified against code."
+  details: "Documented shared seat-grade precedence, counted-grade SQL joins in TEAM_SEATS/TEAM_ROLES/TEAM_SEAT_TASKS, TEAM_SEAT_SCORES backfill marker, and Zero-backed Member Breakdown / By Role individual score cells."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T02:40:04.273465Z"
+  kind: reread
+  status: pass
+  method: "Verified edited lines 2195-2235 (Stored as parts) and 2800-2840 (Workflow views) of analyze-board.md against freshly read seat_grade_resolution.py:1-203, analyze_queries.py:640-1060, analyze_team.py:35-360,670-745, analyze_stats.py:1315-1345,3045-3140, analyze-team.ts:1-209, team-actor-metrics.tsx:1-100, team-member-breakdown.tsx:1-161, and team-role-viability.tsx:1-105. Other sections of analyze-board.md (including lines 1-800) were read for context only and not re-verified against code."
+  details: "Documented counted-grade seat-score joins, 5 coverage counts, TEAM_SEAT_SCORES backfill marker, and Member Breakdown / By Role Seat score cells."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T03:30:36.407274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/analyze.json and test_docs_seed_content.py changed; searched docs-authoring.md with rg for analyze.json, seat_score, Seat score, and analyze-team (0 matches); rest of note not re-read."
+  details: "Updated Analyze in-app guide seat-score documentation only; no change to docs authoring pipeline or targets."

@@ -3,6 +3,7 @@ import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
 import openingParts from "@/components/analyze-board/fixtures/first-view-parts.json";
 import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked } from "./analyze-board";
+import { classifySeatScoreAggregate } from "./analyze-team";
 import { laterDigest, teamLaterDigest, viewPartsDigest, wholePartsDigest } from "./board-parts";
 import { CustomBenchmarkRequestError } from "./custom-benchmarks-client";
 import { DatasetRequestError } from "./dataset-client";
@@ -251,4 +252,63 @@ it("matches the separate Python digests across every deferred team section", asy
   expect(await laterDigest(withSteps)).toBe("52a4bf75adf610e84aea7b3b4c3e004dc360f2e32f9a94cf58970564cfbb994c");
   expect(await teamLaterDigest(withTeam)).toBe("319a5b26528db236936657a12022d68d26f0908f71bb04d993552e7dc86ec23e");
   expect(await teamLaterDigest(withSteps)).toBe("d4512313e4b179f58ddfea0fa94e58f7e897bf45a5b65896c971219542d04f85");
+});
+
+const seatScoreDisplayCases = [
+  [{ seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 2, seat_unknown_count: 0, seat_conflict_count: 0 }, "not_used", null],
+  [{ seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 2, seat_unknown_count: 1, seat_conflict_count: 0 }, "ungraded", null],
+  [{ seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 1, seat_not_used_count: 2, seat_unknown_count: 0, seat_conflict_count: 0 }, "ungraded", null],
+  [{ seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 1, seat_unknown_count: 0, seat_conflict_count: 1 }, "ungraded", null],
+  [{ seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 0, seat_unknown_count: 0, seat_conflict_count: 0 }, "ungraded", null],
+  [{ seat_score_mean: 0, seat_scored_count: 1, seat_used_ungraded_count: 0, seat_not_used_count: 2, seat_unknown_count: 0, seat_conflict_count: 0 }, "scored", 0],
+  [{ seat_score_mean: 0.75, seat_scored_count: 2, seat_used_ungraded_count: 1, seat_not_used_count: 1, seat_unknown_count: 1, seat_conflict_count: 1 }, "scored", 0.75],
+  [{}, "ungraded", null],
+] as const;
+
+it.each(seatScoreDisplayCases)("classifies seat score aggregate parity case %#", (input, expectedKind, expectedScore) => {
+  const result = classifySeatScoreAggregate(input);
+  expect(result.kind).toBe(expectedKind);
+  expect(result.score).toBe(expectedScore);
+});
+
+it("parses seat score fields across team_seats, team_roles, and team_seat_tasks while keeping pre-S4 parts valid", () => {
+  const parsed = boardSchema.safeParse({
+    ...stored,
+    team_seats: [
+      { config: "c1", seat_name: "legacy", drifted: false },
+      {
+        config: "c1", seat_name: "dev", drifted: false,
+        seat_score_mean: 0, seat_scored_count: 1, seat_used_ungraded_count: 0,
+        seat_not_used_count: 1, seat_unknown_count: 0, seat_conflict_count: 0,
+      },
+    ],
+    team_roles: {
+      appearances: [
+        { role: "worker", cli: "codex", model: "m", reasoning: "high", lineups: 1, seat_instances: 1 },
+        {
+          role: "idle", cli: "codex", model: "m", reasoning: "high", lineups: 1, seat_instances: 1,
+          seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 2,
+          seat_unknown_count: 0, seat_conflict_count: 0,
+        },
+      ],
+    },
+    team_seat_tasks: [
+      {
+        config: "c1",
+        tasks: ["acme/t1", "acme/t2"],
+        seats: {
+          dev: {
+            task_indices: [0, 1],
+            mean: { seat_score: [0, null] },
+            n: [1, 1],
+            seat_score: { scored: [1, 0], used_ungraded: [0, 0], not_used: [0, 1], unknown: [0, 0], conflict: [0, 0] },
+          },
+        },
+      },
+    ],
+  });
+  expect(parsed.success).toBe(true);
+  expect(parsed.data?.team_seats?.[1].seat_score_mean).toBe(0);
+  expect(parsed.data?.team_roles?.appearances[1].seat_not_used_count).toBe(2);
+  expect(parsed.data?.team_seat_tasks?.[0].seats.dev.seat_score?.not_used).toEqual([0, 1]);
 });

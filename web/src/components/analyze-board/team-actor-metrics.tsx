@@ -1,4 +1,12 @@
-import { ACTOR_MEASURES, type ActorMeasureGroup, type ActorStats } from "@/data/analyze-team";
+import { Chip } from "@/components/ui/chip";
+import {
+  ACTOR_MEASURES,
+  classifySeatScoreAggregate,
+  type ActorMeasureGroup,
+  type ActorStats,
+  type SeatScoreDisplay,
+  type SeatScoreFields,
+} from "@/data/analyze-team";
 import { fmt } from "./board-model";
 
 const GROUPS = Object.keys(ACTOR_MEASURES) as ActorMeasureGroup[];
@@ -47,6 +55,38 @@ export function measureColumns(rows: readonly ActorStats[], group: ActorMeasureG
     }
   }
   return columns;
+}
+
+/** Format non-zero coverage counts so mixed not-used/unknown/conflict rows stay visible. */
+function seatScoreCoverageParts(display: SeatScoreDisplay): string[] {
+  const parts: string[] = [];
+  if (display.gradedCount > 0) parts.push(`${display.gradedCount.toLocaleString()} graded`);
+  if (display.usedUngradedCount > 0) parts.push(`${display.usedUngradedCount.toLocaleString()} ungraded`);
+  if (display.notUsedCount > 0) parts.push(`${display.notUsedCount.toLocaleString()} not used`);
+  if (display.unknownCount > 0) parts.push(`${display.unknownCount.toLocaleString()} unknown`);
+  if (display.conflictCount > 0) parts.push(`${display.conflictCount.toLocaleString()} conflict`);
+  return parts;
+}
+
+/** Render an aggregated seat score using the exact not-used vs 0.00 vs Ungraded precedence. */
+export function SeatScoreCell({ fields }: { fields: SeatScoreFields }) {
+  const display = classifySeatScoreAggregate(fields);
+  if (display.kind === "not_used") {
+    return <Chip tone="neutral">not used</Chip>;
+  }
+  const coverage = seatScoreCoverageParts(display);
+  if (display.kind === "scored" && display.score !== null) {
+    return <span className="inline-flex flex-wrap items-center gap-1.5">
+      <span className="font-mono">{fmt("fraction", display.score)}</span>
+      {!!coverage.length && <span className="text-xs text-muted">{coverage.join(" · ")}</span>}
+      {display.conflictCount > 0 && <Chip tone="warn">conflict</Chip>}
+    </span>;
+  }
+  return <span className="inline-flex flex-wrap items-center gap-1.5">
+    <span aria-label="Ungraded" className="text-muted">—</span>
+    {!!coverage.length && <span className="text-xs text-muted">{coverage.join(" · ")}</span>}
+    {display.conflictCount > 0 && <Chip tone="warn">conflict</Chip>}
+  </span>;
 }
 
 /** The selected family's stored figures for one seat or step. */

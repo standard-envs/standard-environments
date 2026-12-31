@@ -95,10 +95,20 @@ export const analyzeTeamSchema = z.object({
   seats: z.record(z.string(), runtime.extend({ harness_version: text, drifted: z.boolean().nullish() })),
 });
 
+const count = z.number().int().nonnegative().optional();
+const seatScoreFields = {
+  seat_score_mean: actorValue,
+  seat_scored_count: count,
+  seat_used_ungraded_count: count,
+  seat_not_used_count: count,
+  seat_unknown_count: count,
+  seat_conflict_count: count,
+};
 const actorStep = actorStats.extend({ step: z.string(), trials: z.number(), is_other: z.literal(true).optional() });
 const callCounts = z.record(z.string(), z.number());
 const otherCalls = z.object({ other_count: z.number(), other_calls: z.number() });
 const seatStats = actorStats.extend({
+  ...seatScoreFields,
   config: z.string(), seat_name: z.string(), role: text, labels: labels.optional(), drifted: z.boolean().nullable(),
   planned_cli: text, observed_cli: text, planned_model: text, observed_model: text,
   planned_reasoning: text, observed_reasoning: text,
@@ -106,7 +116,7 @@ const seatStats = actorStats.extend({
   skill_names: callCounts.optional(), skill_names_other: otherCalls.optional(),
   mcp_servers: callCounts.optional(), mcp_servers_other: otherCalls.optional(),
 });
-const appearance = actorStats.extend({ ...runtime.shape, lineups: z.number(), seat_instances: z.number() });
+const appearance = actorStats.extend({ ...seatScoreFields, ...runtime.shape, lineups: z.number(), seat_instances: z.number() });
 
 export const MATCH_MEASURES = {
   reward: ["Team reward", "fraction"], cost_usd: ["Measured team cost", "usd"], wall_seconds: ["Team wall time", "seconds"],
@@ -122,11 +132,21 @@ export const SEAT_TASK_MEASURES = {
   input_tokens: ["Input tokens", "tokens"], output_tokens: ["Output tokens", "tokens"],
   agent_seconds: ["Agent time", "seconds"], ttft_p50_ms: ["TTFT p50", "milliseconds"],
   tool_calls: ["Tool calls", "count"], assigned_rate: ["Assignment rate", "percent"],
+  seat_score: ["Seat score", "fraction"],
 } as const;
 const vector = z.array(z.number().nullable());
+const countVector = z.array(z.number().int().nonnegative());
+const seatTaskScoreCoverage = z.object({
+  scored: countVector,
+  used_ungraded: countVector,
+  not_used: countVector,
+  unknown: countVector,
+  conflict: countVector,
+});
 const seatTaskValues = z.object({
   task_indices: z.array(z.number().int().nonnegative()).optional(),
   mean: z.record(z.string(), vector), n: vector,
+  seat_score: seatTaskScoreCoverage.optional(),
 });
 
 const workflowStep = actorStep.extend({
@@ -147,3 +167,43 @@ export type TeamAppearance = z.infer<typeof appearance>;
 export type TeamMatch = z.infer<typeof match>;
 export type TeamSeat = z.infer<typeof seatStats>;
 export type SeatTaskValues = z.infer<typeof seatTaskValues>;
+
+/** Additive seat-score rollup fields carried on seats, roles, and per-task rows. */
+export interface SeatScoreFields {
+  seat_score_mean?: number | null;
+  seat_scored_count?: number;
+  seat_used_ungraded_count?: number;
+  seat_not_used_count?: number;
+  seat_unknown_count?: number;
+  seat_conflict_count?: number;
+}
+
+export type SeatScoreDisplayKind = "scored" | "not_used" | "ungraded";
+
+export interface SeatScoreDisplay {
+  kind: SeatScoreDisplayKind;
+  score: number | null;
+  gradedCount: number;
+  usedUngradedCount: number;
+  notUsedCount: number;
+  unknownCount: number;
+  conflictCount: number;
+}
+
+/** Mirror `seat_grade_resolution.classify_seat_score_aggregate` for Analyze UI cells. */
+export function classifySeatScoreAggregate(fields: SeatScoreFields): SeatScoreDisplay {
+  const gradedCount = Math.max(Math.trunc(fields.seat_scored_count ?? 0), 0);
+  const usedUngradedCount = Math.max(Math.trunc(fields.seat_used_ungraded_count ?? 0), 0);
+  const notUsedCount = Math.max(Math.trunc(fields.seat_not_used_count ?? 0), 0);
+  const unknownCount = Math.max(Math.trunc(fields.seat_unknown_count ?? 0), 0);
+  const conflictCount = Math.max(Math.trunc(fields.seat_conflict_count ?? 0), 0);
+  const raw = fields.seat_score_mean;
+  const mean = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  if (gradedCount > 0 && mean !== null) {
+    return { kind: "scored", score: mean, gradedCount, usedUngradedCount, notUsedCount, unknownCount, conflictCount };
+  }
+  if (gradedCount === 0 && usedUngradedCount === 0 && unknownCount === 0 && conflictCount === 0 && notUsedCount > 0) {
+    return { kind: "not_used", score: null, gradedCount: 0, usedUngradedCount: 0, notUsedCount, unknownCount: 0, conflictCount: 0 };
+  }
+  return { kind: "ungraded", score: null, gradedCount, usedUngradedCount, notUsedCount, unknownCount, conflictCount };
+}

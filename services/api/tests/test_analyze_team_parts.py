@@ -1017,3 +1017,279 @@ def test_step_names_and_seats_use_public_team_text() -> None:
     (lead,) = sections["team_seats"]
     assert lead["seat_name"] == "lead"
     assert [r["step"] for r in lead["steps"]] == ["plan"]
+
+
+def test_team_sql_joins_counted_seat_grades_and_never_exposes_report_detail() -> None:
+    """Seat, role, and seat-task SQL join seat grades strictly on counted trial_id."""
+    for sql in (q.TEAM_SEATS, q.TEAM_ROLES, q.TEAM_SEAT_TASKS):
+        assert "LEFT JOIN trial_seat_grade_reports sgr" in sql
+        assert "sgr.grade_trial_id = o.trial_id" in sql
+        assert "sgr.grade_trial_id = o.root_trial_id" not in sql
+        assert "LEFT JOIN trial_seat_grades sg" in sql
+        assert "sg.grade_trial_id = sgr.grade_trial_id" in sql
+        assert "sg.seat_name = tm.seat_name" in sql
+        assert "sgr.status = 'ok'" in sql
+        assert "sgr.detail" not in sql
+        assert "tm.activity_state" in sql
+        assert "seat_scored_count" in sql
+        assert "seat_used_ungraded_count" in sql
+        assert "seat_not_used_count" in sql
+        assert "seat_unknown_count" in sql
+        assert "seat_conflict_count" in sql
+    # Workflow steps never invent step-level seat scores.
+    for sql in (q.WORKFLOW_STEPS, q.TEAM_STEP_SEATS):
+        assert "trial_seat_grades" not in sql
+        assert "seat_score_mean" not in sql
+
+
+def test_team_rollups_propagate_seat_scores_and_preserve_zero_and_coverage() -> None:
+    """Seats, roles, and seat-task payloads carry individual scores and coverage."""
+    row = {
+        "config": "c1",
+        "seat_name": "dev",
+        "role": "builder",
+        "cli": "codex",
+        "model": "gpt-test",
+        "reasoning": "high",
+        "lineups": 1,
+        "seat_instances": 1,
+        "seat_trials": 5,
+        "scored_trials": 5,
+        "team_reward_mean": Decimal("0.8"),
+        "seat_score_mean": Decimal("0.0"),
+        "seat_scored_count": 1,
+        "seat_used_ungraded_count": 1,
+        "seat_not_used_count": 1,
+        "seat_unknown_count": 1,
+        "seat_conflict_count": 1,
+    }
+    (seat,) = format_team_seats([row])
+    (appearance,) = build_team_roles([row])["appearances"]
+    for item in (seat, appearance):
+        assert item["team_reward_mean"] == 0.8
+        assert item["seat_score_mean"] == 0.0
+        assert item["seat_scored_count"] == 1
+        assert item["seat_used_ungraded_count"] == 1
+        assert item["seat_not_used_count"] == 1
+        assert item["seat_unknown_count"] == 1
+        assert item["seat_conflict_count"] == 1
+
+    parts = build_team_seat_tasks(
+        [
+            {
+                "config": "c1",
+                "seat_name": "dev",
+                "tasks": ["acme/t1", "acme/t2", "acme/t3"],
+                "n_arr": [1, 2, 1],
+                "seat_score_arr": [Decimal("0.0"), None, None],
+                "seat_scored_count_arr": [1, 0, 0],
+                "seat_used_ungraded_count_arr": [0, 0, 1],
+                "seat_not_used_count_arr": [0, 2, 0],
+                "seat_unknown_count_arr": [0, 0, 0],
+                "seat_conflict_count_arr": [0, 0, 0],
+            }
+        ]
+    )
+    seat_tasks = parts[0]["seats"]["dev"]
+    assert seat_tasks["mean"] == {"seat_score": [0.0, None, None]}
+    assert seat_tasks["seat_score"] == {
+        "scored": [1, 0, 0],
+        "used_ungraded": [0, 0, 1],
+        "not_used": [0, 2, 0],
+        "unknown": [0, 0, 0],
+        "conflict": [0, 0, 0],
+    }
+
+
+def test_sql_seat_score_predicates_match_python_resolution_including_nulls() -> None:
+    """Evaluate the SQL predicates via sqlglot and confirm 1:1 parity with Python."""
+    from ge_api.services.seat_grade_resolution import (
+        aggregate_seat_grades,
+        resolve_seat_grade,
+    )
+
+    predicates = [
+        ("scored", q._SG_SCORED),
+        ("used_ungraded", q._SG_USED_UNGRADED),
+        ("not_used", q._SG_NOT_USED),
+        ("unknown", q._SG_UNKNOWN),
+        ("conflict", q._SG_CONFLICT),
+    ]
+    cases: list[dict[str, Any]] = [
+        {
+            "activity_state": "used",
+            "status": "ok",
+            "score": 0.0,
+            "grader_not_used": False,
+        },
+        {
+            "activity_state": "used",
+            "status": "ok",
+            "score": 0.8,
+            "grader_not_used": False,
+        },
+        {
+            "activity_state": "used",
+            "status": "ok",
+            "score": None,
+            "grader_not_used": True,
+        },
+        {
+            "activity_state": "used",
+            "status": "ok",
+            "score": None,
+            "grader_not_used": None,
+        },
+        {
+            "activity_state": "used",
+            "status": None,
+            "score": None,
+            "grader_not_used": None,
+        },
+        {
+            "activity_state": "used",
+            "status": "malformed",
+            "score": None,
+            "grader_not_used": None,
+        },
+        {
+            "activity_state": "used",
+            "status": "unavailable",
+            "score": None,
+            "grader_not_used": None,
+        },
+        {
+            "activity_state": "not_used",
+            "status": "ok",
+            "score": 0.0,
+            "grader_not_used": False,
+        },
+        {
+            "activity_state": "not_used",
+            "status": "ok",
+            "score": None,
+            "grader_not_used": True,
+        },
+        {
+            "activity_state": "not_used",
+            "status": None,
+            "score": None,
+            "grader_not_used": None,
+        },
+        {
+            "activity_state": "unknown",
+            "status": "ok",
+            "score": 0.9,
+            "grader_not_used": False,
+        },
+        {
+            "activity_state": None,
+            "status": "ok",
+            "score": 0.9,
+            "grader_not_used": False,
+        },
+        {
+            "activity_state": None,
+            "status": None,
+            "score": None,
+            "grader_not_used": None,
+        },
+    ]
+    # Replace postgres float8 infinity bounds with finite Python floats for sqlglot.
+    exprs = [
+        sqlglot.parse_one(
+            expr.replace("'-Infinity'::float8", "-1e308").replace(
+                "'Infinity'::float8", "1e308"
+            ),
+            read="postgres",
+        ).as_(name)
+        for name, expr in predicates
+    ]
+    query = (
+        sqlglot.select(*exprs)
+        .from_("tm")
+        .join("sgr", on="tm.row_id = sgr.row_id")
+        .join("sg", on="tm.row_id = sg.row_id")
+    )
+    tm_rows = [
+        {"row_id": i, "activity_state": c["activity_state"]}
+        for i, c in enumerate(cases)
+    ]
+    sgr_rows = [{"row_id": i, "status": c["status"]} for i, c in enumerate(cases)]
+    sg_rows = [
+        {
+            "row_id": i,
+            "score": c["score"],
+            "grader_not_used": c["grader_not_used"],
+        }
+        for i, c in enumerate(cases)
+    ]
+    result = execute(query, tables={"tm": tm_rows, "sgr": sgr_rows, "sg": sg_rows})
+    sql_counts = {name: 0 for name, _ in predicates}
+    sql_scores: list[float] = []
+    for case, row in zip(cases, result.rows, strict=True):
+        flags = dict(zip([name for name, _ in predicates], row, strict=True))
+        # Every case lands in strictly one bucket (never NULL, never double-counted).
+        assert sum(1 for v in flags.values() if v is True) == 1
+        assert all(isinstance(v, bool) for v in flags.values())
+        for name, active in flags.items():
+            if active:
+                sql_counts[name] += 1
+        if flags["scored"]:
+            sql_scores.append(float(case["score"]))
+
+    py_agg = aggregate_seat_grades(
+        resolve_seat_grade(
+            activity_state=c["activity_state"],
+            report_status=c["status"],
+            score=c["score"],
+            grader_not_used=bool(c["grader_not_used"]),
+        )
+        for c in cases
+    )
+    assert sql_counts == {
+        "scored": py_agg.seat_scored_count,
+        "used_ungraded": py_agg.seat_used_ungraded_count,
+        "not_used": py_agg.seat_not_used_count,
+        "unknown": py_agg.seat_unknown_count,
+        "conflict": py_agg.seat_conflict_count,
+    }
+    assert sum(sql_scores) / len(sql_scores) == pytest.approx(
+        py_agg.seat_score_mean or 0.0
+    )
+
+
+def test_hidden_task_aliasing_preserves_seat_scores_and_redacts_task_keys() -> None:
+    """`_alias_edits` aliases hidden task keys in `team_seat_tasks` and keeps scores."""
+    from ge_api.services.analyze_stats import _alias_edits
+
+    edit, _ = _alias_edits({"secret/hidden-task": "hidden task 1"}, {}, None)
+    seat_tasks_text = json.dumps(
+        [
+            {
+                "config": "c1",
+                "tasks": ["public/t1", "secret/hidden-task"],
+                "seats": {
+                    "dev": {
+                        "task_indices": [0, 1],
+                        "mean": {"seat_score": [0.0, 0.75]},
+                        "n": [1, 2],
+                        "seat_score": {
+                            "scored": [1, 2],
+                            "used_ungraded": [0, 0],
+                            "not_used": [0, 0],
+                            "unknown": [0, 0],
+                            "conflict": [0, 0],
+                        },
+                    }
+                },
+            }
+        ]
+    )
+    aliased = edit(["team_seat_tasks"], seat_tasks_text)
+    assert aliased is not None
+    assert "secret/hidden-task" not in aliased
+    decoded = json.loads(aliased)
+    assert decoded[0]["tasks"] == ["public/t1", "hidden task 1"]
+    assert decoded[0]["seats"]["dev"]["mean"]["seat_score"] == [0.0, 0.75]
+    assert decoded[0]["seats"]["dev"]["seat_score"]["scored"] == [1, 2]
