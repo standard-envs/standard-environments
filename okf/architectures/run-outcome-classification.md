@@ -3169,7 +3169,8 @@ has the keys and the rules for a task with steps. When a reward map has the `sea
 are never a `trial_rewards` row, a main score, an imported criterion or a point. The step rewards in the Analyze snapshot
 (`_team_grade` in `services/observability.py`) and the reward count of an import report leave them out too. So do `se run`
 and the local gate, through `read_reward` in `ge_cli/_harbor.py`, where a file that scores only seats counts as having no
-rewards. A map without the key keeps every dimension, one named `seat_scores/...` included.
+rewards. `read_reward` takes a JSON `true` for a declared seat value, which Harbor reads as 1.0, and still refuses one
+for the team's own reward. A map without the key keeps every dimension, one named `seat_scores/...` included.
 
 Three records keep the grader's whole map: the stored `harbor_payload` with `reward.json` itself, the run-analysis
 plugin's evidence, and the provenance file of a gateway smoke run (`_gateway_smoke.py`).

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -563,8 +564,16 @@ _SEAT_KEYS = {"seat_scores/lead": 0.5, "seat_not_used/dev": 1.0}
     [
         ({"reward": 0.75, "seat_scores_v1": 1, **_SEAT_KEYS}, {"reward": 0.75}),
         ({"reward": 0.75, **_SEAT_KEYS}, {"reward": 0.75, **_SEAT_KEYS}),
+        (
+            {"reward": 0.75, "seat_scores_v1": 1, "seat_not_used/lead": True},
+            {"reward": 0.75},
+        ),
+        (
+            {"reward": 0.75, "seat_scores_v1": True, "seat_scores/lead": 0.5},
+            {"reward": 0.75},
+        ),
     ],
-    ids=["declared", "undeclared"],
+    ids=["declared", "undeclared", "marker-true", "version-true"],
 )
 def test_run_reports_the_teams_rewards_without_declared_seat_scores(
     rewards: dict[str, float],
@@ -606,6 +615,25 @@ def test_read_reward_rejects_a_mixed_numeric_and_invalid_map(tmp_path: Path):
         json.dumps({"reward": 1.0, "note": "not a score"})
     )
     with pytest.raises(_harbor.InvalidRewardFile, match="note"):
+        _harbor.read_reward(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("rewards", "named"),
+    [
+        ({"reward": 0.75, "seat_scores_v1": 1, "seat_scores/lead": "n/a"}, "lead"),
+        ({"reward": 0.75, "seat_scores_v1": 1, "seat_scores/lead": math.nan}, "lead"),
+        ({"reward": True, "seat_scores_v1": 1, "seat_scores/lead": 0.5}, "'reward'"),
+        ({"reward": True}, "'reward'"),
+    ],
+    ids=["seat-string", "seat-nan", "declared-reward-true", "reward-true"],
+)
+def test_read_reward_still_rejects_a_value_that_is_no_score(
+    rewards: dict[str, object], named: str, tmp_path: Path
+):
+    """Harbor refuses the first two files too, and a team's own reward is never true."""
+    (tmp_path / "reward.json").write_text(json.dumps(rewards))
+    with pytest.raises(_harbor.InvalidRewardFile, match=named):
         _harbor.read_reward(tmp_path)
 
 

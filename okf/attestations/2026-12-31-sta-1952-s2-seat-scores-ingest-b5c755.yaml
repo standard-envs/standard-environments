@@ -68,3 +68,10 @@
   status: pass
   method: "Read the new bullet against harbor/seat_scores.py, read_reward in ge_cli/_harbor.py, its two callers in main.py and _gate.py, and every importer of seat_scores. The rest of the note was not re-read."
   details: "Names the shared seat-score module and that the CLI loads the team's rewards alone."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T01:51:31.473111Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first paragraph of Seat scores and seat use against read_reward in ge_cli/_harbor.py and team_rewards, and ran Harbor's reward parser and result model at the installed pin beside read_reward on a declared true, a string and NaN. The rest of the note was not re-read."
+  details: "se run and the local gate accept a JSON true for a declared seat value, as Harbor does."

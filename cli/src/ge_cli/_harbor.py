@@ -414,9 +414,13 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     if not isinstance(data, dict):
         raise InvalidRewardFile(f"{path.name} must contain a JSON object")
 
+    team = team_rewards(data)
     rewards: dict[str, float] = {}
     for name, value in data.items():
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        # Harbor reads a JSON true as 1.0, so a declared seat value may be one.
+        if (isinstance(value, bool) and name in team) or not isinstance(
+            value, (int, float)
+        ):
             raise InvalidRewardFile(
                 f"{path.name}: reward {name!r} is not a finite number"
             )
