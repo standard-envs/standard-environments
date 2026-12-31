@@ -1342,3 +1342,44 @@ it("separates a seat and a seatless CLI with the same label and handles zero vs 
   expect(toggles[0]).toHaveAttribute("aria-expanded", "true");
   expect(toggles[1]).toHaveAttribute("aria-expanded", "false");
 });
+
+it("keeps the mobile run layout scrollable so the transcript and session nav stay reachable with Agents open", async () => {
+  const first = makeSession({ session_id: LEAD_SESSION_ID, seat: "builder", step_count: 1 });
+  const second = makeSession({ session_id: OTHER_SESSION_ID, seat: "builder", step_count: 1 });
+  const fixture = makeRun({
+    session_count: 2,
+    sessions: [first, second],
+    agents: [
+      makeAgent({
+        label: "builder",
+        seat: "builder",
+        session_ids: [LEAD_SESSION_ID, OTHER_SESSION_ID],
+        total_sessions: 2,
+      }),
+    ],
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return openableSse().response;
+      return Response.json(fixture);
+    }),
+  );
+
+  const { container } = renderRun(LEAD_SESSION_ID);
+  const chainNav = await screen.findByRole("region", { name: "Session navigation" });
+  const sessionsNav = screen.getByRole("navigation", { name: "Sessions" });
+  const root = container.firstElementChild;
+  const header = container.querySelector("header");
+  const split = sessionsNav.parentElement;
+  const sessionPane = chainNav.parentElement;
+
+  expect(root).toHaveClass("h-full", "min-h-0", "min-w-0", "overflow-y-auto", "lg:overflow-clip");
+  expect(root?.className).not.toContain("100dvh");
+  expect(header).toHaveClass("shrink-0");
+  expect(split).toHaveClass("shrink-0", "lg:min-h-0", "lg:flex-1");
+  expect(split?.className.split(/\s+/)).not.toContain("min-h-0");
+  expect(split?.className.split(/\s+/)).not.toContain("flex-1");
+  expect(sessionsNav).toHaveClass("max-h-[24dvh]", "lg:max-h-none");
+  expect(sessionPane).toHaveClass("min-h-0", "min-w-0", "overflow-clip", "max-lg:h-[65dvh]", "max-lg:shrink-0");
+});
