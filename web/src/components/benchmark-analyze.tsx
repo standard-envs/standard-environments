@@ -443,7 +443,8 @@ function BenchmarkAnalysesList({ source, userId, onDeleted }: {
     {history.error ? <p role="alert" className="px-4 py-2 text-sm text-err [overflow-wrap:anywhere]">{history.error.message}</p> : null}
     {open && history.isPending ? <p role="status" className="px-4 py-2 text-sm text-muted">Loading analyses…</p> : null}
     {open && history.isSuccess && history.data && !analyses.length ? <p className="px-4 py-2 text-sm text-warn">No analyses yet.</p> : null}
-    {open && analyses.length > 0 ? <div className="overflow-x-auto"><table className={TABLE}>
+    {/* On 2026-12-31, 25 reports pushed both history headers out of view during page scrolling. */}
+    {open && analyses.length > 0 ? <FourRowScroll label="Benchmark analyses"><table className={TABLE}>
       <thead className={HEAD}><tr><th scope="col">Started</th><th scope="col">Target</th><th scope="col">Plugin</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
         <td className={MEASURE}><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
@@ -458,18 +459,18 @@ function BenchmarkAnalysesList({ source, userId, onDeleted }: {
           </span>
         </td>
       </tr>)}</tbody>
-    </table></div> : null}
+    </table></FourRowScroll> : null}
     {open && history.data && history.hasNextPage ? <div className="border-t border-border-soft px-4 py-2"><Button size="sm" disabled={history.isFetchingNextPage} onClick={/** Append the next page of reports. */ () => void history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
   </details>;
 }
 
 /** Every analysis of one run: choose the one shown, open it, or delete it. */
-function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { analyses: readonly Analysis[]; shown: string | undefined; pick: (id: string) => void; open: boolean; setOpen: (open: boolean) => void; onDeleted: (ids: readonly string[]) => void }) {
+function AnalysisList({ runLabel, analyses, shown, pick, open, setOpen, onDeleted }: { runLabel: string; analyses: readonly Analysis[]; shown: string | undefined; pick: (id: string) => void; open: boolean; setOpen: (open: boolean) => void; onDeleted: (ids: readonly string[]) => void }) {
   if (!analyses.length) return null;
   const ids = analyses.map((a) => a.analysisId);
   return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={`group ${PANEL}`}>
     <summary className={SUMMARY}>All analyses of this run · {analyses.length}</summary>
-    <div className="overflow-x-auto"><table className={TABLE}>
+    <FourRowScroll label={`Run analyses for ${runLabel}`}><table className={TABLE}>
       <thead className={HEAD}><tr><th scope="col">Shown</th><th scope="col">Started</th><th scope="col">Plugin</th><th scope="col">Model</th><th scope="col">Tokens in</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
         <td><input type="radio" name={`analysis-shown-${ids[0]}`} aria-label={`Show the analysis from ${new Date(a.createdAt).toLocaleString()}`} checked={a.analysisId === shown} disabled={a.status !== "ready"} onChange={() => pick(a.analysisId)} /></td>
@@ -485,7 +486,7 @@ function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { ana
           </span>
         </td>
       </tr>)}</tbody>
-    </table></div>
+    </table></FourRowScroll>
   </details>;
 }
 
@@ -522,7 +523,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
           {data.newest.error ? <span className="text-err">{data.newest.error}</span> : null}
         </p>
       ) : null}
-      {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
+      {data ? <AnalysisList runLabel={c.label} analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
         <GEAnalysisResults analysisId={data.ready.analysisId} filePanel={filePanel} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />

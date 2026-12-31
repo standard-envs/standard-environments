@@ -119,6 +119,9 @@ it("lists dataset jobs and older round analyses and loads more via cursor withou
   await user.click(summary);
   const section = summary.closest("details")!;
   expect(await within(section).findAllByRole("link", { name: "Open" })).toHaveLength(25);
+  const viewport = within(section).getByRole("table").closest<HTMLElement>(".overflow-auto");
+  expect(viewport).toHaveAccessibleName("Benchmark analyses");
+  expect(viewport).toHaveAttribute("tabindex", "0");
 
   await user.click(await within(section).findByRole("button", { name: "Load more" }));
   await waitFor(() =>
@@ -131,6 +134,7 @@ it("lists dataset jobs and older round analyses and loads more via cursor withou
     expect.anything(),
   );
   expect(within(section).queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(within(viewport!).getAllByRole("link", { name: "Open" })).toHaveLength(26);
 });
 
 it("updates the benchmark analysis list via live subjects without a timer", async () => {

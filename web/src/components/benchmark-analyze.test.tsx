@@ -1342,6 +1342,9 @@ it("picking another analysis puts it in the URL and shows it", async () => {
   const radios = await screen.findAllByRole("radio", { name: /Show the analysis from/ });
   expect(radios[0]).toBeChecked();
   expectColumnHeaders(radios[0], ["Shown", "Started", "Plugin", "Model", "Tokens in", "Status", "Actions"]);
+  const viewport = radios[0].closest(".overflow-auto");
+  expect(viewport).toHaveAccessibleName(/^Run analyses for /);
+  expect(viewport).toHaveAttribute("tabindex", "0");
   await user.click(radios[1]);
   expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${FIRST}:${OLDER}`]);
   await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
