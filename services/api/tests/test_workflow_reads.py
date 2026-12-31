@@ -84,6 +84,7 @@ def _make_session(
     estimated_cost_usd: float | None = None,
     model_name: str | None = None,
     byte_count: int = 0,
+    metrics: dict[str, Any] | None = None,
     trace_group_id: UUID | None = None,
     started_at: datetime = T0,
     last_event_at: datetime | None = None,
@@ -104,6 +105,7 @@ def _make_session(
         estimated_cost_usd=estimated_cost_usd,
         model_name=model_name,
         byte_count=byte_count,
+        metrics=metrics,
         trace_group_id=trace_group_id,
         started_at=started_at,
         last_event_at=last_event_at or started_at,
@@ -1382,10 +1384,229 @@ async def test_empty_run_has_no_agents_or_prices() -> None:
     session = db.session
     detail = await trace_reads.read_workflow_run(session, OWNER, WORKFLOW, rid)
     assert detail.model_dump().get("agents") == []
+    assert "metrics" not in detail.model_dump()
     (listed,) = await trace_reads.list_workflow_runs(session, OWNER, WORKFLOW)
     for run in (detail, listed):
         assert run.total_sessions == run.priced_sessions == run.session_count == 0
         assert run.estimated_cost_usd is None and run.total_tokens is None
+
+
+async def test_run_detail_and_agents_expose_live_metrics_with_partial_coverage() -> (
+    None
+):
+    """Detail and agents sum valid session metrics, skipping stale rows."""
+    from ge_api.services import live_metrics
+
+    db = _FakeWorkflowDb(readers={SHAREE.user_id})
+    rid = UUID(int=502)
+    db.runs[rid] = _make_run(rid)
+
+    # Claude Code session: 2 batches, with a split reply (2 model_calls, 1 usage_calls).
+    b1 = live_metrics.count_batch(
+        [
+            {
+                "source": "agent",
+                "timestamp": "2026-12-30T10:00:01Z",
+                "metrics": {
+                    "prompt_tokens": 1000,
+                    "cached_tokens": 700,
+                    "completion_tokens": 50,
+                    "extra": {"cache_creation_input_tokens": 200},
+                },
+                "tool_calls": [{"tool_call_id": "c1", "function_name": "Bash"}],
+                "observation": {
+                    "results": [
+                        {
+                            "source_call_id": "c1",
+                            "extra": {"tool_result_is_error": True},
+                        }
+                    ]
+                },
+            },
+            {
+                "source": "agent",
+                "timestamp": "2026-12-30T10:00:02Z",
+                "tool_calls": [{"tool_call_id": "c2", "function_name": "Read"}],
+                "observation": {"results": [{"source_call_id": "c2"}]},
+            },
+        ],
+        "claude-code",
+    )
+    b2 = live_metrics.count_batch(
+        [
+            {
+                "source": "agent",
+                "timestamp": "2026-12-30T10:00:05Z",
+                "metrics": {
+                    "prompt_tokens": 1000,
+                    "cached_tokens": 700,
+                    "completion_tokens": 50,
+                },
+            }
+        ],
+        "claude-code",
+    )
+    claude_stored = live_metrics.fold(live_metrics.fold(None, b1, 1), b2, 2)
+    stale_stored = live_metrics.fold(None, b1, 1)
+
+    # Codex session: tool results lack failure flags so tool_errors stays None.
+    codex_batch = live_metrics.count_batch(
+        [
+            {
+                "source": "agent",
+                "timestamp": "2026-12-30T10:00:01Z",
+                "metrics": {
+                    "prompt_tokens": 500,
+                    "cached_tokens": 100,
+                    "completion_tokens": 100,
+                },
+                "tool_calls": [
+                    {"tool_call_id": "x1", "function_name": "exec"},
+                    {"tool_call_id": "x2", "function_name": "exec"},
+                ],
+                "observation": {
+                    "results": [
+                        {"source_call_id": "x1", "content": "ok"},
+                        {"source_call_id": "x2", "content": "exit 1"},
+                    ]
+                },
+            }
+        ],
+        "codex",
+    )
+    codex_stored = live_metrics.fold(None, codex_batch, 1)
+
+    db.sessions[UUID(int=601)] = _make_session(
+        UUID(int=601),
+        rid,
+        cli="claude-code",
+        cli_session_id="s1",
+        seat="builder",
+        last_batch=2,
+        step_count=3,
+        metrics=claude_stored,
+        started_at=T0,
+    )
+    db.sessions[UUID(int=602)] = _make_session(
+        UUID(int=602),
+        rid,
+        cli="claude-code",
+        cli_session_id="s2",
+        seat="builder",
+        last_batch=2,
+        step_count=4,
+        metrics=stale_stored,
+        started_at=T0 + timedelta(seconds=1),
+    )
+    db.sessions[UUID(int=603)] = _make_session(
+        UUID(int=603),
+        rid,
+        cli="codex",
+        cli_session_id="s3",
+        seat="reviewer",
+        last_batch=1,
+        step_count=1,
+        metrics=codex_stored,
+        started_at=T0 + timedelta(seconds=2),
+    )
+    db.sessions[UUID(int=604)] = _make_session(
+        UUID(int=604),
+        rid,
+        cli="pi",
+        cli_session_id="s4",
+        seat="legacy",
+        last_batch=1,
+        step_count=1,
+        metrics=None,
+        started_at=T0 + timedelta(seconds=3),
+    )
+
+    detail = await trace_reads.read_workflow_run(db.session, SHAREE, WORKFLOW, rid)
+    body = detail.model_dump()
+    assert body["metrics"]["measured_sessions"] == 2
+    assert body["metrics"]["total_sessions"] == 4
+    expected_run_totals = live_metrics.add_totals(
+        live_metrics.totals_through(claude_stored, 2) or {},
+        live_metrics.totals_through(codex_stored, 1) or {},
+    )
+    assert body["metrics"]["measures"] == live_metrics.measures(expected_run_totals)
+    assert body["metrics"]["measures"]["tool_errors"]["value"] == 1
+    assert body["metrics"]["measures"]["tool_errors"]["covered"] == 2
+    assert body["metrics"]["measures"]["tool_errors"]["eligible"] == 4
+
+    builder, reviewer, legacy = body["agents"]
+    assert builder["metrics"]["measured_sessions"] == 1
+    assert builder["metrics"]["total_sessions"] == 2
+    assert builder["metrics"]["measures"]["model_calls"]["value"] == 3
+    assert builder["metrics"]["measures"]["net_tokens"]["value"] == 700
+    assert builder["metrics"]["measures"]["net_tokens"]["covered"] == 2
+    assert builder["metrics"]["measures"]["net_tokens"]["eligible"] == 3
+    assert builder["metrics"]["measures"]["cache_hit_rate"]["value"] == pytest.approx(
+        0.7
+    )
+    assert builder["metrics"]["measures"]["tool_calls"]["value"] == 2
+    assert builder["metrics"]["measures"]["tool_errors"]["value"] == 1
+
+    assert reviewer["metrics"]["measured_sessions"] == 1
+    assert reviewer["metrics"]["total_sessions"] == 1
+    assert reviewer["metrics"]["measures"]["tool_calls"]["value"] == 2
+    assert reviewer["metrics"]["measures"]["tool_errors"]["value"] is None
+    assert reviewer["metrics"]["measures"]["tool_errors"]["covered"] == 0
+    assert reviewer["metrics"]["measures"]["tool_errors"]["eligible"] == 2
+
+    assert "metrics" not in legacy
+
+    listed = await trace_reads.list_workflow_runs(db.session, SHAREE, WORKFLOW)
+    lanes = await trace_reads.list_workflow_lanes(db.session, SHAREE, WORKFLOW)
+    assert "metrics" not in listed[0].model_dump()
+    assert "metrics" not in lanes[0].newest.model_dump()
+
+
+async def test_run_detail_preserves_big_ints_and_omits_all_unmeasured() -> None:
+    """Unbounded JSONB integer counters stay ints; unmeasured runs omit metrics."""
+    from ge_api.services import live_metrics
+
+    db = _FakeWorkflowDb()
+    rid_legacy = UUID(int=503)
+    db.runs[rid_legacy] = _make_run(rid_legacy, name="legacy")
+    db.sessions[UUID(int=610)] = _make_session(
+        UUID(int=610), rid_legacy, last_batch=2, metrics={"last_batch": 1, "totals": {}}
+    )
+    legacy_detail = await trace_reads.read_workflow_run(
+        db.session, OWNER, WORKFLOW, rid_legacy
+    )
+    assert "metrics" not in legacy_detail.model_dump()
+    assert "metrics" not in legacy_detail.agents[0].model_dump()
+
+    huge = 10**20 + 7
+    big_totals = dict.fromkeys((*live_metrics.COUNTERS, "waiting_ms", "turn_ms"), 0)
+    big_totals.update(
+        {
+            "steps": 1,
+            "model_calls": 1,
+            "usage_calls": 1,
+            "input_tokens": huge,
+            "cached_input_tokens": 0,
+            "output_tokens": 0,
+            "net_tokens": huge,
+        }
+    )
+    rid_big = UUID(int=504)
+    db.runs[rid_big] = _make_run(rid_big, name="big")
+    db.sessions[UUID(int=611)] = _make_session(
+        UUID(int=611),
+        rid_big,
+        last_batch=1,
+        metrics={"last_batch": 1, "last_step": None, "totals": big_totals},
+    )
+    big_detail = await trace_reads.read_workflow_run(
+        db.session, OWNER, WORKFLOW, rid_big
+    )
+    assert big_detail.metrics is not None
+    net = big_detail.metrics.measures["net_tokens"]
+    assert type(net.value) is int
+    assert net.value == huge
+    assert str(huge) in big_detail.model_dump_json()
 
 
 async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefix(

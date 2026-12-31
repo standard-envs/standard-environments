@@ -1,0 +1,63 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:32.628138Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 2185-2235 and 2765-2840 against trace_reads.py, workflow-runs-client.ts, retained-metrics.ts, workflow-run-agents.tsx, and workflow-run.tsx; other sections were not re-read."
+  details: "Documented STA-1942 WorkflowMetricsRead/WorkflowMetricRead on WorkflowRunDetailRead and WorkflowAgentRead, big-int safe TS parsing, WorkflowRunAgents 4 live metric columns, neutral Claude Code split-reply hover, Codex unknown tool errors, and run header metric parts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:35.410950Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 500-525 against docs_seed/tasks.json lines 96-103 and test_docs_seed_content.py; other sections were not re-read."
+  details: "Recorded STA-1942 live session metrics additions to tasks-agent-traces-live-run-p, tasks-agent-traces-live-run-sessions-p, and tasks-agent-traces-run-agents."
+- note: "okf/architectures/rest-inventory.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:37.260445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected git diff origin/main -- services/api/openapi.json hunks; only WorkflowAgentRead, WorkflowRunDetailRead, WorkflowMetricRead, and WorkflowMetricsRead changed, with no path, auth, submission, taxonomy, outcome, or roster schema changes; notes were not re-read."
+  details: "No impact from STA-1942 OpenAPI schema additions."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:37.260445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected git diff origin/main -- services/api/openapi.json hunks; only WorkflowAgentRead, WorkflowRunDetailRead, WorkflowMetricRead, and WorkflowMetricsRead changed, with no path, auth, submission, taxonomy, outcome, or roster schema changes; notes were not re-read."
+  details: "No impact from STA-1942 OpenAPI schema additions."
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:37.260445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected git diff origin/main -- services/api/openapi.json hunks; only WorkflowAgentRead, WorkflowRunDetailRead, WorkflowMetricRead, and WorkflowMetricsRead changed, with no path, auth, submission, taxonomy, outcome, or roster schema changes; notes were not re-read."
+  details: "No impact from STA-1942 OpenAPI schema additions."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:37.260445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected git diff origin/main -- services/api/openapi.json hunks; only WorkflowAgentRead, WorkflowRunDetailRead, WorkflowMetricRead, and WorkflowMetricsRead changed, with no path, auth, submission, taxonomy, outcome, or roster schema changes; notes were not re-read."
+  details: "No impact from STA-1942 OpenAPI schema additions."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:37.260445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected git diff origin/main -- services/api/openapi.json hunks; only WorkflowAgentRead, WorkflowRunDetailRead, WorkflowMetricRead, and WorkflowMetricsRead changed, with no path, auth, submission, taxonomy, outcome, or roster schema changes; notes were not re-read."
+  details: "No impact from STA-1942 OpenAPI schema additions."
+- note: "okf/schemas/agent-roster.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:37.260445Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected git diff origin/main -- services/api/openapi.json hunks; only WorkflowAgentRead, WorkflowRunDetailRead, WorkflowMetricRead, and WorkflowMetricsRead changed, with no path, auth, submission, taxonomy, outcome, or roster schema changes; notes were not re-read."
+  details: "No impact from STA-1942 OpenAPI schema additions."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "antigravity/sta-1942-live-metrics-api-agent-table"
+  at: "2026-12-31T00:51:39.126951Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected full git diff origin/main -- web/src/data/workflow-runs-client.ts; only workflowMetricSchema/workflowMetricsSchema and optional metrics fields on workflowAgentSchema and workflowRunDetailSchema were added, leaving endWorkflowRun and workflowEndSchema untouched; note was not re-read."
+  details: "No impact from STA-1942 live metrics parsing."
