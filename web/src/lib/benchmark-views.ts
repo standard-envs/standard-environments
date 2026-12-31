@@ -1,3 +1,5 @@
+export const BENCHMARK_TASK_SEARCH_PATH = "/benchmarks/tasks";
+
 /** Every view a private benchmark page offers; Prompts and Task QA show only when the reader has them. */
 export const CUSTOM_BENCHMARK_VIEWS = ["tasks", "leaderboard", "runs", "analyze", "scores", "prompts", "qa"] as const;
 

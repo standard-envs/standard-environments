@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { BENCHMARK_TASK_SEARCH_PATH } from "@/lib/benchmark-views";
 import { cn } from "@/lib/utils";
 
 const SECTIONS = [
@@ -7,7 +8,7 @@ const SECTIONS = [
   { key: "community", href: "/benchmarks/custom", label: "Community" },
 ] as const;
 
-const NAV_SECTIONS = [...SECTIONS, { key: "tasks", href: "/benchmarks/tasks", label: "Tasks" }] as const;
+const NAV_SECTIONS = [...SECTIONS, { key: "tasks", href: BENCHMARK_TASK_SEARCH_PATH, label: "Tasks" }] as const;
 
 /** Library, the published suites, or Community, the custom benchmarks an admin published. */
 export type BenchmarkSection = (typeof SECTIONS)[number]["key"];

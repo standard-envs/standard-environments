@@ -29,6 +29,7 @@ covers:
   - "web/src/components/docs/docs-reader.tsx"
   - "web/src/components/docs/docs-reader.test.tsx"
   - "web/src/components/docs/docs-default-guide.test.tsx"
+  - "web/src/components/docs/docs-dock.tsx"
   - "web/src/lib/docs-context.tsx"
   - "web/src/lib/docs-context.test.tsx"
   - "web/src/lib/sandboxes-docs.test.tsx"
@@ -239,7 +240,8 @@ opens `/tasks` with a notice. A catalog benchmark's strip carries `benchmark-tab
 `/benchmarks`, the `/benchmarks/custom` routes or an analysis report, where a reveal opens `/benchmarks` with a notice.
 The two tab hosts share `benchmarkDetailKind` with viewer-scope cleanup. It recognizes one benchmark
 ID segment under the Library or Custom collection, excluding the collection routes, Task Search and analysis reports.
-The `benchmarks-tasks` target hosts `/benchmarks/tasks` exactly and focuses the Task Search container.
+Guide lookup tries an exact page before the first matching route family.
+On `/benchmarks/tasks`, the page owns the `benchmarks-tasks` target so a reveal waits for the Task Search container to mount.
 `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
 names, as well as the hosts of the new rows (issue #1658, first slice). It and the check that every
 binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.

@@ -33,6 +33,9 @@ export function isDocsEditorRoute(pathname: string) { return pathname.startsWith
 export function DocsDock({ children }: { children: ReactNode }) {
   const docs = useDocs();
   const pathname = usePathname();
+  const route = docsRouteTarget(pathname);
+  // Exact contextual targets belong to the page, which can mount after the workspace.
+  const workspaceTarget = route && "hostExactPaths" in route ? undefined : route?.key;
   const row = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const narrow = useDocsNarrow();
@@ -66,7 +69,7 @@ export function DocsDock({ children }: { children: ReactNode }) {
         </>}
       </aside>
       {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}
-      <div key="workspace" className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" data-docs-workspace data-docs-target={docsRouteTarget(pathname)?.key} tabIndex={-1} inert={visible && modal ? true : undefined}>
+      <div key="workspace" className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" data-docs-workspace data-docs-target={workspaceTarget} tabIndex={-1} inert={visible && modal ? true : undefined}>
         {!visible && docs.appNotice && <p role="status" className="shrink-0 border-b border-border bg-panel p-3 text-sm text-muted">{docs.appNotice}</p>}
         <div className="min-h-0 min-w-0 flex-1 overflow-clip">{children}</div>
       </div>

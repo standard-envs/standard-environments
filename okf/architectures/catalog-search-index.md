@@ -426,6 +426,8 @@ before counts arrive. The task page also offers Domain, Capability and both
 difficulty pickers. The Library keeps its taxonomy controls and puts the other
 four pickers and runtime bounds under More filters. The shared bar shows
 counts from the ranked response. Options without a count show just the label.
+An empty bucket keeps the built-in choices for that axis. A populated bucket
+replaces those choices unless the reader has selected a value on that axis.
 
 Visitors see the HTTP hits. Signed-in results use
 [`useZeroRankedTasks`](zero-display-sync.md#ranked-search-display), wait on

@@ -3,6 +3,7 @@ import {
   type SearchFacetLabels,
   type SearchFilterState,
 } from "@/components/search/types";
+import { BENCHMARK_TASK_SEARCH_PATH } from "@/lib/benchmark-views";
 
 import { trimSearchSeparators } from "./dataset-facets-zero";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
@@ -183,7 +184,7 @@ export const SEARCH_FACET_SEEDS = Object.fromEntries(
 
 /** Carry the current filters and unrelated workspace parameters into a task drill-down. */
 export function buildTaskSearchHref(state: RankedUrlState, datasetId?: string, search = ""): string {
-  const base = new URL("http://localhost/benchmarks/tasks");
+  const base = new URL(BENCHMARK_TASK_SEARCH_PATH, "http://localhost");
   base.search = search;
   const url = writeSearchV2Url(base, { ...state, datasetId: datasetId ?? null });
   return url.pathname + url.search;

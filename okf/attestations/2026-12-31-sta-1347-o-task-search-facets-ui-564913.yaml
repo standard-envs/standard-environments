@@ -82,3 +82,15 @@
   kind: reread
   status: pass
   method: "Rechecked Task Search activation and the guide binding against TaskSearchIndex, hasAnySearchV2Filter, the benchmark guide and the search_v2_projection.py token pattern. Did not review unrelated sections."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T11:53:47.440546Z"
+  kind: reread
+  status: pass
+  method: "Compared the Task Search and contextual guide passages with buildOptions, SignedInResults, docsRouteTarget, DocsDock, the pending reveal observer and the page target. Did not reread unrelated sections."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T11:53:47.440546Z"
+  kind: reread
+  status: pass
+  method: "Compared the Task Search and contextual guide passages with buildOptions, SignedInResults, docsRouteTarget, DocsDock, the pending reveal observer and the page target. Did not reread unrelated sections."

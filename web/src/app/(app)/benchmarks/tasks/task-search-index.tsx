@@ -37,7 +37,10 @@ function SignedInResults({ viewer, ...props }: ResultsProps & { viewer: string }
   const display = useZeroRankedTasks(viewer, ranked.items);
   if (display.status === "pending") return <p className="text-sm text-muted">Loading tasks…</p>;
   const items = display.status === "unavailable" ? ranked.items : display.items;
-  const total = display.status === "withdrawn" ? (ranked.hasNextPage ? undefined : items.length) : ranked.total;
+  let total: number | undefined = ranked.total;
+  if (display.status === "withdrawn") {
+    total = ranked.hasNextPage ? undefined : items.length;
+  }
   return <TaskResults {...props} items={items} total={total} />;
 }
 

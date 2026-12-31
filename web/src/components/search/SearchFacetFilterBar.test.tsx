@@ -325,6 +325,9 @@ it("limits pickers to the requested axes and replaces uncounted seeds with live 
   view.rerender(<SearchFacetFilterBar {...props} facets={{ domains: { health_medicine: 2 } }} />);
   expect(screen.getByRole("option", { name: "Health & Medicine (2)" })).toBeVisible();
   expect(screen.queryByText("Finance & Accounting")).toBeNull();
+  view.rerender(<SearchFacetFilterBar {...props} facets={{ domains: {} }} />);
+  expect(screen.getByRole("option", { name: "Finance & Accounting" })).toBeVisible();
+  expect(screen.queryByText("Health & Medicine")).toBeNull();
 });
 
 it("allows a custom MCP before counts arrive without inventing taxonomy keys", /** Select a case-sensitive name by keyboard. */ () => {

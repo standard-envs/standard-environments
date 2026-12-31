@@ -7,7 +7,7 @@ import {
   tasksSectionFrom,
   tasksTabFrom,
 } from "@/app/(app)/tasks/tasks-sections";
-import { benchmarkDetailKind } from "./benchmark-views";
+import { BENCHMARK_TASK_SEARCH_PATH, benchmarkDetailKind } from "./benchmark-views";
 
 const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this control.";
 const TASK_SECTION_NOTICE = "Choose a task to see this section.";
@@ -20,7 +20,7 @@ const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
  * benchmark page tab that shows it, which a reveal opens. */
 const TARGETS = [
   { key: "benchmarks", label: "Benchmark library", href: "/benchmarks", slug: "benchmarks" },
-  { key: "benchmarks-tasks", label: "Benchmark task search", href: "/benchmarks/tasks", hostExactPaths: ["/benchmarks/tasks"], slug: "benchmarks" },
+  { key: "benchmarks-tasks", label: "Benchmark task search", href: BENCHMARK_TASK_SEARCH_PATH, hostExactPaths: [BENCHMARK_TASK_SEARCH_PATH], slug: "benchmarks" },
   { key: "tasks", label: "Hub", href: "/tasks", slug: "tasks" },
   { key: "tasks-create-benchmark", label: "Hub: Create custom benchmark", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write" },
   { key: "tasks-build-agent", label: "Hub: Build with agent", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write", contextNotice: "Look in My benchmarks. The builder plugin must be installed and allow you to start a conversation or read a saved one." },
@@ -233,9 +233,10 @@ export function docsTargetAccessible(key: string, capabilities: { isAdmin?: bool
   return true;
 }
 
-/** The nearest registered route family, including its detail pages. */
+/** Prefer an exact page before the first matching route family. */
 export function docsRouteTarget(pathname: string) {
-  return DOCS_TARGETS.find(/** Match the route or one of its detail pages. */ (target) => pathname === target.href || pathname.startsWith(`${target.href}/`));
+  return DOCS_TARGETS.find(/** Match a registered page. */ (target) => pathname === target.href)
+    ?? DOCS_TARGETS.find(/** Match a detail page. */ (target) => pathname.startsWith(`${target.href}/`));
 }
 
 /** Routes where a contextual control may be mounted, independent of its fallback. */

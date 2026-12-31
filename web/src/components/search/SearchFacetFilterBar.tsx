@@ -58,7 +58,8 @@ function buildOptions(
   selected: readonly string[],
   seeds: readonly string[] = [],
 ): FacetOption[] {
-  const keys = new Set([...Object.keys(counts ?? {}), ...selected, ...(!counts || selected.length ? seeds : [])]);
+  const counted = Object.keys(counts ?? {});
+  const keys = new Set([...counted, ...selected, ...(!counted.length || selected.length ? seeds : [])]);
   return [...keys]
     .map((key) => ({
       key, label: labels && Object.hasOwn(labels, key) ? labels[key]! : key,
