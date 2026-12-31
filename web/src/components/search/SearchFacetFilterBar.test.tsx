@@ -312,3 +312,31 @@ describe("SearchFacetFilterBar", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
+
+it("limits pickers to the requested axes and replaces uncounted seeds with live options", /** Exercise cold and live lists. */ () => {
+  const props = {
+    value: EMPTY_SEARCH_FILTER_STATE, labels: sampleLabels, onChange: vi.fn(),
+    axes: ["domains"] as const, seedOptions: { domains: ["finance_accounting"] },
+  };
+  const view = render(<SearchFacetFilterBar {...props} />);
+  expect(screen.getAllByRole("combobox")).toHaveLength(1);
+  fireEvent.focus(screen.getByLabelText("Domain"));
+  expect(screen.getByRole("option", { name: "Finance & Accounting" })).toBeVisible();
+  view.rerender(<SearchFacetFilterBar {...props} facets={{ domains: { health_medicine: 2 } }} />);
+  expect(screen.getByRole("option", { name: "Health & Medicine (2)" })).toBeVisible();
+  expect(screen.queryByText("Finance & Accounting")).toBeNull();
+  view.rerender(<SearchFacetFilterBar {...props} facets={{ domains: {} }} />);
+  expect(screen.getByRole("option", { name: "Finance & Accounting" })).toBeVisible();
+  expect(screen.queryByText("Health & Medicine")).toBeNull();
+});
+
+it("allows a custom MCP before counts arrive without inventing taxonomy keys", /** Select a case-sensitive name by keyboard. */ () => {
+  const change = vi.fn();
+  render(<SearchFacetFilterBar value={EMPTY_SEARCH_FILTER_STATE} onChange={change} allowCustomAxes={["mcps"]} />);
+  for (const label of ["Domain", "Named MCP"]) {
+    const picker = screen.getByLabelText(label);
+    fireEvent.change(picker, { target: { value: " Team-Box " } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+  }
+  expect(change).toHaveBeenCalledExactlyOnceWith({ ...EMPTY_SEARCH_FILTER_STATE, mcp: ["Team-Box"] });
+});

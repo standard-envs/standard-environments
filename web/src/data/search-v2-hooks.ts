@@ -29,6 +29,7 @@ export const SEARCH_V2_PAGE_LIMIT = 50;
 /** Flattened ranked search hook state shared by Benchmark and Task Search pages. */
 export interface RankedSearchHookResult<Hit> {
   readonly data: {
+    readonly pages: readonly RankedPage<Hit>[];
     readonly items: readonly Hit[];
     readonly total: number;
     readonly facets: SearchFacetCounts;
@@ -183,6 +184,8 @@ function useRankedSearchPages<Hit>(
     getNextPageParam: /** Advance paging while the server supplies an opaque continuation cursor. */ (lastPage) =>
       lastPage.next_cursor ?? undefined,
     enabled,
+    // A refresh replaces the withdrawal boundary even when its first page is byte-for-byte identical.
+    structuralSharing: false,
     retry: false,
     refetchOnWindowFocus: true,
   });
@@ -242,6 +245,7 @@ function useRankedSearchPages<Hit>(
       if (isUnauthorized || !pages || pages.length === 0) return undefined;
       const latest = pages[pages.length - 1]!;
       return {
+        pages,
         items: pages.flatMap(/** Flatten items in server relevance order. */ (page) => page.items),
         total: latest.total,
         facets: latest.facets as SearchFacetCounts,

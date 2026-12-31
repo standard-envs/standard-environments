@@ -56,10 +56,15 @@ function buildOptions(
   counts: Readonly<Record<string, number>> | undefined,
   labels: Readonly<Record<string, string>> | undefined,
   selected: readonly string[],
+  seeds: readonly string[] = [],
 ): FacetOption[] {
-  const keys = new Set<string>([...Object.keys(counts ?? {}), ...selected]);
+  const counted = Object.keys(counts ?? {});
+  const keys = new Set([...counted, ...selected, ...(!counted.length || selected.length ? seeds : [])]);
   return [...keys]
-    .map((key) => ({ key, label: labels?.[key] ?? key, count: counts?.[key] }))
+    .map((key) => ({
+      key, label: labels && Object.hasOwn(labels, key) ? labels[key]! : key,
+      count: counts && Object.hasOwn(counts, key) ? counts[key] : undefined,
+    }))
     .sort((left, right) => {
       const countDiff = (right.count ?? -1) - (left.count ?? -1);
       return countDiff !== 0 ? countDiff : left.label.localeCompare(right.label);
@@ -91,6 +96,8 @@ function formatRuntimeRange(min: number | null, max: number | null): string {
 /** Searchable multi-select combobox for one Search v2 facet axis. */
 function FacetAxisPicker({
   spec,
+  seeds,
+  allowCustom,
   selected,
   counts,
   labels,
@@ -98,6 +105,8 @@ function FacetAxisPicker({
   onChange,
 }: {
   readonly spec: FacetAxisSpec;
+  readonly seeds?: readonly string[];
+  readonly allowCustom?: boolean;
   readonly selected: readonly string[];
   readonly counts?: Readonly<Record<string, number>>;
   readonly labels?: Readonly<Record<string, string>>;
@@ -117,7 +126,7 @@ function FacetAxisPicker({
     }
   }
   const isOpen = open && !disabled;
-  const options = buildOptions(counts, labels, selected);
+  const options = buildOptions(counts, labels, selected, seeds);
   const query = search.trim().toLowerCase();
   const choices = options.filter(
     (option) =>
@@ -125,6 +134,10 @@ function FacetAxisPicker({
       option.label.toLowerCase().includes(query) ||
       option.key.toLowerCase().includes(query),
   );
+  const custom = search.trim();
+  if (allowCustom && custom && !choices.some(/** Match the exact filter key. */ (option) => option.key === custom)) {
+    choices.push({ key: custom, label: `Add "${custom}"`, count: undefined });
+  }
   const clampedActive = choices.length ? Math.min(active, choices.length - 1) : 0;
 
   useEffect(() => {
@@ -256,6 +269,10 @@ interface RuntimeDraft {
 }
 
 export interface SearchFacetFilterBarProps {
+  /** Embed just these pickers and runtime inputs in a parent that owns the active chips. */
+  readonly axes?: readonly SearchFacetAxis[];
+  readonly seedOptions?: Partial<Record<SearchFacetAxis, readonly string[]>>;
+  readonly allowCustomAxes?: readonly SearchFacetAxis[];
   readonly value: SearchFilterState;
   readonly facets?: SearchFacetCounts;
   readonly labels?: SearchFacetLabels;
@@ -266,6 +283,9 @@ export interface SearchFacetFilterBarProps {
 
 /** Controlled multi-axis facet filter bar with runtime range validation and active pills. */
 export function SearchFacetFilterBar({
+  axes,
+  seedOptions,
+  allowCustomAxes,
   value,
   facets,
   labels,
@@ -352,10 +372,12 @@ export function SearchFacetFilterBar({
   return (
     <section aria-label="Search filters" className={cn("space-y-3", className)}>
       <div className="flex flex-wrap items-end gap-3">
-        {FACET_AXES.map((axis) => (
+        {FACET_AXES.filter(/** Limit embedded pickers to the requested set. */ (axis) => !axes || axes.includes(axis.facetKey)).map((axis) => (
           <FacetAxisPicker
             key={axis.facetKey}
             spec={axis}
+            seeds={seedOptions?.[axis.facetKey]}
+            allowCustom={allowCustomAxes?.includes(axis.facetKey)}
             selected={value[axis.stateKey]}
             counts={facets?.[axis.facetKey]}
             labels={labels?.[axis.facetKey]}
@@ -411,7 +433,7 @@ export function SearchFacetFilterBar({
         </p>
       ) : null}
 
-      {hasActive ? (
+      {!axes && hasActive ? (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {FACET_AXES.flatMap((axis) =>
             value[axis.stateKey].map((item) => {

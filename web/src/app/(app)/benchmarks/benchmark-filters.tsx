@@ -3,10 +3,13 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SearchFacetCounts, SearchFilterState } from "@/components/search/types";
+import { SearchFacetFilterBar } from "@/components/search";
+import { Button } from "@/components/ui/button";
 import { type DatasetFilters } from "@/data/dataset-client";
 import {
   hasAdvancedSearchV2Filters,
   parseSearchV2Url,
+  SEARCH_FACET_SEEDS,
   taxonomyFacetLabels,
   writeSearchV2Url,
   type RankedUrlPatch,
@@ -129,12 +132,15 @@ export function useBenchmarkFilters() {
     );
   }
 
-  return { filters, urlState, update, updateUrlState };
+  return { filters, urlState, update, updateUrlState, search };
 }
 
 const controlClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
 
-function KeywordSearch({ value, resetKey, onChange }: { value: string; resetKey: string; onChange: (q: string) => void }) {
+/** Debounce the keyword while preserving filter edits and restoring history on Back. */
+export function KeywordSearch({ value, resetKey, onChange, label = "Search benchmarks" }: {
+  value: string; resetKey: string; onChange: (q: string) => void; label?: string;
+}) {
   const [draft, setDraft] = useState(value);
   const [previousKey, setPreviousKey] = useState(resetKey);
   if (previousKey !== resetKey) {
@@ -153,7 +159,7 @@ function KeywordSearch({ value, resetKey, onChange }: { value: string; resetKey:
   }, []);
   return (
     <label className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted">
-      Search benchmarks
+      {label}
       <input type="search" className={controlClass} placeholder="Try health or finance…" value={draft}
         onChange={(event) => {
           const next = event.target.value;
@@ -235,9 +241,10 @@ function formatRuntimeRange(min: number | null, max: number | null): string {
 }
 
 /** Render Library keyword, taxonomy, and active advanced URL filter controls. */
-export function BenchmarkFilters({ filters, update, facets, facetsLoading, advancedFilters, onUpdateUrlState }: {
+export function BenchmarkFilters({ filters, update, facets, facetsLoading, advancedFilters, rankedFacets, onUpdateUrlState }: {
   filters: DatasetFilters; update: (patch: DatasetFilters, clear?: boolean) => void;
   facets?: BenchmarkFacetOptions; facetsLoading: boolean;
+  rankedFacets?: SearchFacetCounts;
   advancedFilters?: SearchFilterState; onUpdateUrlState?: (patch: RankedUrlPatch, clear?: boolean) => void;
 }) {
   const [keywordReset, setKeywordReset] = useState(0);
@@ -246,6 +253,12 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading, advan
     ? [filters.capability].filter(Boolean)
     : filters.capability ?? (filters.category ? [filters.category] : []);
   const hasAdvanced = advancedFilters ? hasAdvancedSearchV2Filters(advancedFilters) : false;
+  const [expanded, setExpanded] = useState(hasAdvanced);
+  const [previousAdvanced, setPreviousAdvanced] = useState(hasAdvanced);
+  if (hasAdvanced !== previousAdvanced) {
+    setPreviousAdvanced(hasAdvanced);
+    if (hasAdvanced) setExpanded(true);
+  }
   const active = Boolean(filters.q || domains.length || capabilities.length || hasAdvanced);
   const labels = taxonomyFacetLabels();
   const labelFor = (
@@ -262,7 +275,18 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading, advan
           disabled={facetsLoading} onChange={(domain) => update({ domain })} />
         <FacetPicker label="Capability" values={capabilities} options={facets?.capabilities ?? facets?.categories ?? []}
           disabled={facetsLoading} onChange={(capability) => update({ capability })} />
+        {advancedFilters && onUpdateUrlState ? (
+          <Button type="button" aria-expanded={expanded} onClick={/** Toggle advanced pickers. */ () => setExpanded(!expanded)}>
+            More filters
+          </Button>
+        ) : null}
       </div>
+      {expanded && advancedFilters && onUpdateUrlState ? (
+        <SearchFacetFilterBar axes={["apps", "mcps", "difficulty", "empirical_difficulty"]}
+          value={advancedFilters} facets={rankedFacets} labels={labels}
+          seedOptions={SEARCH_FACET_SEEDS} allowCustomAxes={["apps", "mcps"]}
+          onChange={/** Preserve keyword and unrelated parameters. */ (filters) => onUpdateUrlState({ filters })} />
+      ) : null}
       {active ? <div className="flex flex-wrap items-center gap-2 text-xs">
         {filters.q ? <button type="button" className="rounded-full border border-border px-3 py-1 text-muted"
           aria-label="Remove keyword filter" onClick={() => update({ q: "" })}>Keyword: {filters.q} ×</button> : null}

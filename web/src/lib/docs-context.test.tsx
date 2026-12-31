@@ -12,6 +12,7 @@ import { TASKS_SECTIONS } from "@/app/(app)/tasks/tasks-sections";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
 import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
+import { DocsDock } from "@/components/docs/docs-dock";
 import { onRouterTransitionStart } from "@/instrumentation-client";
 
 const push = vi.fn();
@@ -1105,3 +1106,28 @@ for (const [key, fallback, detail, anchor, notice] of [
     expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
   });
 }
+
+it("hosts the Task search guide on its collection route", /** Check the host and its guide passage. */ () => {
+  navigation.pathname = "/benchmarks/tasks";
+  window.history.replaceState(null, "", navigation.pathname);
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  expect(screen.getByTestId("context-target")).toHaveTextContent(/^benchmarks-tasks$/);
+  expect(docsRouteTarget("/benchmarks")?.key).toBe("benchmarks");
+  expect(docsRouteTarget("/benchmarks/b1")?.key).toBe("benchmarks");
+  expect(docsTargetHostsPath("benchmarks-tasks", "/benchmarks/tasks")).toBe(true);
+  expect(docsTargetHostsPath("benchmarks-tasks", "/benchmarks/b1")).toBe(false);
+  expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/tasks")).toBe(false);
+  const guide = seededGuides().find(/** Locate the Library guide. */ (row) => row.slug === "benchmarks");
+  expect(guide?.targets).toContainEqual({ key: "benchmarks-tasks", block_id: "benchmarks-task-search" });
+});
+
+it("reveals the Task Search container inside the docs workspace", /** Focus the page after it mounts. */ async () => {
+  navigation.pathname = "/benchmarks/tasks";
+  window.history.replaceState(null, "", navigation.pathname);
+  const view = render(<DocsProvider><DocsDock><RevealTarget target="benchmarks-tasks" /></DocsDock></DocsProvider>);
+  fireEvent.click(screen.getByText("Reveal"));
+  view.rerender(<DocsProvider><DocsDock><RevealTarget target="benchmarks-tasks" />
+    <div data-docs-target="benchmarks-tasks" tabIndex={-1}>Task Search</div>
+  </DocsDock></DocsProvider>);
+  await waitFor(/** Wait for the mount observer. */ () => expect(screen.getByText("Task Search")).toHaveFocus(), { timeout: 300 });
+});

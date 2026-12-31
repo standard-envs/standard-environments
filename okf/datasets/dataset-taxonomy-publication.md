@@ -602,8 +602,10 @@ Different words may come from different tasks, and with no taxonomy filter a car
 `matching_task_count`, so the page drops its "N matching tasks" line for a plain search.
 With task search, it also examines member-task name, title, summary, domain, category,
 tags, and taxonomy labels through the index, on one task. The Benchmarks page sends no
-`search_tasks` and ignores it in legacy page URLs, so every page keyword is the word-set
-search, for signed-in readers and visitors alike. The page has no task-search toggle.
+`search_tasks` and ignores it in legacy page URLs. Keywords use
+[ranked search](../architectures/catalog-search-index.md#ranked-http-search).
+Open More filters for App, Named MCP, declared and empirical difficulty and runtime bounds.
+Ranked cards with matching tasks link to [Task Search](../architectures/catalog-search-index.md#task-search).
 Search never fetches bundle contents or instructions. Domain and category are exact matches and must
 hold on the same visible, publication-pinned task. A task keyword match must
 hold on that same task; a benchmark metadata match qualifies its taxonomy-matching

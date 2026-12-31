@@ -3,6 +3,7 @@ import {
   type SearchFacetLabels,
   type SearchFilterState,
 } from "@/components/search/types";
+import { BENCHMARK_TASK_SEARCH_PATH } from "@/lib/benchmark-views";
 
 import { trimSearchSeparators } from "./dataset-facets-zero";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
@@ -174,4 +175,17 @@ const CACHED_FACET_LABELS: SearchFacetLabels = {
 /** Build shared taxonomy and difficulty display labels for Search v2 facet pickers. */
 export function taxonomyFacetLabels(): SearchFacetLabels {
   return CACHED_FACET_LABELS;
+}
+
+/** Offer known values before the first ranked response, without inventing counts. */
+export const SEARCH_FACET_SEEDS = Object.fromEntries(
+  Object.entries(taxonomyFacetLabels()).map(/** Use the registry keys for each labeled axis. */ ([axis, labels]) => [axis, Object.keys(labels)]),
+);
+
+/** Carry the current filters and unrelated workspace parameters into a task drill-down. */
+export function buildTaskSearchHref(state: RankedUrlState, datasetId?: string, search = ""): string {
+  const base = new URL(BENCHMARK_TASK_SEARCH_PATH, "http://localhost");
+  base.search = search;
+  const url = writeSearchV2Url(base, { ...state, datasetId: datasetId ?? null });
+  return url.pathname + url.search;
 }

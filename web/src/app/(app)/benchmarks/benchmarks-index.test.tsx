@@ -12,6 +12,7 @@ import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as searchV2Api from "@/data/search-v2-client";
 import { RankedSearchError } from "@/data/search-v2-client";
+import type { RankedDisplay } from "@/data/search-v2-zero";
 import * as identityStore from "@/lib/identity-store";
 import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 import { BUNDLED_TAXONOMY_REGISTRY } from "@/data/taxonomy-registry";
@@ -693,6 +694,7 @@ describe("BenchmarksPage Search v2", () => {
       "Apex Agents",
     ]));
     expect(screen.getByText("480 tasks")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View 0 matching tasks" })).toBeNull();
     expect(screen.getAllByText(/^Empirical:/)).toHaveLength(1);
     expect(search).toHaveBeenNthCalledWith(2, expect.objectContaining({ q: "finance", cursor: "page-2" }), expect.any(Object));
   });
@@ -721,6 +723,7 @@ describe("BenchmarksPage Search v2", () => {
     expect(within(card).getByRole("heading", { level: 2, name: missingId })).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: new RegExp(missingId) })).toHaveAttribute("href", `/benchmarks/${missingId}`);
     expect(within(card).getByText("3 matching tasks")).toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: "View 3 matching tasks" })).toHaveAttribute("href", `/benchmarks/tasks?q=newsuite&dataset_id=${missingId}`);
     expect(within(card).getByText("3 matching of 12 tasks")).toBeInTheDocument();
     expect(within(card).queryByText(`/${missingId}`)).not.toBeInTheDocument();
     expect(within(card).queryByText(/scored runs/)).not.toBeInTheDocument();
@@ -1091,6 +1094,65 @@ describe("BenchmarksPage Search v2", () => {
     await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
     expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
     expect(screen.getByText("1 benchmarks found")).toBeInTheDocument();
+  });
+
+  it("holds the ranked Library pager through Zero hydration and honors withdrawals offline", /** Hide a withdrawn publication after disconnect. */ async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
+    const first = { dataset_id: AGENCY_BENCH.id, matching_task_count: 1, visible_member_count: 14, reason: { kind: "member" as const } };
+    const second = { ...first, dataset_id: APEX_AGENTS.id };
+    const page = { total: 3, facets: {}, revision };
+    vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockResolvedValueOnce({ ...page, items: [first], next_cursor: "more" })
+      .mockResolvedValueOnce({ ...page, items: [second], next_cursor: "last" });
+    zeroReplica.rankedBenchmarks = /** Wait on the larger read. */ (_, hits) =>
+      hits.length === 1 ? { status: "live", items: [first] } : { status: "pending", items: [] };
+    const view = renderPage();
+    const more = await screen.findByRole("button", { name: "Load more benchmarks" });
+    await userEvent.setup().click(more);
+    expect(await screen.findByText("loading…")).toBeVisible();
+    expect(more).toHaveFocus();
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    zeroReplica.rankedBenchmarks = /** Withdraw the first publication. */ () => ({ status: "withdrawn", items: [second] });
+    view.rerender(<BenchmarksPage />);
+    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeVisible();
+    expect(more).toHaveFocus();
+    zeroReplica.rankedBenchmarks = undefined;
+    view.rerender(<BenchmarksPage />);
+    expect(screen.queryByRole("heading", { name: "Agency Bench" })).toBeNull();
+    expect(screen.queryByText("3 benchmarks found")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeVisible();
+  });
+
+  it("keeps restored publications visible offline and counts the latest survivors", /** Reconcile full and partial restoration. */ async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
+    const agency = { dataset_id: AGENCY_BENCH.id, matching_task_count: 1, visible_member_count: 14, reason: { kind: "member" as const } };
+    const apex = { ...agency, dataset_id: APEX_AGENTS.id, visible_member_count: 480 };
+    const items = [agency, apex];
+    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({ items, total: 2, next_cursor: null, facets: {}, revision });
+    zeroReplica.rankedBenchmarks = /** Start with one publication missing. */ () => ({ status: "withdrawn", items: [apex] });
+    const view = renderPage();
+    /** Change the replica answer while keeping the same search. */
+    function update(status: RankedDisplay<searchV2Api.BenchmarkHit>["status"], visible: searchV2Api.BenchmarkHit[] = []) {
+      zeroReplica.rankedBenchmarks = /** Return the current publication list. */ () => ({ status, items: visible });
+      view.rerender(<BenchmarksPage />);
+    }
+    expect(await screen.findByRole("heading", { name: "Apex Agents" })).toBeVisible();
+    update("live", items);
+    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
+    update("unavailable");
+    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
+    expect(screen.getByText("2 benchmarks found")).toBeVisible();
+    update("withdrawn");
+    update("withdrawn", [agency]);
+    update("pending");
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    update("unavailable");
+    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Apex Agents" })).toBeNull();
+    expect(screen.getByText("1 benchmarks found")).toBeVisible();
   });
 
   it("sends omitDisplayMetrics only when signed in with a connected unrevoked Zero client and refetches metrics on disconnect", async () => {

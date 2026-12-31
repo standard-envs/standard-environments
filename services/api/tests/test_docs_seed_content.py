@@ -2751,3 +2751,12 @@ def test_analyze_guide_documents_individual_seat_scores_and_precedence():
         assert phrase in members_text, phrase
     assert "—" not in role_text
     assert "—" not in members_text
+
+
+def test_task_search_guide_reveals_the_collection_heading():
+    """The Tasks navigation entry and its contextual guide must lead to task search."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "benchmarks")
+    assert "Tasks" in _table("benchmarks", "benchmarks-table")
+    target = {"key": "benchmarks-tasks", "block_id": "benchmarks-task-search"}
+    assert target in guide["targets"]
+    assert _block("benchmarks", target["block_id"])["type"] == "heading"

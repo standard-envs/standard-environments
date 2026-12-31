@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_SEARCH_FILTER_STATE } from "@/components/search/types";
 
 import {
+  buildTaskSearchHref,
   hasAdvancedSearchV2Filters,
   hasAnySearchV2Filter,
   parseSearchV2Url,
@@ -128,4 +129,12 @@ describe("taxonomyFacetLabels", () => {
     expect(labels.difficulty).toEqual({ easy: "Easy", medium: "Medium", hard: "Hard" });
     expect(labels.empirical_difficulty).toEqual({ easy: "Easy", medium: "Medium", hard: "Hard" });
   });
+});
+
+it("replaces a stale dataset scope without losing repeated filters or the selected guide", /** Exercise scoped and global hrefs. */ () => {
+  const search = "?docs=benchmarks&docsBlock=benchmarks-p-2&dataset_id=old&app_slug=inbox&app_slug=calendar";
+  const state = parseSearchV2Url(new URLSearchParams(search));
+  const path = "/benchmarks/tasks?docs=benchmarks&docsBlock=benchmarks-p-2&app_slug=inbox&app_slug=calendar";
+  expect(buildTaskSearchHref(state, "new", search)).toBe(path + "&dataset_id=new");
+  expect(buildTaskSearchHref(state, undefined, search)).toBe(path);
 });
