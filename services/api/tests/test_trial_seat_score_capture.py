@@ -1,5 +1,6 @@
 """Keep the seat-score capture migration aligned with the run-list sources."""
 
+import re
 from pathlib import Path
 from runpy import run_path
 
@@ -68,3 +69,40 @@ def test_each_trigger_branch_walks_lineage_once() -> None:
         delete, update = branches.split("ELSE ", 1)
         for branch in (insert, delete, update):
             assert branch.count("WITH RECURSIVE lineage") == 1, source[0]
+
+
+def test_narrowed_watched_columns_remain_in_capture_updates() -> None:
+    """Changes to the score projection's watched columns still create markers."""
+    migration = run_path(str(MIGRATION))
+    sources = {source[0]: source for source in migration["SOURCES"]}
+    expected = {
+        "trial_team_members": {("activity_state",)},
+        "trial_rewards": {("status",)},
+        "trials": {
+            ("job_id", "owner_only", "submitted_by", "task_id"),
+            ("grade_status",),
+        },
+        "job_submissions": {
+            (
+                "grading_purpose",
+                "harbor_job_config",
+                "purged_at",
+                "retry_of_job_id",
+                "retry_of_trial_id",
+                "source_agent_job_id",
+                "submitted_by",
+                "task_id",
+            ),
+            ("status", "submitted_at"),
+        },
+        "run_group_attempt_current_executions": {("job_id",)},
+    }
+    for table, groups in expected.items():
+        function = migration["capture_sql"](*sources[table])[0]
+        update = function.split("ELSE ", 1)[1]
+        comparisons = re.findall(r"ROW\((twin\.[^)]*)\) IS NOT DISTINCT FROM", update)
+        watched = {
+            tuple(part.removeprefix("twin.") for part in row.split(", "))
+            for row in comparisons
+        }
+        assert watched == groups, table
