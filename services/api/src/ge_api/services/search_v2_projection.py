@@ -14,7 +14,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     BenchmarkSearchMetric,
     Dataset,
@@ -41,6 +41,7 @@ from ge_api.services.dataset_source_metadata import (
 from ge_api.services.run_visibility import account_run_keys, audience_keys
 from ge_api.services.task_access import public_member, returned_fork, visible_to
 from ge_api.services.task_run_times import RunTimes, task_run_times
+from ge_core.harbor.attempt_outcome import EXCEPTION_MESSAGE_WHITESPACE
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
@@ -1528,29 +1529,22 @@ async def task_ids_in_bands(
 ) -> set[UUID]:
     """Narrow candidates to visible versions with a current viewer-specific band."""
     metric = TaskSearchMetric
+    # _clean_optional drops empty bands and PostgreSQL text cannot contain NUL.
+    selected = text_array(band for band in bands if band and "\x00" not in band)
+    trimmed = sa.func.btrim(metric.difficulty_band, EXCEPTION_MESSAGE_WHITESPACE)
     statement = (
-        sa.select(metric.task_id, metric.digest, metric.difficulty_band)
+        sa.select(metric.task_id)
         .join(
             Task, sa.and_(Task.task_id == metric.task_id, Task.digest == metric.digest)
         )
         .where(
             metric.audience == empirical_metric_audience(principal),
-            metric.difficulty_band.is_not(None),
+            trimmed == sa.any_(selected),
             visible_to(principal),
         )
     )
-    rows = (await session.execute(statement)).all()
-
-    def matching_ids() -> set[UUID]:
-        """Apply the same whitespace normalization as the empirical projection."""
-        selected = set(bands)
-        return {
-            row.task_id
-            for row in rows
-            if _clean_optional(row.difficulty_band) in selected
-        }
-
-    return await shielded_thread(matching_ids)
+    result = await session.execute(statement)
+    return await shielded_thread(set, result.scalars())
 
 
 async def load_task_search_metrics_for_audience(

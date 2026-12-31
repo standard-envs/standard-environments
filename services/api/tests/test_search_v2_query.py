@@ -1,5 +1,6 @@
 """Rank synthetic search pairs with local storage and simulated PostgreSQL rows."""
 
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -24,6 +25,7 @@ from ge_api.services.search_v2_projection import (
     VisibilityScope,
     parse_assigned_taxonomy,
     project_task_doc,
+    task_ids_in_bands,
 )
 from ge_api.services.search_v2_query import (
     BenchmarkHit,
@@ -198,19 +200,17 @@ def _sessions(
                 for row in (metrics or {}).get(audience, [])
                 if getattr(row, key, None) in ids
             ]
-        elif "difficulty_band" in columns:
-            audience = statement.compile().params["audience_1"]
+        elif list(columns.keys()) == ["task_id"]:
+            params = statement.compile().params
+            bands = next(value for value in params.values() if isinstance(value, list))
             visible = {(row.task_id, row.digest) for row in rows}
-            result.all.return_value = [
-                SimpleNamespace(
-                    task_id=row.task_id,
-                    digest=row.digest,
-                    difficulty_band=row.difficulty_band,
-                )
-                for row in (metrics or {}).get(audience, [])
+            result.scalars.return_value = [
+                row.task_id
+                for row in (metrics or {}).get(params["audience_1"], [])
                 if hasattr(row, "task_id")
                 and (row.task_id, row.digest) in visible
                 and row.difficulty_band is not None
+                and row.difficulty_band.strip(params["btrim_1"]) in bands
             ]
         elif "benchmark_name" in columns:
             ids = _uuid_arrays(statement)[0]
@@ -380,6 +380,24 @@ def _assert_no_full_documents(sessions: MagicMock) -> None:
                 column.shares_lineage(TaskMetadataDocument.document.expression)
                 for column in statement.selected_columns
             )
+
+
+async def test_band_query_filters_before_transferring_ids() -> None:
+    """PostgreSQL should send IDs for the requested bands after Python-style strip."""
+    session = MagicMock(spec=AsyncSession)
+    session.execute.return_value = MagicMock()
+    await task_ids_in_bands(session, None, ("hard", "medium", "", "bad\x00band"))
+    statement = session.execute.await_args.args[0]
+    compiled = statement.compile()
+    sql = str(compiled)
+    assert "btrim(task_search_metrics.difficulty_band," in sql
+    assert "= ANY (" in sql
+    assert "tasks.digest = task_search_metrics.digest" in sql
+    assert list(statement.selected_columns.keys()) == ["task_id"]
+    assert ["hard", "medium"] in compiled.params.values()
+    assert set(compiled.params["btrim_1"]) == {
+        chr(i) for i in range(sys.maxunicode + 1) if chr(i).isspace()
+    }
 
 
 @pytest.mark.parametrize("surface", list(SearchSurface))

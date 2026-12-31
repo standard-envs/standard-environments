@@ -256,9 +256,10 @@ documents in Tantivy's BM25 statistics, so the service computes BM25
 over qualifying records after authorization. It uses the registry's
 field weights and adds 12 for a multiword title phrase.
 
-For an empirical difficulty filter, `task_ids_in_bands` selects visible
-task versions with a band for the viewer's audience, matching ID and
-digest. It trims the stored bands and keeps IDs matching any selection.
+For an empirical difficulty filter, `task_ids_in_bands` joins visible
+task versions to the viewer's audience metrics by ID and digest.
+PostgreSQL trims the stored bands with Python's whitespace set and
+returns IDs matching any selected band.
 Those IDs restrict both the Tantivy search and the signed-in viewer's
 additional tasks before the service decodes any task documents.
 

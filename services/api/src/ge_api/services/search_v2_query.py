@@ -223,6 +223,8 @@ def _task_candidates(
     if band_ids is not None:
         if not band_ids:
             return _Candidates(searcher, {})
+        # Review #5244: splitting the ID set repeats the text search for each batch.
+        # One term set kept the same hits and ran faster on the 410k-task replay.
         indexed["task_id"] = tuple(map(str, band_ids))
     return _Candidates(
         searcher,

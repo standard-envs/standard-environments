@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched for catalog-search-index, search_v2, Search v2, ranked search, task_run_times and both ranked routes. Read lines 86\u2013103 and 134\u2013166. Did not read the rest."
   details: "The builder catalog and default run audience are unchanged. Ranked search still supplies explicit audience keys."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-query-perf"
+  at: "2026-12-31T06:46:27.453001Z"
+  kind: reread
+  status: pass
+  method: "Checked the band query and both candidate paths against the ranked search section after review. Did not recheck unrelated sections or deployed data."
+  details: "PostgreSQL trims stored bands with the Python whitespace set and returns visible task IDs for matching bands in the current audience."
