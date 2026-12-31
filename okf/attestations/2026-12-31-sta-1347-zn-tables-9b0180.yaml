@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:46:11.122973Z"
+  kind: reread
+  status: pass
+  method: "Read the amendment and the new architecture section against the approved rollout, migration 20261231_benchmark_search_tables.py, the model definitions and the listener and launch checks. PG 18.7 scratch rehearsal exercised schema and source events. Existing note sections were outside this reread."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:46:11.122973Z"
+  kind: reread
+  status: pass
+  method: "Read the amendment and the new architecture section against the approved rollout, migration 20261231_benchmark_search_tables.py, the model definitions and the listener and launch checks. PG 18.7 scratch rehearsal exercised schema and source events. Existing note sections were outside this reread."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:46:12.675333Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index, Tantivy and Search v2 and read the matching builder query and timing passages. The new section governs future ranked Zero reads. The rest of the builder note was outside this check."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:46:14.169923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for db/tables/__init__.py and the five new table names. The shared module diff exports search ORM classes. Other note text was outside this check."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:46:14.169923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for db/tables/__init__.py and the five new table names. The shared module diff exports search ORM classes. Other note text was outside this check."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:46:14.169923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for db/tables/__init__.py and the five new table names. The shared module diff exports search ORM classes. Other note text was outside this check."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:46:14.169923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for db/tables/__init__.py and the five new table names. The shared module diff exports search ORM classes. Other note text was outside this check."

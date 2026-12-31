@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, digest_check
@@ -106,3 +108,81 @@ class SearchV2IndexVersion(Base):
     membership_count: Mapped[int] = mapped_column(sa.Integer)
     unpacked_bytes: Mapped[int] = mapped_column(sa.BigInteger)
     built_at: Mapped[datetime] = mapped_column(Timestamp)
+
+
+class BenchmarkSearchWord(Base):
+    """One word's direct score and packed task hits in a publication."""
+
+    __tablename__ = "benchmark_search_words"
+    __table_args__ = (sa.Index("ix_benchmark_search_words_dataset", "dataset_id"),)
+
+    word: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    direct_score: Mapped[int] = mapped_column(sa.SmallInteger)
+    task_count: Mapped[int] = mapped_column(sa.Integer)
+    best_score: Mapped[int] = mapped_column(sa.SmallInteger)
+    hits: Mapped[str] = mapped_column(sa.Text)
+
+
+class BenchmarkSearchFacet(Base):
+    """One publication's facet counts and packed ordinals for an axis."""
+
+    __tablename__ = "benchmark_search_facets"
+    __table_args__ = (
+        sa.Index("ix_benchmark_search_facets_axis", "axis", "dataset_id"),
+    )
+
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    axis: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    vals: Mapped[list[list[str | int]]] = mapped_column(JSONB)
+
+
+class TaskSearchKeyed(Base):
+    """Search text and facets for a task version outside current publications."""
+
+    __tablename__ = "task_search_keyed"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("task_id", "digest"), ("tasks.task_id", "tasks.digest"), ondelete="CASCADE"
+        ),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text)
+    name: Mapped[str] = mapped_column(sa.Text)
+    title: Mapped[str] = mapped_column(sa.Text)
+    search_text: Mapped[str] = mapped_column(sa.Text)
+    facets: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class BenchmarkSearchStale(Base):
+    """One durable publication rebuild mark that can survive withdrawal."""
+
+    __tablename__ = "benchmark_search_stale"
+    __table_args__ = (sa.Index("ix_benchmark_search_stale_dataset", "dataset_id"),)
+
+    mark_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid)
+
+
+class BenchmarkSearchDigest(Base):
+    """Digest and update time of one publication's stored search projection."""
+
+    __tablename__ = "benchmark_search_digests"
+
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    digest: Mapped[str] = mapped_column(sa.Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        Timestamp, server_default=sa.func.now()
+    )
