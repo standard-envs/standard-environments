@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/services/trace_ingest.py"
+  - "services/api/src/ge_api/services/live_metrics.py"
   - "services/api/src/ge_api/services/trace_reads.py"
   - "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - "cli/src/ge_cli/_workflow.py"
@@ -33,6 +34,8 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1935"
   - "https://linear.app/standard-environments/issue/STA-1147"
+  - "https://linear.app/standard-environments/issue/STA-1904"
+  - "https://linear.app/standard-environments/issue/STA-1928"
   - "https://linear.app/standard-environments/issue/STA-1104/setup-capability-to-add-realtime-tracing-to-coding-agents"
   - "https://linear.app/standard-environments/document/plan-live-tracing-for-your-own-coding-agents-sta-1104-42a207e18190"
 ---
@@ -41,11 +44,12 @@ links:
 
 ## Status
 
-Accepted (2026-12-21; amended 2026-12-22). Built across the STA-1104 ticket sequence:
+Accepted (2026-12-21; amended 2026-12-22 and 2026-12-30). Built across the STA-1104 ticket sequence:
 the folder rule for owners of any role landed in STA-1136, the `api_keys.workflow_id` mapping
 and its Zero and Settings reads in STA-1138, the run and session tables, both write routes
 and batch storage in STA-1139, and the three workflow read and session SSE routes in STA-1209.
 STA-1243 adds the workflow connection check.
+STA-1936 adds each session's running metrics (decision 8).
 The remaining components described below are decided design to be implemented and updated here
 by their tickets (STA-1137, STA-1140 through STA-1148, STA-1207 through STA-1208).
 
@@ -106,7 +110,7 @@ and trace-to-skill without slowing the single-process API.
      before its parent's), `seat`, `se_key_prefix` (not returned on reads), `last_batch`,
      `step_count`, `total_tokens`, `estimated_cost_usd`, `model_name`, `byte_count`,
      `metered_bytes`, nullable `trace_group_id` (`ON DELETE SET NULL`, linked by STA-1144),
-     `started_at`, `last_event_at`, `ended_at`.
+     `started_at`, `last_event_at`, `ended_at`, and nullable `metrics` (decision 8).
 4. **Client-side step projection and local CLI commands (decided for STA-1137, STA-1140,
    STA-1141, STA-1208).** The step projectors move into `ge_cli_core` so the user's
    machine parses, masks, and builds ATIF steps; the single-process API never parses
@@ -332,9 +336,23 @@ and trace-to-skill without slowing the single-process API.
      never restart within a workflow session, the stream ignores `LiveRelayReader`'s
      `restarted` flag (including after an empty batch 1). Quiet-stream heartbeats,
      revocation and closing follow [Browser Live Events](../architectures/live-events.md).
+8. **Running metrics on ingest (decided in STA-1904 and STA-1928, implemented in STA-1936).**
+   - Each batch adds its counts to one JSONB column, `trace_sessions.metrics`, in the row write
+     that advances `last_batch` and under the same lock, so a replayed batch adds nothing. The
+     cost of adding a batch does not grow with the session. Totals of an agent or a run are to be
+     summed when they are read.
+   - `services/api/src/ge_api/services/live_metrics.py` alone defines the counters and the
+     figures made from them. Net tokens are input minus cached input plus output, which keeps
+     cache writes in (STA-1928).
+   - A session with an uncounted batch has no metrics, and a figure is unknown, not 0, when the
+     session had something to measure and its CLI recorded none of it. The rules are in
+     [trace data](../architectures/trace-data.md), "Running metrics".
 
 ## Alternatives considered
 
+- **A database trigger, or a table of totals per run and agent, for the running metrics.**
+  Rejected in the STA-1904 research: the trigger was the slowest option in each of its rounds,
+  and the table is a second write for every batch.
 - **A separate `workflows` table.** Rejected: duplicating folder naming, sharing,
   deletion, and live folder notices would create two parallel containers under
   `/tasks?section=workflows`.

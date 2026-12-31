@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent1/sta-1936-o1-session-metrics-ingest"
+  at: "2026-12-30T19:54:57.332734Z"
+  kind: reread
+  status: pass
+  method: "Read the edited parts after the last edit: adr-0079 decision 8, its line in decision 3, the Status lines and the new alternative; trace-data.md 'Running metrics (STA-1936)' whole; against live_metrics.py whole and add_batch, _step_cost and _record in trace_ingest.py. The other sections of both notes were not re-read."
+  details: "Added the running metrics of a live session: what is stored, how each counter is defined, when the column is null or left behind, and how readers take it."
+- note: "okf/architectures/trace-data.md"
+  by: "agent1/sta-1936-o1-session-metrics-ingest"
+  at: "2026-12-30T19:54:57.332734Z"
+  kind: reread
+  status: pass
+  method: "Read the edited parts after the last edit: adr-0079 decision 8, its line in decision 3, the Status lines and the new alternative; trace-data.md 'Running metrics (STA-1936)' whole; against live_metrics.py whole and add_batch, _step_cost and _record in trace_ingest.py. The other sections of both notes were not re-read."
+  details: "Added the running metrics of a live session: what is stored, how each counter is defined, when the column is null or left behind, and how readers take it."
+- note: "okf/architectures/trace-data.md"
+  by: "agent1/sta-1936-o1-session-metrics-ingest"
+  at: "2026-12-30T23:43:30.715922Z"
+  kind: reread
+  status: pass
+  method: "Read 'Running metrics (STA-1936)' whole after the last edit, against _usage, COUNTERS, MEASURES and measures in live_metrics.py and the Antigravity and Codex session readers' usage code. The other sections of the note were not re-read."
+  details: "Cache writes now cover only the calls that reported a write count, so a CLI that sends none reads as unknown instead of 0."

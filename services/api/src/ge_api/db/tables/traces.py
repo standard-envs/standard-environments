@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -411,6 +413,9 @@ class TraceSession(Base):
     metered_bytes: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default=sa.text("0")
     )
+    #: Running totals that `live_metrics.fold` adds each batch to; NULL when a batch
+    #: went uncounted, so no partial figure reads as the session's.
+    metrics: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     #: The finished session saved as an ordinary trace.
     trace_group_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("trace_groups.group_id", ondelete="SET NULL")

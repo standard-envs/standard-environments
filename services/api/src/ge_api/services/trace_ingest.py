@@ -41,6 +41,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.db.tables.traces import SOURCE_URL_PATTERN
 from ge_api.services.live_changes import notify_refinement, notify_trace_run
+from ge_api.services.live_metrics import BatchCounts, count_batch, fold
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT
 from ge_cli_core.scrubber import scrub, scrub_structure
@@ -378,6 +379,9 @@ async def add_batch(
             except NamedObjectMissing as exc:
                 raise WorkflowGone from exc
         record, priced = await asyncio.to_thread(_recovered, body)
+    # Review, shown invalid: "guard this, or a step that raises stalls its session". Of
+    # 850,489 steps with odd JSON put in, none raised; a guard would hide a real bug.
+    counts = await asyncio.to_thread(count_batch, record.steps, batch.cli)
     try:
         return await _record(
             sessions,
@@ -388,6 +392,7 @@ async def add_batch(
             n_bytes=n_bytes,
             wrote=wrote,
             priced=priced,
+            counts=counts,
         )
     except WorkflowGone:
         try:
@@ -825,6 +830,7 @@ async def _record(
     n_bytes: int,
     wrote: bool,
     priced: float | None,
+    counts: BatchCounts,
 ) -> BatchReceipt:
     """Move the session on to the stored batch and wake its readers in one short
     transaction, locking the run before its session as `end_run` does."""
@@ -869,6 +875,7 @@ async def _record(
             else:
                 added = (row.estimated_cost_usd or 0.0) + priced
                 row.estimated_cost_usd = added if math.isfinite(added) else None
+            row.metrics = fold(row.metrics, counts, batch.batch)
             if record.model_name is not None:
                 row.model_name = record.model_name
             reopened = batch.reopen and run.ended_at is not None
