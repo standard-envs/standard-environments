@@ -218,6 +218,36 @@ it("keeps withdrawals across disconnect, append and remount until an identical H
   expect(screen.getByText("3 tasks found")).toBeVisible();
 });
 
+it("keeps restored task versions visible offline until Zero withdraws them again", /** Follow one cached page across replica changes. */ async () => {
+  const items = [hit, survivor];
+  vi.mocked(api.searchTasks).mockResolvedValue({ ...page, items, total: 2 });
+  const display = vi.mocked(replica.useZeroRankedTasks).mockReturnValue({ status: "withdrawn", items: [] });
+  const view = mount();
+  /** Deliver the next replica answer without refreshing HTTP. */
+  function update(status: replica.RankedDisplay<api.TaskHit>["status"], visible: api.TaskHit[] = []) {
+    display.mockReturnValue({ status, items: visible });
+    view.rerender(<TaskSearchPage />);
+  }
+  expect(await screen.findByText("0 tasks found")).toBeVisible();
+  update("withdrawn", [survivor]);
+  expect(screen.getByText("Survivor")).toBeVisible();
+  update("unavailable");
+  expect(screen.getByText("Survivor")).toBeVisible();
+  expect(screen.queryByText("Send mail")).toBeNull();
+  expect(screen.getByText("1 task found")).toBeVisible();
+  update("live", items);
+  update("unavailable");
+  expect(screen.getByText("Send mail")).toBeVisible();
+  expect(screen.getByText("2 tasks found")).toBeVisible();
+  update("withdrawn", [hit]);
+  update("pending");
+  expect(screen.queryByRole("article")).toBeNull();
+  update("unavailable");
+  expect(screen.getByText("Send mail")).toBeVisible();
+  expect(screen.queryByText("Survivor")).toBeNull();
+  expect(screen.getByText("1 task found")).toBeVisible();
+});
+
 it("clears cached cards on access failure", /** Reject the continuation after showing page one. */ async () => {
   vi.mocked(api.searchTasks).mockResolvedValueOnce({ ...page, total: 2, next_cursor: "more" })
     .mockRejectedValue(new api.RankedSearchError("Access denied", 401, "unauthorized"));

@@ -124,3 +124,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched zero-display-sync.md links, ranked, withdrawn, /benchmarks/tasks, Task Search, search-v2, both Load more labels, useRankedDisplay and RankedResults. Did not reread the complete campaign or comparison notes."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T13:33:58.522869Z"
+  kind: reread
+  status: pass
+  method: "Compared ranked withdrawals and restorations with nextWithdrawals, useRankedDisplay, both ranked routes and Zero hooks, then checked the benchmark guide and its Task search binding. Did not reread unrelated sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T13:33:58.522869Z"
+  kind: reread
+  status: pass
+  method: "Compared ranked withdrawals and restorations with nextWithdrawals, useRankedDisplay, both ranked routes and Zero hooks, then checked the benchmark guide and its Task search binding. Did not reread unrelated sections."

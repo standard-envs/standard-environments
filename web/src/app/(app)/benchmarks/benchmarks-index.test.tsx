@@ -12,6 +12,7 @@ import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as searchV2Api from "@/data/search-v2-client";
 import { RankedSearchError } from "@/data/search-v2-client";
+import type { RankedDisplay } from "@/data/search-v2-zero";
 import * as identityStore from "@/lib/identity-store";
 import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 import { BUNDLED_TAXONOMY_REGISTRY } from "@/data/taxonomy-registry";
@@ -1122,6 +1123,36 @@ describe("BenchmarksPage Search v2", () => {
     expect(screen.queryByRole("heading", { name: "Agency Bench" })).toBeNull();
     expect(screen.queryByText("3 benchmarks found")).toBeNull();
     expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeVisible();
+  });
+
+  it("keeps restored publications visible offline and counts the latest survivors", /** Reconcile full and partial restoration. */ async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
+    const agency = { dataset_id: AGENCY_BENCH.id, matching_task_count: 1, visible_member_count: 14, reason: { kind: "member" as const } };
+    const apex = { ...agency, dataset_id: APEX_AGENTS.id, visible_member_count: 480 };
+    const items = [agency, apex];
+    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({ items, total: 2, next_cursor: null, facets: {}, revision });
+    zeroReplica.rankedBenchmarks = /** Start with one publication missing. */ () => ({ status: "withdrawn", items: [apex] });
+    const view = renderPage();
+    /** Change the replica answer while keeping the same search. */
+    function update(status: RankedDisplay<searchV2Api.BenchmarkHit>["status"], visible: searchV2Api.BenchmarkHit[] = []) {
+      zeroReplica.rankedBenchmarks = /** Return the current publication list. */ () => ({ status, items: visible });
+      view.rerender(<BenchmarksPage />);
+    }
+    expect(await screen.findByRole("heading", { name: "Apex Agents" })).toBeVisible();
+    update("live", items);
+    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
+    update("unavailable");
+    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
+    expect(screen.getByText("2 benchmarks found")).toBeVisible();
+    update("withdrawn");
+    update("withdrawn", [agency]);
+    update("pending");
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    update("unavailable");
+    expect(screen.getByRole("heading", { name: "Agency Bench" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Apex Agents" })).toBeNull();
+    expect(screen.getByText("1 benchmarks found")).toBeVisible();
   });
 
   it("sends omitDisplayMetrics only when signed in with a connected unrevoked Zero client and refetches metrics on disconnect", async () => {

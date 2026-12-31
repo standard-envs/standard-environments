@@ -419,8 +419,11 @@ Load more. It reserves that height and keeps the button focusable while
 Zero checks the expanded list. The pending view hides the cards.
 
 `useRankedDisplay` records withdrawn publication IDs and task ID/digest pairs
-against the first HTTP page of each viewer's search. On disconnect, the
-cached fallback omits those hits. When it drops hits, it hides the total
+against the first HTTP page of each viewer's search. Each complete Zero
+answer replaces the exclusions with the loaded hits missing from that answer.
+Restored hits return even if others are still missing. Pending and unavailable
+reads leave the exclusions unchanged. On disconnect, the cached fallback
+omits the excluded hits. When it drops hits, it hides the total
 until the last page, then counts the survivors. Appending a page or
 remounting a cached search keeps the exclusions. A successful refresh
 replaces the first page even if the response has identical content.

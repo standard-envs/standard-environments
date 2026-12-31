@@ -5,29 +5,31 @@ import type { BenchmarkHit, TaskHit } from "@/data/search-v2-client";
 import type { RankedSearchHookResult } from "@/data/search-v2-hooks";
 import type { RankedDisplay } from "@/data/search-v2-zero";
 
-const withdrawals = new WeakMap<object, Set<string>>();
+const withdrawals = new WeakMap<object, ReadonlySet<string>>();
 
 /** Identify a publication or an exact task version in a ranked response. */
 function hitKey(hit: TaskHit | BenchmarkHit) {
   return "task_id" in hit ? `${hit.task_id}:${hit.digest}` : hit.dataset_id;
 }
 
-/** A disconnect cannot restore rows Zero withdrew from the cached HTTP pages. */
-export function useRankedDisplay<Hit extends TaskHit | BenchmarkHit>(
-  ranked: RankedSearchHookResult<Hit>, display?: RankedDisplay<Hit>,
-) {
+/** Replace exclusions on a complete answer. Pending and unavailable reads leave them unchanged. */
+function nextWithdrawals<Hit extends TaskHit | BenchmarkHit>(hits: readonly Hit[], display?: RankedDisplay<Hit>) {
+  if (display?.status !== "withdrawn") return display?.status === "live" ? new Set<string>() : undefined;
+  const visible = new Set(display.items.map(hitKey));
+  return new Set(hits.map(hitKey).filter(/** Exclude missing versions. */ key => !visible.has(key)));
+}
+
+/** Keep the latest replica exclusions when falling back to cached HTTP pages. */
+export function useRankedDisplay<Hit extends TaskHit | BenchmarkHit>(ranked: RankedSearchHookResult<Hit>, display?: RankedDisplay<Hit>) {
   const first = ranked.data?.pages[0];
   useLayoutEffect(/** Appends and remounts share the first page until HTTP replaces it. */ () => {
-    if (!first || display?.status !== "withdrawn") return;
-    const omitted = withdrawals.get(first) ?? new Set<string>();
-    const visible = new Set(display.items.map(hitKey));
-    for (const hit of ranked.items) if (!visible.has(hitKey(hit))) omitted.add(hitKey(hit));
-    withdrawals.set(first, omitted);
+    const next = nextWithdrawals(ranked.items, display);
+    if (first && next) withdrawals.set(first, next);
   }, [first, ranked.items, display]);
   if (!first || display?.status === "pending") return { items: undefined, total: undefined };
   const omitted = display?.status === "unavailable" && withdrawals.get(first);
   let items = display && display.status !== "unavailable" ? display.items : ranked.items;
-  if (omitted) items = items.filter(/** Keep unanswered hits. */ hit => !omitted.has(hitKey(hit)));
+  if (omitted && omitted.size) items = items.filter(/** Keep unanswered hits. */ hit => !omitted.has(hitKey(hit)));
   let total: number | undefined = ranked.total;
   if (items.length < ranked.items.length) total = ranked.hasNextPage ? undefined : items.length;
   return { items, total };
