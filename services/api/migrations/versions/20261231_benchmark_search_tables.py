@@ -1,5 +1,7 @@
 """Store ranked search projections and queue publication changes."""
 
+from pathlib import Path
+from runpy import run_path
 from typing import NamedTuple
 
 from alembic import op
@@ -93,10 +95,9 @@ _OUTCOMES = _TASK_DATASETS.format(
     JOIN trials t ON t.trial_id = c.root_trial_id)""",
     digest="",
 )
-_METRICS = (
-    "audience source model_count strongest_score weakest_score mean_score "
-    "difficulty_band typical_runtime_sec"
-)
+_MIGRATIONS = Path(__file__).parent
+_INPUTS = run_path(str(_MIGRATIONS / "20261229_search_v2_revisions.py"))["_INPUTS"]
+_SCORES = run_path(str(_MIGRATIONS / "20261229_search_v2_index_versions.py"))["_ROUTES"]
 _EVENTS = {
     "INSERT": "REFERENCING NEW TABLE AS new_rows",
     "DELETE": "REFERENCING OLD TABLE AS old_rows",
@@ -115,37 +116,34 @@ class _Route(NamedTuple):
 
 
 _ROUTES = {
-    "datasets": _Route("dataset_id org description", _CURRENT_DATASETS),
+    "datasets": _Route(_INPUTS["datasets"].content, _CURRENT_DATASETS),
     "canonical_dataset_publications": _Route(
-        "dataset_id name version created_at is_current source_published_at "
-        "source_published_at_kind source_published_at_source "
-        "signed_in_scored_run_count public_scored_run_count",
-        _NAMED,
+        _INPUTS["canonical_dataset_publications"].content, _NAMED
     ),
     "canonical_dataset_tasks": _Route(
-        "dataset_id task_id task_digest ordinal", _MEMBERS
+        _INPUTS["canonical_dataset_tasks"].content, _MEMBERS
     ),
-    "task_metadata_documents": _Route("task_id digest document", _VERSIONS),
+    "tasks": _Route(_INPUTS["tasks"].content, _VERSIONS),
+    "task_metadata_documents": _Route(
+        _INPUTS["task_metadata_documents"].content, _VERSIONS
+    ),
     "task_search_mcps": _Route("task_id digest names", _VERSIONS),
-    "task_search_metrics": _Route(f"task_id digest {_METRICS}", _VERSIONS),
+    "task_search_metrics": _Route(_SCORES["task_search_metrics"].fields, _VERSIONS),
     "benchmark_search_metrics": _Route(
-        f"dataset_id {_METRICS} scored_task_count total_task_count",
-        _CURRENT_DATASETS,
+        _SCORES["benchmark_search_metrics"].fields, _CURRENT_DATASETS
     ),
     "task_taxonomy_assignments": _Route(
-        "task_id taxonomy_version axis term_key is_primary", _TASKS
+        _INPUTS["task_taxonomy_assignments"].content, _TASKS
     ),
     "trials": _Route(
-        "trial_id task_id task_digest job_id finished_at owner_only "
-        "n_output_tokens harbor_payload",
+        f"{_INPUTS['trials'].content} task_digest finished_at",
         _TASKS,
         "finished_at IS NOT NULL",
         row_update=True,
     ),
     "trial_outcomes": _Route(
-        "trial_id task_id root_trial_id job_id finished_at root_finished_at "
-        "authoritative eligible outcome_class failure_class no_answer "
-        "score_reward runtime_seconds",
+        f"{_INPUTS['trial_outcomes'].content} trial_id task_id finished_at "
+        "root_finished_at eligible score_reward runtime_seconds",
         _OUTCOMES,
         "finished_at IS NOT NULL",
         row_update=True,

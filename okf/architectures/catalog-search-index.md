@@ -86,10 +86,11 @@ ordinals by axis in `benchmark_search_facets`. `task_search_keyed` uses an exact
 task-version foreign key. `benchmark_search_digests` records each publication's build
 digest. The tables await the Cloud Run writer and the first fill before Zero publication.
 
-Changes to dataset organization or description, publications, membership, member
-metadata, MCP names, search metrics, taxonomy assignments and finished
+Changes to dataset text, publications, membership, pinned task versions,
+member metadata, MCP names, search metrics, taxonomy assignments and finished
 trials or outcomes append IDs to `benchmark_search_stale`. The queue can retain a
-deleted publication's ID. Writes that append marks send
+deleted publication's ID. A pinned task's visibility, review state or supersession
+can mark its current publication. Writes that append marks send
 `search_v2_content_changed` at commit. An outcome update
 that sets just `projected_at` skips the trigger. The writer release will use
 pending marks in the launch, reconnect and completion checks.

@@ -13,6 +13,9 @@ from sqlalchemy.dialects import postgresql
 from ge_api.db.tables import Base
 from ge_api.testing import API_ROOT
 
+_MIGRATIONS = str(API_ROOT / "migrations/versions")
+_SEARCH_MIGRATION = "20261231_benchmark_search_tables.py"
+
 
 @pytest.mark.parametrize(
     ("name", "key", "index"),
@@ -72,9 +75,7 @@ def test_ranked_search_payloads_and_cascades_follow_source_identity() -> None:
 
 def _migration_ddl() -> str:
     """Render the search migration with the PostgreSQL dialect."""
-    migration = load_python_file(
-        str(API_ROOT / "migrations/versions"), "20261231_benchmark_search_tables.py"
-    )
+    migration = load_python_file(_MIGRATIONS, _SEARCH_MIGRATION)
     output = StringIO()
     context = MigrationContext.configure(
         dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output}
@@ -94,12 +95,9 @@ def test_dataset_text_edits_have_a_publication_stale_trigger() -> None:
         ddl,
     )
     handler = ddl.split("CREATE FUNCTION mark_benchmark_search_datasets()", 1)[1]
-    assert (
-        "SELECT dataset_id, org, description FROM old_rows" in handler.split("$$;")[0]
-    )
-    assert (
-        "SELECT dataset_id, org, description FROM new_rows" in handler.split("$$;")[0]
-    )
+    body = handler.split("$$;")[0]
+    assert "SELECT dataset_id, name, org, description, version FROM old_rows" in body
+    assert "SELECT dataset_id, name, org, description, version FROM new_rows" in body
 
 
 @pytest.mark.parametrize("table", ["task_search_metrics", "benchmark_search_metrics"])
@@ -110,3 +108,42 @@ def test_search_metric_edits_keep_both_audiences(table: str) -> None:
     )[1]
     body = handler.split("$$;")[0]
     assert "WHERE audience" not in body
+
+
+def test_publication_stale_routes_cover_search_projection_sources() -> None:
+    """Account for every legacy search input and the three newer inputs."""
+    inputs = load_python_file(_MIGRATIONS, "20261229_search_v2_revisions.py")._INPUTS
+    routed = load_python_file(_MIGRATIONS, _SEARCH_MIGRATION)._ROUTES
+    outside = {
+        # Access-only inputs belong to the readers.
+        "task_shares",
+        "custom_benchmark_shares",
+        "organizations",
+        "organization_members",
+        "users",
+        # Community memberships are outside canonical publication words.
+        "custom_benchmarks",
+        "custom_benchmark_tasks",
+        # The writer owns lineage, run eligibility, and keyed task refresh.
+        "task_run_returns",
+        "job_submissions",
+        "run_group_attempt_executions",
+        "run_group_attempt_current_executions",
+        "trial_metric_values",
+        "run_list_keys",
+        # Search reads labels from the packaged TAXONOMY_REGISTRY.
+        "task_taxonomy_registry_terms",
+    }
+    score_routes = load_python_file(
+        _MIGRATIONS, "20261229_search_v2_index_versions.py"
+    )._ROUTES
+    extra = {
+        "task_search_mcps": "task_id digest names",
+        "task_search_metrics": score_routes["task_search_metrics"].fields,
+        "benchmark_search_metrics": score_routes["benchmark_search_metrics"].fields,
+    }
+    assert routed.keys() | outside == inputs.keys() | extra.keys()
+    assert routed.keys().isdisjoint(outside)
+    for table, route in routed.items():
+        required = extra[table] if table in extra else inputs[table].content
+        assert set(required.split()) <= set(route.fields.split()), table

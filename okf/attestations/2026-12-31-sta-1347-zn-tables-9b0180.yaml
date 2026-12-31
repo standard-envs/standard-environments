@@ -58,3 +58,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Read the source listing and Test polling families passage for test_harbor_dataset_import.py. The change classifies three writer-owned tables in the publication census test and touches no waits or concurrency checks. The rest of the note is outside this reread."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T16:32:40.918557Z"
+  kind: reread
+  status: pass
+  method: "Read the pinned task invalidation text against the inherited Search v2 field registry and the migration join for old and new exact task versions in current publications. The rest of the note is outside this reread."
