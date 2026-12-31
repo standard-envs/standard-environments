@@ -104,6 +104,7 @@ covers:
   - "web/src/app/(app)/settings/api-keys-runs.test.tsx"
   - "web/src/lib/zero-api-key-runs.test.tsx"
   - "services/zero/tests/gateway-key-runs.test.ts"
+  - "services/zero/tests/search.test.ts"
   - "web/src/data/dataset-pipeline-hooks.ts"
   - "web/src/data/plugin-cards-hooks.ts"
   - "web/src/data/plugin-cards-zero.ts"
@@ -894,6 +895,25 @@ marks both scopes, such as a purge, also hides `activity` until the pass answers
 shows a dash labelled Unavailable: with no replica, before the first answer, while `activity` is hidden and after a
 withdrawal. A write to a grade's own rows hides `counted` alone, so until the pass answers, a seat it scores reads as
 Ungraded.
+
+## Ranked search queries
+
+The server requires `audience:signed_in` for the four
+[packed search](catalog-search-index.md#packed-rows-for-ranking-over-zero) queries.
+The signed-out registry exposes none of them.
+
+- `search.word({word})` reads one lowercase alphanumeric token from
+  `benchmark_search_words`. Adding a word can reuse the first word's query.
+- `search.facets({axes})` reads `benchmark_search_facets` for a nonempty,
+  sorted list of distinct axes. Both queries require a current publication.
+  The writer must restrict packed hits and facets to members visible to every
+  signed-in account because the query returns each packed list whole.
+- `search.keyedTasks({})` reads `task_search_keyed` where the viewer holds
+  a matching `task_keys` grant.
+- `search.members({members})` accepts a nonempty list of distinct pairs sorted
+  by lowercase dataset GUID and then by nonnegative integer ordinal. It requires
+  a current publication, a matching task key and a task at the pinned ID and
+  digest. The task can include MCP names and `signed_in` metrics for that version.
 
 ## Ranked search display
 

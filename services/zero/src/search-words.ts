@@ -2,6 +2,10 @@ import {isAlphanumeric, isSearchSeparator, pinnedLower, splitSearchWords} from '
 
 export {isAlphanumeric, pinnedLower, splitSearchWords};
 
+/** Axes written by zero_search_codec.py, in canonical query order. */
+export const SEARCH_AXES = ['app', 'band', 'capability', 'difficulty', 'domain', 'mcp', 'runtime', 'shared', 'superseded'] as const;
+export type SearchAxis = typeof SEARCH_AXES[number];
+
 /** Whether *word* is one nonempty token from the Library splitter. */
 export function isSearchWord(word: string): boolean {
   return word.length > 0 && !Array.from(word).some(isSearchSeparator);

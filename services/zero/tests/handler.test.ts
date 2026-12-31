@@ -814,6 +814,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'customBenchmarks.memberCount', args: {benchmarkId}},
     {name: 'customBenchmarks.memberForkFacts', args: {benchmarkId, taskIds: [taskId]}},
     {name: 'customBenchmarks.memberDocuments', args: {benchmarkId, taskIds: [taskId]}},
+    {name: 'search.word', args: {word: 'finance'}}, {name: 'search.facets', args: {axes: ['app', 'domain']}},
+    {name: 'search.keyedTasks', args: {}}, {name: 'search.members', args: {members: [{datasetId: taskId, ordinal: 0}]}},
     {name: 'search.tasks', args: {ids: [taskId]}}, {name: 'search.benchmarks', args: {ids: [taskId]}},
     {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}},
     {name: 'datasets.facets', args: {}}, {name: 'datasets.facetSummaries', args: {}},
@@ -830,7 +832,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own', 'judgeSources.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks',
     'plugins.serviceCredentials', 'plugins.settings', 'plugins.roleSettings',
-    'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get', 'search.benchmarks',
+    'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get', 'search.benchmarks', 'search.word', 'search.facets',
     'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord', 'datasets.rounds',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'billingOrganizations.usable', 'billingOrganizations.detail',
@@ -840,6 +842,12 @@ test('a key taken from the stored list between two transforms is gone from the s
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => {
       if (noKeys.includes(query.name)) return [];
+      if (held.includes('audience:signed_in')) {
+        if (query.name === 'canonicalBenchmarks.taskFacets') return [];
+      } else {
+        if (query.name === 'search.keyedTasks') return [[]];
+        if (query.name === 'search.members') return [];
+      }
       if (readerPages.some(/** Reader pages narrow the list to this benchmark. */ page => page.name === query.name)) return [held.filter(/** The matching direct share. */ key => key === readerKey)];
       if (dualKeyQueries.has(query.name)) return [held, held];
       // The root's keys for the activity, the root's and the grade's for the score, the subject's and the root's for the link.
@@ -849,7 +857,7 @@ test('a key taken from the stored list between two transforms is gone from the s
       return [held];
     });
   const kept = ['audience:public', `user:${ACCOUNT}`];
-  let stored = [...kept, `bench:${benchmarkId}`];
+  let stored: string[];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor', permissionsGeneration: 17})};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
     (await runsAsts(asked, undefined, viewer)).asts.map((ast, index) => {
@@ -869,9 +877,12 @@ test('a key taken from the stored list between two transforms is gone from the s
           .map(/** Extract the viewer key list tested on the root table. */ c => c.right?.value)
         : [];
     });
-  assert.deepEqual(await opened(), expected(stored));
-  stored = kept;
-  assert.deepEqual(await opened(), expected(kept));
+  for (const base of [kept, [...kept, 'audience:signed_in']]) {
+    stored = [...base, `bench:${benchmarkId}`];
+    assert.deepEqual(await opened(), expected(stored));
+    stored = base;
+    assert.deepEqual(await opened(), expected(base));
+  }
   stored = [];
   const revoked = await handleRequest(request('plugins.serviceCredentials', {}), viewer);
   assert.equal(revoked.status, 401);
@@ -1613,3 +1624,27 @@ test('ranked search limits summaries to visible versions and current publication
       requireScalar((await denied.json()).queries[0].ast, id, 'IN', []);
     }
   });
+
+test('packed search takes canonical arguments and rejects viewer overrides', /** Exercise the authenticated wire validators. */ async () => {
+  const member = {datasetId: taskId, ordinal: 0};
+  for (const [name, valid, invalid] of [
+    ['search.word', {word: 'δ2'}, [{word: ''}, {word: 'Finance'}, {word: 'two words'}, {word: 'two_words'}]],
+    ['search.facets', {axes: ['app', 'band', 'capability', 'difficulty', 'domain', 'mcp', 'runtime', 'shared', 'superseded']},
+      [{axes: []}, {axes: ['unknown']}, {axes: ['app', 'app']}, {axes: ['domain', 'app']}]],
+    ['search.keyedTasks', {}, [{keys: ['audience:evidence']}]],
+    ['search.members', {members: [member]}, [{members: []}, {members: [member, member]},
+      {members: [{...member, ordinal: 1}, member]}, {members: [{...member, ordinal: -1}]},
+      {members: [{...member, datasetId: 'bad'}]}, {members: [{...member, datasetId: benchmarkId.toUpperCase()}]},
+      {members: [{...member, datasetId: benchmarkId}, member]}, {members: [{...member, taskId}]}]],
+  ] as const) {
+    const result = await handleRequest(request(name, valid));
+    assert.equal(result.status, 200, name);
+    if (name === 'search.members') {
+      requireExists((await result.json()).queries[0].ast, 'tasks', ['task_id', 'task_digest'], ['task_id', 'digest']);
+    }
+    assert.equal((await handleRequest(request(name, valid, SIGNED_OUT))).status, 401, name);
+    for (const args of [...invalid, {...valid, userId: ACCOUNT}, {...valid, audience: 'public'}]) {
+      assert.equal((await handleRequest(request(name, args), unread)).status, 400, JSON.stringify(args));
+    }
+  }
+});
