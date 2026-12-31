@@ -1299,3 +1299,5 @@ and touch nine unit-test files. `uv.lock` changed only the `harbor` and `harbor-
   `packages/ge-core/tests/test_harbor_pin_refusals.py`.
 - Not verified: no live platform trial, Docker trial or Batch trial has run on `61b1e1b2`. The evidence is
   the fork's unit tests above, run against the installed commit, and an import of the five converters.
+  In GE's venv (litellm 1.112.9, where the fork's lock has 1.93.0), `test_cache_creation_is_prompt_input_not_cache_read`
+  fails at `61b1e1b2` and at `c3ed93c3` alike, so it is not a result of this pin move.
