@@ -703,6 +703,12 @@ class UniversalProjector:
             self.renamed[session] = self.session_models.pop(session, None)
             self.session_models[session] = model  # the latest named goes last
 
+    def _session_model(self, session: str | None) -> str | None:
+        """The model that prices and labels a call, never another session's."""
+        if session and self.session_models:
+            return self.session_models.get(session)
+        return self.model_name
+
     def _learn_model(self, model: str, session: str | None) -> None:
         """Give an earlier call its model when one record names it and the session."""
         if session is None:
@@ -938,10 +944,7 @@ class UniversalProjector:
     def _add_usage(self, usage: dict[str, Any], session: str | None) -> None:
         """Keep an event's usage for its step and add its numeric fields to the run's
         totals."""
-        # Another session's model does not price a named call.
-        model = self.model_name
-        if session and self.session_models:
-            model = self.session_models.get(session)
+        model = self._session_model(session)
         # Two sessions in one turn price together only when complete on one model.
         mixed = bool(self.unemitted_usage) and session != self.unemitted_session
         if mixed and not (
@@ -1048,7 +1051,9 @@ class UniversalProjector:
         }
         if source == "agent" and (tool_calls or reasoning or metrics):
             step["llm_call_count"] = 1
-        model = self.session_models.get(self.unemitted_session or "", self.model_name)
+        model = self._session_model(self.unemitted_session)
+        if self.session_models and self.unemitted_usage:  # the model that priced it
+            model = None if self.unemitted_split else self.unemitted_model_name
         if source == "agent" and model:
             step["model_name"] = model
         if reasoning:

@@ -317,13 +317,14 @@ A call that names its session is priced on the model that session named, or on
 the current model when no session named it, such as the one from the run's
 settings. Any other named call is unpriced until a record names both its session
 and its model, and a second unpriced group before that record leaves the cost
-unknown. The worker keeps each named session's model, so sessions can take
-turns. When the saved usage state would pass its 64 KiB size limit, the sessions
-whose models were named longest ago are left out, and after a restart their
-calls are unpriced until a record names their model again. A model record with
-no session name applies to every session until another record names one. A call
-with no session name is priced on the model named last. Partial counts of two
-named sessions are never paired.
+unknown. A step published before that record shows no model, and neither does a
+step holding calls of two sessions on different models. The worker keeps each
+named session's model, so sessions can take turns. When the saved usage state
+would pass its 64 KiB size limit, the sessions whose models were named longest
+ago are left out, and after a restart their calls are unpriced until a record
+names their model again. A model record with no session name applies to every
+session until another record names one. A call with no session name is priced on
+the model named last. Partial counts of two named sessions are never paired.
 
 A model name over 1,024 bytes, or with half of a surrogate pair, is never saved.
 After a restart, calls of the session that named it are unpriced until a record

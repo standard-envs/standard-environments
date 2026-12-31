@@ -1424,11 +1424,28 @@ def test_a_step_shows_its_own_sessions_model(tmp_path: Path, kind: str) -> None:
     """A call from the earlier session is labeled with that session's model."""
     path = _log(tmp_path, kind, "")
     pub = _publisher()
-    for sid, model in [("a", "priced"), ("b", "dear"), ("a", None)]:
+    for sid, model in [("a", "priced"), ("b", "dear"), ("a", None), ("c", None)]:
         _append(path, _named(kind, sid, _usage(10), model))
         _published(tmp_path, kind, pub)
     models = [step.get("model_name") for step in read_steps(tmp_path)]
-    assert models == ["priced", "dear", "priced"]
+    assert models == ["priced", "dear", "priced", None]
+
+
+@pytest.mark.parametrize(("other", "shown"), [("priced", "priced"), ("dear", None)])
+def test_a_shared_turn_shows_only_a_shared_model(
+    tmp_path: Path, other: str, shown: str | None
+) -> None:
+    """Two sessions' calls in one step never carry a third session's model."""
+    kind = "qwen-coder"
+    names = [("a", "priced"), ("b", other), ("c", "third")]
+    body = "".join(_named(kind, sid, None, model) for sid, model in names)
+    calls = _named(kind, "a", _usage(10)) + _named(kind, "b", _usage(10))
+    ask = {"type": "user", "message": {"role": "user", "content": "next"}}
+    _log(tmp_path, kind, body + calls + _events(ask))
+    cost = 0.2 if shown else None
+    assert _published(tmp_path, kind, _publisher()) == (20, cost)
+    steps = [step for step in read_steps(tmp_path) if step["source"] == "agent"]
+    assert [step.get("model_name") for step in steps] == [shown]
 
 
 def _nested(outer: dict[str, Any], inner: dict[str, Any]) -> str:
