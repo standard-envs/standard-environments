@@ -565,8 +565,9 @@ se workflow done --outcomes '{"counts":{"outcome":2,"round":3,"finding":1,"reope
 
 Include all seven nonnegative integer counts. For a breakdown, each object in
 `seats` has the same seven fields alongside `seat` (a name), `models` (an array of
-names) and `pr_rounds` (a nonnegative integer). Omit extra fields, home paths in
-seat names, paths or environment names in model labels and NUL in either.
+names) and `pr_rounds` (a nonnegative integer). Omit extra fields. Use valid Unicode
+without NUL for both labels. Keep home paths out of seat names and paths or
+environment names out of model labels.
 The first report supplied for a run stays in place on retries.
 
 Reusing a run name joins the existing run, so choose a new name for each run.

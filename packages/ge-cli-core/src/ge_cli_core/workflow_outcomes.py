@@ -6,6 +6,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _Count = Annotated[int, Field(ge=0)]
+_INVALID_TEXT = re.compile(r"[\x00\ud800-\udfff]")
 
 # The name and text exclusions in trace-to-skill's records-v1.json.
 _HOME = re.compile(
@@ -43,16 +44,18 @@ class SeatOutcomes(OutcomeCounts):
     @classmethod
     def _seat_name(cls, value: str) -> str:
         """Keep home paths and characters JSONB cannot store out of seat labels."""
-        if "\0" in value or _HOME.search(value):
-            raise ValueError("use a seat name without a home path or NUL")
+        if _INVALID_TEXT.search(value) or _HOME.search(value):
+            raise ValueError("use a valid Unicode seat name without a home path or NUL")
         return value
 
     @field_validator("models")
     @classmethod
     def _model_names(cls, values: list[str]) -> list[str]:
-        """Keep paths, environment names and NUL out of model labels."""
-        if any("\0" in value or _PATH_OR_ENV.search(value) for value in values):
-            raise ValueError("use model names without paths, environment names or NUL")
+        """Require JSONB-safe model names without paths or environment names."""
+        if any(_INVALID_TEXT.search(v) or _PATH_OR_ENV.search(v) for v in values):
+            raise ValueError(
+                "use valid Unicode model names without paths, environment names or NUL"
+            )
         return values
 
 

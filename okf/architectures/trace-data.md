@@ -2538,8 +2538,8 @@ The object has `counts` and `seats`. Counts are nonnegative integers named
 `outcome`, `round`, `finding`, `reopen`, `regression`, `mistake` and `wrong`.
 Use an empty array for totals alone. Each seat repeats those seven fields beside
 `seat` (name), `models` (list of names) and `pr_rounds` (nonnegative integer).
-`ge_cli_core.workflow_outcomes` rejects extra fields, NUL in labels, home paths
-in seat names and paths or environment names in model labels.
+`ge_cli_core.workflow_outcomes` rejects extra fields, NUL or unpaired surrogates
+in labels, home paths in seat names and paths or environment names in model labels.
 
 The first non-null report fills `trace_runs.outcomes` under the run lock. A later
 end can supply a missing report even after the event, but cannot replace one.

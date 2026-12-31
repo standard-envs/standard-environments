@@ -1854,10 +1854,14 @@ async def test_only_valid_whole_run_outcomes_can_close_a_run(
         dict(report, seats=[dict(seat, seat="/home/dev")]),
         dict(report, seats=[dict(seat, models=["$MODEL"])]),
         dict(report, seats=[dict(seat, models=["m\0"])]),
+        dict(report, seats=[dict(seat, seat="dev\ud800")]),
+        dict(report, seats=[dict(seat, models=["m\udfff"])]),
         dict(report, seats=[dict(seat, pr_rounds=-1)]),
         dict(report, seats=[dict(seat, notes="extra")]),
     ):
-        response = await client.post(url, json=json.loads(_event(outcomes=invalid)))
+        response = await client.post(
+            url, content=_event(outcomes=invalid), headers={"Content-Type": _JSON}
+        )
         assert (
             response.status_code == 422
             and response.json()["detail"]["code"] == "bad_field"
