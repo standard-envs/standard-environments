@@ -1,6 +1,6 @@
-import {isSearchSeparator, pinnedLower, splitSearchWords} from './search-words.generated.ts';
+import {isAlphanumeric, isSearchSeparator, pinnedLower, splitSearchWords} from './search-words.generated.ts';
 
-export {pinnedLower, splitSearchWords};
+export {isAlphanumeric, pinnedLower, splitSearchWords};
 
 /** Whether *word* is one nonempty token from the Library splitter. */
 export function isSearchWord(word: string): boolean {

@@ -57,6 +57,11 @@ covers:
   - "services/api/tests/test_search_v2_http.py"
   - "web/src/data/search-v2-client.ts"
   - "web/src/data/search-v2-client.test.ts"
+  - "services/api/src/ge_api/services/zero_search_codec.py"
+  - "services/api/tests/test_zero_search_codec.py"
+  - "web/src/data/zero-search-codec.ts"
+  - "web/src/data/zero-search-codec.test.ts"
+  - "web/src/data/__fixtures__/zero-search-golden.json"
   - "web/src/data/search-v2-url.ts"
   - "web/src/data/search-v2-url.test.ts"
   - "web/src/data/search-v2-hooks.ts"
@@ -614,7 +619,8 @@ the first occurrence of each piece. An empty result adds no keyword filter.
 
 Run `uv run python scripts/generate_search_words.py` from the repository root to regenerate
 `services/zero/src/search-words.generated.ts` and `scripts/search-words.generated.json`.
-The TypeScript exports `pinnedLower`, `isSearchSeparator` for one character and `splitSearchWords`.
+The TypeScript exports `pinnedLower`, `isSearchSeparator` and `isAlphanumeric` for one character,
+and `splitSearchWords`.
 Its `lookup` binary search takes its midpoint as `(left + right) >>> 1`, not `/ 2`, so
 `scripts/zero_runtime_inputs.py` strips the generated TypeScript instead of falling back to raw
 bytes (2026-12-16, FIX-STRIP-938).
@@ -685,6 +691,7 @@ by its first endpoint and has no overlaps.
 | `expansions` | Replace the first code point of each row with all remaining code points in order. U+0130 becomes U+0069 U+0307. |
 | `ignorable` | Skip each `[first,last]` when looking for neighbors of capital sigma. |
 | `cased` | Each `[first,last]` counts as cased after skipping ignorable neighbors. |
+| `alphanumeric` | Each `[first,last]` is a letter or number to Python's `str.isalnum`. Only the packed Zero search words use it. |
 
 For U+03A3, look in both directions in the original input. Use final sigma (U+03C2)
 when the nearest non-ignored predecessor is cased and the next non-ignored character
@@ -795,3 +802,32 @@ the v1 index and word-set builder untouched.
   `dataset_filters.current_publication_ids`, `dataset_filters.member_task_join`
   (retaining pinned superseded versions), `task_access.visible_to`,
   `task_access.public_member`, `task_access.returned_fork`, and `task_run_times`.
+
+## Packed rows for ranking over Zero
+
+`zero_search_codec.py` builds one benchmark's search rows and `web/src/data/zero-search-codec.ts`
+ranks them in the browser (STA-1347). No job writes these rows and no page reads them yet, so
+search still works as described above. Both languages test against
+`web/src/data/__fixtures__/zero-search-golden.json`: Python must produce its rows, and
+TypeScript must rank those rows into its expected results.
+
+- **Words:** lowercase runs of letters and numbers, without repeats. Text with none has no
+  words. The browser uses the generated `alphanumeric` table because Node 24 (Unicode 17)
+  counts 9,039 characters as letters or numbers that Python 3.13 (Unicode 15.1) does not.
+- **Packed lists:** ascending ordinals stored as base-128 gaps, low bits first, then base64.
+  In `hits`, a score byte from 1 to 255 follows each gap. An empty list is an empty string.
+- **Scores:** a word's score adds `boost * 2.2 * tf / (tf + 1.2)` over the registry's text
+  fields and scales the sum so the highest possible total is 255. It uses nothing from other
+  benchmarks, so each can be rebuilt alone. `content_digest` changes only when a row does.
+- **Facets:** `[value, task count, packed ordinals]` for each value on `app`, `mcp`, `domain`,
+  `capability`, `difficulty`, `band`, `runtime` and `superseded`. An axis with no values has no
+  row. Runtime values are exact seconds, the empirical time first and then the observed one.
+- **Keyed tasks:** `keyed_task_row` is for a task outside every current benchmark. Its
+  `search_text` holds `word:score` pairs, so it ranks with the same scores.
+
+`matchZeroSearch` requires every word and every filtered axis on the same task. Without a
+benchmark scope, a task search drops `superseded` ordinals and adds keyed tasks. Benchmark and
+scoped searches keep superseded pins. `rankTasks` weights each word by how rare it is, and
+`rankBenchmarks` follows ADR-0119's order. Three things differ from Search v2: a word matches only
+as a whole word, except at the start of a benchmark's name. A phrase in a title earns no
+bonus. A query does not match a taxonomy subject by itself, though its label is searchable text.
