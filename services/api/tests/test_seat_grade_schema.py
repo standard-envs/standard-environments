@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
+from sqlglot import exp, parse_one
+from sqlglot.optimizer.simplify import simplify
 
 from ge_api.db.tables import Base
 
@@ -49,6 +52,34 @@ def test_activity_columns_are_nullable_without_defaults() -> None:
         assert column.nullable is True
         assert column.server_default is None
         assert column.default is None
+
+
+@pytest.mark.parametrize(
+    ("score", "not_used", "allowed"),
+    [(None, False, False), (None, True, True), (0, False, True), (0, True, False)],
+)
+def test_seat_grade_check_requires_one_outcome(
+    score: int | None, not_used: bool, allowed: bool
+) -> None:
+    """The score check allows exactly one of a numeric score or not-used marker."""
+    table = Base.metadata.tables["trial_seat_grades"]
+    check = next(
+        constraint
+        for constraint in table.constraints
+        if isinstance(constraint, sa.CheckConstraint)
+        and constraint.name == "ck_trial_seat_grades_score_or_not_used"
+    )
+    expression = parse_one(str(check.sqltext), read="postgres")
+
+    def substitute(node: exp.Expression) -> exp.Expression:
+        """Replace column references with one candidate seat outcome."""
+        if isinstance(node, exp.Column) and node.name == "score":
+            return exp.Null() if score is None else exp.Literal.number(score)
+        if isinstance(node, exp.Column) and node.name == "grader_not_used":
+            return exp.Boolean(this=not_used)
+        return node
+
+    assert simplify(expression.transform(substitute)) == exp.Boolean(this=allowed)
 
 
 def test_migration_matches_models_and_watches_grade_writes() -> None:

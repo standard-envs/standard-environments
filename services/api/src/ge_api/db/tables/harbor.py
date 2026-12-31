@@ -563,7 +563,9 @@ class TrialSeatGrade(Base):
             name="score_finite",
         ),
         sa.CheckConstraint(
-            "NOT (score IS NOT NULL AND grader_not_used)", name="score_or_not_used"
+            "NOT (score IS NOT NULL AND grader_not_used) "
+            "AND (score IS NOT NULL OR grader_not_used)",
+            name="score_or_not_used",
         ),
     )
 

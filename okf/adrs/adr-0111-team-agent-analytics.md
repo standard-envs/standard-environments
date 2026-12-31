@@ -131,7 +131,7 @@ they were.
 
 Seat-grade storage permits at most one `trial_seat_grade_reports` row per grading trial and
 zero or more `trial_seat_grades` rows for its named seats. Reports carry the contract
-version and its status; seat rows can hold a finite score or an explicit not-used marker.
+version and its status; each seat row holds either a finite score or a not-used marker.
 Nullable `activity_state` and `activity_provenance` columns on `trial_team_members`
 can hold root-seat activity evidence. Writes to either grade table and changes to these
 member columns queue a drain-only refresh when watched values change and the trial

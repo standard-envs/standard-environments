@@ -94,7 +94,8 @@ def upgrade() -> None:
             name=op.f("ck_trial_seat_grades_score_finite"),
         ),
         sa.CheckConstraint(
-            "NOT (score IS NOT NULL AND grader_not_used)",
+            "NOT (score IS NOT NULL AND grader_not_used) "
+            "AND (score IS NOT NULL OR grader_not_used)",
             name=op.f("ck_trial_seat_grades_score_or_not_used"),
         ),
         if_not_exists=True,
