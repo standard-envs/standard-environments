@@ -300,6 +300,8 @@ def build_bulk_task_run_times_query(allowed_keys: Sequence[str]) -> sa.Select[An
         .prefix_with("MATERIALIZED")
     )
 
+    # Seed only ended root rows so a same-(org,name) version forked from another
+    # lineage stays mapped to its own `_roots` ancestor, matching `task_run_times`.
     child = aliased(Task, name="lineage_child")
     members = (
         sa.select(

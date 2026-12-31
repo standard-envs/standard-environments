@@ -439,7 +439,9 @@ total_task_count >= 0.5`; full-benchmark total snapshots require only
 `model_count >= 2`.
 
 Run `ge-ingest search-metrics rollup [--apply | --dry-run] [--benchmark
-NAME]` (default `--dry-run`) to inspect or write changes. Upserts guard
+NAME]` (default `--dry-run`) to inspect or write changes; `--apply` takes
+`pg_advisory_xact_lock(hashtext('zero-search-build'))` to serialize with the
+ranked writer's decoupled plan/apply pass. Upserts guard
 no-op writes with `ON CONFLICT (...) DO UPDATE ... WHERE (...) IS DISTINCT
 FROM (...)` so unchanged rollups leave `updated_at` and
 `search_v2_revisions.content_generation` unchanged. Stale rows whose evidence

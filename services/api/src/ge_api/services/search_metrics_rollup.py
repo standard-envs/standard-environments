@@ -72,6 +72,8 @@ _CONTROL_AGENTS: tuple[str, ...] = (NOP_AGENT, ORACLE_AGENT)
 UPSERT_BATCH_SIZE = 500
 #: Task ID chunk size for `task_run_times` and internal score batch queries.
 QUERY_TASK_BATCH_SIZE = 5000
+#: Shared advisory lock key serializing `build_zero_search` and CLI rollup `--apply`.
+ROLLUP_ADVISORY_LOCK_KEY = "zero-search-build"
 
 _TASK_DATA_COLUMNS = (
     "digest",
@@ -1172,6 +1174,10 @@ async def rollup_search_metrics(
     session: AsyncSession, *, apply: bool = False, benchmark: str | None = None
 ) -> SearchMetricsRollupReport:
     """Recompute audience-separated task and benchmark search metrics idempotently."""
+    if apply:
+        # Serialize CLI `--apply` with `build_zero_search`'s decoupled plan/apply.
+        lock = sa.func.hashtext(ROLLUP_ADVISORY_LOCK_KEY)
+        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(lock)))
     plan = await plan_search_metrics_rollup(session, benchmark=benchmark)
     if not apply:
         return plan.report

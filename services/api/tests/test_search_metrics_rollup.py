@@ -645,8 +645,9 @@ async def test_rollup_search_metrics_isolates_audiences_and_guards_dry_run(
         ),
     ]
 
-    def _make_session() -> tuple[Any, list[str]]:
+    def _make_session() -> tuple[Any, list[str], list[str]]:
         writes: list[str] = []
+        locks: list[str] = []
         responses = iter(
             [
                 _result([(ds_id, t1, _DIGEST_A)]),
@@ -676,6 +677,9 @@ async def test_rollup_search_metrics_isolates_audiences_and_guards_dry_run(
 
         async def execute(stmt: Any) -> Any:
             sql = _compile_pg(stmt)
+            if "pg_advisory_xact_lock" in sql:
+                locks.append(sql)
+                return _result([])
             if sql.startswith(("INSERT", "DELETE", "UPDATE")):
                 writes.append(sql)
                 return _result([])
@@ -685,13 +689,14 @@ async def test_rollup_search_metrics_isolates_audiences_and_guards_dry_run(
             scalars=AsyncMock(return_value=_result([ds_id])),
             execute=AsyncMock(side_effect=execute),
         )
-        return session, writes
+        return session, writes, locks
 
-    dry_session, dry_writes = _make_session()
+    dry_session, dry_writes, dry_locks = _make_session()
     dry_report = await rollup_search_metrics(
         dry_session, apply=False, benchmark="demo-bench"
     )
     assert dry_writes == []
+    assert dry_locks == []
     assert dry_report.applied is False
     assert dry_report.benchmark == "demo-bench"
     assert dry_report.task_metrics["public"].total == 0
@@ -705,11 +710,13 @@ async def test_rollup_search_metrics_isolates_audiences_and_guards_dry_run(
         tuple(account_run_keys()),
     ]
 
-    apply_session, apply_writes = _make_session()
+    apply_session, apply_writes, apply_locks = _make_session()
     apply_report = await rollup_search_metrics(
         apply_session, apply=True, benchmark="demo-bench"
     )
     assert apply_report.applied is True
+    assert len(apply_locks) == 1
+    assert "hashtext('zero-search-build')" in apply_locks[0]
     assert len(apply_writes) == 3
     assert apply_writes[0].startswith("INSERT INTO task_search_metrics")
     assert apply_writes[1].startswith("DELETE FROM task_search_metrics")

@@ -21,6 +21,7 @@ from ge_api.db.tables import BenchmarkSearchWord as Word
 from ge_api.db.tables import TaskSearchKeyed as Keyed
 from ge_api.services.search_metrics_rollup import (
     QUERY_TASK_BATCH_SIZE,
+    ROLLUP_ADVISORY_LOCK_KEY,
     apply_search_metrics_rollup,
     plan_search_metrics_rollup,
     standalone_versions,
@@ -356,7 +357,7 @@ async def build_zero_search(
     sessions: Sessions, *, full: bool = False
 ) -> dict[str, int]:
     """Serialize CLI and Cloud Run writers without locking catalog inputs."""
-    lock = sa.func.hashtext("zero-search-build")
+    lock = sa.func.hashtext(ROLLUP_ADVISORY_LOCK_KEY)
     async with sessions.kw["bind"].connect() as connection:
         await connection.execute(sa.select(sa.func.pg_advisory_lock(lock)))
         try:
