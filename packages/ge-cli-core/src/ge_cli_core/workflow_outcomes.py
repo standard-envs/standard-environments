@@ -59,6 +59,10 @@ class SeatOutcomes(OutcomeCounts):
         return values
 
 
+# Review #5232: the web bridge limits request bytes and the runs list uses
+# cursor pagination. The live reader's batch limit applies to session steps.
+# Under Code rules 12 and 14, a report cap needs a documented incident
+# and a new refusal at run end needs the principal's request.
 class WorkflowOutcomes(BaseModel):
     """A run's totals and any breakdown by seat."""
 
