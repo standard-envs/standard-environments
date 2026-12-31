@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agent10/sta-1350-scores-wave-4b"
+  at: "2026-12-31T00:02:03.190090Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Wave 4b paragraph in adr-0120 (the five new sources) against public_score_registry.py and public_score_adapters.py at this head. The rest of the ADR was not re-read."
+  details: "Five sources added: tau2 and tau3 share one slug, and research-code-bench reads trials two levels down."

@@ -239,8 +239,8 @@ class PublicScoreResult:
 class PublicScoreFieldMap:
     """Map one upstream row schema to task, model, score and optional timing.
 
-    Valid string task IDs apply prefix, map (with `task_id_from_col`),
-    slugify, then lowercase. Absent map keys pass through.
+    A string task id takes a prefix, then `task_id_slug` or else the map and
+    slugify, then lowercase. `skip_missing_task_id` drops a blank id first.
     """
 
     task_id_col: str
@@ -450,7 +450,7 @@ def _resolve_mapped_paths(path: Path, mapping: PublicScoreFieldMap) -> list[Path
 
 
 def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
-    """Apply prefix, map, slugify and case fold to one valid string task id."""
+    """Apply prefix, the slug or map, slugify and case to one string task id."""
     task_id = _value(row, mapping.task_id_col)
     if not (isinstance(task_id, str) and task_id.strip() and "\0" not in task_id):
         return task_id
