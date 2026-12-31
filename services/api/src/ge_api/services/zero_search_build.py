@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
@@ -40,6 +41,9 @@ from ge_api.services.zero_search_codec import (
 
 type Sharing = dict[UUID, set[UUID]]
 type Sessions = async_sessionmaker[AsyncSession]
+
+#: One benchmark's lock, which `benchmark_search_withdraw_narrow` takes too.
+LOCK_PREFIX = "zero-search:"
 
 
 def _targets(
@@ -112,8 +116,8 @@ async def _tasks(
 
 async def _pack(
     session: AsyncSession, publication: Any, shared: set[UUID]
-) -> BenchmarkRows:
-    """Keep original ordinals when hidden pins leave gaps in a benchmark."""
+) -> tuple[BenchmarkRows, set[UUID]]:
+    """Pack visible pins at their original ordinals, and name the tasks packed."""
     dataset = publication.dataset_id
     pins = (
         await session.execute(
@@ -127,9 +131,10 @@ async def _pack(
         publication, empirical_metrics=metrics.get(dataset)
     )
     tasks = await _tasks(session, {pin.task_id: pin.task_digest for pin in pins})
-    return build_benchmark_rows(
+    rows = build_benchmark_rows(
         benchmark, ((pin.ordinal, tasks[pin.task_id]) for pin in pins), shared
     )
+    return rows, set(tasks)
 
 
 async def _write_diff(
@@ -165,10 +170,23 @@ async def _write_diff(
     return len(existing) + len(inserts) + len(updates)
 
 
+async def _lock_benchmark(session: AsyncSession, dataset: UUID) -> None:
+    """Take turns with a withdrawal of this benchmark until the transaction ends."""
+    key = sa.func.hashtextextended(f"{LOCK_PREFIX}{dataset}", 0)
+    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(key)))
+
+
 async def _write_benchmark(
-    session: AsyncSession, dataset: UUID, rows: BenchmarkRows, previous: str | None
+    session: AsyncSession, dataset: UUID, rows: BenchmarkRows, packed: set[UUID]
 ) -> tuple[int, int]:
-    """Save a changed publication and its new digest in one transaction."""
+    """Save a changed publication and its digest, unless a *packed* task is now hidden:
+    the withdrawal's mark is newer than this build and asks for the next one."""
+    await _lock_benchmark(session, dataset)
+    pins = await session.execute(
+        current_membership_snapshot_query(principal=None, dataset_ids=[dataset])
+    )
+    if not packed <= {pin.task_id for pin in pins}:
+        return 0, 0
     words = await _write_diff(
         session,
         Word,
@@ -196,14 +214,14 @@ async def _write_benchmark(
             for axis, vals in rows.facet_rows
         ),
     )
-    if previous is None:
-        session.add(Digest(dataset_id=dataset, digest=rows.content_digest))
-    else:
-        await session.execute(
-            sa.update(Digest)
-            .where(Digest.dataset_id == dataset)
-            .values(digest=rows.content_digest, updated_at=sa.func.now())
+    # A withdrawal since the snapshot may have deleted the digest this build read.
+    digest = insert(Digest).values(dataset_id=dataset, digest=rows.content_digest)
+    await session.execute(
+        digest.on_conflict_do_update(
+            index_elements=[Digest.dataset_id],
+            set_={"digest": digest.excluded.digest, "updated_at": sa.func.now()},
         )
+    )
     return words, facets
 
 
@@ -254,6 +272,7 @@ async def _publish(
     }
     for dataset in stored.keys() - current:
         async with sessions.begin() as writer:
+            await _lock_benchmark(writer, dataset)
             counts["words"] += await _write_diff(
                 writer, Word, Word.word, Word.dataset_id == dataset, ()
             )
@@ -262,13 +281,13 @@ async def _publish(
             )
             await writer.execute(sa.delete(Digest).where(Digest.dataset_id == dataset))
     for dataset in sorted(targets):
-        rows = await _pack(snapshot, publications[dataset], shared.get(dataset, set()))
+        rows, packed = await _pack(
+            snapshot, publications[dataset], shared.get(dataset, set())
+        )
         if stored.get(dataset) == rows.content_digest:
             continue
         async with sessions.begin() as writer:
-            words, facets = await _write_benchmark(
-                writer, dataset, rows, stored.get(dataset)
-            )
+            words, facets = await _write_benchmark(writer, dataset, rows, packed)
         counts["words"] += words
         counts["facets"] += facets
     return counts

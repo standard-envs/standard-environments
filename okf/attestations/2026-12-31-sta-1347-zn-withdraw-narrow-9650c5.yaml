@@ -1,0 +1,18 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1347-zn-withdraw-narrow"
+  at: "2026-12-31T20:08:27.295165Z"
+  kind: reread
+  status: pass
+  method: "Read the new withdrawal paragraph, the new lock bullet and the new amendment sentences against migration 20261231_withdraw_search_rows.py and zero_search_build._lock_benchmark, _write_benchmark and _publish. A PG 18.7 scratch run exercised both commit orders, each move that keeps the signed-in key and the edits that delete nothing. The rest of both notes was outside this reread."
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "claude/sta-1347-zn-withdraw-narrow"
+  at: "2026-12-31T20:08:27.295165Z"
+  kind: reread
+  status: pass
+  method: "Read the new withdrawal paragraph, the new lock bullet and the new amendment sentences against migration 20261231_withdraw_search_rows.py and zero_search_build._lock_benchmark, _write_benchmark and _publish. A PG 18.7 scratch run exercised both commit orders, each move that keeps the signed-in key and the edits that delete nothing. The rest of both notes was outside this reread."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1347-zn-withdraw-narrow"
+  at: "2026-12-31T20:08:28.715234Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for benchmark_search_, zero_search, search_v2, Search v2, catalog-search-index, task_keys, signed_in, ranked search and withdraw, and read the three matching lines. None describes packed search rows or their withdrawal. The rest of the note was not read."

@@ -16,6 +16,8 @@ covers:
   - "services/api/src/ge_api/services/search_v2_revisions.py"
   - "services/api/migrations/versions/20261231_standalone_search_marks.py"
   - "services/api/tests/test_standalone_search_marks.py"
+  - "services/api/migrations/versions/20261231_withdraw_search_rows.py"
+  - "services/api/tests/test_withdraw_search_rows.py"
   - "services/api/migrations/versions/20261229_search_v2_revisions.py"
   - "services/api/migrations/versions/20261229_public_score_storage.py"
   - "services/api/tests/test_public_score_storage.py"
@@ -127,6 +129,15 @@ purge. Its finished outcome on a pinned task still marks that publication. A tas
 leaves a current publication marks the publication, so the writer must refresh
 standalone tasks on every build. A retry whose job status changes after its outcome
 commits waits for the next build.
+
+Packed rows hold words and ordinals from every visible task, so a reader cannot filter
+one task out of them. When a pinned task loses `audience:signed_in` in `task_keys`,
+the trigger `benchmark_search_withdraw_narrow` (migration `4d2c9b7ea615`) deletes the
+words, facets and digest of every publication that pins it, and marks each one, in the
+same transaction. Those benchmarks leave ranked search until the next build, which
+someone must run by hand while automatic builds are off. Losing any other key deletes
+nothing. A task that leaves `benchmark` visibility but keeps the signed-in key, such as
+one that becomes `listed` and accepted, stays in the packed rows until the next build.
 
 ## Search v2 input revisions
 
@@ -266,6 +277,11 @@ before reading marks and catalog data in a new repeatable-read snapshot.
 - Skip matching digests. Otherwise compare stored values in Python and
   commit changed words, facets and the digest together per publication.
   Remove retired projections and write keyed changes in task batches.
+- Take a per-publication advisory lock before changing or removing packed
+  rows. The withdrawal trigger takes it too. Under the lock, read the visible
+  pins again. If a packed task is no longer among them, write nothing for that
+  publication. The change that hid it left a mark after the snapshot, so the
+  next build picks it up.
 - After the writes commit, delete the exact mark IDs visible both at the
   end of the rollup and in the catalog snapshot. This includes marks from
   the rollup itself. A lower ID can commit late and still need another pass.
