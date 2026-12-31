@@ -339,7 +339,7 @@ table still contains a nanosecond measurement.
 and `signed_in` rows per task version or publication. A runtime-only row
 has zero models, null scores and no empirical difficulty band. Benchmark
 metrics also record the scored and total task counts. Search v2 builds
-(`read_search_v2_build_snapshot`, `SEARCH_V2_SCHEMA_VERSION = 2`) project
+(`read_search_v2_build_snapshot`, `SEARCH_V2_SCHEMA_VERSION = 3`) project
 only `audience = 'public'` rows into the shared Tantivy index, while live
 viewer reads select `public` or `signed_in` via
 `load_task_search_metrics_for_audience` and

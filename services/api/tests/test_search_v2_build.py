@@ -218,6 +218,9 @@ async def test_pair_round_trip(tmp_path: Path) -> None:
     old, current = snapshot.tasks
     pinned = _read(tasks, "task_id", old.task_id)
     assert pinned["digest"] == [old.digest]
+    assert pinned.get_first("name") == "write letter"
+    assert pinned.get_first("skills") == "letter writing"
+    assert pinned.get_first("generated_summary") == "write a message"
     assert pinned["organization"] == ["Example_Team"]
     assert pinned["visibility_scope"] == ["public_benchmark"]
     assert pinned["apps"] == ["mail_client"]
@@ -311,9 +314,9 @@ async def test_rebuild_for_format_taxonomy_or_new_content(
         build.needs_rebuild(manifest, SearchV2Revisions(74, 9))
         == "content_generation_advanced"
     )
-    assert build.SEARCH_V2_SCHEMA_VERSION == 2
-    assert manifest.schema_version == 2
-    old_schema = manifest.model_copy(update={"schema_version": 1})
+    assert build.SEARCH_V2_SCHEMA_VERSION == 3
+    assert manifest.schema_version == 3
+    old_schema = manifest.model_copy(update={"schema_version": 2})
     old_normalizer = manifest.model_copy(update={"normalizer_version": 0})
     assert build.incompatible_format(old_schema) == "schema_version_changed"
     assert build.needs_rebuild(old_schema, _REVISIONS) == "schema_version_changed"

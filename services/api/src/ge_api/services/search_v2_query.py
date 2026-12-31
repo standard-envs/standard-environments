@@ -43,9 +43,11 @@ from ge_api.services.search_v2_projection import (
     parse_assigned_taxonomy,
     parse_search_query,
     project_task_doc,
+    task_ids_in_bands,
     task_snapshot_query,
 )
 from ge_api.services.search_v2_reader import SearchV2Holder, SearchV2RequestRevision
+from ge_api.services.search_v2_revisions import read_search_v2_revisions
 from ge_api.services.task_access import public_member, visible_to
 from ge_api.services.task_run_times import RunTimes, task_run_times
 from ge_core.ports.identity import Principal
@@ -157,12 +159,12 @@ def _selections(query: SearchV2Query) -> dict[str, tuple[str, ...]]:
 
 def _index_matches(
     index: tantivy.Index,
+    searcher: tantivy.Searcher,
     surface: SearchSurface,
     parsed: ParsedSearchQuery,
     selected: dict[str, tuple[str, ...]],
-) -> Iterable[tuple[UUID, tantivy.Document]]:
-    """Fetch complete candidates by fast ID without scoring the shared corpus."""
-    searcher = index.searcher()
+) -> Iterable[tuple[UUID, tantivy.DocAddress]]:
+    """Collect addresses by fast ID without decoding or scoring the shared corpus."""
     if not searcher.num_docs:
         return
     schema = index.schema
@@ -198,20 +200,40 @@ def _index_matches(
         text, limit=searcher.num_docs, count=False, order_by_field=identity
     ).hits
     for key, address in hits:
-        yield UUID(key), searcher.doc(address)
+        yield UUID(key), address
+
+
+@dataclass(frozen=True, slots=True)
+class _Candidates:
+    """Keep each address with the reader that produced it until live authorization."""
+
+    searcher: tantivy.Searcher
+    addresses: dict[UUID, tantivy.DocAddress]
 
 
 def _task_candidates(
     index: tantivy.Index,
     parsed: ParsedSearchQuery,
     selected: dict[str, tuple[str, ...]],
-) -> set[_TaskKey]:
-    """Keep the indexed digest alongside the ID for the subsequent live join."""
-    # The shared index holds public bands from build time, which can be stale.
+    band_ids: set[UUID] | None,
+) -> _Candidates:
+    """Intersect current audience IDs with text and static axes before extraction."""
+    searcher = index.searcher()
     indexed = {axis: selected[axis] for axis in _INDEX_AXES if axis in selected}
+    if band_ids is not None:
+        if not band_ids:
+            return _Candidates(searcher, {})
+        indexed["task_id"] = tuple(map(str, band_ids))
+    return _Candidates(
+        searcher,
+        dict(_index_matches(index, searcher, SearchSurface.TASK, parsed, indexed)),
+    )
+
+
+def _stored_fields(surface: SearchSurface, doc: tantivy.Document) -> dict[str, str]:
+    """Recover the normalized text for the authorized BM25 calculation."""
     return {
-        (key, str(doc.get_first("digest")))
-        for key, doc in _index_matches(index, SearchSurface.TASK, parsed, indexed)
+        field.name: str(doc.get_first(field.name) or "") for field in _TEXT[surface]
     }
 
 
@@ -219,12 +241,12 @@ def _direct_fields(
     index: tantivy.Index, parsed: ParsedSearchQuery, dataset_id: UUID | None
 ) -> dict[UUID, dict[str, str]]:
     """Read normalized Benchmark fields for direct candidates in scope."""
+    searcher = index.searcher()
     return {
-        key: {
-            field.name: str(doc.get_first(field.name) or "")
-            for field in _TEXT[SearchSurface.BENCHMARK]
-        }
-        for key, doc in _index_matches(index, SearchSurface.BENCHMARK, parsed, {})
+        key: _stored_fields(SearchSurface.BENCHMARK, searcher.doc(address))
+        for key, address in _index_matches(
+            index, searcher, SearchSurface.BENCHMARK, parsed, {}
+        )
         if dataset_id is None or key == dataset_id
     }
 
@@ -253,10 +275,16 @@ async def _authorized_rows(
     principal: Principal | None,
     batch: tuple[UUID, ...],
     query: SearchV2Query,
+    *,
+    stored: bool,
 ) -> Sequence[sa.Row[Any]]:
     """Read a candidate batch with exact current pins for publication searches."""
     ids = uuid_array(batch)
-    statement = task_snapshot_query(principal=principal, assignment_task_ids=ids)
+    statement = (
+        sa.select(Task.task_id, Task.digest).where(visible_to(principal))
+        if stored
+        else task_snapshot_query(principal=principal, assignment_task_ids=ids)
+    )
     if query.surface is SearchSurface.BENCHMARK or query.dataset_id is not None:
         # The pin join scopes tasks. A second ANY here made PostgreSQL's generic
         # plan compare 25 million pairs per 5,000 candidates on 2026-12-30.
@@ -365,9 +393,6 @@ class _Match:
 
     evidence: _Evidence
     values: dict[str, tuple[str, ...]]
-    name: str
-    title: str
-    difficulty: str | None
     metrics: TaskEmpiricalMetrics | None
 
     def seconds(self, runtime: RunTimes | None) -> float | None:
@@ -379,43 +404,53 @@ class _Match:
 
 def _matching_tasks(
     rows: Sequence[sa.Row[Any]],
-    candidates: set[_TaskKey],
+    candidates: _Candidates,
     members: _Members | None,
     parsed: ParsedSearchQuery,
     selected: dict[str, tuple[str, ...]],
     metrics: dict[_TaskKey, TaskEmpiricalMetrics],
-) -> dict[_TaskKey, _Match]:
-    """Verify indexed versions and test viewer-only tasks on the same axes."""
-    matches = {}
+    matches: dict[_TaskKey, _Match],
+    stored: bool,
+) -> None:
+    """Verify exact versions before combining indexed and viewer-only evidence."""
     for row in rows:
-        empirical = metrics.get((row.task_id, row.digest))
-        doc = project_task_doc(
-            row,
-            metadata_document=row.document,
-            empirical_metrics=empirical,
-            assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
-        )
-        if (
-            doc.visibility_scope
-            in (VisibilityScope.PUBLIC_BENCHMARK, VisibilityScope.COMMUNITY_PUBLIC)
-            and doc.key not in candidates
-        ):
-            continue
-        values = doc.projected_facet_values()
-        values["empirical_difficulty"] = values.pop("empirical_difficulty_band")
+        key = (row.task_id, row.digest)
+        empirical = metrics.get(key)
+        if stored:
+            doc = candidates.searcher.doc(candidates.addresses[row.task_id])
+            if doc.get_first("digest") != row.digest:
+                continue
+            values = {axis: tuple(doc.get_all(axis)) for axis in _INDEX_AXES}
+            fields = _stored_fields(SearchSurface.TASK, doc)
+        else:
+            live = project_task_doc(
+                row,
+                metadata_document=row.document,
+                assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
+            )
+            if live.visibility_scope in (
+                VisibilityScope.PUBLIC_BENCHMARK,
+                VisibilityScope.COMMUNITY_PUBLIC,
+            ):
+                address = candidates.addresses.get(row.task_id)
+                if (
+                    address is None
+                    or candidates.searcher.doc(address).get_first("digest")
+                    != row.digest
+                ):
+                    continue
+            values = live.projected_facet_values()
+            fields = live.projected_text_fields()
+        band = empirical.difficulty_band if empirical else None
+        values["empirical_difficulty"] = (band,) if band else ()
         if any(set(terms).isdisjoint(values[axis]) for axis, terms in selected.items()):
             continue
-        evidence = _evidence(
-            SearchSurface.TASK, parsed, doc.projected_text_fields(), values
-        )
+        evidence = _evidence(SearchSurface.TASK, parsed, fields, values)
         if evidence is not None:
-            matches[doc.key] = _Match(
-                evidence, values, doc.name, doc.title, doc.difficulty, empirical
-            )
+            matches[key] = _Match(evidence, values, empirical)
             if members is not None:
                 for parent in row.dataset_ids:
-                    members.setdefault(parent, set()).add(doc.key)
-    return matches
+                    members.setdefault(parent, set()).add(key)
 
 
 def _in_range(query: SearchV2Query, seconds: float | None) -> bool:
@@ -638,40 +673,87 @@ async def _page_details(
         )
 
     tasks = [hit for hit in page.items if isinstance(hit, TaskHit)]
+    # A stored median qualifies for facets, but the hit also reports live lineage.
+    measured = [
+        hit.task_id
+        for hit in tasks
+        if matches[hit.task_id, hit.digest].seconds(None) is not None
+    ]
+    times = await _live_times(session, principal, measured)
+    ids = uuid_array(hit.task_id for hit in tasks)
     pins = (
         current_membership_snapshot_query(principal=principal)
         .join(Publication, Publication.dataset_id == Membership.dataset_id)
         .add_columns(Publication.name.label("benchmark_name"))
-        .where(Membership.task_id == sa.any_(uuid_array(hit.task_id for hit in tasks)))
+        .where(Membership.task_id == sa.any_(ids))
     )
     if dataset_id is not None:
         pins = pins.where(Membership.dataset_id == dataset_id)
-    parents: dict[_TaskKey, tuple[UUID, str]] = {}
-    for row in (await session.execute(pins)).all():
-        # The membership query orders current publications by ascending ID.
-        parents.setdefault(
-            (row.task_id, row.task_digest), (row.dataset_id, row.benchmark_name)
+    parents = pins.order_by(None).subquery()
+    labels = (
+        sa.select(
+            Task.task_id,
+            Task.digest.label("task_digest"),
+            Task.name,
+            Task.title,
+            parents.c.dataset_id,
+            parents.c.benchmark_name,
         )
+        .outerjoin(
+            parents,
+            sa.and_(
+                parents.c.task_id == Task.task_id, parents.c.task_digest == Task.digest
+            ),
+        )
+        .where(Task.task_id == sa.any_(ids), visible_to(principal))
+        .order_by(parents.c.dataset_id)
+    )
+    details: dict[_TaskKey, sa.Row[Any]] = {}
+    for row in (await session.execute(labels)).all():
+        details.setdefault((row.task_id, row.task_digest), row)
 
     items = []
     for hit in tasks:
         key = (hit.task_id, hit.digest)
         match = matches[key]
-        parent = parents.get(key)
+        detail = details[key]
+        difficulty = match.values["difficulty"]
         items.append(
             replace(
                 hit,
+                runtime=times.get(hit.task_id, hit.runtime),
                 empirical_metrics=match.metrics,
-                name=match.name,
-                title=match.title,
+                name=detail.name,
+                title=detail.title,
                 apps=match.values["apps"],
                 mcps=match.values["mcps"],
-                declared_difficulty=match.difficulty,
-                benchmark_id=parent[0] if parent else None,
-                benchmark_name=parent[1] if parent else None,
+                declared_difficulty=difficulty[0] if difficulty else None,
+                benchmark_id=detail.dataset_id,
+                benchmark_name=detail.benchmark_name,
             )
         )
     return replace(page, items=tuple(items))
+
+
+async def _live_times(
+    session: AsyncSession, principal: Principal | None, task_ids: Iterable[UUID]
+) -> dict[UUID, RunTimes]:
+    """Resolve raw timings in the request snapshot for this viewer's audience."""
+    run_keys = audience_run_keys(empirical_metric_audience(principal))
+    times: dict[UUID, RunTimes] = {}
+    for batch in batched(task_ids, QUERY_TASK_BATCH_SIZE):
+        times.update(await task_run_times(session, batch, run_keys=run_keys))
+    return times
+
+
+def _missing_times(matches: dict[_TaskKey, _Match]) -> list[UUID]:
+    """Only tasks without a stored duration need live timing before ranking."""
+    return [key[0] for key, match in matches.items() if match.seconds(None) is None]
+
+
+def _version_keys(rows: Sequence[sa.Row[Any]]) -> list[_TaskKey]:
+    """Extract authorized version keys off the event loop."""
+    return [(row.task_id, row.digest) for row in rows]
 
 
 async def query_search_v2(
@@ -692,35 +774,51 @@ async def query_search_v2(
     normalized = asdict(query)
     normalized["q"] = parsed.normalized
     normalized.update({name: sorted(set(terms)) for name, terms in selected.items()})
-    async with holder.acquire() as pair, sessions() as session, session.begin():
+    # Close the implicit read transaction without invoking the writer commit hooks.
+    async with holder.acquire() as pair, sessions() as session:
         await session.execute(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         )
-        revision = await pair.read_revision(session)
+        live = await read_search_v2_revisions(session)
+        revision = pair.bind_revision(live)
         context = _cursor_context(normalized, principal, revision, signing_key)
         resume = _resume(cursor, context)
-        candidates = await shielded_thread(
-            _task_candidates, pair.task, parsed, selected
+        band_ids = (
+            await task_ids_in_bands(session, principal, query.empirical_difficulty)
+            if query.empirical_difficulty
+            else None
         )
-        task_ids = {key for key, _ in candidates}
-        if principal is not None:
+        candidates = await shielded_thread(
+            _task_candidates, pair.task, parsed, selected, band_ids
+        )
+        extra: set[UUID] = set()
+        if principal is not None and (band_ids is None or band_ids):
             # Read the complement of the shared writer's scope once per request.
             private = sa.select(Task.task_id).where(
                 visible_to(principal), ~sa.or_(visible_to(None), public_member())
             )
-            task_ids.update(await session.scalars(private))
+            if band_ids is not None:
+                private = private.where(Task.task_id == sa.any_(uuid_array(band_ids)))
+            extra = set(await session.scalars(private))
+            extra.difference_update(candidates.addresses)
         members: _Members = {}
         matches: dict[_TaskKey, _Match] = {}
         benchmarks = query.surface is SearchSurface.BENCHMARK
         audience = empirical_metric_audience(principal)
-        for batch in batched(task_ids, QUERY_TASK_BATCH_SIZE):
-            rows = await _authorized_rows(session, principal, batch, query)
-            metrics = await load_task_search_metrics_for_audience(
-                session,
-                [(row.task_id, row.digest) for row in rows],
-                audience=audience,
-            )
-            matches.update(
+        current_content = live.content_generation == revision.binding.content_generation
+        for task_ids, stored in (
+            (candidates.addresses.keys(), current_content),
+            (extra, False),
+        ):
+            for batch in batched(task_ids, QUERY_TASK_BATCH_SIZE):
+                rows = await _authorized_rows(
+                    session, principal, batch, query, stored=stored
+                )
+                metrics = await load_task_search_metrics_for_audience(
+                    session,
+                    await shielded_thread(_version_keys, rows),
+                    audience=audience,
+                )
                 await shielded_thread(
                     _matching_tasks,
                     rows,
@@ -729,12 +827,12 @@ async def query_search_v2(
                     parsed,
                     selected,
                     metrics,
+                    matches,
+                    stored,
                 )
-            )
-        run_keys = audience_run_keys(audience)
-        times: dict[UUID, RunTimes] = {}
-        for batch in batched((key[0] for key in matches), QUERY_TASK_BATCH_SIZE):
-            times.update(await task_run_times(session, batch, run_keys=run_keys))
+        times = await _live_times(
+            session, principal, await shielded_thread(_missing_times, matches)
+        )
         runtime_filter = not _in_range(query, None)
         if runtime_filter:
             await shielded_thread(_filter_runtime, query, matches, members, times)

@@ -55,7 +55,7 @@ from ge_core.thread_work import joined, shielded_thread
 
 logger = logging.getLogger(__name__)
 
-SEARCH_V2_SCHEMA_VERSION = 2
+SEARCH_V2_SCHEMA_VERSION = 3
 SEARCH_V2_NORMALIZER_VERSION = 1
 #: Rows streamed per batch off-loop (2026-12-29 QA-REL-5109: 129s loop stall).
 _BATCH_ROWS = 1_000
@@ -122,7 +122,7 @@ def search_v2_schema(surface: SearchSurface) -> tantivy.Schema:
                 field.name,
                 tokenizer_name="whitespace",
                 index_option="position" if field.positional else "basic",
-                stored=benchmark,
+                stored=True,
             )
         elif field.role is FieldRole.NUMERIC:
             annotation = types[field.name]

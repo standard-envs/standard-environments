@@ -23,7 +23,10 @@ from ge_api.services.search_v2_build import (
     search_v2_schema,
 )
 from ge_api.services.search_v2_projection import SearchSurface
-from ge_api.services.search_v2_revisions import read_search_v2_revisions
+from ge_api.services.search_v2_revisions import (
+    SearchV2Revisions,
+    read_search_v2_revisions,
+)
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
 from ge_core.thread_work import joined, shielded_thread
@@ -70,7 +73,10 @@ class SearchV2Generation:
 
     async def read_revision(self, session: AsyncSession) -> SearchV2RequestRevision:
         """Bind this pair to live access for a first or continuation page."""
-        live = await read_search_v2_revisions(session)
+        return self.bind_revision(await read_search_v2_revisions(session))
+
+    def bind_revision(self, live: SearchV2Revisions) -> SearchV2RequestRevision:
+        """Use the same live snapshot for cursor binding and stored evidence checks."""
         return SearchV2RequestRevision(
             SearchV2Binding(
                 self.manifest_digest,
