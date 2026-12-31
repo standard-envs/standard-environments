@@ -293,3 +293,17 @@ test('authorized Analyze board grants and states publish their selection and pri
   ]);
   assert.equal(columnsOf('public_analyze_archives'), undefined);
 });
+
+test('ranked search publishes compact task fields and metrics without source documents', /** Check the upstream column grants. */ () => {
+  assert.deepEqual(columnsOf('tasks'), ['app_slugs', 'difficulty', 'digest', 'name', 'task_id', 'title']);
+  assert.deepEqual(columnsOf('task_search_metrics'), [
+    'audience', 'difficulty_band', 'digest', 'mean_score', 'model_count', 'source', 'strongest_score', 'task_id', 'typical_runtime_sec', 'weakest_score',
+  ]);
+  assert.deepEqual(columnsOf('benchmark_search_metrics'), [
+    'audience', 'dataset_id', 'difficulty_band', 'mean_score', 'model_count', 'scored_task_count', 'source', 'strongest_score', 'total_task_count',
+    'typical_runtime_sec', 'weakest_score',
+  ]);
+  assert.equal(columnsOf('task_metadata_documents'), undefined);
+  assert.equal(columnsOf('task_public_score_snapshots'), undefined);
+  assert.equal(columnsOf('benchmark_public_score_snapshots'), undefined);
+});

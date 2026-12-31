@@ -814,6 +814,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'customBenchmarks.memberCount', args: {benchmarkId}},
     {name: 'customBenchmarks.memberForkFacts', args: {benchmarkId, taskIds: [taskId]}},
     {name: 'customBenchmarks.memberDocuments', args: {benchmarkId, taskIds: [taskId]}},
+    {name: 'search.tasks', args: {ids: [taskId]}}, {name: 'search.benchmarks', args: {ids: [taskId]}},
     {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}},
     {name: 'datasets.facets', args: {}}, {name: 'datasets.facetSummaries', args: {}},
     {name: 'datasets.facetCounts', args: {domainKey: 'finance_accounting', capabilityKey: null}},
@@ -829,7 +830,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own', 'judgeSources.own',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks',
     'plugins.serviceCredentials', 'plugins.settings', 'plugins.roleSettings',
-    'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',
+    'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get', 'search.benchmarks',
     'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord', 'datasets.rounds',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
     'billingOrganizations.usable', 'billingOrganizations.detail',
@@ -1567,3 +1568,34 @@ test('repoSources.imports validates args, refuses inactive viewers, and gates no
   assert.equal(labRes.status, 200);
   assert.equal(hasOwnerCheck((await labRes.json()).queries[0].ast), true);
 });
+
+test('ranked search limits summaries to visible versions and current publications for the signed-in audience',
+  /** Inspect the server transform sent to zero-cache for each surface. */
+  async () => {
+    const other = 'abcdef00-0000-0000-0000-000000000001';
+    for (const [name, table, id, fields, metrics] of [
+      ['search.tasks', 'tasks', 'task_id', ['task_id', 'digest'], 'task_search_metrics'],
+      ['search.benchmarks', 'canonical_dataset_publications', 'dataset_id', ['dataset_id'], 'benchmark_search_metrics'],
+    ] as const) {
+      const args = {ids: [taskId, other.toUpperCase()]};
+      const response = await handleRequest(request(name, args));
+      assert.equal(response.status, 200, name);
+      const ast: QueryAST & {related?: NonNullable<Predicate['related']>[]} = (await response.json()).queries[0].ast;
+      assert.equal(ast.table, table);
+      requireScalar(ast, id, 'IN', [taskId, other]);
+      if (table === 'tasks') requireScalar(requireExists(ast, 'task_keys', ['task_id'], ['task_id']), 'key', 'IN', KEYS);
+      else requireScalar(ast, 'is_current', '=', true);
+      assert.equal(ast.related?.length, 1);
+      const child = ast.related[0]!;
+      assert.equal(child.subquery.table, metrics);
+      assert.deepEqual(child.correlation, {parentField: fields, childField: fields});
+      requireScalar(child.subquery, 'audience', '=', 'signed_in');
+
+      assert.equal((await handleRequest(request(name, args, SIGNED_OUT))).status, 401);
+      for (const forged of [{...args, audience: 'public'}, {...args, userId: ACCOUNT}, {ids: []}, {ids: ['malformed']}]) {
+        assert.equal((await handleRequest(request(name, forged), unread)).status, 400);
+      }
+      const denied = await handleRequest(request(name, args), access(['audience:public']));
+      requireScalar((await denied.json()).queries[0].ast, id, 'IN', []);
+    }
+  });

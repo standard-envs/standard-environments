@@ -119,6 +119,8 @@ covers:
   - "services/api/tests/test_dataset_pipeline_ordering.py"
   - "web/src/components/repo-imports.tsx"
   - "web/src/data/person-names-hooks.ts"
+  - "web/src/data/search-v2-zero.ts"
+  - "web/src/data/search-v2-zero.test.tsx"
   - "services/api/src/ge_api/db/tables/activity.py"
   - "services/api/src/ge_api/db/tables/canonical_datasets.py"
   - "services/api/src/ge_api/services/canonical_task_counts.py"
@@ -872,6 +874,24 @@ must rebuild affected roots and acknowledge markers before a reader uses the par
 Until then the run-list worker prunes answered or orphaned markers when no score part
 references their job; markers for referenced jobs remain for the later writer.
 The intended payload excludes `activity_provenance`; the later writer must keep it out.
+
+## Ranked search display
+
+The signed-in display hooks in `web/src/data/search-v2-zero.ts` take one page of
+[ranked hits](catalog-search-index.md) and keep the server order.
+Under [ADR-0124](../adrs/adr-0124-every-page-reads-from-zero.md), the server
+requires the signed-in key for both reads. `search.benchmarks` selects requested
+current publications. `search.tasks` selects requested tasks with a read key
+the viewer holds. Zero publishes the task ID, digest, name, title, app slugs
+and declared difficulty from `tasks`.
+
+Both queries attach `signed_in` metrics by ID, with a matching digest for tasks.
+A missing metric leaves the hit with `empirical_metrics: null`.
+The hooks omit missing parents and task versions whose digest differs from the
+ranked hit, and report `withdrawn` when they omit a hit. A viewer mismatch
+withdraws the whole page. Key changes and metric updates can lag until they
+replicate. See [ADR-0123](../adrs/adr-0123-add-to-live-sync-in-place.md) for
+how Zero copies the added tables.
 
 ## Leaderboard filters
 

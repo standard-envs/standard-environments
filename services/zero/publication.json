@@ -368,6 +368,22 @@
       ]
     },
     {
+      "table": "benchmark_search_metrics",
+      "columns": [
+        "audience",
+        "dataset_id",
+        "difficulty_band",
+        "mean_score",
+        "model_count",
+        "scored_task_count",
+        "source",
+        "strongest_score",
+        "total_task_count",
+        "typical_runtime_sec",
+        "weakest_score"
+      ]
+    },
+    {
       "table": "campaign_comparisons",
       "columns": [
         "campaign_id",
@@ -1094,6 +1110,32 @@
       "columns": [
         "key",
         "task_id"
+      ]
+    },
+    {
+      "table": "task_search_metrics",
+      "columns": [
+        "audience",
+        "difficulty_band",
+        "digest",
+        "mean_score",
+        "model_count",
+        "source",
+        "strongest_score",
+        "task_id",
+        "typical_runtime_sec",
+        "weakest_score"
+      ]
+    },
+    {
+      "table": "tasks",
+      "columns": [
+        "app_slugs",
+        "difficulty",
+        "digest",
+        "name",
+        "task_id",
+        "title"
       ]
     },
     {
