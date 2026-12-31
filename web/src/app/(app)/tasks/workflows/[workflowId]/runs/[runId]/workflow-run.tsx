@@ -280,8 +280,8 @@ function WorkflowRunBody({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="space-y-1.5 border-b border-border px-4 py-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto lg:overflow-clip">
+      <header className="shrink-0 space-y-1.5 border-b border-border px-4 py-3">
         {collected ? null : (
           <WorkflowCrumbs
             items={[
@@ -375,10 +375,10 @@ function WorkflowRunBody({
             selectedSessionId={selectedId}
             onSelectSession={handleSelect}
           />
-          <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[19rem_minmax(0,1fr)]">
+          <div className="flex shrink-0 flex-col lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[19rem_minmax(0,1fr)]">
             <nav
               aria-label="Sessions"
-              className="max-h-[40dvh] shrink-0 overflow-y-auto border-b border-border p-3 lg:max-h-none lg:min-h-0 lg:border-b-0 lg:border-r"
+              className="max-h-[24dvh] shrink-0 overflow-y-auto border-b border-border p-3 lg:max-h-none lg:min-h-0 lg:border-b-0 lg:border-r"
             >
               <ul className="space-y-1">
                 {rows.map(({ session, level }) => (
@@ -492,7 +492,7 @@ function SessionPane({
     paneBody = <StatusLine text="No steps yet." />;
   }
   return (
-    <div className="flex min-h-0 min-w-0 flex-col overflow-clip">
+    <div className="flex min-h-0 min-w-0 flex-col overflow-clip max-lg:h-[65dvh] max-lg:shrink-0">
       <SessionChainNav
         agents={agents}
         selectedSessionId={session.session_id}
