@@ -14,6 +14,8 @@ covers:
   - "services/api/src/ge_api/services/catalog_search_build.py"
   - "services/api/src/ge_api/db/tables/catalog_search.py"
   - "services/api/src/ge_api/services/search_v2_revisions.py"
+  - "services/api/migrations/versions/20261231_standalone_search_marks.py"
+  - "services/api/tests/test_standalone_search_marks.py"
   - "services/api/migrations/versions/20261229_search_v2_revisions.py"
   - "services/api/migrations/versions/20261229_public_score_storage.py"
   - "services/api/tests/test_public_score_storage.py"
@@ -99,6 +101,29 @@ can mark its current publication. Writes that append marks send
 `search_v2_content_changed` at commit. An outcome update
 that sets just `projected_at` skips the trigger. The writer release will use
 pending marks in the launch, reconnect and completion checks.
+
+Migration `9a25b0eb8b98` adds the all-zero UUID to the queue as the mark for tasks
+outside current publications. It replaces ten trigger functions and takes no lock on
+an application table. These changes append the mark:
+
+- A task version, its metadata, MCP names or search metrics added, edited or deleted
+  when no current publication pins that version. Taxonomy assignments match on the task
+  ID, having no digest.
+- A finished outcome whose task, or whose root trial's task, is in no current
+  publication, if its job holds a key in `run_visibility.account_run_keys`.
+- One of those keys added to or removed from a job with an authoritative outcome.
+- A `task_run_times.TIMINGS` value changed on a run whose authoritative outcome's job
+  holds one of those keys.
+- A run return added, removed or pointed at another task.
+- A job's first purge, if an authoritative outcome graded by that job or rooted in one
+  of its trials belongs to a job holding one of those keys.
+- A truncate of any table behind these ten functions, which also marks every publication.
+
+A run without one of those keys appends no all-zero mark through its outcome, timings or
+purge. Its finished outcome on a pinned task still marks that publication. A task that
+leaves a current publication marks the publication, so the writer must refresh
+standalone tasks on every build. A retry whose job status changes after its outcome
+commits waits for the next build.
 
 ## Search v2 input revisions
 
