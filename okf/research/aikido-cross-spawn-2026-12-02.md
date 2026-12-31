@@ -24,7 +24,7 @@ sources:
   - id: zero-lock
     resource: "services/zero/package-lock.json"
   - id: parser-lock
-    resource: "scripts/polling_guard/parser/pnpm-lock.yaml"
+    resource: "https://github.com/standard-envs/standard-environments/blob/21ddd3dce58bdcac4c8a9cff6aa734ce62253094/scripts/polling_guard/parser/pnpm-lock.yaml"
   - id: security-floors
     resource: "cli/tests/test_aikido_dependency_floors.py"
 generated:

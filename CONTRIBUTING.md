@@ -31,8 +31,9 @@ trusted developers; a deployment name does not make that access per-user.
 
 ## 2. Install the tools and dependencies
 
-Install uv, Node and pnpm at the versions in `.python-version`, `.nvmrc` and
-`web/package.json`, plus mise and gcloud. In `web/` and `motion/`, pnpm switches
+Install uv, mise and gcloud. Use Python from `.python-version`, Node from
+`.nvmrc`, Bun from `.bun-version` for the polling parser and pnpm from
+`web/package.json` for the web app. In `web/` and `motion/`, pnpm switches
 itself to the `packageManager` release and runs `.nvmrc`'s Node through
 `use-node-version` in their `.npmrc`, downloading both on first use, so there the
 system pnpm and Node only have to start it. Install Docker if you will run local
@@ -47,10 +48,19 @@ Authenticate Git so it can read the private Harbor fork, then run:
 ```bash
 mise trust
 mise install
+bun_tool="bun@$(cat .bun-version)"
+mise install "$bun_tool"
+export PATH="$(mise where "$bun_tool")/bin:$PATH"
 uv sync --all-packages
 (cd web && pnpm install --frozen-lockfile)
+sh scripts/polling_guard/parser/setup.sh
 make install-hooks
 ```
+
+The export activates the pinned Bun for this shell. Repeat the three Bun
+commands in a new shell if the pinned version is missing from `PATH`.
+Run [parser setup](scripts/polling_guard/parser/README.md) in the checkout
+that supplies the Git hooks before pushing JavaScript, TypeScript or Astro changes.
 
 Run commands below from the checkout root. A worktree needs its own uncommitted
 `.env`; do not symlink an owner's environment or vault into it.

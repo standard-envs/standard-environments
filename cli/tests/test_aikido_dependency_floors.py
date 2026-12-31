@@ -107,11 +107,23 @@ def test_every_hashed_image_install_leaves_out_dependencies() -> None:
 
 
 def _node_locked_versions(lock: Path, package: str) -> list[str]:
-    """Return every version of a package in a pnpm or npm lockfile."""
+    """Return every version of a package in a pnpm, npm or Bun lockfile."""
     import json
 
     import yaml
 
+    if lock.name == "bun.lock":
+        # Keep quoted strings intact while removing JSONC comments and trailing commas.
+        string = r'("(?:\\.|[^"\\])*")'
+        text = re.sub(
+            string + r"|//[^\n]*|/\*.*?\*/", r"\1", lock.read_text(), flags=re.S
+        )
+        text = re.sub(string + r"|,(?=\s*[}\]])", r"\1", text)
+        # The first field names the resolved package even under an alias.
+        resolved = (
+            entry[0].rpartition("@") for entry in json.loads(text)["packages"].values()
+        )
+        return [version for name, _, version in resolved if name == package]
     if lock.suffix == ".json":
         entries = json.loads(lock.read_text())["packages"]
         return [
@@ -123,6 +135,35 @@ def _node_locked_versions(lock: Path, package: str) -> list[str]:
     return [
         key.rsplit("@", 1)[1] for key in entries if key.rsplit("@", 1)[0] == package
     ]
+
+
+BUN_LOCK = """{
+  "lockfileVersion": 2, // Bun text lock
+  "workspaces": {
+    "": {
+      "dependencies": {
+        "eslint": "9.39.5",
+        "spawn": "npm:cross-spawn@7.0.5",
+      },
+    },
+  },
+  "packages": {
+    "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "which": "2" } }, "s"],
+    "eslint": ["eslint@9.39.5", "", { "dependencies": { "cross-spawn": "^7" } }, "s"],
+    "eslint/cross-spawn": ["cross-spawn@7.0.6", "", {}, "s"],
+    "spawn": ["cross-spawn@7.0.5", "https://registry.npmjs.org/", {}, "s"], /* alias */
+  }
+}
+"""
+
+
+def test_a_bun_lock_shows_every_copy_of_a_package(tmp_path: Path) -> None:
+    """A patched copy at the top cannot hide a vulnerable nested or aliased one."""
+    lock = tmp_path / "bun.lock"
+    lock.write_text(BUN_LOCK)
+    versions = _node_locked_versions(lock, "cross-spawn")
+    assert sorted(versions) == ["7.0.5", "7.0.6", "7.1.2"]
+    assert _node_locked_versions(lock, "spawn") == []
 
 
 def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
@@ -188,7 +229,7 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("ramp-up/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
         ("landing/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
         ("services/zero/package-lock.json", "cross-spawn", "7.1.2", False),
-        ("scripts/polling_guard/parser/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
+        ("scripts/polling_guard/parser/bun.lock", "cross-spawn", "7.1.2", False),
     ],
 )
 def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) -> None:
@@ -225,12 +266,12 @@ LOCK_MAJORS = {
     ("landing/pnpm-lock.yaml", "gaxios"): (7,),
     ("services/zero/package-lock.json", "gaxios"): (7, 8),
     ("web/pnpm-lock.yaml", "minimatch"): (3, 11),
-    ("scripts/polling_guard/parser/pnpm-lock.yaml", "minimatch"): (3, 11),
+    ("scripts/polling_guard/parser/bun.lock", "minimatch"): (3, 11),
     ("web/pnpm-lock.yaml", "semver"): (6, 7),
     ("landing/pnpm-lock.yaml", "semver"): (7,),
     ("motion/pnpm-lock.yaml", "semver"): (6, 7),
     ("ramp-up/pnpm-lock.yaml", "semver"): (7,),
-    ("scripts/polling_guard/parser/pnpm-lock.yaml", "semver"): (7,),
+    ("scripts/polling_guard/parser/bun.lock", "semver"): (7,),
 }
 OVERRIDE_MAJORS = {
     ("web/pnpm-lock.yaml", "undici"): (7,),
@@ -319,13 +360,11 @@ def test_node_major_scoped_overrides(lock: str, package: str) -> None:
     """Keep corrective overrides major scoped and above their floors."""
     import json
 
-    manifest = ROOT / lock.replace("pnpm-lock.yaml", "package.json").replace(
-        "package-lock.json", "package.json"
-    )
+    manifest = (ROOT / lock).with_name("package.json")
     document = json.loads(manifest.read_text())
     overrides = (
         document.get("overrides", {})
-        if lock.endswith("package-lock.json")
+        if lock.endswith(("package-lock.json", "bun.lock"))
         else document.get("pnpm", {}).get("overrides", {})
     )
     actual_overrides = {
@@ -345,6 +384,22 @@ def test_node_major_scoped_overrides(lock: str, package: str) -> None:
             selector,
             version,
         )
+
+
+def test_bun_major_overrides_live_in_the_sibling_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bun reads scoped overrides from the top level even during a migration."""
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    monkeypatch.setitem(OVERRIDE_MAJORS, ("bun.lock", "undici"), (7, 8))
+    manifest = tmp_path / "package.json"
+    manifest.write_text('{"overrides":{"undici@^7":"7.30.1","undici@^8":"8.12.3"}}')
+    test_node_major_scoped_overrides("bun.lock", "undici")
+    manifest.write_text(
+        '{"pnpm":{"overrides":{"undici@^7":"7.30.1","undici@^8":"8.12.3"}}}'
+    )
+    with pytest.raises(AssertionError):
+        test_node_major_scoped_overrides("bun.lock", "undici")
 
 
 @pytest.mark.parametrize("package", ["pypdf", "pillow"])
@@ -1067,10 +1122,8 @@ def test_hosted_image_temporal_is_the_cli_the_vm_pins() -> None:
     """The control-plane image bakes in `temporal-dev.sh`'s CLI, so it is the VM's."""
     script = (ROOT / "scripts/temporal-dev.sh").read_text()
     release = tomllib.loads((ROOT / "infra/temporal/release.toml").read_text())
-    assert (
-        re.search(r'^readonly VERSION="([^"]+)"$', script, re.M)[1]
-        == (release["temporal_cli"]["version"])
-    )
+    version = re.search(r'^readonly VERSION="([^"]+)"$', script, re.M)
+    assert version and version[1] == release["temporal_cli"]["version"]
     amd64 = re.search(
         r'amd64\)\n\s+readonly ARCH="amd64"\n\s+readonly EXPECTED="(\w+)"', script
     )

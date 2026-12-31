@@ -14,6 +14,7 @@ from typing import Any
 
 PYTHON_COOLDOWN = "1 week"
 PNPM_COOLDOWN_MINUTES = 7 * 24 * 60
+BUN_COOLDOWN_SECONDS = PNPM_COOLDOWN_MINUTES * 60
 IGNORED_PARTS = {".git", ".next", ".venv", ".worktrees", "node_modules"}
 DEPENDENCY_SECTIONS = ("dependencies", "optionalDependencies", "devDependencies")
 EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?$")
@@ -138,7 +139,27 @@ def _check_python(root: Path, errors: list[str]) -> None:
             )
 
 
+def _check_bun_config(path: Path, root: Path, errors: list[str]) -> None:
+    """Check the install layout and cooldown beside each tracked Bun lock."""
+    relative = path.relative_to(root)
+    try:
+        install = tomllib.loads(path.read_text()).get("install", {})
+    except (OSError, ValueError) as error:
+        errors.append(f"{relative}: {error}")
+        return
+    if not isinstance(install, dict):
+        errors.append(f"{relative}: [install] must be a table")
+        return
+    if install.get("linker") != "isolated":
+        errors.append(f'{relative}: [install] linker must be "isolated"')
+    if install.get("minimumReleaseAge") != BUN_COOLDOWN_SECONDS:
+        errors.append(
+            f"{relative}: [install] minimumReleaseAge must be {BUN_COOLDOWN_SECONDS}"
+        )
+
+
 def _check_node(root: Path, errors: list[str]) -> None:
+    """Check install policy, package manager versions and direct dependency pins."""
     workspace = root / "web" / "pnpm-workspace.yaml"
     match = re.search(r"(?m)^minimumReleaseAge:\s*(\d+)\s*$", workspace.read_text())
     if match is None or int(match.group(1)) != PNPM_COOLDOWN_MINUTES:
@@ -147,12 +168,25 @@ def _check_node(root: Path, errors: list[str]) -> None:
             f"{PNPM_COOLDOWN_MINUTES}"
         )
 
+    bun_roots = {lock.parent for lock in _files(root, "bun.lock")}
+    for folder in sorted(bun_roots):
+        _check_bun_config(folder / "bunfig.toml", root, errors)
+    # Match images/web/fetch_bun.py's single-line pin, including CRLF checkouts.
+    pin = root / ".bun-version"
+    lines = pin.read_text().splitlines() if pin.is_file() else []
+    pinned_bun = len(lines) == 1 and re.fullmatch(r"\d+\.\d+\.\d+", lines[0])
+
     for path in _files(root, "package.json"):
         document = json.loads(path.read_text())
         package_manager = document.get("packageManager")
-        if not isinstance(package_manager, str) or not EXACT_PACKAGE_MANAGER.fullmatch(
-            package_manager
-        ):
+        if "packageManager" not in document and path.parent in bun_roots:
+            if not pinned_bun:
+                errors.append(
+                    f"{path.relative_to(root)}: .bun-version must pin an exact release"
+                )
+        elif not isinstance(
+            package_manager, str
+        ) or not EXACT_PACKAGE_MANAGER.fullmatch(package_manager):
             errors.append(
                 f"{path.relative_to(root)}: packageManager is not exactly pinned: "
                 f"{package_manager}"

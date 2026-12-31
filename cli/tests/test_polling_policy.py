@@ -1,5 +1,6 @@
 """Diff-scoped polling check and composed inventory."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from parser_install import parser_launch_guard, parser_setup  # noqa: F401
 
-from scripts import polling_policy
+from scripts import polling_parser_install, polling_policy
 from scripts.polling_guard import inventory
 from scripts.polling_guard.common import Site
 from scripts.polling_guard.javascript import ParserError
@@ -211,6 +212,7 @@ def test_parser_failure_names_the_setup_script_beside_the_worker(
     with pytest.raises(ParserError) as raised:
         javascript.analyze_batch([document])
     assert str(javascript._WORKER.parents[1] / "setup.sh") in str(raised.value)
+    assert "pinned Node and Bun" in str(raised.value)
 
 
 @pytest.mark.usefixtures("parser_setup")
@@ -365,40 +367,56 @@ def test_setup_finds_the_pinned_node_through_mise(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("package_version", ["10.32.1", "10.24.0", "missing"])
-@pytest.mark.parametrize("shim", ["pnpm", "corepack"])
-def test_setup_checks_pnpm_in_the_parser_package(
-    tmp_path: Path, package_version: str, shim: str
-) -> None:
-    """Setup checks the same package context it installs and refuses a bad version."""
+FAKE_BUN = """#!/bin/sh
+if [ "$1" = "--version" ]; then
+  [ "$TEST_BUN_VERSION" != "missing" ] || exit 1
+  echo "$TEST_BUN_VERSION"
+elif [ "$1" = "install" ] && [ "$PWD" = "$TEST_PARSER_PACKAGE" ]; then
+  printf "%s\\n" "$@" > "$TEST_INSTALL_LOG"
+  [ "$TEST_INSTALLED" != "fails" ] || exit 1
+  mkdir -p node_modules/dep
+  echo "{\\"name\\": \\"dep\\", \\"version\\": \\"$TEST_INSTALLED\\"}" \\
+    > node_modules/dep/package.json
+else exit 1; fi
+"""
+
+
+def _run_bun_setup(
+    tmp_path: Path,
+    bun_version: str,
+    installed: str,
+    pin: str = "1.4.5\n",
+    before: str | None = None,
+    receipt: bool = False,
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    """Run a copy of setup.sh under fake Node and Bun over a tree whose dep is at
+    `before` (None: no node_modules); its result, the install log and the receipt."""
     root = Path(__file__).resolve().parents[2]
     checkout = tmp_path / "parser checkout"
     package = checkout / "scripts/polling_guard/parser"
     package.mkdir(parents=True)
     shutil.copy(root / "scripts/polling_guard/parser/setup.sh", package / "setup.sh")
+    shutil.copy(
+        root / "scripts/polling_parser_install.py",
+        checkout / "scripts/polling_parser_install.py",
+    )
     (checkout / ".nvmrc").write_text("24.22.1\n")
+    (checkout / ".bun-version").write_bytes(pin.encode())
+    (package / "package.json").write_text('{"dependencies": {"dep": "1.0.0"}}\n')
+    (package / "bun.lock").write_text("{}\n")
+    if before is not None:
+        (package / "node_modules/dep").mkdir(parents=True)
+        (package / "node_modules/dep/package.json").write_text(
+            json.dumps({"name": "dep", "version": before})
+        )
+    if receipt:
+        (package / "node_modules/.bun-install-receipt.json").write_text('{"schema": 1}')
     fake = tmp_path / "bin"
     fake.mkdir()
-    node = fake / "node"
-    node.write_text("#!/bin/sh\necho v24.22.1\n")
-    node.chmod(0o755)
-    pnpm = fake / "pnpm"
-    pnpm.write_text(
-        "#!/bin/sh\n"
-        'selected="$PWD"\n'
-        'if [ "$1" = "--dir" ]; then\n'
-        '  [ "$TEST_PARSER_SHIM" = "corepack" ] || selected="$2"\n'
-        "  shift 2\n"
-        "fi\n"
-        'if [ "$1" = "--version" ]; then\n'
-        '  if [ "$selected" != "$TEST_PARSER_PACKAGE" ]; then echo 10.24.0; exit; fi\n'
-        '  [ "$TEST_PARSER_VERSION" != "missing" ] || exit 1\n'
-        '  echo "$TEST_PARSER_VERSION"\n'
-        'elif [ "$1" = "install" ] && [ "$selected" = "$TEST_PARSER_PACKAGE" ]; then\n'
-        '  printf "%s\\n" "$@" > "$TEST_PARSER_INSTALL_LOG"\n'
-        "else exit 1; fi\n"
-    )
-    pnpm.chmod(0o755)
+    (fake / "node").write_text("#!/bin/sh\necho v24.22.1\n")
+    (fake / "bun").write_text(FAKE_BUN)
+    for tool in ("node", "bun"):
+        (fake / tool).chmod(0o755)
     install_log = tmp_path / "install.log"
     result = subprocess.run(
         ["sh", str(package / "setup.sh")],
@@ -408,26 +426,82 @@ def test_setup_checks_pnpm_in_the_parser_package(
             "PATH": f"{fake}:{os.environ['PATH']}",
             "MISE_DATA_DIR": str(tmp_path / "no-mise"),
             "TEST_PARSER_PACKAGE": str(package),
-            "TEST_PARSER_SHIM": shim,
-            "TEST_PARSER_VERSION": package_version,
-            "TEST_PARSER_INSTALL_LOG": str(install_log),
+            "TEST_BUN_VERSION": bun_version,
+            "TEST_INSTALLED": installed,
+            "TEST_INSTALL_LOG": str(install_log),
         },
         capture_output=True,
         text=True,
         check=False,
     )
-    if package_version == "10.32.1":
+    return result, install_log, package / "node_modules/.bun-install-receipt.json"
+
+
+@pytest.mark.parametrize(
+    ("bun_version", "pin"),
+    [
+        ("1.4.5", "1.4.5\n"),
+        ("1.4.5", "1.4.5\r\n"),
+        ("1.4.4", "1.4.5\n"),
+        ("missing", "1.4.5\n"),
+    ],
+)
+def test_setup_checks_bun_against_the_bun_version_pin(
+    tmp_path: Path, bun_version: str, pin: str
+) -> None:
+    """Setup installs only with .bun-version's Bun (a CRLF line read as the Bun
+    installer reads it), frozen with scripts off, then records the receipt."""
+    result, install_log, receipt = _run_bun_setup(tmp_path, bun_version, "1.0.0", pin)
+    if bun_version == "1.4.5":
         assert result.returncode == 0, result.stderr
         assert install_log.read_text().splitlines() == [
             "install",
             "--frozen-lockfile",
             "--ignore-scripts",
         ]
+        recorded = json.loads(receipt.read_text())
+        assert recorded["packages"] == {"dep": {"name": "dep", "version": "1.0.0"}}
     else:
         assert result.returncode == 1
-        found = "none" if package_version == "missing" else package_version
+        found = "none" if bun_version == "missing" else bun_version
         assert f"found {found}" in result.stderr
         assert not install_log.exists()
+
+
+@pytest.mark.parametrize("installed", ["fails", "0.9.0"])
+def test_a_failed_setup_leaves_no_receipt(tmp_path: Path, installed: str) -> None:
+    """A failed install, or a direct package off its exact pin, leaves no receipt."""
+    result, install_log, receipt = _run_bun_setup(
+        tmp_path, "1.4.5", installed, before="1.0.0", receipt=True
+    )
+    assert result.returncode != 0
+    assert install_log.is_file()
+    assert not receipt.exists()
+
+
+@pytest.mark.parametrize(
+    ("before", "installed", "forced"),
+    [
+        (None, "1.0.0", False),
+        ("1.0.0", "1.0.0", False),
+        ("0.9.0", "1.0.0", True),
+        ("0.9.0", "0.9.0", True),
+    ],
+)
+def test_setup_forces_its_install_only_over_a_damaged_tree(
+    tmp_path: Path, before: str | None, installed: str, forced: bool
+) -> None:
+    """A fresh tree, or a whole one with no receipt, gets the plain frozen install; one
+    with a direct package off its pin gets --force and records only once repaired."""
+    result, install_log, receipt = _run_bun_setup(
+        tmp_path, "1.4.5", installed, before=before
+    )
+    assert install_log.is_file(), result.stderr
+    assert ("--force" in install_log.read_text().splitlines()) is forced
+    repaired = installed == "1.0.0"
+    assert (result.returncode == 0, receipt.exists()) == (repaired, repaired)
+    if repaired:
+        assert polling_parser_install._complete(receipt.parents[1])
 
 
 def test_pinned_node_lookup_only_accepts_a_version(
