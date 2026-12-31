@@ -75,3 +75,17 @@
   status: pass
   method: "Re-read the added seat-score storage paragraph against the migration and the agreed RES-1952-S3 parts contract; the rest of the note was not re-read."
   details: "State that the future payload excludes activity provenance."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T04:34:52.239805Z"
+  kind: reread
+  status: pass
+  method: "Read the changed seat-score paragraphs against the marker prune predicate, both locked callers, and capture generation; the rest of each note was not re-read."
+  details: "Document guarded answer and startup marker pruning."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T04:34:52.239805Z"
+  kind: reread
+  status: pass
+  method: "Read the changed seat-score paragraphs against the marker prune predicate, both locked callers, and capture generation; the rest of each note was not re-read."
+  details: "Document guarded answer and startup marker pruning."

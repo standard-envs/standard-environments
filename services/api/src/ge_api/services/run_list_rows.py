@@ -1282,6 +1282,42 @@ def _purged_trials(job_ids: Collection[UUID]) -> sa.Select[Any]:
     )
 
 
+async def _prune_seat_score_markers(
+    session: AsyncSession, asks: sa.ColumnElement[Any] | None = None
+) -> None:
+    """Prune answered or orphaned markers whose job has no stored score part."""
+    pending = sa.table(
+        "trial_seat_score_pending",
+        sa.column("job_id", sa.Uuid),
+        sa.column("ask_id", sa.BigInteger),
+    )
+    parts = sa.table(
+        "trial_seat_score_parts",
+        *(
+            sa.column(name, sa.Uuid)
+            for name in ("root_job_id", "grade_job_id", "subject_job_id")
+        ),
+    )
+    referenced = sa.exists(
+        sa.select(1)
+        .select_from(parts)
+        .where(
+            sa.or_(
+                *(
+                    parts.c[name] == pending.c.job_id
+                    for name in ("root_job_id", "grade_job_id", "subject_job_id")
+                )
+            )
+        )
+    )
+    eligible = (
+        pending.c.ask_id == sa.any_(asks)
+        if asks is not None
+        else ~sa.exists(sa.select(1).where(RunListAsk.ask_id == pending.c.ask_id))
+    )
+    await session.execute(sa.delete(pending).where(eligible, ~referenced))
+
+
 async def _answer(
     factory: async_sessionmaker[AsyncSession], asked: Sequence[tuple[int, UUID]]
 ) -> None:
@@ -1312,6 +1348,7 @@ async def _answer(
         # and one covering a purged run's trial, which keeps its keys (`_granted`).
         moved |= set(await session.scalars(_purged_trials(jobs)))
         await store_covering_board_keys(session, moved)
+        await _prune_seat_score_markers(session, asks)
         await session.execute(sa.delete(RunListAsk).where(still_open))
 
 
@@ -1517,6 +1554,7 @@ async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
         # keys in its start commit too, and a start that fails leaves each key as it
         # was whether or not runs drain. One commit, so a retry repeats no ask.
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
+        await _prune_seat_score_markers(session)
         await store_trial_keys(session)
         # Every stored board's keys too: no ask names a board, and a changed rule or a
         # narrowing a stopped worker missed is recovered here.

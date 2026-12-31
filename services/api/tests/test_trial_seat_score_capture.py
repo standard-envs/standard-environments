@@ -56,3 +56,15 @@ def test_grade_evidence_marks_counted_without_withdrawing_activity() -> None:
         function = migration["capture_sql"](*sources[table])[0]
         assert "VALUES ('counted')" in function
         assert "('activity')" not in function
+
+
+def test_each_trigger_branch_walks_lineage_once() -> None:
+    """A source statement visits its affected lineage once per operation."""
+    migration = run_path(str(MIGRATION))
+    for source in migration["SOURCES"]:
+        function = migration["capture_sql"](*source)[0]
+        branches = function.split("IF TG_OP = 'INSERT' THEN ", 1)[1]
+        insert, branches = branches.split("ELSIF TG_OP = 'DELETE' THEN ", 1)
+        delete, update = branches.split("ELSE ", 1)
+        for branch in (insert, delete, update):
+            assert branch.count("WITH RECURSIVE lineage") == 1, source[0]

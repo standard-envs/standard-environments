@@ -270,20 +270,41 @@ def _lineage(seeds: str) -> str:
     )"""
 
 
-def _mark(seeds: str, scopes: tuple[str, ...]) -> str:
+def _mark(seeds: str, scopes: tuple[str, ...] | None) -> str:
     """Ask each affected job and retain the scopes tied to its transaction's ask."""
-    lineage = _lineage(seeds)
-    values = ", ".join(f"('{scope}')" for scope in scopes)
-    return f"""{lineage}
-    INSERT INTO run_list_asks (job_id)
-    SELECT job_id FROM lineage WHERE job_id IS NOT NULL
-    ON CONFLICT (job_id, asked_in) DO NOTHING;
-    {lineage}
+    if scopes is None:
+        lineage = f"""WITH RECURSIVE lineage(job_id, scope) AS (
+        SELECT seed.job_id, seed.scope FROM ({seeds}) seed(job_id, scope)
+        UNION SELECT step.job_id, walked.scope FROM lineage walked
+        CROSS JOIN LATERAL ({_LINEAGE_STEP}) step(job_id)
+        WHERE step.job_id IS NOT NULL
+    )"""
+        marks = (
+            "SELECT r.job_id, l.scope, r.ask_id "
+            "FROM resolved r JOIN lineage l USING (job_id)"
+        )
+    else:
+        lineage = _lineage(seeds)
+        values = ", ".join(f"('{scope}')" for scope in scopes)
+        marks = (
+            "SELECT r.job_id, scope.name, r.ask_id FROM resolved r "
+            f"CROSS JOIN (VALUES {values}) AS scope(name)"
+        )
+    return f"""{lineage},
+    jobs AS (SELECT DISTINCT job_id FROM lineage WHERE job_id IS NOT NULL),
+    asked AS (
+        INSERT INTO run_list_asks (job_id) SELECT job_id FROM jobs
+        ON CONFLICT (job_id, asked_in) DO NOTHING RETURNING job_id, ask_id
+    ),
+    resolved AS (
+        SELECT job_id, ask_id FROM asked
+        UNION ALL SELECT a.job_id, a.ask_id FROM jobs j
+        JOIN run_list_asks a ON a.job_id = j.job_id
+            AND a.asked_in = pg_current_xact_id()::text::bigint
+        WHERE NOT EXISTS (SELECT 1 FROM asked ins WHERE ins.job_id = j.job_id)
+    )
     INSERT INTO trial_seat_score_pending (job_id, scope, ask_id)
-    SELECT a.job_id, scope.name, a.ask_id FROM lineage l
-    JOIN run_list_asks a ON a.job_id = l.job_id
-        AND a.asked_in = pg_current_xact_id()::text::bigint
-    CROSS JOIN (VALUES {values}) AS scope(name)
+    {marks}
     ON CONFLICT (job_id, scope, ask_id) DO NOTHING"""
 
 
@@ -343,13 +364,18 @@ def capture_sql(
         updates += " UNION " + update_seeds(
             ("generated_origin",), _ORIGIN_RUNS.format(r="r")
         )
-    update = _mark(updates, scopes)
     counted = {
         "trials": ("grade_status",),
         "job_submissions": ("status", "submitted_at"),
     }.get(table)
     if counted:
-        update += ";\n    " + _mark(update_seeds(counted, source), ("counted",))
+        updates = f"""SELECT affected.job_id, scope.name FROM ({updates}) affected
+            CROSS JOIN (VALUES ('activity'), ('counted')) scope(name)
+            UNION SELECT affected.job_id, 'counted' FROM
+            ({update_seeds(counted, source)}) affected"""
+        update = _mark(updates, None)
+    else:
+        update = _mark(updates, scopes)
     function = f"""CREATE FUNCTION seat_score_capture_{table}() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN

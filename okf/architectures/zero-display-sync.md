@@ -869,6 +869,8 @@ source-change markers. Zero publishes these tables and their key relationships; 
 seat-grade reports and rows remain outside the publication. The tables are created empty;
 this migration adds no named query, projection writer or score display. A later writer
 must rebuild affected roots and acknowledge markers before a reader uses the parts.
+Until then the run-list worker prunes answered or orphaned markers when no score part
+references their job; markers for referenced jobs remain for the later writer.
 The intended payload excludes `activity_provenance`; the later writer must keep it out.
 
 ## Leaderboard filters

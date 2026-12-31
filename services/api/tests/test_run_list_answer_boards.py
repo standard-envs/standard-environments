@@ -71,4 +71,36 @@ async def test_an_answer_skips_the_runs_another_answered_while_it_waited(
     await rows._answer(factory, [(1, jobs[0]), (2, jobs[1])])
 
     assert [call.args[1] for call in stored.await_args_list] == [{jobs[0]}] * left
-    assert steps == ["lock", "asks", *["purged", "clear"] * left]
+    assert steps == ["lock", "asks", *["purged", "clear", "clear"] * left]
+
+
+@pytest.mark.parametrize("startup", [False, True])
+async def test_worker_prunes_unreferenced_score_markers(monkeypatch, startup) -> None:
+    """An answer or startup prunes markers only when no score part refers to the job."""
+    job = uuid4()
+    session = MagicMock()
+    session.execute = AsyncMock()
+    session.scalar = AsyncMock(return_value=datetime(2026, 12, 1, tzinfo=UTC))
+    session.scalars = AsyncMock(side_effect=[[job], []])
+    factory = MagicMock()
+    factory.return_value.__aenter__.return_value = session
+    monkeypatch.setattr(rows, "store_runs", AsyncMock())
+    monkeypatch.setattr(rows, "store_trial_keys", AsyncMock(return_value=set()))
+    monkeypatch.setattr(rows, "store_covering_board_keys", AsyncMock())
+    monkeypatch.setattr(rows, "record_built_shape", AsyncMock())
+    monkeypatch.setattr(rows, "store_board_keys", AsyncMock())
+
+    if startup:
+        await rows.ask_for_stale_rows(factory)
+    else:
+        await rows._answer(factory, [(1, job)])
+
+    statements = [str(call.args[0]) for call in session.execute.await_args_list]
+    deletes = [
+        sql for sql in statements if "DELETE FROM trial_seat_score_pending" in sql
+    ]
+    assert len(deletes) == 1
+    assert "NOT (EXISTS" in deletes[0]
+    for column in ("root_job_id", "grade_job_id", "subject_job_id"):
+        assert column in deletes[0]
+    assert ("run_list_asks" in deletes[0]) is startup
