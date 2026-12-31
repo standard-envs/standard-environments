@@ -103,8 +103,10 @@ function useRankedInput(viewer: string, state: RankedUrlState, surface: Surface,
   const connection = useMemo(/** Reopen on retry and on each new connection. */ () =>
     client && { zero: client, epoch, attempt, viewer },
   [client, epoch, attempt, viewer]);
-  const request = terms ? selection : JSON.stringify({ surface, state: { ...state, datasetId }, scopeLimit: limit });
-  const input = useSearchViews(connection, request, selectResults);
+  /** A scope without terms loads one more canonical member page on expansion. */
+  const scoped = (scopeLimit: number) => JSON.stringify({ surface, state: { ...state, datasetId }, scopeLimit });
+  const input = useSearchViews(connection, terms ? selection : scoped(limit), selectResults,
+    !terms && limit > PAGE ? scoped(limit - PAGE) : undefined);
   return {
     connection, limit, waitKey: JSON.stringify([key, attempt]), active, input, unavailable: active && (!valid || !wait || input.failed),
     refetch: /** Retry failed views without a network fallback. */ () => retry(value => value + 1),
@@ -112,20 +114,27 @@ function useRankedInput(viewer: string, state: RankedUrlState, surface: Surface,
   };
 }
 
+/** Show the previous window during either the ordinal read or the card read. */
+function visibleLimit(input: ReturnType<typeof useRankedInput>, display: { expanding?: boolean }) {
+  return input.limit - (input.input.expanding || display.expanding ? PAGE : 0);
+}
+
 /** When cards are missing, keep paging available and defer the total until the last page. */
-function usePage<Card>(input: ReturnType<typeof useRankedInput>, failed: boolean, cards: Card[] | undefined) {
-  const { active, limit, waitKey, refetch, fetchNextPage } = input;
+function usePage<Card>(
+  input: ReturnType<typeof useRankedInput>, display: { failed: boolean; expanding?: boolean }, cards: Card[] | undefined,
+) {
+  const { active, waitKey, refetch, fetchNextPage } = input;
   const data = input.input.data;
-  const waiting = active && !failed && !input.unavailable && !cards;
+  const limit = visibleLimit(input, display);
+  const waiting = active && !display.failed && !input.unavailable && (!cards || limit < input.limit);
   const slow = useZeroSlow(waiting, waitKey);
-  const isPending = waiting && !slow;
   const hasNextPage = !!data && data.hits.length > limit;
   const missing = data && cards && cards.length < Math.min(data.hits.length, limit);
   return {
     items: cards ?? [], total: missing ? (hasNextPage ? undefined : cards.length) : cards && data?.total,
-    facets: failed ? undefined : data?.facets, scope: data?.scope, hasNextPage,
-    isPending, isFetchingNextPage: isPending && limit > PAGE,
-    isUnavailable: input.unavailable || failed || !!slow, refetch, fetchNextPage,
+    facets: display.failed ? undefined : data?.facets, scope: data?.scope, hasNextPage,
+    isPending: waiting && !slow && !cards, isFetchingNextPage: waiting && !slow && input.limit > PAGE,
+    isUnavailable: input.unavailable || display.failed || !!slow, refetch, fetchNextPage,
   };
 }
 
@@ -133,25 +142,31 @@ function usePage<Card>(input: ReturnType<typeof useRankedInput>, failed: boolean
 export function useRankedBenchmarkSearch(viewer: string, state: RankedUrlState, enabled = true) {
   const input = useRankedInput(viewer, state, "benchmark", enabled);
   const data = input.input.data;
-  const hits = data?.surface === "benchmark" ? data.hits.slice(0, input.limit + 1) : undefined;
-  const key = hits && JSON.stringify([...new Set(hits.map(/** Canonical publication ID. */ hit => hit.datasetId))].sort());
-  const display = useSearchViews(input.connection, key, readPublications);
+  const hits = data?.surface === "benchmark" ? data.hits : undefined;
+  /** Include the first publication beyond the visible window. */
+  const key = (limit: number) => hits && JSON.stringify([...new Set(hits.slice(0, limit + 1)
+    .map(/** Canonical publication ID. */ hit => hit.datasetId))].sort());
+  const display = useSearchViews(input.connection, key(input.limit), readPublications,
+    input.limit > PAGE ? key(input.limit - PAGE) : undefined);
   const datasets = new Map(data?.rows.datasets.map(/** Current catalog entries. */ row => [row.id, row]));
-  const items = display.data && hits?.slice(0, input.limit).flatMap(/** Skip a missing summary until it returns. */ hit => {
+  const items = display.data && hits?.slice(0, visibleLimit(input, display)).flatMap(/** Skip a missing summary until it returns. */ hit => {
     const card = benchmarkCard(hit, datasets.get(hit.datasetId)!, display.data?.get(hit.datasetId));
     return card ? [card] : [];
   });
-  return usePage(input, display.failed, items);
+  return usePage(input, display, items);
 }
 
 /** Search global or scoped tasks, restoring score order after the two card reads. */
 export function useRankedTaskSearch(viewer: string, state: RankedUrlState, enabled = true) {
   const input = useRankedInput(viewer, state, "task", enabled);
   const data = input.input.data;
-  const key = data?.surface === "task" ? taskWindow(data.hits.slice(0, input.limit + 1)) : undefined;
-  const display = useSearchViews(input.connection, key, readTasks);
+  /** Include the first task beyond the visible window. */
+  const key = (limit: number) => data?.surface === "task" ? taskWindow(data.hits.slice(0, limit + 1)) : undefined;
+  const display = useSearchViews(input.connection, key(input.limit), readTasks,
+    input.limit > PAGE && !input.input.expanding ? key(input.limit - PAGE) : undefined);
+  const limit = visibleLimit(input, display);
   const items = useMemo(/** Decode timing evidence once for the visible cards. */ () =>
-    display.data && data?.surface === "task" ? taskCards(data.hits.slice(0, input.limit), display.data, data.rows, state.q) : undefined,
-  [data, display.data, input.limit, state.q]);
-  return usePage(input, display.failed, items);
+    display.data && data?.surface === "task" ? taskCards(data.hits.slice(0, limit), display.data, data.rows, state.q) : undefined,
+  [data, display.data, limit, state.q]);
+  return usePage(input, display, items);
 }

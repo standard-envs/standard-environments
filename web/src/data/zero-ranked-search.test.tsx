@@ -205,10 +205,19 @@ it("uses real scope ordinals and full facet totals when no word or filter is set
   await deliver("search.members", pins.slice(0, 51));
   expect(result.current).toMatchObject({ total: 52, hasNextPage: true, scope: { id: a }, facets: { apps: { inbox: 52 } } });
   expect(result.current.items).toHaveLength(50);
+  const original = view("search.members").listeners[0];
   act(/** Extend the page. */ () => result.current.fetchNextPage());
+  expect(result.current.items).toHaveLength(50);
+  expect(result.current).toMatchObject({ isPending: false, isFetchingNextPage: true, hasNextPage: true, total: 52 });
   expect(view("canonicalBenchmarks.tasks").query).toMatchObject({ args: { datasetId: a, after: 99, limit: 50 } });
   await deliver("canonicalBenchmarks.tasks", pins.slice(50));
+  expect(result.current.items).toHaveLength(50);
+  await act(/** A pin disappears before the next hydration completes. */ async () => original(pins.slice(1, 51), "complete"));
+  expect(result.current.items).toHaveLength(49);
+  expect(result.current.items[0].task_id).toBe(task(3).taskId);
+  expect(result.current.total).toBeUndefined();
   await deliver("search.members", pins);
+  expect(result.current.isFetchingNextPage).toBe(false);
   expect(result.current.items.at(-1)?.task_id).toBe(task(103).taskId);
   expect(result.current.hasNextPage).toBe(false);
   await act(/** A withdrawal shifts the following page. */ async () => first(pins.slice(1), "complete"));
@@ -275,6 +284,7 @@ it("uses a lookahead even when every displayed pin is withdrawn", /** The last v
   expect(result.current).toMatchObject({ items: [], total: undefined, isPending: false, hasNextPage: true });
   act(/** Advance past missing hits. */ () => result.current.fetchNextPage());
   expect(result.current.isFetchingNextPage).toBe(true);
+  expect(result.current).toMatchObject({ items: [], isPending: false, hasNextPage: true });
   const stale = { ...pins[52], task: task(52), taskDigest: task(51).digest };
   await deliver("search.members", [pins[51], pins[50], stale]);
   expect(result.current).toMatchObject({
@@ -329,4 +339,31 @@ it("ranks a shared pin once globally and keeps superseded pins in scope", /** Ch
   await deliver("search.facets", facets);
   await deliver("search.members", [member(1), member(3)]);
   expect(result.current).toMatchObject({ total: 2, items: [{ task_id: task(3).taskId }, { task_id: task(1).taskId }] });
+});
+
+it("keeps Library cards live during expansion and drops them on a new search", /** A pending window must still reflect withdrawals. */ async () => {
+  const { result, rerender } = renderHook(/** Search the Library by benchmark name. */ (q: string) =>
+    useRankedBenchmarkSearch("alice", { ...state, q }), { initialProps: "mail", wrapper: providers() });
+  await act(flush);
+  const catalog = Array.from({ length: 52 }, /** Give each name the same prefix. */ (_, index) => {
+    const datasetId = task(index).taskId;
+    const name = "lab/mail-" + index;
+    return { ...publication, datasetId, name, dataset: { ...publication.dataset, datasetId, name } };
+  });
+  await deliver("datasets.list", catalog);
+  await deliver("search.facets", []);
+  await deliver("search.word", []);
+  const original = view("search.benchmarks").listeners[0];
+  await deliver("search.benchmarks", catalog.slice(0, 51));
+  expect(result.current.items).toHaveLength(50);
+  act(/** Request the remaining cards. */ () => result.current.fetchNextPage());
+  expect(result.current.items).toHaveLength(50);
+  expect(result.current).toMatchObject({ isPending: false, isFetchingNextPage: true, total: 52, hasNextPage: true });
+  const expanded = view("search.benchmarks").listeners[0];
+  await act(/** Keep the old listener until the larger view answers. */ async () => original(catalog.slice(1, 51), "complete"));
+  expect(result.current.items).toHaveLength(49);
+  expect(result.current.items[0].dataset_id).toBe(task(1).taskId);
+  rerender("unrelated");
+  await act(/** An obsolete continuation completes. */ async () => expanded(catalog, "complete"));
+  expect(result.current).toMatchObject({ items: [], isPending: true, isFetchingNextPage: false });
 });

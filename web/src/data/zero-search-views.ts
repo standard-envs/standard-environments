@@ -12,13 +12,15 @@ export type SearchRead = <Table extends keyof Schema["tables"] & string, In exte
 
 type View = { stop: () => void; data?: unknown; failed: boolean };
 type Select<T> = (read: SearchRead, key: string) => T | undefined;
-type Answer<T> = { data?: T; failed: boolean };
+type Answer<T> = { data?: T; failed: boolean; expanding?: boolean };
 export type SearchConnection = { zero: Zero<Schema>; epoch: number };
 
 /** Keep a named view while its arguments are wanted, even when another word or page changes. */
 function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: string, answer: Answer<T>) => void) {
   const views = new Map<string, View>();
   let current: string | undefined;
+  let previous: string | undefined;
+  let answered: string | undefined;
   let scheduled = false;
   let reading = false;
   /** Batch sibling listener updates after a Zero delivery. */
@@ -27,7 +29,7 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
     scheduled = true;
     queueMicrotask(/** Re-evaluate the latest selection after synchronous notifications settle. */ () => {
       scheduled = false;
-      update(current);
+      update(current, previous);
     });
   }
   /** Close retired views before accepting another event from them. */
@@ -39,8 +41,10 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
     }
   }
   /** Evaluate one selection, including any boundaries that a live ordinal page moved. */
-  function update(key?: string) {
+  function update(key?: string, previousKey?: string) {
     current = key;
+    previous = previousKey;
+    if (answered !== key && answered !== previous) answered = undefined;
     const wanted = new Set<string>();
     if (key === undefined) return releaseUnused(wanted);
     let failed = false;
@@ -67,9 +71,15 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
     };
     reading = true;
     try {
-      const data = select(read, key);
-      publish(key, { data, failed });
+      let data = select(read, key);
+      // Re-read the smaller window from live views until the larger one answers.
+      const expanding = !failed && data === undefined && previousKey !== undefined && previousKey !== key && previousKey === answered;
+      if (expanding) data = select(read, previousKey);
+      if (failed || data === undefined) answered = undefined;
+      else if (!expanding) answered = key;
+      publish(key, { data, failed, expanding });
     } catch {
+      answered = undefined;
       wanted.clear();
       publish(key, { failed: true });
     } finally {
@@ -81,10 +91,14 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
 }
 
 /** Isolate each connection's subscription set and suppress answers from earlier selections. */
-export function useSearchViews<T>(connection: SearchConnection | undefined, key: string | undefined, select: Select<T>): Answer<T> {
+export function useSearchViews<T>(
+  connection: SearchConnection | undefined, key: string | undefined, select: Select<T>, previousKey?: string,
+): Answer<T> {
   const update = useRef<ReturnType<typeof searchViews<T>>>(undefined);
   const [answer, setAnswer] = useState<Answer<T> & { connection: SearchConnection; key: string }>();
-  if (answer && (answer.connection !== connection || answer.key !== key)) setAnswer(undefined);
+  const current = answer?.connection === connection && answer?.key === key;
+  const expanding = answer && answer.connection === connection && answer.key === previousKey && !answer.expanding;
+  if (answer && !current && !expanding) setAnswer(undefined);
   useEffect(/** Discard listeners on disable, reconnect or client replacement. */ () => {
     if (!connection) return;
     const run = searchViews(connection.zero, select, (key, value) => setAnswer({ connection, key, ...value }));
@@ -92,7 +106,8 @@ export function useSearchViews<T>(connection: SearchConnection | undefined, key:
     return () => { update.current = undefined; run(); };
   }, [connection, select]);
   useEffect(/** Retain common requests when only the selection changed. */ () => {
-    update.current?.(key);
-  }, [connection, key, select]);
-  return answer && answer.connection === connection && answer.key === key ? answer : { failed: false };
+    update.current?.(key, previousKey);
+  }, [connection, key, select, previousKey]);
+  if (answer && current) return answer;
+  return expanding ? { ...answer, expanding: true } : { failed: false };
 }
