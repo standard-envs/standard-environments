@@ -261,7 +261,16 @@ class PublicScoreFieldMap:
     task_id_slug: Callable[[str], str | None] | None = None
     task_id_lowercase: bool = False
     skip_missing_task_id: bool = False
-    file_glob: str | None = None
+    file_glob: str | tuple[str, ...] | None = None
+
+    @property
+    def file_globs(self) -> tuple[str, ...]:
+        """Return directory patterns in a common form for validation and matching."""
+        if self.file_glob is None:
+            return ()
+        return (
+            self.file_glob if isinstance(self.file_glob, tuple) else (self.file_glob,)
+        )
 
     def __post_init__(self) -> None:
         """Pair the optional runtime and eligibility settings."""
@@ -283,8 +292,10 @@ class PublicScoreFieldMap:
         if self.task_id_prefix is not None:
             _label(self.task_id_prefix, "task_id_prefix")
         self._validate_task_id_map()
-        if self.file_glob is not None:
-            pattern = _label(self.file_glob, "file_glob")
+        if self.file_glob == ():
+            raise ValueError("file_glob requires at least one pattern")
+        for pattern in self.file_globs:
+            _label(pattern, "file_glob")
             posix = PurePosixPath(pattern)
             if (
                 posix.is_absolute()
@@ -437,7 +448,7 @@ def _resolve_mapped_paths(path: Path, mapping: PublicScoreFieldMap) -> list[Path
     root = path.resolve()
     files: list[Path] = []
     for candidate in sorted(
-        path.glob(mapping.file_glob),
+        {item for pattern in mapping.file_globs for item in path.glob(pattern)},
         key=lambda item: item.relative_to(path).as_posix(),
     ):
         if not candidate.resolve().is_relative_to(root):
@@ -459,7 +470,9 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
     key = task_id
     if mapping.task_id_from_col is not None:
         extra = _value(row, mapping.task_id_from_col)
-        if isinstance(extra, str) and extra.strip() and "\0" not in extra:
+        if type(extra) is int or (
+            isinstance(extra, str) and extra.strip() and "\0" not in extra
+        ):
             key = f"{task_id}{mapping.task_id_from_sep}{extra}"
     if mapping.task_id_slug is not None:
         slugged = mapping.task_id_slug(key)
@@ -479,6 +492,23 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
 def _matches_eligibility(value: object, allowed: frozenset[str | bool]) -> bool:
     """Match a string or boolean cell without treating ints as booleans."""
     return any(type(item) is type(value) and item == value for item in allowed)
+
+
+def _mapped_runtime(row: _Row, column: str) -> object:
+    """Read a duration or sum the selected field of each array element."""
+    parent, marker, field_name = column.partition("[].")
+    if not marker or column in row:
+        return _value(row, column)
+    items = _value(row, parent)
+    if _missing(items):
+        return None
+    total = 0.0
+    for item in _array(items, parent):
+        duration = _number(_value(_object(item, parent), field_name), "runtime")
+        if duration < 0:
+            raise ValueError("runtime must be nonnegative")
+        total += duration
+    return total
 
 
 def _mapped_rows(
@@ -510,12 +540,13 @@ def _mapped_rows(
             if task_id is _UNMAPPED:
                 yield None
                 continue
+            score = _value(row, mapping.score_col)
             yield _ScoreRow(
                 task_id,
                 _value(row, mapping.model_col),
-                _value(row, mapping.score_col),
-                _value(row, mapping.runtime_col)
-                if mapping.runtime_col is not None
+                score,
+                _mapped_runtime(row, mapping.runtime_col)
+                if mapping.runtime_col is not None and not _missing(score)
                 else None,
             )
 

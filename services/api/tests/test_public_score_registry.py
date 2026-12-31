@@ -1,6 +1,7 @@
 """Offline tests for the registered general single-file public score sources."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import duckdb
@@ -9,6 +10,86 @@ import pytest
 from ge_api.services.public_score_extract import extract_public_scores
 from ge_api.services.public_score_registry import get_public_score_source
 from ge_api.services.tau_task_ids import tau_task_id
+
+
+def test_beyond_plain_mcp_groups_confirmatory_trials_by_seed(tmp_path: Path) -> None:
+    """Separate seeds and take the median of config C trial totals."""
+    trial = {
+        "task_id": "assignee-ATL-0008",
+        "world_seed": 0,
+        "sut": "gemma",
+        "config": "C",
+        "split": "confirmatory",
+        "metrics": {"success": 1},
+        "steps": [{"ms": 250}, {"ms": 1000}, {"ms": 0}],
+    }
+    rows = [
+        trial,
+        dict(trial, config="A", world_seed=1),
+        dict(trial, split="exploratory", world_seed=2),
+        dict(trial, world_seed=False),
+    ]
+    (tmp_path / "test_gemma_core.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    for model, ms, success in (("qwen", 500, 0), ("nemotron", 3000, 1)):
+        row = dict(trial, sut=model, steps=[{"ms": ms}], metrics={"success": success})
+        (tmp_path / f"test_{model}_core.jsonl").write_text(json.dumps(row))
+    (tmp_path / "ext2_gemma_s345.jsonl").write_text(
+        json.dumps(dict(trial, world_seed=3, steps=[{"ms": 0}]))
+    )
+    (tmp_path / "test_qwen_scale_n158.jsonl").write_text(
+        json.dumps(dict(trial, world_seed=1))
+    )
+    spec = get_public_score_source("beyond-plain-mcp")
+    export = extract_public_scores(spec, tmp_path)
+    records = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert [record["task_name"] for record in records] == [
+        "test-s0-assignee-ATL-0008",
+        "test-s3-assignee-ATL-0008",
+    ]
+    first, second = records
+    assert first["per_model_scores"] == {"gemma": 1, "nemotron": 1, "qwen": 0}
+    assert first["score_unit"] == "binary_pass"
+    assert first["typical_runtime_sec"] == 1.25
+    assert first["runtime_field_name"] == "steps[].ms"
+    assert first["runtime_unit"] == "milliseconds"
+    assert second["typical_runtime_sec"] is None
+    assert json.loads(export.report_json)["excluded_rows"] == 3
+
+
+def test_mapped_runtime_validates_each_step_of_scored_rows(tmp_path: Path) -> None:
+    """A positive sum cannot conceal a negative duration."""
+    spec = get_public_score_source("automationbench")
+    assert spec.field_map is not None
+    mapping = replace(spec.field_map, runtime_col="events[].seconds")
+    spec = replace(spec, field_map=mapping)
+    path = tmp_path / "attempts.jsonl"
+    trial = {"task_name": "task", "model": "base", "passed": 1}
+    events = [{"seconds": 10}, {"seconds": -1}]
+    path.write_text(
+        json.dumps(trial) + "\n" + json.dumps(dict(trial, passed=None, events=events))
+    )
+    export = extract_public_scores(spec, path)
+    assert json.loads(export.jsonl)["typical_runtime_sec"] is None
+    assert json.loads(export.report_json)["unscored_rows"] == 1
+    path.write_text(json.dumps(dict(trial, events=events)))
+    with pytest.raises(ValueError, match="runtime"):
+        extract_public_scores(spec, path)
+
+
+def test_mapped_globs_validate_and_count_overlapping_files_once(tmp_path: Path) -> None:
+    """Validate each pattern and deduplicate paths before averaging scores."""
+    spec = get_public_score_source("wildbench")
+    assert spec.field_map is not None
+    with pytest.raises(ValueError, match="file_glob"):
+        replace(spec.field_map, file_glob=("*.json", "../*.json"))
+    mapping = replace(spec.field_map, file_glob=("*.json", "a*.json"))
+    for name, score in (("a", 1), ("b", 10)):
+        row = {"session_id": "s", "model_test": "m", "score": score}
+        (tmp_path / f"{name}.json").write_text(json.dumps([row]))
+    export = extract_public_scores(replace(spec, field_map=mapping), tmp_path)
+    assert json.loads(export.jsonl)["per_model_scores"] == {"m": 0.5}
 
 
 def test_otel_bench_extracts_pass_rate_and_median_runtime(tmp_path: Path) -> None:

@@ -89,6 +89,7 @@ def build_public_score_registry(
 _HARBOR_REVISION = "9e2aebde419579e58d7183136184b0071faac3a3"
 _APPSCI_REVISION = "c3bb5a5c5eb90dfb1e188bee5de93a170144c62c"
 _AUTOMATIONBENCH_REVISION = "4dcfa213b64b1f73a83f25a89aac238cbe431614"
+_BEYOND_PLAIN_MCP_REVISION = "a86e26293ecd98129e6b70757f0b802db5f27729"
 _DEEPSEARCHQA_REVISION = "1a01f157ada5b267cdaa50e134ac936b3ebb13de"
 _ROBO_SWE_REVISION = "bbc22b944fa353cdd5016d044b23b63d2af6329b"
 _HARBOR_TRIAL = (
@@ -104,6 +105,7 @@ _APPSCI_RESULTS = (
     "scripts/paper_plots/data/results_per_trial_sheet_optimization_enabled_runs.csv"
 )
 _AUTOMATIONBENCH_RESULTS = "data/tasks_all.csv"
+_BEYOND_PLAIN_MCP_RESULTS = "traces/confirmatory"
 _DEEPSEARCHQA_RESULTS = "results.jsonl"
 _DEEPSEARCHQA_TASKS = {f"deepsearchqa-{i}": f"dsqa-{i:03d}" for i in range(900)}
 _ROBO_SWE_RESULTS = "results/complete-cycles.csv"
@@ -348,6 +350,13 @@ _BIGCODEBENCH_HARD_TASKS = {
     "bigcodebench_99__kPNZwSk": "bigcodebench_99",
 }
 
+
+def _seeded_task_id(joined: str) -> str | None:
+    """Distinguish trials of the same task in different seeded worlds."""
+    task_id, separator, seed = joined.rpartition("|")
+    return f"test-s{seed}-{task_id}" if separator else None
+
+
 PUBLIC_SCORE_SOURCES = build_public_score_registry(
     (
         PublicScoreSourceSpec(
@@ -406,6 +415,32 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 runtime_unit=RuntimeUnit.SECONDS,
                 task_id_slugify=True,
                 task_id_lowercase=True,
+            ),
+        ),
+        PublicScoreSourceSpec(
+            benchmark="beyond-plain-mcp",
+            adapter_id="hf_github_per_task",
+            source_url=(
+                "https://github.com/abhishek085/mcp-decision-layer/tree/"
+                f"{_BEYOND_PLAIN_MCP_REVISION}/{_BEYOND_PLAIN_MCP_RESULTS}"
+            ),
+            source_revision=_BEYOND_PLAIN_MCP_REVISION,
+            score_unit=ScoreUnit.BINARY_PASS,
+            artifact_path_hint=_BEYOND_PLAIN_MCP_RESULTS,
+            notes="Config C confirmatory trials with summed step durations.",
+            field_map=PublicScoreFieldMap(
+                file_glob=("test_*_core.jsonl", "ext2_*_s345.jsonl"),
+                task_id_col="task_id",
+                task_id_from_col="world_seed",
+                task_id_from_sep="|",
+                task_id_slug=_seeded_task_id,
+                model_col="sut",
+                score_col="metrics.success",
+                eligibility_col="config",
+                eligible_values=frozenset({"C"}),
+                extra_eligibility=(("split", frozenset({"confirmatory"})),),
+                runtime_col="steps[].ms",
+                runtime_unit=RuntimeUnit.MILLISECONDS,
             ),
         ),
         PublicScoreSourceSpec(
