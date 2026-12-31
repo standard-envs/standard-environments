@@ -34,6 +34,8 @@ import { useZeroRankedBenchmarks } from "@/data/search-v2-zero";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { useZeroConnection } from "@/lib/zero-connection";
+import { useZeroReadClient, useZeroReadRevokedAt } from "@/lib/zero-reads";
 
 import { BenchmarkFilters, rankedFacetsToDatasetFacets, useBenchmarkFilters, type BenchmarkFacetOptions } from "./benchmark-filters";
 
@@ -114,10 +116,17 @@ export function BenchmarksIndex() {
   const rankedMode = shouldUseRankedBenchmarkSearch(urlState);
   const advancedFilters = hasAdvancedSearchV2Filters(urlState.filters);
   const hasFilter = hasAnySearchV2Filter(urlState.filters);
-  const ranked = useRankedBenchmarkSearch(identity.userId, urlState, rankedMode);
+  const signedIn = Boolean(identity.userId);
+  const zeroClient = useZeroReadClient();
+  const zeroConnection = useZeroConnection(zeroClient);
+  const zeroRevokedAt = useZeroReadRevokedAt();
+  const zeroConnected =
+    Boolean(zeroClient) &&
+    (zeroConnection.connected || zeroClient?.connection.state.current.name === "connected") &&
+    zeroRevokedAt === undefined;
+  const ranked = useRankedBenchmarkSearch(identity.userId, urlState, rankedMode, signedIn && zeroConnected);
   const fallbackToLegacy = rankedMode && ranked.isUnavailable && !advancedFilters;
   const legacyActive = !rankedMode || fallbackToLegacy;
-  const signedIn = Boolean(identity.userId);
   const zeroRankedActive = signedIn && rankedMode && !fallbackToLegacy && ranked.items.length > 0;
   const zeroRanked = useZeroRankedBenchmarks(
     signedIn ? identity.userId : "",
@@ -160,19 +169,26 @@ export function BenchmarksIndex() {
     [ranked.facets, urlState.filters.domain, urlState.filters.capability],
   );
   const activeFacets = legacyActive ? facets.data : rankedFacets;
+  const facetsAccessFailed =
+    accessFailure(facets.error) ||
+    accessFailure(benchmarks.error) ||
+    ranked.isUnauthorized ||
+    accessFailure(catalog.error);
   const [retainedFacets, setRetainedFacets] = useState<{
     readonly userId: string;
     readonly facets: BenchmarkFacetOptions | undefined;
   }>({ userId: identity.userId, facets: undefined });
   if (
     retainedFacets.userId !== identity.userId ||
-    (!legacyActive && ranked.isUnauthorized && retainedFacets.facets !== undefined)
+    (facetsAccessFailed && retainedFacets.facets !== undefined)
   ) {
     setRetainedFacets({ userId: identity.userId, facets: undefined });
-  } else if (activeFacets && retainedFacets.facets !== activeFacets) {
+  } else if (!facetsAccessFailed && activeFacets && retainedFacets.facets !== activeFacets) {
     setRetainedFacets({ userId: identity.userId, facets: activeFacets });
   }
-  const displayedFacets = activeFacets ?? (retainedFacets.userId === identity.userId ? retainedFacets.facets : undefined);
+  const displayedFacets = facetsAccessFailed
+    ? undefined
+    : (activeFacets ?? (retainedFacets.userId === identity.userId ? retainedFacets.facets : undefined));
   const displayedFacetsLoading = !displayedFacets && (legacyActive ? facets.isPending : ranked.isPending);
   const rankedRows = useMemo(
     /** Hydrate displayed Search v2 hits in strict server relevance order. */

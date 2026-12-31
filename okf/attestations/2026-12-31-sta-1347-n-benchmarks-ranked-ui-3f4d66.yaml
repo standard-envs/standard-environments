@@ -68,3 +68,17 @@
   status: pass
   method: "Read updated catalog-search-index.md:360-395 against search-v2-hooks.ts:121-214, benchmarks-index.tsx:108-295, benchmark-filters.tsx:59-68, and docs_seed/benchmarks.json:8-10."
   details: "PR #5238 round 3: wire useZeroRankedBenchmarks for signed-in ranked /benchmarks display, retain 503 unavailable state across pending refetches, qualify benchmarks-library-ranking for standard browsing, and remove style nested ternaries."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T09:09:09.878426Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:375-405 and rebased docs-authoring.md:115-145 against search-v2-hooks.ts:86-278 and benchmarks-index.tsx:110-205."
+  details: "PR #5238 round 4: rebase onto origin/main bac62e3b60, wire omitDisplayMetrics for signed-in connected unrevoked Zero viewers, and clear retainedFacets on Browse and ranked access failures (PRRT_kwDOT8sw5c7Kywis)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T09:09:09.878426Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:375-405 and rebased docs-authoring.md:115-145 against search-v2-hooks.ts:86-278 and benchmarks-index.tsx:110-205."
+  details: "PR #5238 round 4: rebase onto origin/main bac62e3b60, wire omitDisplayMetrics for signed-in connected unrevoked Zero viewers, and clear retainedFacets on Browse and ranked access failures (PRRT_kwDOT8sw5c7Kywis)."

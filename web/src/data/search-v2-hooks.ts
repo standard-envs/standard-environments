@@ -88,8 +88,9 @@ export function searchV2QueryKey(
   surface: "benchmarks" | "tasks",
   devUserId: string,
   state: RankedUrlState,
+  omitDisplayMetrics = false,
 ) {
-  return ["search-v2", surface, devUserId, state.datasetId ?? "", state.q, state.filters] as const;
+  return ["search-v2", surface, devUserId, state.datasetId ?? "", state.q, state.filters, omitDisplayMetrics] as const;
 }
 
 /** O(1) cursor-recovery state scoped strictly to the currently active query key. */
@@ -105,13 +106,14 @@ function useRankedSearchPages<Hit>(
   devUserId: string,
   state: RankedUrlState,
   enabled: boolean,
+  omitDisplayMetrics: boolean,
   fetcher: (query: RankedTaskSearchQuery, options: RankedSearchOptions) => Promise<RankedPage<Hit>>,
 ): RankedSearchHookResult<Hit> {
   const client = useQueryClient();
   const queryKey = useMemo(
     /** Keep one stable query key identity for this surface, viewer, and filter state. */
-    () => searchV2QueryKey(surface, devUserId, state),
-    [surface, devUserId, state],
+    () => searchV2QueryKey(surface, devUserId, state, omitDisplayMetrics),
+    [surface, devUserId, state, omitDisplayMetrics],
   );
   const keyHash = hashKey(queryKey);
   const requestQuery = useMemo(/** Build client request params from URL state. */ () => toSearchQuery(state), [state]);
@@ -252,14 +254,17 @@ export function useRankedBenchmarkSearch(
   devUserId: string,
   state: RankedUrlState,
   enabled = true,
+  omitDisplayMetrics = false,
 ): RankedSearchHookResult<BenchmarkHit> {
+  const omit = Boolean(devUserId) && omitDisplayMetrics;
   return useRankedSearchPages(
     "benchmarks",
     devUserId,
     state,
     enabled,
+    omit,
     /** Forward ranked query fields to `searchBenchmarks`. */
-    (query: RankedSearchQuery, options) => searchBenchmarks(query, options),
+    (query: RankedSearchQuery, options) => searchBenchmarks(omit ? { ...query, omitDisplayMetrics: true } : query, options),
   );
 }
 
@@ -269,5 +274,5 @@ export function useRankedTaskSearch(
   state: RankedUrlState,
   enabled = true,
 ): RankedSearchHookResult<TaskHit> {
-  return useRankedSearchPages("tasks", devUserId, state, enabled, searchTasks);
+  return useRankedSearchPages("tasks", devUserId, state, enabled, false, searchTasks);
 }

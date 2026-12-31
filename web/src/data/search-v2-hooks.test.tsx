@@ -335,4 +335,33 @@ describe("useRankedBenchmarkSearch and useRankedTaskSearch", () => {
     await waitFor(() => expect(second.result.current.isUnauthorized).toBe(true));
     expect(second.result.current.isUnavailable).toBe(false);
   });
+
+  it("forwards omitDisplayMetrics only for signed-in benchmark callers and separates the cache key", async () => {
+    const search = vi.spyOn(client, "searchBenchmarks")
+      .mockResolvedValueOnce(benchmarkPage(["11111111-1111-4111-8111-111111111111"]))
+      .mockResolvedValueOnce(benchmarkPage(["22222222-2222-4222-8222-222222222222"]))
+      .mockResolvedValueOnce(benchmarkPage(["33333333-3333-4333-8333-333333333333"]));
+    const { Wrapper } = createWrapper();
+    const { result, rerender } = renderHook(
+      /** Toggle omitDisplayMetrics across Zero connect/disconnect and viewer sign-out. */
+      ({ userId, omit }: { userId: string; omit: boolean }) =>
+        useRankedBenchmarkSearch(userId, FINANCE_STATE, true, omit),
+      { initialProps: { userId: "user-1", omit: true }, wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("11111111-1111-4111-8111-111111111111"));
+    expect(search).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ q: "finance", omitDisplayMetrics: true }),
+      expect.any(Object),
+    );
+
+    rerender({ userId: "user-1", omit: false });
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("22222222-2222-4222-8222-222222222222"));
+    expect(search.mock.calls[1]![0]).not.toHaveProperty("omitDisplayMetrics", true);
+
+    rerender({ userId: "", omit: true });
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("33333333-3333-4333-8333-333333333333"));
+    expect(search.mock.calls[2]![0]).not.toHaveProperty("omitDisplayMetrics", true);
+  });
 });

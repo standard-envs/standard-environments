@@ -22,10 +22,21 @@ import { openWithRetainedFailure } from "@/test/retained-failure";
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
 
-const zeroReplica = vi.hoisted(/** Control Zero Library rows, facets, counts, and ranked display without altering REST tests. */ () => ({
+const zeroReplica = vi.hoisted(/** Control Zero Library rows, facets, counts, client connection, and ranked display without altering REST tests. */ () => ({
   list: undefined as ZeroDatasetPublication[] | undefined,
   facets: undefined as ZeroDatasetFacetsSnapshot | undefined,
   facetCounts: undefined as ZeroDatasetFacetCountsSnapshot | undefined,
+  client: undefined as
+    | {
+      readonly connection: {
+        readonly state: {
+          readonly current: { readonly name: string; readonly reason?: unknown };
+          subscribe(listener: (state: { readonly name: string; readonly reason?: unknown }) => void): () => void;
+        };
+      };
+    }
+    | undefined,
+  revokedAt: undefined as number | undefined,
   rankedBenchmarks: undefined as
     | ((viewer: string, hits: readonly searchV2Api.BenchmarkHit[]) => {
       status: "pending" | "unavailable" | "withdrawn" | "live";
@@ -39,7 +50,7 @@ vi.mock("@/data/search-v2-zero", /** Control signed-in Zero ranked benchmark dis
     zeroReplica.rankedBenchmarks ? zeroReplica.rankedBenchmarks(viewer, hits) : { status: "unavailable", items: [] },
 }));
 
-vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks so existing REST tests stay unchanged. */ async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks and client status so existing REST tests stay unchanged. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroDatasets: /** Expose mocked Zero rows to `useDatasets` without a live provider. */ (enabled: boolean) =>
     enabled ? zeroReplica.list : undefined,
@@ -50,6 +61,8 @@ vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks so existing REST te
     _capabilityKey: string | null,
     enabled: boolean,
   ) => (enabled ? zeroReplica.facetCounts : undefined),
+  useZeroReadClient: /** Expose mocked Zero connection client for `omitDisplayMetrics` checks. */ () => zeroReplica.client,
+  useZeroReadRevokedAt: /** Expose mocked Zero revocation timestamp for `omitDisplayMetrics` checks. */ () => zeroReplica.revokedAt,
 }));
 
 /** Render the benchmark index with an inspectable query client. */
@@ -113,6 +126,8 @@ beforeEach(() => {
   zeroReplica.list = undefined;
   zeroReplica.facets = undefined;
   zeroReplica.facetCounts = undefined;
+  zeroReplica.client = undefined;
+  zeroReplica.revokedAt = undefined;
   zeroReplica.rankedBenchmarks = undefined;
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
@@ -1039,6 +1054,127 @@ describe("BenchmarksPage Search v2", () => {
     expect(screen.getByText("No benchmarks match these filters. Try a broader keyword or clear filters.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load more benchmarks" })).not.toBeInTheDocument();
+  });
+
+  it("sends omitDisplayMetrics only when signed in with a connected unrevoked Zero client and refetches metrics on disconnect", async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    let connName = "connected";
+    const listeners = new Set<(state: { readonly name: string; readonly reason?: unknown }) => void>();
+    const fakeClient = {
+      connection: {
+        state: {
+          get current() { return { name: connName }; },
+          subscribe(listener: (state: { readonly name: string; readonly reason?: unknown }) => void) {
+            listeners.add(listener);
+            return () => { listeners.delete(listener); };
+          },
+        },
+      },
+    };
+    zeroReplica.client = fakeClient;
+    zeroReplica.rankedBenchmarks = (_viewer, hits) => connName === "connected"
+      ? {
+        status: "live",
+        items: hits.map((hit) => ({
+          ...hit,
+          empirical_metrics: {
+            source: "internal_ge",
+            model_count: 3,
+            strongest_score: 0.9,
+            weakest_score: 0.7,
+            mean_score: 0.8,
+            difficulty_band: "easy",
+            typical_runtime_sec: 10,
+            scored_task_count: 10,
+            total_task_count: 480,
+          },
+        })),
+      }
+      : { status: "unavailable", items: [] };
+    const search = vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockResolvedValueOnce({
+        items: [{ dataset_id: APEX_AGENTS.id, matching_task_count: 4, visible_member_count: 480, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null }],
+        total: 1,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: null,
+      })
+      .mockResolvedValue({
+        items: [{
+          dataset_id: APEX_AGENTS.id,
+          matching_task_count: 4,
+          visible_member_count: 480,
+          reason: { kind: "exact", fields: ["name"] },
+          empirical_metrics: {
+            source: "internal_ge",
+            model_count: 3,
+            strongest_score: 0.4,
+            weakest_score: 0.1,
+            mean_score: 0.25,
+            difficulty_band: "hard",
+            typical_runtime_sec: 12,
+            scored_task_count: 10,
+            total_task_count: 480,
+          },
+        }],
+        total: 1,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: null,
+      });
+
+    const first = renderPage();
+    expect(await screen.findByText("Empirical: easy")).toBeInTheDocument();
+    expect(search).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ q: "finance", omitDisplayMetrics: true }),
+      expect.any(Object),
+    );
+
+    act(() => {
+      connName = "disconnected";
+      for (const listener of [...listeners]) listener({ name: "disconnected" });
+    });
+    expect(await screen.findByText("Empirical: hard")).toBeInTheDocument();
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(search.mock.calls[1]![0]).not.toHaveProperty("omitDisplayMetrics", true);
+    first.unmount();
+
+    connName = "connected";
+    zeroReplica.revokedAt = 1;
+    const revokedView = renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+    expect(search.mock.calls[2]![0]).not.toHaveProperty("omitDisplayMetrics", true);
+    revokedView.unmount();
+
+    zeroReplica.revokedAt = undefined;
+    identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: "" });
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+    expect(search.mock.calls[3]![0]).not.toHaveProperty("omitDisplayMetrics", true);
+  });
+
+  it("clears retained browse facets when a legacy facet read fails with 401/403", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(datasetApi, "fetchDatasetFacets")
+      .mockResolvedValueOnce({
+        domains: [{ key: "finance_accounting", label: "Finance & Accounting", value: "finance_accounting", benchmark_count: 1 }],
+        capabilities: [],
+        categories: [],
+      })
+      .mockRejectedValueOnce(Object.assign(new Error("Unauthorized"), { status: 401 }));
+
+    const { client } = renderPage();
+    const domain = screen.getByRole("combobox", { name: "Domain" });
+    await waitFor(() => expect(domain).toBeEnabled());
+    await user.click(domain);
+    expect(screen.getByRole("option", { name: /Finance & Accounting/ })).toBeInTheDocument();
+
+    await act(async () => { await client.refetchQueries({ queryKey: ["datasets"] }); });
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Domain and capability options could not be loaded."));
+    expect(screen.queryByRole("option", { name: /Finance & Accounting/ })).not.toBeInTheDocument();
   });
 });
 
