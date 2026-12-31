@@ -6,7 +6,6 @@ import { useMemo, useState } from "react";
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { LivePaused } from "@/components/campaign-board/live-paused";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { WorkspaceHeader } from "@/components/workspace-header";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
 import { campaignFromZero, orderCampaigns, useCampaigns } from "@/data/campaigns-hooks";
 import { sourceHref } from "@/data/run-groups-client";
@@ -179,12 +178,9 @@ export function CampaignsIndex() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <WorkspaceHeader
-        title="Campaigns"
-        description="Public benchmarks people run together, each on their own credential. A campaign fills first, then every pledge launches at once."
-        actions={<Link href={START_HREF} className={buttonVariants({ variant: "primary" })}>Start A Campaign</Link>}
-      />
+      <h1 className="sr-only">Campaigns</h1>
       <div className="mx-auto max-w-6xl p-5">
+        <Link href={START_HREF} className={buttonVariants({ variant: "primary" })}>Start A Campaign</Link>
         {paused ? <LivePaused onRefresh={() => void campaigns.refetch()} refreshing={campaigns.isFetching} /> : null}
         {restError ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">{restError.message}</p>

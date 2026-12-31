@@ -75,15 +75,17 @@ it("owns its scroll container because the app shell clips overflow", /** Verify 
   expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
 });
 
-it("puts its header on the scroll root so the band runs edge to edge", /** Verify the masthead is not nested inside the width-capped content column. */ () => {
+it("opens on the library controls without a second header", /** Keep a page heading for screen readers. */ () => {
   const { container } = renderLibrary();
-  const header = screen.getByRole("heading", { name: "Harnesses" }).closest("header");
-  expect(header?.parentElement).toBe(container.firstElementChild);
+  expect(container.querySelector(".workspace-header")).toBeNull();
+  expect(screen.getByRole("heading", { level: 1, name: "Harnesses" })).toHaveClass("sr-only");
+  expect(screen.getByRole("button", { name: "Library", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "My harnesses" })).toBeVisible();
+  expect(screen.getByRole("searchbox", { name: "Search harnesses" })).toBeVisible();
 });
 
 it("searches a compact harness library and links to source files", /** Check catalog filtering retains matching source links. */ async () => {
   renderLibrary();
-  expect(screen.getByRole("heading", { name: "Harnesses" })).toBeVisible();
   await userEvent.type(
     screen.getByRole("searchbox", { name: "Search harnesses" }),
     "archipelago",

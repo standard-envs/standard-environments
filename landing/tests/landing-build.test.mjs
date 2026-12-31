@@ -60,6 +60,8 @@ test("a configured build renders the consent card on public pages", () => {
   const { document } = parseHTML(readBuilt(site.out, "privacy/index.html"));
   const card = document.querySelector('[data-analytics-consent="GTM-BUILD"]');
   assert.equal(card?.id, "analytics-consent", "the public page is missing its consent card");
+  assert.equal(card.querySelector("h2")?.textContent, "Optional analytics");
+  assert.match(card.querySelector("p").textContent, /Google Analytics measures how you find our public pages\. PostHog records clicks and sessions on selected app pages\./);
   assert.equal(card.querySelector('a[href="/privacy/#site-analytics"]')?.textContent, "Details");
   assert.equal(document.querySelector("[data-analytics-choices]")?.getAttribute("aria-controls"), card.id);
 });

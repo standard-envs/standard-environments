@@ -1,0 +1,72 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:39.075869Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed heading, tab and action passages with the six index views, WorkspaceHeader, AnalyticsChoicesButton and campaign start conditions. Other sections were not reread."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:39.075869Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed heading, tab and action passages with the six index views, WorkspaceHeader, AnalyticsChoicesButton and campaign start conditions. Other sections were not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:39.075869Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed heading, tab and action passages with the six index views, WorkspaceHeader, AnalyticsChoicesButton and campaign start conditions. Other sections were not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:39.075869Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed heading, tab and action passages with the six index views, WorkspaceHeader, AnalyticsChoicesButton and campaign start conditions. Other sections were not reread."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:42.601688Z"
+  kind: reread
+  status: pass
+  method: "Compared the choice and reopening behavior with AnalyticsConsentProvider and Settings, the guide instructions with campaigns.json, and the Community switch and launch actions with CommunityIndex and opensCampaign. Other topics were not verified."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:42.601688Z"
+  kind: reread
+  status: pass
+  method: "Compared the choice and reopening behavior with AnalyticsConsentProvider and Settings, the guide instructions with campaigns.json, and the Community switch and launch actions with CommunityIndex and opensCampaign. Other topics were not verified."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:42.601688Z"
+  kind: reread
+  status: pass
+  method: "Compared the choice and reopening behavior with AnalyticsConsentProvider and Settings, the guide instructions with campaigns.json, and the Community switch and launch actions with CommunityIndex and opensCampaign. Other topics were not verified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:45.969387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for benchmark index, Settings and header references. The diff leaves benchmark detail navigation and Settings panel selection intact. Did not review grading or Task QA behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:32:45.969387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for benchmark index, Settings and header references. The diff leaves benchmark detail navigation and Settings panel selection intact. Did not review grading or Task QA behavior."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:53:20.878763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing build tests, consent, the CLI reference and llms.txt. Compared the added assertions with the built consent card. Did not review packaging, index generation or VM operations."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:53:20.878763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing build tests, consent, the CLI reference and llms.txt. Compared the added assertions with the built consent card. Did not review packaging, index generation or VM operations."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1961"
+  at: "2026-12-30T22:53:20.878763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for landing build tests, consent, the CLI reference and llms.txt. Compared the added assertions with the built consent card. Did not review packaging, index generation or VM operations."

@@ -1,27 +1,10 @@
 "use client";
 
-/**
- * User settings — credentials plus the admin-only sections in `settings-sections.ts`.
- *
- * Thin, like every other host in this app: it fetches, it decides what the
- * viewer may do, and it hands a layout config to `ModuleHost`. Nothing inside
- * the panel is rendered by this file, which is what lets a second settings
- * section arrive as an entry in `settingsLayout` rather than as a rewrite.
- *
- * The identity line in the header is not decoration. Pre-auth there is one
- * principal and a role switcher (D2), and a credential is scoped to whoever
- * the server thinks you are — so "whose vault am I looking at?" has to be on
- * screen, or the first confusing bug report is someone who added a key as one
- * fixture user and looked for it as another. It shows the role label only: the
- * signed-in person's name is set under Profile, and the account id is never printed.
- */
-
 import Link from "next/link";
 
 import { AnalyticsChoicesButton } from "@/components/analytics-consent";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { WorkspaceHeader } from "@/components/workspace-header";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { roleLabel, useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
@@ -149,37 +132,36 @@ export function SettingsSurface({
   }
 
   return (
-    <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
-      <WorkspaceHeader
-        sticky={false}
-        title="Settings"
-        description="Credentials, identity context, and dataset publication controls."
-        actions={<><AnalyticsChoicesButton className="text-xs" /><Chip>{roleLabel(identity.role)}</Chip></>}
-      />
-
-      <nav
-        aria-label="Settings sections"
-        className="flex gap-1 overflow-x-auto border-b border-border bg-panel/75 px-4 py-2 backdrop-blur"
-      >
-        {SETTINGS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>
-          sectionVisibleTo(each.audience, capabilities),
-        ).map((each) => (
-          <Link
-            key={each.id}
-            href={settingsSectionHref(each.id)}
-            data-docs-follow-target={settingsDocsTarget(each.id)}
-            aria-current={current?.id === each.id ? "page" : undefined}
-            className={cn(
-              buttonVariants({
-                variant: current?.id === each.id ? "default" : "ghost",
-                size: "sm",
-              }),
-            )}
-          >
-            {each.label}
-          </Link>
-        ))}
-      </nav>
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr] min-h-0 min-w-0 overflow-clip">
+      <h1 className="sr-only">Settings</h1>
+      <div className="flex min-w-0 items-center gap-3 border-b border-border bg-panel/75 pl-3 pr-4 backdrop-blur">
+        <nav
+          aria-label="Settings sections"
+          className="flex min-w-0 flex-1 gap-1 overflow-x-auto px-1 py-2"
+        >
+          {SETTINGS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>
+            sectionVisibleTo(each.audience, capabilities),
+          ).map((each) => (
+            <Link
+              key={each.id}
+              href={settingsSectionHref(each.id)}
+              data-docs-follow-target={settingsDocsTarget(each.id)}
+              aria-current={current?.id === each.id ? "page" : undefined}
+              className={cn(
+                buttonVariants({
+                  variant: current?.id === each.id ? "default" : "ghost",
+                  size: "sm",
+                }),
+              )}
+            >
+              {each.label}
+            </Link>
+          ))}
+        </nav>
+        <AnalyticsChoicesButton className="shrink-0 text-xs" />
+        {/* Show the active role beside the vault without exposing the account ID. */}
+        <Chip>{roleLabel(identity.role)}</Chip>
+      </div>
 
       <div
         key={current?.id ?? resolvedSection}

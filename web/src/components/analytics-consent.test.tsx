@@ -55,6 +55,7 @@ it("shows no bar, no link and no container when the deployment has no key", () =
 it("asks until someone chooses, with two buttons that look the same, and loads nothing before", async () => {
   open("/docs/quickstart");
   expect(bar()).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Optional analytics" })).toBeVisible();
   expect(google.load).not.toHaveBeenCalled();
   const no = screen.getByRole("button", { name: "No thanks" });
   const yes = screen.getByRole("button", { name: "Allow analytics" });

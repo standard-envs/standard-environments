@@ -58,7 +58,10 @@ describe("SettingsSurface", () => {
     document.cookie = "se_consent=1.deny; Path=/";
     render(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey: null }}><SettingsSurface section="profile" /></AnalyticsConsentProvider>);
     expect(screen.queryByRole("button", { name: "Allow analytics" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Analytics choices" }));
+    const choices = screen.getByRole("button", { name: "Analytics choices" });
+    const sections = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(choices.parentElement).toBe(sections.parentElement);
+    fireEvent.click(choices);
     expect(screen.getByRole("button", { name: "Allow analytics" })).toBeInTheDocument();
     document.cookie = "se_consent=; Max-Age=0; Path=/";
   });
@@ -97,13 +100,17 @@ describe("SettingsSurface", () => {
     expect(screen.getByText("profile controls mounted")).toBeInTheDocument();
   });
 
-  it("heads the page with the role label and no name, never the account id", () => {
+  it("shows the role beside the sections without a masthead, name or account id", () => {
     render(<SettingsSurface section="profile" />);
 
-    const header = screen.getByRole("heading", { name: "Settings" }).closest("header")!;
-    expect(header).toHaveTextContent("contributor");
-    expect(header).not.toHaveTextContent("Dev Contributor");
-    expect(header).not.toHaveTextContent("Unnamed");
+    expect(document.querySelector(".workspace-header")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveClass("sr-only");
+    const sections = screen.getByRole("navigation", { name: "Settings sections" });
+    const role = screen.getByText("contributor");
+    expect(role.parentElement).toBe(sections.parentElement);
+    expect(screen.queryByRole("button", { name: "Analytics choices" })).toBeNull();
+    expect(document.body).not.toHaveTextContent("Dev Contributor");
+    expect(document.body).not.toHaveTextContent("Unnamed");
     expect(document.body).not.toHaveTextContent("dev-contributor");
   });
 

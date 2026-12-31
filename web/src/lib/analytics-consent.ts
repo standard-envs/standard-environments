@@ -4,6 +4,9 @@
  */
 export type ConsentChoice = "allow" | "deny";
 
+export const CONSENT_HEADING = "Optional analytics";
+export const CONSENT_BODY = "With your permission, Google Analytics measures how you find our public pages. PostHog records clicks and sessions on selected app pages. We use this information to fix problems and see which ads work.";
+
 export const CONSENT_COOKIE = "se_consent";
 /** Where the visitor came from, kept after Allow until they sign up (ADR-0116). */
 const SOURCE_COOKIE = "se_source";
