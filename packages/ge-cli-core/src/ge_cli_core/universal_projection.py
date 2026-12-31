@@ -231,6 +231,7 @@ _CALL_ID_KEYS = ("toolCallId", "tool_call_id", "callID", "call_id", "tool_use_id
 _RESULT_KEYS = ("result", "output", "return_value", "partialResult", "observation")
 _USAGE_KEYS = ("usage", "tokens", "token_usage", "aggregateUsage")
 _MODEL_KEYS = ("model", "model_name", "modelName")
+_MODEL_STATE = ("model_name", "model_session", "prior_model_name", "prior_session")
 _SESSION_KEYS = ("session_id", "sessionId", "sessionID", "conversation_id")
 _KIND_KEYS = ("type", "event", "method", "kind", "subtype")
 _NEST_KEYS = ("event", "params", "payload", "step_update", "part", "data", "item")
@@ -505,10 +506,14 @@ class UniversalProjector:
         self.committed_usage: dict[str, int] | None = None
         self.unemitted_usage: dict[str, int] = {}
         self.committed_model_name: str | None = None
-        self.cursor_model_name: str | None = None
         self.unemitted_model_name: str | None = None
         self.committed_session: str | None = None  # hashed, as named by the usage
         self.unemitted_session: str | None = None
+        self.model_session: str | None = None  # named model_name, if a record did
+        # The last other named session, so two sessions can take turns.
+        self.prior_model_name: str | None = None
+        self.prior_session: str | None = None
+        self.cursor_models = self._models()
         self.unemitted_split = False  # one turn mixes two sessions' prices
         # A replaced file's complete call, held until a record names its model.
         self.replaced_usage: dict[str, int] | None = None
@@ -561,14 +566,14 @@ class UniversalProjector:
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
-        """Keep the model at the cursor even when the next turn is still pending."""
-        before = self.model_name
+        """Keep the models at the cursor even when the next turn is still pending."""
+        before = self._models()
         was_pending = self.has_pending
         steps = self._project_line(line)
         if not self.has_pending:
-            self.cursor_model_name = self.model_name
+            self.cursor_models = self._models()
         elif steps or not was_pending:
-            self.cursor_model_name = before
+            self.cursor_models = before
         return steps
 
     def _project_line(self, line: str) -> list[dict[str, Any]]:
@@ -608,11 +613,15 @@ class UniversalProjector:
             return True
         return not self.pending_unanswered_call_ids
 
+    def _models(self) -> dict[str, str | None]:
+        """Read the named models a checkpoint saves."""
+        return {key: getattr(self, key) for key in _MODEL_STATE}
+
     def export_state(self) -> dict[str, Any]:
         """Checkpoint only the usage whose records will not replay."""
         return dict(
             total_tokens=self.committed_tokens,
-            model_name=self.cursor_model_name if self.has_pending else self.model_name,
+            **(self.cursor_models if self.has_pending else self._models()),
             committed_model_name=self.committed_model_name,
             committed_usage=self.committed_usage,
             committed_session=self.committed_session,
@@ -625,7 +634,9 @@ class UniversalProjector:
     def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
         """Restore the prior price and the last counters still available to price."""
         self.total_tokens = state.get("total_tokens")
-        self.cursor_model_name = self.model_name = state.get("model_name")
+        for key in _MODEL_STATE:
+            setattr(self, key, state.get(key))
+        self.cursor_models = self._models()
         self.committed_model_name = state.get("committed_model_name", self.model_name)
         self.carried_cost_usd = state.get(
             "carried_cost_usd", state.get("estimated_cost_usd")
@@ -663,6 +674,15 @@ class UniversalProjector:
         self.replaced_usage = usage
         self.replaced_session = self.committed_session
         self.committed_usage = None
+
+    def _name_model(self, model: str | None, session: str | None) -> None:
+        """Make a session's model current and keep the last other named session's."""
+        if session is None:
+            self.prior_model_name = self.prior_session = None
+        elif self.model_session not in (None, session):
+            self.prior_model_name = self.model_name
+            self.prior_session = self.model_session
+        self.model_name, self.model_session = model, session
 
     def _learn_model(self, model: str, session: str | None) -> None:
         """Give an earlier call its model when one record names it and the session."""
@@ -794,8 +814,9 @@ class UniversalProjector:
         """Fold one parsed event into the turn: model, version, usage, text, calls and
         results."""
         if event.model:
-            self.model_name = event.model
-            self._learn_model(event.model, session_digest(event.session))
+            named = session_digest(event.session)
+            self._name_model(event.model, named)
+            self._learn_model(event.model, named)
         if event.version:
             self.agent_version = event.version
         if event.usage is not None:
@@ -898,12 +919,17 @@ class UniversalProjector:
     def _add_usage(self, usage: dict[str, Any], session: str | None) -> None:
         """Keep an event's usage for its step and add its numeric fields to the run's
         totals."""
+        if session and session == self.prior_session:
+            self._name_model(self.prior_model_name, session)
+        # Another session's model does not price a named call.
+        owned = session is None or self.model_session in (None, session)
+        model = self.model_name if owned else None
         # Two sessions in one turn price together only when complete on one model.
         mixed = bool(self.unemitted_usage) and session != self.unemitted_session
         if mixed and not (
             usage.keys() & self.unemitted_usage.keys() >= _PRICED_COUNTS
-            and self.model_name
-            and self.model_name == self.unemitted_model_name
+            and model
+            and model == self.unemitted_model_name
         ):
             self.unemitted_split = True
         self.unemitted_session = None if mixed else session
@@ -911,7 +937,7 @@ class UniversalProjector:
         total = self.total_usage or {}
         # Keep the full diagnostic totals separate from the fixed pricing fields.
         if self.unemitted_model_name or not (session and self.unemitted_usage):
-            self.unemitted_model_name = self.model_name
+            self.unemitted_model_name = model
         for key, value in usage.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue

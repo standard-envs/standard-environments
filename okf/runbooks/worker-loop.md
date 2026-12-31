@@ -313,9 +313,14 @@ unpriced group, the cost stays unknown. Usage that does not qualify leaves the
 cost unknown at the replacement, including two or more groups without a model;
 each turn's usage is one group (STA-1951).
 
-Within one file, a call that names its session takes a late model only from
-such a record. Partial counts of two named sessions are never paired. The
-session ID comes from the `session` path on the harness's `EventShape`
+A call that names its session is priced on the model that session named, or on
+the current model when no session named it, such as the one from the run's
+settings. Any other named call is unpriced until a record names both its session
+and its model, and a second unpriced group before that record leaves the cost
+unknown. The worker keeps the models of the last two named sessions, so two
+sessions can take turns; a third replaces the older one. A model record with no
+session name applies to every session until another record names one. Partial
+counts of two named sessions are never paired. The session ID comes from the `session` path on the harness's `EventShape`
 (Antigravity CLI), or from `session_id`, `sessionId`, `sessionID` or
 `conversation_id` for a harness without a row. The other rows declare no path,
 so their unpriced usage leaves the cost unknown at a replacement.

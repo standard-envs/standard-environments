@@ -43,10 +43,11 @@ _CUMULATIVE = ("rollout", "codex", "claude-code", "grok-build")
 
 
 def _price(model: str | None, usage: dict[str, Any]) -> float | None:
-    """Charge one cent per token for complete counts on the known model."""
-    if model != "priced" or not {"input_tokens", "output_tokens"} <= usage.keys():
+    """Charge complete counts one cent per token, or ten on the dear model."""
+    cents = {"priced": 1, "dear": 10}.get(model or "")
+    if cents is None or not {"input_tokens", "output_tokens"} <= usage.keys():
         return None
-    return (usage["input_tokens"] + usage["output_tokens"]) / 100
+    return (usage["input_tokens"] + usage["output_tokens"]) * cents / 100
 
 
 def _publisher() -> LiveTrialPublisher:
@@ -1214,6 +1215,9 @@ def test_one_file_keeps_named_sessions_apart(
         ("replaced_usage", {"input_tokens": 80, "output_tokens": True}),
         ("replaced_session", "private-a"),
         ("committed_session", 7),
+        ("model_session", "b"),
+        ("prior_session", "a"),
+        ("prior_model_name", 7),
     ],
 )
 def test_damaged_waiting_call_stays_unknown(
@@ -1223,7 +1227,8 @@ def test_damaged_waiting_call_stays_unknown(
     kind = "antigravity-cli"
     path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
     _published(tmp_path, kind, _publisher())
-    _rotate(path, _named(kind, "b", _usage(20), "priced"))
+    models = _named(kind, "c", None, "priced") if "prior" in field else ""
+    _rotate(path, models + _named(kind, "b", _usage(20), "priced"))
     _published(tmp_path, kind, _publisher())
     checkpoint = tmp_path / ".ge-live/usage-state.json"
     data = json.loads(checkpoint.read_bytes())
@@ -1239,16 +1244,17 @@ def test_damaged_waiting_call_stays_unknown(
 
 @pytest.mark.parametrize("kind", _NAMED_FILES)
 @pytest.mark.parametrize("together", [False, True])
+@pytest.mark.parametrize("other", ["b", None])
 @pytest.mark.parametrize("later", [None, "a", "b"])
 def test_one_session_never_borrows_anothers_model(
-    tmp_path: Path, kind: str, together: bool, later: str | None
+    tmp_path: Path, kind: str, together: bool, other: str | None, later: str | None
 ) -> None:
-    """Session b's model leaves session a's call unpriced until a names its own."""
+    """Another record's model leaves session a's call unpriced until a names its own."""
     path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
     if not together:
         assert _published(tmp_path, kind, _publisher()) == (80, None)
     if later != "b":
-        _append(path, _named(kind, "b", None, "priced"))
+        _append(path, _named(kind, other, None, "priced"))
     if later:
         model = "priced" if later == "b" else None
         _append(path, _named(kind, later, _usage(20), model))
@@ -1257,3 +1263,115 @@ def test_one_session_never_borrows_anothers_model(
     assert _published(tmp_path, kind, _publisher()) == (80, None)
     _append(path, _named(kind, "a", None, "priced"))
     assert _published(tmp_path, kind, _publisher()) == (80, 0.8)
+
+
+_Row = tuple[str | None, int | None, str | None]  # session, tokens, model
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize(
+    ("old", "rows", "cost"),
+    [
+        # A waiting call's proof leaves both sessions on their own models.
+        (
+            ("a", 10, None),
+            [("b", 10, "dear"), ("a", None, "priced"), ("b", 20, None)],
+            3.1,
+        ),
+        (
+            ("a", 10, None),
+            [("b", 10, "dear"), ("a", None, "priced"), ("a", 20, None)],
+            1.3,
+        ),
+        # A call waits for its own session's late model.
+        (None, [("a", 10, "priced"), ("b", 10, None), ("b", None, "dear")], 1.1),
+        (("a", 10, "priced"), [("b", 10, None), ("b", None, "dear")], 1.1),
+        (None, [("a", 10, "priced"), ("b", 10, None)], None),
+        # Two sessions can take turns; a third takes the older one's place.
+        (
+            None,
+            [("a", 10, "priced"), ("b", 10, "dear"), ("a", 10, None), ("b", 10, None)],
+            2.2,
+        ),
+        (
+            None,
+            [
+                ("a", 10, "priced"),
+                ("b", 10, "dear"),
+                ("c", 10, "dear"),
+                ("a", 10, None),
+            ],
+            None,
+        ),
+        # A model named by no session applies to every session.
+        (None, [(None, None, "priced"), ("b", 10, None)], 0.1),
+        (
+            None,
+            [
+                ("a", 10, "priced"),
+                ("b", 10, "dear"),
+                (None, None, "dear"),
+                ("a", 10, None),
+            ],
+            2.1,
+        ),
+    ],
+)
+def test_each_named_session_keeps_its_own_model(
+    tmp_path: Path,
+    kind: str,
+    restart: bool,
+    old: _Row | None,
+    rows: list[_Row],
+    cost: float | None,
+) -> None:
+    """A named call is priced on the model its own session named."""
+    bodies = [_named(kind, sid, _usage(n) if n else None, m) for sid, n, m in rows]
+    path = _log(tmp_path, kind, "")
+    pub = _publisher()
+    if old:
+        _append(path, _named(kind, old[0], _usage(old[1] or 0), old[2]))
+        _published(tmp_path, kind, pub)
+        _rotate(path, "")
+    for body in bodies:
+        _append(path, body)
+        if restart:
+            pub = _publisher()
+        shown = pub.publish(tmp_path, job_id=_JOB, agent_name=kind)
+    assert shown.estimated_cost_usd == (cost and pytest.approx(cost))
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_pending_turn_replays_on_the_models_before_it(
+    tmp_path: Path, restart: bool
+) -> None:
+    """Models named during an open turn do not change its price on a replay."""
+    kind = "qwen-coder"
+    ask = {"type": "user", "message": {"role": "user", "content": "next"}}
+    use = {"type": "tool_use", "id": "t", "name": "run", "input": {}}
+    message = {"role": "assistant", "usage": _usage(10), "content": [use]}
+    call = {"type": "assistant", "session_id": "a", "message": message}
+    models = _named(kind, "b", None, "dear") + _named(kind, "c", None, "dear")
+    first = _named(kind, "a", _usage(10), "priced") + _events(ask)
+    path = _log(tmp_path, kind, first + _events(call) + models)
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (10, 0.1)
+    if restart:
+        pub = _publisher()
+    result = {"type": "tool_result", "tool_use_id": "t", "content": "done"}
+    turn = {"type": "user", "message": {"role": "user", "content": [result]}}
+    _append(path, _events(turn) + _named(kind, "c", _usage(10)))
+    assert _published(tmp_path, kind, pub) == (30, pytest.approx(1.2))
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+def test_a_step_shows_its_own_sessions_model(tmp_path: Path, kind: str) -> None:
+    """A call from the earlier session is labeled with that session's model."""
+    path = _log(tmp_path, kind, "")
+    pub = _publisher()
+    for sid, model in [("a", "priced"), ("b", "dear"), ("a", None)]:
+        _append(path, _named(kind, sid, _usage(10), model))
+        _published(tmp_path, kind, pub)
+    models = [step.get("model_name") for step in read_steps(tmp_path)]
+    assert models == ["priced", "dear", "priced"]

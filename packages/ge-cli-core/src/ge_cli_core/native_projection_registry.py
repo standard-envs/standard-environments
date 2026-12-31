@@ -32,11 +32,22 @@ def _valid_usage_field(key: str, value: Any) -> bool:
             return value is None or (type(value) is int and value >= 0)
         case "active_cost_usd" | "sealed_cost_usd" | "carried_cost_usd":
             return value is None or clean_cost(value) is not None
-        case "model_name" | "active_model_name" | "committed_model_name":
+        case (
+            "model_name"
+            | "active_model_name"
+            | "committed_model_name"
+            | "prior_model_name"
+        ):
             return value is None or (
                 isinstance(value, str) and not re.search(r"[\ud800-\udfff]", value)
             )
-        case "active_id" | "committed_session" | "replaced_session":
+        case (
+            "active_id"
+            | "committed_session"
+            | "replaced_session"
+            | "model_session"
+            | "prior_session"
+        ):
             return value is None or (
                 isinstance(value, str)
                 and re.fullmatch("[0-9a-f]{64}", value) is not None
