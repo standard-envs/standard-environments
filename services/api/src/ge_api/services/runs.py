@@ -349,6 +349,8 @@ async def trial_grade_summaries(
         .outerjoin(Task, Task.task_id == Trial.task_id)
         .where(Trial.trial_id == ids)
     ):
+        # Public benchmark groups split unproven trials before choosing a fallback
+        # best grade. The individual trial still shows its team reward.
         agents[trial_id] = TEAM_HARNESS if team else agent
         grade_statuses[trial_id] = grade_status
         tasks[trial_id] = task_id

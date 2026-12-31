@@ -216,6 +216,8 @@ function trialSubset(run: Run, trialIds: string[], individual: boolean): Run {
   const trialRewards = Object.fromEntries(trialIds.map((id) => [id, run.trialRewards?.[id] ?? null]));
   return {
     ...run, trialIds, trialRewards, individualTrials: individual ? trialIds : [],
+    model: null, agent: null, reasoningEfforts: [], modelQuantization: undefined,
+    modelSampling: undefined, modelReasoning: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined,
     reward: null, humanPreference: undefined, evaluationConfigurations: configs,
     evaluationConfigurationUnresolvedCount: digests.filter((digest) => !configs.some((c) => c.digest === digest)).length,
   };

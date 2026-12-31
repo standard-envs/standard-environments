@@ -663,7 +663,9 @@ its model, harness and reasoning instead. On every lane, **Show all graded runs*
 A team trial without [public scoring proof](../architectures/run-outcome-classification.md#team-scoring)
 gets its own row without pass@k. It has no effect on the group's trial count, best grade or
 pass@k. When a run splits, the page checks the configurations of the remaining visible trials
-to decide whether they belong with other runs. Even when the group lacks a stored total,
+to decide whether they belong with other runs. Each split row uses its own configurations
+for model, harness and reasoning. Without one, those cells show dashes.
+Even when the group lacks a stored total,
 its best grade comes from the remaining trials. Details, trial links, votes, selection, task contents, files, the Queued line and a run's token breakdown stay
 in the app. Each `leaderboard` row carries its tokens per round split into input, cached and output (2026-11-14), which
 the page does not draw yet, and no reasoning tokens, since a leaderboard row's usage (`LeaderboardRoundUsage`) records none. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run

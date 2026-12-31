@@ -1841,6 +1841,7 @@ def evaluate_configuration(
     if team_seat_doc is not None:
         judge["team_public"] = (
             launch is not None
+            and not package
             and not exposed
             and not judge_isolation_unproven
             and not judge_unknown

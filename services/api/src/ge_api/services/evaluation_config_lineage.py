@@ -86,16 +86,6 @@ async def package_credential_sources(
     gateway: Mapping[UUID, CredentialSource] | None = None,
 ) -> dict[UUID, CredentialSource]:
     """Classify package funding from saved launch bindings and frozen routes."""
-    sources, _ = await _package_bindings(session, jobs, gateway)
-    return sources
-
-
-async def _package_bindings(
-    session: AsyncSession,
-    jobs: Mapping[UUID, Mapping[str, Any]],
-    gateway: Mapping[UUID, CredentialSource] | None = None,
-) -> tuple[dict[UUID, CredentialSource], set[UUID]]:
-    """Resolve funding and flag unrestricted or unverified launcher keys."""
     picks: dict[UUID, set[tuple[UUID, UUID]]] = {}
     routes = dict(gateway or {})
     if jobs and gateway is None:
@@ -131,7 +121,6 @@ async def _package_bindings(
             routes[job_id] = CredentialSource.BYO_API_KEY
     bindings = set().union(*picks.values())
     kinds = {}
-    exposed = set()
     if bindings:
         model_providers = {row.credential_provider for row in MODEL_PROVIDERS.values()}
         rows = await session.execute(
@@ -149,15 +138,10 @@ async def _package_bindings(
             )
         )
         for job_id, key, kind, provider in rows.all():
-            # Neither a native model login nor an unrestricted proxy key in the
-            # launcher's environment enforces a seat's model.
-            if kind == CredentialKind.API_PROXY or provider in model_providers:
-                exposed.add(job_id)
             kinds[job_id, key] = kind if provider in model_providers else None
     sources = {}
     for job_id, keys in picks.items():
         if keys - kinds.keys():
-            exposed.add(job_id)
             sources[job_id] = CredentialSource.UNKNOWN
             continue
         tiers = {
@@ -179,34 +163,23 @@ async def _package_bindings(
             ),
             CredentialSource.UNKNOWN,
         )
-    return sources, exposed
+    return sources
 
 
-def _granted_models(
-    launch: Mapping[str, Any] | None,
-    seats: Sequence[JobTeamSeat],
-    judges: set[str],
-) -> dict[str, str]:
-    """Keep only fully mediated grants, checking both graders against every key."""
+def _granted_models(seats: Sequence[JobTeamSeat], judges: set[str]) -> dict[str, str]:
+    """Check frozen hosted grants against both judges' logins."""
     from ge_api.services.api_proxy import validate_team_proxy_binding
 
-    grants = {}
-    if launch is not None:
-        for name, pick in (launch.get("gateway_seats") or {}).items():
-            if not pick.get("credential_id"):
-                return {}
-            grants[name] = (pick["credential_id"], pick.get("binding"))
-    else:
-        for seat in seats:
-            if grant := seat.grant:
-                grants[seat.seat_name] = (str(grant.credential_id), grant.binding)
     models = {}
-    for name, (key, binding) in grants.items():
+    for seat in seats:
+        if not (grant := seat.grant):
+            continue
+        name, key, binding = seat.seat_name, str(grant.credential_id), grant.binding
         if key in judges or not binding or not binding.get("model"):
             return {}
         if binding.get("route") == "byok":
             models[name] = binding["model"]
-        elif launch is None and binding.get("route") == "proxy":
+        elif binding.get("route") == "proxy":
             try:
                 _, _, models[name], _ = validate_team_proxy_binding(binding)
             except CredentialShapeRejected:
@@ -258,47 +231,21 @@ async def team_scoring(
             judges[job_id] = str(judge_id)
         if (launch := package_launch(config)) is not None:
             launches[job_id] = launch
-    funding, unsafe_jobs = await _package_bindings(session, launches)
-    # A launcher can read a raw login under any name. Grading also writes its
-    # validated judge settings as plain text, even when the grader runs separately.
-    selectors = {
-        key: start_sh_judge_env(launch, {}) for key, launch in launches.items()
-    }
+    funding = await package_credential_sources(session, launches)
     evidence = {}
     for job, agent in agent_jobs.items():
         if agent not in separate or job not in separate:
             continue
         pair = {job, agent}
         judge_ids = {judges[key] for key in pair if key in judges}
-        exposed = (
-            not separate[job]
-            or bool(pair & unsafe_jobs)
-            or any(
-                entry.get("credential") in judge_ids
-                or (
-                    bool(entry.get("value"))
-                    and entry["value"] != selectors[key].get(name)
-                )
-                or (
-                    name.startswith(JUDGE_ENV_PREFIX)
-                    and entry.get("credential") is not None
-                )
-                for key in pair
-                for name, entry in (launches.get(key, {}).get("env") or {}).items()
-            )
-            or any(
-                # start_sh_picks removes gateway seat logins from the launcher env.
-                grant["credential_id"] in judge_ids
-                for key in pair
-                for grant in (launches.get(key, {}).get("gateway_seats") or {}).values()
-            )
-        )
+        # A package can use its own logins even when it also has gateway seats.
+        hosted = pair.isdisjoint(launches)
         evidence[job] = TeamScoring(
             package_source=funding.get(agent),
-            selectors=selectors.get(job, {}),
-            public_models={}
-            if exposed
-            else _granted_models(launches.get(agent), seats.get(agent, ()), judge_ids),
+            selectors=start_sh_judge_env(launches.get(job), {}),
+            public_models=_granted_models(seats.get(agent, ()), judge_ids)
+            if hosted and separate[job]
+            else {},
         )
     return evidence
 

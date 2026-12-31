@@ -532,7 +532,7 @@ async def test_unproven_trials_stay_individual_even_in_a_mixed_run(
     """The raw 1.0 stays in history without winning the pooled grade or pass@k."""
     from unittest.mock import AsyncMock
 
-    from test_package_team_scoring import _payload
+    from test_team_ingest_and_rubrics import _team_payload
 
     from ge_api.schemas import RunRead
     from ge_api.services import run_totals
@@ -543,20 +543,21 @@ async def test_unproven_trials_stay_individual_even_in_a_mixed_run(
     model = "anthropic/claude-haiku-5-5"
     lead = {"cli": "claude", "model": model}
     seats = {"lead": lead}
-    source = CredentialSource.BYO_API_KEY
     qualified = evaluate_configuration(
-        _payload(SECOND, model),
+        _team_payload(trial_id=SECOND, seats=seats),
         team_seats=seats,
-        team_scoring=TeamScoring(source, {}, {"lead": model}),
+        team_scoring=TeamScoring(None, {}, {"lead": model}),
+        credential_source=CredentialSource.BYO_API_KEY,
     )
     assert isinstance(qualified, tuple)
     record, digest = qualified
     config = public_evaluation_configuration(digest, record)
     assert config is not None
     raw = evaluate_configuration(
-        _payload(FIRST, model),
+        _team_payload(trial_id=FIRST, seats=seats),
         team_seats=seats | ({"helper": lead} if excluded == "extra-seat" else {}),
-        team_scoring=TeamScoring(source, {}, {}),
+        team_scoring=TeamScoring(None, {}, {}),
+        credential_source=CredentialSource.BYO_API_KEY,
     )
     assert isinstance(raw, tuple)
     other, stamp = raw if excluded != "unresolved" else (None, None)
@@ -611,6 +612,9 @@ async def test_unproven_trials_stay_individual_even_in_a_mixed_run(
     individual = next(g.members[0] for g in groups if g.members[0].trial_ids == [FIRST])
     assert individual.evaluation_configurations == ([rejected] if rejected else [])
     assert individual.evaluation_configuration_unresolved_count == int(rejected is None)
+    if rejected is None:
+        split = next(row for row in rows if not row.grouped)
+        assert (split.model, split.harness, split.reasoning) == ("—", "—", "—")
 
 
 async def test_public_run_chunk_requires_proof_before_tallying(

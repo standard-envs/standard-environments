@@ -181,6 +181,25 @@ it.each(["Zero", "REST"])("keeps unproven trials individually reachable alongsid
   }
 });
 
+it("keeps sibling targets off an unresolved trial split from a mixed job", async () => {
+  const mixed = publicRow(1, {
+    [TRIALS[0]]: { ...outcome(true), eligible: false, individual: true, configuration: null },
+    [TRIALS[1]]: { ...outcome(false), reward: 0.4 },
+  });
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([{ ...mixed, row: {
+    ...mixed.row as object, evaluation_configuration_unresolved_count: 1,
+    models: ["openai/gpt-5.4"], agents: ["codex"], reasoning_efforts: ["high"],
+  } }]);
+  setup();
+  const table = within(await screen.findByRole("table", { name: "Graded runs" }));
+  const unresolved = table.getByText("1.00").closest("tr")!;
+  const resolved = table.getByText("0.40").closest("tr")!;
+  for (const label of ["gpt-5.4", "codex", "high"]) {
+    expect(unresolved).not.toHaveTextContent(label);
+    expect(resolved).toHaveTextContent(label);
+  }
+});
+
 it("does not regroup individual grades when the family has no eligible total", async () => {
   const individual = { ...outcome(true), eligible: false, individual: true };
   vi.mocked(useZeroRunsByFamily).mockReturnValue([

@@ -2964,9 +2964,9 @@ team scoring rule to its configuration totals on every lane. A visible team grad
 without proof stays separate even when its job also has qualifying trials.
 The signed-in task history keeps the per-viewer totals above.
 
-When that strict identity is unresolved, the table still shows
-the configured model, harness, and registry-validated configured reasoning effort;
-it does not relabel those independently known agent fields as unresolved.
+A split row takes its model, harness and reasoning from its own configurations.
+Without one, those cells show dashes. An unsplit run with unresolved identity
+still shows its configured model, harness and registry-validated reasoning effort.
 
 Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained

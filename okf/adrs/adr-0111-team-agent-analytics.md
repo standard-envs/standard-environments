@@ -80,8 +80,8 @@ they were.
    carry `launcher: "package"` in `agent_options`. The package agent class and, for a package
    environment, its class and container retention settings distinguish setups with the same seats.
    The lineup scores the trial's net `reward`. Private custom benchmarks accept any login.
-   Dataset and live published boards apply the [model and judge checks](adr-0098-launch-from-a-packages-start-sh.md)
-   before numbering rounds.
+   Dataset boards, live published benchmarks and campaigns require a hosted team that
+   passes the [model and judge checks](../architectures/run-outcome-classification.md#team-scoring).
 3. **Labels are open.** A member may declare any flat map of text labels, such as `rung = "HIGH"`. Labels
    group and filter; they are no part of a lineup's identity, as `role` is not.
 4. **Seat and step metrics are extracted off the ingest path.** The event-driven `display_preparation`

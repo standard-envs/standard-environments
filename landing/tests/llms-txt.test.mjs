@@ -39,7 +39,8 @@ test("renderLlmsTxt lists setup once and renders public guide entries dynamicall
   assert.ok(text.includes("- [Example Guide](https://dev.standardenvs.com/docs/example-guide): Example description."));
   assert.ok(text.includes("The catalog lists 306 open benchmarks (as of the latest site build)."));
   assert.match(text, /Use My benchmarks to create a private suite/);
-  assert.match(text, /leave plain text values empty except for validated judge, model, and effort settings/);
+  assert.match(text, /Package teams launched with start[.]sh count on private custom benchmarks/);
+  assert.match(text, /Dataset boards, live published benchmarks, and campaigns require hosted teams/);
   assert.doesNotMatch(text, /Author tasks in the browser/);
   assert.ok(text.includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
   assert.ok(text.includes("[Blog](https://standardenvs.com/blog/)"));

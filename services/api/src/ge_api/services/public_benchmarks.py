@@ -465,6 +465,14 @@ def _run_subset(read: RunRead, trials: list[UUID], totals: TaskRunTotals) -> Run
         update={
             "trial_ids": trials,
             "best_reward": None,
+            "models": [],
+            "agents": [],
+            "reasoning_efforts": [],
+            "model_quantization": None,
+            "model_reasoning": None,
+            "model_sampling": None,
+            "model_load_settings": {},
+            "model_parallel_slots": None,
             "evaluation_configurations": list(configs.values()),
             "evaluation_configuration_unresolved_count": unresolved,
         }

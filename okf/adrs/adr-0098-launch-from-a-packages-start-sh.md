@@ -289,16 +289,15 @@ its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes th
 are stored as they started. A grading takes the plan of the run it grades. A job that names no one
 stored version, or whose version cannot be read, gets no plan and shows none.
 
-[STA-1946](https://linear.app/standard-environments/issue/STA-1946) sets the same scoring rule
-for package and platform teams. A private custom benchmark counts one net reward per eligible
-lineup trial with any login, even when the launcher grades the run or shares the judge's login.
-This lets the owner compare runs made with their own credentials.
+A private custom benchmark counts one net reward per eligible lineup trial for both
+package and hosted teams ([STA-1946](https://linear.app/standard-environments/issue/STA-1946)).
+Any login can count, even when the launcher grades the run or shares the judge's login.
 
-On a dataset or live published benchmark the launcher must have a separate grade and a grant
-locked to each model seat's exact model. A raw login lets package code choose another model.
-A replacement grade can supply the separate grader, but both judges' credentials must have
-stayed out of the launcher's reach. See [team scoring](../architectures/run-outcome-classification.md#team-scoring)
-for the grant and setup checks from [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
+Teams launched by `start.sh` do not rank on dataset boards, live published benchmarks
+or campaigns. Even with gateway seats and a separate regrade, the launcher can use
+another login. Those boards require a hosted team with model-locked seat grants and
+a separate grader. See [team scoring](../architectures/run-outcome-classification.md#team-scoring)
+for the checks from [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
 
 What the launcher leaves behind is what any team run leaves: the same files, in the same
 places, read by the same code (`team_evidence.py`). Only the writer differs, since the

@@ -3245,9 +3245,11 @@ retained result. A bare `team-harness` result cannot supply a plan. Ingest check
 evidence before deciding whether a regrade or replay has a complete cost.
 
 For a platform-run team, `team_scoring` checks that both the agent and grading jobs use
-Temporal. A regrade follows `source_agent_job_id`. An imported `start_sh` cannot prove
-a platform launch. Ingest, `evaluation-config-backfill` and the worker use `_package_bindings`
-for package funding. The grading job's selectors take precedence over launcher defaults.
+Temporal. Ingest looks up the seats and grants on `source_agent_job_id` or, for a retry
+without that field, on the parent trial's job when available. Backfill requires an explicit
+source job for a retry. An imported `start_sh` cannot prove a platform launch. Ingest,
+`evaluation-config-backfill` and the worker use `package_credential_sources` for package
+funding. The grading job's selectors take precedence over launcher defaults.
 
 On a private custom benchmark, a verified launch keeps its setup with any login, unknown
 funding, a shared judge login or an in-place grade. The roster, agent, environment,
@@ -3262,20 +3264,16 @@ The rule uses `public_task_trial_clause`, so it leaves private trials and import
 comparisons alone. See [stored run rows](run-submission.md) for the reader keys.
 
 Dataset boards (including creator views), live published benchmarks and campaigns require
-`judge.team_public` to be true for a team. The grade must run separately. The agent job
-must have a grant for each non-scripted seat, at least one such seat and no extra grants.
-Seat names and models must match exactly. The server checks saved gateway bindings for
-package seats and frozen grants for platform seats, including validated single-model
-proxy routes. A raw model login, unrestricted proxy key or unverified saved key in either
-launcher's environment disqualifies the grade. An address alone supplies no model key.
+`judge.team_public` to be true for a team. A package team cannot qualify, even after a
+separate regrade. Both the agent and grading jobs must use hosted execution without
+`start.sh`, and the current grade must run separately.
 
-Neither launcher's environment nor its gateway seats may use either judge's login,
-even for an address. A saved credential under `JUDGE_ENV_*` disqualifies the grade.
-In either launcher's environment, each nonempty plain value must match the name and
-value of a judge setting validated by `start_sh_judge_env` for that launch. Other text
-can carry an unrestricted key under any name. The judge checks must establish isolation
-and any required judge funding. A separate replacement can qualify after an in-place
-grade if those checks pass.
+The agent job must have at least one non-scripted seat. Its frozen grants must match
+the names and exact models of the non-scripted seats, with no extra grants.
+The server accepts `byok` bindings and validated single-model proxy routes. No seat
+may use the original or replacement judge's login. The judge checks must establish
+isolation and any required judge funding. A hosted team's separate replacement can
+qualify after an in-place grade if these checks pass.
 
 The flag belongs to the grade. Round identity, judge grouping and API output omit it.
 The public scoring query, Runs grade summaries and backfill recognize recorded seats,

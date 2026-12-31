@@ -226,3 +226,33 @@
   kind: reread
   status: pass
   method: "Compared the edited task history, stored outcome and totals passages with run_totals._groupable, task_run_totals, the by-tasks route, run_list_rows._readers and calculate_runs, runs.byFamily, familyTotals and completedRunGroups. Checked the private benchmark exception in leaderboard_groups."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."

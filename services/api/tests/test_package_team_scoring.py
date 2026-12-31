@@ -60,6 +60,7 @@ async def _project(
     """Exercise the real scoring writes with a retained package job and one seat."""
     job_id, trial_id, agent_key, judge, replacement = (uuid4() for _ in range(5))
     regrade = case.startswith("regrade")
+    parent_only = case.startswith("regrade-platform-parent")
     source_id = uuid4() if regrade else job_id
     payload = _payload(trial_id, model)
     if case == "regrade-source-docker":
@@ -80,7 +81,7 @@ async def _project(
         payload.pop("agent_result")
     kind = (
         CredentialKind.API_PROXY
-        if case.endswith("proxy") or case in ("address", "platform-shared")
+        if case.endswith(("proxy", "-shared")) or case == "address"
         else CredentialKind.API_KEY
     )
     provider = CredentialProvider.ANTHROPIC
@@ -113,6 +114,7 @@ async def _project(
         provider = CredentialProvider.OPENROUTER
         seat_key = {
             "gateway-clean": agent_key,
+            "gateway-task-token": agent_key,
             "gateway-mismatch": agent_key,
             "gateway-in-place": agent_key,
             "gateway-raw": uuid4(),
@@ -147,6 +149,8 @@ async def _project(
                 }
             },
         }
+    if case == "gateway-task-token":
+        launch["start_sh"]["env"]["HF_TOKEN"] = {"credential": str(launcher_proxy)}
     if case == "gateway-judge-env":
         launch["start_sh"]["env"]["JUDGE_ENV_SETTING"] = {"value": "setting"}
     if case in ("gateway-selectors", "gateway-invalid-selector", "gateway-plain"):
@@ -159,7 +163,7 @@ async def _project(
             "value": "" if case == "gateway-empty" else "fixture"
         }
     frozen = []
-    if case.startswith("platform"):
+    if "platform" in case:
         payload = _team_payload(
             trial_id=trial_id, seats={"lead": {"cli": "claude", "model": model}}
         )
@@ -167,7 +171,7 @@ async def _project(
         grant = JobSeatCredential(
             job_id=source_id,
             seat_name="lead",
-            credential_id=judge if case == "platform-shared" else agent_key,
+            credential_id=judge if case.endswith("-shared") else agent_key,
             binding={
                 "provider": "anthropic",
                 "kind": "api_proxy",
@@ -202,7 +206,7 @@ async def _project(
         harbor_job_config=current,
         sandbox_graded_in_place=in_place and not regrade,
         retry_of_trial_id=uuid4() if regrade else None,
-        source_agent_job_id=source_id if regrade else None,
+        source_agent_job_id=source_id if regrade and not parent_only else None,
     )
     judges = {} if in_place else {source_id: judge}
     if regrade:
@@ -266,6 +270,15 @@ async def _project(
                 (source_id, judge, kind, provider),
                 (source_id, replacement, kind, provider),
             ]
+            if case == "gateway-task-token":
+                logins.append(
+                    (
+                        source_id,
+                        launcher_proxy,
+                        CredentialKind.API_KEY,
+                        CredentialProvider.HUGGINGFACE,
+                    )
+                )
             if case.endswith(("distinct-key", "distinct-address")):
                 logins.append(
                     (source_id, launcher_proxy, CredentialKind.API_PROXY, provider)
@@ -290,9 +303,11 @@ async def _project(
         if "source_agent_provenance" in sql and regrade:
             lineage = SimpleNamespace(
                 retry_of_trial_id=job.retry_of_trial_id,
-                source_agent_job_id=source_id,
+                source_agent_job_id=job.source_agent_job_id,
                 source_agent_provenance=None,
-                source_payload=_payload(cast(UUID, job.retry_of_trial_id), model),
+                source_payload={**payload, "id": str(job.retry_of_trial_id)}
+                if parent_only
+                else _payload(cast(UUID, job.retry_of_trial_id), model),
                 source_job_id=source_id,
             )
             return SimpleNamespace(one_or_none=lambda: lineage)
@@ -415,18 +430,19 @@ async def test_unrestricted_launch_keeps_private_team_score(
 @pytest.mark.parametrize(
     ("case", "public"),
     [
-        ("gateway-clean", True),
+        ("gateway-clean", False),
+        ("gateway-task-token", False),
         ("gateway", False),
         ("regrade-gateway-original", False),
         ("regrade-gateway-new", False),
         ("gateway-mismatch", False),
         ("gateway-in-place", False),
-        ("regrade-gateway-in-place-source", True),
+        ("regrade-gateway-in-place-source", False),
         ("gateway-raw", False),
         ("gateway-judge-env", False),
         ("gateway-plain", False),
-        ("gateway-empty", True),
-        ("gateway-selectors", True),
+        ("gateway-empty", False),
+        ("gateway-selectors", False),
         ("gateway-invalid-selector", False),
         ("regrade-gateway-plain", False),
         ("platform-proxy", True),
@@ -437,7 +453,7 @@ async def test_unrestricted_launch_keeps_private_team_score(
 async def test_public_team_requires_exact_grants_and_independent_grade(
     monkeypatch: pytest.MonkeyPatch, path: str, case: str, public: bool
 ) -> None:
-    """The agent job must isolate both judges, including for a replacement grade."""
+    """Public grades require a hosted team with isolated, model-locked seats."""
     model = (
         "claude-haiku-5-5"
         if case.startswith("platform")
@@ -454,6 +470,17 @@ async def test_public_team_requires_exact_grants_and_independent_grade(
         assert digest == native["evaluation_config_digest"]
     view = EvaluationConfigurationRead.model_validate({"digest": digest, **config})
     assert "team_public" not in view.model_dump()["judge"]
+
+
+@pytest.mark.parametrize("path", ["job", "direct"])
+@pytest.mark.parametrize("shared", [False, True])
+async def test_retry_without_explicit_agent_checks_parent_judge(
+    monkeypatch: pytest.MonkeyPatch, path: str, shared: bool
+) -> None:
+    """A retry of a hosted trial must check the judge on the original agent job."""
+    case = "regrade-platform-parent" + ("-shared" if shared else "")
+    row = await _project(monkeypatch, path, case)
+    assert row["evaluation_config"]["judge"]["team_public"] is (not shared)
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
