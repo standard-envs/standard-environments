@@ -88,3 +88,9 @@
   kind: reread
   status: pass
   method: "Checked the revised session, rotation and recovery paragraphs against the projectors, native tailers, publisher and local checkpoint reader. Exercised synthetic file replacements, damaged rollouts and publisher restarts locally. No live CLI, browser or cloud run."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T04:59:18.009303Z"
+  kind: reread
+  status: pass
+  method: "Checked the late-count paragraph against the shared accumulator, Claude and Grok terminal events and structured publication. Replayed local cost-only results, omitted prices and later growth with and without publisher restart."

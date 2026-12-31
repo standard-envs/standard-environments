@@ -188,6 +188,13 @@ class SessionUsageAccumulator(NativeProjector):
         self.active_cost_usd = None
         self.legacy_tokens = None
 
+    @property
+    def pending_reported_cost(self) -> float | None:
+        """The active named session's reported price before its first count."""
+        if self.active_id is not None and self.total_usage is None:
+            return self.active_cost_usd
+        return None
+
     def record_usage(self, usage: Any, cost: Any = None) -> None:
         """Merge cumulative counters, recognizing a reset without an explicit ID."""
         sample = self._counters(usage)
@@ -209,7 +216,7 @@ class SessionUsageAccumulator(NativeProjector):
             self.active_incomplete = sample != self.total_usage
             self.active_model_name = self.model_name
             self.legacy_tokens = None
-        if growing and price is None:
+        if (growing or not old) and price is None:
             self.active_cost_usd = None
         if price is not None and not drops:
             self.active_cost_usd = max(self.active_cost_usd or 0, price)

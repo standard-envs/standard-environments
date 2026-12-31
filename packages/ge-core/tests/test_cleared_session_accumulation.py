@@ -667,6 +667,64 @@ def test_cost_only_session_token_coverage(
         check(_session(kind, "c", 30), None, 0.8)
 
 
+@pytest.mark.parametrize("kind", ["claude-code", "grok-build"])
+@pytest.mark.parametrize("restart", [False, True])
+def test_late_count_without_repeated_price(
+    tmp_path: Path, kind: str, restart: bool
+) -> None:
+    """A first count fills a gap, but later growth needs a new price."""
+    terminal = (
+        {"type": "result", "session_id": "b"}
+        if kind == "claude-code"
+        else {"type": "end", "sessionId": "b"}
+    )
+    path = _log(tmp_path, kind, _session(kind, "a", 100))
+    pub = _publisher()
+    _append(path, _events({**terminal, "total_cost_usd": 0.5}))
+    first = pub.publish(tmp_path, job_id=_JOB, agent_name=kind)
+    assert (first.total_tokens, first.estimated_cost_usd) == (None, 1.5)
+    for n, expected in [(50, 1.5), (60, None)]:
+        _append(
+            path,
+            _events({**terminal, "usage": {"input_tokens": n, "output_tokens": 0}}),
+        )
+        if restart:
+            pub = _publisher()
+        meta = pub.publish(tmp_path, job_id=_JOB, agent_name=kind)
+        batch = read_latest_step_batch(tmp_path)
+        assert batch is not None
+        assert (meta.total_tokens, meta.estimated_cost_usd) == (100 + n, expected)
+        assert (batch.total_tokens, batch.estimated_cost_usd) == (100 + n, expected)
+
+
+@pytest.mark.parametrize(
+    ("kind", "terminal", "invalid"),
+    [
+        ("claude-code", {"type": "result", "session_id": "a"}, {"total_cost_usd": -1}),
+        ("grok-build", {"type": "end", "sessionId": "a"}, {"cost_is_partial": True}),
+        ("grok-build", {"type": "end", "sessionId": "a"}, {"total_cost_usd_ticks": -1}),
+    ],
+)
+def test_late_count_with_invalid_price(
+    kind: str, terminal: dict[str, str], invalid: dict[str, Any]
+) -> None:
+    """An explicit invalid or partial price invalidates a cost-only result."""
+    for n in (50, 0):
+        p = incremental_projector_for(kind)
+        assert p is not None
+        result = p.feed(
+            _events(
+                {**terminal, "total_cost_usd": 0.5},
+                {
+                    **terminal,
+                    **invalid,
+                    "usage": {"input_tokens": n, "output_tokens": 0},
+                },
+            ).splitlines()
+        )
+        assert (result.total_tokens, result.estimated_cost_usd) == (n, None)
+
+
 @pytest.mark.parametrize("damaged", [b"{bad}\n", b"\xff\n"])
 def test_drain_commits_good_records_before_corruption(
     tmp_path: Path, damaged: bytes

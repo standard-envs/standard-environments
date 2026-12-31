@@ -181,8 +181,19 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
         """Replace running calls with the terminal total."""
         terminal = _usage(event)
         usage = terminal or self.summed
+        if not self.terminal:
+            self.total_usage = self.active_cost_usd = self.legacy_tokens = None
+        if event.get("sessionId"):
+            self.start_session(event["sessionId"])
         price = _reported_cost(event)
-        if (
+        if price is None and self.pending_reported_cost is not None:
+            if (
+                "total_cost_usd" not in event
+                and "total_cost_usd_ticks" not in event
+                and event.get("cost_is_partial") is not True
+            ):
+                price = self.pending_reported_cost
+        elif (
             price is None
             and usage
             and (terminal is None or terminal == self.summed)
@@ -190,10 +201,6 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
             and event.get("cost_is_partial") is not True
         ):
             price = self._price(usage)
-        if not self.terminal:
-            self.total_usage = self.active_cost_usd = self.legacy_tokens = None
-        if event.get("sessionId"):
-            self.start_session(event["sessionId"])
         if usage:
             self.record_usage(
                 {

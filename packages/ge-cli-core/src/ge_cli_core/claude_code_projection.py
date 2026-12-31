@@ -263,7 +263,9 @@ class IncrementalClaudeCodeProjector(SessionUsageAccumulator):
         """Read cumulative usage and the cost Claude reports for this session."""
         if event.get("session_id"):
             self.start_session(event["session_id"])
-        self.record_usage(event.get("usage"), event.get("total_cost_usd"))
+        self.record_usage(
+            event.get("usage"), event.get("total_cost_usd", self.pending_reported_cost)
+        )
 
     def _append_pending(self, parts: list[str], value: Any) -> None:
         """Add one non-empty block to *parts*, joining batches with a blank line."""

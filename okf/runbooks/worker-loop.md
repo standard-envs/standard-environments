@@ -284,7 +284,11 @@ the new file's calls accrue. Its own terminal total replaces those calls.
 If a Claude Code or Grok Build session reports a cost but has no token count,
 the worker keeps the price and publishes a null token total. A count for that
 session, including zero, can fill the gap until the next session starts.
-After that the checkpoint keeps the total unknown across restarts.
+The first count for the active named session keeps its reported price if
+the update omits the price. An invalid or partial price on that first count
+leaves the cost unknown, as does later growth without a price or estimate.
+If the next session starts before the count arrives, the token total stays
+unknown across restarts.
 
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
