@@ -163,29 +163,35 @@ function useRankedSearchPages<Hit>(
     setResetNoticeKey(null);
   }, []);
 
+  const rawFetchNextPage = query.fetchNextPage;
+  const rawRefetch = query.refetch;
   const fetchNextPage = useCallback(/** Clear any prior recovery notice before loading the next page. */ () => {
     setResetNoticeKey((current) => (current === keyHash ? null : current));
-    return query.fetchNextPage();
-  }, [keyHash, query]);
+    return rawFetchNextPage();
+  }, [keyHash, rawFetchNextPage]);
 
   const refetch = useCallback(/** Clear any prior recovery notice before manually refetching. */ () => {
     setResetNoticeKey((current) => (current === keyHash ? null : current));
-    return query.refetch();
-  }, [keyHash, query]);
+    return rawRefetch();
+  }, [keyHash, rawRefetch]);
 
   const isUnauthorized = accessFailure(query.error);
   const isUnavailable = isSearchUnavailableError(query.error);
-  const data = useMemo(() => {
-    const pages = query.data?.pages;
-    if (isUnauthorized || !pages || pages.length === 0) return undefined;
-    const latest = pages[pages.length - 1]!;
-    return {
-      items: pages.flatMap(/** Flatten items in server relevance order. */ (page) => page.items),
-      total: latest.total,
-      facets: latest.facets as SearchFacetCounts,
-      revision: latest.revision,
-    };
-  }, [isUnauthorized, query.data]);
+  const data = useMemo(
+    /** Flatten loaded pages in server relevance order and clear retained hits on access failures. */
+    () => {
+      const pages = query.data?.pages;
+      if (isUnauthorized || !pages || pages.length === 0) return undefined;
+      const latest = pages[pages.length - 1]!;
+      return {
+        items: pages.flatMap(/** Flatten items in server relevance order. */ (page) => page.items),
+        total: latest.total,
+        facets: latest.facets as SearchFacetCounts,
+        revision: latest.revision,
+      };
+    },
+    [isUnauthorized, query.data],
+  );
 
   return {
     data,

@@ -702,6 +702,37 @@ describe("BenchmarksPage Search v2", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark metadata could not be loaded.");
   });
 
+  it("waits for pending catalog hydration before rendering ranked cards instead of flashing raw IDs", async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    let resolveCatalog!: (value: datasetApi.DatasetCollection) => void;
+    vi.spyOn(datasetApi, "fetchDatasets").mockImplementation(
+      /** Hold catalog hydration pending until the test releases it. */
+      () => new Promise((resolve) => { resolveCatalog = resolve; }),
+    );
+    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
+      items: [{
+        dataset_id: APEX_AGENTS.id,
+        matching_task_count: 5,
+        visible_member_count: 480,
+        reason: { kind: "exact", fields: ["name"] },
+        empirical_metrics: null,
+      }],
+      total: 1,
+      facets: { domains: {}, capabilities: {} },
+      revision,
+      next_cursor: null,
+    });
+
+    renderPage();
+
+    await waitFor(() => expect(resolveCatalog).toBeDefined());
+    expect(screen.getByText("loading…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: APEX_AGENTS.id })).not.toBeInTheDocument();
+
+    await act(async () => { resolveCatalog(collection(APEX_AGENTS)); });
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+  });
+
   it("falls back to legacy catalog with status banner on 503 search_unavailable for plain keywords and recovers on Retry", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/benchmarks?q=finance");

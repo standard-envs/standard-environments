@@ -117,6 +117,7 @@ export function BenchmarksIndex() {
   const facets = useDatasetFacets(identity.userId, filters, legacyActive);
   const catalogEnabled = rankedMode && ranked.items.length > 0;
   const catalog = useDatasets(identity.userId, {}, catalogEnabled);
+  const catalogPending = catalogEnabled && !catalog.data && !catalog.error;
   const catalogById = useMemo(
     /** Index unfiltered catalog summaries by dataset ID for O(1) ranked hit hydration. */
     () => new Map((catalog.data?.items ?? []).map(/** Pair each dataset ID with its summary. */ (item) => [item.id, item])),
@@ -133,12 +134,18 @@ export function BenchmarksIndex() {
     [ranked.data, ranked.items, catalogById],
   );
   const filtered = Boolean(urlState.q || hasFilter);
-  const rows = legacyActive ? benchmarks.data?.items : rankedRows?.map(/** Extract hydrated summary rows. */ (entry) => entry.benchmark);
+  const visibleRankedRows = catalogPending
+    ? undefined
+    : rankedRows?.map(/** Extract hydrated summary rows. */ (entry) => entry.benchmark);
+  const rows = legacyActive ? benchmarks.data?.items : visibleRankedRows;
   const count = libraryCountLabel(legacyActive, filtered, benchmarks.data?.total, ranked.data?.total);
   // Review finding shown invalid: `page_load` times content on screen, so a failed list marks nothing, as on every page; the failure is in `api_request`'s status.
+  const rankedView = catalogPending
+    ? "loading"
+    : queryView(ranked, { keepsData: (error) => !accessFailure(error) && !isSearchUnavailableError(error) });
   const view = legacyActive
     ? queryView(benchmarks, { keepsData: (error) => !accessFailure(error) })
-    : queryView(ranked, { keepsData: (error) => !accessFailure(error) && !isSearchUnavailableError(error) });
+    : rankedView;
   useMarkContent(view === "content");
   const derived = rows?.some((row) => row.derived) ?? false;
   const startableRows = useMemo(
