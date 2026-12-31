@@ -484,6 +484,17 @@ def test_task_format_gpu_row_states_an_a2_type_with_fewer_vcpus_per_gpu():
                 assert f"the {count}-GPU {name} VM has {vcpus} vCPUs in all" in row
 
 
+def test_getting_started_signing_in_is_mode_aware_and_oauth_only():
+    """Signing-in copy covers open and invite-only modes with Google or GitHub only."""
+    block = _block("getting-started", "getting-started-signing-in-p")
+    text = _inline(block["content"])
+    assert "open sign-up" in text
+    assert "invite-only" in text
+    assert "Google or GitHub" in text
+    assert "Terms" in text
+    assert "email code" not in text.lower()
+
+
 def test_getting_started_explains_analytics_coverage_and_both_choice_controls():
     """The analytics guide names both public surfaces and where to change consent."""
     block = _block("getting-started", "getting-started-analytics-choices-p")
@@ -2475,7 +2486,11 @@ def test_quickstart_is_the_setup_page():
         for item in block["content"]
         if item.get("type") == "link"
     ]
-    assert "invite-only" in text
+    before = _inline(_block("quickstart", "quickstart-before-p")["content"])
+    assert before.startswith("When open sign-up is enabled on dev.standardenvs.com, ")
+    assert "Google or GitHub" in before
+    assert "invite-only" in before
+    assert "email code" not in before.lower()
     assert "https://standardenvs.com/#access" in links
     assert "uv tool install --upgrade standardenvs" in text
     assert "se --help" in text

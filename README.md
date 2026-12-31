@@ -15,8 +15,10 @@ Standard Environments is also a benchmark platform: a forkable catalog of open-s
 benchmarks, evaluations built from your own apps and data, runs on your own keys
 and subscriptions, and analysis that puts the cost next to the score and keeps
 every transcript. Anyone can read the public results at
-[standardenvs.com](https://standardenvs.com); running work there is invite-only
-early access for now.
+[standardenvs.com](https://standardenvs.com). Hosted runs live at
+[dev.standardenvs.com](https://dev.standardenvs.com): when open sign-up is enabled,
+sign in or create an account with Google or GitHub; while access is invite-only,
+request access at [standardenvs.com/#access](https://standardenvs.com/#access).
 
 ## Install the `se` CLI
 

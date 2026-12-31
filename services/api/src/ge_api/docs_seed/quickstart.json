@@ -6,7 +6,7 @@
   "blocks": [
     {"id": "quickstart-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Install the CLI, connect your account and run one agent on one evaluation.", "styles": {}}], "children": []},
     {"id": "quickstart-before", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Before you start", "styles": {}}], "children": []},
-    {"id": "quickstart-before-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Standard Environments is invite-only early access. Request access or join the waitlist through the form at ", "styles": {}}, {"type": "link", "href": "https://standardenvs.com/#access", "content": [{"type": "text", "text": "standardenvs.com/#access", "styles": {}}]}, {"type": "text", "text": ". You need a signed-in account before you connect the CLI or launch a run.", "styles": {}}], "children": []},
+    {"id": "quickstart-before-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "When open sign-up is enabled on dev.standardenvs.com, sign in or create an account with Google or GitHub. While access is invite-only, request access or join the waitlist through the form at ", "styles": {}}, {"type": "link", "href": "https://standardenvs.com/#access", "content": [{"type": "text", "text": "standardenvs.com/#access", "styles": {}}]}, {"type": "text", "text": ". You need a signed-in account before you connect the CLI or launch a run.", "styles": {}}], "children": []},
     {"id": "quickstart-install", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "1. Install", "styles": {}}], "children": []},
     {"id": "quickstart-install-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Install the ", "styles": {}}, {"type": "text", "text": "standardenvs", "styles": {"code": true}}, {"type": "text", "text": " CLI with ", "styles": {}}, {"type": "text", "text": "uv", "styles": {"code": true}}, {"type": "text", "text": ":", "styles": {}}], "children": []},
     {"id": "quickstart-install-uv", "type": "codeBlock", "props": {"language": "bash"}, "content": [{"type": "text", "text": "uv tool install --upgrade standardenvs", "styles": {}}], "children": []},
@@ -28,5 +28,5 @@
   ],
   "targets": [
   ],
-  "source_refs": ["okf/adrs/adr-0010-invite-only-hosted-dev.md", "okf/adrs/adr-0013-self-service-api-keys.md", "okf/adrs/adr-0030-cli-pypi-packaging.md", "okf/architectures/run-submission.md", "okf/architectures/docs-authoring.md"]
+  "source_refs": ["okf/adrs/adr-0010-invite-only-hosted-dev.md", "okf/adrs/adr-0051-open-self-signup.md", "okf/adrs/adr-0013-self-service-api-keys.md", "okf/adrs/adr-0030-cli-pypi-packaging.md", "okf/architectures/run-submission.md", "okf/architectures/docs-authoring.md"]
 }
