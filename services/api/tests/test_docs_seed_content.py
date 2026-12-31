@@ -2487,8 +2487,7 @@ def test_quickstart_is_the_setup_page():
         if item.get("type") == "link"
     ]
     before = _inline(_block("quickstart", "quickstart-before-p")["content"])
-    assert "open sign-up" in before
-    assert "dev.standardenvs.com" in before
+    assert before.startswith("When open sign-up is enabled on dev.standardenvs.com, ")
     assert "Google or GitHub" in before
     assert "invite-only" in before
     assert "email code" not in before.lower()
