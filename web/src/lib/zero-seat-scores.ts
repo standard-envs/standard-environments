@@ -42,6 +42,8 @@ function useSeatScoreParts(trialId: string | undefined, enabled: boolean): reado
  *  that holds the seats, and the link's withdrawal ends that second read in the same render. */
 export function useZeroSeatScores(trialId: string, enabled: boolean): ReadonlyMap<string, SeatScore> {
   const own = useSeatScoreParts(trialId, enabled);
+  // Review finding (a regrade's page shows the run's counted scores, not its own) stands: Team lists the run's seats
+  // there (`trial_projection.py`), and the guide says whose scores they are.
   const root = own.find((row) => row.part === "root_link")?.rootTrialId;
   const linked = useSeatScoreParts(root, enabled);
   return useMemo(() => {

@@ -1309,6 +1309,9 @@ async def _answer(
         await store_runs(session, jobs, at)
         # A team run's root and grade can be other jobs' trials, and a score part is
         # read through both trials' keys, so those jobs' keys are stored with it.
+        # Review finding (a failing seat-score step withholds its run) stands: parts are
+        # read through these keys and hidden by these markers, so they commit together,
+        # as board keys do. Loops, a lost job and extreme scores did not make it fail.
         seats = await seat_score_scope(session, jobs)
         # Every asked job's trials, a grading job's too, which no stored row lists.
         moved = await store_trial_keys(session, jobs | seats.jobs)
