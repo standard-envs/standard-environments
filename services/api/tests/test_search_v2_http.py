@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID
 
 import httpx
@@ -12,6 +13,7 @@ from pydantic import SecretStr
 from test_search_v2_query import _metric, _pair, _parent, _row, _sessions
 
 from ge_api.main import create_app
+from ge_api.services import search_v2_query
 from ge_api.services.search_v2_reader import SearchV2Holder
 from ge_api.settings import ApiSettings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -291,6 +293,55 @@ async def test_empirical_audience_and_cursor(
     changed = await client.get(f"{path}?q=mail&cursor={cursor}", headers=_VIEWER)
     assert changed.status_code == 409
     assert changed.json()["detail"]["code"] == "stale_cursor"
+
+
+async def test_omit_display_metrics_for_signed_in_benchmarks(
+    app: FastAPI, client: httpx.AsyncClient, pair: SearchV2Holder
+) -> None:
+    """Zero hydration skips the publication lookup without changing rank or paging."""
+    app.state.search_v2_holder = pair
+    app.state.sessionmaker = _sessions(
+        _PARENTS,
+        _ROWS,
+        _EDGES,
+        metrics={
+            "public": [_metric(_PARENTS[0], "easy", 3)],
+            "signed_in": [
+                _metric(_PARENTS[0], "medium", 9),
+                _metric(_ROWS[0], "hard", 7),
+            ],
+        },
+    )
+    url = "/search/benchmarks?q=mail&limit=1"
+    opt_in = url + "&omit_display_metrics=true"
+    public = (await client.get(url)).json()
+    assert public["items"][0]["empirical_metrics"]["mean_score"] == 0.8
+    assert (await client.get(opt_in)).json() == public
+    full = (await client.get(url, headers=_VIEWER)).json()
+    assert full["items"][0]["empirical_metrics"]["mean_score"] == 0.5
+    assert full["facets"]["empirical_difficulty"] == {"hard": 1}
+    assert full["total"] == 2 and full["next_cursor"]
+    explicit = await client.get(url + "&omit_display_metrics=false", headers=_VIEWER)
+    assert explicit.json() == full
+    with patch.object(
+        search_v2_query,
+        "load_benchmark_search_metrics_for_audience",
+        wraps=search_v2_query.load_benchmark_search_metrics_for_audience,
+    ) as load:
+        page = (await client.get(opt_in, headers=_VIEWER)).json()
+        full["items"][0]["empirical_metrics"] = None
+        assert page == full
+        last = await client.get(
+            opt_in + "&cursor=" + page["next_cursor"], headers=_VIEWER
+        )
+        assert last.json()["items"][0]["dataset_id"] == str(UUID(int=2))
+        load.assert_not_called()
+    tasks = "/search/tasks?q=mail"
+    original = (await client.get(tasks, headers=_VIEWER)).json()
+    assert original["items"][0]["empirical_metrics"]["mean_score"] == 0.2
+    assert (
+        await client.get(tasks + "&omit_display_metrics=true", headers=_VIEWER)
+    ).json() == original
 
 
 @pytest.mark.parametrize("path", _PATHS)

@@ -278,9 +278,12 @@ viewer access. For each matching benchmark, a separate count of distinct
 visible members includes tasks that missed the query. A direct match can
 have zero visible members when no task filter applies.
 
-Global Task Search skips superseded versions. A current publication
-keeps its visible pins, including superseded versions. A Community
-grant alone supplies no canonical membership.
+Both the band query and the signed-in viewer's additional task query
+apply the version rules before returning IDs. Global Task Search skips
+superseded versions. For a task to contribute to Benchmark Search,
+a current publication must pin its ID and digest. Scoped Task Search requires that
+pin on the requested current publication. These pins can include
+superseded versions. A Community grant alone supplies no canonical membership.
 
 The [ranking and filter rules](../adrs/adr-0119-ranked-dual-tantivy-search.md#text-and-order)
 apply before paging. A direct benchmark hit needs a qualifying member
@@ -315,6 +318,11 @@ Both routes accept `q`, repeatable `app_slug`, `mcp`, `domain`, `capability`,
 [stored summary](../adrs/adr-0120-public-task-score-adapters.md#snapshot-identity-and-search-metrics)
 or null. A publication summary describes that publication, even when the
 filters select a subset of its members.
+
+On `/search/benchmarks`, a signed-in caller can set `omit_display_metrics=true`
+to skip the publication summary lookup. Each hit then has `empirical_metrics: null`.
+Visitors and callers using the default `false` keep the usual summaries.
+This choice leaves task filters, facets, rank and cursor binding unchanged.
 
 Task hits include `name`, `title`, `apps`, `mcps` and `declared_difficulty`
 from the visible task version. One lookup per nonempty task page reads

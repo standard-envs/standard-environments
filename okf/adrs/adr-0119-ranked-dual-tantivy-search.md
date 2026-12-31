@@ -208,6 +208,10 @@ for scoring only when the live content generation and task digest match
 the index. Reproject shared candidates during a rebuild and keep
 viewer-only evidence in the request snapshot. Narrow empirical searches
 by live audience bands before extracting task documents.
+Apply the same version scope to band and viewer-only candidate discovery
+as to final authorization. Let signed-in clients that read publication
+summaries through Zero omit the API summary lookup. Keep this display
+choice out of the search cursor.
 
 Bind cursors to the search, viewer scope, content generation, access revision
 and stable order. Restart paging when the binding changes.

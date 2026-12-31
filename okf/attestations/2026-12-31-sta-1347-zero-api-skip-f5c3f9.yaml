@@ -1,0 +1,82 @@
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:28.640166Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited ranked search sections and Benchmarks guide with the router, ID queries, final authorization, cursor, typed client and Zero hook. Skipped unrelated sections and deployed behavior."
+  details: "Signed-in clients can omit benchmark summaries. Band and viewer-only queries restrict task versions before returning IDs."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:28.640166Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited ranked search sections and Benchmarks guide with the router, ID queries, final authorization, cursor, typed client and Zero hook. Skipped unrelated sections and deployed behavior."
+  details: "Signed-in clients can omit benchmark summaries. Band and viewer-only queries restrict task versions before returning IDs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:28.640166Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited ranked search sections and Benchmarks guide with the router, ID queries, final authorization, cursor, typed client and Zero hook. Skipped unrelated sections and deployed behavior."
+  details: "Signed-in clients can omit benchmark summaries. Band and viewer-only queries restrict task versions before returning IDs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:28.640166Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited ranked search sections and Benchmarks guide with the router, ID queries, final authorization, cursor, typed client and Zero hook. Skipped unrelated sections and deployed behavior."
+  details: "Signed-in clients can omit benchmark summaries. Band and viewer-only queries restrict task versions before returning IDs."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:30.051476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog and Zero note links, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Read excerpts and skipped the rest."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:30.051476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog and Zero note links, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Read excerpts and skipped the rest."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:30.051476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog and Zero note links, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Read excerpts and skipped the rest."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:31.467952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for openapi.json, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Checked the ranked inventory call sites and OpenAPI diff. Skipped the rest."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:31.467952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for openapi.json, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Checked the ranked inventory call sites and OpenAPI diff. Skipped the rest."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:31.467952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for openapi.json, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Checked the ranked inventory call sites and OpenAPI diff. Skipped the rest."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:31.467952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for openapi.json, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Checked the ranked inventory call sites and OpenAPI diff. Skipped the rest."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:31.467952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for openapi.json, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Checked the ranked inventory call sites and OpenAPI diff. Skipped the rest."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1347-zero-api-skip"
+  at: "2026-12-31T08:27:31.467952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for openapi.json, ranked search, search_v2, search-v2-client, searchBenchmarks, /search/benchmarks and omit_display_metrics. Checked the ranked inventory call sites and OpenAPI diff. Skipped the rest."

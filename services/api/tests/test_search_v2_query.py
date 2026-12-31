@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 import tantivy
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskMetadataDocument
@@ -398,6 +399,62 @@ async def test_band_query_filters_before_transferring_ids() -> None:
     assert set(compiled.params["btrim_1"]) == {
         chr(i) for i in range(sys.maxunicode + 1) if chr(i).isspace()
     }
+
+
+@pytest.mark.parametrize(
+    ("surface", "scope"),
+    [
+        (SearchSurface.TASK, None),
+        (SearchSurface.BENCHMARK, None),
+        (SearchSurface.TASK, UUID(int=1)),
+    ],
+)
+@pytest.mark.parametrize("bands", [(), ("hard",)])
+async def test_candidate_discovery_scope(
+    tmp_path: Path, surface: SearchSurface, scope: UUID | None, bands: tuple[str, ...]
+) -> None:
+    """Constrain both ID reads before PostgreSQL transfers candidates to Python."""
+    parents = (_parent(1, "tools"),)
+    rows = [_row(10, "mail")]
+    edges = [(1, 0)]
+    sessions = _sessions(
+        parents, rows, edges, metrics={"signed_in": [_metric(rows[0], "hard", 7)]}
+    )
+    async with _pair(tmp_path, parents, rows, edges) as holder:
+        page = await query_search_v2(
+            holder,
+            sessions,
+            SearchV2Query(surface, dataset_id=scope, empirical_difficulty=bands),
+            principal=Principal(user_id="viewer", role=Role.CONTRIBUTOR),
+            limit=1,
+            signing_key=b"synthetic",
+        )
+    assert page.total == 1
+    session = sessions.return_value.__aenter__.return_value
+    discovery = [
+        call.args[0]
+        for call in session.execute.await_args_list + session.scalars.await_args_list
+        if isinstance(call.args[0], sa.Select)
+        and list(call.args[0].selected_columns.keys()) == ["task_id"]
+    ]
+    assert len(discovery) == (2 if bands else 1)
+    for statement in discovery:
+        compiled = statement.compile(dialect=postgresql.dialect())
+        sql = str(compiled)
+        if surface is SearchSurface.TASK and scope is None:
+            assert "tasks.superseded_by_task_id IS NULL" in sql
+            assert "canonical_dataset_tasks" not in sql
+            continue
+        assert "tasks.superseded_by_task_id IS NULL" not in sql
+        assert "tasks.task_id = canonical_dataset_tasks.task_id" in sql
+        assert "tasks.digest = canonical_dataset_tasks.task_digest" in sql
+        assert (
+            "canonical_dataset_tasks.dataset_id IN "
+            "(SELECT DISTINCT ON (canonical_dataset_publications.name)" in sql
+        )
+        if scope is not None:
+            assert "canonical_dataset_tasks.dataset_id = " in sql
+            assert scope in compiled.params.values()
 
 
 @pytest.mark.parametrize("surface", list(SearchSurface))

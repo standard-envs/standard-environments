@@ -65228,6 +65228,18 @@
               ],
               "title": "Cursor"
             }
+          },
+          {
+            "description": "Return null benchmark summaries when signed in.",
+            "in": "query",
+            "name": "omit_display_metrics",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Return null benchmark summaries when signed in.",
+              "title": "Omit Display Metrics",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
