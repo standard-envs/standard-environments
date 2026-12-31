@@ -306,7 +306,7 @@ it("preserves tracker order, missing times, full history and exact lane+folder s
     lanes: [lane("web", { grouping: "on" }), lane("ios", { grouping: "off" })],
     runs: [
       // Newer run in the same lane appears first; another lane shares folder "monday".
-      run("tuesday", { lane: "web", saved_at: at(12), round: null, rounds: [] }),
+      run("tuesday", { lane: "web", saved_at: at(12), round: null, rounds: [], waiting: { summary: "It waits.", code: "balance", last_attempt: null } }),
       run("monday", { lane: "ios", saved_at: at(4), round: null, rounds: [] }),
       run("monday", { lane: "web", saved_at: at(1), round: "run-8", rounds: ["run-4", "run-6", "run-8"] }),
     ],
@@ -353,6 +353,9 @@ it("preserves tracker order, missing times, full history and exact lane+folder s
   const doc = await fetchWorkflowRefinement(WF);
   const records = recordsOf([doc], WF);
   const resolved = resolvedTrackerOf(records);
+
+  // A note that names no attempt sends null, and the document still reads.
+  expect(records.runs?.find((each) => each.folder === "tuesday")?.waiting).toEqual({ summary: "It waits.", code: "balance", lastAttempt: undefined });
 
   expect(calls).toHaveLength(1);
   expect(calls[0]).toContain(`/refinement/workflows/${WF}`);

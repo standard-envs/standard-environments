@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-1938-visible-refusal-refine-run"
+  at: "2026-12-30T20:23:44.865056Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/trace-data.md lines 1449-1466 against workflow-page-run.tsx RunStatus and the waiting render; did not re-read the rest of the note."
+  details: "A repository refusal replaces the Next to refine or Waiting chip and the owner sees last_attempt and a Target link."
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "grok/sta-1938-visible-refusal-refine-run"
+  at: "2026-12-30T22:01:24.069437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the diff against origin/main for 'eval team draft' and 'team draft' and the only match is this sentence. refinement-client.ts changed by a comment naming the service contract. Did not re-read the ADR."
+  details: "Named only because refinement-client.ts is one of its sources."

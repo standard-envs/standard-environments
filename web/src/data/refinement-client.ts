@@ -10,7 +10,10 @@ import { DatasetRequestError, datasetJson, errorDetail } from "./dataset-client"
 // it does; version 1 has required them from the start, so a document missing one is broken and reads as unavailable.
 
 const countSchema = z.number().int().nonnegative();
-const noteSchema = z.object({ summary: z.string(), code: z.string().optional() }).nullable();
+const noteSchema = z
+  // `last_attempt` is the service's own field on a note (records-v1.json, STA-1934).
+  .object({ summary: z.string(), code: z.string().optional(), last_attempt: z.string().nullish() })
+  .nullable();
 const actionInputSchema = z.object({
   name: z.unknown().optional(),
   type: z.unknown().optional(),
@@ -701,6 +704,8 @@ export type RefinementOutcomes = NonNullable<z.infer<typeof runSchema>["outcomes
 export interface Reason {
   readonly summary: string;
   readonly code: string | undefined;
+  /** When the attempt behind this note was refused; absent when the service sends none. */
+  readonly lastAttempt?: string;
 }
 
 export interface RefinementRun extends BatchLaunch {
@@ -895,7 +900,7 @@ function replanActionOf(actions: z.infer<typeof actionSchema>[]): ReplanAction |
 
 /** A note as the page keeps it. */
 function reasonOf(note: z.infer<typeof noteSchema>): Reason | null {
-  return note && { summary: note.summary, code: note.code };
+  return note && { summary: note.summary, code: note.code, lastAttempt: note.last_attempt ?? undefined };
 }
 
 /** The group as the page keeps it. */

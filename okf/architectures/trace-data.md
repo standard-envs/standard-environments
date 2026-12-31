@@ -1459,6 +1459,9 @@ disclosure holds the full local time and the last update for open runs. The row 
 `isNext={lane?.nextRun === run.folder}` into `RunStatus`, which replaces only the normal
 `Waiting` chip with `Next to refine` so importing, round, skipped, marked done, saving, and
 `Lane off` states keep precedence and `Waiting` never appears beside `Next to refine`.
+A `record.waiting` whose `code` is `no_repository`, `disconnected`, `no_access`, `no_commit`,
+`folder_missing` or `repository` replaces that chip with the reason in the warning tone, and the
+row shows `last_attempt` and the owner gets a `Target` link to the lane's settings below it. Any other
 `record.waiting` still renders below the row. Because hosted `saved_at` stores the first
 recorded end time (`outside/hosted/runs.py`), a run reopened and ended again can have a newer
 app `run.ended_at`; when `run.ended_at !== null`, the row displays app `run.ended_at`.
