@@ -39,7 +39,7 @@ old cutoffs had held back: 154 packages, direct and indirect, minor and patch re
 | mcp 2.4, fastmcp 4.2 | 12 benchmark and example images pin the current versions. |
 | pypdf 7.4 | The grading image pins 7.3.1. |
 | BlockNote 0.58 | It drops the `showPreview` image property the docs editor uses. |
-| HeroUI 3.2.9 | It needs a newer `react-aria` than the app's. |
+| HeroUI 3.2.9 | Held for a newer `react-aria`; it landed on 2026-12-31, see [that day's updates](dependabot-2026-12-31.md). |
 | jsdom 31.3 | With it, 41 tests of one page cannot find buttons that 31.0.1 finds. It runs in tests only. |
 | `@rocicorp/zero` 1.13 | Its client, server and base image move together. |
 | cryptography 51, duckdb 2, mypy 2, websockets 17, eslint 10, TypeScript 7, mermaid 13 | Major releases, each its own change. |

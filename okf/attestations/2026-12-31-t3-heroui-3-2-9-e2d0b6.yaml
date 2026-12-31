@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/heroui-3.2.9"
+  at: "2026-12-31T17:33:25.205932Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for heroui, react-aria and package.json; only its source list names web/package.json. Did not re-read the note or check its other claims."
+  details: "web/package.json moved @heroui/react and @heroui/styles from 3.2.8 to 3.2.9."

@@ -1,7 +1,7 @@
 ---
 type: research
 title: "Dependabot updates and npm security alerts, 2026-12-31"
-description: "Eleven of thirteen open Dependabot pull requests land together with fixes for every npm security alert. Zero 1.13 and HeroUI styles 3.2.9 are held back, and three pillow alerts have no fixed release."
+description: "Eleven of thirteen open Dependabot pull requests land together with fixes for every npm security alert. HeroUI 3.2.9 followed the same day. Zero 1.13 is held back, and three pillow alerts have no fixed release."
 tags: [security, dependencies, dependabot]
 status: draft
 sources:
@@ -48,6 +48,16 @@ minimatch 11.0.25 and nonrecursive-glob-match 1.1.13 were six days old. They fix
 GHSA-69rp-mmxg-f33g and GHSA-x3pc-7mcg-p4r2, carry build provenance from their own repositories, and
 have no entry in Aikido's malware feed.
 
+## HeroUI 3.2.9
+
+`@heroui/react` and `@heroui/styles` moved to 3.2.9 together in a second pull request, because each react
+release pins its own styles release (5001 raised styles alone). The lockfile already held `react-aria`
+3.54.0, which 3.2.9 needs, so the earlier reason for waiting was wrong. The update drops 28 packages.
+
+The release draws a 1px edge on default cards and fills tab tracks with a new `--fill` color. The app shows
+neither: `task-sections.tsx` is its only HeroUI user, its cards are `secondary`, which get no edge, and it
+has no HeroUI tabs. A default card or tabs added later would show both.
+
 ## Code that had to change
 
 - **BlockNote 0.58** dropped the `showPreview` property of images and videos. Saved pages carry it and
@@ -64,7 +74,6 @@ have no entry in Aikido's malware feed.
 | Package | Pull request | Why |
 | --- | --- | --- |
 | `@rocicorp/zero` 1.13.0 | 4993 | It refuses every backup Zero 1.12 made of our tables. |
-| `@heroui/styles` 3.2.9 | 5001 | `@heroui/react` 3.2.8 pins styles at 3.2.8, and react 3.2.9 needs a newer `react-aria` than the app's. |
 | pillow | three alerts | No fixed release. |
 
 Zero 1.13 was tried as a blue and green swap on Postgres 18.6, with both images, the full schema and
