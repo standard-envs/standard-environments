@@ -27,7 +27,7 @@ def _load_migration() -> Any:
 def test_upgrade_updates_source_upstream_and_v120_title_with_lock_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Upgrade fixes source_upstream across TB4 versions and v1.2.0 payload title."""
+    """Upgrade fixes source_upstream across the 6 TB4 versions and v1.2.0 title."""
     module = _load_migration()
     executed: list[str] = []
     monkeypatch.setattr(alembic.op, "execute", executed.append)
@@ -43,6 +43,7 @@ def test_upgrade_updates_source_upstream_and_v120_title_with_lock_timeout(
     )
     assert (
         "WHERE name = 'terminal-bench-4/terminal-bench-4' "
+        "AND version IN ('1.0.0', '1.0.1', '1.1.0', '1.1.1', '1.1.2', '1.2.0') "
         "AND source_upstream = 'https://huggingface.co/datasets/harbor-framework/terminal-bench'"
     ) in executed[1]
     assert "UPDATE datasets" in executed[2]
@@ -57,34 +58,14 @@ def test_upgrade_updates_source_upstream_and_v120_title_with_lock_timeout(
     ) in executed[2]
 
 
-def test_downgrade_reverts_source_upstream_and_v120_title_with_lock_timeout(
+def test_downgrade_preserves_source_facts_without_overwriting_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Downgrade restores the previous source_upstream and v1.2.0 payload title."""
+    """Downgrade leaves corrected and future source facts intact."""
     module = _load_migration()
     executed: list[str] = []
     monkeypatch.setattr(alembic.op, "execute", executed.append)
 
     module.downgrade()
 
-    assert len(executed) == 3
-    assert executed[0] == "SET LOCAL lock_timeout = '2s'"
-    assert "UPDATE canonical_dataset_publications" in executed[1]
-    assert (
-        "SET source_upstream = "
-        "'https://huggingface.co/datasets/harbor-framework/terminal-bench'"
-    ) in executed[1]
-    assert (
-        "WHERE name = 'terminal-bench-4/terminal-bench-4' "
-        "AND source_upstream = 'https://github.com/harbor-framework/terminal-bench'"
-    ) in executed[1]
-    assert "UPDATE datasets" in executed[2]
-    assert (
-        "SET harbor_payload = jsonb_set("
-        "harbor_payload, '{title}', to_jsonb('Terminal Bench 4'::text), true)"
-    ) in executed[2]
-    assert (
-        "WHERE name = 'terminal-bench-4/terminal-bench-4' "
-        "AND version = '1.2.0' "
-        "AND COALESCE(harbor_payload->>'title', '') = 'Terminal Bench 4.1'"
-    ) in executed[2]
+    assert executed == []
