@@ -97,7 +97,9 @@ The schema for the [ADR-0119 amendment](../adrs/adr-0119-ranked-dual-tantivy-sea
 stores word scores and packed hits in `benchmark_search_words`, and counts and packed
 ordinals by axis in `benchmark_search_facets`. `task_search_keyed` uses an exact
 task-version foreign key. `benchmark_search_digests` records each publication's build
-digest. Fill these tables before adding them to Zero.
+digest. Fill the three reader tables before deploying the
+[Zero publication and queries](zero-display-sync.md#ranked-search-queries).
+`benchmark_search_digests` and `benchmark_search_stale` stay out of the publication.
 
 Changes to dataset text, publications, membership, pinned task versions,
 member metadata, MCP names, search metrics, taxonomy assignments and finished

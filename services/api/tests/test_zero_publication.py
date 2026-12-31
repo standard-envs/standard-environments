@@ -572,3 +572,30 @@ def test_authorized_analyze_board_grants_publish_named_columns_only() -> None:
         "waiting",
     }
     assert "public_analyze_archives" not in tables
+
+
+def test_ranked_search_publishes_reader_columns_without_build_state() -> None:
+    """Publish packed results and keyed tasks without the queue or build digests."""
+    tables = {
+        item["table"]: set(item["columns"])
+        for item in zero_publication.load_document()["tables"]
+    }
+    assert tables.get("benchmark_search_words") == {
+        "word",
+        "dataset_id",
+        "direct_score",
+        "task_count",
+        "best_score",
+        "hits",
+    }
+    assert tables.get("benchmark_search_facets") == {"dataset_id", "axis", "vals"}
+    assert tables.get("task_search_keyed") == {
+        "task_id",
+        "digest",
+        "name",
+        "title",
+        "search_text",
+        "facets",
+    }
+    assert "benchmark_search_stale" not in tables
+    assert "benchmark_search_digests" not in tables

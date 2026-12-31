@@ -13,7 +13,7 @@ import {isAdminRole, MEMBER_KEY, roundKeys} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type CoreSchema, type Schema, type SyncContext} from './schema.ts';
 import {createExtraQueries} from './queries-extensions.ts';
-import {isSearchWord, pinnedLower, splitSearchWords} from './search-words.ts';
+import {isAlphanumeric, isSearchWord, pinnedLower, SEARCH_AXES, splitSearchWords} from './search-words.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 /** One artifact of a trial, the agent's trajectory unless another path is named. */
@@ -259,7 +259,7 @@ const filteredMemberRows = (args: CanonicalTaskFilter) => {
   if (args.category) rows = rows.where('category', args.category);
   return rows;
 };
-type CanonicalTaskRows = ReturnType<typeof filteredMemberRows>;
+type CanonicalTaskRows = typeof zql.canonicalDatasetTaskMembers;
 /** The members whose task holds one of the viewer's keys; a client has no keys and keeps what the server synced. */
 const heldMemberRows = (rows: CanonicalTaskRows, keys: string[] | undefined) =>
   keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
@@ -269,9 +269,39 @@ const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined
 export const SIGNED_IN_KEY = 'audience:signed_in';
 /** Accept the same GUIDs as the ranked HTTP client. */
 const searchArgs = z.strictObject({ids: z.array(z.guid().toLowerCase()).min(1)});
-/** The server requires the signed-in audience. Local evaluation keeps the IDs the server synced. */
-function searchIds(ids: string[], {keys}: SyncContext) {
-  return keys && !keys.includes(SIGNED_IN_KEY) ? [] : ids;
+/** The server requires the signed-in audience. Local evaluation keeps what the server synced. */
+function signedInValues<T>(values: T[], {keys}: SyncContext) {
+  return keys && !keys.includes(SIGNED_IN_KEY) ? [] : values;
+}
+/** Zero hashes wire arguments before validation, so accept the codec's canonical words and sorted sets. */
+const rankedWordArgs = z.strictObject({word: z.string().min(1).refine(/** Exactly one normalized token. */ word =>
+  word === pinnedLower(word) && Array.from(word).every(isAlphanumeric))});
+const rankedFacetArgs = z.strictObject({axes: z.array(z.enum(SEARCH_AXES)).min(1).refine(/** No duplicates or reordered axes. */ axes =>
+  axes.every(/** Compare adjacent axes. */ (axis, i) => !i || axes[i - 1] < axis))});
+const rankedMember = z.strictObject({datasetId: z.guid().lowercase(), ordinal: z.int().nonnegative()});
+const rankedMemberArgs = z.strictObject({members: z.array(rankedMember).min(1).refine(/** One order per set of pins. */ members =>
+  members.every(/** Compare ordinals within a dataset. */ ({datasetId, ordinal}, i) => !i || members[i - 1].datasetId < datasetId ||
+    (members[i - 1].datasetId === datasetId && members[i - 1].ordinal < ordinal)))});
+
+/** Check current status on the replica without sending the publication with every hit. */
+function currentPublication(rows: Query<'canonicalDatasetPublications', Schema>) {
+  return rows.where('isCurrent', true);
+}
+
+/** Match exact publication and ordinal pairs across one ranked page. */
+function rankedMembers(members: z.infer<typeof rankedMember>[], ctx: SyncContext) {
+  const groups = new Map<string, number[]>();
+  for (const {datasetId, ordinal} of signedInValues(members, ctx)) {
+    const ordinals = groups.get(datasetId) ?? [];
+    ordinals.push(ordinal);
+    groups.set(datasetId, ordinals);
+  }
+  const rows = zql.canonicalDatasetTaskMembers.where(/** Keep each ordinal with its dataset. */ ({or, and, cmp}) =>
+    or(...Array.from(groups, /** One clause per publication. */ ([id, ordinals]) =>
+      and(cmp('datasetId', id), cmp('ordinal', 'IN', ordinals)))));
+  const visible = ctx.keys ? heldMemberRows(rows, ctx.keys).whereExists('publication', currentPublication).whereExists('task') : rows;
+  return visible.related('task', /** Hydrate the pinned version even when measurements are absent. */ task => task.related('mcps')
+    .related('metrics', /** Only account metrics. */ metrics => metrics.where('audience', 'signed_in')));
 }
 // The per-row key check keeps Zero from counting in SQL (12,000 members: about 1 s with it, 10 ms without, 2026-12-29). A holder of
 // the signed-in key skips it, as `task_keys.py` gives every benchmark-visible task that key (pinned in `test_task_keys.py`).
@@ -787,12 +817,27 @@ export const coreQueryDefinitions = {
       openMemberRows({datasetId: args.datasetId, domain: args.domain, category: args.category}, ctx.keys).groupBy(args.field).count()),
   },
   search: {
+    word: defineQuery(rankedWordArgs, /** One packed word across current publications. */ ({args, ctx}) => {
+      const rows = zql.benchmarkSearchWords.where('word', 'IN', signedInValues([args.word], ctx));
+      return ctx.keys ? rows.whereExists('publication', currentPublication) : rows;
+    }),
+    facets: defineQuery(rankedFacetArgs, /** The requested axes across current publications. */ ({args, ctx}) => {
+      const rows = zql.benchmarkSearchFacets.where('axis', 'IN', signedInValues(args.axes, ctx));
+      return ctx.keys ? rows.whereExists('publication', currentPublication) : rows;
+    }),
+    keyedTasks: defineQuery(viewerArgs, /** Standalone task evidence for the viewer's read keys. */ ({ctx}) => {
+      const rows = zql.taskSearchKeyed;
+      const keys = ctx.keys;
+      return keys ? rows.whereExists('keys', /** The viewer must hold a task grant. */ held =>
+        held.where('key', 'IN', signedInValues(keys, ctx))) : rows;
+    }),
+    members: defineQuery(rankedMemberArgs, /** A ranked page of readable canonical members. */ ({args, ctx}) => rankedMembers(args.members, ctx)),
     benchmarks: defineQuery(searchArgs, /** A ranked page's current publications and signed-in summaries. */ ({args, ctx}) =>
-      zql.canonicalDatasetPublications.where('datasetId', 'IN', searchIds(args.ids, ctx)).where('isCurrent', true)
+      zql.canonicalDatasetPublications.where('datasetId', 'IN', signedInValues(args.ids, ctx)).where('isCurrent', true)
         .related('metrics', /** Keep publications without measurements. */ rows => rows.where('audience', 'signed_in'))),
     tasks: defineQuery(searchArgs, /** Compact visible task versions and their signed-in summaries. */ ({args, ctx}) => {
       const {keys} = ctx;
-      const rows = zql.searchTasks.where('taskId', 'IN', searchIds(args.ids, ctx));
+      const rows = zql.searchTasks.where('taskId', 'IN', signedInValues(args.ids, ctx));
       const visible = keys ? rows.whereExists('keys', /** A read key the viewer holds. */ held => held.where('key', 'IN', keys)) : rows;
       return visible.related('mcps')
         .related('metrics', /** Keep tasks without measurements. */ metrics => metrics.where('audience', 'signed_in'));
