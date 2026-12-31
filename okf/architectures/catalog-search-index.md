@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Catalog search index"
-description: "A Tantivy index of the public catalog and published Community benchmark members, copied to each API process, so a text search reads no task text from Postgres, and the per-benchmark word sets the same build stores for the Library search; how they are built, stored, refreshed and rebuilt by hand."
+description: "The catalog index, legacy HTTP search and ranked Library and Task Search over Zero."
 resource: "services/api/src/ge_api/services/catalog_search.py"
 status: draft
 tags: [architecture, search, catalog, benchmark-builder, performance]
@@ -61,8 +61,6 @@ covers:
   - "services/worker/tests/test_search_v2_workflow.py"
   - "services/api/src/ge_api/routers/search.py"
   - "services/api/tests/test_search_v2_http.py"
-  - "web/src/data/search-v2-client.ts"
-  - "web/src/data/search-v2-client.test.ts"
   - "services/api/src/ge_api/services/zero_search_build.py"
   - "services/api/tests/test_zero_search_build.py"
   - "services/api/src/ge_api/services/zero_search_codec.py"
@@ -79,8 +77,10 @@ covers:
   - "web/src/data/__fixtures__/zero-search-golden.json"
   - "web/src/data/search-v2-url.ts"
   - "web/src/data/search-v2-url.test.ts"
-  - "web/src/data/search-v2-hooks.ts"
-  - "web/src/data/search-v2-hooks.test.tsx"
+  - "web/src/app/(app)/benchmarks/benchmark-filters.test.tsx"
+  - "web/src/app/(app)/benchmarks/benchmarks-index.test.tsx"
+  - "web/src/app/(app)/benchmarks/ranked-results.test.tsx"
+  - "web/src/components/search/TaskSearchResultCard.tsx"
   - "web/src/app/(app)/benchmarks/ranked-results.tsx"
   - "web/src/app/(app)/benchmarks/tasks/page.tsx"
   - "web/src/app/(app)/benchmarks/tasks/task-search-index.tsx"
@@ -94,8 +94,8 @@ covers:
 The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) writes ranked
 search rows to PostgreSQL ahead of Zero publication. The API leaves the
 Tantivy pair unloaded. During this rollout the ranked endpoints report
-`503 search_unavailable` when they need the pair. The Library can still
-use standard catalog matching without advanced filters. The pair, loading
+`503 search_unavailable` when they need the pair. The Library and Tasks
+use [ranked search over Zero](#ranked-search-over-zero). The pair, loading
 and HTTP ranking sections below describe the legacy code paths.
 
 ## Ranked search tables for Zero
@@ -444,73 +444,22 @@ order. Pass `next_cursor` as `cursor` until it is null.
 | 409 `stale_cursor` | A signed cursor's binding or result order changed | Restart at the first page |
 | 503 `search_unavailable` | No active reader or the selected secret is absent or shorter than 32 bytes | Retry later |
 
-The web client in `web/src/data/search-v2-client.ts` sends both requests
-through the same-origin API bridge and parses successful pages with Zod.
-It sends each nonblank empirical difficulty selection as an
-`empirical_difficulty` parameter. The parsed hits retain empirical summaries
-on both routes and display fields on Task Search. The client forwards the
-caller's abort signal and sends a nonblank `dataset_id` on Task Search.
-It checks the HTTP status and structured `detail.code` together for cursor
-errors and search unavailability.
-A bridge 503 without that code is classified as `unknown`. The client exports
-`SEARCH_V2_LIVE_SUBJECT` for consumers that subscribe to `search_v2`.
+## Ranked search over Zero
 
-Shared URL state (`web/src/data/search-v2-url.ts`) and hooks
-(`web/src/data/search-v2-hooks.ts`) back the `/benchmarks` Library UI
-(`web/src/app/(app)/benchmarks/benchmarks-index.tsx`,
-`benchmark-filters.tsx`). `shouldUseRankedBenchmarkSearch` keeps unfiltered
-views and single-select `domain`/`capability` browsing on Zero (`useDatasets`
-and `useDatasetFacets`) and routes nonempty `q`, multi-select `domain` or
-`capability`, and advanced Search v2 filters (`app_slug`, `mcp`, `difficulty`,
-`empirical_difficulty`, `min_runtime_sec`, `max_runtime_sec`) to
-`useRankedBenchmarkSearch` (`GET /search/benchmarks`, `limit=50`, cursor
-paging via `Load more benchmarks`). `useRankedSearchPages` subscribes to
-`liveSubject.searchV2` via `useLiveSubjects` with no polling, resets to page 1
-with a dismissible `cursorResetNotice` on `409 stale_cursor` or
-`400 invalid_cursor` continuation errors (rearming after a new revision binding
-or successful continuation page while preventing back-to-back same-revision loops),
-retains `isUnavailable` while a `503 search_unavailable` refetch with no loaded
-data is in flight (clearing on success, a different error, disable, or query
-key change), participates in `BenchmarkSession` cancellation and cross-tab access
-purges (`web/src/lib/benchmark-session.tsx`), and clears retained hits on
-`accessFailure` (`401`/`403`/`404`). For signed-in viewers, `BenchmarksIndex` passes `omitDisplayMetrics: true` to
-`useRankedBenchmarkSearch` only while a Zero client is connected and unrevoked
-(omitting the flag for visitors or disconnected/revoked sessions, tagging each
-cached page with `omittedDisplayMetrics` so returning to or disconnecting on an
-omitted cached query refetches full `empirical_metrics` in place without resetting
-loaded pages on Zero connect), and passes ranked hits through
-`useZeroRankedBenchmarks` (`web/src/data/search-v2-zero.ts`) to display live
-`signed_in` empirical metrics in server relevance order, waiting while `pending`,
-omitting `withdrawn` publications without falling back to HTTP hits (hiding
-speculative totals and keeping `Load more benchmarks` reachable while
-`hasNextPage` is true), and falling back to HTTP hits for anonymous viewers or
-when Zero is `unavailable`. Retained
-facet options in `BenchmarksIndex` stay scoped per viewer and clear immediately
-on any access failure (`401`/`403`/`404`) across both Browse and ranked reads. Ranked facet pickers preserve
-same-axis controlled taxonomy options from `BUNDLED_TAXONOMY_REGISTRY` when
-active selections narrow the response counts. Ranked cards hydrate O(1) from the
-unfiltered Zero catalog map with a safe `dataset_id` fallback card during
-replication lag, render `SearchMatchReasonBadge` and an optional
-`Empirical: <band>` chip, and fall back on `503 search_unavailable` to legacy
-`useDatasets`/`useDatasetFacets` with a `role="status"` banner and Retry when
-no advanced filter is active (or a `role="alert"` banner with Retry and
-`Clear advanced filters` when an advanced filter is active).
+The Library keeps unfiltered and single-select taxonomy browsing on
+`useDatasets` and `useDatasetFacets`, including their REST fallback.
+A word, multiple domains or capabilities, or an advanced filter selects
+`useRankedBenchmarkSearch`. The [packed reader](#packed-rows-for-ranking-over-zero)
+supplies the cards and counts. Both ranked pages require sign-in and a live
+Zero connection. Neither calls the ranked HTTP routes or subscribes to `search_v2`.
 
 ### Ranked paging and withdrawals
 
-In the Library and Task Search, `RankedResults` measures the result area on
-Load more. It reserves that height and keeps the button focusable while
-Zero checks the expanded list. The pending view hides the cards.
-
-`useRankedDisplay` records withdrawn publication IDs and task ID/digest pairs
-against the first HTTP page of each viewer's search. Each complete Zero
-answer replaces the exclusions with the loaded hits missing from that answer.
-Restored hits return even if others are still missing. Pending and unavailable
-reads leave the exclusions unchanged. On disconnect, the cached fallback
-omits the excluded hits. When it drops hits, it hides the total
-until the last page, then counts the survivors. Appending a page or
-remounting a cached search keeps the exclusions. A successful refresh
-replaces the first page even if the response has identical content.
+Load more reserves the grid height and keeps the button focusable while the
+window expands. Missing cards stay hidden. If more pages remain, a missing
+card hides the total but leaves Load more available. The last page counts
+the surviving cards. If the next page stalls, Retry replaces Load more and
+keeps live cards visible. Disconnect clears ranked results.
 
 ### Task Search
 
@@ -526,21 +475,17 @@ cancels a pending edit during the 300 ms delay. Both offer App and Named MCP ent
 before counts arrive. The task page also offers Domain, Capability and both
 difficulty pickers. The Library keeps its taxonomy controls and puts the other
 four pickers and runtime bounds under More filters. The shared bar shows
-counts from the ranked response. Options without a count show just the label.
+counts from the ranked matches. Options without a count show just the label.
 An empty bucket keeps the built-in choices for that axis. A populated bucket
 replaces those choices unless the reader has selected a value on that axis.
 
-Visitors see the HTTP hits. Signed-in results use
-[`useZeroRankedTasks`](zero-display-sync.md#ranked-search-display), wait on
-a pending display and use HTTP hits when the display is unavailable.
-After a withdrawal, the page shows surviving rows and withholds the total
-until the final page. Load more tasks remains available even if the loaded
-pages have no survivors. The shared hook clears retained data on an access
-failure. Search unavailability shows an alert with Retry.
+A scope without words or filters lists pinned versions in ordinal order.
+The scope label uses the catalog from the ranked read. Task links skip
+[speculative reads](prepared-display-reads.md).
 
 ## Current v1 index
 
-Every catalog text search answers from one lookup in a Tantivy index, and Postgres reads only the
+A v1 catalog text search uses one lookup in a Tantivy index, and Postgres reads only the
 rows a page shows. Before this, one word made Postgres read the text of every task: a builder search
 for "biology" took 620.9 s on 2026-11-09. `okf/research/catalog-search-bakeoff-2026-11-09.md` has the
 designs measured and why this one won.
@@ -589,8 +534,7 @@ found in at least one of them, and every word must be found.
 | Benchmarks page and its facets | `names`, `body`, `bench` |
 | Builder `search_benchmarks` | all four |
 
-Since 2026-12-09 (STA-469) the Benchmarks page does not read this index: its one search
-reads the Library word sets below. `BENCHMARKS_PAGE` stays for `GET /datasets?search_tasks=true`
+The Benchmarks page uses [Zero](#ranked-search-over-zero). `BENCHMARKS_PAGE` stays for `GET /datasets?search_tasks=true`
 callers, and the builder's `search_tasks` keeps its separate `BUILDER_BENCHMARKS` scope.
 
 Filters live in the index too, so a common word needs no 100,000-row join in Postgres. A raw `facet`
@@ -650,8 +594,7 @@ Unicode releases. An edit to one of those files, a comment included, costs one b
 
 ## Library word sets
 
-[ADR-0026](../adrs/adr-0026-library-search-over-zero-word-sets.md) records why the Library
-searches these sets. The same build writes, from the same snapshot, a word set for each current canonical
+[ADR-0026](../adrs/adr-0026-library-search-over-zero-word-sets.md) records the earlier Library search. The same build writes, from the same snapshot, a word set for each current canonical
 publication: the unique lowercased whitespace tokens of its `benchmark` members' `names`,
 `body` and `meta` text (MCP server names included) and of its own name, organization and
 description, sorted and packed into chunks of at most 256 bytes (`publication_search.CHUNK_BYTES`).
@@ -822,13 +765,9 @@ built_at DESC` shows the versions.
 
 ## Rules users see
 
-These apply to every builder chat on every harness, the benchmarks page and the task list.
+These v1 rules apply to builder chat and the task list.
 
 - Several words find tasks holding all of them, in any order, and each may match inside a longer word.
-- On the Benchmarks page several words find benchmarks holding all of them anywhere in their own
-  text or their tasks' text, generated metadata included; a new task text is found after the next build.
-  Right after the migration that adds the word sets, until the first build commits (about 60 s
-  plus a build, 28.5 s on 2026-11-09), a search finds benchmarks only by name, organization and description.
 - A task imported into the public catalog appears shortly after the import finishes. No time is
   promised, and counts may lag until the next version is swapped in.
 - A published Community benchmark's members appear in builder searches shortly after it is
@@ -923,7 +862,7 @@ Results can differ from Search v2:
 - A query does not match a taxonomy subject by itself, though its label is searchable text.
 - Facet counts leave out run times.
 
-### Standalone ranked search hooks
+### Ranked search hooks
 
 The hooks in `zero-ranked-search.ts` use the signed-in Zero client and request
 zero retention for their views. They rank the hits, then load cards for the
@@ -932,5 +871,4 @@ that window by 50. While a page loads, the hooks keep the last completed
 window live and ignore further page requests, even after the loading deadline.
 Retry reopens unanswered views. A task scope without words or filters uses ordinals from
 the canonical member pages and the facet mapping in `zero-search-codec.ts`.
-The hooks hide missing cards and clear results on disconnect. Both pages
-still use `search-v2-hooks.ts` pending the cutover.
+The [display queries](zero-display-sync.md#ranked-search-display) supply the cards.

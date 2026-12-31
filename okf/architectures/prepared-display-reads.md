@@ -55,7 +55,8 @@ A cold workspace read can prepare and store content from the original bundle.
 detail, whether an analysis is running, and whether the job's analysis history read is served
 ([ui lab consoles](ui-lab-consoles.md), Runs).
 
-On same-origin task and trial links with a UUID, moving the pointer over a link,
+Ranked task links opt out of both route and data prefetch.
+On other same-origin task and trial links with a UUID, moving the pointer over a link,
 focusing it or touching it warms the viewer’s reads. Scrolling rows past a still
 pointer does not. A swipe that begins on a link warms it at `touchstart`.
 Moving a finger across links starts no further reads. A task warms the workspace,

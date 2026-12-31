@@ -79,6 +79,7 @@ describe("parseSearchV2Url and writeSearchV2Url", () => {
 describe("Search v2 mode predicates", () => {
   it("keeps unfiltered and single-select taxonomy on Zero and routes keywords, multi-select, or advanced filters to Search v2", () => {
     expect(shouldUseRankedBenchmarkSearch({ q: "", filters: EMPTY_SEARCH_FILTER_STATE, datasetId: null })).toBe(false);
+    expect(shouldUseRankedBenchmarkSearch({ q: "…!_", filters: EMPTY_SEARCH_FILTER_STATE, datasetId: null })).toBe(false);
     expect(shouldUseRankedBenchmarkSearch({
       q: "",
       filters: { ...EMPTY_SEARCH_FILTER_STATE, domain: ["finance_accounting"], capability: ["tool_api_use"] },

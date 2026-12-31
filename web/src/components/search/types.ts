@@ -53,7 +53,7 @@ export type SearchFacetAxis =
   | "difficulty"
   | "empirical_difficulty";
 
-/** Controlled filter state matching `RankedSearchQuery` plus empirical difficulty. */
+/** Facet selections and runtime bounds shared by Library and Task Search. */
 export interface SearchFilterState {
   readonly appSlug: readonly string[];
   readonly mcp: readonly string[];

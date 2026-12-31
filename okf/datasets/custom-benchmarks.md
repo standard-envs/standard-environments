@@ -458,6 +458,7 @@ Cards wrap to fit their container and stay within 28rem each. A card, here and u
 description clamped to two lines, and its primary domain and capabilities as two chips and a `+N` chip whose title names
 the rest (2026-12-02, STA-290). A chip wider than its row truncates its label and keeps the whole label in its `title`. React keys each chip by its axis and term key, since the registry may list one label on two axes. The detail header lists every domain and capability.
 The Library and Community pages link to Library, Community and [Task Search](../architectures/catalog-search-index.md#task-search) beside Start A Campaign.
+Links to Library and Tasks disable route prefetch when they carry query parameters. Community links omit those parameters.
 Start A Campaign still offers Library and Community. Each Community card the viewer can launch that holds a task offers Start A Campaign too.
 A campaign on a published benchmark pins its members at start, and every member edit that can add then appends
 the members whose task the campaign has no tile of to each live campaign (`_mark_member_boards`

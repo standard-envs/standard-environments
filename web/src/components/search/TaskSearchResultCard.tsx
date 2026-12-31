@@ -7,7 +7,7 @@ import { cn, formatSeconds } from "@/lib/utils";
 import { SearchMatchReasonBadge } from "./SearchMatchReasonBadge";
 import type { TaskSearchHitView } from "./types";
 
-/** Return empirical typical runtime first, falling back to live GE median seconds. */
+/** Return empirical typical runtime first, falling back to the indexed median. */
 function resolveRuntimeSeconds(hit: TaskSearchHitView): number | null {
   const empirical = hit.empirical_metrics?.typical_runtime_sec;
   if (typeof empirical === "number" && Number.isFinite(empirical) && empirical >= 0) {
@@ -71,7 +71,7 @@ export function TaskSearchResultCard({
         <div className="min-w-0 flex-1 space-y-1">
           <h3 className="break-words text-[14px] font-semibold tracking-[-0.02em] text-text" title={heading}>
             {taskHref ? (
-              <Link href={taskHref} className="hover:text-accent">
+              <Link href={taskHref} prefetch={false} data-no-read-prefetch="" className="hover:text-accent">
                 {heading}
               </Link>
             ) : (
@@ -81,7 +81,7 @@ export function TaskSearchResultCard({
           {benchmarkLabel ? (
             <div className="text-xs text-muted">
               {benchmarkHref ? (
-                <Link href={benchmarkHref} className="text-accent hover:underline">
+                <Link href={benchmarkHref} prefetch={false} className="text-accent hover:underline">
                   {benchmarkLabel}
                 </Link>
               ) : onSelectBenchmark && hit.benchmark_id ? (
