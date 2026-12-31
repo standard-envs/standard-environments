@@ -124,11 +124,9 @@ The Benchmarks guide describes the stale-score notice and its precedence over th
 Its Ranked search API section explains declared and empirical difficulty, audience-specific
 summaries, how to omit benchmark summaries, runtime filters, task labels,
 publication selection, drill-down, paging and error recovery
-on the [ranked routes](catalog-search-index.md#ranked-http-search), and `benchmarks-p-2` and
-`benchmarks-library-count` describe Library ranked search, match badges, Load more benchmarks
-paging, and 503 fallback to standard catalog matching.
-The rollout instructions in `benchmarks-ranked-rollout` direct readers to the
-Library without advanced filters. The Admin guide covers the first fill and
+on the [legacy routes](catalog-search-index.md#ranked-http-search).
+The Benchmarks guide covers live Zero search, whole words, badges and paging.
+The Admin guide covers the first fill and
 incremental builds under `settings-admin-ranked-build`.
 The Task search section binds `benchmarks-tasks` to `benchmarks-task-search`
 and describes More filters, scoped searches, task cards and paging.

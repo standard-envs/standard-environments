@@ -1,0 +1,96 @@
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:05.216609Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ranked search, browse and transport passages against both page imports, URL dispatch, the Zero reader, card hydration, Retry, API routes and the web transport search. Other sections outside this reread."
+- note: "okf/adrs/adr-0124-every-page-reads-from-zero.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:05.216609Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ranked search, browse and transport passages against both page imports, URL dispatch, the Zero reader, card hydration, Retry, API routes and the web transport search. Other sections outside this reread."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:05.216609Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ranked search, browse and transport passages against both page imports, URL dispatch, the Zero reader, card hydration, Retry, API routes and the web transport search. Other sections outside this reread."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:05.216609Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ranked search, browse and transport passages against both page imports, URL dispatch, the Zero reader, card hydration, Retry, API routes and the web transport search. Other sections outside this reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:05.216609Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ranked search, browse and transport passages against both page imports, URL dispatch, the Zero reader, card hydration, Retry, API routes and the web transport search. Other sections outside this reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:05.216609Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ranked search, browse and transport passages against both page imports, URL dispatch, the Zero reader, card hydration, Retry, API routes and the web transport search. Other sections outside this reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:06.607762Z"
+  kind: reread
+  status: pass
+  method: "Read the changed guide, inventory and navigation passages against benchmarks.json, the two inventory rows, BenchmarkSections, ranked links and ReadIntentPrefetch. Other sections outside this reread."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:06.607762Z"
+  kind: reread
+  status: pass
+  method: "Read the changed guide, inventory and navigation passages against benchmarks.json, the two inventory rows, BenchmarkSections, ranked links and ReadIntentPrefetch. Other sections outside this reread."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:06.607762Z"
+  kind: reread
+  status: pass
+  method: "Read the changed guide, inventory and navigation passages against benchmarks.json, the two inventory rows, BenchmarkSections, ranked links and ReadIntentPrefetch. Other sections outside this reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:06.607762Z"
+  kind: reread
+  status: pass
+  method: "Read the changed guide, inventory and navigation passages against benchmarks.json, the two inventory rows, BenchmarkSections, ranked links and ReadIntentPrefetch. Other sections outside this reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:08.019747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ranked search, search_v2, search-v2, benchmark-sections, zero-display-sync and live-events.md. Checked dependency references without rereading the full notes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:08.019747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ranked search, search_v2, search-v2, benchmark-sections, zero-display-sync and live-events.md. Checked dependency references without rereading the full notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:12:08.019747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ranked search, search_v2, search-v2, benchmark-sections, zero-display-sync and live-events.md. Checked dependency references without rereading the full notes."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:13:32.540580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for search-v2, search_v2, catalog-search-index.md, custom-benchmarks.md, BenchmarkSections, ranked search and /benchmarks/tasks. Read the builder query paragraph and dependency references, not the full notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:13:32.540580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for search-v2, search_v2, catalog-search-index.md, custom-benchmarks.md, BenchmarkSections, ranked search and /benchmarks/tasks. Read the builder query paragraph and dependency references, not the full notes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1347-zn-cutover"
+  at: "2026-12-31T22:13:32.540580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for search-v2, search_v2, catalog-search-index.md, custom-benchmarks.md, BenchmarkSections, ranked search and /benchmarks/tasks. Read the builder query paragraph and dependency references, not the full notes."

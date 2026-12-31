@@ -37,7 +37,7 @@ A POST that only reads and does not end in `/preview` is labelled `write` until 
 ## Call sites
 
 The ranked reads at `/search/benchmarks` and `/search/tasks` are both
-`page-read` with `src/data/search-v2-client.ts` as their call site. The
+`api-read` with no web data call site. The
 `search` root also makes the scanner list the relative `/search?q=…` in
 `docs-client.ts` under `unresolved`. That helper prepends `/docs` at runtime.
 

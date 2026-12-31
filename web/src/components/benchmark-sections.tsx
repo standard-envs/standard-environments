@@ -32,7 +32,7 @@ export function BenchmarkSections({ current, search = "" }: { current: (typeof N
   return (
     <nav aria-label="Benchmark sections" className={SECTION_FRAME}>
       {NAV_SECTIONS.map(({ key, href, label }) => (
-        <Link key={key} href={key === "community" ? href : href + query} aria-current={current === key ? "page" : undefined} className={sectionClass(current === key)}>
+        <Link key={key} prefetch={query && key !== "community" ? false : undefined} href={key === "community" ? href : href + query} aria-current={current === key ? "page" : undefined} className={sectionClass(current === key)}>
           {label}
         </Link>
       ))}

@@ -40,7 +40,7 @@ export function ReadIntentPrefetch() {
         if (anchor === hovered) return;
         hovered = anchor;
       }
-      if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin) return;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin || anchor.hasAttribute("data-no-read-prefetch")) return;
       const match = TARGET.exec(anchor.pathname);
       if (!match) return;
       const [, kind, id] = match;

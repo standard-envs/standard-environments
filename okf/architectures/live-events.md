@@ -1014,10 +1014,8 @@ or reconnect prompts a check for pending marks or missing digests.
 The API ignores `search_v2_index_ready`. A `search_v2_access_changed`
 notice wakes streams subscribed to `search_v2` without requesting a build. The open
 subject carries no resource ID or digest. Callers must still check permissions
-on each page. On the web client, `liveSubject.searchV2`
-(`web/src/lib/live-events.tsx`) re-exports `SEARCH_V2_LIVE_SUBJECT`
-(`"search_v2"`), and `useRankedSearchPages` (`web/src/data/search-v2-hooks.ts`)
-subscribes via `useLiveSubjects` while ranked search is enabled.
+on each page. The [ranked pages](catalog-search-index.md#ranked-search-over-zero)
+receive changes through Zero.
 
 `main.py` adds `ge_live_changes` (`_receive_live_change`, delegating to
 `live_changes.receive_live_change`) to the existing `TaskShareAuthorizationListener`, and the
