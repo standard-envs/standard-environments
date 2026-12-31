@@ -1448,6 +1448,17 @@ def test_a_shared_turn_shows_only_a_shared_model(
     assert [step.get("model_name") for step in steps] == [shown]
 
 
+def test_an_unnamed_call_shows_a_model_named_later_in_its_turn(tmp_path: Path) -> None:
+    """With no session names, the current model labels the step, as it prices it."""
+    kind = "qwen-coder"
+    ask = {"type": "user", "message": {"role": "user", "content": "next"}}
+    call = _named(kind, None, _usage(10)) + _named(kind, None, None, "priced")
+    _log(tmp_path, kind, call + _events(ask))
+    assert _published(tmp_path, kind, _publisher()) == (10, 0.1)
+    steps = [step for step in read_steps(tmp_path) if step["source"] == "agent"]
+    assert [step.get("model_name") for step in steps] == ["priced"]
+
+
 def _nested(outer: dict[str, Any], inner: dict[str, Any]) -> str:
     """An assistant record with fields on its envelope and on its message."""
     message = {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
