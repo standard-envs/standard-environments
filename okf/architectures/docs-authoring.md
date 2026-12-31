@@ -992,5 +992,7 @@ setup workflows, project and environment routing, run links and the host image d
 It says that the data a sandbox sends is charged
 and where the price of a GiB is shown. It names no price, machine type, region, private
 repository or ticket. It also covers the MCP tab, sandbox ports and setup editing.
+Its SSH and Ports sections explain Connect's ordered setup, the ID-based SSH address,
+and named reported ports alongside the custom forwarding input.
 Import adds it as a private draft (`import_guides` in
 services/api/src/ge_api/services/docs_seed.py).

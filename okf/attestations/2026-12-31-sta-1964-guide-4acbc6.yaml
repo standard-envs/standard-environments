@@ -1,0 +1,18 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1964-guide"
+  at: "2026-12-31T01:20:45.676139Z"
+  kind: reread
+  status: pass
+  method: "Read the changed guide and ADR diff, PortsPanel, relay routing and report_port; checked the named-port sentence against those sources, not other sandbox behavior."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "codex/sta-1964-guide"
+  at: "2026-12-31T01:20:54.745218Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read changed guide and ADR hunks; changes cover SSH Connect and named ports, not local GitHub access or registry builds. Did not verify those implementations."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1964-guide"
+  at: "2026-12-31T01:20:54.745218Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read changed guide and ADR hunks; changes cover SSH Connect and named ports, not local GitHub access or registry builds. Did not verify those implementations."
