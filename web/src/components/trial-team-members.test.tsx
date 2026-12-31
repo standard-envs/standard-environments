@@ -29,16 +29,18 @@ it.each([
   expect(screen.getByText(seat).closest("tr")?.children[1].textContent).toBe(shown);
 });
 
-it("shows a zero as a score, an idle seat as not used, and every other seat as ungraded", () => {
+it("shows a zero as a score and an idle seat as not used, and calls a seat ungraded only once a part lists it", () => {
   render(<TrialTeamMembers members={SEATS} scores={new Map([
     ["lead", { score: 0 }], ["worker", { score: 0.625 }], ["fixed", { notUsed: true }],
-    ["kept", { notUsed: true, conflict: true }], ["lowered", { conflict: true }],
+    ["kept", { notUsed: true, conflict: true }], ["lowered", { conflict: true }], ["logged", {}],
   ])} />);
   const column = screen.getAllByRole("columnheader").findIndex((head) => head.textContent === "Score");
   /** One seat's Score cell. */
   const cell = (seat: string) => screen.getByText(seat).closest("tr")!.children[column];
-  expect(["lead", "worker", "fixed", "kept", "lowered", "imported"].map((seat) => cell(seat).textContent))
-    .toEqual(["0.00", "0.63", "not used", "not usedconflict", "—conflict", "—"]);
-  expect(cell("imported").querySelector("[aria-label='Ungraded']")).not.toBeNull();
+  expect(["lead", "worker", "fixed", "kept", "lowered", "logged", "imported"].map((seat) => cell(seat).textContent))
+    .toEqual(["0.00", "0.63", "not used", "not usedconflict", "—conflict", "—", "—"]);
+  /** What a screen reader hears for one seat's dash. */
+  const label = (seat: string) => cell(seat).querySelector("[aria-label]")?.getAttribute("aria-label");
+  expect(["lowered", "logged", "imported"].map(label)).toEqual(["Ungraded", "Ungraded", "Unavailable"]);
   expect(screen.getAllByText("conflict")[0]).toHaveClass("text-warn");
 });

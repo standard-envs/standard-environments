@@ -890,8 +890,10 @@ purge alone, so another account's owner-only trial stays closed to them. The rul
 marks both scopes, such as a purge, also hides `activity` until the pass answers it.
 
 `useZeroSeatScores` (`web/src/lib/zero-seat-scores.ts`) reads the open trial's parts and, when they hold a
-`root_link`, the parts of the trial it names. It has no REST read: with no replica, before the first answer and after a
-withdrawal every seat shows as ungraded.
+`root_link`, the parts of the trial it names. It has no REST read. `activity` lists every seat, so a seat no part lists
+shows a dash labelled Unavailable: with no replica, before the first answer, while `activity` is hidden and after a
+withdrawal. A write to a grade's own rows hides `counted` alone, so until the pass answers, a seat it scores reads as
+Ungraded.
 
 ## Ranked search display
 

@@ -8,7 +8,8 @@ import { ZERO_QUERY_TTL } from "./zero-connection";
 import type { ZeroFileView as FileView } from "./zero-dataset-facets";
 import { useZeroRows } from "./zero-reads";
 
-/** What one seat of a team trial shows as its score; a seat with neither a score nor "not used" is ungraded. */
+/** What one seat of a team trial shows as its score; a seat with neither a score nor "not used" is ungraded, and one
+ *  with no entry has no answer to show. */
 export type SeatScore = { readonly notUsed?: boolean; readonly score?: number; readonly conflict?: boolean };
 
 /** One stored part of a trial's seat scores (`trial_seat_scores.py`). */
