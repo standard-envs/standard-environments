@@ -1536,6 +1536,8 @@ async def _attach_artifacts(
                 "historical evidence projection provenance changed"
             )
     # The recovered files describe only the snapshot the row named before the upload.
+    # A row another importer wrote meanwhile keeps its snapshot, and different evidence
+    # is a conflict: test_run_imported_by_another_importer_during_the_upload.
     unmoved = job.output_dir == evidence.recorded.output_dir
     changed = attach_stored_cli_artifacts(
         job,

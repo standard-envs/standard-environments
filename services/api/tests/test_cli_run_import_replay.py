@@ -40,7 +40,7 @@ from ge_api.services.cli_run_artifacts import (
 from ge_api.services.cli_run_import import CliRunImportConflict, apply_cli_run_import
 from ge_api.services.results import _TrialCandidate
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.layer_manifest import digest_bytes
+from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.runner import RunStatus
@@ -895,12 +895,62 @@ async def test_import_and_replay_touch_storage_only_with_no_session_open(
 
     assert storage.uploads == [0] * uploads * 2
     assert set(storage.reads) == {0}
-    assert all(name and name.startswith("cas:sha256:") for name in snapshots)
+    sources = (fixture.item.artifact.trial_name, "analysis-task-a")
+    for snapshot, source, other in zip(
+        snapshots, sources, reversed(sources), strict=True
+    ):
+        assert snapshot is not None and snapshot.startswith("cas:sha256:")
+        manifest = await storage.get_prefix(snapshot.removeprefix("cas:"), 1_000_000)
+        folders = {
+            entry.path.split("/")[0] for entry in decode_layer_manifest(manifest)
+        }
+        assert source in folders and other not in folders
     assert [job.output_dir for job in jobs] == snapshots
     assert (first["created_runs"], first["created_analyses"]) == (1, 1)
     assert first["artifact_snapshots_attached"] == 2
     assert (replayed["created_runs"], replayed["already_present"]) == (0, 2)
     assert replayed["artifact_snapshots_attached"] == 0
+
+
+@pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
+@pytest.mark.parametrize("differs", [False, True])
+async def test_run_imported_by_another_importer_during_the_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: str, differs: bool
+) -> None:
+    """The write step finds rows its plan never saw: the same evidence is already
+    present, and different evidence is refused with the stored snapshot kept."""
+    fixture, sessions, storage, report, command = _command_fixture(
+        tmp_path, monkeypatch, policy
+    )
+    args = cli.build_parser().parse_args(command)
+    job_log = tmp_path / "source/run/harbor.log"
+    upload = storage.put_dir_layered
+    stored_by_rival: list[str | None] = []
+
+    async def upload_then_lose_the_race(
+        source: Path, *, resolve_links: bool = False
+    ) -> StoredObject:
+        """Let another importer commit the same trial after our first upload."""
+        stored = await upload(source, resolve_links=resolve_links)
+        monkeypatch.setattr(storage, "put_dir_layered", upload)
+        if differs:
+            job_log.write_text("a line only the other importer saw")
+        assert await cli._run_cli_runs(args) == 0
+        job_log.unlink(missing_ok=True)
+        stored_by_rival.append(fixture.session.jobs[fixture.item.run_job_id].output_dir)
+        return stored
+
+    monkeypatch.setattr(storage, "put_dir_layered", upload_then_lose_the_race)
+    assert await cli._run_cli_runs(args) == int(differs)
+
+    [dataset] = json.loads(report.read_text())["datasets"]
+    assert [issue["code"] for issue in dataset["quarantined"]] == (
+        ["import_conflict"] if differs else []
+    )
+    assert dataset["created_runs"] == 0
+    assert dataset["already_present"] == (0 if differs else 2)
+    assert stored_by_rival == [fixture.session.jobs[fixture.item.run_job_id].output_dir]
+    assert sessions.open == 0
 
 
 async def test_failed_upload_opens_no_write_transaction(
