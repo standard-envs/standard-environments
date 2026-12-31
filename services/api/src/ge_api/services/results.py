@@ -3800,6 +3800,7 @@ async def ingest_trial_result(
             {} if evidence.authority == "absent" else reward_source,
             grade_status=grade_status,
             roster={seat["seat_name"] for seat in facts},
+            scrub=scrub,
         )
     if write_members and (authoritative or rows):
         await _ingest_team_members(session, trial_id, rows)

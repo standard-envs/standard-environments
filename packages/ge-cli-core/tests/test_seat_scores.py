@@ -153,6 +153,50 @@ def test_the_last_steps_own_map_is_read_as_the_trials() -> None:
 
 
 @pytest.mark.parametrize(
+    "scores",
+    [(None, 0), (1, None, 0.5)],
+    ids=["zero last", "mean of three"],
+)
+def test_a_trial_map_that_may_be_the_mean_scores_no_seat_a_step_left_out(
+    scores: tuple[float | None, ...],
+) -> None:
+    """The mean can equal the last step's map, and nothing records which one it is."""
+    steps = [_declared(**({} if s is None else {"s_agent1": s})) for s in scores]
+    for step in steps:
+        step["seat_scores/lead"] = 1
+    root = {
+        key: sum(step.get(key, 0) for step in steps) / len(steps)  # type: ignore[misc]
+        for key in steps[-1]
+    }
+    assert root == steps[-1]
+    found = parse_seat_scores(_trial(root, *steps), ROSTER)
+    assert found is not None
+    assert (found.status, found.grades) == ("ok", (SeatGrade("lead", 1.0),))
+
+
+@pytest.mark.parametrize("bad", ["1", 10**400], ids=["string", "huge"])
+def test_a_copied_map_with_a_value_no_mean_can_hold_is_malformed(bad: object) -> None:
+    """Asking whether the map is a mean never fails the grade."""
+    last = _declared(s_agent1=bad)
+    found = parse_seat_scores(_trial(last, _declared(s_agent1=1), last), ROSTER)
+    assert found is not None and (found.status, found.grades) == ("malformed", ())
+
+
+def test_two_seats_with_one_stored_name_are_malformed() -> None:
+    """A name is checked as the run stores it, so neither seat can take the score."""
+
+    def stored(name: str) -> str:
+        """The stored name, as redaction leaves it."""
+        return "lead" if name.startswith("key-") else name
+
+    one, two = {"seat_scores/key-1": 1}, {"seat_scores/key-2": 0}
+    found = parse_seat_scores(_trial(_declared(**one)), ROSTER, stored)
+    assert found is not None and found.grades == (SeatGrade("lead", 1.0),)
+    found = parse_seat_scores(_trial(_declared(**one, **two)), ROSTER, stored)
+    assert found is not None and (found.status, found.grades) == ("malformed", ())
+
+
+@pytest.mark.parametrize(
     ("root", "steps"),
     [
         ({"reward": 0.25, "seat_scores_v1": 0.5, "seat_scores/agent1": 0.5}, (None,)),

@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the first paragraph of Seat scores and seat use against read_reward in ge_cli/_harbor.py and team_rewards, and ran Harbor's reward parser and result model at the installed pin beside read_reward on a declared true, a string and NaN. The rest of the note was not re-read."
   details: "se run and the local gate accept a JSON true for a declared seat value, as Harbor does."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T02:32:07.556583Z"
+  kind: reread
+  status: pass
+  method: "Re-read the seat-name and steps bullets of How a grader gives each seat a score against parse_seat_scores, _may_be_mean and _seat_keys, store_seat_grades, _scrub_team_member_rows, and Harbor's _select_multi_step_reward and _aggregate_step_rewards at the installed pin. The rest of the note was not re-read."
+  details: "PR review: a trial map that may be the mean is read as one, and a redacted seat name is matched as it is stored."

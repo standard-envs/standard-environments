@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import unquote_to_bytes
@@ -73,7 +73,11 @@ def _seat_name(encoded: str) -> str:
         raise _MalformedSeatScores("a seat name is not UTF-8") from exc
 
 
-def _seat_keys(rewards: Mapping[str, Any], roster: Collection[str]) -> dict[str, str]:
+def _seat_keys(
+    rewards: Mapping[str, Any],
+    roster: Collection[str],
+    stored_name: Callable[[str], str],
+) -> dict[str, str]:
     """The one key that a declared map has for each seat it names."""
     if _number(rewards.get(SEAT_SCORES_V1)) != 1:
         raise _MalformedSeatScores(f"{SEAT_SCORES_V1} is not 1")
@@ -84,7 +88,7 @@ def _seat_keys(rewards: Mapping[str, Any], roster: Collection[str]) -> dict[str,
         )
         if not prefix:
             continue
-        seat = _seat_name(key.removeprefix(prefix))
+        seat = stored_name(_seat_name(key.removeprefix(prefix)))
         if seat not in roster:
             raise _MalformedSeatScores("a seat name is not in the team")
         if seat in keys:
@@ -102,11 +106,25 @@ def _rewards(record: object) -> Mapping[str, Any]:
     return rewards if isinstance(rewards, Mapping) else {}
 
 
+def _may_be_mean(root: Mapping[str, Any], steps: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether *root* is what Harbor's mean of *steps* gives, a copy of the last or not.
+    No trial record says which one Harbor took."""
+    try:
+        return all(
+            sum(step.get(key, 0) for step in steps) / len(steps) == root.get(key)
+            for key in set().union(*steps)
+        )
+    except (OverflowError, TypeError):
+        return False
+
+
 def parse_seat_scores(
-    trial_result: Mapping[str, Any], roster: Collection[str]
+    trial_result: Mapping[str, Any],
+    roster: Collection[str],
+    stored_name: Callable[[str], str] = str,
 ) -> SeatScores | None:
     """The seats that a trial's grade scores or marks not used, None undeclared. A seat
-    left out has no grade, which is neither 0 nor not used."""
+    left out has no grade. *stored_name* gives a seat's name as the *roster* has it."""
     root = _rewards(trial_result)
     steps = [_rewards(step) for step in trial_result.get("step_results") or ()]
     if not any(SEAT_SCORES_V1 in rewards for rewards in (root, *steps)):
@@ -119,11 +137,13 @@ def parse_seat_scores(
         return SeatScores("unavailable", "the team's seats are not known")
     # Harbor copies the last step's map (`final`) or takes each key's mean with a
     # missing key as 0, so the mean of a seat that some step left out is no score.
-    copied = not steps or root == steps[-1]
+    copied = not steps or (root == steps[-1] and not _may_be_mean(root, steps))
     if not copied and any(SEAT_SCORES_V1 not in rewards for rewards in steps):
         return SeatScores("unavailable", "a step declares no seat scores")
     try:
-        named = [_seat_keys(m, roster) for m in ([root] if copied else steps)]
+        named = [
+            _seat_keys(m, roster, stored_name) for m in ([root] if copied else steps)
+        ]
         # Review finding (this never runs) shown invalid: Harbor divides by the task's
         # configured steps, so one that never ran, which no record here shows, leaves
         # the mean below 1 though each recorded step says 1.

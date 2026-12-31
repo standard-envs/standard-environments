@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -20,15 +20,16 @@ async def store_seat_grades(
     *,
     grade_status: str | None,
     roster: Collection[str],
+    scrub: Callable[[str], str],
 ) -> None:
-    """Replace what this grade said of each seat of the *roster*; no other trial's grade
-    is read or written, so a regrade without seat scores has none."""
+    """Replace what this grade said of each seat of the *roster*, named there as *scrub*
+    leaves it. No other trial's grade is read or written, so a regrade can have none."""
     await session.execute(
         sa.delete(TrialSeatGradeReport).where(
             TrialSeatGradeReport.grade_trial_id == trial_id
         )
     )
-    found = parse_seat_scores(trial_result, roster)
+    found = parse_seat_scores(trial_result, roster, lambda seat: scrub(seat).strip())
     if found is None:
         return
     if grade_status != "complete":

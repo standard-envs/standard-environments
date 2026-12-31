@@ -223,6 +223,22 @@ async def test_a_malformed_declaration_leaves_the_team_grade_whole(bad: str) -> 
     assert session.trials[trial_id]["grade_status"] == "complete"
 
 
+async def test_a_seat_named_like_a_credential_keeps_its_score() -> None:
+    """The seat's row holds the redacted name, so its score is stored under that one."""
+    session, trial_id, secret = _Session(), uuid4(), "ghp_" + "a" * 36
+    payload = _team_payload(trial_id=trial_id)
+    seats = payload["agent_result"]["metadata"]["team"]["seats"]
+    seats[secret] = seats.pop("agent1")
+    grade = {"reward": 1.0, "seat_scores_v1": 1, f"seat_scores/{secret}": 0.5}
+    await _ingest(session, trial_id, grade, agent_result=payload["agent_result"])
+    [stored] = {row["seat_name"] for row in session.team_members[trial_id]} - {
+        "orchestrator"
+    }
+    assert secret not in stored
+    assert session.reports[trial_id]["status"] == "ok"
+    assert session.seats[trial_id] == {stored: (0.5, False)}
+
+
 @pytest.mark.parametrize(
     ("rewards", "changed", "report", "seats"),
     [
