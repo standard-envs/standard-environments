@@ -223,7 +223,7 @@ its locks, so the next exclusive owner can reclaim the space.
 
 The staged archive and incoming files must fit in the free space on the
 reader filesystem. In the API container, v1 and other scratch files share
-the [512 MiB tmpfs](../runbooks/main-vm.md). By default the reader imposes
+the [API's tmpfs](../runbooks/main-vm.md#host-state-none-2026-10-05). By default the reader imposes
 no separate scratch budget. If the caller sets `budget_bytes`,
 the incoming bytes plus existing files under the reader root must also
 fit that budget. Existing files include leftovers from failed cleanup.

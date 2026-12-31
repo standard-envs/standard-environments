@@ -1732,9 +1732,10 @@ provider call.
 
 ## Host state: none (2026-10-05)
 
-No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`,
-`score-worker` and `finish-worker` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
-`GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
+No control-plane container binds a host data path. Each API container has a 1280 MiB
+`tmpfs` at `/run/ge`. Each of `worker`, `score-worker` and `finish-worker` has 512 MiB.
+`compose.yaml` sets mode 0700, uid 65532 and
+`GE_DATA_DIR=/run/ge`, so every data-dir path points there and a file a
 process writes is in memory and is gone with the container. The secret does not carry
 `GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the four
 runs with a read-only root filesystem, so a write anywhere else fails instead of landing
@@ -1754,8 +1755,20 @@ the pair under `search-v2-build/` on the Cloud Run execution host.
 The API keeps separate `DERIVED` copies under `catalog-search/` and `search-v2/`.
 A legacy swap briefly holds two versions (109 MB at the 2026-11-09 size).
 [Search v2](../architectures/catalog-search-index.md#loading-a-search-v2-pair)
-keeps a retired pair until its last reader releases it. The
-cap is a ceiling, not a reservation: the VM had 6.1 GiB of memory available on 2026-10-05.
+keeps a retired pair until its last reader releases it.
+
+On 2026-12-31 the API lacked space to load the first 410,510-task snapshot.
+At 03:40 UTC the mount had 427,757,568 bytes free. The GCS adapter stages the
+224,671,819-byte archive in `TMPDIR` while extracting 306,576,957 bytes.
+With the previous pair still open and 109,113,344 bytes
+in `catalog-search/`, a same-size reload needs about 903 MiB. That leaves
+about 377 MiB for growth, a legacy reload and other scratch.
+
+The limits apply as files grow. During a release, `ge-release.sh` can run two
+API containers at once, each with its own mount. On 2026-12-31 the VM had
+4293 MiB available with one API using 880.5 MiB. Allowing for another API at
+that usage and two full mounts leaves roughly 853 MiB for other growth.
+This estimate counts existing scratch again.
 
 The worker serves the shared, control and import queues (`GE_WORKER_SERVES`, set in the
 compose file's worker service, not the secret), never a host queue, so it makes no host-queue

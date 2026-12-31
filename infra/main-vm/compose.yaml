@@ -74,6 +74,10 @@ x-optional-environment: &optional-environment
 services:
   api:
     <<: *control-plane
+    # 2026-12-31: the 410,510-task Search v2 load failed at 512 MiB.
+    # A reload needs about 903 MiB for v1, two v2 pairs and the staged archive.
+    tmpfs:
+      - /run/ge:rw,exec,nosuid,nodev,size=1280m,mode=0700,uid=65532,gid=65532
     # The workers' grace: the old container finishes its open requests on a release.
     # Docker's 10 s default force-stopped ge-api-1714 at 2026-12-16 23:52:39 UTC.
     stop_grace_period: 150s

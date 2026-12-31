@@ -230,9 +230,10 @@ The Phase 0 projection scales publication bytes from 153 to 418 publications
 and other bytes from 79,424 to 318,571 tasks. C projects to 59.22 MiB on
 disk. Two unpacked generations plus one staged archive at the measured
 0.8325 compression ratio project to 167.74 MiB. Including a simultaneous
-legacy swap at the same ratio gives about 397.82 MiB against the
-[512 MiB tmpfs](../runbooks/main-vm.md) shared with other scratch in the
-API container. These are estimates. Process memory is a separate cost.
+legacy swap at the same ratio gives about 397.82 MiB against the original
+512 MiB API tmpfs. The 410,510-task snapshot on 2026-12-31 exceeded that
+budget on its first load. The [main VM runbook](../runbooks/main-vm.md#host-state-none-2026-10-05)
+records the revised allocation and the cost of overlapping API containers.
 
 Before rollout, measure peak scratch during a real post-backfill swap with
 legacy files, staged archives and readers still holding old generations.

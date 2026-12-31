@@ -1,0 +1,27 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1347-api-tmpfs"
+  at: "2026-12-31T03:44:59.669370Z"
+  kind: reread
+  status: pass
+  method: "Checked the scratch and rollout passages against compose.yaml, ge-release.sh swap, API holder setup, both reader load paths, GCS staging and the 2026-12-31 archive and VM measurements. Other sections and live swaps were not verified."
+  details: "The API gets 1280 MiB for search reloads. Workers keep 512 MiB."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-api-tmpfs"
+  at: "2026-12-31T03:44:59.669370Z"
+  kind: reread
+  status: pass
+  method: "Checked the scratch and rollout passages against compose.yaml, ge-release.sh swap, API holder setup, both reader load paths, GCS staging and the 2026-12-31 archive and VM measurements. Other sections and live swaps were not verified."
+  details: "The API gets 1280 MiB for search reloads. Workers keep 512 MiB."
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-api-tmpfs"
+  at: "2026-12-31T03:44:59.669370Z"
+  kind: reread
+  status: pass
+  method: "Checked the scratch and rollout passages against compose.yaml, ge-release.sh swap, API holder setup, both reader load paths, GCS staging and the 2026-12-31 archive and VM measurements. Other sections and live swaps were not verified."
+  details: "The API gets 1280 MiB for search reloads. Workers keep 512 MiB."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-api-tmpfs"
+  at: "2026-12-31T03:45:01.694995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index, tmpfs, /run/ge, 512 MiB and Search v2. Read the query and audience references. Neither specifies mount sizes. The rest was not reviewed."
