@@ -376,6 +376,36 @@ def test_wildbench_combines_model_files_and_scales_wb_scores(tmp_path: Path) -> 
     assert json.loads(export.report_json)["multi_model_task_count"] == 1
 
 
+def test_a_mapped_task_id_is_still_slugified(tmp_path: Path) -> None:
+    """Slugify the value a task_id_map returns, not only the raw id."""
+    from ge_api.services.public_score_adapters import PublicScoreFieldMap, ScoreUnit
+    from ge_api.services.public_score_registry import PublicScoreSourceSpec
+
+    spec = PublicScoreSourceSpec(
+        benchmark="example",
+        adapter_id="hf_github_per_task",
+        source_url="https://example.com/" + "a" * 40 + "/rows.jsonl",
+        source_revision="a" * 40,
+        score_unit=ScoreUnit.PASS_RATE,
+        artifact_path_hint="rows.jsonl",
+        notes="A mapped value is slugified.",
+        field_map=PublicScoreFieldMap(
+            task_id_col="task",
+            model_col="model",
+            score_col="score",
+            task_id_map={"A": "Some Value"},
+            task_id_slugify=True,
+        ),
+    )
+    artifact = tmp_path / "rows.jsonl"
+    artifact.write_text(
+        json.dumps({"task": "A", "model": "m", "score": 1}) + "\n", encoding="utf-8"
+    )
+    export = extract_public_scores(spec, artifact)
+    (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
+    assert record["task_name"] == "Some-Value"
+
+
 def test_automationbench_slugifies_task_names_and_keeps_binary_pass(
     tmp_path: Path,
 ) -> None:

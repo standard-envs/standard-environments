@@ -700,6 +700,7 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
                 "result.json files carry the untruncated task_name and agent "
                 "timing. Repeated trials average, so the unit is a rate."
             ),
+            harbor_options=HarborScoreOptions(nested_jobs=True),
         ),
         PublicScoreSourceSpec(
             benchmark="simpleqa",

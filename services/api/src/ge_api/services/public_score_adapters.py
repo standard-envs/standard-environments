@@ -335,6 +335,7 @@ class HarborScoreOptions:
     reward_name: str = "reward"
     model_by_evaluation: Mapping[str, str] = field(default_factory=dict)
     task_by_trial: Mapping[str, str] = field(default_factory=dict)
+    nested_jobs: bool = False
 
 
 type _Row = Mapping[str, object]
@@ -465,10 +466,11 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
         if slugged is None:
             return None
         task_id = slugged
-    elif mapping.task_id_map is not None and key in mapping.task_id_map:
-        task_id = mapping.task_id_map[key]
-    elif mapping.task_id_slugify:
-        task_id = _NON_ALNUM_RE.sub("-", task_id).strip("-")
+    else:
+        if mapping.task_id_map is not None and key in mapping.task_id_map:
+            task_id = mapping.task_id_map[key]
+        if mapping.task_id_slugify:
+            task_id = _NON_ALNUM_RE.sub("-", task_id).strip("-")
     if mapping.task_id_lowercase:
         task_id = task_id.lower()
     return task_id
@@ -615,10 +617,8 @@ def _harbor_rows(
     options = harbor or HarborScoreOptions()
     reward_name = _label(options.reward_name, "reward_name")
     if path.is_dir():
-        # A collection of jobs is two levels down; one job dir is one level down.
-        trials = sorted(path.glob("*/*/result.json")) or sorted(
-            path.glob("*/result.json")
-        )
+        pattern = "*/*/result.json" if options.nested_jobs else "*/result.json"
+        trials = sorted(path.glob(pattern))
         for file in trials or [path / "result.json"]:
             yield from _harbor_rows(file, options)
         return
