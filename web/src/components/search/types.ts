@@ -1,5 +1,7 @@
-/** Match evidence kind emitted by Search v2 (`MatchReason.kind`). */
+/** Match evidence from the ranked API or the Zero reader. */
 export type SearchMatchReasonKind =
+  | "name"
+  | "benchmark"
   | "exact"
   | "prefix"
   | "coverage"
