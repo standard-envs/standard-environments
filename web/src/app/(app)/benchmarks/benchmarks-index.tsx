@@ -8,7 +8,7 @@ import { ResultLine } from "@/components/result-line";
 import { accessFailure } from "@/lib/benchmark-query";
 
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { UnavailablePanel } from "@/components/unavailable-panel";
@@ -30,6 +30,7 @@ import {
   hasAnySearchV2Filter,
   shouldUseRankedBenchmarkSearch,
 } from "@/data/search-v2-url";
+import { useZeroRankedBenchmarks } from "@/data/search-v2-zero";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
@@ -37,6 +38,9 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { BenchmarkFilters, rankedFacetsToDatasetFacets, useBenchmarkFilters } from "./benchmark-filters";
 
 import { CampaignStart, startableBenchmarks } from "./campaign-start";
+
+/** Shared empty hit slice passed to `useZeroRankedBenchmarks` when ranked Zero display is inactive. */
+const EMPTY_BENCHMARK_HITS: readonly BenchmarkHit[] = [];
 
 /** No subscription: the address is read once, when the page opens. */
 const noSubscription = () => () => undefined;
@@ -113,11 +117,38 @@ export function BenchmarksIndex() {
   const ranked = useRankedBenchmarkSearch(identity.userId, urlState, rankedMode);
   const fallbackToLegacy = rankedMode && ranked.isUnavailable && !advancedFilters;
   const legacyActive = !rankedMode || fallbackToLegacy;
+  const signedIn = Boolean(identity.userId);
+  const zeroRankedActive = signedIn && rankedMode && !fallbackToLegacy && ranked.items.length > 0;
+  const zeroRanked = useZeroRankedBenchmarks(
+    signedIn ? identity.userId : "",
+    zeroRankedActive ? ranked.items : EMPTY_BENCHMARK_HITS,
+  );
+  const zeroRankedPending = zeroRankedActive && zeroRanked.status === "pending";
+  const zeroRankedWithdrawn = zeroRankedActive && zeroRanked.status === "withdrawn";
+  let displayedRankedHits: readonly BenchmarkHit[] | undefined;
+  if (ranked.data && !zeroRankedPending) {
+    displayedRankedHits = zeroRankedActive && (zeroRanked.status === "live" || zeroRankedWithdrawn)
+      ? zeroRanked.items
+      : ranked.items;
+  }
+  let displayedRankedTotal: number | undefined;
+  if (ranked.data && !zeroRankedPending) {
+    if (zeroRankedWithdrawn) {
+      const omitted = ranked.items.length - zeroRanked.items.length;
+      displayedRankedTotal = zeroRanked.items.length === 0 ? 0 : Math.max(0, ranked.data.total - omitted);
+    } else {
+      displayedRankedTotal = ranked.data.total;
+    }
+  }
   const benchmarks = useDatasets(identity.userId, filters, legacyActive);
   const facets = useDatasetFacets(identity.userId, filters, legacyActive);
-  const catalogEnabled = rankedMode && ranked.items.length > 0;
+  const catalogEnabled = rankedMode && !fallbackToLegacy && ranked.items.length > 0;
   const catalog = useDatasets(identity.userId, {}, catalogEnabled);
-  const catalogPending = catalogEnabled && !catalog.data && !catalog.error;
+  // Review finding shown invalid (PRRT_kwDOT8sw5c7KvdQx): wait for pending catalog hydration so
+  // ranked cards never flash raw dataset UUIDs before titles load (round-1 class 34, e026e9f1e);
+  // signed-in viewers resolve catalog from Zero in O(1), and catalog errors show safe ID fallbacks.
+  const catalogPending =
+    catalogEnabled && (displayedRankedHits?.length ?? ranked.items.length) > 0 && !catalog.data && !catalog.error;
   const catalogById = useMemo(
     /** Index unfiltered catalog summaries by dataset ID for O(1) ranked hit hydration. */
     () => new Map((catalog.data?.items ?? []).map(/** Pair each dataset ID with its summary. */ (item) => [item.id, item])),
@@ -129,18 +160,21 @@ export function BenchmarksIndex() {
     [ranked.facets, urlState.filters.domain, urlState.filters.capability],
   );
   const rankedRows = useMemo(
-    /** Hydrate Search v2 hits in strict server relevance order. */
-    () => (ranked.data ? ranked.items.map(/** Pair each hit with its hydrated summary and status. */ (hit) => ({ hit, ...hydrateBenchmarkHit(hit, catalogById.get(hit.dataset_id)) })) : undefined),
-    [ranked.data, ranked.items, catalogById],
+    /** Hydrate displayed Search v2 hits in strict server relevance order. */
+    () => (displayedRankedHits
+      ? displayedRankedHits.map(/** Pair each hit with its hydrated summary and status. */ (hit) => ({ hit, ...hydrateBenchmarkHit(hit, catalogById.get(hit.dataset_id)) }))
+      : undefined),
+    [displayedRankedHits, catalogById],
   );
   const filtered = Boolean(urlState.q || hasFilter);
-  const visibleRankedRows = catalogPending
+  const rankedWaiting = zeroRankedPending || catalogPending;
+  const visibleRankedRows = rankedWaiting
     ? undefined
     : rankedRows?.map(/** Extract hydrated summary rows. */ (entry) => entry.benchmark);
   const rows = legacyActive ? benchmarks.data?.items : visibleRankedRows;
-  const count = libraryCountLabel(legacyActive, filtered, benchmarks.data?.total, ranked.data?.total);
+  const count = libraryCountLabel(legacyActive, filtered, benchmarks.data?.total, displayedRankedTotal);
   // Review finding shown invalid: `page_load` times content on screen, so a failed list marks nothing, as on every page; the failure is in `api_request`'s status.
-  const rankedView = catalogPending
+  const rankedView = rankedWaiting
     ? "loading"
     : queryView(ranked, { keepsData: (error) => !accessFailure(error) && !isSearchUnavailableError(error) });
   const view = legacyActive
@@ -160,6 +194,88 @@ export function BenchmarksIndex() {
   const [startLaunching, setStartLaunching] = useState(false);
   const startOpen = startFor !== null || (linkedStart && !startClosed);
   const hardUnavailable = rankedMode && ranked.isUnavailable && advancedFilters;
+  const canLoadMore = !legacyActive && ranked.hasNextPage && !(zeroRankedWithdrawn && zeroRanked.items.length === 0);
+
+  let libraryBody: ReactNode;
+  if (hardUnavailable) {
+    libraryBody = (
+      <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-err bg-err-dim px-3 py-2 text-xs text-err">
+        <span>Ranked search is temporarily unavailable. Advanced filters require the search index.</span>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" className="font-medium text-accent underline" onClick={() => void ranked.refetch()}>Retry</button>
+          <button
+            type="button"
+            className="font-medium text-accent underline"
+            onClick={() => updateUrlState({
+              filters: {
+                appSlug: [],
+                mcp: [],
+                difficulty: [],
+                empiricalDifficulty: [],
+                minRuntimeSec: null,
+                maxRuntimeSec: null,
+              },
+            })}
+          >
+            Clear advanced filters
+          </button>
+        </div>
+      </div>
+    );
+  } else if (view === "failed") {
+    libraryBody = (
+      <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
+        {legacyActive ? benchmarks.error?.message : ranked.error?.message}
+      </p>
+    );
+  } else if (!rows) {
+    libraryBody = <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>;
+  } else if (rows.length === 0) {
+    libraryBody = (
+      <p className="mt-5 font-mono text-[11.5px] text-faint">
+        {filtered ? "No benchmarks match these filters. Try a broader keyword or clear filters." : "No published benchmarks are visible."}
+      </p>
+    );
+  } else {
+    libraryBody = (
+      <>
+        <TileGrid className="mt-5">
+          {legacyActive
+            ? rows.map((benchmark) => (
+              <BenchmarkCard
+                key={benchmark.id}
+                benchmark={benchmark}
+                onStartCampaign={setStartFor}
+                startHeld={startLaunching}
+              />
+            ))
+            : rankedRows!.map(({ hit, benchmark, hydrated }) => (
+              <BenchmarkCard
+                key={hit.dataset_id}
+                benchmark={benchmark}
+                rankedHit={hit}
+                hydrated={hydrated}
+                hasTaskFilter={hasFilter}
+                onStartCampaign={setStartFor}
+                startHeld={startLaunching}
+              />
+            ))}
+        </TileGrid>
+        {canLoadMore ? (
+          <div className="mt-5 flex justify-center">
+            <Button
+              type="button"
+              variant="default"
+              disabled={ranked.isFetchingNextPage}
+              onClick={() => void ranked.fetchNextPage()}
+            >
+              {ranked.isFetchingNextPage ? "Loading…" : "Load more benchmarks"}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <div className="h-full overflow-y-auto">
@@ -217,7 +333,7 @@ export function BenchmarksIndex() {
           </p>
         ) : null}
 
-        {!legacyActive && catalog.error && ranked.items.length > 0 ? (
+        {!legacyActive && catalog.error && (displayedRankedHits?.length ?? 0) > 0 ? (
           <p role="alert" className="mt-3 text-xs text-err">
             Benchmark metadata could not be loaded.{" "}
             <button type="button" className="text-accent underline" onClick={() => void catalog.refetch()}>Retry</button>
@@ -227,77 +343,7 @@ export function BenchmarksIndex() {
         {/* An empty answer is still content, so a search with no match says "0 benchmarks found". */}
         {view === "content" && legacyActive ? <LibraryResultLine query={benchmarks} count={count} /> : null}
         {view === "content" && !legacyActive ? <ResultLine count={count} /> : null}
-        {hardUnavailable ? (
-          <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-err bg-err-dim px-3 py-2 text-xs text-err">
-            <span>Ranked search is temporarily unavailable. Advanced filters require the search index.</span>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className="font-medium text-accent underline" onClick={() => void ranked.refetch()}>Retry</button>
-              <button
-                type="button"
-                className="font-medium text-accent underline"
-                onClick={() => updateUrlState({
-                  filters: {
-                    appSlug: [],
-                    mcp: [],
-                    difficulty: [],
-                    empiricalDifficulty: [],
-                    minRuntimeSec: null,
-                    maxRuntimeSec: null,
-                  },
-                })}
-              >
-                Clear advanced filters
-              </button>
-            </div>
-          </div>
-        ) : view === "failed" ? (
-          <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
-            {legacyActive ? benchmarks.error?.message : ranked.error?.message}
-          </p>
-        ) : !rows ? (
-          <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>
-        ) : rows.length === 0 ? (
-          <p className="mt-5 font-mono text-[11.5px] text-faint">
-            {filtered ? "No benchmarks match these filters. Try a broader keyword or clear filters." : "No published benchmarks are visible."}
-          </p>
-        ) : (
-          <>
-            <TileGrid className="mt-5">
-              {legacyActive
-                ? rows.map((benchmark) => (
-                  <BenchmarkCard
-                    key={benchmark.id}
-                    benchmark={benchmark}
-                    onStartCampaign={setStartFor}
-                    startHeld={startLaunching}
-                  />
-                ))
-                : rankedRows!.map(({ hit, benchmark, hydrated }) => (
-                  <BenchmarkCard
-                    key={hit.dataset_id}
-                    benchmark={benchmark}
-                    rankedHit={hit}
-                    hydrated={hydrated}
-                    hasTaskFilter={hasFilter}
-                    onStartCampaign={setStartFor}
-                    startHeld={startLaunching}
-                  />
-                ))}
-            </TileGrid>
-            {!legacyActive && ranked.hasNextPage ? (
-              <div className="mt-5 flex justify-center">
-                <Button
-                  type="button"
-                  variant="default"
-                  disabled={ranked.isFetchingNextPage}
-                  onClick={() => void ranked.fetchNextPage()}
-                >
-                  {ranked.isFetchingNextPage ? "Loading…" : "Load more benchmarks"}
-                </Button>
-              </div>
-            ) : null}
-          </>
-        )}
+        {libraryBody}
 
         {derived ? (
           <UnavailablePanel endpoint="GET /datasets">
@@ -359,6 +405,16 @@ function BenchmarkCard({
     ...(license ? [{ id: "license", label: license }] : []),
     ...(benchmark.derived ? [{ id: "derived", label: "derived", tone: "warn" as const }] : []),
   ];
+  let descriptionNode: ReactNode = null;
+  if (hydrated) {
+    descriptionNode = benchmark.description ? (
+      <p className="line-clamp-2 text-[12px] leading-snug text-muted" title={benchmark.description}>
+        {benchmark.description}
+      </p>
+    ) : (
+      <p className="text-[12px] italic text-faint">No description yet.</p>
+    );
+  }
   return (
     <Tile className="group relative overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
       {/* STA-290 (2026-12-02): compact cards, so the title, source line and description clip;
@@ -407,15 +463,7 @@ function BenchmarkCard({
         </span>
       ) : null}
 
-      {hydrated ? (
-        benchmark.description ? (
-          <p className="line-clamp-2 text-[12px] leading-snug text-muted" title={benchmark.description}>
-            {benchmark.description}
-          </p>
-        ) : (
-          <p className="text-[12px] italic text-faint">No description yet.</p>
-        )
-      ) : null}
+      {descriptionNode}
       </Link>
       {hydrated && benchmark.id !== DERIVED_CORPUS_ID && !benchmark.derived ? (
         <div className="flex flex-wrap gap-2 border-t border-border-soft px-3 py-2 pl-4">

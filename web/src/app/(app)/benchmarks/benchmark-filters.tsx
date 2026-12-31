@@ -59,8 +59,8 @@ function rankedAxisOptions(
   return [...keys]
     .map(/** Build one Library facet option, omitting narrowed-out counts instead of fabricating zero. */ (key) => {
       const label = labels?.[key] ?? key;
-      const count = counts?.[key];
-      const benchmarkCount = count !== undefined ? count : (selected.length === 0 ? 0 : undefined);
+      let benchmarkCount = counts?.[key];
+      if (benchmarkCount === undefined && selected.length === 0) benchmarkCount = 0;
       return { key, label, value: label, benchmark_count: benchmarkCount };
     })
     .sort(/** Sort counted options descending ahead of uncounted options, then by label and key. */ (left, right) => {

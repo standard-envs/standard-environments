@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched adr-0057-document-start-token-mint.md for datasets, custom-benchmarks, benchmarkQuery, search-v2, and BenchmarkSession; only lines 53 and 61 mention BenchmarkSession/clearBenchmarkSession channel adoption and mint cancellation, unchanged. Not re-read otherwise."
   details: "Dependency-only: flagged because benchmark-session.tsx changed."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T08:44:02.655958Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:360-395 against search-v2-hooks.ts:121-214, benchmarks-index.tsx:108-295, benchmark-filters.tsx:59-68, and docs_seed/benchmarks.json:8-10."
+  details: "PR #5238 round 3: wire useZeroRankedBenchmarks for signed-in ranked /benchmarks display, retain 503 unavailable state across pending refetches, qualify benchmarks-library-ranking for standard browsing, and remove style nested ternaries."

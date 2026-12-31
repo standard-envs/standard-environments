@@ -119,9 +119,11 @@ function useRankedSearchPages<Hit>(
   const mountedRef = useRef(true);
   const [previousKeyHash, setPreviousKeyHash] = useState(keyHash);
   const [resetNoticeKey, setResetNoticeKey] = useState<string | null>(null);
+  const [unavailableKeyHash, setUnavailableKeyHash] = useState<string | null>(null);
   if (previousKeyHash !== keyHash) {
     setPreviousKeyHash(keyHash);
     setResetNoticeKey(null);
+    setUnavailableKeyHash(null);
   }
 
   useEffect(/** Track mounted lifetime so async cursor resets never update an unmounted hook. */ () => {
@@ -195,7 +197,20 @@ function useRankedSearchPages<Hit>(
   }, [keyHash, rawRefetch]);
 
   const isUnauthorized = accessFailure(query.error);
-  const isUnavailable = isSearchUnavailableError(query.error);
+  const rawUnavailable = isSearchUnavailableError(query.error);
+  if (!enabled && unavailableKeyHash !== null) {
+    setUnavailableKeyHash(null);
+  } else if (enabled && rawUnavailable && query.data === undefined && unavailableKeyHash !== keyHash) {
+    setUnavailableKeyHash(keyHash);
+  } else if (
+    unavailableKeyHash === keyHash &&
+    (query.data !== undefined || (query.error !== null && !rawUnavailable))
+  ) {
+    setUnavailableKeyHash(null);
+  }
+  const retainedUnavailable =
+    enabled && unavailableKeyHash === keyHash && query.isFetching && query.data === undefined && query.error === null;
+  const isUnavailable = rawUnavailable || retainedUnavailable;
   const data = useMemo(
     /** Flatten loaded pages in server relevance order and clear retained hits on access failures. */
     () => {

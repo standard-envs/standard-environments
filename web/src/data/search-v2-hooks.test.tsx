@@ -285,4 +285,54 @@ describe("useRankedBenchmarkSearch and useRankedTaskSearch", () => {
     expect(second.result.current.items).toEqual([]);
     expect(second.result.current.data).toBeUndefined();
   });
+
+  it("retains isUnavailable during a pending 503 retry and clears it on success or a different error", async () => {
+    const unavailable = new RankedSearchError("Index reloading", 503, "search_unavailable");
+    let resolveRetry!: (value: RankedPage<BenchmarkHit>) => void;
+    vi.spyOn(client, "searchBenchmarks")
+      .mockRejectedValueOnce(unavailable)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve; }));
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(
+      /** Verify 503 unavailable state stays latched while a refetch is in flight. */
+      () => useRankedBenchmarkSearch("user-1", FINANCE_STATE, true),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isUnavailable).toBe(true));
+    let pendingRefetch!: Promise<unknown>;
+    act(() => { pendingRefetch = result.current.refetch(); });
+    await waitFor(() => expect(resolveRetry).toBeDefined());
+    expect(result.current.isFetching).toBe(true);
+    expect(result.current.isUnavailable).toBe(true);
+
+    await act(async () => {
+      resolveRetry(benchmarkPage(["11111111-1111-4111-8111-111111111111"]));
+      await pendingRefetch;
+    });
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    expect(result.current.isUnavailable).toBe(false);
+
+    let rejectRetry!: (error: Error) => void;
+    vi.spyOn(client, "searchBenchmarks")
+      .mockRejectedValueOnce(unavailable)
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject; }));
+    const second = renderHook(
+      /** Verify a non-503 error (401) clears the retained 503 unavailable latch. */
+      () => useRankedBenchmarkSearch("user-2", FINANCE_STATE, true),
+      { wrapper: createWrapper().Wrapper },
+    );
+    await waitFor(() => expect(second.result.current.isUnavailable).toBe(true));
+    let secondRefetch!: Promise<unknown>;
+    act(() => { secondRefetch = second.result.current.refetch(); });
+    await waitFor(() => expect(rejectRetry).toBeDefined());
+    expect(second.result.current.isUnavailable).toBe(true);
+
+    await act(async () => {
+      rejectRetry(new RankedSearchError("Session expired", 401, "unauthorized"));
+      await secondRefetch;
+    });
+    await waitFor(() => expect(second.result.current.isUnauthorized).toBe(true));
+    expect(second.result.current.isUnavailable).toBe(false);
+  });
 });

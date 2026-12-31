@@ -379,11 +379,18 @@ paging via `Load more benchmarks`). `useRankedSearchPages` subscribes to
 with a dismissible `cursorResetNotice` on `409 stale_cursor` or
 `400 invalid_cursor` continuation errors (rearming after a new revision binding
 or successful continuation page while preventing back-to-back same-revision loops),
-participates in `BenchmarkSession` cancellation and cross-tab access purges
-(`web/src/lib/benchmark-session.tsx`), and clears retained hits on
-`accessFailure` (`401`/`403`/`404`). Ranked facet pickers preserve same-axis
-controlled taxonomy options from `BUNDLED_TAXONOMY_REGISTRY` when active
-selections narrow the response counts. Ranked cards hydrate O(1) from the
+retains `isUnavailable` while a `503 search_unavailable` refetch with no loaded
+data is in flight (clearing on success, a different error, disable, or query
+key change), participates in `BenchmarkSession` cancellation and cross-tab access
+purges (`web/src/lib/benchmark-session.tsx`), and clears retained hits on
+`accessFailure` (`401`/`403`/`404`). For signed-in viewers, `BenchmarksIndex`
+passes ranked hits through `useZeroRankedBenchmarks`
+(`web/src/data/search-v2-zero.ts`) to display live `signed_in` empirical metrics
+in server relevance order, waiting while `pending`, omitting `withdrawn`
+publications without falling back to HTTP hits, and falling back to HTTP hits
+for anonymous viewers or when Zero is `unavailable`. Ranked facet pickers preserve
+same-axis controlled taxonomy options from `BUNDLED_TAXONOMY_REGISTRY` when
+active selections narrow the response counts. Ranked cards hydrate O(1) from the
 unfiltered Zero catalog map with a safe `dataset_id` fallback card during
 replication lag, render `SearchMatchReasonBadge` and an optional
 `Empirical: <band>` chip, and fall back on `503 search_unavailable` to legacy
