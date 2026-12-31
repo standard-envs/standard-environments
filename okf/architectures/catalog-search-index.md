@@ -820,20 +820,26 @@ TypeScript must rank those rows into its expected results.
   fields and scales the sum so the highest possible total is 255. It uses nothing from other
   benchmarks, so each can be rebuilt alone. `content_digest` changes only when a row does.
 - **Facets:** `[value, task count, packed ordinals]` for each value on `app`, `mcp`, `domain`,
-  `capability`, `difficulty`, `band`, `runtime` and `superseded`. An axis with no values has no
-  row. Runtime values are exact seconds, the empirical time first and then the observed one.
+  `capability`, `difficulty`, `band`, `runtime`, `superseded` and `shared`. An axis with no
+  values has no row. Runtime values are exact seconds, the empirical time first and then the
+  observed one. A `shared` value is `task_id:digest`, for a task the caller says is in two or
+  more current benchmarks.
 - **Keyed tasks:** `keyed_task_row` is for a task outside every current benchmark. Its
   `search_text` holds `word:score` pairs, so it ranks with the same scores.
 
 `matchZeroSearch` requires every word and every filtered axis on the same task, and weights
 each word by how rare it is among the tasks in scope. Without a benchmark scope, a task search
-drops `superseded` ordinals and adds keyed tasks. Benchmark and scoped searches keep superseded
-pins. `rankTasks` sorts by score, and `rankBenchmarks` follows ADR-0119's order.
+adds keyed tasks, drops superseded ones of both kinds, and keeps one copy of a `shared` task:
+the highest score, then the lowest benchmark ID. It compares only benchmarks in the rows it was
+given, so a reader who cannot see one benchmark still gets the other's copy. Benchmark and
+scoped searches keep superseded pins and every benchmark's own copy. `rankTasks` sorts by
+score, and `rankBenchmarks` follows ADR-0119's order.
 
 Results can differ from Search v2:
 
 - A word matches only as a whole word, except at the start of a benchmark's name.
 - Field length does not change a score, and a phrase in a title earns no bonus.
-- Rarity counts every task in scope. Search v2 counts only the tasks that matched.
+- Rarity counts every task in scope, a shared one once per benchmark. Search v2 counts only the
+  tasks that matched.
 - A query does not match a taxonomy subject by itself, though its label is searchable text.
 - Facet counts leave out run times.

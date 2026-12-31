@@ -5,8 +5,8 @@ import type { DatasetSummary } from "./dataset-client";
 import { controlledFilterKeys } from "./dataset-facets-zero";
 import type { RankedUrlState } from "./search-v2-url";
 
-/** Facet rows `zero_search_codec.py` writes; the last two have no picker. */
-type StoredAxis = "app" | "mcp" | "domain" | "capability" | "difficulty" | "band" | "runtime" | "superseded";
+/** Facet rows `zero_search_codec.py` writes; the last three have no picker. */
+type StoredAxis = "app" | "mcp" | "domain" | "capability" | "difficulty" | "band" | "runtime" | "superseded" | "shared";
 
 /** One word of one benchmark, with its packed task hits. */
 export interface BenchmarkSearchWordRow {
@@ -35,7 +35,7 @@ export interface KeyedSearchTaskRow {
   readonly facets: Readonly<Partial<Record<StoredAxis, readonly (string | number)[]>>>;
 }
 
-/** Complete rows for the query's words and selected axes; global task search also needs `superseded`. */
+/** Complete rows for the query's words and selected axes; global task search also needs `superseded` and `shared`. */
 export interface ZeroSearchRows {
   readonly datasets: readonly DatasetSummary[];
   readonly words: readonly BenchmarkSearchWordRow[];
@@ -211,8 +211,10 @@ export function matchZeroSearch(state: RankedUrlState, rows: ZeroSearchRows, sur
   if (!words.length && !filters.length) return { surface, benchmarks: [], keyed: [] };
 
   const scope = state.datasetId?.toLowerCase() ?? null;
-  const datasets = rows.datasets.filter(/** Keep the scoped benchmark, or all. */ ({ id }) => scope === null || id === scope);
-  const keyed = surface === "task" && scope === null ? rows.keyed : [];
+  const everywhere = surface === "task" && scope === null;
+  const datasets = rows.datasets.filter(/** Keep the scoped benchmark, or all. */ ({ id }) => scope === null || id === scope)
+    .sort(/** Both rankings keep this order on a tie. */ (a, b) => compare(a.id, b.id));
+  const keyed = everywhere ? rows.keyed.filter(/** Keep current versions. */ ({ facets }) => !facets.superseded) : [];
   const wordRows = byDataset(rows.words, /** One row per word. */ (row) => row.word);
   const facetRows = byDataset(rows.facets, /** One row per axis. */ (row) => row.axis);
   const taskTotal = datasets.reduce(/** Count every member. */ (sum, { taskCount }) => sum + taskCount, keyed.length);
@@ -228,6 +230,7 @@ export function matchZeroSearch(state: RankedUrlState, rows: ZeroSearchRows, sur
   });
 
   const benchmarks: BenchmarkMatch[] = [];
+  const listed = new Map<string | number, { readonly tasks: Map<number, number>; readonly ordinal: number; readonly score: number }>();
   for (const dataset of datasets) {
     const own = words.map(/** This benchmark's row for each word. */ (word) => wordRows.get(dataset.id)?.get(word));
     const facets = facetRows.get(dataset.id);
@@ -250,13 +253,22 @@ export function matchZeroSearch(state: RankedUrlState, rows: ZeroSearchRows, sur
       });
     }
     const matched: Map<number, number> = tasks ?? new Map();
-    if (surface === "task" && scope === null) {
+    if (everywhere) {
       for (const [, , packed] of facets?.get("superseded")?.vals ?? []) visit(packed, false, /** Global search lists current versions. */ (ordinal) => matched.delete(ordinal));
+      for (const [version, , packed] of facets?.get("shared")?.vals ?? []) visit(packed, false, /** Keep the best copy of a task in several benchmarks. */ (ordinal) => {
+        const score = matched.get(ordinal);
+        if (score === undefined) return;
+        const held = listed.get(version);
+        if (held && held.score >= score) return void matched.delete(ordinal);
+        held?.tasks.delete(held.ordinal);
+        listed.set(version, { tasks: matched, ordinal, score });
+      });
     }
     if (filters.length && !matched.size) continue;
 
     const direct = words.length > 0 && own.every(/** The benchmark's own text has the word. */ (row) => row?.directScore);
-    const tier = words.length ? nameTier(dataset, tokens) ?? (direct ? "direct" : "member") : "filter";
+    let tier: ZeroBenchmarkReason = "filter";
+    if (words.length) tier = nameTier(dataset, tokens) ?? (direct ? "direct" : "member");
     if (tier === "member" && !matched.size) continue;
     const directScore = tier === "member" ? 0
       : own.reduce(/** Sum the benchmark's own word scores. */ (sum, row, index) => sum + (row?.directScore ?? 0) * weights[index].direct, 0);
@@ -282,9 +294,10 @@ function compare(left: string, right: string): number {
 /** Every matching task, best first; its length is the exact total. */
 export function rankTasks({ benchmarks, keyed }: ZeroSearchMatches): ZeroTaskHit[] {
   const members: { datasetId: string; ordinal: number; score: number; reason: ZeroTaskReason }[] = [];
-  const ordered = [...benchmarks].sort(/** Ties fall back to this order. */ (a, b) => compare(a.dataset.id, b.dataset.id));
-  for (const { dataset, reason, tasks } of ordered) {
-    const own = reason === "filter" ? "filter" : reason === "member" ? "task" : "benchmark";
+  for (const { dataset, reason, tasks } of benchmarks) {
+    let own: ZeroTaskReason = "benchmark";
+    if (reason === "filter") own = "filter";
+    else if (reason === "member") own = "task";
     for (const ordinal of [...tasks.keys()].sort(/** Corpus order. */ (a, b) => a - b)) {
       members.push({ datasetId: dataset.id, ordinal, score: tasks.get(ordinal)!, reason: own });
     }
@@ -304,8 +317,8 @@ export function rankBenchmarks({ benchmarks }: ZeroSearchMatches): ZeroBenchmark
       for (const score of tasks.values()) best = Math.max(best, score);
       return { ...match, best, tier: BENCHMARK_TIERS.indexOf(match.reason), share: dataset.taskCount ? tasks.size / dataset.taskCount : 0 };
     })
-    .sort(/** Tier, own text, share of tasks, best task, ID. */ (a, b) =>
-      a.tier - b.tier || b.directScore - a.directScore || b.share - a.share || b.best - a.best || compare(a.dataset.id, b.dataset.id))
+    .sort(/** Tier, own text, share of tasks, best task. */ (a, b) =>
+      a.tier - b.tier || b.directScore - a.directScore || b.share - a.share || b.best - a.best)
     .map(/** Keep what a card shows. */ ({ dataset, tasks, reason }) => ({
       datasetId: dataset.id, matchingTaskCount: tasks.size, visibleMemberCount: dataset.taskCount, reason,
     }));

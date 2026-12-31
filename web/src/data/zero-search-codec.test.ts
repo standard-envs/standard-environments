@@ -125,6 +125,21 @@ describe("zero search ranking", /** Rank the rows Python built. */ () => {
     expect(rankTasks(search({ surface: "task", q: "python" }, rows))).toHaveLength(1);
   });
 
+  it("lists the best copy of a shared task the viewer can read", /** Copies differ while one benchmark's rows are older. */ () => {
+    const [, , , first, second] = golden.benchmarks.map(/** Two hold the same two tasks. */ (row) => row.dataset_id);
+    /** Global `idle` hits as `[benchmark, ordinal]`. */
+    const idle = (rows: ZeroSearchRows) => rankTasks(search({ surface: "task", q: "idle" }, rows))
+      .map(/** Keep the position. */ (hit) => "ordinal" in hit && [hit.datasetId, hit.ordinal]);
+    /** Listed in reverse, with these `idle` hits in the first benchmark. */
+    const stale = (hits: [number, number][]) => ({ ...ROWS, datasets: [...ROWS.datasets].reverse(), words: ROWS.words.map(/** Change two rows. */ (row) => {
+      if (row.word !== "idle") return row;
+      return { ...row, hits: packHits(row.datasetId === first ? hits : [[0, 20], [1, 48]]) };
+    }) });
+    expect(idle(stale([[0, 10], [1, 24]]))).toEqual([[second, 1], [first, 1]]);
+    expect(idle(stale([[0, 10]]))).toEqual([[second, 1], [second, 0]]);
+    expect(idle({ ...ROWS, datasets: ROWS.datasets.filter(/** Hide the first. */ ({ id }) => id !== first) })).toEqual([[second, 1], [second, 0]]);
+  });
+
   it("names a task match once its card loads", /** Only the card knows the task's name. */ () => {
     expect(loadedTaskReason("task", "repl python", { name: "python-repl", title: null })).toBe("name");
     expect(loadedTaskReason("benchmark", "python agents", { name: "python-repl", title: "REPL" })).toBe("benchmark");

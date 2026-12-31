@@ -24,3 +24,10 @@
   status: pass
   method: "Re-read the final 'Packed rows for ranking over Zero' section line by line against zero_search_codec.py, zero-search-codec.ts and search_v2_query.py. The other sections were not re-read this time."
   details: "Corrected where rarity is applied and listed the differences from Search v2."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1347-zn-packer"
+  at: "2026-12-31T16:31:59.989469Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Packed rows for ranking over Zero' against zero_search_codec.py and zero-search-codec.ts. Other sections were not re-read."
+  details: "Adds the shared axis and drops superseded keyed tasks."

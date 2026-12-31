@@ -4,10 +4,11 @@ import hashlib
 import json
 from base64 import b64decode, b64encode
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from operator import itemgetter
 from typing import Any
+from uuid import UUID
 
 from ge_api.services.search_v2_projection import (
     SEARCH_V2_FIELD_REGISTRY,
@@ -137,10 +138,12 @@ def _facet_values(task: TaskSearchDoc) -> dict[str, tuple[str | float, ...]]:
 
 
 def build_benchmark_rows(
-    benchmark: BenchmarkSearchDoc, members: Iterable[tuple[int, TaskSearchDoc]]
+    benchmark: BenchmarkSearchDoc,
+    members: Iterable[tuple[int, TaskSearchDoc]],
+    shared: Collection[UUID],
 ) -> BenchmarkRows:
     """Build one benchmark's rows from its `(ordinal, task)` members.
-    An axis on which no member has a value gets no row."""
+    *shared* holds the task IDs that are in two or more current benchmarks."""
     direct = _word_scores(SearchSurface.BENCHMARK, benchmark.projected_text_fields())
     hits: defaultdict[str, list[tuple[int, int]]] = defaultdict(list)
     facets: defaultdict[str, defaultdict[Any, list[int]]] = defaultdict(
@@ -153,6 +156,8 @@ def build_benchmark_rows(
         for axis, values in _facet_values(task).items():
             for value in values:
                 facets[axis][value].append(ordinal)
+        if task.task_id in shared:
+            facets["shared"][f"{task.task_id}:{task.digest}"].append(ordinal)
     word_rows = [
         (
             word,

@@ -1,6 +1,7 @@
 """The packed Zero search rows match the golden file the browser codec also reads."""
 
 import json
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -71,9 +72,15 @@ def _benchmark(fields: dict[str, Any]) -> tuple[BenchmarkSearchDoc, list[Any]]:
 
 def build_rows(golden: dict[str, Any]) -> dict[str, Any]:
     """Build every golden row in the JSON shape the fixture stores."""
+    pins = Counter(
+        UUID(task["task_id"])
+        for fields in golden["benchmarks"]
+        for task in fields["tasks"]
+    )
+    shared = {task_id for task_id, count in pins.items() if count > 1}
     benchmarks = []
     for fields in golden["benchmarks"]:
-        rows = build_benchmark_rows(*_benchmark(fields))
+        rows = build_benchmark_rows(*_benchmark(fields), shared)
         benchmarks.append(
             {
                 "dataset_id": fields["dataset_id"],
@@ -128,7 +135,7 @@ def test_builder_matches_the_golden_rows() -> None:
 
 def test_word_scores_follow_the_registry_boosts() -> None:
     """Score `python` by hand: name 8 and title 8 of 85.8, or summary 1 of 85.8."""
-    rows = build_benchmark_rows(*_benchmark(_GOLDEN["benchmarks"][0])).word_rows
+    rows = build_benchmark_rows(*_benchmark(_GOLDEN["benchmarks"][0]), ()).word_rows
     word, direct, count, best, hits = next(row for row in rows if row[0] == "python")
     assert (word, direct, count, best) == ("python", 0, 3, 48)
     assert unpack_hits(hits) == [(0, 48), (1, 3), (2, 48)]
@@ -140,17 +147,19 @@ def test_word_scores_follow_the_registry_boosts() -> None:
 def test_digest_changes_only_with_the_rows() -> None:
     """An unindexed change keeps the digest, while facets and text move it."""
     benchmark, tasks = _benchmark(_GOLDEN["benchmarks"][0])
-    digest = build_benchmark_rows(benchmark, tasks).content_digest
+    digest = build_benchmark_rows(benchmark, tasks, ()).content_digest
     task = tasks[0][1]
 
     def with_first(**changes: Any) -> str:
         """Rebuild with one changed first task, passed out of order."""
         members = [*tasks[1:], (0, replace(task, **changes))]
-        return build_benchmark_rows(benchmark, members).content_digest
+        return build_benchmark_rows(benchmark, members, ()).content_digest
 
     assert with_first(digest="sha256:other") == digest
     assert with_first(empirical_typical_runtime_sec=12.75) != digest
     assert with_first(title="Python shell") != digest
+    shared = build_benchmark_rows(benchmark, tasks, {task.task_id})
+    assert shared.content_digest != digest
 
 
 def test_golden_results_agree_with_search_v2_rules() -> None:
@@ -188,4 +197,4 @@ def test_golden_results_agree_with_search_v2_rules() -> None:
             found = {(h["id"], h["ordinal"]) for h in case["hits"]}
             assert {item for item in found if item[1] is not None} == expected
             bounds += 1
-    assert (tiers, bounds) == (10, 3)
+    assert (tiers, bounds) == (12, 3)
