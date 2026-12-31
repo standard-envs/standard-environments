@@ -1,14 +1,16 @@
-/** The display name: a qualified name's last segment as words, so "apex-agents/apex-agents"
- *  reads "Apex Agents"; AgencyBench keeps its product spelling for its `lite` edition. */
+/** Explicit display titles keyed by lowercased `org/basename` where slug words differ. */
+const PRODUCT_BENCHMARK_NAMES: Readonly<Record<string, string>> = {
+  "gair/agencybench": "AgencyBench",
+  "gair/lite": "AgencyBench",
+  "terminal-bench-4/terminal-bench-4": "Terminal Bench 4.1",
+};
+
+/** The display name: explicit product titles first, else the slug's last segment as words. */
 export function prettyBenchmarkName(benchmark: { readonly name: string; readonly org: string }): string {
   const { name } = benchmark;
   const basename = name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name;
-  if (
-    benchmark.org.toLowerCase() === "gair" &&
-    ["agencybench", "lite"].includes(basename.toLowerCase())
-  ) {
-    return "AgencyBench";
-  }
+  const explicit = PRODUCT_BENCHMARK_NAMES[`${benchmark.org.toLowerCase()}/${basename.toLowerCase()}`];
+  if (explicit) return explicit;
   const displaySlug =
     basename.toLowerCase() === "lite" && name.includes("/")
       ? `${benchmark.org}-${basename}`
