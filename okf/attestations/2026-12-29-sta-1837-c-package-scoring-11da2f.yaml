@@ -190,3 +190,15 @@
   kind: reread
   status: pass
   method: "Compared the task row in What members can use with visible_to, runnable_to, member_task, viewer_organizations, own_organizations and the MEMBER_TASK SQL expectation. Did not check Zero replication or billing."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T00:42:14.102451Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stored_dataset_rounds, ROUND_FIELDS and team scoring. Compared the header and public row passages with _rebuild_rounds_header, _settled_headers, public_round and the Zero schema and rounds query. Did not review the rest of Zero display sync or recheck the settlement migration."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T00:42:14.102451Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stored_dataset_rounds, ROUND_FIELDS and team scoring. Compared the header and public row passages with _rebuild_rounds_header, _settled_headers, public_round and the Zero schema and rounds query. Did not review the rest of Zero display sync or recheck the settlement migration."

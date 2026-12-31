@@ -742,7 +742,9 @@ its older reads only over a mark it saw (`_moved`). Any other row in the batch, 
 before, and so do a re-read's group boards, judge pairing, setups and benchmark boards, which
 this rule does not touch. A re-read on a private job is still a removal (`_removes`) and marks
 every holder. `ROUND_FIELDS` lists the columns the scoring and enrichment
-queries read outside `ROUND_PROJECTED`. The registry test in `test_reread_rounds.py` checks
+queries read outside `ROUND_PROJECTED`, including `trials.agent_name` for the
+[team scoring rule](run-outcome-classification.md#team-scoring).
+The registry test in `test_reread_rounds.py` checks
 those queries against both lists. A dataset with no stored totals gets
 none from such a drain (`store_task_totals` stores a whole dataset only when it is marked); it
 is read live until the start pass stores them.

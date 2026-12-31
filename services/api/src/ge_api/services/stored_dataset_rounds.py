@@ -135,9 +135,9 @@ ROUND_FIELDS: Mapping[str, frozenset[str]] = {
         "tasks": "digest generated_origin name org state task_id version visibility",
         # No projected row shows `judge` or `credential_source` in `evaluation_config`:
         # only the row their writer queues marks the rounds.
-        "trials": "cost_usd evaluation_config evaluation_config_digest finished_at"
-        " harbor_payload job_id n_cache_tokens n_input_tokens n_output_tokens"
-        " owner_only task_digest task_id trial_id",
+        "trials": "agent_name cost_usd evaluation_config evaluation_config_digest"
+        " finished_at harbor_payload job_id n_cache_tokens n_input_tokens"
+        " n_output_tokens owner_only task_digest task_id trial_id",
         "trial_team_members": "trial_id role labels seat_name planned_cli planned_model"
         " planned_reasoning observed_cli observed_model observed_reasoning"
         " observed_version",
