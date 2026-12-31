@@ -203,6 +203,12 @@ Advance durable content revisions on changes to projected inputs or
 membership. Advance access revisions on grants, revocations and visibility
 changes. Recheck authorization on every request, including continuation
 pages. A revocation must take effect without waiting for an index rebuild.
+Store normalized task text alongside facets in the shared index. Use it
+for scoring only when the live content generation and task digest match
+the index. Reproject shared candidates during a rebuild and keep
+viewer-only evidence in the request snapshot. Narrow empirical searches
+by live audience bands before extracting task documents.
+
 Bind cursors to the search, viewer scope, content generation, access revision
 and stable order. Restart paging when the binding changes.
 

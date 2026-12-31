@@ -196,20 +196,21 @@ async def test_incompatible_manifest(
     assert list(root.iterdir()) == [active.path]
 
 
-async def test_rejects_v1_schema_manifest_before_extraction(
-    pair: Pair, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("version", [1, 2])
+async def test_rejects_old_schema_manifest_before_extraction(
+    pair: Pair, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int
 ) -> None:
-    """Older v1 generations fail validation before extraction once schema bumps."""
+    """Pairs without stored task text fail validation before extraction."""
     storage, manifest, first, _ = pair
-    assert manifest.schema_version == 2
+    assert manifest.schema_version == 3
     root = tmp_path / "reader"
     holder = SearchV2Holder(storage, root)
     await holder.load(first)
     active = holder.current()
-    v1_digest = await _manifest(storage, manifest, schema_version=1)
+    old_digest = await _manifest(storage, manifest, schema_version=version)
     monkeypatch.setattr(storage, "extract_dir", _unexpected_extract)
     with pytest.raises(ValueError, match="schema_version_changed"):
-        await holder.load(v1_digest)
+        await holder.load(old_digest)
     assert holder.current() is active
     assert list(root.iterdir()) == [active.path]
 

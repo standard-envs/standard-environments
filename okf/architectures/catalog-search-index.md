@@ -143,7 +143,8 @@ runtimes in supplied snapshots. The anonymous viewer query omits
 Community-only tasks and signed-in counts.
 
 The writer uses the projection registry for positional text, raw terms
-and numeric fields (`SEARCH_V2_SCHEMA_VERSION = 2`). A task keeps its
+and numeric fields (`SEARCH_V2_SCHEMA_VERSION = 3`). Both indexes store
+normalized text by field for scoring after authorization. A task keeps its
 exact organization and separate `skills` and `mcp_hints` positions
 alongside the combined `metadata_text`. Empirical metric fields
 (`empirical_source`, `empirical_model_count`, `empirical_strongest_score`,
@@ -238,7 +239,8 @@ The last release starts cleanup. The reader logs a removal error without
 changing the search or load result. Without an active pair, acquisition
 raises `SearchV2Unavailable` (503).
 
-Call `read_revision(session)` on the leased pair for each page. Its
+Each page reads live revisions and calls `bind_revision` on the leased
+pair. The resulting revision's
 `accepts` check compares the manifest digest, indexed content generation
 and live access generation with the cursor. A higher live content
 generation appears separately as a rebuild reason. Callers still need to check
@@ -254,9 +256,22 @@ documents in Tantivy's BM25 statistics, so the service computes BM25
 over qualifying records after authorization. It uses the registry's
 field weights and adds 12 for a multiword title phrase.
 
-The service batches task IDs from Tantivy with visible versions outside
-the shared catalog for signed-in viewers. Each `task_snapshot_query`
-batch restricts task evidence and taxonomy assignments to those IDs.
+For an empirical difficulty filter, `task_ids_in_bands` joins visible
+task versions to the viewer's audience metrics by ID and digest.
+PostgreSQL trims the stored bands with Python's whitespace set and
+returns IDs matching any selected band.
+Those IDs restrict both the Tantivy search and the signed-in viewer's
+additional tasks before the service decodes any task documents.
+
+For shared hits, the service checks visibility in batches and checks
+the indexed digest against the live task. When content generations
+match, it reads scoring text and exact facets from the index. When they
+differ, it projects the candidate rows again. This live projection also
+serves visible tasks outside the shared catalog. Its SQL reads the
+`judgment`, `declared` and `mcp` sections of metadata and restricts taxonomy
+assignments to the batch. Index collection, task projection, task metric
+validation and ranking run off the event loop.
+
 For benchmark and scoped task searches, PostgreSQL groups current
 publication IDs by candidate task after checking the pinned digest and
 viewer access. For each matching benchmark, a separate count of distinct
@@ -273,8 +288,7 @@ when a task filter is selected. Each facet counts distinct results
 per value across the qualifying members or tasks. Select a runtime
 bucket by setting both inclusive bounds to its value in seconds.
 
-The candidate search skips empirical difficulty because the shared index
-contains public metrics from build time. Each page reads current
+The shared index contains public metrics from build time. Each page reads current
 `public` metrics for visitors or `signed_in` metrics for account holders
 in the authorization transaction. Task metrics require both ID and digest.
 The `empirical_difficulty` filter and buckets use each qualifying task's
@@ -285,7 +299,8 @@ Both runtime bounds and buckets use the task's `typical_runtime_sec`.
 When the row or duration is missing, they use the same audience's live
 `task_run_times` median. Without either measurement the task contributes
 no runtime bucket and cannot match a bound. The task hit's `runtime`
-retains the live timing and lineage.
+retains the live timing and lineage. For tasks with a stored duration,
+the service reads raw timings only for the returned task page.
 
 ## Ranked HTTP search
 
@@ -302,7 +317,8 @@ or null. A publication summary describes that publication, even when the
 filters select a subset of its members.
 
 Task hits include `name`, `title`, `apps`, `mcps` and `declared_difficulty`
-from the visible task version. One lookup per nonempty task page resolves
+from the visible task version. One lookup per nonempty task page reads
+the original name and title and resolves
 `benchmark_id` and `benchmark_name` from current visible pins. Scoped
 search uses the requested publication. Global search uses the lowest
 dataset ID when several publications qualify. Both fields are null

@@ -14,7 +14,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     BenchmarkSearchMetric,
     Dataset,
@@ -41,6 +41,7 @@ from ge_api.services.dataset_source_metadata import (
 from ge_api.services.run_visibility import account_run_keys, audience_keys
 from ge_api.services.task_access import public_member, returned_fork, visible_to
 from ge_api.services.task_run_times import RunTimes, task_run_times
+from ge_core.harbor.attempt_outcome import EXCEPTION_MESSAGE_WHITESPACE
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
@@ -1416,6 +1417,20 @@ def _task_query(
 ) -> sa.Select[Any]:
     """Join task versions to metadata and taxonomy under the supplied access rules."""
     assignments = _active_task_assignments(assignment_task_ids)
+    document = TaskMetadataDocument.document
+    # Ranked batches need only the sections consumed by project_task_doc.
+    metadata = (
+        sa.func.jsonb_build_object(
+            "judgment",
+            document["judgment"],
+            "declared",
+            document["declared"],
+            "mcp",
+            document["mcp"],
+        ).label("document")
+        if assignment_task_ids is not None
+        else document
+    )
     return (
         sa.select(
             Task.task_id,
@@ -1434,7 +1449,7 @@ def _task_query(
             Task.visibility,
             Task.state,
             Task.superseded_by_task_id,
-            TaskMetadataDocument.document,
+            metadata,
             assignments.c.assigned,
             community.label("is_community_member"),
             fork.label("is_returned_fork"),
@@ -1509,6 +1524,29 @@ async def load_benchmark_search_metrics_for_audience(
     return found
 
 
+async def task_ids_in_bands(
+    session: AsyncSession, principal: Principal | None, bands: tuple[str, ...]
+) -> set[UUID]:
+    """Narrow candidates to visible versions with a current viewer-specific band."""
+    metric = TaskSearchMetric
+    # _clean_optional drops empty bands and PostgreSQL text cannot contain NUL.
+    selected = text_array(band for band in bands if band and "\x00" not in band)
+    trimmed = sa.func.btrim(metric.difficulty_band, EXCEPTION_MESSAGE_WHITESPACE)
+    statement = (
+        sa.select(metric.task_id)
+        .join(
+            Task, sa.and_(Task.task_id == metric.task_id, Task.digest == metric.digest)
+        )
+        .where(
+            metric.audience == empirical_metric_audience(principal),
+            trimmed == sa.any_(selected),
+            visible_to(principal),
+        )
+    )
+    result = await session.execute(statement)
+    return await shielded_thread(set, result.scalars())
+
+
 async def load_task_search_metrics_for_audience(
     session: AsyncSession,
     task_keys: Collection[tuple[UUID, str]],
@@ -1517,11 +1555,24 @@ async def load_task_search_metrics_for_audience(
 ) -> dict[tuple[UUID, str], TaskEmpiricalMetrics]:
     """Batch-load task empirical metrics matching exact `(task_id, digest)` pairs."""
     resolved_audience = _require_empirical_audience(audience)
-    expected_keys = {(task_id, str(digest)) for task_id, digest in task_keys}
-    if not expected_keys:
+    if not task_keys:
         return {}
-    unique_ids = sorted({task_id for task_id, _ in expected_keys})
+
+    def lookup_keys() -> tuple[set[tuple[UUID, str]], list[UUID]]:
+        """Deduplicate and order version keys off the request loop."""
+        keys = {(task_id, str(digest)) for task_id, digest in task_keys}
+        return keys, sorted({task_id for task_id, _ in keys})
+
+    expected_keys, unique_ids = await shielded_thread(lookup_keys)
     found: dict[tuple[UUID, str], TaskEmpiricalMetrics] = {}
+
+    def collect(rows: Sequence[sa.Row[Any]]) -> None:
+        """Validate and index this batch without retaining other versions."""
+        for row in rows:
+            key = (row.task_id, str(row.digest))
+            if key in expected_keys:
+                found[key] = _coerce_task_empirical_metrics(row)
+
     for start in range(0, len(unique_ids), _METRIC_LOOKUP_CHUNK_SIZE):
         chunk = unique_ids[start : start + _METRIC_LOOKUP_CHUNK_SIZE]
         statement = sa.select(
@@ -1538,12 +1589,7 @@ async def load_task_search_metrics_for_audience(
             TaskSearchMetric.audience == resolved_audience,
             TaskSearchMetric.task_id == sa.any_(uuid_array(chunk)),
         )
-        rows = (await session.execute(statement)).all()
-        for row in rows:
-            key = (row.task_id, str(row.digest))
-            if key not in expected_keys:
-                continue
-            found[key] = _coerce_task_empirical_metrics(row)
+        await shielded_thread(collect, (await session.execute(statement)).all())
     return found
 
 

@@ -1,0 +1,35 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-query-perf"
+  at: "2026-12-31T05:36:36.017444Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed sections on index format, access, ranking, paging and metric audiences with search_v2_build, search_v2_reader, search_v2_projection and search_v2_query. Did not recheck unrelated sections or the deployed index."
+  details: "Schema 3 stores task scoring fields. Search checks current permissions and version keys, narrows by live audience bands and projects viewer-only or outdated evidence in the request snapshot."
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-query-perf"
+  at: "2026-12-31T05:36:36.017444Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed sections on index format, access, ranking, paging and metric audiences with search_v2_build, search_v2_reader, search_v2_projection and search_v2_query. Did not recheck unrelated sections or the deployed index."
+  details: "Schema 3 stores task scoring fields. Search checks current permissions and version keys, narrows by live audience bands and projects viewer-only or outdated evidence in the request snapshot."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/sta-1347-query-perf"
+  at: "2026-12-31T05:36:36.017444Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed sections on index format, access, ranking, paging and metric audiences with search_v2_build, search_v2_reader, search_v2_projection and search_v2_query. Did not recheck unrelated sections or the deployed index."
+  details: "Schema 3 stores task scoring fields. Search checks current permissions and version keys, narrows by live audience bands and projects viewer-only or outdated evidence in the request snapshot."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-query-perf"
+  at: "2026-12-31T05:36:37.584765Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index, search_v2, Search v2, ranked search, task_run_times and both ranked routes. Read lines 86\u2013103 and 134\u2013166. Did not read the rest."
+  details: "The builder catalog and default run audience are unchanged. Ranked search still supplies explicit audience keys."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-query-perf"
+  at: "2026-12-31T06:46:27.453001Z"
+  kind: reread
+  status: pass
+  method: "Checked the band query and both candidate paths against the ranked search section after review. Did not recheck unrelated sections or deployed data."
+  details: "PostgreSQL trims stored bands with the Python whitespace set and returns visible task IDs for matching bands in the current audience."

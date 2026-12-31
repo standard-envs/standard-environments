@@ -1,5 +1,6 @@
 """Rank synthetic search pairs with local storage and simulated PostgreSQL rows."""
 
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -11,9 +12,10 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+import tantivy
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import Task, TaskMetadataDocument
 from ge_api.services.search_v2_build import store_search_v2_snapshot
 from ge_api.services.search_v2_projection import (
     BenchmarkMembershipEdge,
@@ -23,6 +25,7 @@ from ge_api.services.search_v2_projection import (
     VisibilityScope,
     parse_assigned_taxonomy,
     project_task_doc,
+    task_ids_in_bands,
 )
 from ge_api.services.search_v2_query import (
     BenchmarkHit,
@@ -151,6 +154,7 @@ def _sessions(
     access: int = 3,
     medians: dict[int, float] | None = None,
     metrics: dict[str, list[SimpleNamespace]] | None = None,
+    content: int = 7,
 ) -> MagicMock:
     """Supply live publication IDs, exact visible pins and authorized task records."""
     sessions = MagicMock()
@@ -166,11 +170,13 @@ def _sessions(
     def scalars(statement: sa.Select[Any]) -> list[UUID]:
         """Supply the viewer's additional tasks or the current publications."""
         if "task_id" in statement.selected_columns:
+            restricted = _uuid_arrays(statement)
             return [
                 row.task_id
                 for row in rows
                 if row.visibility is TaskVisibility.PRIVATE
                 and not row.is_community_member
+                and (not restricted or row.task_id in restricted[0])
             ]
         return list(current.intersection(_uuid_arrays(statement)[0]))
 
@@ -194,25 +200,46 @@ def _sessions(
                 for row in (metrics or {}).get(audience, [])
                 if getattr(row, key, None) in ids
             ]
+        elif list(columns.keys()) == ["task_id"]:
+            params = statement.compile().params
+            bands = next(value for value in params.values() if isinstance(value, list))
+            visible = {(row.task_id, row.digest) for row in rows}
+            result.scalars.return_value = [
+                row.task_id
+                for row in (metrics or {}).get(params["audience_1"], [])
+                if hasattr(row, "task_id")
+                and (row.task_id, row.digest) in visible
+                and row.difficulty_band is not None
+                and row.difficulty_band.strip(params["btrim_1"]) in bands
+            ]
         elif "benchmark_name" in columns:
             ids = _uuid_arrays(statement)[0]
             scope = {
                 v for v in statement.compile().params.values() if isinstance(v, UUID)
             }
-            result.all.return_value = [
-                SimpleNamespace(
-                    task_id=row.task_id,
-                    task_digest=row.digest,
-                    dataset_id=parent.dataset_id,
-                    ordinal=ordinal,
-                    benchmark_name=parent.name,
-                )
-                for parent in sorted(parents, key=lambda p: p.dataset_id)
-                if not scope or parent.dataset_id in scope
-                for ordinal, row in enumerate(rows)
-                if row.task_id in ids and parent.dataset_id in memberships[row.task_id]
-            ]
-        elif "document" in columns:
+            labels = []
+            for row in rows:
+                if row.task_id not in ids:
+                    continue
+                eligible: list[BenchmarkSearchDoc | None] = [
+                    parent
+                    for parent in sorted(parents, key=lambda p: p.dataset_id)
+                    if parent.dataset_id
+                    in memberships[row.task_id] & (scope or current)
+                ]
+                for parent in eligible or [None]:
+                    labels.append(
+                        SimpleNamespace(
+                            task_id=row.task_id,
+                            task_digest=row.digest,
+                            name=row.name,
+                            title=row.title,
+                            dataset_id=parent.dataset_id if parent else None,
+                            benchmark_name=parent.name if parent else None,
+                        )
+                    )
+            result.all.return_value = labels
+        elif "task_id" in columns and "digest" in columns:
             ids = _uuid_arrays(statement)[0]
             scope = {
                 v for v in statement.compile().params.values() if isinstance(v, UUID)
@@ -233,7 +260,11 @@ def _sessions(
                     for clause in sa.sql.visitors.iterate(statement.whereclause)
                 ):
                     records.append(row)
-            result.all.return_value = records
+            names = columns.keys()
+            result.all.return_value = [
+                SimpleNamespace(**{name: getattr(row, name) for name in names})
+                for row in records
+            ]
         elif "start" in columns:
             ids = _uuid_arrays(statement)[0]
             result.tuples.return_value = [
@@ -252,7 +283,7 @@ def _sessions(
                 if UUID(int=i) in ids
             ]
         else:
-            result.one.return_value = (7, access)
+            result.one.return_value = (content, access)
         return result
 
     session.scalars.side_effect = scalars
@@ -299,6 +330,178 @@ async def test_title_tiers_precede_members_without_combining_tasks(
 def _tasks(page: SearchV2Page) -> list[TaskHit]:
     """Select the task rows for task-specific assertions."""
     return [hit for hit in page.items if isinstance(hit, TaskHit)]
+
+
+@pytest.mark.parametrize("surface", list(SearchSurface))
+async def test_read_snapshot_skips_writer_commit_hooks(
+    tmp_path: Path, surface: SearchSurface, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing a read-only page must not invoke score projection or other writers."""
+    rows = [_row(10, "mail")]
+    parents = (_parent(1, "tools"),)
+    edges = [(1, 0)]
+    session = AsyncSession()
+    commits = []
+    fake = _sessions(parents, rows, edges).return_value.__aenter__.return_value
+
+    @sa.event.listens_for(session.sync_session, "before_commit")
+    def record_commit(_: Any) -> None:
+        """Observe the real transaction event even with SQL execution mocked."""
+        commits.append(True)
+
+    async def execute(statement: Any) -> Any:
+        """Start the implicit transaction normally opened by the first SQL call."""
+        if not session.in_transaction():
+            await session.begin()
+        return await fake.execute(statement)
+
+    monkeypatch.setattr(session, "execute", execute)
+    monkeypatch.setattr(session, "scalars", fake.scalars)
+    async with _pair(tmp_path, parents, rows, edges) as holder:
+        page = await query_search_v2(
+            holder,
+            MagicMock(return_value=session),
+            SearchV2Query(surface, q="mail"),
+            principal=None,
+            limit=1,
+            signing_key=b"synthetic",
+        )
+    assert page.total == 1
+    assert not session.in_transaction()
+    assert commits == []
+
+
+def _assert_no_full_documents(sessions: MagicMock) -> None:
+    """A live projection may read search fields without returning whole documents."""
+    session = sessions.return_value.__aenter__.return_value
+    for call in session.execute.await_args_list:
+        if isinstance(statement := call.args[0], sa.Select):
+            assert not any(
+                column.shares_lineage(TaskMetadataDocument.document.expression)
+                for column in statement.selected_columns
+            )
+
+
+async def test_band_query_filters_before_transferring_ids() -> None:
+    """PostgreSQL should send IDs for the requested bands after Python-style strip."""
+    session = MagicMock(spec=AsyncSession)
+    session.execute.return_value = MagicMock()
+    await task_ids_in_bands(session, None, ("hard", "medium", "", "bad\x00band"))
+    statement = session.execute.await_args.args[0]
+    compiled = statement.compile()
+    sql = str(compiled)
+    assert "btrim(task_search_metrics.difficulty_band," in sql
+    assert "= ANY (" in sql
+    assert "tasks.digest = task_search_metrics.digest" in sql
+    assert list(statement.selected_columns.keys()) == ["task_id"]
+    assert ["hard", "medium"] in compiled.params.values()
+    assert set(compiled.params["btrim_1"]) == {
+        chr(i) for i in range(sys.maxunicode + 1) if chr(i).isspace()
+    }
+
+
+@pytest.mark.parametrize("surface", list(SearchSurface))
+async def test_narrow_live_bands_before_document_reads(
+    tmp_path: Path, surface: SearchSurface, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A viewer's live bands narrow even an empty query before decoding shared hits."""
+    parents = (_parent(1, "tools"),)
+    shared = [_row(10, "one"), _row(11, "two"), _row(12, "three")]
+    private = _row(13, "draft", visibility=TaskVisibility.PRIVATE)
+    edges = [(1, 0), (1, 1), (1, 2)]
+    hard = _metric(shared[0], "hard", None)
+    hard.difficulty_band = " hard\t"
+    metrics = {
+        "signed_in": [
+            hard,
+            _metric(shared[1], "easy", 5),
+            _metric(private, "medium", 8),
+        ],
+        "public": [_metric(shared[2], "hard", 3)],
+    }
+    sessions = _sessions(
+        parents, [*shared, private], edges, metrics=metrics, medians={10: 10}
+    )
+    extracted = []
+    original = tantivy.Searcher.doc
+
+    def observe(
+        searcher: tantivy.Searcher, address: tantivy.DocAddress
+    ) -> tantivy.Document:
+        """Record actual task extraction, excluding benchmark documents."""
+        doc = original(searcher, address)
+        if task_id := doc.get_first("task_id"):
+            extracted.append(UUID(task_id).int)
+        return doc
+
+    async with _pair(tmp_path, parents, shared, edges) as holder:
+        monkeypatch.setattr(tantivy.Searcher, "doc", observe)
+        page = await query_search_v2(
+            holder,
+            sessions,
+            SearchV2Query(surface, empirical_difficulty=("medium", "hard")),
+            principal=Principal(user_id="viewer", role=Role.CONTRIBUTOR),
+            limit=1,
+            signing_key=b"synthetic",
+        )
+    if surface is SearchSurface.TASK:
+        assert page.total == 2 and page.next_cursor
+        assert page.facets["runtime"] == {10: 1, 8: 1}
+        assert _tasks(page)[0].task_id.int == 10
+    else:
+        assert page.total == 1 and page.facets["runtime"] == {10: 1}
+        hit = page.items[0]
+        assert isinstance(hit, BenchmarkHit)
+        assert (hit.matching_task_count, hit.visible_member_count) == (1, 3)
+    assert extracted == [10]
+    _assert_no_full_documents(sessions)
+
+
+@pytest.mark.parametrize("surface", list(SearchSurface))
+async def test_use_current_index_for_shared_evidence(
+    tmp_path: Path, surface: SearchSurface
+) -> None:
+    """A fresh pair supplies scoring fields and exact facets until invalidated."""
+    parents = (_parent(1, "tools"),)
+    rows = [
+        _row(
+            10,
+            "Send_Mail",
+            document={
+                "judgment": {"software": ["PySlackBot"]},
+                "mcp": {"servers": [{"name": "Mixed-Case"}]},
+            },
+        )
+    ]
+    edges = [(1, 0)]
+    sessions = _sessions(parents, rows, edges)
+    query = SearchV2Query(surface, q="slack")
+    async with _pair(tmp_path, parents, rows, edges) as holder:
+        page = await query_search_v2(
+            holder, sessions, query, principal=None, limit=1, signing_key=b"synthetic"
+        )
+        assert page.total == 1 and page.facets["mcps"] == {"Mixed-Case": 1}
+        if surface is SearchSurface.TASK:
+            hit = _tasks(page)[0]
+            assert (hit.title, hit.reason.fields) == ("Send_Mail", ("software",))
+        rows[0].document = None
+        stale = _sessions(parents, rows, edges, content=8)
+        changed = await query_search_v2(
+            holder,
+            stale,
+            query,
+            principal=None,
+            limit=1,
+            signing_key=b"synthetic",
+        )
+        assert changed.total == 0
+    session = sessions.return_value.__aenter__.return_value
+    for call in session.execute.await_args_list:
+        if isinstance(statement := call.args[0], sa.Select):
+            assert "document" not in statement.selected_columns
+            if "benchmark_name" not in statement.selected_columns:
+                assert "title" not in statement.selected_columns
+    _assert_no_full_documents(stale)
 
 
 @pytest.mark.parametrize("surface", list(SearchSurface))
