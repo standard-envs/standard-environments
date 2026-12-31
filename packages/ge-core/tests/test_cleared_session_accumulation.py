@@ -423,6 +423,7 @@ def test_universal_rotation_carries_unpriced_usage_until_model_arrives(
     """Pre-rotation usage with no model is priced once a later event names a model."""
 
     def model_gated_cost(model: str | None, usage: dict[str, Any]) -> float | None:
+        """Price only `pi-priced` turns that provide tokens."""
         if model != "pi-priced":
             return None
         return _per_100_cost(model, usage)
@@ -589,7 +590,7 @@ def test_universal_rotation_carries_unpriced_usage_until_model_arrives(
     os.replace(next3, log3)
     u2 = pub3.publish(t3, job_id=job3, agent_name="pi")
     assert u2.total_tokens == 120
-    assert u2.estimated_cost_usd == pytest.approx(0.2)
+    assert u2.estimated_cost_usd is None
 
     # (d) restore_totals filters committed_usage keys and ignores it when cost is set.
     proj_unpriced = incremental_projector_for("pi", estimate_cost=_per_100_cost)
@@ -614,3 +615,183 @@ def test_universal_rotation_carries_unpriced_usage_until_model_arrives(
     )
     assert proj_priced.committed_usage is None
     assert proj_priced.snapshot([]).estimated_cost_usd == pytest.approx(1.0)
+
+
+def test_universal_fail_closed_cost_across_partial_rotation_and_restart(
+    tmp_path: Path,
+) -> None:
+    """Partial usage carries on known models; unpriced baselines fail closed."""
+    from ge_core.live_trajectory import LiveStepBatch, append_step_batch
+
+    def strict_cost(model: str | None, usage: dict[str, Any]) -> float | None:
+        """Mirror cost.py: require both input_tokens and output_tokens to price."""
+        if model != "pi-priced":
+            return None
+        inp = usage.get("input_tokens")
+        out = usage.get("output_tokens")
+        if (
+            isinstance(inp, int)
+            and not isinstance(inp, bool)
+            and isinstance(out, int)
+            and not isinstance(out, bool)
+        ):
+            return (inp + out) / 100.0
+        return None
+
+    # 1. Known model + input-only pre-rotation usage -> rotation -> output completes it.
+    t1 = tmp_path / "pi__partial_known_model"
+    log1 = t1 / "agent" / "pi.txt"
+    log1.parent.mkdir(parents=True)
+    log1.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "pi-priced",
+                            "content": [{"type": "text", "text": "k1"}],
+                            "usage": {"input_tokens": 80},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    job1 = uuid4()
+    pub1 = LiveTrialPublisher(raw_tailer=RawTextNativeTailer(estimate_cost=strict_cost))
+    m1 = pub1.publish(t1, job_id=job1, agent_name="pi", model_name="pi-priced")
+    assert m1.total_tokens == 80
+    assert m1.estimated_cost_usd is None
+
+    next1 = log1.with_suffix(".next")
+    next1.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "pi-priced",
+                            "content": [{"type": "text", "text": "k2"}],
+                            "usage": {"output_tokens": 20},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    os.replace(next1, log1)
+    m2 = pub1.publish(t1, job_id=job1, agent_name="pi", model_name="pi-priced")
+    assert m2.total_tokens == 100
+    assert m2.estimated_cost_usd == pytest.approx(1.0)
+
+    # 2. Durable restart from (total_tokens=50000, cost=None) fails closed to None.
+    t2 = tmp_path / "pi__restart_unpriced"
+    log2 = t2 / "agent" / "pi.txt"
+    log2.parent.mkdir(parents=True)
+    log2.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "content": [{"type": "text", "text": "r1"}],
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    initial = RawTextNativeTailer().tail(t2, last_step_id=0, agent_name="pi")
+    assert initial.cursor is not None
+    append_step_batch(
+        t2,
+        LiveStepBatch(
+            cursor=initial.cursor,
+            steps=initial.projection.steps,
+            last_step_id=len(initial.projection.steps),
+            total_tokens=50000,
+            estimated_cost_usd=None,
+            model_name="pi-priced",
+        ),
+    )
+    with log2.open("a") as stream:
+        stream.write(
+            "\n".join(
+                [
+                    _j(
+                        {
+                            "type": "message_end",
+                            "message": {
+                                "role": "assistant",
+                                "model": "pi-priced",
+                                "content": [{"type": "text", "text": "r2"}],
+                                "usage": {"input_tokens": 80, "output_tokens": 20},
+                            },
+                        }
+                    ),
+                    _j({"type": "turn_end", "message": {"role": "assistant"}}),
+                ]
+            )
+            + "\n"
+        )
+    resumed = RawTextNativeTailer(estimate_cost=strict_cost).tail(
+        t2, last_step_id=len(initial.projection.steps), agent_name="pi"
+    )
+    assert resumed.projection.total_tokens == 50100
+    assert resumed.projection.estimated_cost_usd is None
+
+    # 3. Durable restart from (total_tokens=0, cost=None) prices new usage normally.
+    proj_zero = incremental_projector_for("pi", estimate_cost=strict_cost)
+    assert isinstance(proj_zero, UniversalProjector)
+    proj_zero.model_name = "pi-priced"
+    proj_zero.restore_totals(0, None)
+    proj_zero.feed_line(
+        _j(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "model": "pi-priced",
+                    "content": [{"type": "text", "text": "z1"}],
+                    "usage": {"input_tokens": 80, "output_tokens": 20},
+                },
+            }
+        )
+    )
+    proj_zero.feed_line(_j({"type": "turn_end", "message": {"role": "assistant"}}))
+    assert proj_zero.snapshot([]).total_tokens == 100
+    assert proj_zero.snapshot([]).estimated_cost_usd == pytest.approx(1.0)
+
+    # 4. Carried cost ($1.0) + unpriceable post-rotation usage fails closed to None.
+    proj_carried = incremental_projector_for("pi", estimate_cost=strict_cost)
+    assert isinstance(proj_carried, UniversalProjector)
+    proj_carried.model_name = "pi-priced"
+    proj_carried.restore_totals(100, 1.0)
+    proj_carried.feed_line(
+        _j(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "model": "pi-priced",
+                    "content": [{"type": "text", "text": "c1"}],
+                    "usage": {"input_tokens": 50},
+                },
+            }
+        )
+    )
+    proj_carried.feed_line(_j({"type": "turn_end", "message": {"role": "assistant"}}))
+    assert proj_carried.snapshot([]).total_tokens == 150
+    assert proj_carried.snapshot([]).estimated_cost_usd is None

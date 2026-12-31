@@ -559,14 +559,25 @@ class RawTextNativeTailer:
             prior_tokens: int | None = None
             prior_cost: float | None = None
             prior_usage: Mapping[str, object] | None = None
+            prior_model: str | None = None
+            prior_cost_unknown = False
             if state is not None and state.projector is not None:
                 prior_snap = state.projector.snapshot([])
                 prior_tokens = prior_snap.total_tokens
                 prior_cost = prior_snap.estimated_cost_usd
-                if prior_cost is None and state.projector.model_name is None:
+                prior_cost_unknown = bool(
+                    getattr(state.projector, "cost_unknown", False)
+                ) or (
+                    prior_cost is None
+                    and getattr(state.projector, "carried_cost_usd", None) is not None
+                )
+                if prior_cost is None and not prior_cost_unknown:
                     raw_usage = getattr(state.projector, "committed_usage", None)
                     if isinstance(raw_usage, Mapping):
                         prior_usage = raw_usage
+                        prior_model = state.projector.model_name or getattr(
+                            state.projector, "committed_model_name", None
+                        )
             projector = (
                 incremental_projector_for(
                     agent_name,
@@ -584,11 +595,18 @@ class RawTextNativeTailer:
                 else None
             )
             if restore is not None and (
-                prior_tokens is not None or prior_cost is not None or prior_usage
+                prior_tokens is not None
+                or prior_cost is not None
+                or prior_usage
+                or prior_cost_unknown
             ):
                 if isinstance(projector, UniversalProjector):
                     projector.restore_totals(
-                        prior_tokens, prior_cost, committed_usage=prior_usage
+                        prior_tokens,
+                        prior_cost,
+                        committed_usage=prior_usage,
+                        committed_model_name=prior_model,
+                        cost_unknown=prior_cost_unknown,
                     )
                 else:
                     restore(prior_tokens, prior_cost)

@@ -492,9 +492,11 @@ class UniversalProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.committed_usage: dict[str, Any] | None = None
+        self.committed_model_name: str | None = None
         self.unemitted_usage: dict[str, Any] = {}
         self.total_tokens: int | None = None
         self.carried_cost_usd: float | None = None
+        self.cost_unknown = False
         self.unemitted_tokens = 0  # counted since the last flush, no step out yet
         self.pending_text: list[str] = []
         self.pending_thinking: list[str] = []
@@ -584,13 +586,17 @@ class UniversalProjector:
         estimated_cost_usd: float | None,
         *,
         committed_usage: Mapping[str, Any] | None = None,
+        committed_model_name: str | None = None,
+        cost_unknown: bool = False,
     ) -> None:
         """Restore durable token and cost baselines across rotations and restarts."""
         cleaned_tokens = _clean_int(total_tokens)
         if cleaned_tokens is not None:
             self.total_tokens = cleaned_tokens
         cleaned_cost = _clean_cost(estimated_cost_usd)
-        if cleaned_cost is not None:
+        if cost_unknown:
+            self.cost_unknown = True
+        elif cleaned_cost is not None:
             self.carried_cost_usd = cleaned_cost
         elif self._estimate_cost is not None and isinstance(committed_usage, Mapping):
             carried: dict[str, int | float] = {}
@@ -608,17 +614,36 @@ class UniversalProjector:
                         carried[key] = value
             if carried:
                 self.committed_usage = carried
+                self.committed_model_name = (
+                    committed_model_name
+                    if isinstance(committed_model_name, str) and committed_model_name
+                    else None
+                )
+            elif cleaned_tokens is not None and cleaned_tokens > 0:
+                self.cost_unknown = True
+        elif cleaned_tokens is not None and cleaned_tokens > 0:
+            self.cost_unknown = True
 
     def _committed_cost_usd(self) -> float | None:
-        """Price only cursor-committed usage so pending turns never double-charge."""
-        added_cost = None
-        if self.committed_usage is not None:
+        """Price only cursor-committed usage, failing closed on partial baselines."""
+        if self.cost_unknown:
+            return None
+        if self.committed_usage:
+            if (
+                self.committed_model_name is not None
+                and self.model_name is not None
+                and self.committed_model_name != self.model_name
+            ):
+                self.cost_unknown = True
+                return None
+            effective_model = self.model_name or self.committed_model_name
             added_cost = estimate_cost(
-                self._estimate_cost, self.model_name, dict(self.committed_usage)
+                self._estimate_cost, effective_model, dict(self.committed_usage)
             )
-        if self.carried_cost_usd is not None and added_cost is not None:
-            return self.carried_cost_usd + added_cost
-        return added_cost if added_cost is not None else self.carried_cost_usd
+            if added_cost is None:
+                return None
+            return (self.carried_cost_usd or 0.0) + added_cost
+        return self.carried_cost_usd
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """Return *steps* with cursor-committed tokens and estimated USD cost."""
