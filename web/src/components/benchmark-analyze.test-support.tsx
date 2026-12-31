@@ -205,6 +205,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
+/** Check the narrow layout names each value in its own cell without repeating the label to screen readers. */
+export function expectCompactLabels(value: HTMLElement, labels: string[]) {
+  const row = value.closest("tr")!;
+  const cells = Array.from(row.cells).slice(0, labels.length);
+  expect(cells.map((cell) => cell.querySelector(':scope > span[aria-hidden="true"]')?.textContent)).toEqual(labels);
+}
+
 /** Open SE Analyze, where a public benchmark picks its runs; its Metrics tab is the stored board. */
 export async function openAnalyze() {
   await userEvent.setup().click(await screen.findByRole("tab", { name: "SE Analyze" }));

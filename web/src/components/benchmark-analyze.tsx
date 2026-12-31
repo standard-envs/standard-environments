@@ -265,6 +265,31 @@ const TABLE = [
 const HEAD = "sticky top-0 z-10 bg-elev @max-3xl:sr-only";
 const MEASURE = "whitespace-nowrap font-mono text-xs tabular-nums text-muted";
 
+/** Keep the visible field name beside a stacked value while its table header stays available to screen readers. */
+function column(name: string) {
+  return {
+    name,
+    label: <span aria-hidden className="block font-sans text-[11px] font-medium text-muted @3xl:hidden">{name}</span>,
+  };
+}
+
+const fields = {
+  tasks: column("Tasks / versions"),
+  configuration: column("Configuration"),
+  completed: column("Completed"),
+  date: column("Date"),
+  analysis: column("Analysis"),
+  model: column("Model"),
+  harness: column("Harness / version"),
+  reasoning: column("Reasoning"),
+  graded: column("Graded"),
+  started: column("Started"),
+  target: column("Target"),
+  plugin: column("Plugin"),
+  status: column("Status"),
+  tokens: column("Tokens in"),
+};
+
 /** Render run selection and baseline controls without owning their URL state. */
 function RunSelector({ items, selected, standing, selectedCount, baseline, filter, select }: {
   items: Candidate[];
@@ -293,9 +318,11 @@ function RunSelector({ items, selected, standing, selectedCount, baseline, filte
     return <tr key={c.id} className="border-t border-border-soft">
         <td><input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} checked={selected.includes(c.id)} onChange={(e) => tick([c.id], e.target.checked)} /> <span aria-hidden className="@3xl:hidden">Select</span></td>
         <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.tasks.join("; ") || c.label} (${c.id})`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => { const now = standing(); if (now.includes(c.id)) select(now, c.id); }} /> <span aria-hidden className="@3xl:hidden">Baseline</span></td>
-        <td className="col-span-full @3xl:min-w-52 @3xl:max-w-sm [overflow-wrap:anywhere]">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td><td className="col-span-full @3xl:max-w-xl [overflow-wrap:anywhere]"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td><td className={MEASURE}>{c.completion}</td>
-        <td className={MEASURE}><time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td>
-        <td className="col-span-full text-right">{selected.includes(c.id) && c.target ? <AnalyzeControl target={c.target} launchable={c.launchable} /> : "Select to view"}</td>
+        <td className="col-span-full @3xl:min-w-52 @3xl:max-w-sm [overflow-wrap:anywhere]">{fields.tasks.label}{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td>
+        <td className="col-span-full @3xl:max-w-xl [overflow-wrap:anywhere]">{fields.configuration.label}<div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td>
+        <td className={MEASURE}>{fields.completed.label}{c.completion}</td>
+        <td className={MEASURE}>{fields.date.label}<time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td>
+        <td className="col-span-full text-right">{fields.analysis.label}{selected.includes(c.id) && c.target ? <AnalyzeControl target={c.target} launchable={c.launchable} /> : "Select to view"}</td>
       </tr>;
   }
   const matching = [...batches.values()].filter((batch) => filter.toLowerCase().trim().split(/\s+/).every((term) => batch.some((c) => `${c.label} ${c.tasks.join(" ")} ${c.date}`.toLowerCase().includes(term))));
@@ -303,7 +330,7 @@ function RunSelector({ items, selected, standing, selectedCount, baseline, filte
     <summary className={SUMMARY}>Choose runs and baseline · {selectedCount} selected</summary>
     <p className="px-4 py-2.5 text-xs text-muted">Only completed, graded rounds are shown. Matching model, harness, configuration and task versions share one row. Expand rounds to choose a baseline or individual rounds.</p>
     <FourRowScroll label="Runs"><table className={TABLE}>
-    <thead className={HEAD}><tr><th>Select</th><th>Baseline</th><th>Tasks / versions</th><th>Configuration</th><th>Completed</th><th>Date</th><th className="text-right">Analysis</th></tr></thead>
+    <thead className={HEAD}><tr><th>Select</th><th>Baseline</th><th>{fields.tasks.name}</th><th>{fields.configuration.name}</th><th>{fields.completed.name}</th><th>{fields.date.name}</th><th className="text-right">{fields.analysis.name}</th></tr></thead>
     <tbody>{matching.map((batch) => {
       if (batch.length === 1) return roundRow(batch[0]);
       const first = batch[0], ids = batch.map((c) => c.id);
@@ -311,7 +338,7 @@ function RunSelector({ items, selected, standing, selectedCount, baseline, filte
       return <tr key={first.groupingKey} className="border-t border-border-soft"><td colSpan={7} className="col-span-full">
         <div className="flex items-start gap-4 [overflow-wrap:anywhere]">
           <input type="checkbox" aria-label={`Select all ${batch.length} rounds of ${first.label}`} aria-checked={count > 0 && count < ids.length ? "mixed" : count === ids.length} ref={(node) => { if (node) node.indeterminate = count > 0 && count < ids.length; }} checked={count === ids.length} onChange={(event) => tick(ids, event.target.checked)} />
-          <div className="min-w-0 flex-1"><div>{first.configurationLabel}</div><div className="text-xs text-muted">{first.tasks.slice(0, 2).join("; ")}{first.tasks.length > 2 ? ` · +${first.tasks.length - 2} tasks` : ""}</div>
+          <div className="min-w-0 flex-1"><div>{fields.configuration.label}{first.configurationLabel}</div><div className="text-xs text-muted">{fields.tasks.label}{first.tasks.slice(0, 2).join("; ")}{first.tasks.length > 2 ? ` · +${first.tasks.length - 2} tasks` : ""}</div>
             <details className="mt-2"><summary className="cursor-pointer font-mono text-xs tabular-nums">{batch.length} rounds</summary><p className="py-2 font-mono text-xs tabular-nums text-muted">{count} selected{baseline && ids.includes(baseline) ? ` · Baseline: ${new Date(batch.find((c) => c.id === baseline)!.date).toLocaleString()}` : ""}</p><table className="w-full text-left text-sm @max-3xl:block"><tbody>{batch.map(roundRow)}</tbody></table></details>
           </div>
         </div>
@@ -347,19 +374,19 @@ function ModelRowSelector({ rows, groups = false, filter, launchable, viewing, o
   /** The model, harness, reasoning and graded cells a row shows. */
   function settings(row: Candidate) {
     return <>
-      <td className="col-span-full [overflow-wrap:anywhere]">{row.groupName ? <span className="block font-medium">{row.groupName}</span> : null}{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
-      <td className="[overflow-wrap:anywhere]">{String(row.comparison?.harness ?? "")} / {String(row.comparison?.harness_version ?? "")}</td>
-      <td>{row.effort ?? String(row.comparison?.reasoning_effort ?? "")}</td>
-      <td className={`col-span-full ${MEASURE}`}>{row.completion}</td>
+      <td className="col-span-full [overflow-wrap:anywhere]">{fields.model.label}{row.groupName ? <span className="block font-medium">{row.groupName}</span> : null}{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
+      <td className="[overflow-wrap:anywhere]">{fields.harness.label}{String(row.comparison?.harness ?? "")} / {String(row.comparison?.harness_version ?? "")}</td>
+      <td>{fields.reasoning.label}{row.effort ?? String(row.comparison?.reasoning_effort ?? "")}</td>
+      <td className={`col-span-full ${MEASURE}`}>{fields.graded.label}{row.completion}</td>
     </>;
   }
   return <div className={PANEL}>
     <p className="border-b border-border-soft bg-elev/65 px-4 py-2.5 text-xs text-muted">{groups ? "Rows follow the saved model groups: one per group." : "Rows follow the selected leaderboard group: one per model and reasoning setting."} {ANALYZE_NAME} reads every graded attempt a row pools.</p>
     <FourRowScroll label="Model rows"><table aria-label="Model rows" className={TABLE}>
-      <thead className={HEAD}><tr><th>Model</th><th>Harness / version</th><th>Reasoning</th><th>Graded</th><th className="text-right">Analysis</th></tr></thead>
+      <thead className={HEAD}><tr><th>{fields.model.name}</th><th>{fields.harness.name}</th><th>{fields.reasoning.name}</th><th>{fields.graded.name}</th><th className="text-right">{fields.analysis.name}</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} aria-current={row.id === viewing ? "true" : undefined} className={`border-t border-border-soft ${row.id === viewing ? "bg-elev" : ""}`}>
         {settings(row)}
-        <td className="col-span-full text-right">{row.loading ? <span className="text-muted">Loading…</span> : null}{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
+        <td className="col-span-full text-right">{fields.analysis.label}{row.loading ? <span className="text-muted">Loading…</span> : null}{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
       </tr>)}</tbody>
     </table></FourRowScroll>
   </div>;
@@ -435,13 +462,13 @@ function BenchmarkAnalysesList({ source, userId, onDeleted }: {
     {open && history.isPending ? <p role="status" className="px-4 py-2 text-sm text-muted">Loading analyses…</p> : null}
     {open && history.isSuccess && history.data && !analyses.length ? <p className="px-4 py-2 text-sm text-warn">No analyses yet.</p> : null}
     {open && analyses.length > 0 ? <div className="overflow-x-auto"><table className={TABLE}>
-      <thead className={HEAD}><tr><th>Started</th><th>Target</th><th>Plugin</th><th>Model</th><th>Status</th><th /></tr></thead>
+      <thead className={HEAD}><tr><th>{fields.started.name}</th><th>{fields.target.name}</th><th>{fields.plugin.name}</th><th>{fields.model.name}</th><th>{fields.status.name}</th><th /></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
-        <td className={`col-span-full ${MEASURE}`}><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
-        <td className="whitespace-nowrap">{targetKindLabel(a.targetKind)}</td>
-        <td className="whitespace-nowrap">{a.producer.replace("run-analysis@", "v")}</td>
-        <td className="col-span-full [overflow-wrap:anywhere]">{displayModelName(a.model ?? a.agent ?? "")}</td>
-        <td><Chip tone={ANALYSIS_TONE[a.status]}>{a.status}</Chip></td>
+        <td className={`col-span-full ${MEASURE}`}>{fields.started.label}<time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
+        <td className="whitespace-nowrap">{fields.target.label}{targetKindLabel(a.targetKind)}</td>
+        <td className="whitespace-nowrap">{fields.plugin.label}{a.producer.replace("run-analysis@", "v")}</td>
+        <td className="col-span-full [overflow-wrap:anywhere]">{fields.model.label}{displayModelName(a.model ?? a.agent ?? "")}</td>
+        <td>{fields.status.label}<Chip tone={ANALYSIS_TONE[a.status]}>{a.status}</Chip></td>
         <td className="text-right">
           <span className="inline-flex flex-wrap items-center justify-end gap-2">
             <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link>
@@ -461,14 +488,14 @@ function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { ana
   return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={`group ${PANEL}`}>
     <summary className={SUMMARY}>All analyses of this run · {analyses.length}</summary>
     <div className="overflow-x-auto"><table className={TABLE}>
-      <thead className={HEAD}><tr><th>Shown</th><th>Started</th><th>Plugin</th><th>Model</th><th>Tokens in</th><th>Status</th><th /></tr></thead>
+      <thead className={HEAD}><tr><th>Shown</th><th>{fields.started.name}</th><th>{fields.plugin.name}</th><th>{fields.model.name}</th><th>{fields.tokens.name}</th><th>{fields.status.name}</th><th /></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
         <td className="col-span-full"><input type="radio" name={`analysis-shown-${ids[0]}`} aria-label={`Show the analysis from ${new Date(a.createdAt).toLocaleString()}`} checked={a.analysisId === shown} disabled={a.status !== "ready"} onChange={() => pick(a.analysisId)} /> <span aria-hidden className="@3xl:hidden">Shown</span></td>
-        <td className={`col-span-full ${MEASURE}`}><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time>{a.analysisId === shown ? <span className="ml-2 font-sans font-semibold text-text">Viewing</span> : null}</td>
-        <td className="whitespace-nowrap">{a.producer.replace("run-analysis@", "v")}</td>
-        <td className="col-span-full [overflow-wrap:anywhere]">{displayModelName(a.model ?? a.agent ?? "")}</td>
-        <td className={`col-span-full ${MEASURE}`}>{tokensIn(a)} <span aria-hidden className="@3xl:hidden">tokens in</span></td>
-        <td><Chip tone={ANALYSIS_TONE[a.status]}>{a.status}</Chip></td>
+        <td className={`col-span-full ${MEASURE}`}>{fields.started.label}<time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time>{a.analysisId === shown ? <span className="ml-2 font-sans font-semibold text-text">Viewing</span> : null}</td>
+        <td className="whitespace-nowrap">{fields.plugin.label}{a.producer.replace("run-analysis@", "v")}</td>
+        <td className="col-span-full [overflow-wrap:anywhere]">{fields.model.label}{displayModelName(a.model ?? a.agent ?? "")}</td>
+        <td className={`col-span-full ${MEASURE}`}>{fields.tokens.label}{tokensIn(a)}</td>
+        <td>{fields.status.label}<Chip tone={ANALYSIS_TONE[a.status]}>{a.status}</Chip></td>
         <td className="text-right">
           <span className="inline-flex flex-wrap items-center justify-end gap-2">
             <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link>

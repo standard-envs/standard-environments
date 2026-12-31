@@ -1,4 +1,4 @@
-import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, OWNED_GROUPS_PATH, PUBLIC_GROUP_MODELS, RECORDED_RUN_GROUPS, SECOND, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, expectCompactLabels, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, OWNED_GROUPS_PATH, PUBLIC_GROUP_MODELS, RECORDED_RUN_GROUPS, SECOND, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -199,6 +199,7 @@ it("launches one analysis per selected public run, from SE Analyze", async () =>
   mount();
   await openAnalyze();
   expect(await screen.findByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
+  expectCompactLabels(screen.getByRole("radio", { name: new RegExp(FIRST) }), ["Select", "Baseline", "Tasks / versions", "Configuration", "Completed", "Date", "Analysis"]);
   expect(screen.getByPlaceholderText("Filter task, version, model or date…")).toHaveClass("input", "h-8", "w-full", "sm:w-72");
   expect(screen.getByRole("button", { name: "Run SE Analyze (2)" })).toHaveClass("h-8", "bg-accent");
   for (const name of ["Compare SE Analyze reports", "Refresh"]) {
@@ -649,6 +650,7 @@ it("lists one row per model and reasoning setting of the selected group, without
   const rows = await screen.findByRole("table", { name: "Model rows" });
   expect(screen.getByText(/SE Analyze reads every graded attempt a row pools/)).toBeVisible();
   expect(rows.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-elev");
+  expectCompactLabels(await within(rows).findByRole("cell", { name: "xhigh" }), ["Model", "Harness / version", "Reasoning", "Graded", "Analysis"]);
   for (const effort of ["xhigh", "low", "medium"]) expect(await within(rows).findByRole("cell", { name: effort })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Leaderboard group" })).toHaveValue("00000000-0000-0000-0000-000000000000");
   expect(fetchRunGroups).not.toHaveBeenCalled();
@@ -1338,6 +1340,7 @@ it("picking another analysis puts it in the URL and shows it", async () => {
   await user.click(await screen.findByText(/All analyses of this run/));
   const radios = await screen.findAllByRole("radio", { name: /Show the analysis from/ });
   expect(radios[0]).toBeChecked();
+  expectCompactLabels(radios[0], ["Shown", "Started", "Plugin", "Model", "Tokens in", "Status"]);
   await user.click(radios[1]);
   expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${FIRST}:${OLDER}`]);
   await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
