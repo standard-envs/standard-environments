@@ -228,16 +228,21 @@ function resolveRoles({
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
-      const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
-      let credential = still(agent.credentialId) || still(draft.picks[key]);
+      // Review note: a model pick and a manual pick live in different fields, and a withdrawn model pick
+      // is not skipped for the manual one: that would hide the account the owner picked the model under.
+      /** A pick kept in the tab, kept even when it is no longer offered, so it never falls back to a default. */
+      let credential = agent.credentialId || draft.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
         credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
       }
-      return { role, sameable, same, agent, key, signIn, credential };
+      const offered = same
+        ? signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName })?.offered
+        : signIn?.offered;
+      const gone = Boolean(credential && !offered?.some((each) => each.credential_id === credential));
+      return { role, sameable, same, agent, key, signIn, credential, gone };
     });
 }
 
@@ -245,11 +250,11 @@ type ResolvedRole = ReturnType<typeof resolveRoles>[number];
 
 /** Describe any missing CLI, model, or sign-in across active roles. */
 function missingRoles(roles: readonly ResolvedRole[]): string[] {
-  return roles.flatMap(({ role, same, agent, signIn, credential }) => {
+  return roles.flatMap(({ role, same, agent, signIn, credential, gone }) => {
     if (same) return [];
     const named = role.label.toLowerCase();
     if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
-    return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];
+    return gone || (!credential && signIn?.problem) ? [`a key or sign-in for the ${named}`] : [];
   });
 }
 
@@ -294,7 +299,7 @@ function AgentsSection({
         <span>Sign-in or key</span>
       </div>
       <div className="divide-y divide-border">
-        {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
+        {roles.map(({ role, sameable, same, agent, key, signIn, credential, gone }) => (
           <div key={role.role}>
             {sameable ? (
               <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
@@ -311,6 +316,7 @@ function AgentsSection({
                 onCli={(cli) => onChange({ agents: { ...draft.agents, [role.role]: onCli(role, cli) } })}
                 signIn={signIn}
                 picked={credential}
+                gone={gone}
                 onPick={(pickedId) => onChange({
                   picks: { ...draft.picks, [key]: pickedId },
                   ...(agent.credentialId ? { agents: { ...draft.agents, [role.role]: { ...agent, credentialId: undefined } } } : {}),
@@ -575,9 +581,19 @@ function BuildFromMapForm({
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(childEvalId));
     },
-    onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalBuildForm(userId, mapEvalId) }),
+    onError: () => {
+      void client.invalidateQueries({ queryKey: refinementKeys.evalBuildForm(userId, mapEvalId) });
+      // The live reads stop while a request is out, so a key withdrawn meanwhile may still be listed.
+      void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
+    },
   });
   const starting = build.isPending || build.isSuccess;
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes;
+   *  a press still out, or one that may have gone through, keeps its notice and holds the button. */
+  const edit = (patch: Partial<BuildKept>) => {
+    if (pressRefused(build.error)) build.reset();
+    change(patch);
+  };
 
   const valueOf = (name: string) => kept.values[name] ?? (buildForm.fields.find((field) => field.name === name)?.default ?? "");
   const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
@@ -612,7 +628,7 @@ function BuildFromMapForm({
       field={field}
       value={valueOf(field.name)}
       hideHelp={hideHelp}
-      onValue={(value) => change({ values: { ...kept.values, [field.name]: value } })}
+      onValue={(value) => edit({ values: { ...kept.values, [field.name]: value } })}
     />
   );
   const limits = buildForm.fields.filter((field) => field.name.endsWith("_timeout_minutes"));
@@ -683,7 +699,7 @@ function BuildFromMapForm({
               roles={roles}
               draft={kept}
               agentSetting={agentSetting}
-              onChange={change}
+              onChange={edit}
             />
             <section aria-labelledby={shapeId} className="surface-card space-y-3 p-4">
               <h2 id={shapeId} className="text-[12.5px] font-medium">Shape &amp; gates</h2>
@@ -898,10 +914,20 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(evalId));
     },
-    onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalForm(userId, workflowId, roundId) }),
+    onError: () => {
+      void client.invalidateQueries({ queryKey: refinementKeys.evalForm(userId, workflowId, roundId) });
+      // The live reads stop while a request is out, so a key withdrawn meanwhile may still be listed.
+      void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
+    },
   });
   // A start is under way until the eval's page has opened, which takes this form down; Back mounts a new one.
   const starting = start.isPending || start.isSuccess;
+  /** Change what is kept. A refusal shown was about the earlier request, so it goes;
+   *  a press still out, or one that may have gone through, keeps its notice and holds the button. */
+  const edit = (patch: Partial<Kept>) => {
+    if (pressRefused(start.error)) start.reset();
+    change(patch);
+  };
 
   const values = seed ? { ...variationValues(form, seed), ...kept.values } : kept.values;
   const hasTeam = Boolean(form.team && !form.team.reason);
@@ -974,16 +1000,21 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
-      const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
-      let credential = still(agent.credentialId) || still(kept.picks[key]);
+      // Review note: a model pick and a manual pick live in different fields, and a withdrawn model pick
+      // is not skipped for the manual one: that would hide the account the owner picked the model under.
+      /** A pick kept in the tab, kept even when it is no longer offered, so it never falls back to a default. */
+      let credential = agent.credentialId || kept.picks[key] || "";
       if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
         credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
       }
-      return { role, sameable, same, agent, key, signIn, credential };
+      const offered = same
+        ? signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName })?.offered
+        : signIn?.offered;
+      const gone = Boolean(credential && !offered?.some((each) => each.credential_id === credential));
+      return { role, sameable, same, agent, key, signIn, credential, gone };
     });
 
   // Review note: a model marked "not offered" does not hold Start, as on the settings page: a list can be
@@ -1029,7 +1060,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       field={field}
       value={valueOf(field.name)}
       hideHelp={hideHelp}
-      onValue={(value) => change({ values: { ...kept.values, [field.name]: value } })}
+      onValue={(value) => edit({ values: { ...kept.values, [field.name]: value } })}
     />
   );
   const texts = visible.filter((field) => field.type === "long_text");
@@ -1131,7 +1162,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         <section aria-labelledby={briefId} className="surface-card space-y-3 p-4">
           <h2 id={briefId} className="text-[12.5px] font-medium">Evaluation brief</h2>
           {team ? null : (
-            <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => change({ folder: next, extra: "" })} onExtra={(extra) => change({ extra, folder: "" })} />
+            <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => edit({ folder: next, extra: "" })} onExtra={(extra) => edit({ extra, folder: "" })} />
           )}
           {soloTexts.map((field) => control(field))}
           {pairTexts.length ? (
@@ -1141,7 +1172,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
           ) : null}
           <div className="space-y-1">
             <label className="flex items-start gap-2 text-[12.5px]">
-              <input type="checkbox" checked={rubric} disabled={!form.rubric.available} onChange={(event) => change({ rubric: event.target.checked })} />
+              <input type="checkbox" checked={rubric} disabled={!form.rubric.available} onChange={(event) => edit({ rubric: event.target.checked })} />
               Use the approved refinement as the rubric
             </label>
             {form.rubric.available ? null : (
@@ -1164,11 +1195,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             <span>Sign-in or key</span>
           </div>
           <div className="divide-y divide-border">
-            {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
+            {roles.map(({ role, sameable, same, agent, key, signIn, credential, gone }) => (
               <div key={role.role}>
                 {sameable ? (
                   <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
-                    <input type="checkbox" checked={same} onChange={(event) => change({ sameSolver: event.target.checked })} />
+                    <input type="checkbox" checked={same} onChange={(event) => edit({ sameSolver: event.target.checked })} />
                     Solver: same as builder
                   </label>
                 ) : null}
@@ -1177,11 +1208,12 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                     userId={userId}
                     setting={setupOf(role, agentSetting)}
                     agent={agent}
-                    onAgent={(next) => change({ agents: { ...kept.agents, [place(role.role)]: next } })}
-                    onCli={(cli) => change({ agents: { ...kept.agents, [place(role.role)]: onCli(role, cli) } })}
+                    onAgent={(next) => edit({ agents: { ...kept.agents, [place(role.role)]: next } })}
+                    onCli={(cli) => edit({ agents: { ...kept.agents, [place(role.role)]: onCli(role, cli) } })}
                     signIn={signIn}
                     picked={credential}
-                    onPick={(id) => change({
+                    gone={gone}
+                    onPick={(id) => edit({
                       picks: { ...kept.picks, [key]: id },
                       ...(agent.credentialId ? { agents: { ...kept.agents, [place(role.role)]: { ...agent, credentialId: undefined } } } : {}),
                     })}
@@ -1201,6 +1233,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
               builds={building}
               disabled={starting}
               onBuilds={(next) => {
+                // Review note: switching map/build moves to the other request id, so the notice of the one
+                // left behind goes with it. A later review asked to keep an unconfirmed notice here.
                 start.reset();
                 change({ builds: next });
               }}
@@ -1213,7 +1247,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                 <select
                   className="input w-full min-w-0 text-[12px]"
                   value={pack?.id ?? ""}
-                  onChange={(event) => change({ statePack: event.target.value })}
+                  onChange={(event) => edit({ statePack: event.target.value })}
                 >
                   <option value="">No state pack</option>
                   {packs.map((offer) => (
@@ -1246,10 +1280,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
               timing={timing}
               legacyLimit={legacyLimit}
               startProblems={teamProblems}
-              onEdit={(patch) => {
-                if (start.error instanceof EvalTeamStartError) start.reset();
-                change({ teamDraft: { commit, overrides: { ...draft, ...patch } } });
-              }}
+              onEdit={(patch) => edit({ teamDraft: { commit, overrides: { ...draft, ...patch } } })}
             />
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">

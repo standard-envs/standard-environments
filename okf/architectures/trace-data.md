@@ -1598,7 +1598,14 @@ of the round can test and with what, and starts one with `POST .../rounds/{round
 `{id, commit, folder, roles, use_refinement_rubric, values}`, under the buttons' rule of who
 may. The page makes `id` when the form opens and sends the same one until a start is accepted,
 so pressing again after a lost answer starts no second eval. A role's `credential_id` stays in
-the app, kept under that id (ADR-0092); the service gets the rest. The page reads the form again
+the app, kept under that id (ADR-0092); the service gets the rest. A pick the credentials read no
+longer offers shows as Unavailable and blocks the start until the owner chooses again, so a
+withdrawn one never falls back to a default account, and neither does a pick for a CLI the
+credentials read no longer lists. Editing the form clears a refusal the last press showed, and
+leaves a press that is still out, or one that got no answer and may have gone through, as it is.
+Start over and the map-or-build switch are the exception: each moves to another request id, so the
+notice of the one left behind goes with it. A refused press reads
+the credentials again, since they stop updating while a request is out. The page reads the form again
 on `refinement:<id>:<round>` and the person's `refinement_evals`, and keeps what was changed on
 it in the tab's storage until Start over or the tab closes. Where the service's form has a team,
 the type "MAC team" shows its members, and every start of a team sends the team's folder and an

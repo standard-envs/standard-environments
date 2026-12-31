@@ -59,7 +59,7 @@ export function signInOf(
 }
 
 /** A role's harness, model and effort, and which sign-in or key it runs on for this eval. */
-export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, picked, onPick, help }: {
+export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, picked, gone, onPick, help }: {
   userId: string;
   /** The role as a setting: its CLIs with the models each one lists. */
   setting: RefinementSetting;
@@ -70,11 +70,13 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
   signIn: SignIn | null;
   /** The credential picked for this eval, or "". */
   picked: string;
+  /** The picked credential is no longer offered, so the owner must choose again. */
+  gone?: boolean;
   onPick: (credentialId: string) => void;
   help?: string;
 }) {
   const id = useId();
-  const active = picked || signIn?.active;
+  const active = gone ? signIn?.active : picked || signIn?.active;
   return (
     <div role="group" aria-label={setting.label} className={`grid gap-2 py-2.5 @[52rem]:items-center ${ROLE_ROW_GRID}`}>
       <span className="text-[12px] font-medium text-muted">{setting.label}</span>
@@ -92,7 +94,7 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
           cli={agent.cli}
           credentials={signIn?.offered}
           active={active}
-          rolesToCheck={active && (picked || !signIn?.problem) ? [{ label: setting.label, active }] : undefined}
+          rolesToCheck={!gone && active && (picked || !signIn?.problem) ? [{ label: setting.label, active }] : undefined}
           models={setting.choices.find((choice) => choice.value === agent.cli)?.models ?? []}
           model={agent.model}
           effort={agent.effort}
@@ -120,6 +122,7 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
           </label>
           <select id={id} className="input h-8 w-full text-[12px]" value={picked} onChange={(event) => onPick(event.target.value)}>
             <option value="">{signIn.unpicked}</option>
+            {gone ? <option value={picked} disabled>Unavailable</option> : null}
             {signIn.offered.map((each) => (
               <option key={each.credential_id} value={each.credential_id}>
                 {credentialLabel(each)}
@@ -127,6 +130,14 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
             ))}
           </select>
         </div>
+      ) : null}
+      {gone && signIn ? (
+        <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">Choose an available sign-in or key.</p>
+      ) : null}
+      {gone && !signIn ? (
+        <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">
+          No sign-in or key is offered for this CLI. Choose another CLI, or press Start over to drop this pick.
+        </p>
       ) : null}
       {signIn && !picked && signIn.problem ? (
         <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">{signIn.problem}</p>

@@ -504,14 +504,18 @@ it.each(["refresh", "remount", "absent", "removed"])("resolves both roles after 
     await act(async () => first.client.invalidateQueries({ queryKey: refinementKeys.credentials(USER, WF) }));
     await waitFor(() => expect(builder.queryByRole("option", { name: /Lab/ })).toBeNull());
   }
-  const manual = mode === "refresh" || mode === "remount";
-  expect(part("Builder").getByLabelText("Sign-in or key")).toHaveValue(manual ? login.credential_id : "");
+  const signIn = part("Builder").getByLabelText("Sign-in or key");
+  // The model pick replaced the manual one, so the withdrawn key is held until the owner chooses again.
+  expect(signIn).toHaveDisplayValue("Unavailable");
+  expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
+  fireEvent.change(signIn, { target: { value: "" } });
   fireEvent.click(await startButton());
   await waitFor(() => expect(made.sent).toHaveLength(1));
   const roles = made.sent[0].roles as Record<string, object>;
   const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "" };
-  expect(roles.builder).toEqual(manual ? { ...pick, credential_id: login.credential_id } : pick);
-  expect(roles.solver).toEqual({ ...pick, credential_id: manual ? login.credential_id : saved.credential_id });
+  expect(roles.builder).toEqual(pick);
+  expect(roles.solver).toEqual({ ...pick, credential_id: saved.credential_id });
 });
 
 it("warns when a manual sign-in lacks the selected model without changing the eval or blocking Start", async () => {
@@ -1062,6 +1066,59 @@ it("names only the builder as short of a sign-in when the solver is the builder"
   expect(missing).not.toHaveTextContent("solver");
 });
 
+it("holds a pick withdrawn during a refused press, and keeps it out of the next start", async () => {
+  const made = app();
+  made.answers = [{ status: 409, body: { detail: "This key can't be used." } }, STARTED];
+  const { client } = renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other");
+  await userEvent.click(await startButton());
+  await screen.findByText("This key can't be used.");
+  made.keys = { ...KEYS, clis: KEYS.clis.map((each) => ({ ...each, credentials: each.credentials.slice(0, 1) })) };
+  await act(() => client.invalidateQueries({ queryKey: refinementKeys.credentials(USER, WF) }));
+  expect(await screen.findByRole("option", { name: "Unavailable" })).toBeInTheDocument();
+  expect(screen.getByText("Choose an available sign-in or key.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
+  await userEvent.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "");
+  expect(screen.queryByRole("option", { name: "Unavailable" })).not.toBeInTheDocument();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(2));
+  const roles = made.sent[1].roles as Record<string, object>;
+  expect([roles.builder, roles.solver].filter((role) => "credential_id" in role)).toEqual([]);
+});
+
+it.each([
+  ["pick", () => userEvent.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other")],
+  ["limit", () => userEvent.type(screen.getByLabelText("Tasks per source"), "2")],
+] as const)("takes a refusal away once a %s is edited, since it was about the earlier request", async (_, change) => {
+  const made = app();
+  made.answers = [{ status: 409, body: { detail: "This key can't be used." } }];
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await screen.findByText("This key can't be used.");
+  await change();
+  expect(screen.queryByText("This key can't be used.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start eval" })).toBeEnabled();
+});
+
+it("holds a pick whose CLI the credentials read no longer lists", async () => {
+  const made = app();
+  const first = renderForm();
+  await startButton();
+  await userEvent.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other");
+  first.unmount();
+  made.keys = { ...KEYS, clis: KEYS.clis.filter((each) => each.cli !== "codex") };
+  renderForm();
+  await startButton();
+  expect(part("Builder").queryByLabelText("Sign-in or key")).toBeNull();
+  expect(screen.queryByText("Choose an available sign-in or key.")).not.toBeInTheDocument();
+  expect(screen.getByText(/No sign-in or key is offered for this CLI/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
+});
+
 it("sends no picked sign-in that has since gone", async () => {
   const made = app();
   const first = renderForm();
@@ -1072,6 +1129,11 @@ it("sends no picked sign-in that has since gone", async () => {
   renderForm();
   await startButton();
   await chooseJudge();
+  // The kept pick is no longer offered, so it is shown and the start waits for another choice.
+  const signIn = part("Builder").getByLabelText("Sign-in or key");
+  expect(signIn).toHaveDisplayValue("Unavailable");
+  expect(screen.getByRole("button", { name: "Start eval" })).toBeDisabled();
+  await userEvent.selectOptions(signIn, "");
   await userEvent.click(await startButton());
   await waitFor(() => expect(made.sent).toHaveLength(1));
   const roles = made.sent[0].roles as Record<string, object>;
@@ -1552,6 +1614,29 @@ function buildFormPayload(over: Record<string, unknown> = {}, workflow: string =
     },
   };
 }
+
+it("holds a withdrawn pick on the build form, and clears a refusal once it is edited", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.buildForms[MAP_A] = { body: buildFormPayload() };
+  made.buildAnswers = [{ status: 409, body: { detail: "This key can't be used." } }];
+  const { client } = renderForm(USER, <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} mapEvalId={MAP_A} />);
+  await screen.findByRole("button", { name: "Build from this map" });
+  await chooseJudge();
+  await user.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other");
+  await user.click(screen.getByRole("button", { name: "Build from this map" }));
+  await screen.findByText("This key can't be used.");
+  const reads = () => made.read.mock.calls.filter((call) => String(call[0]).includes("/credentials")).length;
+  const before = reads();
+  made.keys = { ...KEYS, clis: KEYS.clis.map((each) => ({ ...each, credentials: each.credentials.slice(0, 1) })) };
+  await act(() => client.invalidateQueries({ queryKey: refinementKeys.credentials(USER, WF) }));
+  expect(reads()).toBeGreaterThan(before);
+  expect(await screen.findByRole("option", { name: "Unavailable" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Build from this map" })).toBeDisabled();
+  await user.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "");
+  expect(screen.queryByText("This key can't be used.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Build from this map" })).toBeEnabled();
+});
 
 it("renders locked plain-text mapped inputs, submits only build fields + roles, and isolates drafts across map IDs and fresh form", async () => {
   const user = userEvent.setup();
