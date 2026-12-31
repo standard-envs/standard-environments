@@ -55,3 +55,10 @@
   status: pass
   method: "Read the added seat-score paragraphs against migration table constraints and capture generation, Zero schema and publication; the rest of each note was not re-read."
   details: "Add the standalone seat-score storage and capture contract."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T03:09:12.096295Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added run-list seat-score paragraph against capture_sql and complete_grade after clarifying reward status and key changes; the rest of the note was not re-read."
+  details: "Clarify which reward writes create a counted marker."

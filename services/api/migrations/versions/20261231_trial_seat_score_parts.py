@@ -320,6 +320,8 @@ def capture_sql(
     delete = _mark(each.format(rows=old, seed=source), scopes)
     watched = {
         "trial_team_members": ("activity_state",),
+        # Review: reward value alone changes neither counted selection nor seat scores;
+        # complete_grade reads status and dimension, and seat grades hold the scores.
         "trial_rewards": ("status",),
         "trials": ("job_id", "owner_only", "submitted_by", "task_id"),
         "job_submissions": (
