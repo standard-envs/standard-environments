@@ -15,7 +15,7 @@ from test_private_family_trigger_registry import (
 from ge_api.db.tables import TrialTeamMember
 
 _MIGRATION = VERSIONS_DIR / "20261229_trial_team_member_triggers.py"
-_LABELS_MIGRATION = VERSIONS_DIR / "20261229_team_member_labels.py"
+_ACTIVITY_MIGRATION = VERSIONS_DIR / "20261230_trial_seat_grades.py"
 _KEY = {"trial_id", "seat_name"}
 #: A read of the trial returns them; no board may hold them.
 _PAGE_ONLY = {"startup_error", "trajectory_path", "trace_digest"}
@@ -49,7 +49,8 @@ def test_trial_team_member_triggers_cover_all_analytics_columns() -> None:
         _columns() - _PAGE_ONLY
     )
     update = _one(
-        _statements("upgrade", _LABELS_MIGRATION), "CREATE TRIGGER live_change_update "
+        _statements("upgrade", _ACTIVITY_MIGRATION),
+        "CREATE TRIGGER live_change_update ",
     )
     guard = re.search(r"WHEN \(\((.+)\) IS DISTINCT FROM \((.+)\)\) EXECUTE", update)
     assert guard is not None, update
