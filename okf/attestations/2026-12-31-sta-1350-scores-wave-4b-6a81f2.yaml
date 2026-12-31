@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the Wave 4b paragraph in adr-0120 (the five new sources) against public_score_registry.py and public_score_adapters.py at this head. The rest of the ADR was not re-read."
   details: "Five sources added: tau2 and tau3 share one slug, and research-code-bench reads trials two levels down."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agent10/sta-1350-scores-wave-4b"
+  at: "2026-12-31T00:03:31.157430Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0120 lines 149-183 at this head, the five-source paragraph, and compared each sentence with the registry specs and the adapter slug and nested_jobs code read in this session. The rest of the ADR was not read."
+  details: "Corrected the ten-file sentence: those files omit meta.task_id, which skip_missing_task_id drops."

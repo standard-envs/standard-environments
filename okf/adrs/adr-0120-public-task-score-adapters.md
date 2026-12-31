@@ -153,8 +153,8 @@ Five more general sources are registered from the same pinned artifacts:
 - `tau2-bench-v2` and `tau3-bench` share `AgentSuite/tau2-bench-trajectories`
   at `07264f1d253a618fc20966670eddc44246212916` (`*.jsonl`), reading
   `eval_result.score` as `pass_rate` and `meta.duration_seconds`. Twenty of the
-  30 model files carry `meta.task_id`; the other ten store a bare number in
-  `meta.id` and omit `meta.task_id`, and `skip_missing_task_id` drops them.
+  30 model files carry `meta.task_id`; the other ten omit it, and
+  `skip_missing_task_id` drops them.
   `task_id_slug` joins `meta.task_id` and `task_name` and spells the Dev id
   with the generator's slug rule: lowercase, non-alphanumerics to dashes, and
   the sha1 of the raw task id once the slug passes 96 characters. It covers the
