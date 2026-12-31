@@ -33,6 +33,9 @@ Fill the tables in the first release and add them to Zero in the second release.
 Edits to tasks outside current publications, and late changes to runs that signed-in
 users can read, leave a durable mark that requests a build. A private run on a task
 outside current publications leaves none.
+When a pinned task stops being readable by every signed-in account, the same
+transaction deletes the packed rows of each benchmark that pins it. Those benchmarks
+return to ranked search at the next build.
 The sections below record Phase 1 until that cutover.
 
 ## Decision and scope

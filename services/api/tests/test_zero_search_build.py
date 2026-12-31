@@ -2,12 +2,14 @@
 
 import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from selected_reads_support import Result, selected_rows
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import cli
@@ -169,10 +171,12 @@ async def test_revocation_leaves_a_gap_in_words_and_signed_in_facets() -> None:
 
     session = MagicMock(spec=AsyncSession)
     session.execute.side_effect = read
-    before = await builder._pack(session, publication, set())
+    before, packed = await builder._pack(session, publication, set())
+    assert packed == {task.task_id for task in tasks}
     assert "withdrawn" in {row[0] for row in before.word_rows}
     tasks[0].visibility = TaskVisibility.PRIVATE
-    after = await builder._pack(session, publication, set())
+    after, packed = await builder._pack(session, publication, set())
+    assert packed == {tasks[1].task_id}
     hits = {row[0]: unpack_hits(row[-1]) for row in after.word_rows}
     assert "withdrawn" not in hits
     assert [ordinal for ordinal, _ in hits["retained"]] == [1]
@@ -222,14 +226,97 @@ async def test_incremental_recovers_missing_digest_and_skips_matching_rows(
     writer = MagicMock(spec=AsyncSession)
     sessions.begin.return_value.__aenter__.return_value = writer
     writer.scalars.return_value = []
-    pack = AsyncMock(return_value=BenchmarkRows([], [], "same"))
+    pack = AsyncMock(return_value=(BenchmarkRows([], [], "same"), set()))
     monkeypatch.setattr(builder, "_pack", pack)
+    writer.execute.return_value = Result()
     await builder._publish(snapshot, sessions, {stale}, full=False)
     assert {call.args[1].dataset_id for call in pack.await_args_list} == {empty, stale}
-    writer.execute.assert_not_awaited()
-    writer.add.assert_called_once()
-    assert writer.add.call_args.args[0].dataset_id == empty
+    (saved,) = (
+        call.args[0]
+        for call in writer.execute.await_args_list
+        if call.args[0].__visit_name__ == "insert"
+    )
+    upsert = saved.compile(dialect=postgresql.dialect())
+    assert upsert.params["dataset_id"] == empty
+    assert (
+        "ON CONFLICT (dataset_id) DO UPDATE SET digest = excluded.digest, "
+        "updated_at = now()" in str(upsert)
+    ), "a digest withdrawn since the snapshot stays missing"
     assert writer.scalars.await_count == 2
+
+
+async def _write_events(
+    monkeypatch: pytest.MonkeyPatch, packed: set[UUID] | None, visible: set[UUID]
+) -> list[str]:
+    """List one benchmark's writer statements; None packs nothing and retires it."""
+    dataset = uuid4()
+    snapshot = MagicMock(spec=AsyncSession)
+    current = [] if packed is None else [SimpleNamespace(dataset_id=dataset)]
+    snapshot.execute.side_effect = [
+        Result(current),
+        Result([(dataset, "old")]),
+        *(Result() for _ in range(3)),
+    ]
+    snapshot.scalars.return_value = []
+    rows = BenchmarkRows([("word", 1, 1, 1, "hits")], [("axis", [])], "new")
+    monkeypatch.setattr(builder, "_pack", AsyncMock(return_value=(rows, packed)))
+    events = []
+
+    def execute(stmt: Any, *_: object) -> Result:
+        """Name each statement and answer the visibility read from *visible*."""
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        if "pg_advisory_xact_lock" in str(compiled):
+            assert f"{builder.LOCK_PREFIX}{dataset}" in compiled.params.values()
+            events.append("lock")
+        elif isinstance(stmt, sa.Select):
+            assert dataset in compiled.params["dataset_id_1"]
+            assert TaskVisibility.BENCHMARK in compiled.params.values()
+            events.append("visible")
+            return Result(SimpleNamespace(task_id=task) for task in visible)
+        else:
+            events.append(f"{stmt.__visit_name__} {stmt.table.name}")
+        return Result()
+
+    writer = MagicMock(spec=AsyncSession)
+    writer.execute.side_effect = execute
+    writer.scalars.return_value = []
+    sessions = MagicMock()
+    sessions.begin.return_value.__aenter__.return_value = writer
+    counts = await builder._publish(snapshot, sessions, {dataset}, full=False)
+    wrote = any(event.startswith("insert") for event in events)
+    assert (counts["words"], counts["facets"]) == ((1, 1) if wrote else (0, 0))
+    return events
+
+
+async def test_a_withdrawal_after_the_snapshot_blocks_the_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rows packed from an older snapshot must not bring a hidden task back."""
+    kept, withdrawn = uuid4(), uuid4()
+    events = await _write_events(monkeypatch, {kept, withdrawn}, {kept})
+    assert events == ["lock", "visible"]
+
+
+async def test_a_task_made_public_after_the_snapshot_keeps_the_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its own mark asks for the next build, so this one still saves its rows."""
+    kept, added = uuid4(), uuid4()
+    assert await _write_events(monkeypatch, {kept}, {kept, added}) == [
+        "lock",
+        "visible",
+        "insert benchmark_search_words",
+        "insert benchmark_search_facets",
+        "insert benchmark_search_digests",
+    ]
+
+
+async def test_a_retired_benchmark_is_removed_under_the_same_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A withdrawal deletes the same rows, so the two must take turns."""
+    events = await _write_events(monkeypatch, None, set())
+    assert events == ["lock", "delete benchmark_search_digests"]
 
 
 @pytest.mark.parametrize("fails", [False, True])
