@@ -23,6 +23,7 @@ from ge_cli_core.live_models import (
     LiveTailCursor,
     LiveTier,
 )
+from ge_cli_core.native_projection_registry import valid_usage_state
 
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
@@ -365,7 +366,9 @@ def read_usage_state(trial_dir: Path, batch: LiveStepBatch) -> dict[str, Any] | 
                 return None
             if entry["key"] == key:
                 state = entry["state"]
-                return state if isinstance(state, dict) else None
+                if isinstance(state, dict) and valid_usage_state(state):
+                    return state
+                return None
     except (
         FileNotFoundError,
         OSError,

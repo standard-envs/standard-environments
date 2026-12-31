@@ -163,17 +163,18 @@ class SessionUsageAccumulator(NativeProjector):
         self.active_model_name: str | None = None
         self.legacy_tokens: int | None = None
 
-    def start_session(self, key: Any) -> None:
-        """Seal the active usage on a new identity or anonymous start."""
+    def start_session(self, key: Any) -> bool:
+        """Seal usage and return true on a new identity or anonymous start."""
         digest = (
             hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
             if isinstance(key, str) and key
             else None
         )
         if digest is not None and digest == self.active_id:
-            return
+            return False
         self.seal_usage()
         self.active_id = digest
+        return True
 
     def seal_usage(self) -> None:
         """Add completed usage to the running totals and reset the counters."""

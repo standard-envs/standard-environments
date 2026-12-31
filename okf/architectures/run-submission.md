@@ -3974,10 +3974,10 @@ The import records that store's scope beside its private snapshot digest; the co
   For structured previews the publisher writes `.ge-live/usage-state.json` locally
   before appending a batch. It keeps the matching previous checkpoint, if present,
   and the proposed one. Recovery matches stream reference, full cursor and last
-  step ID. If the checkpoint is unreadable or no entry matches, the projector
-  resumes from the batch's flat totals. Claude Code and Codex exec add their
-  input and output counts to that earlier total. Terminal publication removes
-  the file (STA-1951).
+  step ID. If the checkpoint is unreadable, has missing or mistyped fields,
+  or has no matching entry, the projector resumes from the batch's flat totals.
+  Claude Code and Codex exec add their input and output counts to that earlier
+  total. Terminal publication removes the file (STA-1951).
   An enrolled GCP Batch canary writes through its own service account and
   managed-folder grant at `jobs/<job_id>/`. Retiring that grant preserves the
   files in place. See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).

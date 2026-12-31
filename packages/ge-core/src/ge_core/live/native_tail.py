@@ -1573,7 +1573,7 @@ def _restore_projector(
     projector.agent_version = batch.agent_version or "unknown"
     projector.agent_extra = dict(batch.agent_extra)
     state = read_usage_state(trial, batch)
-    if state is None:
+    if state is None or state.keys() != projector.export_state().keys():
         state = dict(
             model_name=batch.model_name,
             total_tokens=batch.total_tokens,

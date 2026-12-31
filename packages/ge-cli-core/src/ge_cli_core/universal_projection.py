@@ -20,7 +20,7 @@ from ge_cli_core.codex_projection import (
 )
 
 _FALLBACK_RESULT = "[no result recorded in live preview]"
-_COST_USAGE_KEYS = frozenset(
+COST_USAGE_KEYS = frozenset(
     (
         *COST_TOKEN_FIELDS,
         "total_tokens",
@@ -621,7 +621,7 @@ class UniversalProjector:
                 self.cost_unknown = True
             else:
                 self.committed_usage = {
-                    k: usage[k] for k in _COST_USAGE_KEYS if k in usage
+                    k: usage[k] for k in COST_USAGE_KEYS if k in usage
                 }
         if rotated and self.committed_usage:
             self._seal_cost(self._committed_cost())
@@ -845,7 +845,7 @@ class UniversalProjector:
             total[key] = total.get(key, 0) + value
             if (
                 self._estimate_cost is not None
-                and key in _COST_USAGE_KEYS
+                and key in COST_USAGE_KEYS
                 and isinstance(value, int)
             ):
                 self.unemitted_usage[key] = self.unemitted_usage.get(key, 0) + value

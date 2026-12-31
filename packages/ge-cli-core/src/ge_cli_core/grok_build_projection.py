@@ -248,6 +248,16 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
         elif kind == "usage":
             usage = _usage(event)
             if usage is not None:
+                # A late call without a distinct ID cannot supersede a terminal.
+                sid = event.get("sessionId")
+                if (
+                    self.terminal
+                    and isinstance(sid, str)
+                    and sid
+                    and self.start_session(sid)
+                ):
+                    self.terminal = False
+                    self.summed = self.settled = None
                 self.summed = GrokUsage.sum([u for u in (self.summed, usage) if u])
         elif kind == "end":
             self._close_turn(steps)

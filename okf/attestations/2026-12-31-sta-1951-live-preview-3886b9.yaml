@@ -106,3 +106,15 @@
   kind: reread
   status: pass
   method: "Checked the retained price rule against the accumulator, Claude results and Grok end and error events. Replayed invalid or partial prices with repeated and omitted counts, cost-only sessions and publisher restarts locally."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T07:26:35.883595Z"
+  kind: reread
+  status: pass
+  method: "Checked checkpoint field validation and batch fallback against the reader and tailer, and the Grok session boundary against usage and terminal handling. Replayed damaged checkpoints in seven native formats and Grok calls before and after publisher restart locally."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T07:26:35.883595Z"
+  kind: reread
+  status: pass
+  method: "Checked checkpoint field validation and batch fallback against the reader and tailer, and the Grok session boundary against usage and terminal handling. Replayed damaged checkpoints in seven native formats and Grok calls before and after publisher restart locally."

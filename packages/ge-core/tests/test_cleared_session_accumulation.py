@@ -22,6 +22,7 @@ from ge_core.live_trajectory import (
     LiveStreamState,
     read_latest_step_batch,
     read_steps,
+    read_usage_state,
 )
 from ge_core.plugin_exec import parse_usage
 
@@ -970,3 +971,82 @@ def test_repeated_terminal_price(
         assert (batch.total_tokens, batch.estimated_cost_usd) == (tokens, price)
         if counts == "omitted":
             terminal.pop("usage", None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "bad"),
+    [
+        ("rollout", "sealed_tokens", "100"),
+        ("codex", "active_usage", {"input_tokens": True}),
+        ("claude-code", "active_cost_usd", -1),
+        ("grok-build", "summed", {"input_tokens": "20"}),
+        ("pi", "committed_usage", {"output_tokens": -1}),
+        ("antigravity-cli", "cost_unknown", "false"),
+        ("goose", "model_name", ["bad"]),
+    ],
+)
+def test_invalid_checkpoint_field_resumes_from_batch(
+    tmp_path: Path, kind: str, field: str, bad: Any
+) -> None:
+    """A bad field in a matching checkpoint leaves the durable batch usable."""
+    agent = "codex" if kind == "rollout" else kind
+    if kind == "goose":
+        (tmp_path / "agent").mkdir()
+        (tmp_path / "agent/goose.txt").write_text("goose is ready\n")
+    else:
+        _log(tmp_path, kind, _session(kind, "a", 100))
+    _publisher().publish(tmp_path, job_id=_JOB, agent_name=agent, model_name="priced")
+    batch = read_latest_step_batch(tmp_path)
+    assert batch is not None
+    checkpoint = tmp_path / ".ge-live/usage-state.json"
+    data = json.loads(checkpoint.read_bytes())
+    state = data["entries"][-1]["state"]
+    assert field in state
+    state[field] = bad
+    checkpoint.write_text(json.dumps(data))
+    assert read_usage_state(tmp_path, batch) is None
+    resumed = _publisher().publish(tmp_path, job_id=_JOB, agent_name=agent)
+    assert resumed.state == LiveStreamState.RUNNING
+    assert resumed.model_name == "priced"
+    assert (resumed.total_tokens, resumed.estimated_cost_usd) == (
+        (None, None) if kind == "goose" else (100, 1.0)
+    )
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("terminal", ["end", "error"])
+def test_grok_named_calls_after_terminal(
+    tmp_path: Path, restart: bool, terminal: str
+) -> None:
+    """A distinct session's calls count until its terminal replaces them."""
+    kind = "grok-build"
+    path = _log(tmp_path, kind, "")
+    pub = _publisher()
+
+    def publish(
+        event: str, sid: str | None, count: int
+    ) -> tuple[int | None, float | None]:
+        """Append one call or terminal and read the running totals."""
+        row: dict[str, Any] = {
+            "type": event,
+            "usage": {"input_tokens": count, "output_tokens": 0},
+        }
+        if sid:
+            row["sessionId"] = sid
+        if event != "usage":
+            row["total_cost_usd"] = count / 100
+        if event == "error":
+            row["message"] = "interrupted"
+        _append(path, _events(row))
+        current = _publisher() if restart else pub
+        meta = current.publish(
+            tmp_path, job_id=_JOB, agent_name=kind, model_name="priced"
+        )
+        return meta.total_tokens, meta.estimated_cost_usd
+
+    assert publish(terminal, "a", 100) == (100, 1.0)
+    assert publish("usage", None, 5) == (100, 1.0)
+    assert publish("usage", "a", 10) == (100, 1.0)
+    assert publish("usage", "b", 20) == (120, pytest.approx(1.2))
+    assert publish("usage", "b", 5) == (125, 1.25)
+    assert publish(terminal, "b", 30) == (130, 1.3)

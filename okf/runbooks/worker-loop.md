@@ -280,6 +280,9 @@ turns of 100 and 20 tokens then contribute 120 tokens.
 A replacement file starts a new count and inherits the last reported CLI
 version. In Grok Build the old file's terminal total stays in the sum while
 the new file's calls accrue. Its own terminal total replaces those calls.
+In the same file, a valid `usage` record after `end` or `error` starts a fresh
+sum when it names a different `sessionId`. A late call with the same ID or
+no ID leaves the terminal total in place.
 
 If a Claude Code or Grok Build session reports a cost but has no token count,
 the worker keeps the price and publishes a null token total. A count for that
