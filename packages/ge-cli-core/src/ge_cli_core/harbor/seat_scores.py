@@ -124,6 +124,9 @@ def parse_seat_scores(
         return SeatScores("unavailable", "a step declares no seat scores")
     try:
         named = [_seat_keys(m, roster) for m in ([root] if copied else steps)]
+        # Review finding (this never runs) shown invalid: Harbor divides by the task's
+        # configured steps, so one that never ran, which no record here shows, leaves
+        # the mean below 1 though each recorded step says 1.
         if not copied and _number(root[SEAT_SCORES_V1]) != 1:
             return SeatScores("unavailable", "a step that never ran has no seat scores")
         alike = set.intersection(*(set(keys.items()) for keys in named))

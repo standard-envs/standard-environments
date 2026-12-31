@@ -177,7 +177,7 @@ async def test_trial_without_usable_id_is_a_failed_import():
 
 
 async def test_new_trial_reports_resolved_task_and_reward_count():
-    """A new trial with a known digest reports its task and reward dimensions."""
+    """A known digest reports its task and the team's reward dimensions, no seat's."""
     from pathlib import Path
     from unittest.mock import AsyncMock
     from uuid import uuid4
@@ -193,7 +193,14 @@ async def test_new_trial_reports_resolved_task_and_reward_count():
     payload = {
         "id": str(trial_id),
         "_lock_task_digest": "sha256:" + "a" * 64,
-        "verifier_result": {"rewards": {"accuracy": 1.0, "cost": 0.2}},
+        "verifier_result": {
+            "rewards": {
+                "accuracy": 1.0,
+                "cost": 0.2,
+                "seat_scores_v1": 1,
+                "seat_scores/lead": 0.5,
+            }
+        },
     }
     result = await _classify_trial(session, Path("/trial"), payload)
     assert result.trial_id == trial_id

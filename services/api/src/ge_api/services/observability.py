@@ -78,6 +78,7 @@ from ge_api.services.visibility import (
     trial_visible_to_candidates,
     visible_to,
 )
+from ge_cli_core.harbor.seat_scores import team_rewards
 from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
@@ -547,7 +548,7 @@ def _project_trial(
             detail.harbor_payload.pop("_ge_gateway_usage")
         detail.harbor_payload["step_results"] = [
             {
-                key: step[key]
+                key: _team_grade(step[key]) if key == "verifier_result" else step[key]
                 for key in (
                     "step_name",
                     "agent_execution",
@@ -562,6 +563,13 @@ def _project_trial(
             for step in objects(payload.get("step_results"))
         ]
     return detail.model_dump(mode="json")
+
+
+def _team_grade(verifier: Any) -> Any:
+    """A step's verifier result without the seat scores its grader declared."""
+    if not isinstance(verifier, dict) or not isinstance(verifier.get("rewards"), dict):
+        return verifier
+    return {**verifier, "rewards": dict(team_rewards(verifier["rewards"]))}
 
 
 def _text(value: UUID | None) -> str | None:

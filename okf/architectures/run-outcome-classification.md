@@ -3166,8 +3166,10 @@ The repeated-name rule in `storable_criterion_rows` still requires `team-harness
 A team grader can give each seat its own score in `reward.json`. [ADR-0111](../adrs/adr-0111-team-agent-analytics.md)
 has the keys and the rules for a task with steps. When a reward map has the `seat_scores_v1` key, `team_rewards`
 (`ge_cli_core/harbor/seat_scores.py`) leaves that key and the seat keys out of the team's dimensions, so they
-are never a `trial_rewards` row, a main score, an imported criterion or a point. A map without the key keeps every
-dimension, one named `seat_scores/...` included.
+are never a `trial_rewards` row, a main score, an imported criterion or a point. The step rewards in the Analyze snapshot
+(`_team_grade` in `services/observability.py`) and the reward count of an import report leave them out too. A map without
+the key keeps every dimension, one named `seat_scores/...` included. The stored `harbor_payload` and the run-analysis
+plugin's files keep the grader's whole map.
 
 Ingest stores the seats under the grading trial's own id (`store_seat_grades` in `services/seat_grades.py`) whenever
 the record decides the grade. It deletes that trial's report, then writes what this record declares:
@@ -3195,7 +3197,8 @@ does not bring seat scores back. The rules are the same on every lane.
   as it is for a `PlainTeam` run, which writes no `usage.json`.
 
 Over a task with steps, work in one step makes the seat `used`. It is `not_used` only when each step that ran an agent
-says so. The grader's not-used marker is stored apart from this state, and neither changes the other.
+says so. The grader's not-used marker is stored apart from this state, and neither changes the other. When a run is imported
+again, `unknown` never replaces a stored state, and the reasons stay with the state they gave (`_fill_team_seats`).
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).

@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: named because dataset-loading-pipeline.md changed one sentence. Searched the note for reward dimension, seat, team_rewards, dimension, lifecycle_status and trial_team_members: the three hits are about gateway keys and deployment names. The rest of the note was not read."
   details: "No text needed: the note does not describe reward dimensions or seat rows."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:49:57.277723Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first and last paragraphs of Seat scores and seat use against _team_grade and _project_trial in observability.py, _classify_trial in ingest.py, _fill_team_seats in task_history.py, and ra_metrics.step_records, which copies a step's whole reward map. The rest of the note was not re-read."
+  details: "Local review: the Analyze snapshot and import report leave out declared seat scores, and a repeated import keeps a seat's state with its reasons."

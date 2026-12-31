@@ -913,6 +913,37 @@ async def test_a_repeated_import_replaces_a_seats_figures_together(read, expecte
     assert stored.n_steps == 4
 
 
+@pytest.mark.parametrize(
+    ("stored", "read", "expected"),
+    [
+        (("used", "requests"), ("unknown", "no_usage"), ("used", "requests")),
+        (("unknown", "no_usage"), ("used", "turns"), ("used", "turns")),
+        (("used", "turns"), ("not_used", "unassigned"), ("not_used", "unassigned")),
+        ((None, None), ("unknown", "no_record"), ("unknown", "no_record")),
+    ],
+    ids=["unknown-adds-nothing", "learned", "changed", "first-state"],
+)
+async def test_a_repeated_import_keeps_a_seats_use_with_its_reasons(
+    stored, read, expected
+):
+    """The reasons beside a state are always the ones that gave it."""
+    from ge_api.services import task_history as history
+    from ge_core.harbor.team_evidence import TeamMemberEvidence
+
+    session, attempt, seat = _reimport(None)
+    seat.activity_state, seat.activity_provenance = stored
+    attempt.evidence = history.replace(
+        attempt.evidence,
+        team_members=(
+            TeamMemberEvidence(
+                "agent1", activity_state=read[0], activity_provenance=read[1]
+            ),
+        ),
+    )
+    assert await _import_again(session, attempt) == "reused"
+    assert (seat.activity_state, seat.activity_provenance) == expected
+
+
 async def test_a_repeated_import_stays_reused_when_seat_names_cannot_be_stored():
     """Two names that redact to one leave the stored rows as they are."""
     from ge_api.services import task_history as history
