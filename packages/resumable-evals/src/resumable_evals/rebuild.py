@@ -20,7 +20,10 @@ from .recording import Event, Recording
 
 
 class Diverged(Exception):
+    """A rebuilt call that does not match its recording."""
+
     def __init__(self, event: Event, mismatch: Mismatch | str):
+        """Diverged at ``event`` because of ``mismatch``."""
         super().__init__(f"diverged at seq {event.seq} (step {event.step}): {mismatch}")
         self.event = event
         self.mismatch = mismatch
@@ -28,6 +31,8 @@ class Diverged(Exception):
 
 @dataclass
 class RebuildCursor:
+    """Walks a recording during a rebuild: which call is due, and when to go live."""
+
     recording: Recording
     _model_i: int = 0  # first model event not yet answered
     _tool_i: int = 0
@@ -36,19 +41,23 @@ class RebuildCursor:
     )  # model events answered out of order, past _model_i
 
     def __post_init__(self) -> None:
+        """Split the recording into its model and tool events."""
         self._models = self.recording.of_kind("model")
         self._tools = self.recording.of_kind("tool")
 
     @property
     def live(self) -> bool:
+        """Whether every recorded call has been replayed."""
         return self._model_i >= len(self._models) and self._tool_i >= len(self._tools)
 
     @property
     def resumed_from_step(self) -> int:
+        """The first step this rebuild has no recording of."""
         return self.recording.last_step + 1
 
     def peek_model(self) -> Event | None:
-        """Recorded event the next model request will be answered from, or None once live."""
+        """Recorded event the next model request will be answered from, or None once
+        live."""
         return (
             self._models[self._model_i] if self._model_i < len(self._models) else None
         )
@@ -94,6 +103,7 @@ class RebuildCursor:
         return event.response
 
     def next_tool_call(self) -> Event | None:
+        """The recorded tool call due next, or None once live."""
         if self._tool_i >= len(self._tools):
             return None
         return self._tools[self._tool_i]
@@ -112,7 +122,8 @@ class RebuildCursor:
         return event
 
     def check_tool(self, request: Any, result: Any) -> None:
-        """Check a re-executed tool call against the recording; raise Diverged on mismatch."""
+        """Check a re-executed tool call against the recording; raise Diverged on
+        mismatch."""
         event = self.expect_tool(request)
         if event is None:
             return  # live

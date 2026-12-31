@@ -24,12 +24,12 @@ libfaketime library to preload (``libfaketime.so.1`` in a Linux image).
 Checked with libfaketime 0.9.10 (Debian) and 0.9.14 (built from source,
 which Claude Code needs; see examples/claude-code/Dockerfile).
 
-The file must live where the environment's processes read it reliably. In a
-container that means the container's own filesystem, written with
-``docker exec`` (see ``environments``): through a macOS host's bind mounts
-(Docker runs in a Linux VM there) a file updated on the host reads as missing for a while after a rename (and
-libfaketime silently falls back to the real clock), or keeps its old
-content after an in-place write.
+The file must live where the environment's processes read it reliably. In a container
+that means the container's own filesystem, written with ``docker exec`` (see
+``environments``): through a macOS host's bind mounts (Docker runs in a Linux VM there)
+a file updated on the host reads as missing for a while after a rename (and libfaketime
+silently falls back to the real clock), or keeps its old content after an in-place
+write.
 
 Not covered: file modification times. The kernel stamps them, so ``ls -l``
 or ``stat`` output differs between runs; the per-step result check reports
@@ -45,12 +45,17 @@ from pathlib import Path
 
 
 class Clock:
+    """The environment's pinned clock: a file libfaketime reads, written once per
+    step."""
+
     def __init__(
         self,
         path: Path | str,
         write: Callable[[str], None] | None = None,
         mode: str = "frozen",
     ):
+        """A clock read from ``path``, written by ``write`` (a local file by
+        default)."""
         self.path = Path(path)  # where the environment's processes read it
         self._write = write or self._write_local
         self.mode = mode
@@ -62,6 +67,8 @@ class Clock:
         self._write(f"{'@' if self.mode == 'advancing' else ''}{int(t)}\n")
 
     def _write_local(self, text: str) -> None:
+        """Write the clock file on this machine, by rename so no reader sees half of
+        it."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(text)

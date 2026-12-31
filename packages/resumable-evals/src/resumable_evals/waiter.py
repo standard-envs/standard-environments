@@ -1,0 +1,91 @@
+"""Event waits that run inside the environment (Linux), copied in like the relay.
+
+``waiter.py pids TIMEOUT NEED:PID,PID... ...`` exits 0 once, in every group, NEED of
+its pids have exited (pidfd events). ``waiter.py file TIMEOUT PATH REGEX`` exits 0
+once PATH matches REGEX, re-reading it only on inotify events in its directory. Both
+exit 1 at TIMEOUT."""
+
+import ctypes
+import os
+import re
+import select
+import struct
+import sys
+import time
+
+# inotify(7) event bits: the file was created, written, renamed in or its writer closed
+# it.
+IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_TO, IN_CREATE = 0x2, 0x8, 0x80, 0x100
+
+
+def wait_pids(deadline: float, groups: list[tuple[int, list[int]]]) -> bool:
+    """Wait until each group has ``need`` exited pids; a pid already gone counts as
+    exited, and so does one missing from a group shorter than ``need`` (it exited
+    before the listing)."""
+    if sys.platform != "linux":
+        sys.exit("waiter: waiting for processes needs Linux pidfds")
+    poller = select.poll()
+    owner: dict[int, int] = {}  # pidfd -> group index
+    left = [min(need, len(pids)) for need, pids in groups]
+    for i, (_, pids) in enumerate(groups):
+        for pid in pids:
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                left[i] -= 1
+                continue
+            owner[fd] = i
+            poller.register(fd, select.POLLIN)
+    while any(n > 0 for n in left):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        for fd, _ in poller.poll(remaining * 1000):
+            poller.unregister(fd)
+            os.close(fd)
+            left[owner.pop(fd)] -= 1
+    return True
+
+
+def wait_file(deadline: float, path: str, pattern: str) -> bool:
+    """Wait until ``path`` matches ``pattern``; a missing file does not match yet."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    mask = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE
+    if fd < 0 or libc.inotify_add_watch(fd, os.path.dirname(path).encode(), mask) < 0:
+        sys.exit(f"waiter: inotify on {path}: {os.strerror(ctypes.get_errno())}")
+    regex = re.compile(pattern)
+    while True:  # each pass reads the file once, then waits for the next event
+        try:
+            with open(path, errors="replace") as f:
+                if regex.search(f.read()):
+                    return True
+        except FileNotFoundError:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            return False
+        while True:  # drain the batch of events
+            try:
+                if len(os.read(fd, 65536)) < struct.calcsize("iIII"):
+                    break
+            except BlockingIOError:
+                break
+
+
+def main(argv: list[str]) -> int:
+    """Run the wait ``argv`` names; 0 when it happened, 1 at its timeout."""
+    mode, deadline = argv[0], time.monotonic() + float(argv[1])
+    if mode == "pids":
+        groups = []
+        for spec in argv[2:]:
+            need, pids = spec.split(":")
+            groups.append((int(need), [int(p) for p in pids.split(",") if p]))
+        return 0 if wait_pids(deadline, groups) else 1
+    if mode == "file":
+        return 0 if wait_file(deadline, argv[2], argv[3]) else 1
+    sys.exit(f"waiter: unknown mode {mode!r}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

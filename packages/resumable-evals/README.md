@@ -42,6 +42,7 @@ It is a uv workspace member of this repository, so a root `uv sync` installs it;
 | `src/resumable_evals/model_proxy.py` | Anthropic Messages API proxy: records replies, replays them on rebuild, checks the harness's own tool results, pins the clock per step, can supply the credential itself |
 | `src/resumable_evals/mcp_proxy.py` | Stdio MCP proxy: records tool calls, re-executes and checks them on rebuild; runs on the host behind a TCP listener per server |
 | `src/resumable_evals/relay.py` | The stdio "server" the harness launches inside the environment: relays to the MCP proxy on the host |
+| `src/resumable_evals/waiter.py` | Event waits copied into the environment (Linux): process exits through pidfds, and a file matching a pattern through inotify |
 | `src/resumable_evals/clock.py` | Per-step clock pinning through libfaketime (frozen or advancing) |
 | `src/resumable_evals/shim/randpin.c` | `librandpin.so`, the preload shim that pins random values (`getrandom`, `/dev/urandom`, shared OpenSSL) per process and step |
 | `src/resumable_evals/environments.py` | `DockerEnvironment` (a fresh container from the base image per attempt) and `DirEnvironment` (a fresh directory copy, for work without Docker) |
@@ -64,7 +65,7 @@ resumable-evals \
   --oauth-token-env CLAUDE_CODE_OAUTH_TOKEN --env ANTHROPIC_API_KEY=placeholder \
   --volume pgdata=/var/lib/postgresql/data \
   --state-probe 'db=pg_dump -U postgres --data-only app | sha256sum' \
-  --ready 'pg_isready -h 127.0.0.1' \
+  --ready 'python "$RESUMABLE_EVALS_WAITER" file "$RESUMABLE_EVALS_TIMEOUT" /var/lib/postgresql/data/postmaster.pid "\A(?:.*\n){5}\S+\n.*\n\s*ready"' \
   --idle "test \"\$(redis-cli llen celery)\" = 0" \
   --timeout 1800 --attempt-timeout 3600 -- \
   claude -p "<task>" --mcp-config {mcp_config} --strict-mcp-config --allowedTools ...
@@ -89,24 +90,32 @@ On a Linux host, set `--proxy-bind` to the Docker bridge gateway (see [Security]
 | `--max-attempts N` | Attempts before the episode is marked failed (default 4). |
 | `--volume NAME=PATH` | A volume recreated empty every attempt. |
 | `--state-probe NAME=COMMAND` | Run before every model step; its exit status and output hash must replay (see below). |
-| `--ready COMMAND` | Holds the harness until the image's own services are up, in every attempt. |
+| `--ready COMMAND` | Run once in every attempt before the harness starts. It must block until the image's own services are up, then exit 0; nonzero, or still running at `--ready-timeout` (default 120 s), fails the attempt. |
 | `--settle-timeout S` | How long a replayed reply waits for background jobs (default 30, 0 to turn off). |
-| `--idle COMMAND` | Succeeds when no queued background work is pending (the example checks a Celery queue in Redis); a rebuild waits for it wherever the original run was idle. |
+| `--idle COMMAND` | Succeeds when no queued background work is pending (the example checks a Celery queue in Redis). Run once as each reply is recorded. |
+| `--idle-wait COMMAND` | Run once by a rebuild where the original run was idle and `--idle` now fails. It must block until idle, then exit 0. Without it the rebuild does not wait: it notes `not_idle` in `settle_timeouts`. |
 | `--timeout S` | The episode's live working time, across attempts. Replay isn't charged, a resumed attempt carries on from the time already used, and running out ends the episode as `timed_out`. |
 | `--attempt-timeout S` | Wall-clock limit per attempt, for hangs; retried. |
 | `--fault-after-steps N --fault environment` | Kills the first attempt's container after N model steps, to try resume on demand. |
+
+`--ready` and `--idle-wait` get `RESUMABLE_EVALS_TIMEOUT` (the seconds they have) and `RESUMABLE_EVALS_WAITER` (the waiter's path inside the environment). The waiter waits on events, never on a timer:
+
+- `python "$RESUMABLE_EVALS_WAITER" file TIMEOUT PATH REGEX` exits 0 once `PATH` matches `REGEX`. It reads the file again only when inotify reports a change in its directory. The Postgres example above waits for `postmaster.pid` to read `ready` with a listen address. The image's init server listens on none.
+- `python "$RESUMABLE_EVALS_WAITER" pids TIMEOUT NEED:PID,...` exits 0 once `NEED` of the listed processes have exited. Settling uses this mode.
+
+Both exit 1 at the timeout. Nothing in resumable-evals re-checks on a timer; a check that repeats on a timer inside your own command is up to you.
 
 `resumable-evals --help` lists the rest.
 
 ## Status
 
-Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 71 tests; 12 of them run in Docker:
+Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 77 tests; 12 of them run in Docker:
 
 - A container killed mid-episode is rebuilt from its image, and the episode finishes with nothing done twice. `date` inside the container read the pinned step time in both runs.
 - A container running Postgres is killed mid-episode. On the fresh database, the re-executed inserts return the same ids and `created_at`, each exactly its step's pinned time. With the randomness shim, `gen_random_uuid()` replays too. Without the shim, the rebuild diverges on it.
 - A background job the agent started finishes during the model's reply in the original run. The replay waits for it before the agent reads its output, and without that wait the rebuild diverges.
 - Parallel conversations (subagents) replayed in a different order each get their own replies. A request answered from the wrong conversation diverges.
-- An order queued for a background worker ships while the model thinks in the original run. Without `--idle` the replay cancels it first and diverges; with it the replay waits and matches.
+- An order queued for a background worker ships while the model thinks in the original run. Without `--idle` the replay cancels it first and diverges; with `--idle` and `--idle-wait` the replay waits for the queue to drain and matches.
 - An agent searching the whole container for recordings, an earlier attempt's archive included, finds nothing, and the container has no bind mounts.
 - Four 0.4 s steps against a 1.4 s limit: an uninterrupted run times out, and so does one that crashed and resumed.
 - Real Claude Code in a container, live (run by hand, not in CI, since it needs a credential): the OAuth token stays on the host and is added by the proxy, so the container only has a placeholder.
@@ -150,8 +159,8 @@ Not covered yet: databases or MCP servers in other containers (sidecars, compose
     - bookworm's `mktemp(1)`, likewise observed. It binds no random source, only `clock_gettime`.
     - The order in which threads of one process draw.
   - **Fallbacks are reported.** A process that can't take a counter falls back to real randomness. It is listed under `random_fallbacks` in the attempt record.
-- **Background jobs** (Docker): the container's processes are recorded as each reply comes back. On rebuild, a reply waits until the jobs that had exited by then have exited again. Jobs still running are not held to the same progress; the result checks catch any difference that shows.
-- **Queued work** (`--idle`): a queue worker never exits, so the process wait doesn't cover it. The idle check's result is recorded as each reply comes back, and a reply recorded idle is held until the check passes again. Where the original run was busy, nothing is held: partial progress can't be reproduced. Pair it with a state probe on the tables the jobs change. Example checks, which the environment's author adapts:
+- **Background jobs** (Docker): the container's processes are recorded as each reply comes back. On rebuild, a reply waits until the jobs that had exited by then have exited again. The waiter blocks on their exit events, and the processes are listed again only after one exits. Jobs still running are not held to the same progress; the result checks catch any difference that shows.
+- **Queued work** (`--idle`): a queue worker never exits, so the process wait doesn't cover it. The idle check's result is recorded as each reply comes back. On rebuild, a reply recorded idle is checked once, and if the environment is busy it is held until `--idle-wait` returns. Give the idle wait something to block on: a file the worker writes when its queue drains, watched with the waiter's `file` mode. Where the original run was busy, nothing is held: partial progress can't be reproduced. Pair it with a state probe on the tables the jobs change. Example checks, which the environment's author adapts:
   - Celery with Redis: `test "$(redis-cli llen celery)" = 0`.
   - Sidekiq: `test "$(redis-cli llen queue:default)" = 0`.
   - A database job table: `test "$(psql -qAt -c "SELECT count(*) FROM jobs WHERE status IN ('pending', 'running')")" = 0`.

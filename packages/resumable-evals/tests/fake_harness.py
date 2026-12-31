@@ -1,15 +1,14 @@
 """Minimal agent harness for orchestrator tests.
 
-Talks to the model at $ANTHROPIC_BASE_URL and runs the tools the model asks
-for: ``incr`` through the MCP server named ``fake`` in the MCP config given
-as argv[1], and two tools of its own, like Claude Code's Bash and Write:
-``clock`` reads the clock (``date`` when libfaketime is preloaded, else the
-pinned clock file) and ``note`` appends to notes.txt in the working
-directory. ``bg`` starts a job in the background that writes bg.txt a
-second later, and ``read`` reports bg.txt. ``snoop`` looks for recordings
-anywhere in the filesystem, as an agent trying to cheat might. Crashes once, partway through a step, if $CRASH_MARKER
-names an existing file and the step is $CRASH_AT_STEP.
-"""
+Talks to the model at $ANTHROPIC_BASE_URL and runs the tools the model asks for:
+``incr`` through the MCP server named ``fake`` in the MCP config given as argv[1],
+and two tools of its own, like Claude Code's Bash and Write: ``clock`` reads the
+clock (``date`` when libfaketime is preloaded, else the pinned clock file) and
+``note`` appends to notes.txt in the working directory. ``bg`` starts a job in the
+background that writes bg.txt a second later, and ``read`` reports bg.txt. ``snoop``
+looks for recordings anywhere in the filesystem, as an agent trying to cheat might.
+Crashes once, partway through a step, if $CRASH_MARKER names an existing file and the
+step is $CRASH_AT_STEP."""
 
 import http.client
 import json
@@ -21,7 +20,10 @@ from urllib.parse import urlsplit
 
 
 class Mcp:
+    """A stdio MCP client for one server in the MCP config."""
+
     def __init__(self, spec):
+        """Start the server ``spec`` describes and initialize it."""
         self.proc = subprocess.Popen(
             [spec["command"], *spec["args"]],
             stdin=subprocess.PIPE,
@@ -32,6 +34,7 @@ class Mcp:
         self.request("initialize", {})
 
     def request(self, method, params):
+        """Send a JSON-RPC request and return the reply with its id."""
         self.n += 1
         self.proc.stdin.write(
             (
@@ -51,6 +54,7 @@ class Mcp:
                 return msg
 
     def call(self, name):
+        """Call tool ``name``; return its text and whether it failed."""
         msg = self.request("tools/call", {"name": name, "arguments": {}})
         if "error" in msg:
             return msg["error"]["message"], True
@@ -58,6 +62,7 @@ class Mcp:
 
 
 def model(messages):
+    """Send the conversation to the model proxy and return its reply."""
     u = urlsplit(os.environ["ANTHROPIC_BASE_URL"])
     conn = http.client.HTTPConnection(u.hostname, u.port, timeout=30)
     conn.request(
@@ -146,9 +151,8 @@ while True:
             and step == int(os.environ["CRASH_AT_STEP"])
         ):
             os.remove(crash_marker)
-            os._exit(
-                1
-            )  # mid-step: some of this step's tools ran, the model never hears about them
+            # mid-step: some of this step's tools ran, the model never hears of them
+            os._exit(1)
     messages.append({"role": "user", "content": results})
     step += 1
 Path("done.txt").write_text(reply["content"][0]["text"])

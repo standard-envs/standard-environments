@@ -42,6 +42,7 @@ resumed episodes can be filtered or compared.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -51,6 +52,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,11 +62,14 @@ from .mcp_proxy import McpListener
 from .model_proxy import ModelProxy
 from .recording import Recording
 
-# Lists /proc inside the environment: every process but itself and the MCP
-# relays (ours, and their port differs every attempt), by command line.
-# Zombies and kernel threads have none. Ports in rewritten titles (a Postgres
-# backend's "127.0.0.1(54321)") differ between runs and are masked.
-PROCESS_LIST = r"""
+# Lists /proc inside the environment as [pid, command line]: every process but itself,
+# the MCP relays and the waiter (ours, and a relay's port differs every attempt).
+# Zombies and kernel threads have none. Ports in rewritten titles (a Postgres backend's
+# "127.0.0.1(54321)") differ between runs and are masked.
+WAITER = "evals-waiter.py"  # its file name inside the environment
+PROCESS_LIST = (
+    f"WAITER = {WAITER!r}\n"
+    + r"""
 import json, os, re
 out = []
 for pid in os.listdir("/proc"):
@@ -75,14 +80,17 @@ for pid in os.listdir("/proc"):
     except OSError:
         continue
     cmd = cmd.replace(b"\0", b" ").decode(errors="replace").strip()
-    if cmd and "mcp-relay.py" not in cmd:
-        out.append(re.sub(r"\(\d+\)", "(N)", cmd))
-print(json.dumps(sorted(out)))
+    if cmd and "mcp-relay.py" not in cmd and WAITER not in cmd:
+        out.append([int(pid), re.sub(r"\(\d+\)", "(N)", cmd)])
+print(json.dumps(out))
 """
+)
 
 
 @dataclass
 class Episode:
+    """One eval episode: its recordings, environment and harness, run until it ends."""
+
     dir: Path
     harness: list[str]
     environment: Environment
@@ -101,28 +109,37 @@ class Episode:
     random_lib: str | None = (
         None  # randomness shim (librandpin.so) to preload; see shim/randpin.c
     )
-    # argv inside; the harness starts only once it exits 0, so the environment's own boot
-    # (Postgres) finishes under the start pin in every attempt instead of racing the first steps
+    # argv inside, run once: blocks until the services are up (exit 0), so the boot
+    # (Postgres) finishes under the start pin in every attempt instead of racing the
+    # first steps
     ready: list[str] | None = None
     ready_timeout: float = 120
-    # Docker only: hold each replayed reply until background jobs that had finished by then in the
-    # original run have finished again, waiting at most this long (see model_proxy.py); None: off
+    # Docker only: hold each replayed reply until background jobs that had finished by
+    # then in the original run have finished again, waiting at most this long (see
+    # model_proxy.py); None: off
     settle_timeout: float | None = None
-    # argv inside; exits 0 when no background work (queued jobs) is pending: recorded with each
-    # reply, and a rebuild waits for it where the original run was idle (see model_proxy.py)
+    # argv inside; exits 0 when no background work (queued jobs) is pending: recorded
+    # with each reply, and a rebuild waits for it where the original run was idle (see
+    # model_proxy.py)
     idle: list[str] | None = None
+    # argv inside, run once by a rebuild where the original run was idle: blocks until
+    # idle (exit 0); without it the rebuild checks ``idle`` once and notes ``not_idle``
+    # instead of waiting
+    idle_wait: list[str] | None = None
     clock_mode: str = "frozen"  # or "advancing"; see clock.py
     seed: int = 0
     max_attempts: int = 4
     timeout: float | None = (
-        None  # the episode's live working time, across attempts; see the module docstring
+        # the episode's live working time, across attempts; see the module docstring
+        None
     )
     attempt_timeout: float | None = (
         None  # wall time per attempt, replay included: a hang; the attempt is retried
     )
     rerun_on_divergence: bool = True
     fault_after_steps: int | None = (
-        None  # testing only: fail the first attempt once this many model steps are recorded
+        # testing only: fail the first attempt once this many model steps are recorded
+        None
     )
     fault: str = (
         "harness"  # what fails: "harness" (killed) or "environment" (container killed)
@@ -130,14 +147,18 @@ class Episode:
 
     @property
     def meta_path(self) -> Path:
+        """The episode's ``episode.json``."""
         return self.dir / "episode.json"
 
     def run(self) -> dict[str, Any]:
+        """Run attempts until one completes or the episode ends; return
+        ``episode.json``."""
         if self.settle_timeout is not None and not isinstance(
             self.environment, DockerEnvironment
         ):
             raise ValueError(
-                "settling lists the environment's processes; only a container has its own"
+                "settling lists the environment's processes; only a container has its "
+                "own"
             )
         if self.random_lib and self.environment.platform == "darwin":
             raise ValueError(
@@ -146,7 +167,8 @@ class Episode:
         self.dir.mkdir(parents=True, exist_ok=True)
         meta = self._load()
         if meta.setdefault("seed", self.seed) != self.seed:
-            # A rebuild with another seed would draw other random values and diverge for no reason.
+            # A rebuild with another seed would draw other random values and diverge for
+            # no reason.
             raise ValueError(
                 f"episode was recorded with seed {meta['seed']}, not {self.seed}"
             )
@@ -179,6 +201,8 @@ class Episode:
     # -- one attempt ------------------------------------------------------
 
     def _attempt(self, n: int, started: float) -> dict[str, Any]:
+        """Run one attempt in a fresh environment; return its record for
+        ``episode.json``."""
         recording = Recording(self.dir / "model.jsonl")
         recorded = len(recording.of_kind("model"))
         clock = self.environment.clock
@@ -195,7 +219,15 @@ class Episode:
         if self.random_lib:
             boot_env["RESUMABLE_EVALS_RANDOM_DIR"] = self.environment.random_dir
         rt = self.environment.start(boot_env)
-        if self.ready and not self._wait_ready(rt, boot_env):
+        wait_env = (
+            boot_env
+            | {  # only the blocking waits see the waiter, never the harness
+                "RESUMABLE_EVALS_WAITER": rt.put(
+                    WAITER, (Path(__file__).parent / "waiter.py").read_text()
+                )
+            }
+        )
+        if self.ready and not self._wait_ready(rt, wait_env):
             self.environment.stop()
             return {
                 "attempt": n,
@@ -220,13 +252,23 @@ class Episode:
             proxy.state_probe = lambda: self._probe(rt, boot_env)
         if self.settle_timeout is not None:
             proxy.processes = lambda: self._processes(rt)
+            proxy.wait_exits = lambda extra, timeout: self._wait_exits(
+                rt, wait_env, extra, timeout
+            )
             proxy.settle_timeout = self.settle_timeout
         if self.idle:
             proxy.idle = lambda: self._idle(rt, boot_env)
+        if self.idle_wait:
+            idle_wait = self.idle_wait
+            proxy.idle_wait = lambda timeout: self._run_blocking(
+                rt, wait_env, idle_wait, timeout
+            )
+        wake = threading.Event()  # an attempt's loop re-checks only when this is set
+        proxy.on_diverge = proxy.on_live = wake.set
         httpd = proxy.serve(self.environment.proxy_bind)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
-        listeners = self._start_mcp(rt, boot_env | self.env)
+        listeners = self._start_mcp(rt, boot_env | self.env, wake.set)
         subst = {
             "workdir": rt.workdir,
             "mcp_config": self._put_mcp_config(rt, listeners),
@@ -239,7 +281,7 @@ class Episode:
             | self.env
         )
         argv, host_env, cwd = rt.command([a.format(**subst) for a in self.harness], env)
-        record = {
+        record: dict[str, Any] = {
             "attempt": n,
             "started": time.time(),
             "resumed_from_step": recorded or None,
@@ -251,14 +293,22 @@ class Episode:
             stdin=subprocess.DEVNULL,
             start_new_session=True,
         )
+
+        def reap() -> None:
+            """Wake the attempt's loop when the harness exits."""
+            proc.wait()
+            wake.set()
+
+        threading.Thread(target=reap, daemon=True).start()
         proxy.start_live_clock()
 
         reason: str | None = None
-        if self.fault_after_steps is not None and n == 0:
+        if (after := self.fault_after_steps) is not None and n == 0:
 
             def fault(steps: int) -> None:
+                """Fail the attempt once ``after`` model steps are recorded."""
                 nonlocal reason
-                if steps >= self.fault_after_steps and reason is None:
+                if steps >= after and reason is None:
                     reason = f"fault injected ({self.fault}) after step {steps}"
                     if self.fault == "environment":
                         self.environment.kill()
@@ -270,19 +320,32 @@ class Episode:
             time.monotonic() + self.attempt_timeout if self.attempt_timeout else None
         )
         timed_out = False
-        while proc.poll() is None:
+        while (
+            True
+        ):  # woken by the harness exiting, a divergence or the live clock starting
+            wake.clear()
+            if proc.poll() is not None:
+                break
             if self._divergence_reports():
                 reason = reason or "diverged"
-                _kill(proc)
-            elif self.timeout and proxy.live_time() > self.timeout:
-                timed_out = reason is None
-                reason = reason or f"episode used its {self.timeout}s of working time"
-                _kill(proc)
-            elif deadline and time.monotonic() > deadline:
-                reason = reason or f"attempt timeout after {self.attempt_timeout}s"
-                _kill(proc)
-            time.sleep(0.1)
-        _kill(proc)  # stray children: MCP relays and servers
+                break
+            waits = []
+            if self.timeout and proxy.is_live:
+                if (left := self.timeout - proxy.live_time()) <= 0:
+                    timed_out = reason is None
+                    reason = (
+                        reason or f"episode used its {self.timeout}s of working time"
+                    )
+                    break
+                waits.append(left)
+            if deadline:
+                if (left := deadline - time.monotonic()) <= 0:
+                    reason = reason or f"attempt timeout after {self.attempt_timeout}s"
+                    break
+                waits.append(left)
+            wake.wait(min(waits) if waits else None)
+        _kill(proc)  # the harness, if a check above ended it, and stray children
+        proc.wait()
         for listener in listeners.values():
             listener.stop()  # recordings final before anything reads them
         httpd.shutdown()
@@ -366,22 +429,49 @@ class Episode:
         return out
 
     def _wait_ready(self, rt: Runtime, env: dict[str, str]) -> bool:
-        cmd, host_env, cwd = rt.command(self.ready or [], env)
-        deadline = time.monotonic() + self.ready_timeout
-        while time.monotonic() < deadline:
+        """Run the blocking ready command once; True if it exits 0 within the ready
+        timeout."""
+        return self._run_blocking(rt, env, self.ready or [], self.ready_timeout)
+
+    def _run_blocking(
+        self, rt: Runtime, env: dict[str, str], argv: list[str], timeout: float
+    ) -> bool:
+        """Run a command that blocks until what it waits for happens, telling it its
+        timeout."""
+        env = env | {"RESUMABLE_EVALS_TIMEOUT": f"{max(timeout, 0):.3f}"}
+        cmd, host_env, cwd = rt.command(argv, env)
+        try:
             p = subprocess.run(
                 cmd,
                 env=host_env,
                 cwd=cwd,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
+                timeout=timeout
+                + 10,  # one-shot backstop: the command is told its own timeout
             )
-            if p.returncode == 0:
-                return True
-            time.sleep(0.2)
-        return False
+        except subprocess.TimeoutExpired:
+            return False
+        return p.returncode == 0
+
+    def _wait_exits(
+        self, rt: Runtime, env: dict[str, str], extra: dict[str, int], timeout: float
+    ) -> bool:
+        """Wait, with the waiter's pidfd events, until ``extra[cmd]`` processes of
+        each cmd exit."""
+        running: dict[str, list[int]] = {}
+        for pid, cmd in self._process_table(rt):
+            running.setdefault(cmd, []).append(pid)
+        groups = [
+            f"{need}:{','.join(map(str, running.get(cmd, [])))}"
+            for cmd, need in extra.items()
+        ]
+        waiter = env["RESUMABLE_EVALS_WAITER"]
+        argv = [*rt.python, waiter, "pids", f"{max(timeout, 0):.3f}", *groups]
+        return self._run_blocking(rt, {"RESUMABLE_EVALS_WAITER": waiter}, argv, timeout)
 
     def _idle(self, rt: Runtime, env: dict[str, str]) -> bool:
+        """Whether the idle check passes in the environment."""
         cmd, host_env, cwd = rt.command(self.idle or [], env)
         try:
             return (
@@ -400,6 +490,10 @@ class Episode:
 
     def _processes(self, rt: Runtime) -> list[str]:
         """Command lines of the processes running in the environment, sorted."""
+        return sorted(cmd for _, cmd in self._process_table(rt))
+
+    def _process_table(self, rt: Runtime) -> list[tuple[int, str]]:
+        """``(pid, command line)`` of each process running in the environment."""
         cmd, host_env, cwd = rt.command([*rt.python, "-c", PROCESS_LIST], {})
         p = subprocess.run(
             cmd,
@@ -409,7 +503,9 @@ class Episode:
             capture_output=True,
             text=True,
         )
-        return json.loads(p.stdout) if p.returncode == 0 else ["<process list failed>"]
+        if p.returncode != 0:
+            return [(0, "<process list failed>")]
+        return [(pid, cmd) for pid, cmd in json.loads(p.stdout)]
 
     def _end_boot(self, rt: Runtime) -> None:
         """Tell the randomness shim the harness is starting: draws from here on
@@ -444,19 +540,24 @@ class Episode:
         )
         return p.stdout.splitlines() if p.returncode == 0 else []
 
-    def _start_mcp(self, rt: Runtime, env: dict[str, str]) -> dict[str, McpListener]:
-        """An MCP proxy per server, here on the host, waiting for the harness's relay."""
+    def _start_mcp(
+        self, rt: Runtime, env: dict[str, str], on_diverge: Callable[[], None]
+    ) -> dict[str, McpListener]:
+        """An MCP proxy per server, here on the host, waiting for the harness's
+        relay."""
         return {
             name: McpListener(
                 self.dir / f"mcp-{name}.jsonl",
                 rt.command([a.format(workdir=rt.workdir) for a in argv], env),
                 self.environment.proxy_bind,
+                on_diverge,
             )
             for name, argv in self.mcp_servers.items()
         }
 
     def _put_mcp_config(self, rt: Runtime, listeners: dict[str, McpListener]) -> str:
-        """Put the relay and the harness's MCP config in the environment; return the config's path inside."""
+        """Put the relay and the harness's MCP config in the environment; return the
+        config's path inside."""
         relay = rt.put("mcp-relay.py", (Path(__file__).parent / "relay.py").read_text())
         servers = {
             name: {
@@ -468,6 +569,7 @@ class Episode:
         return rt.put("mcp.json", json.dumps({"mcpServers": servers}, indent=2))
 
     def _divergence_reports(self) -> list[dict[str, Any]]:
+        """The divergence reports the proxies saved in this attempt."""
         out = []
         for p in sorted(self.dir.glob("*.diverged.json")):
             try:
@@ -485,6 +587,7 @@ class Episode:
         return out
 
     def _archive(self, n: int) -> None:
+        """Move a diverged run's recordings to ``diverged-<n>/``."""
         dest = self.dir / f"diverged-{n}"
         dest.mkdir()
         for p in [*self.dir.glob("*.jsonl"), *self.dir.glob("*.diverged.json")]:
@@ -493,6 +596,7 @@ class Episode:
     # -- episode.json -----------------------------------------------------
 
     def _load(self) -> dict[str, Any]:
+        """``episode.json`` as saved, or a new one."""
         if self.meta_path.exists():
             meta = json.loads(self.meta_path.read_text())
             meta["status"] = "running"
@@ -500,7 +604,9 @@ class Episode:
         return {"status": "running", "started": time.time(), "attempts": []}
 
     def _tag(self, meta: dict[str, Any]) -> None:
-        # The run that counts is everything after the last divergence (which restarted it from scratch).
+        # The run that counts is everything after the last divergence (which restarted
+        # it from scratch).
+        """Mark whether the result counts as resumed, and from which steps."""
         attempts = meta["attempts"]
         last_divergence = max(
             (i for i, a in enumerate(attempts) if a["outcome"] == "diverged"),
@@ -518,6 +624,7 @@ class Episode:
         )
 
     def _save(self, meta: dict[str, Any]) -> None:
+        """Write ``episode.json`` so a crash leaves the old or the new file whole."""
         tmp = self.meta_path.with_suffix(".tmp")
         with tmp.open("w") as f:
             f.write(json.dumps(meta, indent=2))
@@ -532,21 +639,23 @@ class Episode:
 
 
 def api_key_headers(key: str) -> dict[str, str]:
+    """Upstream auth headers for an API key."""
     return {"x-api-key": key}
 
 
 def oauth_headers(token: str) -> dict[str, str]:
+    """Upstream auth headers for a Claude OAuth token."""
     return {"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20"}
 
 
 def _kill(proc: subprocess.Popen) -> None:
-    try:
+    """Kill the process's whole group, if it is still there."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
 
 
 def main(argv: list[str] | None = None) -> int:
+    """The ``resumable-evals`` command line."""
     parser = argparse.ArgumentParser(
         prog="resumable-evals", description=__doc__.splitlines()[0]
     )
@@ -599,7 +708,8 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="NAME=COMMAND",
-        help="command run inside the environment every step; its output must replay (repeat)",
+        help="command run inside the environment every step; its output must replay "
+        "(repeat)",
     )
     parser.add_argument("--upstream", default="https://api.anthropic.com")
     parser.add_argument(
@@ -617,25 +727,39 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--ready",
         metavar="COMMAND",
-        help="command run inside the environment until it succeeds, before the harness starts",
+        help="command run once inside the environment before the harness starts: "
+        "blocks until the "
+        "services are up and exits 0 (RESUMABLE_EVALS_WAITER and "
+        "RESUMABLE_EVALS_TIMEOUT are set)",
     )
     parser.add_argument("--ready-timeout", type=float, default=120)
     parser.add_argument(
         "--settle-timeout",
         type=float,
         default=30,
-        help="with --image: seconds a replayed reply waits for background jobs to finish as they had "
+        help="with --image: seconds a replayed reply waits for background jobs to "
+        "finish as they had "
         "in the original run (0: don't wait)",
     )
     parser.add_argument(
         "--idle",
         metavar="COMMAND",
-        help="command run inside the environment that succeeds when no background work is pending; "
-        "a rebuild waits for it wherever the original run was idle",
+        help="command run inside the environment that succeeds when no background work "
+        "is pending; "
+        "recorded with each reply",
+    )
+    parser.add_argument(
+        "--idle-wait",
+        metavar="COMMAND",
+        help="command a rebuild runs once inside the environment where the original "
+        "run was idle: "
+        "blocks until idle and exits 0 (RESUMABLE_EVALS_WAITER and "
+        "RESUMABLE_EVALS_TIMEOUT are set)",
     )
     parser.add_argument(
         "--random-lib",
-        help="randomness shim (librandpin.so) to preload into everything in the environment",
+        help="randomness shim (librandpin.so) to preload into everything in the "
+        "environment",
     )
     parser.add_argument(
         "--env",
@@ -655,13 +779,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--timeout",
         type=float,
-        help="the episode's live working time in seconds, across attempts (replay is not charged); "
+        help="the episode's live working time in seconds, across attempts (replay is "
+        "not charged); "
         "using it up ends the episode as timed_out",
     )
     parser.add_argument(
         "--attempt-timeout",
         type=float,
-        help="wall time per attempt in seconds, replay included; past it the attempt is a hang and is retried",
+        help="wall time per attempt in seconds, replay included; past it the attempt "
+        "is a hang and is retried",
     )
     parser.add_argument("--no-rerun-on-divergence", action="store_true")
     parser.add_argument(
@@ -705,7 +831,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         parser.error("give --image, or --base and --workdir")
     headers = {}
-    # pop: read once, then gone from this process's environment, so nothing it starts inherits the credential
+    # pop: read once, then gone from this process's environment, so nothing it starts
+    # inherits the credential
     if args.api_key_env:
         headers = api_key_headers(os.environ.pop(args.api_key_env))
     elif args.oauth_token_env:
@@ -727,6 +854,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.image and args.settle_timeout > 0
         else None,
         idle=["sh", "-c", args.idle] if args.idle else None,
+        idle_wait=["sh", "-c", args.idle_wait] if args.idle_wait else None,
         clock_mode=args.clock,
         seed=args.seed,
         max_attempts=args.max_attempts,

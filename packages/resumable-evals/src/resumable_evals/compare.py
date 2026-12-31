@@ -20,11 +20,14 @@ DEFAULT_RULES: tuple[tuple[str, str], ...] = (
 
 @dataclass(frozen=True)
 class Mismatch:
+    """A re-executed result that differs from its recording, both normalized."""
+
     expected: str
     actual: str
 
 
 def normalize(value: Any, rules: tuple[tuple[str, str], ...] = DEFAULT_RULES) -> str:
+    """``value`` as text with its volatile fields masked by ``rules``."""
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
     for pattern, repl in rules:
         text = re.sub(pattern, repl, text)
@@ -34,5 +37,6 @@ def normalize(value: Any, rules: tuple[tuple[str, str], ...] = DEFAULT_RULES) ->
 def compare(
     expected: Any, actual: Any, rules: tuple[tuple[str, str], ...] = DEFAULT_RULES
 ) -> Mismatch | None:
+    """None if the two values match once normalized, else the Mismatch."""
     e, a = normalize(expected, rules), normalize(actual, rules)
     return None if e == a else Mismatch(e, a)

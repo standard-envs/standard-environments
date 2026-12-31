@@ -21,6 +21,8 @@ Kind = Literal["model", "tool"]
 
 @dataclass(frozen=True)
 class Event:
+    """One recorded call: its order, step, kind, request, response and metadata."""
+
     seq: int
     step: int
     kind: Kind
@@ -30,11 +32,15 @@ class Event:
 
 
 class Recording:
+    """An append-only JSONL file of events, fsynced on every append."""
+
     def __init__(self, path: Path | str):
+        """Open the recording at ``path``, loading what it holds."""
         self.path = Path(path)
         self.events: list[Event] = list(self._load())
 
     def _load(self) -> Iterator[Event]:
+        """Read the events, dropping a torn final line a crash left."""
         if not self.path.exists():
             return
         good = 0
@@ -53,11 +59,13 @@ class Recording:
 
     @property
     def last_step(self) -> int:
+        """The step of the last event, or -1 when empty."""
         return self.events[-1].step if self.events else -1
 
     def append(
         self, step: int, kind: Kind, request: Any, response: Any, **meta: Any
     ) -> Event:
+        """Append an event and fsync it before returning."""
         event = Event(len(self.events), step, kind, request, response, meta)
         line = json.dumps(asdict(event), separators=(",", ":"), sort_keys=True) + "\n"
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,4 +77,5 @@ class Recording:
         return event
 
     def of_kind(self, kind: Kind) -> list[Event]:
+        """The events of one kind, in order."""
         return [e for e in self.events if e.kind == kind]

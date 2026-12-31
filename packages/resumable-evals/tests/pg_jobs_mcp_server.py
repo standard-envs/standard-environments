@@ -6,10 +6,13 @@ clock does not move within a step). ``cancel`` cancels the last order unless
 it has shipped. So ``cancel``'s answer depends on whether the worker got
 there first: in the original run the model's thinking time lets it; a
 replay is fast enough to beat it, unless the rebuild waits for the queue to
-drain. Uses psql over TCP, like pg_mcp_server.py.
+drain. Uses psql over TCP, like pg_mcp_server.py. After every change the
+pending count is written to /work/pending, which an idle wait can watch.
 """
 
 import json
+import os
+import queue
 import subprocess
 import sys
 import threading
@@ -29,33 +32,42 @@ PSQL = [
 
 
 def sql(q):
+    """Run one statement through psql and return its output."""
     return subprocess.run(
         [*PSQL, q], capture_output=True, text=True, check=True
     ).stdout.strip()
 
 
-deadline = time.monotonic() + 60
-while subprocess.run(["pg_isready", "-h", "127.0.0.1", "-q"]).returncode != 0:
-    if time.monotonic() > deadline:
-        sys.exit("postgres did not come up")
-    time.sleep(0.2)
+if subprocess.run(["pg_isready", "-h", "127.0.0.1", "-q"]).returncode != 0:
+    sys.exit("postgres is not up: the episode's ready command waits for it")
 sql("CREATE TABLE IF NOT EXISTS orders (id serial PRIMARY KEY, status text NOT NULL)")
 
 
+placed: queue.Queue[str] = queue.Queue()  # ids of new orders, for the worker
+
+
+def report_pending():
+    """Write the pending count to /work/pending in one rename, so a watcher sees it
+    whole."""
+    n = sql("SELECT count(*) FROM orders WHERE status = 'pending'")
+    with open("/work/pending.tmp", "w") as f:
+        f.write(n)
+    os.rename("/work/pending.tmp", "/work/pending")
+
+
 def worker():
+    """Ship each order a second after it is placed, unless it was cancelled first."""
     while True:
-        pending = sql(
-            "SELECT id FROM orders WHERE status = 'pending' ORDER BY id LIMIT 1"
+        order = placed.get()
+        time.sleep(1)  # the work itself
+        sql(
+            f"UPDATE orders SET status = 'shipped' WHERE id = {order} AND status = "
+            "'pending'"
         )
-        if pending:
-            time.sleep(1)
-            sql(
-                f"UPDATE orders SET status = 'shipped' WHERE id = {pending} AND status = 'pending'"
-            )
-        else:
-            time.sleep(0.1)
+        report_pending()
 
 
+report_pending()
 threading.Thread(target=worker, daemon=True).start()
 
 for line in sys.stdin:
@@ -82,6 +94,8 @@ for line in sys.stdin:
         }
     elif method == "tools/call" and msg["params"]["name"] == "order":
         n = sql("INSERT INTO orders (status) VALUES ('pending') RETURNING id")
+        report_pending()
+        placed.put(n)
         result = {"content": [{"type": "text", "text": f"order {n} placed"}]}
     elif method == "tools/call":
         n, status = sql("SELECT id, status FROM orders ORDER BY id DESC LIMIT 1").split(
@@ -91,6 +105,7 @@ for line in sys.stdin:
             text = f"order {n} already shipped"
         else:
             sql(f"UPDATE orders SET status = 'cancelled' WHERE id = {n}")
+            report_pending()
             text = f"order {n} cancelled"
         result = {"content": [{"type": "text", "text": text}]}
     else:

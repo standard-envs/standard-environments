@@ -1,7 +1,6 @@
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 from resumable_evals.mcp_proxy import DIVERGED_EXIT
@@ -11,6 +10,7 @@ SERVER = Path(__file__).with_name("fake_mcp_server.py")
 
 
 def init(i=0):
+    """The messages that open an MCP session."""
     return [
         {"jsonrpc": "2.0", "id": f"init{i}", "method": "initialize", "params": {}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -18,6 +18,7 @@ def init(i=0):
 
 
 def tool(id, name, meta=None, **arguments):
+    """A ``tools/call`` request for ``name``."""
     params = {"name": name, "arguments": arguments}
     if meta:
         params["_meta"] = meta
@@ -25,7 +26,8 @@ def tool(id, name, meta=None, **arguments):
 
 
 def session(rec, state, messages):
-    """Run one harness session through the proxy against a server whose state dir is `state`."""
+    """Run one harness session through the proxy against a server whose state dir is
+    `state`."""
     state.mkdir(exist_ok=True)
     proc = subprocess.run(
         [
@@ -48,10 +50,12 @@ def session(rec, state, messages):
 
 
 def text(reply):
+    """The text of a tool reply."""
     return reply["result"]["content"][0]["text"]
 
 
 def test_record_rebuild_then_live(tmp_path):
+    """A session is recorded, rebuilt from the recording, then carries on live."""
     rec = tmp_path / "ep" / "fake.jsonl"
     code, r = session(
         rec, tmp_path / "run1", init() + [tool(1, "incr"), tool(2, "incr")]
@@ -75,6 +79,7 @@ def test_record_rebuild_then_live(tmp_path):
 
 
 def test_result_divergence_stops_rebuild(tmp_path):
+    """A re-executed result that differs stops the rebuild."""
     rec = tmp_path / "fake.jsonl"
     session(rec, tmp_path / "run1", init() + [tool(1, "incr")])
     dirty = tmp_path / "run2"
@@ -90,6 +95,7 @@ def test_result_divergence_stops_rebuild(tmp_path):
 
 
 def test_request_divergence_is_not_executed(tmp_path):
+    """A call that is not the next recorded one is refused, not run."""
     rec = tmp_path / "fake.jsonl"
     session(rec, tmp_path / "run1", init() + [tool(1, "incr")])
     code, r = session(rec, tmp_path / "run2", init() + [tool(1, "incr", by=2)])
@@ -98,6 +104,7 @@ def test_request_divergence_is_not_executed(tmp_path):
 
 
 def test_meta_does_not_identify_a_call(tmp_path):
+    """``_meta`` (progress tokens) is ignored when matching a call."""
     rec = tmp_path / "fake.jsonl"
     session(
         rec,
@@ -117,6 +124,7 @@ def test_meta_does_not_identify_a_call(tmp_path):
 
 
 def test_non_tool_messages_pass_through_unrecorded(tmp_path):
+    """Messages other than tool calls pass through and are not recorded."""
     rec = tmp_path / "fake.jsonl"
     code, r = session(
         rec,
@@ -129,6 +137,7 @@ def test_non_tool_messages_pass_through_unrecorded(tmp_path):
 
 
 def test_listener_refuses_a_second_connection(tmp_path):
+    """A listener serves one client; a second connection is closed and counted."""
     import socket
 
     from resumable_evals.mcp_proxy import McpListener
@@ -147,11 +156,7 @@ def test_listener_refuses_a_second_connection(tmp_path):
     f.flush()
     assert json.loads(f.readline())["id"] == 1
     second = socket.create_connection(("127.0.0.1", listener.port))
-    assert second.recv(1) == b""  # closed at once
-    for _ in range(50):
-        if listener.refused:
-            break
-        time.sleep(0.02)
+    assert second.recv(1) == b""  # closed at once, after the refusal was counted
     assert listener.refused == 1
     first.close()
     listener.stop()

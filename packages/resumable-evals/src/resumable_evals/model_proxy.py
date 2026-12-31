@@ -51,7 +51,8 @@ database row written with a different value.
 With a ``processes`` lister (the environment's running processes), the
 list is recorded with each reply as it comes back from upstream: it shows
 which background jobs the agent started had finished by then. On rebuild,
-a reply is held until every process not on its recorded list has exited,
+a reply is held until every process not on its recorded list has exited
+(``wait_exits`` blocks on their exit events, re-listing only after them),
 up to ``settle_timeout`` seconds, so the agent's next tools see the jobs
 done, as they did in the original run, however much faster the replay
 is. A timeout is noted in ``settle_timeouts`` and the replay carries on;
@@ -61,8 +62,9 @@ Background work that is not a process exiting (a queue worker that keeps
 running, Celery, Sidekiq, a database job table) is covered by an ``idle``
 check supplied with the environment: True when nothing is pending. It is
 recorded with each reply as it comes back; on rebuild, a reply recorded
-idle is held until the check passes again, within the same
-``settle_timeout``. A reply recorded busy is not held: partial progress
+idle is held until ``idle_wait`` (a blocking wait) returns, within the same
+``settle_timeout``; with no ``idle_wait`` the check runs once and a busy
+result is noted as ``not_idle``. A reply recorded busy is not held: partial progress
 cannot be reproduced, and the result checks decide.
 
 Live time: each recorded reply carries ``live``, the episode's working
@@ -97,6 +99,7 @@ placeholder key.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -216,6 +219,7 @@ def unrecorded(status: int) -> bool:
 
 
 def _error(status: int, message: str, kind: str = "api_error") -> Response:
+    """An Anthropic-style JSON error response."""
     body = json.dumps(
         {"type": "error", "error": {"type": kind, "message": message}}
     ).encode()
@@ -223,6 +227,9 @@ def _error(status: int, message: str, kind: str = "api_error") -> Response:
 
 
 class ModelProxy:
+    """Proxies the Messages API: records replies, or replays them on rebuild (see
+    above)."""
+
     def __init__(
         self,
         recording: Recording,
@@ -230,6 +237,8 @@ class ModelProxy:
         clock: Clock | None = None,
         upstream_headers: dict[str, str] | None = None,
     ):
+        """A proxy on ``recording`` forwarding to ``upstream`` with ``headers``
+        added."""
         self.recording = recording
         self.clock = clock
         self.upstream_headers = upstream_headers or {}
@@ -240,6 +249,16 @@ class ModelProxy:
             None  # see the module docstring
         )
         self.idle: Callable[[], bool] | None = None  # see the module docstring
+        # blocking waits, given the seconds left: True once it happened (see the module
+        # docstring)
+        self.wait_exits: Callable[[dict[str, int], float], bool] | None = None
+        self.idle_wait: Callable[[float], bool] | None = None
+        self.on_diverge: Callable[[], None] | None = (
+            None  # called once a divergence is saved
+        )
+        self.on_live: Callable[[], None] | None = (
+            None  # called when live time starts counting
+        )
         self.settle_timeout = 30.0
         self.settle_timeouts: list[dict[str, Any]] = []
         self.on_record: Callable[[int], None] | None = (
@@ -279,6 +298,7 @@ class ModelProxy:
 
     @property
     def diverged_path(self) -> Path:
+        """Where a divergence report for this recording is saved."""
         return self.recording.path.with_name(
             self.recording.path.name + ".diverged.json"
         )
@@ -286,6 +306,7 @@ class ModelProxy:
     def forward(
         self, method: str, path: str, headers: Any, body: bytes | None
     ) -> Response:
+        """Send the request upstream with the credential added; return its response."""
         skip = HOP_BY_HOP | {"host", "content-length", "accept-encoding"}
         if self.upstream_headers:
             skip |= {"x-api-key", "authorization"}
@@ -321,10 +342,22 @@ class ModelProxy:
         """The harness has started: count from now if nothing is left to replay."""
         with self._lock:
             if self._live_since is None and not self.cursor.model_window():
-                self._live_since = time.monotonic()
+                self._go_live()
+
+    def _go_live(self) -> None:
+        """Start counting live time, and say so to whoever holds the time limit."""
+        self._live_since = time.monotonic()
+        if self.on_live:
+            self.on_live()
+
+    @property
+    def is_live(self) -> bool:
+        """Whether live time is counting, so it grows until the attempt ends."""
+        return self._live_since is not None
 
     def live_time(self) -> float:
-        """The episode's working time so far: recorded, plus this attempt's since replay ended."""
+        """The episode's working time so far: recorded, plus this attempt's since
+        replay ended."""
         base = self.live_base or 0.0
         return base + (
             time.monotonic() - self._live_since if self._live_since is not None else 0.0
@@ -333,7 +366,8 @@ class ModelProxy:
     def other(
         self, method: str, path: str, headers: Any, raw: bytes | None
     ) -> Response:
-        """Any request but a model call: forwarded unrecorded if on the passthrough list."""
+        """Any request but a model call: forwarded unrecorded if on the passthrough
+        list."""
         key = f"{method} {urlsplit(path).path}"
         if (
             self.passthrough is not None
@@ -349,6 +383,8 @@ class ModelProxy:
         return self.forward(method, path, headers, raw)
 
     def messages(self, path: str, headers: Any, raw: bytes) -> Response:
+        """Answer a Messages call, holding it while another conversation's turn is
+        due."""
         try:
             body = json.loads(raw)
         except ValueError:
@@ -382,14 +418,16 @@ class ModelProxy:
                 f"resumable-evals: rebuild {self.diverged}",
                 "invalid_request_error",
             )
-        # Sent before the previous reply was back: another conversation's request (subagents).
+        # Sent before the previous reply was back: another conversation's request
+        # (subagents).
         overlaps = arrived < self._last_sent
         window = self.cursor.model_window()
         if window:
             checked = [(e, mismatch(e.request, body)) for e in window]
             fits = [e for e, why in checked if why is None]
             # Several fit (subagents' first requests have no turns to tell them apart):
-            # prefer the one whose messages are the same, which a subagent's prompt usually is.
+            # prefer the one whose messages are the same, which a subagent's prompt
+            # usually is.
             event = next(
                 (
                     e
@@ -402,19 +440,24 @@ class ModelProxy:
             if event is None:
                 later = [e for e in self.cursor.unanswered_models() if e not in window]
                 if may_wait and any(mismatch(e.request, body) is None for e in later):
-                    return None  # running ahead of another conversation; its request will come
+                    # running ahead of another conversation; its request will come
+                    return None
                 first, why = checked[0]
+                assert why is not None  # no request in the window fits
                 if len(checked) > 1:
-                    why = f"matches none of {len(checked)} overlapping recorded requests; the first: {why}"
+                    why = (
+                        f"matches none of {len(checked)} overlapping recorded "
+                        f"requests; the first: {why}"
+                    )
                 return self._diverge(first, why)
             if self.state_probe and "state" in event.meta:
-                state = self.state_probe()
-                differing = state_differences(event.meta["state"], state)
+                now = self.state_probe()
+                differing = state_differences(event.meta["state"], now)
                 if differing:
                     return self._diverge(
                         event,
                         f"environment state differs: {', '.join(differing)}",
-                        {"recorded_state": event.meta["state"], "state": state},
+                        {"recorded_state": event.meta["state"], "state": now},
                     )
             if (self.processes and "processes" in event.meta) or (
                 self.idle and event.meta.get("idle")
@@ -424,9 +467,8 @@ class ModelProxy:
             if self.clock and "t" in event.meta:
                 self.clock.pin(event.meta["t"])
             if not self.cursor.model_window() and self._live_since is None:
-                self._live_since = (
-                    time.monotonic()
-                )  # the last replayed reply: the agent works live from here
+                # the last replayed reply: the agent works live from here
+                self._go_live()
             return (
                 reply["status"],
                 [("Content-Type", reply["content_type"])],
@@ -463,28 +505,35 @@ class ModelProxy:
         return status, out, data
 
     def _settle(self, event: Any) -> None:
-        """Hold the reply until the environment is as settled as it was at this point in the
-        original run: no process running that had exited, and idle if it was idle."""
+        """Hold the reply until the environment is as settled as it was at this point
+        in the original run: no process running that had exited, and idle if it
+        was idle."""
         deadline = time.monotonic() + self.settle_timeout
         if self.processes and "processes" in event.meta:
             recorded = Counter(event.meta["processes"])
-            while extra := Counter(self.processes()) - recorded:
-                if time.monotonic() > deadline:
-                    self.settle_timeouts.append(
-                        {"step": event.step, "still_running": sorted(extra.elements())}
-                    )
-                    return
-                time.sleep(0.2)
-        if self.idle and event.meta.get("idle"):
-            while not self.idle():
-                if time.monotonic() > deadline:
-                    self.settle_timeouts.append({"step": event.step, "not_idle": True})
-                    return
-                time.sleep(0.2)
+            while (
+                extra := Counter(self.processes()) - recorded
+            ):  # re-listed after exits
+                left = deadline - time.monotonic()
+                if left <= 0 or not (self.wait_exits and self.wait_exits(extra, left)):
+                    still = Counter(self.processes()) - recorded
+                    if still:
+                        self.settle_timeouts.append(
+                            {
+                                "step": event.step,
+                                "still_running": sorted(still.elements()),
+                            }
+                        )
+                        return
+        if self.idle and event.meta.get("idle") and not self.idle():
+            left = deadline - time.monotonic()
+            if self.idle_wait is None or left <= 0 or not self.idle_wait(left):
+                self.settle_timeouts.append({"step": event.step, "not_idle": True})
 
     def _diverge(
         self, event: Any, detail: str, extra: dict[str, Any] | None = None
     ) -> Response:
+        """Save the divergence report, stop serving and fail the request."""
         d = Diverged(event, detail)
         self.diverged = d
         with self.diverged_path.open("w") as f:
@@ -497,17 +546,23 @@ class ModelProxy:
             f.flush()
             os.fsync(f.fileno())
         print(f"resumable-evals: rebuild {d}", file=sys.stderr)
+        if self.on_diverge:
+            self.on_diverge()
         if self.httpd is not None:
             threading.Thread(target=self.httpd.shutdown, daemon=True).start()
         return _error(400, f"resumable-evals: rebuild {d}", "invalid_request_error")
 
     def serve(self, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
+        """An HTTP server for the proxy on ``host``; the caller runs it."""
         proxy = self
 
         class Handler(BaseHTTPRequestHandler):
+            """Hands each request to the proxy."""
+
             protocol_version = "HTTP/1.1"
 
             def _handle(self) -> None:
+                """Read the request, let the proxy answer it and write the response."""
                 n = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(n) if n else None
                 if (
@@ -531,12 +586,16 @@ class ModelProxy:
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 
             def log_message(self, *args: Any) -> None:
+                """Keep request logs off stderr."""
                 pass
 
         class Server(ThreadingHTTPServer):
+            """A threading server that is quiet about clients hanging up."""
+
             daemon_threads = True
 
             def handle_error(self, request: Any, client_address: Any) -> None:
+                """Ignore a client that closed its connection; report anything else."""
                 if isinstance(
                     sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)
                 ):
@@ -548,6 +607,7 @@ class ModelProxy:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the proxy on a recording from the command line."""
     parser = argparse.ArgumentParser(
         prog="python -m resumable_evals.model_proxy",
         description=__doc__.splitlines()[0],
@@ -572,10 +632,8 @@ def main(argv: list[str] | None = None) -> int:
         f"resumable-evals: model proxy on http://{args.host}:{httpd.server_address[1]}",
         file=sys.stderr,
     )
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
     return DIVERGED_EXIT if proxy.diverged else 0
 
 

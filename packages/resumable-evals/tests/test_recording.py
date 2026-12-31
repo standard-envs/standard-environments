@@ -2,6 +2,7 @@ from resumable_evals.recording import Recording
 
 
 def test_append_and_reload(tmp_path):
+    """Appended events read back in order after reopening."""
     p = tmp_path / "ep.jsonl"
     r = Recording(p)
     r.append(0, "model", {"m": "hi"}, {"text": "call ls"})
@@ -12,6 +13,7 @@ def test_append_and_reload(tmp_path):
 
 
 def test_torn_final_line_is_dropped(tmp_path):
+    """A torn final line from a crash is dropped on load."""
     p = tmp_path / "ep.jsonl"
     r = Recording(p)
     r.append(0, "tool", {"tool": "ls"}, "a.txt")
@@ -21,6 +23,7 @@ def test_torn_final_line_is_dropped(tmp_path):
 
 
 def test_append_after_torn_line_stays_readable(tmp_path):
+    """Appending after a torn line leaves the file readable."""
     p = tmp_path / "ep.jsonl"
     Recording(p).append(0, "tool", {"tool": "ls"}, "a.txt")
     with p.open("ab") as f:

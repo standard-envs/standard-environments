@@ -1,4 +1,5 @@
-"""End-to-end in Docker: the environment (container) dies mid-episode and is rebuilt from its image."""
+"""End-to-end in Docker: the environment (container) dies mid-episode and is rebuilt
+from its image."""
 
 import json
 import os
@@ -26,6 +27,7 @@ FAKETIME = "/usr/local/lib/libfaketime.so.1"
 
 
 def docker_ok():
+    """Whether a Docker daemon answers."""
     return (
         shutil.which("docker")
         and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
@@ -37,14 +39,26 @@ pytestmark = pytest.mark.skipif(not docker_ok(), reason="Docker not available")
 # Where the proxies listen. 127.0.0.1 works on macOS (Docker Desktop, colima);
 # on a Linux host, set this to the bridge gateway (e.g. 172.17.0.1).
 PROXY_BIND = os.environ.get("RESUMABLE_EVALS_TEST_PROXY_BIND", "127.0.0.1")
+# Blocks until Postgres accepts TCP connections: postmaster.pid's status line reads
+# "ready" with a listen address (the init server listens on none), re-read only on
+# inotify events.
+PG_READY = [
+    "sh",
+    "-c",
+    'exec python "$RESUMABLE_EVALS_WAITER" file "$RESUMABLE_EVALS_TIMEOUT" '
+    "/var/lib/postgresql/data/postmaster.pid "
+    r"'\A(?:.*\n){5}\S+\n.*\n\s*ready'",
+]
 
 
 def docker_env(*args, **kwargs) -> DockerEnvironment:
+    """A DockerEnvironment whose proxies listen where containers reach them."""
     return DockerEnvironment(*args, proxy_bind=PROXY_BIND, **kwargs)
 
 
 @pytest.fixture(scope="session")
 def image():
+    """Build the test image once per session."""
     subprocess.run(
         [
             "docker",
@@ -65,7 +79,9 @@ def image():
 
 @pytest.fixture
 def shared_dir():
-    # Episode directories are no longer mounted into containers; this one is kept under $HOME regardless.
+    # Episode directories are no longer mounted into containers; this one is kept under
+    # $HOME regardless.
+    """A fresh episode directory under the home directory, removed afterwards."""
     d = Path.home() / ".cache" / "resumable-evals-tests" / uuid.uuid4().hex[:8]
     d.mkdir(parents=True)
     yield d
@@ -74,12 +90,15 @@ def shared_dir():
 
 @pytest.fixture
 def upstream():
+    """The scripted model, shut down after the test."""
     up = Upstream()
     yield up
     up.httpd.shutdown()
 
 
 def test_container_killed_mid_episode_is_rebuilt(image, shared_dir, upstream):
+    """A container killed partway through is rebuilt in a new one and the episode
+    completes."""
     env = docker_env(image, f"resumable-test-{shared_dir.name}")
     ep = Episode(
         dir=shared_dir / "episode",
@@ -103,7 +122,8 @@ def test_container_killed_mid_episode_is_rebuilt(image, shared_dir, upstream):
         assert meta["status"] == "completed" and meta["resumed_from_steps"] == [2]
         assert upstream.hits == 4  # rebuilt steps came from the recording
 
-        # Final state lives in the new container, rebuilt then continued; nothing doubled.
+        # Final state lives in the new container, rebuilt then continued; nothing
+        # doubled.
         assert env.exec("cat", "notes.txt").splitlines() == [
             "step 0",
             "step 1",
@@ -112,7 +132,8 @@ def test_container_killed_mid_episode_is_rebuilt(image, shared_dir, upstream):
         assert env.exec("cat", "app_data/counter") == "3"
         assert env.exec("cat", "done.txt") == "counted"
 
-        # Inside the container, `date` read the pinned step time, in the original run and on rebuild.
+        # Inside the container, `date` read the pinned step time, in the original run
+        # and on rebuild.
         events = Recording(shared_dir / "episode" / "model.jsonl").events
         for prev, ev in pairwise(events):
             clock = [
@@ -131,6 +152,7 @@ PG_IMAGE = "resumable-evals-test-pg:latest"
 
 @pytest.fixture(scope="session")
 def pg_image():
+    """Build the Postgres test image once per session."""
     subprocess.run(
         [
             "docker",
@@ -153,6 +175,7 @@ PSQL = ["psql", "-h", "127.0.0.1", "-U", "postgres", "-qAt", "-c"]
 
 
 def dangling_volumes():
+    """Names of Docker volumes no container uses."""
     return set(
         subprocess.run(
             ["docker", "volume", "ls", "-qf", "dangling=true"],
@@ -163,7 +186,8 @@ def dangling_volumes():
 
 
 def test_postgres_rebuilt_by_reexecution(pg_image, shared_dir, upstream):
-    """The design's core case: a database in the environment, lost with the container, rebuilt by re-execution.
+    """The design's core case: a database in the environment, lost with the container,
+    rebuilt by re-execution.
 
     The data directory is a named volume, recreated empty for the rebuild; the
     events table is checked against the recording at every step.
@@ -182,6 +206,7 @@ def test_postgres_rebuilt_by_reexecution(pg_image, shared_dir, upstream):
         harness=["python", "/opt/eval/fake_harness.py", "{mcp_config}"],
         environment=env,
         mcp_servers={"fake": ["python", "/opt/eval/pg_mcp_server.py"]},
+        ready=PG_READY,
         upstream=upstream.url,
         faketime_lib="/usr/local/lib/libfaketime.so.1",
         timeout=180,
@@ -193,8 +218,9 @@ def test_postgres_rebuilt_by_reexecution(pg_image, shared_dir, upstream):
         assert [a["outcome"] for a in meta["attempts"]] == ["failed", "completed"], meta
         assert meta["resumed_from_steps"] == [2] and upstream.hits == 4
 
-        # Ids and created_at came back identical on the fresh database (the MCP proxy compared them),
-        # and each created_at is exactly the pinned time of the step that inserted it.
+        # Ids and created_at came back identical on the fresh database (the MCP proxy
+        # compared them), and each created_at is exactly the pinned time of the step
+        # that inserted it.
         tool_events = Recording(shared_dir / "episode" / "mcp-fake.jsonl").events
         step_times = [
             int(e.meta["t"])
@@ -232,6 +258,8 @@ def test_postgres_rebuilt_by_reexecution(pg_image, shared_dir, upstream):
 
 
 def hidden_effect_episode(pg_image, shared_dir, upstream, probes):
+    """An episode whose MCP server writes a random value the tool result does not
+    show."""
     env = docker_env(pg_image, f"resumable-test-hid-{shared_dir.name}")
     ep = Episode(
         dir=shared_dir / "episode",
@@ -246,6 +274,7 @@ def hidden_effect_episode(pg_image, shared_dir, upstream, probes):
             ]
         },
         state_probes=probes,
+        ready=PG_READY,
         upstream=upstream.url,
         faketime_lib="/usr/local/lib/libfaketime.so.1",
         timeout=180,
@@ -259,6 +288,7 @@ def hidden_effect_episode(pg_image, shared_dir, upstream, probes):
 def test_hidden_database_difference_is_caught_by_a_state_probe(
     pg_image, shared_dir, upstream
 ):
+    """A state probe on the table catches a write no tool result shows."""
     env, ep = hidden_effect_episode(
         pg_image,
         shared_dir,
@@ -283,7 +313,8 @@ def test_hidden_database_difference_is_caught_by_a_state_probe(
 def test_without_a_probe_a_hidden_difference_goes_unseen(
     pg_image, shared_dir, upstream
 ):
-    """Why probes exist: every tool result matches, so the rebuild passes on a different database."""
+    """Why probes exist: every tool result matches, so the rebuild passes on a
+    different database."""
     env, ep = hidden_effect_episode(pg_image, shared_dir, upstream, {})
     try:
         meta = ep.run()
@@ -298,7 +329,8 @@ DRAWS = r"""
 import os, subprocess, uuid
 print(uuid.uuid4(), uuid.uuid4())
 print(subprocess.run(["mktemp"], capture_output=True, text=True).stdout.strip())
-print(subprocess.run(["head", "-c", "8", "/dev/urandom"], capture_output=True).stdout.hex())
+head = subprocess.run(["head", "-c", "8", "/dev/urandom"], capture_output=True)
+print(head.stdout.hex())
 r, w = os.pipe()
 if os.fork() == 0:
     os.write(w, os.urandom(8)); os._exit(0)
@@ -308,6 +340,7 @@ print(os.read(r, 8).hex(), os.urandom(8).hex())
 
 
 def draws_in_fresh_container(image, shared_dir, seed, t=1764000000):
+    """The random values a fresh container draws under the shim with ``seed``."""
     env = docker_env(image, f"resumable-test-rnd-{shared_dir.name}")
     env.clock.pin(t)
     boot_env = env.clock.env([FAKETIME, RANDPIN], env.platform) | {
@@ -334,6 +367,7 @@ def draws_in_fresh_container(image, shared_dir, seed, t=1764000000):
 
 
 def test_random_shim_replays_in_a_fresh_container(image, shared_dir):
+    """With the same seed, fresh containers draw the same random values."""
     first = draws_in_fresh_container(image, shared_dir, seed=0)
     assert draws_in_fresh_container(image, shared_dir, seed=0) == first
     other = draws_in_fresh_container(image, shared_dir, seed=7)
@@ -345,6 +379,7 @@ def test_random_shim_replays_in_a_fresh_container(image, shared_dir):
 
 
 def uuid_episode(pg_image, shared_dir, upstream, random_lib):
+    """An episode whose MCP server stores database-generated UUIDs."""
     env = docker_env(
         pg_image,
         f"resumable-test-uuid-{shared_dir.name}",
@@ -360,12 +395,7 @@ def uuid_episode(pg_image, shared_dir, upstream, random_lib):
         upstream=upstream.url,
         faketime_lib=FAKETIME,
         random_lib=random_lib,
-        ready=[
-            "pg_isready",
-            "-h",
-            "127.0.0.1",
-            "-q",
-        ],  # boot finishes under the start pin, not racing step 0
+        ready=PG_READY,  # boot finishes under the start pin, not racing step 0
         timeout=180,
         fault_after_steps=2,
         fault="environment",
@@ -387,6 +417,7 @@ def test_without_the_shim_a_database_uuid_diverges(pg_image, shared_dir, upstrea
 
 
 def test_with_the_shim_a_database_uuid_replays(pg_image, shared_dir, upstream):
+    """With the shim, Postgres generates the same UUIDs again on rebuild."""
     env, ep = uuid_episode(pg_image, shared_dir, upstream, random_lib=RANDPIN)
     try:
         meta = ep.run()
@@ -435,6 +466,7 @@ def background_episode(image, shared_dir, settle_timeout):
 
 
 def test_without_settling_a_background_job_is_read_too_early(image, shared_dir):
+    """Without settling, the replay reads the job's output before the job is done."""
     env, ep, up = background_episode(image, shared_dir, settle_timeout=None)
     try:
         meta = ep.run()
@@ -446,6 +478,7 @@ def test_without_settling_a_background_job_is_read_too_early(image, shared_dir):
 
 
 def test_settling_waits_for_a_background_job_as_the_original_run_did(image, shared_dir):
+    """Settling holds the reply until the job exits, so the rebuild matches."""
     env, ep, up = background_episode(image, shared_dir, settle_timeout=30)
     try:
         meta = ep.run()
@@ -468,7 +501,8 @@ def test_settling_waits_for_a_background_job_as_the_original_run_did(image, shar
 
 
 def test_recordings_never_enter_the_environment(image, shared_dir):
-    """The agent cannot find its transcript, the MCP recording or an earlier attempt's archive."""
+    """The agent cannot find its transcript, the MCP recording or an earlier
+    attempt's archive."""
     (shared_dir / "episode").mkdir()
     (
         shared_dir / "episode" / "diverged-0"
@@ -524,8 +558,9 @@ def test_recordings_never_enter_the_environment(image, shared_dir):
 # -- queued background work -------------------------------------------------------
 
 
-def queue_episode(pg_image, shared_dir, idle):
-    """Step 0 places an order; a worker ships it a second later; the model takes two; step 1 cancels.
+def queue_episode(pg_image, shared_dir, idle, idle_wait=None):
+    """Step 0 places an order; a worker ships it a second later; the model takes two;
+    step 1 cancels.
 
     In the original run the order has shipped, so the cancel is refused. A replay
     is fast enough to cancel it first, unless it waits for the queue to drain.
@@ -539,8 +574,9 @@ def queue_episode(pg_image, shared_dir, idle):
         mcp_servers={"fake": ["python", "/opt/eval/pg_jobs_mcp_server.py"]},
         upstream=up.url,
         faketime_lib=FAKETIME,
-        ready=["pg_isready", "-h", "127.0.0.1", "-q"],
+        ready=PG_READY,
         idle=idle,
+        idle_wait=idle_wait,
         timeout=120,
         fault_after_steps=3,  # after the last step: everything replays
         fault="environment",
@@ -552,11 +588,24 @@ def queue_episode(pg_image, shared_dir, idle):
 NO_PENDING = [
     "sh",
     "-c",
-    """test "$(psql -h 127.0.0.1 -U postgres -qAt -c "SELECT count(*) FROM orders WHERE status = 'pending'")" = 0""",
+    'test "$(psql -h 127.0.0.1 -U postgres -qAt -c '
+    """"SELECT count(*) FROM orders WHERE status = 'pending'")" = 0""",
+]
+
+
+# Blocks until the shop's worker reports no pending order (pg_jobs_mcp_server.py writes
+# it).
+QUEUE_DRAINED = [
+    "sh",
+    "-c",
+    'exec python "$RESUMABLE_EVALS_WAITER" file "$RESUMABLE_EVALS_TIMEOUT" '
+    r"/work/pending '\A0\Z'",
 ]
 
 
 def test_without_an_idle_check_a_queued_job_is_overtaken(pg_image, shared_dir):
+    """Without an idle check, the replay cancels the order before the worker ships
+    it."""
     env, ep, up = queue_episode(pg_image, shared_dir, idle=None)
     try:
         meta = ep.run()
@@ -570,7 +619,11 @@ def test_without_an_idle_check_a_queued_job_is_overtaken(pg_image, shared_dir):
 def test_an_idle_check_waits_for_queued_jobs_as_the_original_run_did(
     pg_image, shared_dir
 ):
-    env, ep, up = queue_episode(pg_image, shared_dir, idle=NO_PENDING)
+    """An idle check and an idle wait hold the replay until the queue drains, as it
+    had."""
+    env, ep, up = queue_episode(
+        pg_image, shared_dir, idle=NO_PENDING, idle_wait=QUEUE_DRAINED
+    )
     try:
         meta = ep.run()
     finally:

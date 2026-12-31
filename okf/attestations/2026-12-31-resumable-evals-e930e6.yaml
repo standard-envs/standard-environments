@@ -1,0 +1,66 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/dependabot-2026-12-28.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/package-updates-2026-12-28.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/resumable-evals"
+  at: "2026-12-31T15:50:37.600331Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml and uv.lock gain the resumable-evals workspace member and its pytest==9.2.0 dev pin, already in the lock; no third-party package moved (git diff origin/main -- uv.lock adds only the member's entries). Searched each note for resumable, workspace members and pins; only pants-pilot mentions the workspace lock, generically. Did not re-read the notes or check their other claims."

@@ -14,18 +14,23 @@ TOKEN = "sk-ant-oat01-test-token-do-not-record"
 
 
 class FakeUpstream:
-    """Anthropic-shaped upstream: numbered replies, SSE when stream=true, scripted failures."""
+    """Anthropic-shaped upstream: numbered replies, SSE when stream=true, scripted
+    failures."""
 
     def __init__(self):
+        """Serve numbered replies on a free local port."""
         self.hits = []
         self.fail_next = []
         self.delay = 0.0
         up = self
 
         class H(BaseHTTPRequestHandler):
+            """The fake Messages API."""
+
             protocol_version = "HTTP/1.1"
 
             def do_POST(self):
+                """Answer a Messages call, or fail it if a failure is scripted."""
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 up.hits.append((self.path, dict(self.headers)))
                 time.sleep(up.delay)
@@ -35,7 +40,10 @@ class FakeUpstream:
                     )
                 n = len(up.hits)
                 if body.get("stream"):
-                    data = f'event: message_start\ndata: {{"n":{n}}}\n\nevent: message_stop\ndata: {{}}\n\n'.encode()
+                    data = (
+                        f'event: message_start\ndata: {{"n":{n}}}\n\n'
+                        "event: message_stop\ndata: {}\n\n"
+                    ).encode()
                     return self._send(200, "text/event-stream", data)
                 self._send(
                     200,
@@ -44,10 +52,12 @@ class FakeUpstream:
                 )
 
             def do_GET(self):
+                """Answer any other endpoint with an empty list."""
                 up.hits.append((self.path, dict(self.headers)))
                 self._send(200, "application/json", b'{"data":[]}')
 
             def _send(self, status, ctype, data):
+                """Write a response."""
                 self.send_response(status)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
@@ -55,6 +65,7 @@ class FakeUpstream:
                 self.wfile.write(data)
 
             def log_message(self, *a):
+                """Keep request logs off stderr."""
                 pass
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -64,12 +75,14 @@ class FakeUpstream:
 
 @pytest.fixture
 def upstream():
+    """A fake upstream, shut down after the test."""
     up = FakeUpstream()
     yield up
     up.httpd.shutdown()
 
 
 def start(rec, upstream, clock=None, headers=None):
+    """A model proxy on ``rec``, serving on a free port."""
     proxy = ModelProxy(Recording(rec), upstream.url, clock, headers)
     httpd = proxy.serve()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -85,6 +98,7 @@ def call(
     path="/v1/messages?beta=true",
     auth=None,
 ):
+    """Send a request to the proxy; return its status, content type and body."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     body = (
         json.dumps({"model": model, "stream": stream, "messages": messages})
@@ -102,10 +116,13 @@ def call(
 
 
 def msgs(n, stamp="t0"):
+    """A conversation of ``n`` user turns."""
     return [{"role": "user", "content": f"turn {i} at {stamp}"} for i in range(n)]
 
 
 def test_record_rebuild_then_live(tmp_path, upstream):
+    """Replies are recorded, replayed on rebuild without upstream calls, then live
+    again."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(rec, upstream)
     first = [call(port, msgs(1)), call(port, msgs(3), stream=True)]
@@ -127,6 +144,7 @@ def test_record_rebuild_then_live(tmp_path, upstream):
 
 
 def test_shape_divergence_stops_proxy(tmp_path, upstream):
+    """A request shaped unlike its recording stops the rebuild."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(rec, upstream)
     call(port, msgs(1))
@@ -145,6 +163,7 @@ def test_shape_divergence_stops_proxy(tmp_path, upstream):
 
 
 def test_transient_and_auth_failures_are_not_recorded(tmp_path, upstream):
+    """Retryable and auth failures are passed on but not recorded."""
     rec = tmp_path / "model.jsonl"
     upstream.fail_next = [529, 401]
     proxy, port = start(rec, upstream)
@@ -156,6 +175,7 @@ def test_transient_and_auth_failures_are_not_recorded(tmp_path, upstream):
 
 
 def test_client_errors_are_recorded(tmp_path, upstream):
+    """A client error is the harness's own result, so it is recorded."""
     rec = tmp_path / "model.jsonl"
     upstream.fail_next = [
         400
@@ -169,6 +189,7 @@ def test_client_errors_are_recorded(tmp_path, upstream):
 
 
 def test_other_endpoints_pass_through_unrecorded(tmp_path, upstream):
+    """Endpoints other than Messages pass through and are not recorded."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(rec, upstream)
     status, _, body = call(port, None, method="GET", path="/v1/models")
@@ -178,7 +199,8 @@ def test_other_endpoints_pass_through_unrecorded(tmp_path, upstream):
 
 
 def tool_turn(n, result):
-    """n messages, the last reporting a tool result (as Claude Code does after running Bash)."""
+    """n messages, the last reporting a tool result (as Claude Code does after
+    running Bash)."""
     m = msgs(n - 1)
     m.append(
         {
@@ -192,6 +214,7 @@ def tool_turn(n, result):
 
 
 def test_harness_tool_results_are_checked(tmp_path, upstream):
+    """Tool results the harness ran itself are checked on rebuild."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(rec, upstream)
     call(port, tool_turn(3, "3 passed in 0.52s"))
@@ -212,6 +235,7 @@ def test_harness_tool_results_are_checked(tmp_path, upstream):
 
 
 def test_clock_pinned_to_recorded_time(tmp_path, upstream):
+    """Each replayed step pins the clock to the time it was recorded."""
     rec, clock = tmp_path / "model.jsonl", Clock(tmp_path / "clock")
     proxy, port = start(rec, upstream, clock)
     call(port, msgs(1))
@@ -227,6 +251,7 @@ def test_clock_pinned_to_recorded_time(tmp_path, upstream):
 
 
 def test_proxy_supplies_credentials_harness_never_sees(tmp_path, upstream):
+    """The proxy adds the credential upstream; the harness sends a placeholder."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(
         rec,
@@ -255,6 +280,7 @@ def test_proxy_supplies_credentials_harness_never_sees(tmp_path, upstream):
 
 
 def test_tool_results_followed_by_a_harness_message_are_checked(tmp_path, upstream):
+    """Tool results are checked even when the harness adds a message after them."""
     rec = tmp_path / "model.jsonl"
     nudge = {
         "role": "system",
@@ -288,6 +314,7 @@ def turn(task, *replies):
 
 
 def in_parallel(*calls):
+    """Run the calls in threads started in order; return their results."""
     out = [None] * len(calls)
     threads = [
         threading.Thread(target=lambda i=i, c=c: out.__setitem__(i, c()))
@@ -302,6 +329,7 @@ def in_parallel(*calls):
 
 
 def test_parallel_conversations_replay_in_another_order(tmp_path, upstream):
+    """Overlapping conversations replay even when they arrive in another order."""
     rec = tmp_path / "model.jsonl"
     upstream.delay = 0.3  # B arrives while A is in flight
     proxy, port = start(rec, upstream)
@@ -335,6 +363,7 @@ def test_parallel_conversations_replay_in_another_order(tmp_path, upstream):
 
 
 def test_a_conversation_running_ahead_waits_for_the_other(tmp_path, upstream):
+    """A conversation ahead of its recorded turn waits for the other's request."""
     rec = tmp_path / "model.jsonl"
     upstream.delay = 0.3
     proxy, port = start(rec, upstream)
@@ -357,7 +386,8 @@ def test_a_conversation_running_ahead_waits_for_the_other(tmp_path, upstream):
 
 
 def test_answer_from_the_wrong_conversation_diverges(tmp_path, upstream):
-    """Same shape, no overlap: the assistant turns show the request belongs elsewhere."""
+    """Same shape, no overlap: the assistant turns show the request belongs
+    elsewhere."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(rec, upstream)
     r1 = call(port, turn("A"))
@@ -378,6 +408,7 @@ def test_answer_from_the_wrong_conversation_diverges(tmp_path, upstream):
 
 
 def test_settle_timeout_is_noted_and_the_replay_carries_on(tmp_path, upstream):
+    """A process that never exits is noted at the timeout, and the replay goes on."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(rec, upstream)
     proxy.processes = lambda: ["harness"]
@@ -387,11 +418,71 @@ def test_settle_timeout_is_noted_and_the_replay_carries_on(tmp_path, upstream):
 
     proxy, port = start(rec, upstream)
     proxy.processes = lambda: ["harness", "server --port 8000"]  # never exits
+    waits = []
+    proxy.wait_exits = lambda extra, left: waits.append((dict(extra), left)) or False
     proxy.settle_timeout = 0.3
     assert call(port, msgs(1)) == first
     assert proxy.settle_timeouts == [
         {"step": 0, "still_running": ["server --port 8000"]}
     ]
+    assert [extra for extra, _ in waits] == [{"server --port 8000": 1}]
+    assert 0 < waits[0][1] <= 0.3
+    proxy.httpd.shutdown()
+
+
+def test_settling_lists_processes_again_only_after_an_exit(tmp_path, upstream):
+    """The job's exit event, not a timer, is what makes the proxy look again."""
+    rec = tmp_path / "model.jsonl"
+    proxy, port = start(rec, upstream)
+    proxy.processes = lambda: ["harness"]
+    first = call(port, msgs(1))
+    proxy.httpd.shutdown()
+
+    proxy, port = start(rec, upstream)
+    running = ["harness", "sleep 1"]
+    lists = []
+    proxy.processes = lambda: lists.append(1) or list(running)
+    proxy.wait_exits = lambda extra, left: running.remove("sleep 1") or True
+    proxy.settle_timeout = 30
+    assert call(port, msgs(1)) == first
+    assert proxy.settle_timeouts == [] and len(lists) == 2
+    proxy.httpd.shutdown()
+
+
+def idle_episode(tmp_path, upstream):
+    """A recording whose only reply was recorded idle, and a proxy rebuilding it."""
+    rec = tmp_path / "model.jsonl"
+    proxy, port = start(rec, upstream)
+    proxy.idle = lambda: True
+    first = call(port, msgs(1))
+    proxy.httpd.shutdown()
+    proxy, port = start(rec, upstream)
+    checks = []
+    proxy.idle = lambda: checks.append(1) or False  # busy now
+    proxy.settle_timeout = 30
+    return proxy, port, first, checks
+
+
+def test_an_idle_wait_runs_once_with_the_time_left(tmp_path, upstream):
+    """A busy environment is waited for once, with the settle time left."""
+    proxy, port, first, checks = idle_episode(tmp_path, upstream)
+    waits = []
+    proxy.idle_wait = lambda left: waits.append(left) or True
+    assert call(port, msgs(1)) == first
+    assert proxy.settle_timeouts == [] and len(checks) == 1
+    assert len(waits) == 1 and 0 < waits[0] <= 30
+    proxy.httpd.shutdown()
+
+
+def test_without_an_idle_wait_a_busy_environment_is_noted_not_waited_for(
+    tmp_path, upstream
+):
+    """With no idle wait, a busy environment is noted at once, not waited for."""
+    proxy, port, first, checks = idle_episode(tmp_path, upstream)
+    started = time.monotonic()
+    assert call(port, msgs(1)) == first
+    assert time.monotonic() - started < 1 and len(checks) == 1
+    assert proxy.settle_timeouts == [{"step": 0, "not_idle": True}]
     proxy.httpd.shutdown()
 
 
@@ -414,6 +505,7 @@ def test_only_listed_endpoints_are_passed_through(tmp_path, upstream):
 
 
 def test_replay_is_not_charged_to_the_time_limit(tmp_path, upstream):
+    """Live time counts from the last replayed reply, not during replay."""
     rec = tmp_path / "model.jsonl"
     proxy, port = start(rec, upstream)
     proxy.start_live_clock()

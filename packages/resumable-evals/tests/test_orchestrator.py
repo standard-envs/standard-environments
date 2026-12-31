@@ -16,12 +16,14 @@ MCP = {"fake": [sys.executable, str(HERE / "fake_mcp_server.py"), "{workdir}/app
 
 
 class Upstream:
-    """Stateless scripted model: by default three steps of [incr, clock, note], then end_turn.
+    """Stateless scripted model: by default three steps of [incr, clock, note], then
+    end_turn.
 
     ``script`` gives the tools of each step instead; ``delay`` is the model's latency.
     """
 
     def __init__(self, script=None, delay=0.0):
+        """Serve the script on a free local port."""
         self.hits = 0
         self.status = 200
         self.script = script or [["incr", "clock", "note"]] * 3
@@ -29,9 +31,12 @@ class Upstream:
         up = self
 
         class H(BaseHTTPRequestHandler):
+            """The scripted Messages API."""
+
             protocol_version = "HTTP/1.1"
 
             def do_POST(self):
+                """Answer with the next step of the script, or end the turn."""
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 up.hits += 1
                 time.sleep(up.delay)
@@ -65,6 +70,7 @@ class Upstream:
                 self.wfile.write(data)
 
             def log_message(self, *a):
+                """Keep request logs off stderr."""
                 pass
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -74,6 +80,7 @@ class Upstream:
 
 @pytest.fixture
 def upstream():
+    """The scripted model, shut down after the test."""
     up = Upstream()
     yield up
     up.httpd.shutdown()
@@ -81,12 +88,14 @@ def upstream():
 
 @pytest.fixture
 def base(tmp_path):
+    """The environment's base directory, with an empty ``app_data``."""
     b = tmp_path / "base"
     (b / "app_data").mkdir(parents=True)
     return b
 
 
 def episode(tmp_path, base, upstream, **kw):
+    """An episode of the fake harness in a DirEnvironment copied from ``base``."""
     kw.setdefault("attempt_timeout", 30)
     return Episode(
         dir=tmp_path / "episode",
@@ -99,12 +108,14 @@ def episode(tmp_path, base, upstream, **kw):
 
 
 def crash_once(tmp_path, at_step):
+    """Harness env that crashes it once, partway through step ``at_step``."""
     marker = tmp_path / "crash-marker"
     marker.touch()
     return {"CRASH_MARKER": str(marker), "CRASH_AT_STEP": str(at_step)}
 
 
 def final_state(tmp_path):
+    """The notes, counter and done marker the harness left."""
     work = tmp_path / "work"
     return (
         (work / "notes.txt").read_text().splitlines(),
@@ -114,6 +125,7 @@ def final_state(tmp_path):
 
 
 def test_clean_run(tmp_path, base, upstream):
+    """An episode with no failure completes in one attempt and is not resumed."""
     meta = episode(tmp_path, base, upstream).run()
     assert (
         meta["status"] == "completed"
@@ -125,6 +137,7 @@ def test_clean_run(tmp_path, base, upstream):
 
 
 def test_crash_mid_step_rebuilds_and_resumes(tmp_path, base, upstream):
+    """A crash mid-step rebuilds and resumes, ending as an uninterrupted run would."""
     meta = episode(tmp_path, base, upstream, env=crash_once(tmp_path, at_step=1)).run()
     assert [a["outcome"] for a in meta["attempts"]] == ["failed", "completed"]
     assert (
@@ -139,6 +152,7 @@ def test_crash_mid_step_rebuilds_and_resumes(tmp_path, base, upstream):
 
 
 def test_fault_after_reply_recorded_but_not_delivered(tmp_path, base, upstream):
+    """A reply recorded but never delivered is replayed, not asked again."""
     meta = episode(tmp_path, base, upstream, fault_after_steps=2).run()
     assert meta["attempts"][0]["reason"] == "fault injected (harness) after step 2"
     assert meta["status"] == "completed" and meta["resumed_from_steps"] == [2]
@@ -147,11 +161,13 @@ def test_fault_after_reply_recorded_but_not_delivered(tmp_path, base, upstream):
 
 
 class DirtyOnRebuild(DirEnvironment):
-    """An environment that is not fresh on its second start (state leaked into app_data/)."""
+    """An environment that is not fresh on its second start (state leaked into
+    app_data/)."""
 
     starts = 0
 
     def start(self, boot_env):
+        """Start, leaking state into ``app_data`` on the second start."""
         rt = super().start(boot_env)
         work = Path(rt.workdir)
         self.starts += 1
@@ -161,6 +177,7 @@ class DirtyOnRebuild(DirEnvironment):
 
 
 def test_divergence_reruns_from_scratch(tmp_path, base, upstream):
+    """A divergence archives the recordings and reruns the episode from scratch."""
     ep = episode(tmp_path, base, upstream, env=crash_once(tmp_path, at_step=1))
     ep.environment = DirtyOnRebuild(base, tmp_path / "work")
     meta = ep.run()
@@ -183,6 +200,7 @@ def test_divergence_reruns_from_scratch(tmp_path, base, upstream):
 
 
 def test_divergence_can_end_the_episode(tmp_path, base, upstream):
+    """Without rerunning, a divergence ends the episode as diverged."""
     ep = episode(
         tmp_path,
         base,
@@ -207,7 +225,38 @@ def test_attempt_timeout_counts_as_failure(tmp_path, base, upstream):
     assert [a["reason"] for a in meta["attempts"]] == ["attempt timeout after 0.5s"] * 2
 
 
+def test_an_attempt_waits_for_events_not_a_timer(tmp_path, base, upstream, monkeypatch):
+    """While the harness runs, nothing is re-read: a 0.5 s harness is checked on its
+    exit only."""
+    ep = episode(tmp_path, base, upstream)
+    ep.harness = [sys.executable, "-c", "import time; time.sleep(0.5)"]
+    reads = []
+    real = Episode._divergence_reports
+    monkeypatch.setattr(
+        Episode, "_divergence_reports", lambda self: reads.append(1) or real(self)
+    )
+    meta = ep.run()
+    assert meta["status"] == "completed"
+    assert len(reads) <= 3  # loop entry, the harness exiting, the attempt's report
+
+
+def test_ready_runs_once_and_is_told_its_timeout(tmp_path, base, upstream):
+    """--ready blocks until ready: a command that fails is not run again."""
+    log = tmp_path / "ready.log"
+    ep = episode(tmp_path, base, upstream, max_attempts=1, ready_timeout=7)
+    ep.ready = [
+        "sh",
+        "-c",
+        f'echo "$RESUMABLE_EVALS_TIMEOUT" >> {log}; test -n "$RESUMABLE_EVALS_WAITER"; '
+        f"test $(wc -l < {log}) -ge 2",  # would pass on a second run
+    ]
+    meta = ep.run()
+    assert meta["attempts"][0]["reason"] == "environment not ready after 7s"
+    assert log.read_text().splitlines() == ["7.000"]
+
+
 def test_using_up_the_time_limit_ends_the_episode(tmp_path, base, upstream):
+    """Running out of working time ends the episode as timed out, without a retry."""
     ep = episode(tmp_path, base, upstream, max_attempts=3)
     ep.harness, ep.timeout = [sys.executable, "-c", "import time; time.sleep(30)"], 0.5
     meta = ep.run()
@@ -215,8 +264,9 @@ def test_using_up_the_time_limit_ends_the_episode(tmp_path, base, upstream):
 
 
 def test_a_resumed_episode_gets_no_extra_time(tmp_path, base):
-    """Four steps of 0.4 s against a 1.4 s limit: an uninterrupted run times out, and so does a
-    resumed one, which before had the whole limit again for its last two steps."""
+    """Four steps of 0.4 s against a 1.4 s limit: an uninterrupted run times out, and
+    so does a resumed one, which before had the whole limit again for its last two
+    steps."""
     slow = Upstream(delay=0.4)
     try:
         straight = episode(tmp_path / "a", base, slow, timeout=1.4).run()
@@ -237,8 +287,13 @@ def test_a_resumed_episode_gets_no_extra_time(tmp_path, base):
 
 
 def test_episode_json_is_saved_before_the_first_attempt(tmp_path, base, upstream):
+    """``episode.json`` is on disk before the first attempt starts."""
+
     class Broken(DirEnvironment):
+        """An environment that cannot start."""
+
         def start(self, boot_env):
+            """Fail as a lost orchestrator host would."""
             raise RuntimeError("orchestrator host lost")
 
     ep = episode(tmp_path, base, upstream)
@@ -252,6 +307,8 @@ def test_episode_json_is_saved_before_the_first_attempt(tmp_path, base, upstream
 def test_a_recording_without_live_time_is_not_resumed_under_a_time_limit(
     tmp_path, base, upstream
 ):
+    """A recording without live time cannot be held to a time limit, so it is
+    refused."""
     Recording(tmp_path / "episode" / "model.jsonl").append(
         0, "model", {"shape": {}, "body": {}}, {}, t=1.0
     )
@@ -260,12 +317,14 @@ def test_a_recording_without_live_time_is_not_resumed_under_a_time_limit(
 
 
 def test_auth_failure_stops_the_episode(tmp_path, base, upstream):
+    """An auth failure ends the episode; a rebuild cannot fix it."""
     upstream.status = 401
     meta = episode(tmp_path, base, upstream).run()
     assert meta["status"] == "auth_failed" and len(meta["attempts"]) == 1
 
 
 def test_resume_with_another_seed_is_refused(tmp_path, base, upstream):
+    """A resume with another seed is refused, since it would draw other values."""
     episode(tmp_path, base, upstream, env=crash_once(tmp_path, 1), max_attempts=1).run()
     assert json.loads((tmp_path / "episode" / "episode.json").read_text())["seed"] == 0
     with pytest.raises(ValueError, match="recorded with seed 0"):
@@ -273,6 +332,7 @@ def test_resume_with_another_seed_is_refused(tmp_path, base, upstream):
 
 
 def test_random_shim_refused_on_macos(tmp_path, base, upstream):
+    """The randomness shim is ELF only, so a macOS environment refuses it."""
     ep = episode(tmp_path, base, upstream, random_lib="/usr/local/lib/librandpin.so")
     ep.environment.platform = "darwin"
     with pytest.raises(ValueError, match="cannot run on macOS"):
@@ -280,11 +340,13 @@ def test_random_shim_refused_on_macos(tmp_path, base, upstream):
 
 
 def test_settling_needs_a_container(tmp_path, base, upstream):
+    """Settling lists the container's processes, so a directory refuses it."""
     with pytest.raises(ValueError, match="only a container"):
         episode(tmp_path, base, upstream, settle_timeout=30).run()
 
 
 def test_cli_builds_the_container_environment(tmp_path, monkeypatch):
+    """The command line builds the container environment and episode it describes."""
     from resumable_evals import orchestrator
 
     seen = {}

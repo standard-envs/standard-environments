@@ -12,6 +12,7 @@ state = Path(sys.argv[1]) / "counter"
 
 
 def call(name, args):
+    """Run tool ``name`` with ``args`` and return its MCP result."""
     if name == "incr":
         n = int(state.read_text()) if state.exists() else 0
         n += args.get("by", 1)

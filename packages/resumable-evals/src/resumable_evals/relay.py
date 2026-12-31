@@ -10,17 +10,21 @@ into the environment and names it in the harness's MCP config::
 Standard library only, Python 3.8+: it runs on whatever Python the image has.
 """
 
+import io
 import socket
 import sys
 import threading
+from typing import cast
 
 
 def main() -> int:
+    """Relay stdin and stdout to the MCP proxy at the host and port given."""
     host, port = sys.argv[1], int(sys.argv[2])
     conn = socket.create_connection((host, port))
 
     def upstream() -> None:
-        stdin = sys.stdin.buffer
+        """Copy stdin to the proxy until it closes, then close the sending side."""
+        stdin = cast(io.BufferedReader, sys.stdin.buffer)  # read1: whatever has arrived
         while True:
             data = stdin.read1(65536)
             if not data:

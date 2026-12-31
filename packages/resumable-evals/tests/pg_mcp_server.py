@@ -13,7 +13,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 
 PSQL = [
     "psql",
@@ -29,23 +28,23 @@ PSQL = [
 
 
 def sql(q):
+    """Run one statement through psql and return its output."""
     return subprocess.run(
         [*PSQL, q], capture_output=True, text=True, check=True
     ).stdout.strip()
 
 
-deadline = time.monotonic() + 60
-while subprocess.run(["pg_isready", "-h", "127.0.0.1", "-q"]).returncode != 0:
-    if time.monotonic() > deadline:
-        sys.exit("postgres did not come up")
-    time.sleep(0.2)
+if subprocess.run(["pg_isready", "-h", "127.0.0.1", "-q"]).returncode != 0:
+    sys.exit("postgres is not up: the episode's ready command waits for it")
 sql(
-    "CREATE TABLE IF NOT EXISTS events (id serial PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())"
+    "CREATE TABLE IF NOT EXISTS events (id serial PRIMARY KEY, created_at timestamptz "
+    "NOT NULL DEFAULT now())"
 )
 HIDDEN = os.environ.get("PG_HIDDEN_RANDOM") == "1"
 if HIDDEN:
     sql(
-        "CREATE TABLE IF NOT EXISTS side (id serial PRIMARY KEY, v float8 NOT NULL DEFAULT random())"
+        "CREATE TABLE IF NOT EXISTS side (id serial PRIMARY KEY, v float8 NOT NULL "
+        "DEFAULT random())"
     )
 
 for line in sys.stdin:
@@ -71,7 +70,8 @@ for line in sys.stdin:
         }
     elif method == "tools/call":
         row = sql(
-            "SET TIME ZONE 'UTC'; INSERT INTO events DEFAULT VALUES RETURNING id || ' ' || created_at"
+            "SET TIME ZONE 'UTC'; INSERT INTO events DEFAULT VALUES RETURNING id || ' "
+            "' || created_at"
         )
         if HIDDEN:
             sql("INSERT INTO side DEFAULT VALUES")

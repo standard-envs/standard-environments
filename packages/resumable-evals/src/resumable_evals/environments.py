@@ -28,7 +28,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +45,8 @@ Command = tuple[
 
 @dataclass
 class Runtime:
+    """How to reach a started environment: its paths, Python, commands and files."""
+
     workdir: str  # harness working directory, as seen inside
     model_host: str  # host name of the proxies, as seen inside
     python: list[str]  # runs Python inside
@@ -58,6 +59,8 @@ class Runtime:
 
 
 class Environment(Protocol):
+    """What the orchestrator needs of an environment: a fresh start per attempt."""
+
     proxy_bind: (
         str  # address the model proxy listens on so the environment can reach it
     )
@@ -65,7 +68,8 @@ class Environment(Protocol):
     clock: (
         Clock  # the environment's pinned clock; pins before start take effect at boot
     )
-    random_dir: str  # where the randomness shim keeps its counters, as seen inside; empty at every start
+    # where the randomness shim keeps its counters, as seen inside; empty at every start
+    random_dir: str
 
     def start(self, boot_env: dict[str, str]) -> Runtime:
         """Tear down any previous instance and bring up a fresh one from the base.
@@ -76,14 +80,17 @@ class Environment(Protocol):
         ...
 
     def stop(self) -> None:
-        """Tear down. Not called after a completed attempt: the final state stays up for grading."""
+        """Tear down. Not called after a completed attempt: the final state stays up
+        for grading."""
         ...
 
     def kill(self) -> None:
         """Make the environment fail abruptly (fault injection)."""
         ...
 
-    def alive(self) -> bool: ...
+    def alive(self) -> bool:
+        """Whether the environment is still up."""
+        ...
 
 
 @dataclass
@@ -102,11 +109,13 @@ class DirEnvironment:
     random_dir: str = field(init=False)
 
     def __post_init__(self) -> None:
+        """Place the clock, randomness and run files beside the working directory."""
         self.clock = Clock(self.workdir.with_name(self.workdir.name + ".clock"))
         self.random_dir = str(self.workdir.with_name(self.workdir.name + ".random"))
         self._files = self.workdir.with_name(self.workdir.name + ".run")
 
     def start(self, boot_env: dict[str, str]) -> Runtime:
+        """Copy ``base`` afresh to the working directory and return its runtime."""
         for d in (self.workdir, Path(self.random_dir), self._files):
             if d.exists():
                 shutil.rmtree(d)
@@ -116,6 +125,8 @@ class DirEnvironment:
         workdir = str(self.workdir)
 
         def put(name: str, content: str) -> str:
+            """Write ``content`` to the run files beside the working directory;
+            return its path."""
             (self._files / name).write_text(content)
             return str(self._files / name)
 
@@ -128,12 +139,16 @@ class DirEnvironment:
         )
 
     def stop(self) -> None:
+        """Nothing to stop: the next start replaces the directory."""
         pass  # the next start replaces it
 
     def kill(self) -> None:
-        pass  # nothing to kill: a directory cannot crash; the orchestrator kills the harness
+        """Nothing to kill: the orchestrator kills the harness itself."""
+        # nothing to kill: a directory cannot crash; the orchestrator kills the harness
+        pass
 
     def alive(self) -> bool:
+        """Whether the working directory still exists."""
         return self.workdir.exists()
 
 
@@ -172,12 +187,14 @@ class DockerEnvironment:
     random_dir: str = CONTAINER_RANDOM
 
     def __post_init__(self) -> None:
+        """Refuse mounts that outlive the container, and set up its clock."""
         check_mounts(self.run_args)
         self.clock = Clock(CONTAINER_CLOCK, self._write_clock)
         self._staged_clock: str | None = None
         self._running = False
 
     def start(self, boot_env: dict[str, str]) -> Runtime:
+        """Create and start a new container from the image; return its runtime."""
         self.stop()
         env_flags = [x for k, v in boot_env.items() for x in ("-e", f"{k}={v}")]
         _docker(
@@ -213,17 +230,16 @@ class DockerEnvironment:
             )
         finally:
             shutil.rmtree(staging)
-        _docker("start", self.name)
+        _docker("start", self.name)  # returns once the container's process runs
         self._running = True
-        deadline = time.monotonic() + 30
-        while not self.alive():
-            if time.monotonic() > deadline:
-                raise RuntimeError(
-                    f"container {self.name} did not start: {_docker('logs', self.name, check=False)}"
-                )
-            time.sleep(0.2)
+        if not self.alive():  # it exited already
+            raise RuntimeError(
+                f"container {self.name} did not start: "
+                f"{_docker('logs', self.name, check=False)}"
+            )
 
         def command(argv: list[str], env: dict[str, str]) -> Command:
+            """``docker exec`` of ``argv`` in the working directory with ``env``."""
             flags = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
             return (
                 ["docker", "exec", "-i", "-w", self.workdir, *flags, self.name, *argv],
@@ -232,6 +248,7 @@ class DockerEnvironment:
             )
 
         def put(name: str, content: str) -> str:
+            """Copy ``content`` into the container; return its path inside."""
             path = f"{os.path.dirname(CONTAINER_CLOCK)}/{name}"
             _docker("exec", "-i", self.name, "sh", "-c", f"cat > {path}", input=content)
             return path
@@ -247,6 +264,7 @@ class DockerEnvironment:
     def _write_clock(self, text: str) -> None:
         # Written inside the container (atomic rename on its own filesystem);
         # see clock.py for why not through the bind mount. Before start, staged.
+        """Write the clock inside the running container, or stage it before start."""
         self._staged_clock = text
         if not self._running:
             return
@@ -258,17 +276,22 @@ class DockerEnvironment:
                 self.name,
                 "sh",
                 "-c",
-                f"mkdir -p {d} && cat > {CONTAINER_CLOCK}.tmp && mv {CONTAINER_CLOCK}.tmp {CONTAINER_CLOCK}",
+                f"mkdir -p {d} && cat > {CONTAINER_CLOCK}.tmp && mv "
+                f"{CONTAINER_CLOCK}.tmp {CONTAINER_CLOCK}",
                 input=text,
             )
         except RuntimeError:
             if self.alive():
-                raise  # a running container whose clock cannot be pinned would drift unnoticed until a divergence
+                # a running container whose clock cannot be pinned would drift unnoticed
+                # until a divergence
+                raise
 
     def _volume(self, key: str) -> str:
+        """The Docker volume name for ``key`` in this environment."""
         return f"{self.name}-{key}"
 
     def stop(self) -> None:
+        """Remove the container, its anonymous volumes and its listed volumes."""
         _docker(
             "rm", "-f", "-v", self.name, check=False
         )  # -v: its anonymous volumes too
@@ -277,9 +300,11 @@ class DockerEnvironment:
         self._running = False
 
     def kill(self) -> None:
+        """Kill the container, as a host failure would."""
         _docker("kill", self.name, check=False)
 
     def alive(self) -> bool:
+        """Whether the container is running."""
         return (
             _docker(
                 "inspect", "-f", "{{.State.Running}}", self.name, check=False
@@ -288,7 +313,8 @@ class DockerEnvironment:
         )
 
     def exec(self, *argv: str) -> str:
-        """Run a command in the container (for grading or inspecting the final state)."""
+        """Run a command in the container (for grading or inspecting the final
+        state)."""
         return _docker("exec", "-w", self.workdir, self.name, *argv)
 
 
@@ -316,29 +342,35 @@ def check_mounts(run_args: list[str]) -> None:
             readonly = "readonly" in opts or "ro" in opts
             if kind == "volume" and source:
                 raise ValueError(
-                    f"--mount {spec}: named volume outlives the container; use DockerEnvironment.volumes"
+                    f"--mount {spec}: named volume outlives the container; use "
+                    "DockerEnvironment.volumes"
                 )
             if kind == "bind" and not readonly:
                 raise ValueError(
-                    f"--mount {spec}: writable host directory outlives the container; add readonly"
+                    f"--mount {spec}: writable host directory outlives the container; "
+                    "add readonly"
                 )
         else:
             parts = spec.split(":")
             if len(parts) == 1:
                 continue  # anonymous volume: removed with the container
-            source, opts = parts[0], parts[2].split(",") if len(parts) > 2 else []
+            source, flags = parts[0], parts[2].split(",") if len(parts) > 2 else []
             if source.startswith(("/", ".", "~")):
-                if "ro" not in opts:
+                if "ro" not in flags:
                     raise ValueError(
-                        f"-v {spec}: writable host directory outlives the container; mount it :ro"
+                        f"-v {spec}: writable host directory outlives the container; "
+                        "mount it :ro"
                     )
             else:
                 raise ValueError(
-                    f"-v {spec}: named volume outlives the container; use DockerEnvironment.volumes"
+                    f"-v {spec}: named volume outlives the container; use "
+                    "DockerEnvironment.volumes"
                 )
 
 
 def _docker(*args: str, check: bool = True, input: str | None = None) -> str:
+    """Run a ``docker`` command and return its output, raising on failure if
+    ``check``."""
     p = subprocess.run(["docker", *args], capture_output=True, text=True, input=input)
     if check and p.returncode != 0:
         raise RuntimeError(f"docker {args[0]} failed: {p.stderr.strip()}")

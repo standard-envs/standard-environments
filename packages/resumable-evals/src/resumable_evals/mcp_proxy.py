@@ -3,7 +3,8 @@
 The harness launches this instead of the MCP server, one proxy per server and
 one recording file per proxy::
 
-    python -m resumable_evals.mcp_proxy --recording ep/fs.jsonl -- fs-server --root /work
+    python -m resumable_evals.mcp_proxy --recording ep/fs.jsonl -- fs-server --root
+    /work
 
 Every message is passed through unchanged except ``tools/call``, which is
 executed one at a time in arrival order (in the original run too, so the
@@ -28,6 +29,7 @@ listener, and the real server is started inside the environment with
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import queue
@@ -35,6 +37,7 @@ import socket
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -45,15 +48,18 @@ DIVERGED_EXIT = 3
 
 
 def tool_request(params: Any) -> dict[str, Any]:
-    """What identifies a tool call: its params minus ``_meta`` (progress tokens and other per-session ids)."""
+    """What identifies a tool call: its params minus ``_meta`` (progress tokens and
+    other per-session ids)."""
     return {k: v for k, v in (params or {}).items() if k != "_meta"}
 
 
 def tool_response(msg: dict[str, Any]) -> dict[str, Any]:
+    """What a tool call's reply is checked on: its result or error."""
     return {k: msg[k] for k in ("result", "error") if k in msg}
 
 
 def _parse(line: bytes) -> dict[str, Any] | None:
+    """A JSON-RPC message as a dict, or None if the line is not one."""
     try:
         msg = json.loads(line)
     except ValueError:
@@ -62,6 +68,8 @@ def _parse(line: bytes) -> dict[str, Any] | None:
 
 
 class StdioProxy:
+    """Proxies one stdio MCP server: records tool calls, or replays and checks them."""
+
     def __init__(
         self,
         recording: Recording,
@@ -70,14 +78,19 @@ class StdioProxy:
         client_out: BinaryIO,
         env: dict[str, str] | None = None,
         cwd: str | None = None,
+        on_diverge: Callable[[], None] | None = None,
     ):
+        """Start the server; ``client_in`` and ``client_out`` are the harness's side."""
         self.recording = recording
+        self.on_diverge = on_diverge  # called once a divergence is saved
         self.cursor = RebuildCursor(recording)
         self.client_in = client_in
         self.client_out = client_out
         self.server = subprocess.Popen(
             server_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, cwd=cwd
         )
+        assert self.server.stdin is not None and self.server.stdout is not None
+        self._server_in, self._server_out = self.server.stdin, self.server.stdout
         self.diverged: Diverged | None = None
         self._tool_count = len(recording.of_kind("tool"))
         self._calls: queue.Queue[dict[str, Any] | None] = queue.Queue()
@@ -89,11 +102,14 @@ class StdioProxy:
 
     @property
     def diverged_path(self) -> Path:
+        """Where a divergence report for this recording is saved."""
         return self.recording.path.with_name(
             self.recording.path.name + ".diverged.json"
         )
 
     def run(self) -> int:
+        """Relay until the client closes or a divergence; return the server's exit
+        code."""
         for target in (self._pump_client, self._pump_server, self._dispatch):
             threading.Thread(target=target, daemon=True).start()
         self._stop.wait()
@@ -111,6 +127,7 @@ class StdioProxy:
     # -- plumbing ---------------------------------------------------------
 
     def _to_client(self, data: bytes | dict[str, Any]) -> None:
+        """Send a line or message to the harness, ignoring a client already gone."""
         if isinstance(data, dict):
             data = json.dumps(data, separators=(",", ":")).encode() + b"\n"
         with self._client_lock:
@@ -118,26 +135,28 @@ class StdioProxy:
                 self.client_out.write(data)
                 self.client_out.flush()
             except OSError:
-                pass  # client gone (harness killed); a reply already recorded is the step the design may lose
+                # client gone (harness killed); a reply already recorded is the step the
+                # design may lose
+                pass
 
     def _to_server(self, data: bytes | dict[str, Any]) -> None:
+        """Send a line or message to the server, ignoring a server already gone."""
         if isinstance(data, dict):
             data = json.dumps(data, separators=(",", ":")).encode() + b"\n"
         with self._server_lock:
             try:
-                self.server.stdin.write(data)
-                self.server.stdin.flush()
+                self._server_in.write(data)
+                self._server_in.flush()
             except (BrokenPipeError, ValueError):
                 pass  # server gone; _pump_server sees EOF and stops
 
     def _close_server_stdin(self) -> None:
-        with self._server_lock:
-            try:
-                self.server.stdin.close()
-            except OSError:
-                pass
+        """Close the server's stdin so it sees the client finish."""
+        with self._server_lock, contextlib.suppress(OSError):
+            self._server_in.close()
 
     def _pump_client(self) -> None:
+        """Queue the client's tool calls and pass its other messages straight on."""
         try:
             for line in self.client_in:
                 msg = _parse(line)
@@ -150,13 +169,16 @@ class StdioProxy:
                 else:
                     self._to_server(line)
         except OSError:
-            pass  # the client's connection was reset (the harness was killed): same as it closing
+            # the client's connection was reset (the harness was killed): same as it
+            # closing
+            pass
         self._calls.put(
             None
         )  # client closed: finish queued calls, then close the server
 
     def _pump_server(self) -> None:
-        for line in self.server.stdout:
+        """Pass the server's messages to the client, finishing the call in flight."""
+        for line in self._server_out:
             msg = _parse(line)
             call = self._inflight
             if (
@@ -177,6 +199,8 @@ class StdioProxy:
     # -- tool calls -------------------------------------------------------
 
     def _dispatch(self) -> None:
+        """Send queued tool calls one at a time, in order, each checked against the
+        recording."""
         while (call := self._calls.get()) is not None:
             try:
                 self.cursor.expect_tool(tool_request(call.get("params")))
@@ -194,6 +218,8 @@ class StdioProxy:
     def _finish_call(
         self, call: dict[str, Any], reply: dict[str, Any], line: bytes
     ) -> None:
+        """Record a live tool result, or check a replayed one, then answer the
+        client."""
         request = tool_request(call.get("params"))
         response = tool_response(reply)
         if self.cursor.next_tool_call() is not None:
@@ -208,6 +234,7 @@ class StdioProxy:
         self._to_client(line)
 
     def _diverge(self, call: dict[str, Any], d: Diverged, response: Any = None) -> None:
+        """Save the divergence report, fail the call and stop the proxy."""
         self.diverged = d
         report = {
             "seq": d.event.seq,
@@ -223,6 +250,8 @@ class StdioProxy:
             f.flush()
             os.fsync(f.fileno())
         print(f"resumable-evals: rebuild {d}", file=sys.stderr)
+        if self.on_diverge:
+            self.on_diverge()
         self._to_client(
             {
                 "jsonrpc": "2.0",
@@ -250,8 +279,11 @@ class McpListener:
         recording_path: Path,
         server: tuple[list[str], dict[str, str], str | None],
         bind: str,
+        on_diverge: Callable[[], None] | None = None,
     ):
+        """Listen on ``bind`` for the relay; the server starts once it connects."""
         self.recording_path = recording_path
+        self.on_diverge = on_diverge
         self.server = server
         self.sock = socket.create_server((bind, 0))
         self.port: int = self.sock.getsockname()[1]
@@ -262,6 +294,8 @@ class McpListener:
         threading.Thread(target=self._accept, daemon=True).start()
 
     def _accept(self) -> None:
+        """Serve the first connection; refuse later ones, which would be a second
+        client."""
         while True:
             try:
                 conn, _ = self.sock.accept()
@@ -280,11 +314,13 @@ class McpListener:
                 conn.makefile("wb"),
                 env,
                 cwd,
+                self.on_diverge,
             )
             self._serving = threading.Thread(target=self._serve, daemon=True)
             self._serving.start()
 
     def _serve(self) -> None:
+        """Run the proxy for the connection, closing it when the proxy ends."""
         assert self.proxy is not None and self._conn is not None
         try:
             self.proxy.run()
@@ -295,10 +331,8 @@ class McpListener:
         """Close the connection and wait for the proxy, so the recording is final."""
         self.sock.close()
         if self._conn is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self._conn.shutdown(socket.SHUT_RDWR)  # the proxy sees the client go
-            except OSError:
-                pass
         if self._serving is not None:
             self._serving.join(15)
             if self._serving.is_alive() and self.proxy is not None:
@@ -307,6 +341,7 @@ class McpListener:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Proxy the server given after ``--`` on this process's stdin and stdout."""
     parser = argparse.ArgumentParser(
         prog="python -m resumable_evals.mcp_proxy", description=__doc__.splitlines()[0]
     )

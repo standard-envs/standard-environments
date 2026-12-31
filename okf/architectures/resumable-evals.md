@@ -1,0 +1,83 @@
+---
+type: architecture
+title: "resumable-evals: Resume a Failed Eval Episode from Its Recording"
+description: "The workspace package that records every model and tool call of an episode and, after a failure, rebuilds a fresh environment by replaying them, waiting only on events."
+resource: "packages/resumable-evals/src/resumable_evals/orchestrator.py"
+tags:
+  - architecture
+  - resumable-evals
+  - record-replay
+  - polling
+timestamp: "2026-12-31T00:00:00Z"
+status: draft
+sources:
+  - "packages/resumable-evals/pyproject.toml"
+  - "packages/resumable-evals/README.md"
+  - "packages/resumable-evals/docs/DESIGN.md"
+  - "packages/resumable-evals/src/resumable_evals/__init__.py"
+  - "packages/resumable-evals/src/resumable_evals/__main__.py"
+  - "packages/resumable-evals/src/resumable_evals/clock.py"
+  - "packages/resumable-evals/src/resumable_evals/compare.py"
+  - "packages/resumable-evals/src/resumable_evals/environments.py"
+  - "packages/resumable-evals/src/resumable_evals/mcp_proxy.py"
+  - "packages/resumable-evals/src/resumable_evals/model_proxy.py"
+  - "packages/resumable-evals/src/resumable_evals/orchestrator.py"
+  - "packages/resumable-evals/src/resumable_evals/rebuild.py"
+  - "packages/resumable-evals/src/resumable_evals/recording.py"
+  - "packages/resumable-evals/src/resumable_evals/relay.py"
+  - "packages/resumable-evals/src/resumable_evals/waiter.py"
+  - "packages/resumable-evals/src/resumable_evals/shim/randpin.c"
+  - "packages/resumable-evals/examples/claude-code/Dockerfile"
+  - "packages/resumable-evals/examples/claude-code/counter_mcp_server.py"
+related:
+  - "okf/adrs/adr-0131-resumable-evals-package.md"
+depends_on: []
+implements:
+  - "okf/adrs/adr-0131-resumable-evals-package.md"
+supersedes: []
+stale_after: "2027-06-30"
+---
+
+# resumable-evals: Resume a Failed Eval Episode from Its Recording
+
+`packages/resumable-evals` is a uv workspace member, imported with its history from
+`Froredion/resumable-eval-envs` ([ADR-0131](../adrs/adr-0131-resumable-evals-package.md)). Nothing
+in the app, the worker or the lanes calls it yet: it runs from its own CLI, `resumable-evals`.
+Its design doc, `packages/resumable-evals/docs/DESIGN.md`, is the source of truth for record and
+rebuild semantics. This note covers how it sits in this repository and how it waits.
+
+## What it does
+
+Two proxies on the host record every model call (Anthropic Messages API) and every stdio MCP tool
+call of an episode, appending and fsyncing each one before the call returns. After a failure, the
+orchestrator starts a fresh environment (a container from the image, or a directory copy), and the
+unmodified harness fast-forwards on recorded model replies. Tool calls are re-executed and each result is
+checked against the recording. A mismatch is a divergence, saved as `<recording>.diverged.json`.
+`episode.json` tags resumed episodes so they can be reported apart.
+
+## How it waits
+
+No part of the package re-checks state on a timer (Code rule 10):
+
+- **An attempt** waits on one event, set when the harness exits, when either proxy saves a divergence
+  (`on_diverge`) and when live time starts counting (`on_live`). Between events it sleeps until the
+  nearer one-shot deadline: `--attempt-timeout`, or the time limit's remaining live time.
+- **A container's start** is checked once after `docker start`.
+- **Settling** on background jobs (Docker, `--settle-timeout`) lists the processes, then runs the waiter
+  in the environment, which blocks on the extra processes' pidfds until they exit or the settle time
+  runs out. It lists again only after that wait returns.
+- **`--ready`** runs once before the harness and must block until the services are up.
+- **`--idle`** is run once as each reply is recorded. On rebuild, where the original run was idle and
+  the check now fails, **`--idle-wait`** runs once and must block until idle; without it the rebuild
+  notes `not_idle` in `settle_timeouts` and goes on.
+
+`--ready` and `--idle-wait` get `RESUMABLE_EVALS_TIMEOUT` and `RESUMABLE_EVALS_WAITER`, the waiter's
+path inside the environment. Its `file` mode blocks until a file matches a pattern, re-reading it
+only on inotify events. The Docker tests use it to wait for Postgres's `postmaster.pid`, and for
+the queue fixture's pending count. The harness never sees the waiter's variable.
+
+## Tests
+
+`uv run pytest packages/resumable-evals` runs 77 tests; the 12 in `tests/test_docker.py` build two
+images and skip without Docker. That file averages over 5 s a test and is kept against Tests
+rule 9, as the only test of record and rebuild in a real container (ADR-0131).
