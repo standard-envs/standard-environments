@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -411,6 +412,44 @@ def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None
     return (_atif_document(agent) for agent in agents)
 
 
+_SESSION_FIELDS = (
+    ("total_prompt_tokens", "input_tokens"),
+    ("total_cached_tokens", "cached_input_tokens"),
+    ("total_completion_tokens", "output_tokens"),
+    ("total_cache_write_input_tokens", "cache_write_input_tokens"),
+)
+
+
+def _sid_key(session_id: str) -> bytes:
+    """Keep a fixed-size key for matching copied Codex rollouts."""
+    return hashlib.sha256(session_id.encode("utf-8", "surrogatepass")).digest()
+
+
+def _usage_reset(previous: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
+    """Recognize a counter drop only when no comparable cumulative count grew."""
+    dropped = False
+    for field in ("input_tokens", "output_tokens", "total_tokens"):
+        old, new = atif_count(previous, field), atif_count(current, field)
+        if old is None or new is None:
+            continue
+        if new > old:
+            return False
+        if new < old:
+            dropped = True
+    return dropped
+
+
+def _add_session_counts(
+    sealed: dict[str, int | None], latest: Mapping[str, Any]
+) -> dict[str, int | None]:
+    """Add one segment, keeping a missing counter unknown across resets."""
+    for _, field in _SESSION_FIELDS:
+        prior = sealed.get(field, 0)
+        value = atif_count(latest, field)
+        sealed[field] = None if prior is None or value is None else prior + value
+    return sealed
+
+
 def _session_metrics(
     agent_dir: TaskPath,
     paths: list[TaskPath] | None = None,
@@ -438,11 +477,21 @@ def _session_metrics(
         budget.remaining_files = 0
         return {}
     budget.remaining_files -= len(paths)
-    sessions: dict[str, dict[str, Any]] = {}
+    sessions: dict[bytes, dict[str, int | None]] = {}
+
+    def _record_session(session_id: bytes, combined: dict[str, int | None]) -> None:
+        """Keep the copy with the highest cumulative input, preferring later ties."""
+        previous = sessions.get(session_id)
+        if previous is None or (combined["input_tokens"] or 0) >= (
+            previous["input_tokens"] or 0
+        ):
+            sessions[session_id] = combined
+
     invalid_usage = budget.remaining_entries == 0
     for path in sorted(paths):
-        latest = None
-        session_id = path.name
+        latest: Mapping[str, Any] | None = None
+        file_sealed: dict[str, int | None] = {}
+        session_id = _sid_key(path.name)
         try:
             if isinstance(path, ManifestPath) and path.stat().st_size > _MAX_ATIF_BYTES:
                 invalid_usage = True
@@ -472,7 +521,14 @@ def _session_metrics(
                     if event.get("type") == "session_meta" and isinstance(
                         payload.get("id"), str
                     ):
-                        session_id = payload["id"]
+                        new_id = _sid_key(payload["id"])
+                        if new_id != session_id and latest is not None:
+                            _record_session(
+                                session_id, _add_session_counts(file_sealed, latest)
+                            )
+                            file_sealed = {}
+                            latest = None
+                        session_id = new_id
                     info = (
                         payload.get("info")
                         if payload.get("type") == "token_count"
@@ -484,37 +540,27 @@ def _session_metrics(
                         else None
                     )
                     if isinstance(usage, Mapping):
-                        latest = dict(usage)
+                        if latest is not None and _usage_reset(latest, usage):
+                            _add_session_counts(file_sealed, latest)
+                        latest = usage
         except (OSError, UnicodeDecodeError):
             invalid_usage = True
             continue
         if latest is not None:
-            previous = sessions.get(session_id)
-            if previous is None or (atif_count(latest, "input_tokens") or 0) >= (
-                atif_count(previous, "input_tokens") or 0
-            ):
-                sessions[session_id] = latest
+            _record_session(session_id, _add_session_counts(file_sealed, latest))
     if invalid_usage:
         return {}
-    totals = list(sessions.values())
     result: dict[str, Any] = {}
-    for output, source in (
-        ("total_prompt_tokens", "input_tokens"),
-        ("total_cached_tokens", "cached_input_tokens"),
-        ("total_completion_tokens", "output_tokens"),
-    ):
-        values = [atif_count(usage, source) for usage in totals]
+    for output, source in _SESSION_FIELDS:
+        values = [atif_count(usage, source) for usage in sessions.values()]
         if values and all(value is not None for value in values):
-            result[output] = metric_sum(
+            total = metric_sum(
                 [value for value in values if value is not None], count=True
             )
-    writes = [atif_count(usage, "cache_write_input_tokens") for usage in totals]
-    if writes and all(value is not None for value in writes):
-        result["extra"] = {
-            "total_cache_write_input_tokens": metric_sum(
-                [value for value in writes if value is not None], count=True
-            )
-        }
+            if source == "cache_write_input_tokens":
+                result["extra"] = {output: total}
+            else:
+                result[output] = total
     return result
 
 

@@ -696,6 +696,128 @@ async def test_codex_token_counts_are_parsed_into_usage(tmp_path: Path) -> None:
     }
 
 
+def _agy_result(tokens: int, **counts: int) -> dict:
+    """One cumulative Antigravity snapshot without its optional conversation ID."""
+    return {"event": "result", "result": {"usage": {"input_tokens": tokens, **counts}}}
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ([_agy_result(100), _agy_result(20)], 120),
+        (
+            [
+                {"event": "init", "conversation_id": "a"},
+                _agy_result(100),
+                _agy_result(80),
+                {"event": "init", "conversation_id": "a"},
+                _agy_result(120),
+                {**_agy_result(20), "conversation_id": "b"},
+                {"event": "init", "conversation_id": "a"},
+                _agy_result(10),
+            ],
+            150,
+        ),
+        (
+            [
+                {"event": "init", "conversation_id": "a"},
+                _agy_result(100),
+                {"event": "init"},
+                _agy_result(120),
+                _agy_result(20),
+            ],
+            240,
+        ),
+    ],
+    ids=["anonymous-drop", "named-replay-and-switch", "anonymous-init"],
+)
+def test_agy_cleared_sessions(
+    tmp_path: Path, events: list[dict], expected: int
+) -> None:
+    """A named replay stays cumulative and a fresh anonymous init forgets the ID."""
+    path = tmp_path / "stdout.jsonl"
+    path.write_text("\n".join(map(json.dumps, events)))
+    assert parse_usage(path) == {
+        "input_tokens": expected,
+        "cached_input_tokens": 0,
+        "output_tokens": 0,
+    }
+
+
+def test_agy_cleared_sessions_keep_partial_native_counters(tmp_path: Path) -> None:
+    """A result's ID carries into later partial updates until the next switch."""
+    first = _agy_result(90, cache_read_tokens=10, output_tokens=5)
+    first["result"]["conversation_id"] = "a"
+    last = _agy_result(17, cache_read_tokens=3, output_tokens=2)
+    last["result"]["conversation_id"] = "b"
+    update = {"event": "result", "result": {"usage": {"output_tokens": 8}}}
+    path = tmp_path / "stdout.jsonl"
+    path.write_text("\n".join(map(json.dumps, [first, update, _agy_result(80), last])))
+    stat = path.stat()
+    assert parse_usage(path, identity=(stat.st_dev, stat.st_ino)) == {
+        "input_tokens": 120,
+        "cached_input_tokens": 13,
+        "output_tokens": 10,
+    }
+
+
+def test_claude_cleared_sessions_count_cumulative_results_once(tmp_path: Path) -> None:
+    """Named repeats count cache reads and writes once in the prompt total."""
+    first = {"type": "result", "session_id": "a"}
+    events = [
+        {**first, "usage": {"input_tokens": 80, "cache_read_input_tokens": 10}},
+        {**first, "usage": {"input_tokens": 85, "cache_creation_input_tokens": 5}},
+        {**first, "usage": {"input_tokens": 80, "output_tokens": 0}},
+        {**first, "usage": None},
+        {"type": "result", "session_id": "b", "usage": {"input_tokens": 20}},
+        {"type": "result", "usage": {"output_tokens": 4}},
+        {"type": "result", "usage": {"output_tokens": 3}},
+    ]
+    path = tmp_path / "stdout.jsonl"
+    path.write_text("\n".join(map(json.dumps, events)))
+    assert parse_usage(path) == {
+        "input_tokens": 120,
+        "cached_input_tokens": 10,
+        "cache_write_input_tokens": 5,
+        "output_tokens": 7,
+    }
+
+
+@pytest.mark.parametrize("provider", ["agy", "claude"])
+def test_cleared_sessions_bound_stdout_memory(tmp_path: Path, provider: str) -> None:
+    """Long IDs and anonymous resets contribute counts without retaining history."""
+    import tracemalloc
+
+    path = tmp_path / "stdout.jsonl"
+    with path.open("w") as stream:
+        for index in range(100):
+            sid = str(index).zfill(64 * 1024)
+            for tokens in (80, 100):
+                if provider == "agy":
+                    event = _agy_result(tokens)
+                    event["result"]["conversation_id"] = sid
+                else:
+                    event = {
+                        "type": "result",
+                        "session_id": sid,
+                        "usage": {"input_tokens": tokens},
+                    }
+                print(json.dumps(event), file=stream)
+        if provider == "agy":
+            print(json.dumps({"event": "init"}), file=stream)
+            for tokens in range(500, -1, -1):
+                print(json.dumps(_agy_result(tokens)), file=stream)
+    tracemalloc.start()
+    try:
+        usage = parse_usage(path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * 1024 * 1024
+    assert usage is not None
+    assert usage["input_tokens"] == (135_250 if provider == "agy" else 10_000)
+
+
 def test_a_stream_without_usage_records_none(tmp_path: Path) -> None:
     """A CLI that printed no `turn.completed` usage leaves usage unset."""
     events = tmp_path / "events.jsonl"

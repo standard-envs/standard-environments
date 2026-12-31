@@ -410,6 +410,93 @@ def _token_count(input_tokens):
     }
 
 
+def _rollout(path, events):
+    """Write session metadata and cumulative usage in one Codex rollout."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as stream:
+        for item in events:
+            if isinstance(item, str):
+                event = {"type": "session_meta", "payload": {"id": item}}
+            else:
+                event = _token_count(item["input_tokens"])
+                event["payload"]["info"]["total_token_usage"].update(item)
+            print(json.dumps(event), file=stream)
+
+
+@pytest.mark.parametrize("resumed_first", [True, False])
+def test_copied_cleared_sessions_keep_one_combined_snapshot(tmp_path, resumed_first):
+    """Copied resets count once, regardless of which file holds the longer resume."""
+    _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})
+    for name, end in enumerate((30, 20) if resumed_first else (20, 30)):
+        _rollout(
+            tmp_path / f"agent/sessions/{name}.jsonl",
+            [
+                "same",
+                {"input_tokens": 100, "cached_input_tokens": 10, "output_tokens": 9},
+                "same",
+                {"input_tokens": end, "cached_input_tokens": 4, "output_tokens": 2},
+            ],
+        )
+    assert results.collect_atif_final_metrics(tmp_path) == {
+        "total_prompt_tokens": 130,
+        "total_cached_tokens": 14,
+        "total_completion_tokens": 11,
+    }
+
+
+def test_cleared_sessions_fold_before_id_change_and_preserve_unknowns(tmp_path):
+    """A reset before an ID change contributes once, with incomplete cache coverage."""
+    _rollout(
+        tmp_path / "agent/sessions/run.jsonl",
+        [
+            "a",
+            {"input_tokens": 90, "output_tokens": 5, "cache_write_input_tokens": 1},
+            {"input_tokens": 100, "output_tokens": 4, "cache_write_input_tokens": 2},
+            {
+                "input_tokens": 20,
+                "cached_input_tokens": 3,
+                "cache_write_input_tokens": 1,
+            },
+            "b",
+            {
+                "input_tokens": 30,
+                "cached_input_tokens": 5,
+                "cache_write_input_tokens": 0,
+            },
+        ],
+    )
+    assert results._session_metrics(tmp_path / "agent") == {
+        "total_prompt_tokens": 150,
+        "total_completion_tokens": 10,
+        "extra": {"total_cache_write_input_tokens": 3},
+    }
+
+
+@pytest.mark.parametrize("many_files", [False, True])
+def test_cleared_sessions_bound_rollout_memory(tmp_path, many_files):
+    """Reset history and long session identifiers stay within the tracing budget."""
+    import tracemalloc
+
+    agent = tmp_path / "agent"
+    pairs = [{"input_tokens": 100}, {"input_tokens": 20}] * (1 if many_files else 100)
+    for index in range(100 if many_files else 1):
+        _rollout(
+            agent / f"sessions/{index}.jsonl",
+            [str(index).zfill(64 * 1024), *pairs],
+        )
+    tracemalloc.start()
+    try:
+        usage = results._session_metrics(agent)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * 1024 * 1024
+    assert usage == {
+        "total_prompt_tokens": 12_000 if many_files else 10_020,
+        "total_completion_tokens": 600 if many_files else 303,
+    }
+
+
 def test_sessions_together_over_the_file_bound_are_all_counted(tmp_path, monkeypatch):
     """Session files are read one at a time, so they have no total to run out of."""
     _write(tmp_path / "agent/trajectory.json", {"agent": {"name": "codex"}})

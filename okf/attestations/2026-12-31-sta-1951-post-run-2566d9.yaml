@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T00:35:22.171574Z"
+  kind: reread
+  status: pass
+  method: "Checked the new paragraphs against parse_usage, agy_counters, agy_usage, claude_usage, _session_metrics and its reset and copy helpers. Read the related usage passages, leaving the rest of both notes unchecked."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T00:35:22.171574Z"
+  kind: reread
+  status: pass
+  method: "Checked the new paragraphs against parse_usage, agy_counters, agy_usage, claude_usage, _session_metrics and its reset and copy helpers. Read the related usage passages, leaving the rest of both notes unchecked."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T00:35:24.692681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for parse_usage, _session_metrics, session_usage, retained_agent_metadata, conversation_id, token_count and total_token_usage. Checked the Task QA shared stream passage. Did not reread the remaining text."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T00:35:24.692681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for parse_usage, _session_metrics, session_usage, retained_agent_metadata, conversation_id, token_count and total_token_usage. Checked the Task QA shared stream passage. Did not reread the remaining text."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T00:35:24.692681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for parse_usage, _session_metrics, session_usage, retained_agent_metadata, conversation_id, token_count and total_token_usage. Checked the Task QA shared stream passage. Did not reread the remaining text."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T00:35:24.692681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for parse_usage, _session_metrics, session_usage, retained_agent_metadata, conversation_id, token_count and total_token_usage. Checked the Task QA shared stream passage. Did not reread the remaining text."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T00:35:24.692681Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for parse_usage, _session_metrics, session_usage, retained_agent_metadata, conversation_id, token_count and total_token_usage. Checked the Task QA shared stream passage. Did not reread the remaining text."
