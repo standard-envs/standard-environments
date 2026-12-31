@@ -568,8 +568,8 @@ divides by the task's configured step count, and a step with no verifier result 
 verifier failed, or it never ran because the chain stopped on a fatal failure, a refused step or
 `min_reward`. A chain that passes 2 of 8 steps and stops used to record 1.0 and now records 0.25,
 so a multi-step score with such a stop reads lower than before. Harbor's regrade uses the same
-function. GE reads Harbor's trial and step rewards as written (`reward_dimensions.py`) and
-computes no multi-step mean, so a trial stored under an earlier pin keeps the reward it was
+function. GE reads Harbor's trial and step rewards as written (`reward_dimensions.py`), less a team grader's
+[declared seat scores](#seat-scores-and-seat-use), and computes no multi-step mean, so a trial stored under an earlier pin keeps the reward it was
 graded with until it is regraded ([harbor-fork-chain.md](harbor-fork-chain.md)). Since
 `harbor-patches#129` (Harbor pin `41ce858c`, 2026-12-07), `EgressPolicyFatalError` clears
 `verifier_result` and aborts remaining steps while leaving earlier `step_results` rewards intact;
@@ -1367,8 +1367,8 @@ so classification, reward summaries and benchmark totals do not move.
 Admin bulk purge admits only failed and cancelled jobs with no graded trial;
 these purged runs never held a classified result (`okf/architectures/run-submission.md`).
 
-Owner-selected deletion separately removes the selected terminal run's reward and
-criterion rows, including successful runs, while retaining trial identities, spend
+Owner-selected deletion separately removes the selected terminal run's reward,
+criterion and seat-grade rows, including successful runs, while retaining trial identities, spend
 and audit tombstones. Active regrades, retained replacement trials, pending
 analyses, recoverable group results and public canonical scores prevent deletion; a
 retained regrade selected in the same deletion is purged first instead.
@@ -3160,6 +3160,42 @@ checks the original run. A replay without authoritative seat evidence can reuse 
 These checks govern team usage, cost and member writes. History import reads a matched version's
 roster for a team attempt without a parent.
 The repeated-name rule in `storable_criterion_rows` still requires `team-harness`.
+
+### Seat scores and seat use
+
+A team grader can give each seat its own score in `reward.json`. [ADR-0111](../adrs/adr-0111-team-agent-analytics.md)
+has the keys and the rules for a task with steps. When a reward map has the `seat_scores_v1` key, `team_rewards`
+(`ge_cli_core/harbor/seat_scores.py`) leaves that key and the seat keys out of the team's dimensions, so they
+are never a `trial_rewards` row, a main score, an imported criterion or a point. A map without the key keeps every
+dimension, one named `seat_scores/...` included.
+
+Ingest stores the seats under the grading trial's own id (`store_seat_grades` in `services/seat_grades.py`) whenever
+the record decides the grade. It deletes that trial's report, then writes what this record declares:
+
+| Report `status` | When | Seat rows |
+| --- | --- | --- |
+| no report | The record declares nothing, or the trial was cancelled | none |
+| `ok` | The declaration follows the contract | One for each seat scored or marked not used |
+| `unavailable` | The grade is not `complete`, the seats are not known, or a step gives no usable declaration | none |
+| `malformed` | The declaration breaks the contract | none |
+
+The declaration never changes the team's own grade. A seat the grader leaves out has no row. A replay without a grade of its own keeps
+the stored rows. A regrade is checked against the run's seats and takes no seat score from the grade
+before it. When a replacement fails after it was graded, `_fail_one_attempt` deletes its seat rows and marks its
+report `unavailable`. The refusal repair (`soft_refusal_backfill`) deletes the report. `attempt_outcome_backfill`
+does not bring seat scores back. The rules are the same on every lane.
+
+`trial_team_members.activity_state` says whether a seat did any work, from the run's own records (`seat_use` in
+`team_evidence.py`), and `activity_provenance` lists the reasons:
+
+- `used`: the hub counted calls or tokens for it, its trace or record has steps, it sent a message, or it is a script that was
+  launched and exited.
+- `not_used`: the launcher says it never started, its start failed or it was given no work, and no record leaves that in doubt.
+- `unknown`: anything else. A launched seat with no work on record is `unknown` when the hub's call count is missing,
+  as it is for a `PlainTeam` run, which writes no `usage.json`.
+
+Over a task with steps, work in one step makes the seat `used`. It is `not_used` only when each step that ran an agent
+says so. The grader's not-used marker is stored apart from this state, and neither changes the other.
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).

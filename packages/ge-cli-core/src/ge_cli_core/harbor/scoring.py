@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ge_cli_core.harbor.seat_scores import team_rewards
+
 
 class NoMainScore(ValueError):
     """A reward map with no unambiguous headline score.
@@ -26,6 +28,7 @@ def main_score(rewards: Mapping[str, float]) -> float:
     rather than guessing which dimension the gate should judge the task on --
     guessing would make the gate's verdict depend on dictionary order.
     """
+    rewards = team_rewards(rewards)
     if "reward" in rewards:
         return float(rewards["reward"])
     if len(rewards) == 1:

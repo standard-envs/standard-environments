@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:41:18.702322Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the storage paragraph against parse_seat_scores, _seat_keys, _seat_name and _number in ge_cli_core/harbor/seat_scores.py, store_seat_grades, and Harbor's _parse_reward_json and _aggregate_step_rewards at the installed pin. The rest of the note was not re-read."
+  details: "States the seat_scores_v1 keys a grader writes, what makes them malformed, and how a task with steps is read; ingest now fills the tables."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:41:20.855361Z"
+  kind: reread
+  status: pass
+  method: "Read the new section Seat scores and seat use, the as-written sentence and the owner-deletion sentence against team_rewards and parse_seat_scores, store_seat_grades and withdraw_seat_grades, ingest_trial_result's call, _fail_one_attempt, soft_refusal_backfill._repair, delete_owned_runs, and seat_use, _merged_use and _merge_steps in team_evidence.py. That PlainTeam writes no usage.json is taken from the comment in _merge_steps; the harness package was not read. Searched attempt_outcome_backfill for a write to grade_status or the seat tables and found none. The rest of the note was not re-read."
+  details: "Adds how seat scores are stored, replaced and withdrawn, and the used, not_used and unknown states of a seat."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:41:22.982703Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against collect_reward_dimensions and historical_aggregate_payload, which both drop declared seat keys through team_rewards. The rest of the note was not re-read."
+  details: "Shared dimension collection leaves out a team grader's declared seat scores."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:41:26.041066Z"
+  kind: reread
+  status: pass
+  method: "Read the new table row against seat_use in team_evidence.py and the comment in _merge_steps that PlainTeam writes no usage file; the harness package was not read. The rest of the note was not re-read."
+  details: "Adds where to see whether a member did any work."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:41:29.483009Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against store_seat_grades, which keys each report by the grading trial, and _scrub_team_member_rows, which writes activity_state on the run's member rows. The rest of the note was not re-read."
+  details: "Seat scores are a grade fact and seat use is a run fact."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:41:33.179601Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against history_score, which drops declared seat keys through team_rewards before it counts points. The rest of the note was not re-read."
+  details: "Declared seat scores contribute no points."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T00:42:58.161349Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md changed one sentence. Searched the note for reward dimension, seat, team_rewards, dimension, lifecycle_status and trial_team_members: the three hits are about gateway keys and deployment names. The rest of the note was not read."
+  details: "No text needed: the note does not describe reward dimensions or seat rows."

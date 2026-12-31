@@ -532,7 +532,8 @@ A completed trial with an agent error whose reward Harbor's error policy table c
 exhausted budget such as `AgentTimeoutError`, or a refusal such as `AgentSafetyRefusalError`;
 since issue 1863 never `NonZeroAgentExitCodeError`, which import status marks `failed`)
 remains eligible when Harbor produced finite, successful grades, including aggregate errors superseded by the exact root or
-namespaced step score. Shared dimension collection preserves duplicate and unnamed
+namespaced step score. Shared dimension collection leaves out a team grader's declared
+[seat scores](run-outcome-classification.md#seat-scores-and-seat-use), preserves duplicate and unnamed
 step namespaces and refuses malformed, conflicting or nonfinite step rewards, and returns no
 dimensions (voiding any prior step rewards and clearing stored `TrialReward` rows on ingest) when
 `EgressPolicyFatalError` appears on the trial or any `step_results` entry. This applies to real-agent and paired analyzer imports,

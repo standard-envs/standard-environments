@@ -32,7 +32,9 @@ regrade had graded it.
 2. **Grade facts come from the counted grading.** Reward, rubric criteria and judge are read from
    the grading marked counted for the run. `trial_grades(run_trial_id, grade_trial_id, counted)`
    and `trial_outcomes.root_trial_id` are the grade map; a Replace regrade adds a grading and
-   moves `counted`, and leaves the run's facts where they are.
+   moves `counted`, and leaves the run's facts where they are. A team grader's score for each seat is a
+   grade fact, stored under the grading trial's id. Whether a seat did any work is a run fact, stored on its
+   `trial_team_members` row ([ADR-0111](adr-0111-team-agent-analytics.md)).
 3. **The level that ran is a run fact.** For a team, use the [run's seat levels](adr-0063-team-evaluations.md).
    A single agent that named no level records the level its CLI's
    log states (a regrade's source trial's log first), else the default its route froze at submission

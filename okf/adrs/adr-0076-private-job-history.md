@@ -150,7 +150,7 @@ unresolved versions and attempts whose lock names no task digest stay out of
 comparisons. A control still counts as a graded trial in
 its owner's counts, as a hosted control does (decided 2026-12-22, STA-1077). A regraded original stays listed: its run
 row names its trial in `imported.trial_id` after the regrade empties `trial_ids`. Unit dimensions contribute one
-point each. A weighted rubric contributes the sum of earned criterion points.
+point each, and a team grader's declared [seat scores](adr-0111-team-agent-analytics.md) contribute none. A weighted rubric contributes the sum of earned criterion points.
 An explicit verifier total counts once. Client-supplied grades never enter
 public rankings. The importer counts a trial as incomplete if a metadata
 file exceeds Harbor’s existing verifier details read limit. The raw files

@@ -233,6 +233,7 @@ from ge_api.services.retained_metrics import (
     estimate_retained_cost,
 )
 from ge_api.services.runs import runs_team
+from ge_api.services.seat_grades import store_seat_grades
 from ge_api.services.trial_policy import (
     agent_step_count,
     recorded_agent,
@@ -3792,6 +3793,14 @@ async def ingest_trial_result(
             scrub=scrub,
         )
 
+    if grade_authoritative:
+        await store_seat_grades(
+            session,
+            trial_id,
+            {} if evidence.authority == "absent" else reward_source,
+            grade_status=grade_status,
+            roster={seat["seat_name"] for seat in facts},
+        )
     if write_members and (authoritative or rows):
         await _ingest_team_members(session, trial_id, rows)
 
@@ -4450,6 +4459,8 @@ def _scrub_team_member_rows(
                 "cost_usd": member.cost_usd,
                 "unpriced_requests": member.unpriced_requests,
                 "trace_digest": _credential_free(_digest(member.trace_digest), scrub),
+                "activity_state": member.activity_state,
+                "activity_provenance": member.activity_provenance,
             }
         )
     return rows
