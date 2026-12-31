@@ -47,7 +47,7 @@ function count(value: number | null): string {
 function seatVerdict(seat: SeatScore | undefined) {
   if (seat?.notUsed) return <Chip tone="neutral">not used</Chip>;
   if (seat?.score !== undefined) return <span className="font-mono">{seat.score.toFixed(2)}</span>;
-  return <span aria-label={seat ? "Ungraded" : "Unavailable"} className="text-muted">—</span>;
+  return <span role="img" aria-label={seat ? "Ungraded" : "Unavailable"} className="text-muted">—</span>;
 }
 
 /** What a seat shows as its score, with a mark when the grader disagrees with the run. */

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 
 import { trialWireSchema } from "@/data/client";
@@ -39,8 +39,8 @@ it("shows a zero as a score and an idle seat as not used, and calls a seat ungra
   const cell = (seat: string) => screen.getByText(seat).closest("tr")!.children[column];
   expect(["lead", "worker", "fixed", "kept", "lowered", "logged", "imported"].map((seat) => cell(seat).textContent))
     .toEqual(["0.00", "0.63", "not used", "not usedconflict", "—conflict", "—", "—"]);
-  /** What a screen reader hears for one seat's dash. */
-  const label = (seat: string) => cell(seat).querySelector("[aria-label]")?.getAttribute("aria-label");
-  expect(["lowered", "logged", "imported"].map(label)).toEqual(["Ungraded", "Ungraded", "Unavailable"]);
+  // A label on a plain span has no role to name, so the dash is found by its role.
+  for (const [seat, name] of [["lowered", "Ungraded"], ["logged", "Ungraded"], ["imported", "Unavailable"]])
+    expect(within(cell(seat) as HTMLElement).getByRole("img", { name })).toHaveTextContent("—");
   expect(screen.getAllByText("conflict")[0]).toHaveClass("text-warn");
 });
