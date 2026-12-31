@@ -1,0 +1,48 @@
+- note: "okf/adrs/adr-0130-task-mcp-search-projection.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:39:03.249460Z"
+  kind: reread
+  status: pass
+  method: "Read the projection migration, extractor, write path, backfill, CLI and both final notes against their code. The importer atomically projects named MCPs and the CLI commits UUID-ordered batches."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:39:03.249460Z"
+  kind: reread
+  status: pass
+  method: "Read the projection migration, extractor, write path, backfill, CLI and both final notes against their code. The importer atomically projects named MCPs and the CLI commits UUID-ordered batches."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:39:10.404954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for task_search_mcps, named MCP, the task-metadata-documents link and the ORM registry source. Read the matching references and registry export diff. The rest of each note was not reread."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:39:10.404954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for task_search_mcps, named MCP, the task-metadata-documents link and the ORM registry source. Read the matching references and registry export diff. The rest of each note was not reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:39:10.404954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for task_search_mcps, named MCP, the task-metadata-documents link and the ORM registry source. Read the matching references and registry export diff. The rest of each note was not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:39:10.404954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for task_search_mcps, named MCP, the task-metadata-documents link and the ORM registry source. Read the matching references and registry export diff. The rest of each note was not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:39:10.404954Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the five notes for task_search_mcps, named MCP, the task-metadata-documents link and the ORM registry source. Read the matching references and registry export diff. The rest of each note was not reread."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "codex/sta-1347-zero-mcps"
+  at: "2026-12-31T05:51:08.782409Z"
+  kind: reread
+  status: pass
+  method: "Reread the operator instructions after the review fix. The parser requires a batch size and the backfill handler requires it to be positive before opening a session."

@@ -297,6 +297,7 @@ from ge_api.services.soft_refusal_backfill import backfill_soft_refusals
 from ge_api.services.storage_sync import sync_storage
 from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
+from ge_api.services.task_search_mcps import backfill_task_search_mcps
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
@@ -901,6 +902,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--generator",
         default=None,
         help="Generator JSON for records that carry none.",
+    )
+
+    task_search_mcps = sub.add_parser(
+        "task-search-mcps-backfill",
+        help="Backfill named MCPs from stored task metadata.",
+    )
+    task_search_mcps.add_argument(
+        "--batch-size",
+        type=int,
+        required=True,
+        help="Metadata documents per transaction.",
     )
 
     restore_layered = sub.add_parser(
@@ -4705,6 +4717,17 @@ async def _run_task_metadata_import(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+async def _run_task_search_mcps_backfill(args: argparse.Namespace) -> int:
+    """Refresh the sparse projection and report how many documents were scanned."""
+    if args.batch_size <= 0:
+        print("error: --batch-size must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        scanned = await backfill_task_search_mcps(session, batch_size=args.batch_size)
+    print(json.dumps({"scanned": scanned}))
+    return 0
+
+
 async def _run_restore_layered(args: argparse.Namespace) -> int:
     settings = get_settings()
     async with session_scope() as session:
@@ -6296,6 +6319,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_public_scores_import(args)
         if args.command == "task-metadata-import":
             return await _run_task_metadata_import(args)
+        if args.command == "task-search-mcps-backfill":
+            return await _run_task_search_mcps_backfill(args)
         if args.command == "search-metrics":
             return await _run_search_metrics(args)
         if args.command == "restore-layered":

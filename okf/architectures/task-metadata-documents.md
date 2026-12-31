@@ -12,9 +12,12 @@ sources:
 covers:
   - "services/api/src/ge_api/db/tables/task_metadata.py"
   - "services/api/src/ge_api/services/task_metadata_import.py"
+  - "services/api/src/ge_api/services/task_search_mcps.py"
   - "services/api/migrations/versions/20261106_task_metadata_documents.py"
   - "services/api/migrations/versions/20261108_task_metadata_search_text.py"
+  - "services/api/migrations/versions/20261231_task_search_mcps.py"
   - "services/api/tests/test_task_metadata_import.py"
+  - "services/api/tests/test_task_search_mcps.py"
 related:
   - "okf/architectures/prepared-display-reads.md"
   - "okf/runbooks/controlled-taxonomy-rollout.md"
@@ -90,3 +93,19 @@ Run it like the taxonomy rollout: from a merged checkout, dry run first. The
 command reads task bundles from the configured object storage, outside any
 database transaction: each batch's lookup ends before its bundles are read, and
 a dry run commits nothing and leaves nothing open.
+
+## Named MCP servers
+
+The metadata importer commits `task_search_mcps` alongside each inserted or changed
+document. Each row has the task UUID, exact digest and non-empty array of names from
+`mcp.servers[*].name`. The Search v2 extractor strips surrounding whitespace and
+deduplicates names in document order. A replacement with no names removes the
+projection row. Deleting a task cascades to its document and its MCP row.
+
+After deploying the updated importer and finishing any imports started by the
+previous version, run `ge-ingest task-search-mcps-backfill --batch-size N` to project existing
+documents. The command locks and commits one task UUID-ordered batch at a time.
+`N` is the document count per transaction and must be positive.
+The JSON result reports how many documents the command scanned. Run the
+command again after interruption. It scans from the beginning and leaves equal
+projection rows untouched.

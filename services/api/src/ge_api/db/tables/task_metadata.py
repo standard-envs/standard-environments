@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
@@ -86,3 +86,22 @@ class TaskMetadataDocument(Base):
     # `updated_at` comes first: the next line rebinds the helper's name in this class.
     updated_at: Mapped[datetime] = created_at()
     created_at: Mapped[datetime] = created_at()
+
+
+class TaskSearchMcp(Base):
+    """Names of MCP servers stored for one exact task version."""
+
+    __tablename__ = "task_search_mcps"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("task_id", "digest"),
+            ("tasks.task_id", "tasks.digest"),
+            name="fk_task_search_mcps_task",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("cardinality(names) > 0", name="names_nonempty"),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text)
+    names: Mapped[list[str]] = mapped_column(ARRAY(sa.Text))
