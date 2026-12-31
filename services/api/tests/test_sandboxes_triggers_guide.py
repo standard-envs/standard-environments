@@ -48,6 +48,9 @@ def test_sandbox_guide_explains_connect_and_reported_ports():
     for phrase in ("Connect", "ssh://SANDBOX_ID.sandbox", "new address", "same name"):
         assert phrase in connect
     assert ports.index("reported") < ports.index("Port in the sandbox")
+    assert (
+        "For another port, enter a number from 1 to 65535 except 7070 and 7071" in ports
+    )
     for phrase in (
         "name",
         "forwarding command",
