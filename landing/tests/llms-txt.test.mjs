@@ -49,6 +49,15 @@ test("renderLlmsTxt lists setup once and renders public guide entries dynamicall
   assert.doesNotMatch(text, /settings-admin|settings-billing-organizations|settings-people-usage|se push.*private history|llms-full\.txt/i);
 });
 
+/** Checks that the summary separates team rankings from optional individual scores. */
+test("renderLlmsTxt describes individual seat scores", () => {
+  const text = renderLlmsTxt(BASE_INPUT);
+  assert.match(text, /Team graders can optionally declare individual seat scores alongside the team's net reward/);
+  assert.match(text, /The trial's Team table and Analyze's Member Breakdown and By Role show seat scores/);
+  assert.match(text, /Inactive seats show not used, and all-inactive aggregates show not used rather than 0/);
+  assert.match(text, /Leaderboards rank teams by net score, not individual agents/);
+});
+
 /** Checks that benchmarkCount null or undefined omits the catalog count line completely. */
 test("renderLlmsTxt omits the benchmark count line when unavailable", () => {
   const text = renderLlmsTxt({ ...BASE_INPUT, benchmarkCount: null });

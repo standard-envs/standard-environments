@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1952-s5"
+  at: "2026-12-31T12:52:30.418047Z"
+  kind: reread
+  status: pass
+  method: "Read ADR decision against llms.ts, llms.txt.ts, public-docs.ts, wrangler.jsonc and deploy-landing.yml; the change adds feature summary text without changing renderer or deployment behavior."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1952-s5"
+  at: "2026-12-31T12:52:35.960861Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched main-vm.md for landing and llms; read its build-time llms summary and compared llms.txt.ts and llms.ts. Did not reread the rest of the runbook."
