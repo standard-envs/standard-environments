@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +27,7 @@ from ge_api.services import (
     user_roles,
     visibility,
 )
+from ge_api.services.cli_run_artifacts import DatasetRunInventory
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -324,8 +325,14 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
     monkeypatch.setattr(cli_run_import, "prelock_trial_identities", AsyncMock())
     monkeypatch.setattr(cli_run_import, "_ingest_run", AsyncMock())
     monkeypatch.setattr(cli_run_import, "_ingest_analysis", AsyncMock())
+    monkeypatch.setattr(cli_run_import, "_recorded_snapshots", AsyncMock())
     monkeypatch.setattr(
-        cli_run_import, "_preserve_artifacts", AsyncMock(return_value=False)
+        cli_run_import,
+        "_store_planned_evidence",
+        AsyncMock(return_value={item.run_job_id: None, item.analysis_job_id: None}),
+    )
+    monkeypatch.setattr(
+        cli_run_import, "_attach_artifacts", AsyncMock(return_value=False)
     )
     monkeypatch.setattr(cli_run_import, "_candidate_payload", lambda _: {})
     monkeypatch.setattr(
@@ -347,8 +354,8 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
 
     session = SimpleNamespace(begin_nested=nested)
     await cli_run_import.apply_cli_run_import(
-        session,  # type: ignore[arg-type]
-        SimpleNamespace(),  # type: ignore[arg-type]
+        lambda: nullcontext(session),  # type: ignore[arg-type]
+        DatasetRunInventory("example/benchmark", "accepted-run", ()),
         Principal(user_id="u1", role=Role.ADMIN),
         storage=Mock(),
         private_storage=Mock(),

@@ -9,9 +9,11 @@ import logging
 import math
 import tarfile
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
@@ -707,7 +709,9 @@ async def _plan(
     inventory: DatasetRunInventory,
     *,
     evidence_policy: EvidencePolicy | None = None,
+    check_sources: bool = True,
 ) -> tuple[list[_PlannedTrial], int, UUID | None, tuple[CliRunImportIssue, ...]]:
+    """Resolve each trial's writes; *check_sources* also re-reads its files on disk."""
     evidence_policy = _resolve_evidence_policy(inventory, evidence_policy)
     if (
         inventory.existing_publication_evidence
@@ -760,7 +764,7 @@ async def _plan(
         source
         for artifact in trials
         for source in (artifact, artifact.analysis)
-        if _batch_pre_upload_validation(source) is not None
+        if check_sources and _batch_pre_upload_validation(source) is not None
     )
     planned: list[_PlannedTrial] = []
     already_present = 0
@@ -770,8 +774,9 @@ async def _plan(
             raise CliRunImportConflict("source trial identity disagrees with payload")
         if artifact.analysis.target_trial_name != artifact.trial_name:
             raise CliRunImportConflict("analyzer target mismatch")
-        _validate_typed_call_source(artifact, validate_batch=False)
-        _validate_typed_call_source(artifact.analysis, validate_batch=False)
+        if check_sources:
+            _validate_typed_call_source(artifact, validate_batch=False)
+            _validate_typed_call_source(artifact.analysis, validate_batch=False)
         analysis_payload = _candidate_payload(artifact.analysis)
         if (
             _payload_uuid(analysis_payload, "id")
@@ -1397,14 +1402,49 @@ async def _recover_snapshot_files(
     }
 
 
-async def _preserve_artifacts(
-    session: AsyncSession,
+@dataclass(frozen=True, slots=True)
+class _RecordedSnapshot:
+    """What a job's row named before the upload; empty for a job not yet imported."""
+
+    output_dir: str | None = None
+    projection: dict | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredEvidence:
+    """One uploaded snapshot, with the recorded one it may replace."""
+
+    stored: StoredCliTrialArtifacts
+    recorded: _RecordedSnapshot
+    previous_snapshot_files: dict[str, str] | None
+
+
+async def _recorded_snapshots(
+    session: AsyncSession, planned: list[_PlannedTrial]
+) -> dict[UUID, _RecordedSnapshot]:
+    """The snapshot each planned job's row names now, by job ID."""
+    recorded: dict[UUID, _RecordedSnapshot] = {}
+    for item in planned:
+        for job_id in (item.run_job_id, item.analysis_job_id):
+            job = await session.get(JobSubmission, job_id)
+            recorded[job_id] = (
+                _RecordedSnapshot()
+                if job is None
+                else _RecordedSnapshot(
+                    job.output_dir, (job.harbor_job_config or {}).get(PROJECTION_KEY)
+                )
+            )
+    return recorded
+
+
+async def _store_artifacts(
     *,
     job_id: UUID,
     trial_id: UUID,
     trial_name: str,
     source_job_dir: Path,
     source_trial_dir: Path,
+    recorded: _RecordedSnapshot,
     evidence_policy: EvidencePolicy = "full",
     private_storage: ObjectStorage | None = None,
     evidence_role: EvidenceRole | None = None,
@@ -1420,15 +1460,11 @@ async def _preserve_artifacts(
     snapshot_root: Path,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
-) -> bool:
-    """Store an imported trial's evidence and record its snapshot."""
-    job = await session.get(JobSubmission, job_id)
-    trial = await session.get(Trial, trial_id)
-    if job is None or trial is None:
-        raise CliRunImportConflict("projected artifact owner is incomplete")
+) -> _StoredEvidence:
+    """Upload one trial's evidence; it takes no session, so none can be held open."""
     try:
         previous_snapshot_files = await _recover_snapshot_files(
-            job.output_dir, storage=storage
+            recorded.output_dir, storage=storage
         )
         stored = await store_cli_trial_artifacts(
             storage,
@@ -1448,36 +1484,12 @@ async def _preserve_artifacts(
             expected_job_digest=expected_job_digest,
             expected_trajectory_digest=expected_trajectory_digest,
             before_upload=before_upload,
-            expected_projection=(job.harbor_job_config or {}).get(PROJECTION_KEY)
+            expected_projection=recorded.projection
             if evidence_policy != "full"
             else None,
             max_snapshot_bytes=max_snapshot_bytes,
             max_snapshot_files=max_snapshot_files,
         )
-        if evidence_policy != "full":
-            metadata = {
-                "policy": evidence_policy,
-                "role": evidence_role,
-                "private_snapshot_digest": stored.private_snapshot_digest,
-                "private_storage_scope": stored.private_storage_scope,
-                "public_snapshot_digest": stored.snapshot_digest,
-            }
-            previous = (job.harbor_job_config or {}).get(PROJECTION_KEY)
-            if isinstance(previous, dict) and "private_storage_scope" not in previous:
-                metadata.pop("private_storage_scope")
-            if previous is not None and previous != metadata:
-                raise CliRunImportConflict(
-                    "historical evidence projection provenance changed"
-                )
-        changed = attach_stored_cli_artifacts(
-            job,
-            trial,
-            stored,
-            previous_snapshot_files=previous_snapshot_files,
-        )
-        if evidence_policy != "full" and previous is None:
-            job.harbor_job_config = {**job.harbor_job_config, PROJECTION_KEY: metadata}
-            changed = True
     except CliRunImportConflict:
         raise
     except (
@@ -1491,12 +1503,107 @@ async def _preserve_artifacts(
         raise CliRunArtifactError(
             f"artifact preservation failed for trial {trial_id}: {exc}"
         ) from exc
+    return _StoredEvidence(stored, recorded, previous_snapshot_files)
+
+
+async def _attach_artifacts(
+    session: AsyncSession,
+    *,
+    job_id: UUID,
+    trial_id: UUID,
+    evidence: _StoredEvidence,
+    evidence_role: EvidenceRole | None = None,
+) -> bool:
+    """Record an uploaded snapshot on its projected job and trial rows."""
+    job = await session.get(JobSubmission, job_id)
+    trial = await session.get(Trial, trial_id)
+    if job is None or trial is None:
+        raise CliRunImportConflict("projected artifact owner is incomplete")
+    stored = evidence.stored
+    if stored.evidence_policy != "full":
+        metadata = {
+            "policy": stored.evidence_policy,
+            "role": evidence_role,
+            "private_snapshot_digest": stored.private_snapshot_digest,
+            "private_storage_scope": stored.private_storage_scope,
+            "public_snapshot_digest": stored.snapshot_digest,
+        }
+        previous = (job.harbor_job_config or {}).get(PROJECTION_KEY)
+        if isinstance(previous, dict) and "private_storage_scope" not in previous:
+            metadata.pop("private_storage_scope")
+        if previous is not None and previous != metadata:
+            raise CliRunImportConflict(
+                "historical evidence projection provenance changed"
+            )
+    # The recovered files describe only the snapshot the row named before the upload.
+    # A row another importer wrote meanwhile keeps its snapshot, and different evidence
+    # is a conflict: test_run_imported_by_another_importer_during_the_upload.
+    unmoved = job.output_dir == evidence.recorded.output_dir
+    changed = attach_stored_cli_artifacts(
+        job,
+        trial,
+        stored,
+        previous_snapshot_files=evidence.previous_snapshot_files if unmoved else None,
+    )
+    if stored.evidence_policy != "full" and previous is None:
+        job.harbor_job_config = {**job.harbor_job_config, PROJECTION_KEY: metadata}
+        changed = True
     await session.flush()
     return changed
 
 
+async def _store_planned_evidence(
+    planned: list[_PlannedTrial],
+    recorded: dict[UUID, _RecordedSnapshot],
+    **options: Any,
+) -> dict[UUID, _StoredEvidence]:
+    """Upload every planned run's and analysis's evidence, by projected job ID."""
+    evidence: dict[UUID, _StoredEvidence] = {}
+    for item in planned:
+        run, analysis = item.artifact, item.artifact.analysis
+        evidence[item.run_job_id] = await _store_artifacts(
+            job_id=item.run_job_id,
+            trial_id=run.source_trial_id,
+            trial_name=run.trial_name,
+            source_job_dir=run.source_job_dir,
+            source_trial_dir=run.source_trial_dir,
+            recorded=recorded[item.run_job_id],
+            evidence_policy=item.evidence_policy,
+            evidence_role="real_agent",
+            expected_trial_digest=run.trial_digest,
+            expected_job_digest=run.job_digest,
+            expected_trajectory_digest=_validate_typed_call_source(
+                run, validate_batch=False
+            ),
+            before_upload=_batch_pre_upload_validation(run),
+            agent_name=_safe_job_config(_candidate_payload(run))["agents"][0]["name"],
+            **options,
+        )
+        evidence[item.analysis_job_id] = await _store_artifacts(
+            job_id=item.analysis_job_id,
+            trial_id=analysis.source_analysis_trial_id,
+            trial_name=str(_candidate_payload(analysis).get("trial_name") or ""),
+            source_job_dir=analysis.source_job_dir,
+            source_trial_dir=analysis.source_trial_dir,
+            recorded=recorded[item.analysis_job_id],
+            evidence_policy=item.evidence_policy,
+            evidence_role="analysis",
+            expected_trial_digest=analysis.trial_digest,
+            expected_job_digest=analysis.job_digest,
+            expected_trajectory_digest=_validate_typed_call_source(
+                analysis, validate_batch=False
+            ),
+            before_upload=_batch_pre_upload_validation(analysis),
+            analysis_report=analysis.report,
+            source_analysis_report_path=analysis.source_report_path,
+            expected_analysis_report_digest=analysis.report_digest,
+            **options,
+        )
+    return evidence
+
+
 async def apply_cli_run_import(
-    session: AsyncSession,
+    sessions: Callable[[], AbstractAsyncContextManager[AsyncSession]],
     inventory: DatasetRunInventory,
     principal: Principal,
     *,
@@ -1508,11 +1615,57 @@ async def apply_cli_run_import(
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     model_catalogs: ModelCatalogService | None = None,
 ) -> CliRunImportReport:
-    """Apply one dataset atomically inside a caller-owned transaction."""
+    """Plan one dataset, upload its evidence with no session open, then write its rows
+    in one transaction that *sessions* commits or rolls back."""
     evidence_policy = _resolve_evidence_policy(inventory, evidence_policy)
-    planned, already_present, publication_dataset_id, skipped = await _plan(
-        session, inventory, evidence_policy=evidence_policy
+    async with sessions() as session:
+        planned, _, publication_dataset_id, _ = await _plan(
+            session, inventory, evidence_policy=evidence_policy
+        )
+        recorded = await _recorded_snapshots(session, planned)
+    evidence = await _store_planned_evidence(
+        planned,
+        recorded,
+        private_storage=private_storage,
+        storage=storage,
+        snapshot_root=snapshot_root,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_snapshot_files=max_snapshot_files,
     )
+    async with sessions() as session:
+        return await _write_cli_run_import(
+            session,
+            # A publication made during the upload must not move the planned runs.
+            replace(inventory, publication_dataset_id=publication_dataset_id),
+            principal,
+            evidence,
+            evidence_policy=evidence_policy,
+            model_catalogs=model_catalogs,
+        )
+
+
+async def _write_cli_run_import(
+    session: AsyncSession,
+    inventory: DatasetRunInventory,
+    principal: Principal,
+    evidence: dict[UUID, _StoredEvidence],
+    *,
+    evidence_policy: EvidencePolicy,
+    model_catalogs: ModelCatalogService | None,
+) -> CliRunImportReport:
+    """Write one dataset's rows from uploaded evidence, planned again as rows may
+    have changed during the upload."""
+    planned, already_present, publication_dataset_id, skipped = await _plan(
+        session, inventory, evidence_policy=evidence_policy, check_sources=False
+    )
+    if any(
+        job_id not in evidence
+        for item in planned
+        for job_id in (item.run_job_id, item.analysis_job_id)
+    ):
+        raise CliRunImportConflict(
+            "the import plan changed during the upload; run the import again"
+        )
     created_runs = 0
     created_analyses = 0
     artifact_snapshots_attached = 0
@@ -1537,29 +1690,12 @@ async def apply_cli_run_import(
             else:
                 await _ingest_run(session, item, model_catalogs, catalog_cache)
             artifact_snapshots_attached += int(
-                await _preserve_artifacts(
+                await _attach_artifacts(
                     session,
                     job_id=item.run_job_id,
                     trial_id=item.artifact.source_trial_id,
-                    trial_name=item.artifact.trial_name,
-                    source_job_dir=item.artifact.source_job_dir,
-                    source_trial_dir=item.artifact.source_trial_dir,
-                    evidence_policy=evidence_policy,
-                    private_storage=private_storage,
+                    evidence=evidence[item.run_job_id],
                     evidence_role="real_agent",
-                    expected_trial_digest=item.artifact.trial_digest,
-                    expected_job_digest=item.artifact.job_digest,
-                    expected_trajectory_digest=_validate_typed_call_source(
-                        item.artifact, validate_batch=False
-                    ),
-                    before_upload=_batch_pre_upload_validation(item.artifact),
-                    agent_name=_safe_job_config(_candidate_payload(item.artifact))[
-                        "agents"
-                    ][0]["name"],
-                    storage=storage,
-                    snapshot_root=snapshot_root,
-                    max_snapshot_bytes=max_snapshot_bytes,
-                    max_snapshot_files=max_snapshot_files,
                 )
             )
             if not item.analysis_exists:
@@ -1568,32 +1704,12 @@ async def apply_cli_run_import(
             else:
                 await _ingest_analysis(session, item)
             artifact_snapshots_attached += int(
-                await _preserve_artifacts(
+                await _attach_artifacts(
                     session,
                     job_id=item.analysis_job_id,
                     trial_id=item.artifact.analysis.source_analysis_trial_id,
-                    trial_name=str(
-                        _candidate_payload(item.artifact.analysis).get("trial_name")
-                        or ""
-                    ),
-                    source_job_dir=item.artifact.analysis.source_job_dir,
-                    source_trial_dir=item.artifact.analysis.source_trial_dir,
-                    evidence_policy=evidence_policy,
-                    private_storage=private_storage,
+                    evidence=evidence[item.analysis_job_id],
                     evidence_role="analysis",
-                    expected_trial_digest=item.artifact.analysis.trial_digest,
-                    expected_job_digest=item.artifact.analysis.job_digest,
-                    expected_trajectory_digest=_validate_typed_call_source(
-                        item.artifact.analysis, validate_batch=False
-                    ),
-                    before_upload=_batch_pre_upload_validation(item.artifact.analysis),
-                    analysis_report=item.artifact.analysis.report,
-                    source_analysis_report_path=item.artifact.analysis.source_report_path,
-                    expected_analysis_report_digest=item.artifact.analysis.report_digest,
-                    storage=storage,
-                    snapshot_root=snapshot_root,
-                    max_snapshot_bytes=max_snapshot_bytes,
-                    max_snapshot_files=max_snapshot_files,
                 )
             )
     if planned:

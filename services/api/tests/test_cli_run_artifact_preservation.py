@@ -19,13 +19,17 @@ from ge_api.services.cli_run_artifacts import _artifact_digest
 from ge_api.services.cli_run_import import (
     CliRunArtifactError,
     CliRunImportConflict,
-    _preserve_artifacts,
+    _attach_artifacts,
+    _RecordedSnapshot,
     _recover_snapshot_files,
+    _store_artifacts,
+    _StoredEvidence,
     attach_stored_cli_artifacts,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.layer_manifest import (
+    decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
     tree_entries,
@@ -174,13 +178,15 @@ async def _preserve_protected_artifacts(
     snapshot_root: Path,
 ) -> bool:
     """Run protected retention through the mocked database and storage ports."""
-    return await _preserve_artifacts(
-        cast(AsyncSession, session),
+    evidence = await _store_artifacts(
         job_id=job.job_id,
         trial_id=trial.trial_id,
         trial_name=trial.trial_name,
         source_job_dir=source_job_dir,
         source_trial_dir=source_trial_dir,
+        recorded=_RecordedSnapshot(
+            job.output_dir, job.harbor_job_config.get(PROJECTION_KEY)
+        ),
         evidence_policy="numeric-grading-v1",
         evidence_role="real_agent",
         agent_name="codex",
@@ -188,6 +194,13 @@ async def _preserve_protected_artifacts(
         expected_job_digest=expected_job_digest,
         storage=storage,
         snapshot_root=snapshot_root,
+    )
+    return await _attach_artifacts(
+        cast(AsyncSession, session),
+        job_id=job.job_id,
+        trial_id=trial.trial_id,
+        evidence=evidence,
+        evidence_role="real_agent",
     )
 
 
@@ -298,30 +311,37 @@ async def test_snapshot_manifest_decode_failure_returns_no_baseline(
 async def test_artifact_preservation_refuses_an_incomplete_projected_owner(
     tmp_path: Path, missing_owner: str
 ) -> None:
-    """A missing projected row prevents artifact storage and row flushing."""
+    """A missing projected row refuses the stored snapshot before any row flush."""
     job, trial = _artifact_owner_rows()
     session = _TransientArtifactSession(
         job if missing_owner != "job" else None,
         trial if missing_owner != "trial" else None,
     )
-    storage = _ManifestOnlyStorage(tmp_path / "objects")
+    source_job, source_trial, *_ = _protected_source_tree(tmp_path)
+    evidence = await _store_artifacts(
+        job_id=job.job_id,
+        trial_id=trial.trial_id,
+        trial_name=trial.trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+        recorded=_RecordedSnapshot(),
+        storage=_ManifestOnlyStorage(tmp_path / "objects"),
+        snapshot_root=tmp_path / "cache",
+    )
 
     with pytest.raises(
         CliRunImportConflict, match="projected artifact owner is incomplete"
     ):
-        await _preserve_artifacts(
+        await _attach_artifacts(
             cast(AsyncSession, session),
             job_id=job.job_id,
             trial_id=trial.trial_id,
-            trial_name=trial.trial_name,
-            source_job_dir=tmp_path / "not-read-job",
-            source_trial_dir=tmp_path / "not-read-trial",
-            storage=storage,
-            snapshot_root=tmp_path / "cache",
+            evidence=evidence,
         )
 
     assert session.flush_count == 0
-    assert storage.manifests == {}
+    assert job.output_dir is None
+    assert trial.artifacts_digest is None
 
 
 @pytest.mark.asyncio
@@ -454,17 +474,23 @@ async def test_full_artifact_replay_refuses_source_file_drift(tmp_path: Path) ->
 
     async def preserve() -> bool:
         """Store and attach the current full-evidence snapshot."""
-        return await _preserve_artifacts(
-            cast(AsyncSession, session),
+        evidence = await _store_artifacts(
             job_id=job.job_id,
             trial_id=trial.trial_id,
             trial_name=trial.trial_name,
             source_job_dir=source_job,
             source_trial_dir=source_trial,
+            recorded=_RecordedSnapshot(job.output_dir),
             expected_trial_digest=trial_digest,
             expected_job_digest=job_digest,
             storage=storage,
             snapshot_root=tmp_path / "cache",
+        )
+        return await _attach_artifacts(
+            cast(AsyncSession, session),
+            job_id=job.job_id,
+            trial_id=trial.trial_id,
+            evidence=evidence,
         )
 
     assert await preserve() is True
@@ -479,3 +505,53 @@ async def test_full_artifact_replay_refuses_source_file_drift(tmp_path: Path) ->
 
     assert job.output_dir == recorded_snapshot
     assert trial.artifacts_digest == recorded_trial_digest
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved", [False, True])
+async def test_declared_repair_applies_only_to_the_snapshot_read_before_upload(
+    tmp_path: Path, moved: bool
+) -> None:
+    """A row renamed during the upload loses the repair its old files allowed."""
+    job, trial = _artifact_owner_rows()
+    session = cast(AsyncSession, _TransientArtifactSession(job, trial))
+    source_job, source_trial, *_ = _protected_source_tree(tmp_path)
+    storage = _ManifestOnlyStorage(tmp_path / "objects")
+    owner: dict[str, Any] = {"job_id": job.job_id, "trial_id": trial.trial_id}
+
+    async def store() -> _StoredEvidence:
+        """Upload the source tree against what the row names now."""
+        return await _store_artifacts(
+            **owner,
+            trial_name=trial.trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+            recorded=_RecordedSnapshot(job.output_dir),
+            storage=storage,
+            snapshot_root=tmp_path / "cache",
+        )
+
+    current = await store()
+    [details] = current.stored.historical_aggregate_details
+    entries = [
+        entry
+        for entry in decode_layer_manifest(
+            storage.manifests[current.stored.snapshot_digest]
+        )
+        if entry.path != details
+    ]
+    before_repair = storage.seed_manifest(encode_layer_manifest(entries))
+    job.output_dir = task_reference(before_repair)
+    trial.artifacts_digest = "sha256:" + "a" * 64
+    repair = await store()
+    if moved:
+        job.output_dir = task_reference("sha256:" + "b" * 64)
+    named = job.output_dir
+
+    if moved:
+        with pytest.raises(CliRunImportConflict, match="snapshot changed"):
+            await _attach_artifacts(session, **owner, evidence=repair)
+        assert job.output_dir == named
+    else:
+        assert await _attach_artifacts(session, **owner, evidence=repair) is True
+        assert job.output_dir == task_reference(repair.stored.snapshot_digest)

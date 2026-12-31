@@ -665,6 +665,20 @@ non-empty plan resolves its publication once before resolving any trials, and
 observed counts join each task-run projection to its exact import-provenance
 publication rather than counting every publication that shares the task.
 
+Apply mode imports each dataset in three steps (`apply_cli_run_import`). A first
+transaction only reads: it plans the writes and notes which snapshot each existing job
+row names. The uploads, and the reads of those earlier snapshots' manifests, then run
+with no database session open, so a long upload holds no transaction for the database's
+idle timeout to end or for a new Zero replication slot to wait on. A last transaction
+plans again against the same publication without re-reading the source files, takes the
+agent and model identity locks, writes the rows and attaches the stored snapshots. A
+failed upload is reported as `artifact_error` before any of the dataset's rows are
+written; objects already uploaded stay in the content store, and the next run reuses
+them. A run that became importable during the upload has no stored snapshot, so the
+dataset is reported as `import_conflict` and must be imported again. Ingestion can
+still fetch a provider's price list inside the last transaction, limited to 5 seconds
+and once per provider in each import.
+
 A batch lane's finished run is served from the store, with no local cache (ticket 445,
 `services/api/src/ge_api/services/run_outputs.py`), and since SN-U11 nothing of it is
 copied to the API or worker host. `job_output_reference` returns a local lane's own

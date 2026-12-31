@@ -4105,22 +4105,22 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             raise CliRunImportConflict(
                                 "CLI run import requires an admin identity"
                             )
-                        report = await apply_cli_run_import(
-                            session,
-                            dataset,
-                            persisted,
-                            storage=artifact_storage,
-                            snapshot_root=snapshot_root,
-                            model_catalogs=model_catalogs,
-                            **policy_kwargs,
-                            **private_storage_kwargs,
-                            max_snapshot_bytes=(
-                                api_settings.trial_artifact_snapshot_max_bytes
-                            ),
-                            max_snapshot_files=(
-                                api_settings.trial_artifact_snapshot_max_files
-                            ),
-                        )
+                    report = await apply_cli_run_import(
+                        session_scope,
+                        dataset,
+                        persisted,
+                        storage=artifact_storage,
+                        snapshot_root=snapshot_root,
+                        model_catalogs=model_catalogs,
+                        **policy_kwargs,
+                        **private_storage_kwargs,
+                        max_snapshot_bytes=(
+                            api_settings.trial_artifact_snapshot_max_bytes
+                        ),
+                        max_snapshot_files=(
+                            api_settings.trial_artifact_snapshot_max_files
+                        ),
+                    )
                     return report, None
                 except CliRunImportConflict as exc:
                     conflict_issue = CliRunImportIssue("import_conflict", str(exc))
