@@ -3263,9 +3263,12 @@ proxy routes. A raw model login, unrestricted proxy key or unverified saved key 
 launcher's environment disqualifies the grade. An address alone supplies no model key.
 
 Neither launcher's environment nor its gateway seats may use either judge's login,
-even for an address. A saved credential or nonempty literal under `JUDGE_ENV_*` also
-disqualifies the grade. The judge checks must establish isolation and any required judge
-funding. A separate replacement can qualify after an in-place grade if those checks pass.
+even for an address. A saved credential under `JUDGE_ENV_*` disqualifies the grade.
+In either launcher's environment, each nonempty plain value must match the name and
+value of a judge setting validated by `start_sh_judge_env` for that launch. Other text
+can carry an unrestricted key under any name. The judge checks must establish isolation
+and any required judge funding. A separate replacement can qualify after an in-place
+grade if those checks pass.
 
 The flag belongs to the grade. Round identity, judge grouping and API output omit it.
 The public scoring query, Runs grade summaries and backfill recognize recorded seats,

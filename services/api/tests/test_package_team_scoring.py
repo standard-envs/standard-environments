@@ -9,6 +9,7 @@ import pytest
 from selected_reads_support import bound
 from session_reads_support import Rows
 from sqlalchemy.ext.asyncio import AsyncSession
+from test_start_sh_grading import TOLD
 from test_team_ingest_and_rubrics import (
     FINISHED,
     _MockIngestSession,
@@ -116,6 +117,11 @@ async def _project(
             "gateway-in-place": agent_key,
             "gateway-raw": uuid4(),
             "gateway-judge-env": agent_key,
+            "gateway-plain": agent_key,
+            "gateway-empty": agent_key,
+            "gateway-selectors": agent_key,
+            "gateway-invalid-selector": agent_key,
+            "regrade-gateway-plain": agent_key,
             "regrade-gateway-in-place-source": agent_key,
             "gateway": judge,
             "regrade-gateway-original": judge,
@@ -143,6 +149,15 @@ async def _project(
         }
     if case == "gateway-judge-env":
         launch["start_sh"]["env"]["JUDGE_ENV_SETTING"] = {"value": "setting"}
+    if case in ("gateway-selectors", "gateway-invalid-selector", "gateway-plain"):
+        launch["start_sh"]["env"].update(TOLD)
+        provider = CredentialProvider.ANTHROPIC
+    if case == "gateway-invalid-selector":
+        launch["start_sh"]["env"]["REWARDKIT_MODEL"] = {"value": "fixture"}
+    if case in ("gateway-plain", "gateway-empty", "regrade-gateway-plain"):
+        launch["start_sh"]["env"]["MODEL_KEY"] = {
+            "value": "" if case == "gateway-empty" else "fixture"
+        }
     frozen = []
     if case.startswith("platform"):
         payload = _team_payload(
@@ -409,6 +424,11 @@ async def test_unrestricted_launch_keeps_private_team_score(
         ("regrade-gateway-in-place-source", True),
         ("gateway-raw", False),
         ("gateway-judge-env", False),
+        ("gateway-plain", False),
+        ("gateway-empty", True),
+        ("gateway-selectors", True),
+        ("gateway-invalid-selector", False),
+        ("regrade-gateway-plain", False),
         ("platform-proxy", True),
         ("platform-shared", False),
         ("platform-missing", False),

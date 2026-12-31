@@ -259,6 +259,11 @@ async def team_scoring(
         if (launch := package_launch(config)) is not None:
             launches[job_id] = launch
     funding, unsafe_jobs = await _package_bindings(session, launches)
+    # A launcher can read a raw login under any name. Grading also writes its
+    # validated judge settings as plain text, even when the grader runs separately.
+    selectors = {
+        key: start_sh_judge_env(launch, {}) for key, launch in launches.items()
+    }
     evidence = {}
     for job, agent in agent_jobs.items():
         if agent not in separate or job not in separate:
@@ -271,10 +276,12 @@ async def team_scoring(
             or any(
                 entry.get("credential") in judge_ids
                 or (
+                    bool(entry.get("value"))
+                    and entry["value"] != selectors[key].get(name)
+                )
+                or (
                     name.startswith(JUDGE_ENV_PREFIX)
-                    and (
-                        entry.get("credential") is not None or bool(entry.get("value"))
-                    )
+                    and entry.get("credential") is not None
                 )
                 for key in pair
                 for name, entry in (launches.get(key, {}).get("env") or {}).items()
@@ -288,7 +295,7 @@ async def team_scoring(
         )
         evidence[job] = TeamScoring(
             package_source=funding.get(agent),
-            selectors=start_sh_judge_env(launches.get(job), {}),
+            selectors=selectors.get(job, {}),
             public_models={}
             if exposed
             else _granted_models(launches.get(agent), seats.get(agent, ()), judge_ids),

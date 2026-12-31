@@ -202,3 +202,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for stored_dataset_rounds, ROUND_FIELDS and team scoring. Compared the header and public row passages with _rebuild_rounds_header, _settled_headers, public_round and the Zero schema and rounds query. Did not review the rest of Zero display sync or recheck the settlement migration."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T02:29:34.048869Z"
+  kind: reread
+  status: pass
+  method: "Compared the team scoring rules for launcher values with start_sh_grading, start_sh_judge_env, safe_job_env_selectors, team_scoring and evaluate_configuration. Did not reread unrelated sections."
