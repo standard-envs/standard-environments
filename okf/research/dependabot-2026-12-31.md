@@ -56,7 +56,8 @@ have no entry in Aikido's malware feed.
 - **jsdom 31.3** adds `matchMedia` over a fixed 1024 px screen, which put components in their narrow
   layout. The test setup removes it, as 31.0.1 had none.
 - **TypeScript 7** has no JavaScript compiler API. Three Zero tests that parse source use Microsoft's
-  `@typescript/typescript6` package instead.
+  `@typescript/typescript6` package instead. That package also takes over the `tsc` command with 6.0.3,
+  so Zero's `type-check` script names TypeScript 7's compiler by path.
 
 ## Held back
 

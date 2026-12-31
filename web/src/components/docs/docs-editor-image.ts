@@ -98,5 +98,6 @@ const imageSpec: typeof image = {
 };
 
 // BlockNote's own types cannot name the restored property, so the exported specs state it.
+// Review note (2026-12-31): the casts stand; docs-editor-images.test.tsx renders both hidden previews through BlockNote.
 export const docsEditorVideoSpec = videoSpec as unknown as BlockSpec<"video", typeof videoProps, "none">;
 export const docsEditorImageSpec = imageSpec as unknown as BlockSpec<"image", typeof imageProps, "none">;
