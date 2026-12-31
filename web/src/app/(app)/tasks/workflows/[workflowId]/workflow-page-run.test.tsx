@@ -570,7 +570,7 @@ it("shows Batch details separately for an importing run and a different run's bu
 
 it("uses neutral title and disclosure styling, uniform h-8 actions with primary Refine, tinted callouts, and right-aligned tabular grade cells", async () => {
   const counts = { outcome: 2, round: 1, finding: 3, reopen: 0, regression: 0, mistake: 0, wrong: 0 };
-  const outcomes = { counts, seats: [{ ...counts, seat: "agent3", models: ["neon"], pr_rounds: 2 }] };
+  const outcomes = { counts, seats: [{ ...counts, seat: "builder", models: ["example-model"], pr_rounds: 2 }] };
   const when = new Date(Date.now() - 3_600_000).toISOString();
   stubRefinement(detailDoc({
     lanes: [laneRecord("control-plane", { next_run: "f-enabled" })],
@@ -618,7 +618,7 @@ it("uses neutral title and disclosure styling, uniform h-8 actions with primary 
   expect(enabled.getByText("Its board could not be read.")).toHaveClass("bg-err-dim", "border-err/40");
 
   await userEvent.click(enabled.getByText("2 PRs merged · 1 review round recorded · 3 findings"));
-  const seatRow = enabled.getByRole("row", { name: /agent3/ });
+  const seatRow = enabled.getByRole("row", { name: /builder/ });
   const cells = within(seatRow).getAllByRole("cell");
   for (const numericCell of cells.slice(2)) {
     expect(numericCell).toHaveClass("tabular-nums", "text-right");
