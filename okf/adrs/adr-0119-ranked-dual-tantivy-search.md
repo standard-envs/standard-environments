@@ -125,7 +125,7 @@ matching-task count and the Task Search opened from it.
 
 Open Task Search at `/benchmarks/tasks`. Carry the Library query and filters
 into a matching-task link and scope it to that publication. Start a global
-task search when the reader supplies a keyword or a filter.
+task search when the reader supplies a filter or a keyword containing a letter or number.
 
 Rank benchmarks by the strongest eligible evidence, in this order.
 

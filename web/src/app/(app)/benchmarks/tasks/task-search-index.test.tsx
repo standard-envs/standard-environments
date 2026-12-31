@@ -66,6 +66,23 @@ it("opens without a catalog scan and searches by app alone", /** Check navigatio
   expect(location.search).toBe("?docs=benchmarks&docsBlock=benchmarks-task-search&campaign=start&app_slug=mail");
 });
 
+it.each([
+  ["...", "中文"],
+  ["___", "٣"],
+  ["\ufeff", "\ufeffmail"],
+] as const)("keeps a wordless query %j in the URL without searching", /** Wait for a Unicode letter or number. */ (empty, keyword) => {
+  const query = "?q=" + encodeURIComponent(empty);
+  mount(query);
+  expect(location.search).toBe(query);
+  expect(screen.getByRole("searchbox", { name: "Search tasks" })).toHaveValue(empty);
+  expect(api.searchTasks).not.toHaveBeenCalled();
+  act(/** Navigate to a searchable keyword. */ () => {
+    history.replaceState(null, "", "/benchmarks/tasks?q=" + encodeURIComponent(keyword));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(api.searchTasks).toHaveBeenCalledWith(expect.objectContaining({ q: keyword }), expect.anything());
+});
+
 it("cancels an uncommitted keyword on Back", /** Keep the traversed URL even after debounce fires. */ () => {
   vi.useFakeTimers();
   mount("");

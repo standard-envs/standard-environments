@@ -414,7 +414,8 @@ no advanced filter is active (or a `role="alert"` banner with Retry and
 ### Task Search
 
 The Tasks link opens `/benchmarks/tasks`. The page enables `useRankedTaskSearch`
-with a keyword, any filter or a benchmark ID. A ranked Library card with a
+with any filter, a benchmark ID or a query containing a Unicode letter or number.
+A ranked Library card with a
 positive matching-task count links to the same search scoped by `dataset_id`.
 Choosing a benchmark on a global result sets that scope. Within a scope,
 the benchmark link opens its detail page. Search all benchmarks removes the scope.

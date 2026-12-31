@@ -84,7 +84,7 @@ export function TaskSearchIndex() {
   const { identity } = useIdentity();
   const { urlState, updateUrlState, search } = useBenchmarkFilters();
   const { q, datasetId, filters } = urlState;
-  const active = Boolean(datasetId || q || hasAnySearchV2Filter(filters));
+  const active = Boolean(datasetId || /[\p{L}\p{N}]/u.test(q) || hasAnySearchV2Filter(filters));
   const ranked = useRankedTaskSearch(identity.userId, urlState, active);
   const onSelectBenchmark = datasetId ? undefined : /** Scope the current search to this publication. */ (id: string) => updateUrlState({ datasetId: id });
   useMarkContent(!active);
