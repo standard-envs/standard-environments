@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { RefinementLogs } from "./refinement-logs";
+import { RefinementLogs, useRefinementLogs } from "./refinement-logs";
 
 const workflowId = "f0000000-0000-4000-8000-000000000001";
 const selector = { round_id: "shop-web-1" };
@@ -83,4 +84,65 @@ it("renders the expanded terminal panel on bg-screen with a header bar holding R
   expect(refresh).toHaveClass("h-7", "min-h-7");
   expect(refresh.parentElement).toHaveTextContent("Refinement logs");
   expect(panel.querySelector(".max-h-96.overflow-y-auto")).not.toBeNull();
+});
+
+it.each([
+  ["FAILED", "text-err"],
+  ["SUCCEEDED", "text-ok"],
+  ["DELETION_IN_PROGRESS", "text-text"],
+] as const)("styles Cloud Batch state %s with %s", async (state, tone) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    format: 1,
+    refinement_logs: {
+      progress: [],
+      activity: [],
+      batch: { state, created_at: "2026-12-30T19:39:00Z", timestamps: {} },
+    },
+  })));
+  render(<RefinementLogs workflowId={workflowId} selector={selector} />);
+  fireEvent.click(screen.getByRole("button", { name: "Logs" }));
+  const badge = await screen.findByText(state);
+  expect(badge).toHaveClass(tone);
+  if (state === "DELETION_IN_PROGRESS") expect(badge).not.toHaveClass("text-err");
+});
+
+it("aborts an in-flight read on scope change without aborting a click started under the new scope", async () => {
+  const signals: AbortSignal[] = [];
+  const first = Promise.withResolvers<Response>();
+  const second = Promise.withResolvers<Response>();
+  const fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+    signals.push(init!.signal!);
+    return signals.length === 1 ? first.promise : second.promise;
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  /** Exercise `useRefinementLogs` across scope changes, optionally clicking before passive cleanup runs. */
+  function Harness({ resetKey, clickOnLayout = false }: { resetKey: string; clickOnLayout?: boolean }) {
+    const { trigger, panel } = useRefinementLogs(workflowId, selector, { resetKey });
+    useLayoutEffect(() => {
+      if (clickOnLayout) {
+        const btn = document.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        btn?.click();
+      }
+    }, [resetKey, clickOnLayout]);
+    return <div>{trigger}{panel}</div>;
+  }
+
+  const { rerender } = render(<Harness resetKey="run-1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Logs" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Loading logs");
+
+  // Scope changes while run-1's read is pending, and a click fires under run-2 before run-1's passive cleanup.
+  rerender(<Harness resetKey="run-2" clickOnLayout />);
+  expect(signals).toHaveLength(2);
+  expect(signals[0]!.aborted).toBe(true);
+  expect(signals[1]!.aborted).toBe(false);
+
+  await act(async () => {
+    first.resolve(Response.json({ format: 1, refinement_logs: { progress: [], activity: [{ phase: "plan", text: "Stale run-1" }] } }));
+    second.resolve(Response.json({ format: 1, refinement_logs: { progress: [], activity: [{ phase: "plan", text: "Fresh run-2" }] } }));
+  });
+  expect(screen.getByText("Fresh run-2")).toBeVisible();
+  expect(screen.queryByText("Stale run-1")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
 });

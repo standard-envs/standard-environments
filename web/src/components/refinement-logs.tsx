@@ -10,7 +10,7 @@ import { Failure } from "./workflow-refinement";
 
 /** Map a Cloud Batch state name to its semantic text tone. */
 function batchStateColor(state: string): string {
-  if (state === "FAILED" || state === "DELETION_IN_PROGRESS") return "text-err";
+  if (state === "FAILED") return "text-err";
   if (state === "SUCCEEDED") return "text-ok";
   return "text-text";
 }
@@ -67,7 +67,7 @@ export function useRefinementLogs(
   selector: RefinementLogSelector,
   { enabled = true, resetKey = "" }: { enabled?: boolean; resetKey?: string } = {},
 ) {
-  const pending = useRef<AbortController | null>(null);
+  const pending = useRef<{ scope: string; controller: AbortController } | null>(null);
   const scope = `${enabled ? "1" : "0"}:${resetKey}`;
   const [prevScope, setPrevScope] = useState(scope);
   const [view, setView] = useState<RefinementLogSnapshot | "loading" | "missing" | "failed" | null>(null);
@@ -75,19 +75,22 @@ export function useRefinementLogs(
     setPrevScope(scope);
     if (view !== null) setView(null);
   }
-  useEffect(() => () => { pending.current?.abort(); }, [scope]);
+  useEffect(() => () => {
+    if (pending.current?.scope === scope) pending.current.controller.abort();
+  }, [scope]);
+  useEffect(() => () => { pending.current?.controller.abort(); }, []);
 
   /** Ignore late replies after the owner closes or reopens Logs. */
   async function load() {
-    pending.current?.abort();
+    pending.current?.controller.abort();
     const controller = new AbortController();
-    pending.current = controller;
+    pending.current = { scope, controller };
     setView("loading");
     try {
       const logs = await readRefinementLogs(workflowId, selector, controller.signal);
-      if (!controller.signal.aborted && pending.current === controller) setView(logs);
+      if (!controller.signal.aborted && pending.current?.controller === controller) setView(logs);
     } catch (error) {
-      if (controller.signal.aborted || pending.current !== controller) return;
+      if (controller.signal.aborted || pending.current?.controller !== controller) return;
       setView(error instanceof DatasetRequestError && error.status === 404 ? "missing" : "failed");
     }
   }
@@ -95,7 +98,8 @@ export function useRefinementLogs(
   /** Open with a fresh read or forget the snapshot. */
   function toggle() {
     if (view === null) return void load();
-    pending.current?.abort();
+    pending.current?.controller.abort();
+    pending.current = null;
     setView(null);
   }
 
