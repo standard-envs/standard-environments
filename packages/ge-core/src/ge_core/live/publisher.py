@@ -9,6 +9,7 @@ import os
 import stat
 from collections.abc import Callable
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -37,6 +38,7 @@ from ge_core.live.native_tail import (
 from ge_core.live.task_log import read_task_live_log
 from ge_core.live_trajectory import (
     MAX_LIVE_STREAM_BYTES,
+    MAX_SAVED_SESSIONS,
     LiveStepBatch,
     LiveStreamFull,
     LiveStreamMeta,
@@ -740,7 +742,11 @@ def _safe_label(value: Any, scrub: Scrub) -> str | None:
     if not isinstance(value, str):
         return None
     candidate = scrub(value)
-    return candidate if len(candidate.encode()) <= _MAX_LABEL_BYTES else None
+    try:
+        size = len(candidate.encode())
+    except UnicodeEncodeError:  # a lone surrogate, which no record can hold
+        return None
+    return candidate if size <= _MAX_LABEL_BYTES else None
 
 
 def _safe_usage_state(state: dict[str, Any], scrub: Scrub) -> dict[str, Any]:
@@ -750,10 +756,11 @@ def _safe_usage_state(state: dict[str, Any], scrub: Scrub) -> dict[str, Any]:
         for k, v in state.items()
     }
     if "session_models" in state:
+        newest = islice(reversed(state["session_models"].items()), MAX_SAVED_SESSIONS)
+        # An unusable name stays as "", so no other model prices its session.
         safe["session_models"] = {
-            session: label
-            for session, model in state["session_models"].items()
-            if (label := _safe_label(model, scrub))
+            session: _safe_label(model, scrub) or ""
+            for session, model in reversed(list(newest))
         }
     return safe
 
@@ -1187,9 +1194,9 @@ def _scrub_steps(
     expected_step_id = last_step_id + 1
     for step in steps:
         try:
-            candidate = json.loads(
-                scrub(json.dumps(step, ensure_ascii=False, separators=(",", ":")))
-            )
+            text = scrub(json.dumps(step, ensure_ascii=False, separators=(",", ":")))
+            # A lone surrogate, which no record can hold, becomes "?".
+            candidate = json.loads(text.encode("utf-8", "replace"))
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             raise ValueError("scrubber returned an invalid preview step") from exc
         if (

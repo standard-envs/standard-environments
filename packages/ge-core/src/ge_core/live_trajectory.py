@@ -28,6 +28,8 @@ from ge_cli_core.native_projection_registry import valid_usage_state
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _MAX_META_BYTES = 64 * 1024
+# No more can fit in the usage state: each hashed session ID alone is 64 bytes.
+MAX_SAVED_SESSIONS = _MAX_META_BYTES // 64
 _USAGE_STATE = "usage-state.json"
 _MAX_CURSOR_BYTES = 8 * 1024
 #: Existing Harbor trial configuration budget.

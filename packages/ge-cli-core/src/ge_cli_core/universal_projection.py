@@ -517,10 +517,15 @@ class UniversalProjector:
         self.unemitted_model_name: str | None = None
         self.committed_session: str | None = None  # hashed, as named by the usage
         self.unemitted_session: str | None = None
-        # Each named session's model, replaced on a change so a checkpoint can share
-        # it; empty when no session named the current model.
+        # Each named session's model; empty when no session named the current one.
         self.session_models: dict[str, str] = {}
-        self.cursor_models = self._models()
+        # Undo for an open turn: the model and map before it, and what it changed.
+        self.renamed: dict[str, str | None] = {}
+        self.cursor_models: tuple[str | None, dict[str, str], dict[str, str | None]] = (
+            self.model_name,
+            self.session_models,
+            self.renamed,
+        )
         self.unemitted_split = False  # one turn mixes two sessions' prices
         # A replaced file's complete call, held until a record names its model.
         self.replaced_usage: dict[str, int] | None = None
@@ -574,13 +579,15 @@ class UniversalProjector:
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
         """Keep the models at the cursor even when the next turn is still pending."""
-        before = self._models()
+        self.renamed = {}
+        before = (self.model_name, self.session_models, self.renamed)
         was_pending = self.has_pending
         steps = self._project_line(line)
-        if not self.has_pending:
-            self.cursor_models = self._models()
-        elif steps or not was_pending:
+        if steps or not was_pending:
             self.cursor_models = before
+        elif self.cursor_models[1] is before[1]:
+            for session, model in self.renamed.items():
+                self.cursor_models[2].setdefault(session, model)
         return steps
 
     def _project_line(self, line: str) -> list[dict[str, Any]]:
@@ -621,14 +628,20 @@ class UniversalProjector:
         return not self.pending_unanswered_call_ids
 
     def _models(self) -> dict[str, Any]:
-        """Read the models a checkpoint saves."""
-        return dict(model_name=self.model_name, session_models=self.session_models)
+        """Copy the models at the cursor, before any turn still open."""
+        if not self.has_pending:
+            return dict(
+                model_name=self.model_name, session_models=dict(self.session_models)
+            )
+        model_name, models, renamed = self.cursor_models
+        undone = {k: v for k, v in (models | renamed).items() if v is not None}
+        return dict(model_name=model_name, session_models=undone)
 
     def export_state(self) -> dict[str, Any]:
         """Checkpoint only the usage whose records will not replay."""
         return dict(
             total_tokens=self.committed_tokens,
-            **(self.cursor_models if self.has_pending else self._models()),
+            **self._models(),
             committed_model_name=self.committed_model_name,
             committed_usage=self.committed_usage,
             committed_session=self.committed_session,
@@ -642,8 +655,7 @@ class UniversalProjector:
         """Restore the prior price and the last counters still available to price."""
         self.total_tokens = state.get("total_tokens")
         self.model_name = state.get("model_name")
-        self.session_models = state.get("session_models") or {}
-        self.cursor_models = self._models()
+        self.session_models = dict(state.get("session_models") or {})
         self.committed_model_name = state.get("committed_model_name", self.model_name)
         self.carried_cost_usd = state.get(
             "carried_cost_usd", state.get("estimated_cost_usd")
@@ -687,11 +699,9 @@ class UniversalProjector:
         self.model_name = model
         if session is None:
             self.session_models = {}
-        elif next(reversed(self.session_models.items()), None) != (session, model):
-            models = dict(self.session_models)
-            models.pop(session, None)  # the latest named goes last
-            models[session] = model
-            self.session_models = models
+        else:
+            self.renamed[session] = self.session_models.pop(session, None)
+            self.session_models[session] = model  # the latest named goes last
 
     def _learn_model(self, model: str, session: str | None) -> None:
         """Give an earlier call its model when one record names it and the session."""
@@ -929,9 +939,9 @@ class UniversalProjector:
         """Keep an event's usage for its step and add its numeric fields to the run's
         totals."""
         # Another session's model does not price a named call.
-        model = None if session and self.session_models else self.model_name
-        if session in self.session_models:
-            model = self.model_name = self.session_models[session]
+        model = self.model_name
+        if session and self.session_models:
+            model = self.session_models.get(session)
         # Two sessions in one turn price together only when complete on one model.
         mixed = bool(self.unemitted_usage) and session != self.unemitted_session
         if mixed and not (
@@ -1038,8 +1048,9 @@ class UniversalProjector:
         }
         if source == "agent" and (tool_calls or reasoning or metrics):
             step["llm_call_count"] = 1
-        if source == "agent" and self.model_name:
-            step["model_name"] = self.model_name
+        model = self.session_models.get(self.unemitted_session or "", self.model_name)
+        if source == "agent" and model:
+            step["model_name"] = model
         if reasoning:
             step["reasoning_content"] = reasoning
         if tool_calls:

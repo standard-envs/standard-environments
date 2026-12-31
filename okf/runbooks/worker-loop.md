@@ -321,8 +321,13 @@ unknown. The worker keeps each named session's model, so sessions can take
 turns. When the saved usage state would pass its 64 KiB size limit, the sessions
 whose models were named longest ago are left out, and after a restart their
 calls are unpriced until a record names their model again. A model record with
-no session name applies to every session until another record names one. Partial
-counts of two named sessions are never paired.
+no session name applies to every session until another record names one. A call
+with no session name is priced on the model named last. Partial counts of two
+named sessions are never paired.
+
+A model name over 1,024 bytes, or with half of a surrogate pair, is never saved.
+After a restart, calls of the session that named it are unpriced until a record
+names its model again. In a published step, half of a surrogate pair becomes `?`.
 
 The session ID comes from the `session` path on the harness's `EventShape`
 (Antigravity CLI). For a harness without a row it is `session_id`, `sessionId`,

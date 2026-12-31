@@ -38,7 +38,7 @@ def _valid_usage_field(key: str, value: Any) -> bool:
             )
         case "session_models":
             return isinstance(value, dict) and all(
-                model
+                model is not None
                 and _valid_usage_field("active_id", session)
                 and _valid_usage_field("model_name", model)
                 for session, model in value.items()
