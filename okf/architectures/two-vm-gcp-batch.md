@@ -1065,6 +1065,9 @@ The watcher processes every trial before reporting a local publication failure t
 the VM. Successful trials reach the relay on that tick; the failed trial retries
 without another source write. Other watcher callers retain isolated-failure results.
 The VM keeps `.ge-live/usage-state.json` local. The live relay omits it (STA-1951).
+The relay also strips the local native cursor's generation from step batches so
+readers with the earlier cursor schema can read batches after a native log truncation
+(STA-2039).
 The relay seeks to its saved byte offset in `.ge-live/steps.jsonl` under a shared lock.
 It advances past complete lines and starts at zero if the file is shorter than the offset.
 The native log readers can also resume from an explicit cursor in a Harbor step archive.

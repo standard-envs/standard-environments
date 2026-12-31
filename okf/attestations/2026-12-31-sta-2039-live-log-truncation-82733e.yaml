@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-2039"
+  at: "2026-12-31T14:34:46.428410Z"
+  kind: reread
+  status: pass
+  method: "Read the native cursor paragraph in the CLI packaging ADR and the local checkpoint paragraph in Run submission against LiveTailCursor and _usage_key. Read the replay link in the threat model, the local-generation paragraph in Two-VM Batch and the truncation paragraph in Worker loop against the local append, relay and warm/cold tail branches. The rest of the notes was not re-read."
+  details: "STA-2039 records local cursor generations on observed same-inode truncation, preserves the stale replay checks and documents the earlier relay cursor shape."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-2039"
+  at: "2026-12-31T14:34:46.428410Z"
+  kind: reread
+  status: pass
+  method: "Read the native cursor paragraph in the CLI packaging ADR and the local checkpoint paragraph in Run submission against LiveTailCursor and _usage_key. Read the replay link in the threat model, the local-generation paragraph in Two-VM Batch and the truncation paragraph in Worker loop against the local append, relay and warm/cold tail branches. The rest of the notes was not re-read."
+  details: "STA-2039 records local cursor generations on observed same-inode truncation, preserves the stale replay checks and documents the earlier relay cursor shape."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-2039"
+  at: "2026-12-31T14:34:46.428410Z"
+  kind: reread
+  status: pass
+  method: "Read the native cursor paragraph in the CLI packaging ADR and the local checkpoint paragraph in Run submission against LiveTailCursor and _usage_key. Read the replay link in the threat model, the local-generation paragraph in Two-VM Batch and the truncation paragraph in Worker loop against the local append, relay and warm/cold tail branches. The rest of the notes was not re-read."
+  details: "STA-2039 records local cursor generations on observed same-inode truncation, preserves the stale replay checks and documents the earlier relay cursor shape."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-2039"
+  at: "2026-12-31T14:34:46.428410Z"
+  kind: reread
+  status: pass
+  method: "Read the native cursor paragraph in the CLI packaging ADR and the local checkpoint paragraph in Run submission against LiveTailCursor and _usage_key. Read the replay link in the threat model, the local-generation paragraph in Two-VM Batch and the truncation paragraph in Worker loop against the local append, relay and warm/cold tail branches. The rest of the notes was not re-read."
+  details: "STA-2039 records local cursor generations on observed same-inode truncation, preserves the stale replay checks and documents the earlier relay cursor shape."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-2039"
+  at: "2026-12-31T14:34:46.428410Z"
+  kind: reread
+  status: pass
+  method: "Read the native cursor paragraph in the CLI packaging ADR and the local checkpoint paragraph in Run submission against LiveTailCursor and _usage_key. Read the replay link in the threat model, the local-generation paragraph in Two-VM Batch and the truncation paragraph in Worker loop against the local append, relay and warm/cold tail branches. The rest of the notes was not re-read."
+  details: "STA-2039 records local cursor generations on observed same-inode truncation, preserves the stale replay checks and documents the earlier relay cursor shape."

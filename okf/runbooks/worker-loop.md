@@ -284,6 +284,14 @@ In the same file, a valid `usage` record after `end` or `error` starts a fresh
 sum when it names a different `sessionId`. A late call with the same ID or
 no ID leaves the terminal total in place.
 
+If the native log on the same inode shrinks below its committed offset, the tailer
+starts at byte zero in the next cursor generation and retains the earlier usage as
+it does on replacement. If the shrink cuts bytes held in memory and the committed
+checkpoint still matches, the tailer resumes from that checkpoint. The trajectory
+writer compares cursors on the same path, device and inode. It rejects an older
+generation, a lower offset or event count within a generation, or a changed
+checkpoint at the same offset within a generation (STA-2039).
+
 If a Claude Code or Grok Build session reports a cost but has no token count,
 the worker keeps the price and publishes a null token total. A count for that
 session, including zero, can fill the gap until the next session starts.

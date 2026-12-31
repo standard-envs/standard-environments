@@ -717,6 +717,7 @@ def _batch_progress(batch: LiveStepBatch | None) -> tuple[Any, ...] | None:
     if not (
         cursor.offset
         or cursor.event_count
+        or cursor.generation
         or batch.last_step_id
         or batch.evidence_digests
     ):
@@ -728,6 +729,7 @@ def _batch_progress(batch: LiveStepBatch | None) -> tuple[Any, ...] | None:
         cursor.offset,
         cursor.checkpoint_sha256,
         cursor.event_count,
+        cursor.generation,
         batch.last_step_id,
         tuple(sorted(batch.evidence_digests.items())),
     )
