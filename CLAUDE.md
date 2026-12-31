@@ -25,6 +25,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. Actions, status and notices each get their own color, so none of them blends into the text around it.
 2. No page a visitor or user sees carries a note, caption, caveat or comment about its figures unless the principal asked for that text.
+3. Read `DESIGN.md` before any page work and put every tile in the shared `TileGrid` (`web/src/components/ui/tile-grid.tsx`).
 
 ## In-app docs
 

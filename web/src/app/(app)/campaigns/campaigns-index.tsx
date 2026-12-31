@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
+import { Tile, TileGrid } from "@/components/ui/tile-grid";
 import { LivePaused } from "@/components/campaign-board/live-paused";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
@@ -71,7 +72,7 @@ function CampaignTile({ campaign }: { campaign: Campaign }) {
   const open = Math.max(0, taskTotal - pledged);
   const score = scoreSoFar === null ? "—" : scoreSoFar.toFixed(2);
   return (
-    <article className="relative flex flex-col rounded-lg border border-border-soft bg-panel p-4 hover:border-border" aria-label={name}>
+    <Tile className="relative p-4 hover:border-border" aria-label={name}>
       <div className="flex items-start justify-between gap-3">
         <Link href={`/campaigns/${campaignId}`} className="min-w-0 text-[14px] font-semibold text-text after:absolute after:inset-0 hover:underline">
           {name}
@@ -125,7 +126,7 @@ function CampaignTile({ campaign }: { campaign: Campaign }) {
         </>
       )}
       {filling ? <p className="mt-3 font-mono text-[11px] text-muted">Fires when every task is pledged.</p> : <HistoryLine campaign={campaign} />}
-    </article>
+    </Tile>
   );
 }
 
@@ -135,9 +136,9 @@ function CampaignSection({ title, campaigns }: { title: string; campaigns: reado
   return (
     <section aria-label={title} className="mt-6">
       <h2 className="section-label mb-3">{title}</h2>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <TileGrid>
         {campaigns.map((campaign) => <CampaignTile key={campaign.campaignId} campaign={campaign} />)}
-      </div>
+      </TileGrid>
     </section>
   );
 }

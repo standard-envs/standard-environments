@@ -90,7 +90,7 @@ def _run_private_suite(
     *,
     core_uv_env: dict[str, str] | None = None,
 ) -> int:
-    """Run ruff, mypy, and pytest for the private checkout against *core_dir*."""
+    """Check the private tree against *core_dir*, with web lint when provided."""
     env = _clean_git_env()
     env["SE_CORE_DIR"] = str(core_dir)
     ruff_env = {k: v for k, v in env.items() if k != "UV_PROJECT_ENVIRONMENT"}
@@ -104,6 +104,9 @@ def _run_private_suite(
         (["uv", "run", "--project", str(core_dir), "--frozen", "mypy"], mypy_env),
         (["uv", "run", "--project", str(core_dir), "--frozen", "pytest"], core_env),
     )
+    lint_script = check_dir / "scripts/lint_hosted_web.py"
+    if lint_script.is_file():
+        commands += (([sys.executable, str(lint_script)], core_env),)
     for cmd, cmd_env in commands:
         result = subprocess.run(cmd, cwd=check_dir, env=cmd_env, check=False)
         if result.returncode != 0:

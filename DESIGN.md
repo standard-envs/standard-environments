@@ -199,7 +199,11 @@ A cool slate chrome with a single sky-blue signal, white paper for evidence, and
 
 ## Layout
 
-Pages stack full-width sections with 16px side gutters: the page header, a tab strip, then the active view. Metrics lay out as a 4-up row of stat cards above two-column chart grids (one column below `lg`). Long lists (runs, criteria, tool activity, task analyses) scroll inside a capped height rather than stretching the page. The register is dense: 12px row gaps, 20px card padding, 20px between sections.
+Stack the page header, tab strip and active view with 16px side gutters. Tables, row lists, charts and the report sheet can fill the available width. Keep forms and settings panels within 56rem (`max-w-4xl`).
+
+For a collection of cards such as triggers, benchmarks or plugins, put each `Tile` in a `TileGrid` (`web/src/components/ui/tile-grid.tsx`). Tiles sit side by side and wrap as space allows. Columns start at 20rem and shrink to fit narrower screens. A tile stays within 28rem even when it is alone. Use `expanded` to span the row while its editor is open.
+
+Metrics lay out as a 4-up row of stat cards above two-column chart grids (one column below `lg`). Long lists (runs, criteria, tool activity, task analyses) scroll inside a capped height rather than stretching the page. The register is dense: 12px row gaps, 20px card padding, 20px between sections.
 
 ## Elevation & Depth
 

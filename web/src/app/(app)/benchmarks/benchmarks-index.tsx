@@ -1,6 +1,7 @@
 "use client";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
+import { Tile, TileGrid } from "@/components/ui/tile-grid";
 import { ResultLine } from "@/components/result-line";
 import { accessFailure } from "@/lib/benchmark-query";
 
@@ -10,7 +11,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
-import { BENCHMARK_CARD_GRID, CappedChips } from "@/components/benchmark-card-parts";
+import { CappedChips } from "@/components/benchmark-card-parts";
 import {
   DERIVED_CORPUS_ID,
   knownLicense,
@@ -23,7 +24,6 @@ import {
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { cn } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 
@@ -108,7 +108,7 @@ export function BenchmarksIndex() {
             {filtered ? "No benchmarks match these filters. Try a broader keyword or clear filters." : "No published benchmarks are visible."}
           </p>
         ) : (
-          <div className={cn(BENCHMARK_CARD_GRID, "mt-5")}>
+          <TileGrid className="mt-5">
             {rows.map((benchmark) => (
               <BenchmarkCard
                 key={benchmark.id}
@@ -117,7 +117,7 @@ export function BenchmarksIndex() {
                 startHeld={startLaunching}
               />
             ))}
-          </div>
+          </TileGrid>
         )}
 
         {derived ? (
@@ -177,8 +177,8 @@ function BenchmarkCard({
     ...(benchmark.derived ? [{ id: "derived", label: "derived", tone: "warn" as const }] : []),
   ];
   return (
-    <article className="surface-card group relative flex flex-col overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
-      {/* STA-290 (2026-12-02): compact cards three across, so the title, source line and description clip;
+    <Tile className="group relative overflow-hidden transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:border-accent/55">
+      {/* STA-290 (2026-12-02): compact cards, so the title, source line and description clip;
           each keeps its full text in its title. */}
       <Link
         href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
@@ -228,6 +228,6 @@ function BenchmarkCard({
           </Button>
         </div>
       ) : null}
-    </article>
+    </Tile>
   );
 }

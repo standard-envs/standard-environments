@@ -76,7 +76,7 @@ it("lists published benchmarks with their owner, never the caller's private ones
   expect(mine).not.toHaveBeenCalled();
 });
 
-it("lays the cards out one column, two from sm and three from lg (STA-290)", async () => {
+it("wraps cards as the available space changes, keeping empty columns", async () => {
   vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
     customBenchmark({ name: "RandomBench", visibility: "public", taskCount: 254 }),
   ]);
@@ -84,7 +84,7 @@ it("lays the cards out one column, two from sm and three from lg (STA-290)", asy
   renderPage();
 
   const grid = (await screen.findByText("RandomBench")).closest("ul") as HTMLElement;
-  expect(grid).toHaveClass("grid", "sm:grid-cols-2", "lg:grid-cols-3");
+  expect(grid).toHaveClass("grid", "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]");
 });
 
 it("shows a Multiple benchmark's card as two chips and a +N that names the rest", async () => {

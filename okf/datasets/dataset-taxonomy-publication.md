@@ -149,6 +149,7 @@ covers:
   - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "web/src/components/benchmark-card-parts.tsx"
+  - "web/src/components/ui/tile-grid.tsx"
   - "web/src/components/benchmark-leaderboard.tsx"
   - "web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
@@ -176,8 +177,8 @@ implements:
 
 # Dataset Taxonomy and Publication Pipeline
 
-The benchmark index keeps “Benchmark Library” as a visually hidden heading. Its count (`N benchmarks`, `N found` under a filter) is the first item on the result line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291); the update time and Refresh now follow it only when the cards are read over the API, and a live Zero read shows the count alone. Its cards sit three across
-from the `lg` breakpoint, two from `sm`, one below (`BENCHMARK_CARD_GRID`, shared with the Community cards). A card
+The benchmark index keeps “Benchmark Library” as a visually hidden heading. Its count (`N benchmarks`, `N found` under a filter) is the first item on the result line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291); the update time and Refresh now follow it only when the cards are read over the API, and a live Zero read shows the count alone. Its cards wrap in the same `TileGrid` as Community cards.
+Each `Tile` stays within 28rem even when a filter leaves one result. A card
 keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
 Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its
 `title`. A license or derived chip wider than its share truncates, keeping its whole label in its `title`; the chips

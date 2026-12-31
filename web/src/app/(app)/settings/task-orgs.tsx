@@ -4,6 +4,7 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useState } from "react";
 
 import { UNNAMED } from "@/components/person-name";
+import { Tile, TileGrid } from "@/components/ui/tile-grid";
 import { Button } from "@/components/ui/button";
 import type { Org } from "@/data/orgs-client";
 import { useOrgChanges, useOrgs } from "@/data/orgs-hooks";
@@ -119,9 +120,11 @@ export function TaskOrgs() {
             org&apos;s name, or leave the org out to publish under your own user ID.
           </p>
         ) : null}
-        {orgs.data?.orgs.map((org) => (
-          <OrgCard key={org.name} org={org} githubOrganizations={orgs.data?.githubOrganizations ?? []} changes={changes} />
-        ))}
+        <TileGrid>
+          {orgs.data?.orgs.map((org) => (
+            <OrgCard key={org.name} org={org} githubOrganizations={orgs.data?.githubOrganizations ?? []} changes={changes} />
+          ))}
+        </TileGrid>
       </section>
 
       {failure ? <p role="alert" className="font-mono text-[11px] text-err">{failure}</p> : null}
@@ -145,7 +148,7 @@ function OrgCard({
   const owner = org.role === "owner";
 
   return (
-    <article className="surface-card space-y-3 p-4" aria-label={`Org ${org.name}`}>
+    <Tile className="gap-3 p-4" aria-label={`Org ${org.name}`}>
       <header className="flex flex-wrap items-baseline gap-3">
         <h2 className="text-[13px] font-medium">{org.displayName ?? org.name}</h2>
         <code className="text-[11.5px] text-muted">{org.name}</code>
@@ -216,6 +219,6 @@ function OrgCard({
           </label>
         </div>
       ) : null}
-    </article>
+    </Tile>
   );
 }

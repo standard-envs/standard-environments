@@ -8,7 +8,8 @@ import {
   canDeleteBenchmark,
   useBenchmarkDeletion,
 } from "@/components/benchmark-delete";
-import { BENCHMARK_CARD_GRID, CappedChips } from "@/components/benchmark-card-parts";
+import { Tile, TileGrid } from "@/components/ui/tile-grid";
+import { CappedChips } from "@/components/benchmark-card-parts";
 import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -17,7 +18,6 @@ import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { opensCampaign } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
-import { cn } from "@/lib/utils";
 
 /** Registry labels by key, so a card shows words rather than keys. */
 export function useTaxonomyLabels(): (key: string) => string {
@@ -50,7 +50,7 @@ export function CustomBenchmarkCards({
   return (
     <>
       {benchmarks.length > 0 ? (
-      <ul className={cn(BENCHMARK_CARD_GRID, "p-3")}>
+      <TileGrid as="ul" className="p-3">
         {benchmarks.map((benchmark) => (
           <BenchmarkCard
             key={benchmark.benchmarkId}
@@ -65,7 +65,7 @@ export function CustomBenchmarkCards({
             }
           />
         ))}
-      </ul>
+      </TileGrid>
       ) : null}
       {[...leftovers]
         .filter(([id]) => !listed.has(id))
@@ -106,13 +106,12 @@ function BenchmarkCard({
     ...benchmark.capabilityKeys.map((key) => ({ id: `capability:${key}`, label: label(key), tone: "taxonomy" as const })),
   ];
   return (
-    <li className="relative flex flex-col gap-1">
-      <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-border-soft bg-panel transition-all hover:-translate-y-px hover:border-accent/45">
-      {/* STA-290 (2026-12-02): compact cards three across, so the title and description clip;
+    <Tile as="li" className="relative border border-border-soft transition-colors hover:border-accent/45">
+      {/* STA-290 (2026-12-02): compact cards, so the title and description clip;
           each keeps its full text in its title. */}
       <Link
         href={`/benchmarks/custom/${benchmark.benchmarkId}`}
-        className="flex flex-1 flex-col gap-1 px-3 py-2.5 pr-10 hover:bg-elev"
+        className="flex flex-1 flex-col gap-1 rounded-[inherit] px-3 py-2.5 pr-10 hover:bg-elev"
       >
         <span className="flex items-center gap-2">
           <span className="min-w-0 line-clamp-2 break-words text-[13px] font-medium" title={benchmark.name}>{benchmark.name}</span>
@@ -146,7 +145,6 @@ function BenchmarkCard({
           </Button>
         </div>
       ) : null}
-      </div>
       {mayShare || mayDelete ? (
         <span className="absolute right-1.5 top-1.5">
           <RowMenu
@@ -187,6 +185,6 @@ function BenchmarkCard({
           {removal.error}
         </span>
       ) : null}
-    </li>
+    </Tile>
   );
 }

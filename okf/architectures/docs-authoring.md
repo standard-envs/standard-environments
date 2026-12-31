@@ -117,6 +117,7 @@ import finishes saves nothing but still counts toward the storage limits.
 Both benchmark guides describe Download training data. The public guide requires write access. The custom guide limits the action to owners of editable benchmarks. Both cover task scope, reuse rights, exclusions, SFT and DPO records, review and local downloads.
 
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+The Benchmarks and Custom benchmarks guides describe how cards wrap to fit the available space.
 Its Labels section says when to pick Robotics & Embodied AI and when Engineering (STA-1079).
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 Its Ranked search API section explains filters, task drill-down, paging and error recovery

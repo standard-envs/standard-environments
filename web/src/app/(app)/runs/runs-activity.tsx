@@ -128,6 +128,7 @@ export function RunsActivity({
           <FourRowScroll label="In-progress benchmarks" rowSelector=":scope > div > [data-active-benchmark]">
           <div className="grid gap-2">
           {groups.map((group) => (
+            // eslint-disable-next-line tiles/tile-card -- Each benchmark groups task and run rows in the scrolling list.
             <div
               key={group.key}
               data-active-benchmark

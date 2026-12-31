@@ -18,6 +18,9 @@ sources:
   - "scripts/repo_scans.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
+  - "scripts/test_hosted_pair.py"
+  - "web/eslint.config.mjs"
+  - "web/eslint-rules/tile-card.mjs"
   - "scripts/terraform_roots.py"
   - "scripts/compile_graph.py"
   - "scripts/run_zero_tests.py"
@@ -310,9 +313,15 @@ Setup checks the pnpm version in the parser package, the same directory its inst
 forms; a clean result is not proof that a file has no polling.
 
 
+## Tile layout
+
+For changed application TSX files under `web/src/`, ESLint reports `tiles/tile-card` on repeated card surfaces such as a mapped `div` with `surface-card`. Use `Tile` inside `TileGrid` as described in `DESIGN.md`. The rule follows local components and render helpers. A plain `div` defined in another file can escape detection. The rule checks card markup and does not verify the ancestry of a `Tile`.
+
 ## Hosted pair handoff
 
 After the public verification gate passes, `.githooks/pre-push` checks whether `$repo_root/.hosted/.git` and `scripts/test_hosted_pair.py` exist; when `.hosted/` is absent, standalone public pushes behave as before. The handoff runs only from a checkout that has `.hosted/`, so a push from a worktree without `.hosted/` skips the private suite. When `.hosted/` is present, the hook snapshots `$test_paths_file` into `$pair_paths_file` before `run_gate` unlinks the gate manifest, and after the gate passes it runs `scripts/test_hosted_pair.py --side public --paths-file "$pair_paths_file"` with `SE_CORE_DIR` and `SE_HOSTED_DIR`: if any changed public path matches `HOSTED_COUPLED_PREFIXES`, the runner executes the private checkout's full `ruff check .`, `mypy` (with core `MYPYPATH`) and `pytest` against each pushed commit group's snapshot via `_pushed_tree(sha)` (with `bound_environment` for core `mypy`/`pytest` and without `UV_PROJECT_ENVIRONMENT` for hosted `ruff`); otherwise it prints one skip line and exits 0. The private repository's pre-push hook invokes the same script with `--side private` (the default), snapshotting non-HEAD or dirty pushes before running the same checks, matching CLAUDE.md Git rule 17.
+
+After these checks succeed, the runner executes `scripts/lint_hosted_web.py` if that file exists in the hosted tree being checked. It runs from that tree with `SE_CORE_DIR` pointing at the public tree under test. A nonzero exit stops the push.
 
 
 ## Codex review and verification

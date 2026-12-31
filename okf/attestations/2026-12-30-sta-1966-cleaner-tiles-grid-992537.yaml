@@ -1,0 +1,84 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:21.163273Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed layout passages against TileGrid, Tile and the Library, custom benchmark, Campaign and Task org card renderers. Compared the changed guide sentence with both benchmark seed files. Other sections were not reverified."
+  details: "Describe cards wrapping to fit their container and retaining a width limit when one remains."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:21.163273Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed layout passages against TileGrid, Tile and the Library, custom benchmark, Campaign and Task org card renderers. Compared the changed guide sentence with both benchmark seed files. Other sections were not reverified."
+  details: "Describe cards wrapping to fit their container and retaining a width limit when one remains."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:21.163273Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed layout passages against TileGrid, Tile and the Library, custom benchmark, Campaign and Task org card renderers. Compared the changed guide sentence with both benchmark seed files. Other sections were not reverified."
+  details: "Describe cards wrapping to fit their container and retaining a width limit when one remains."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:21.163273Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed layout passages against TileGrid, Tile and the Library, custom benchmark, Campaign and Task org card renderers. Compared the changed guide sentence with both benchmark seed files. Other sections were not reverified."
+  details: "Describe cards wrapping to fit their container and retaining a width limit when one remains."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:21.163273Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed layout passages against TileGrid, Tile and the Library, custom benchmark, Campaign and Task org card renderers. Compared the changed guide sentence with both benchmark seed files. Other sections were not reverified."
+  details: "Describe cards wrapping to fit their container and retaining a width limit when one remains."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:24.449049Z"
+  kind: reread
+  status: pass
+  method: "Checked the new tile and hosted handoff paragraphs against web/eslint.config.mjs, the tile-card rule and _run_private_suite. Other sections were not reverified."
+  details: "Describe repeated-card diagnostics and the optional hosted lint step."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:46.064628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for three-across layout, card grid, TileGrid, BENCHMARK_CARD_GRID and references to plugins.tsx, runs-activity.tsx, tasks-pane.tsx and custom-benchmarks.md. Compared the layout and lint changes with the matches. Did not reread the remaining sections."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:46.064628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for three-across layout, card grid, TileGrid, BENCHMARK_CARD_GRID and references to plugins.tsx, runs-activity.tsx, tasks-pane.tsx and custom-benchmarks.md. Compared the layout and lint changes with the matches. Did not reread the remaining sections."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:46.064628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for three-across layout, card grid, TileGrid, BENCHMARK_CARD_GRID and references to plugins.tsx, runs-activity.tsx, tasks-pane.tsx and custom-benchmarks.md. Compared the layout and lint changes with the matches. Did not reread the remaining sections."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:46.064628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for three-across layout, card grid, TileGrid, BENCHMARK_CARD_GRID and references to plugins.tsx, runs-activity.tsx, tasks-pane.tsx and custom-benchmarks.md. Compared the layout and lint changes with the matches. Did not reread the remaining sections."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:46.064628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for three-across layout, card grid, TileGrid, BENCHMARK_CARD_GRID and references to plugins.tsx, runs-activity.tsx, tasks-pane.tsx and custom-benchmarks.md. Compared the layout and lint changes with the matches. Did not reread the remaining sections."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:46.064628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for three-across layout, card grid, TileGrid, BENCHMARK_CARD_GRID and references to plugins.tsx, runs-activity.tsx, tasks-pane.tsx and custom-benchmarks.md. Compared the layout and lint changes with the matches. Did not reread the remaining sections."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "codex/sta-1966-cleaner-tiles-grid"
+  at: "2026-12-30T22:48:46.064628Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for three-across layout, card grid, TileGrid, BENCHMARK_CARD_GRID and references to plugins.tsx, runs-activity.tsx, tasks-pane.tsx and custom-benchmarks.md. Compared the layout and lint changes with the matches. Did not reread the remaining sections."

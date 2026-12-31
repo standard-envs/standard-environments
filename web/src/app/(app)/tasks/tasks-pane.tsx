@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 
 import { DraftCard } from "@/components/draft-delete";
+import { TileGrid } from "@/components/ui/tile-grid";
 import { PersonName } from "@/components/person-name";
 import { TaskDeleteMenu } from "@/components/task-delete";
 import {
@@ -316,7 +317,7 @@ export function TasksPane({
           <span className="font-mono text-[10.5px] text-faint">{drafts.data.length}</span>
         </div>
         <div role="region" aria-label="Draft cards" tabIndex={0}>
-          <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
+          <TileGrid as="ul" className="p-3">
             {drafts.data.map((draft) => (
               <DraftCard
                 key={draft.draftId}
@@ -327,7 +328,7 @@ export function TasksPane({
                 people={people.data}
               />
             ))}
-          </ul>
+          </TileGrid>
         </div>
       </section>
     );
