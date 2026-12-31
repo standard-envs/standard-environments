@@ -2,10 +2,18 @@
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
-import { datasetFilterParams, type DatasetFacets, type DatasetFilters } from "@/data/dataset-client";
-import { trimSearchSeparators } from "@/data/dataset-facets-zero";
+import type { SearchFacetCounts } from "@/components/search/types";
+import { type DatasetFacets, type DatasetFilters } from "@/data/dataset-client";
+import {
+  parseSearchV2Url,
+  taxonomyFacetLabels,
+  writeSearchV2Url,
+  type RankedUrlPatch,
+} from "@/data/search-v2-url";
 
 const FILTER_EVENT = "benchmark-filters-change";
+
+/** Subscribe to browser history navigation and local benchmark filter updates. */
 function subscribe(listener: () => void) {
   window.addEventListener("popstate", listener);
   window.addEventListener(FILTER_EVENT, listener);
@@ -15,36 +23,86 @@ function subscribe(listener: () => void) {
   };
 }
 
-function filtersFromParams(params: URLSearchParams): DatasetFilters {
-  const q = trimSearchSeparators(params.get("q") ?? "");
-  const capabilities = [
-    ...params.getAll("capability"),
-    ...params.getAll("category"),
-  ].filter(Boolean);
-  return {
-    q,
-    domain: params.getAll("domain").filter(Boolean),
-    capability: [...new Set(capabilities)],
-  };
+/** Normalize a scalar or array legacy filter input into a string array. */
+function toValueList(value: string | readonly string[] | undefined): string[] {
+  if (value === undefined) return [];
+  return typeof value === "string" ? [value] : [...value];
 }
 
+/** Map one Search v2 facet bucket record into sorted Library combobox options. */
+function rankedAxisOptions(
+  counts: Readonly<Record<string, number>> | undefined,
+  labels: Readonly<Record<string, string>> | undefined,
+  selected: readonly string[],
+): DatasetFacets["domains"] {
+  const keys = new Set<string>([...Object.keys(counts ?? {}), ...selected]);
+  return [...keys]
+    .map(/** Build one Library facet option from its key, label, and benchmark count. */ (key) => {
+      const label = labels?.[key] ?? key;
+      return { key, label, value: label, benchmark_count: counts?.[key] ?? 0 };
+    })
+    .sort(/** Sort facet options by count descending, then deterministic label and key. */ (left, right) => {
+      const byCount = right.benchmark_count - left.benchmark_count;
+      if (byCount !== 0) return byCount;
+      if (left.label !== right.label) return left.label < right.label ? -1 : 1;
+      return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+    });
+}
+
+/** Convert Search v2 `facets` into the `DatasetFacets` shape consumed by `BenchmarkFilters`. */
+export function rankedFacetsToDatasetFacets(
+  facets: SearchFacetCounts | undefined,
+  selectedDomains: readonly string[],
+  selectedCapabilities: readonly string[],
+): DatasetFacets | undefined {
+  if (!facets) return undefined;
+  const labels = taxonomyFacetLabels();
+  const domains = rankedAxisOptions(facets.domains, labels.domains, selectedDomains);
+  const capabilities = rankedAxisOptions(facets.capabilities, labels.capabilities, selectedCapabilities);
+  return { domains, capabilities, categories: capabilities };
+}
+
+/** Read and update `/benchmarks` filter state in the browser URL. */
 export function useBenchmarkFilters() {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => "");
-  const filters = filtersFromParams(new URLSearchParams(search));
-  function update(patch: DatasetFilters, clear = false) {
-    const url = new URL(window.location.href);
-    const current = filtersFromParams(url.searchParams);
-    for (const key of ["q", "domain", "capability", "category", "search_tasks"]) url.searchParams.delete(key);
-    const next = clear ? {} : { ...current, ...patch };
-    for (const [key, value] of datasetFilterParams(next)) {
-      url.searchParams.append(key, value);
-    }
+  const urlState = parseSearchV2Url(new URLSearchParams(search));
+  const filters: DatasetFilters = {
+    q: urlState.q,
+    domain: urlState.filters.domain,
+    capability: urlState.filters.capability,
+  };
+
+  /** Patch any Search v2 URL parameter while keeping unrelated params intact. */
+  function updateUrlState(patch: RankedUrlPatch, clear = false) {
+    const url = writeSearchV2Url(new URL(window.location.href), patch, clear);
     if (url.href !== window.location.href) {
       window.history.pushState(null, "", url);
       window.dispatchEvent(new Event(FILTER_EVENT));
     }
   }
-  return { filters, update };
+
+  /** Update legacy `q`, `domain`, and `capability` filters while delegating to `writeSearchV2Url`. */
+  function update(patch: DatasetFilters, clear = false) {
+    if (clear) {
+      updateUrlState({}, true);
+      return;
+    }
+    const nextFilters: NonNullable<RankedUrlPatch["filters"]> = {
+      ...("domain" in patch ? { domain: toValueList(patch.domain) } : {}),
+      ...("capability" in patch || "category" in patch
+        ? { capability: [...toValueList(patch.capability), ...toValueList(patch.category)] }
+        : {}),
+    };
+    updateUrlState(
+      {
+        ...("q" in patch ? { q: patch.q ?? "" } : {}),
+        ...(Object.keys(nextFilters).length > 0 ? { filters: nextFilters } : {}),
+      },
+      false,
+    );
+  }
+
+  return { filters, urlState, update, updateUrlState };
 }
 
 const controlClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
@@ -61,7 +119,7 @@ function KeywordSearch({ value, resetKey, onChange }: { value: string; resetKey:
   useEffect(() => {
     const restore = () => {
       if (timer.current) clearTimeout(timer.current);
-      setDraft(filtersFromParams(new URLSearchParams(window.location.search)).q || "");
+      setDraft(parseSearchV2Url(new URLSearchParams(window.location.search)).q);
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);

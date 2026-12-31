@@ -10,6 +10,8 @@ import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-su
 import * as datasetApi from "@/data/dataset-client";
 import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
+import * as searchV2Api from "@/data/search-v2-client";
+import { RankedSearchError } from "@/data/search-v2-client";
 import * as identityStore from "@/lib/identity-store";
 import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 import { BUNDLED_TAXONOMY_REGISTRY } from "@/data/taxonomy-registry";
@@ -177,6 +179,16 @@ describe("BenchmarksPage", () => {
   it("still says how many benchmarks a search found when it found none (STA-291)", async () => {
     window.history.replaceState(null, "", "/benchmarks?q=nomatch");
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection());
+    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
+      items: [],
+      total: 0,
+      facets: { domains: {}, capabilities: {} },
+      revision: {
+        binding: { manifest_digest: "sha256:empty", content_generation: 1, access_generation: 1 },
+        rebuild_reason: null,
+      },
+      next_cursor: null,
+    });
 
     renderPage();
 
@@ -573,6 +585,210 @@ describe("BenchmarksPage", () => {
     expect(
       await screen.findByText("No published benchmarks are visible."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("BenchmarksPage Search v2", () => {
+  const revision = {
+    binding: { manifest_digest: "sha256:v2", content_generation: 4, access_generation: 2 },
+    rebuild_reason: null,
+  } as const;
+
+  it("keeps unfiltered /benchmarks on Zero with zero calls to searchBenchmarks", async () => {
+    const ranked = vi.spyOn(searchV2Api, "searchBenchmarks");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+
+    renderPage();
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+    expect(ranked).not.toHaveBeenCalled();
+  });
+
+  it("preserves ranked relevance order, renders match and empirical badges, and paginates with Load more benchmarks", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(
+      { ...APEX_AGENTS, scoredRunCount: 99 },
+      { ...AGENCY_BENCH, scoredRunCount: 1 },
+    ));
+    const search = vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockResolvedValueOnce({
+        items: [
+          {
+            dataset_id: AGENCY_BENCH.id,
+            matching_task_count: 9,
+            visible_member_count: 14,
+            reason: { kind: "exact", fields: ["name"] },
+            empirical_metrics: {
+              source: "internal_ge",
+              model_count: 4,
+              strongest_score: 0.5,
+              weakest_score: 0.1,
+              mean_score: 0.28,
+              difficulty_band: "hard",
+              typical_runtime_sec: 12,
+              scored_task_count: 10,
+              total_task_count: 14,
+            },
+          },
+        ],
+        total: 2,
+        facets: { domains: { finance_accounting: 2 }, capabilities: { tool_api_use: 1 } },
+        revision,
+        next_cursor: "page-2",
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            dataset_id: APEX_AGENTS.id,
+            matching_task_count: 0,
+            visible_member_count: 480,
+            reason: { kind: "direct", fields: ["description"] },
+            empirical_metrics: null,
+          },
+        ],
+        total: 2,
+        facets: { domains: { finance_accounting: 2 }, capabilities: { tool_api_use: 1 } },
+        revision,
+        next_cursor: null,
+      });
+
+    renderPage();
+
+    expect(await screen.findByText("2 benchmarks found")).toBeInTheDocument();
+    expect(screen.getByText("Exact match")).toBeInTheDocument();
+    expect(screen.getByText("Empirical: hard")).toBeInTheDocument();
+    expect(screen.getByText("9 matching of 14 tasks")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
+    await waitFor(() => expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Agency Bench",
+      "Apex Agents",
+    ]));
+    expect(screen.getByText("480 tasks")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Empirical:/)).toHaveLength(1);
+    expect(search).toHaveBeenNthCalledWith(2, expect.objectContaining({ q: "finance", cursor: "page-2" }), expect.any(Object));
+  });
+
+  it("renders a minimal fallback card when a ranked hit is temporarily absent from catalog", async () => {
+    const missingId = "99999999-9999-4999-8999-999999999999";
+    window.history.replaceState(null, "", "/benchmarks?q=newsuite");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection());
+    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
+      items: [{
+        dataset_id: missingId,
+        matching_task_count: 3,
+        visible_member_count: 12,
+        reason: { kind: "member", fields: ["keywords"] },
+        empirical_metrics: null,
+      }],
+      total: 1,
+      facets: { domains: {}, capabilities: {} },
+      revision,
+      next_cursor: null,
+    });
+
+    renderPage();
+
+    expect(await screen.findByRole("heading", { level: 2, name: missingId })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: new RegExp(missingId) })).toHaveAttribute("href", `/benchmarks/${missingId}`);
+    expect(screen.getByText("3 matching tasks")).toBeInTheDocument();
+    expect(screen.getByText("3 matching of 12 tasks")).toBeInTheDocument();
+    expect(screen.queryByText(`/${missingId}`)).not.toBeInTheDocument();
+  });
+
+  it("falls back to legacy catalog with status banner on 503 search_unavailable for plain keywords and recovers on Retry", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockRejectedValueOnce(new RankedSearchError("Search index unavailable", 503, "search_unavailable"))
+      .mockResolvedValueOnce({
+        items: [{
+          dataset_id: APEX_AGENTS.id,
+          matching_task_count: 4,
+          visible_member_count: 480,
+          reason: { kind: "exact", fields: ["name"] },
+          empirical_metrics: null,
+        }],
+        total: 1,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: null,
+      });
+
+    renderPage();
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Ranked search is temporarily unavailable. Showing standard catalog matching.",
+    );
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Exact match")).toBeInTheDocument();
+    expect(screen.queryByText(/Showing standard catalog matching/)).not.toBeInTheDocument();
+  });
+
+  it("blocks unfiltered fallback on 503 when advanced filters are active and lets the user clear them", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/benchmarks?app_slug=slack");
+    const legacyFetch = vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(searchV2Api, "searchBenchmarks").mockRejectedValue(
+      new RankedSearchError("Search index unavailable", 503, "search_unavailable"),
+    );
+
+    renderPage();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Ranked search is temporarily unavailable. Advanced filters require the search index.");
+    expect(legacyFetch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { level: 2, name: "Apex Agents" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clear advanced filters" }));
+    expect(window.location.search).toBe("");
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+  });
+
+  it("restarts from page 1 with a status banner on 409 stale_cursor during Load more", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS, AGENCY_BENCH));
+    vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockResolvedValueOnce({
+        items: [{ dataset_id: APEX_AGENTS.id, matching_task_count: 1, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null }],
+        total: 2,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: "stale-cursor",
+      })
+      .mockRejectedValueOnce(new RankedSearchError("Restart paging", 409, "stale_cursor"))
+      .mockResolvedValueOnce({
+        items: [{ dataset_id: AGENCY_BENCH.id, matching_task_count: 2, visible_member_count: 14, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null }],
+        total: 1,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: null,
+      });
+
+    renderPage();
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Results updated; restarted from page 1.");
+    expect(await screen.findByRole("heading", { level: 2, name: "Agency Bench" })).toBeInTheDocument();
+  });
+
+  it("clears retained cards and renders an alert on 401 unauthorized", async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    vi.spyOn(searchV2Api, "searchBenchmarks").mockRejectedValue(
+      new RankedSearchError("Invalid credential", 401, "unauthorized"),
+    );
+
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid credential");
+    expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
   });
 });
 

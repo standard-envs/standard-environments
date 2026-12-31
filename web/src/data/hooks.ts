@@ -607,23 +607,23 @@ export function useInfiniteOwnTaskRows(
 /* ── corpus browsing ──────────────────────────────────────────────────── */
 
 /** Read Library domain and capability facets from Zero stored pairs when signed in, falling back to REST otherwise. */
-export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
+export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}, enabled = true) {
   const filterKey = datasetApi.datasetFilterParams(filters).toString();
   const words = useMemo(/** The search words the stored word sets are asked for. */ () => splitSearchWords(filters.q ?? ""), [filters.q]);
   const taskTextSearch = words.length > 0 && Boolean(filters.searchTasks);
-  const zeroEnabled = Boolean(devUserId) && !taskTextSearch;
+  const zeroEnabled = enabled && Boolean(devUserId) && !taskTextSearch;
   const zero = useZeroDatasetFacets(zeroEnabled);
   const zeroWords = useZeroDatasetSearchWords(words, zeroEnabled);
   const found = zeroWords instanceof Map ? zeroWords : undefined;
   const zeroSnapshot = zero && typeof zero === "object" && "pairs" in zero ? zero : undefined;
   const zeroData = useMemo(
     /** Compute Library facet counts from stored Zero pairs when taxonomy version and marks are fresh. */
-    () => (zeroSnapshot && (words.length === 0 || found) ? datasetFacetsFromZero(zeroSnapshot, filters, found) : undefined),
+    () => (enabled && zeroSnapshot && (words.length === 0 || found) ? datasetFacetsFromZero(zeroSnapshot, filters, found) : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `filterKey` captures every normalized filter value across inline objects.
-    [zeroSnapshot, filterKey, found],
+    [enabled, zeroSnapshot, filterKey, found],
   );
   const zeroWaiting = zeroEnabled && (zero === ZERO_PENDING || (words.length > 0 && zeroWords === ZERO_PENDING));
-  const restEnabled = !zeroWaiting && zeroData === undefined;
+  const restEnabled = enabled && !zeroWaiting && zeroData === undefined;
   const query = useDatasetRestFallback({
     queryKey: [...queryKeys.datasets(devUserId), "facets", filters] as const,
     queryFn: /** Read Library facets from REST when Zero cannot answer. */ (signal) =>
@@ -662,7 +662,7 @@ export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetF
 const NO_WORDS: readonly string[] = [];
 
 /** Read Library cards from Zero for unfiltered, keyword, and single-select taxonomy views; fall back to REST for task search, multi-select, stale/unbuilt counts, or visitors. */
-export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
+export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}, enabled = true) {
   const filterKey = datasetApi.datasetFilterParams(filters).toString();
   const mode = useMemo(
     /** Classify active Library filters into Zero-served vs REST-only modes. */
@@ -670,7 +670,7 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `filterKey` captures every normalized filter value across inline objects.
     [filterKey],
   );
-  const signedIn = Boolean(devUserId);
+  const signedIn = enabled && Boolean(devUserId);
   const listZeroEnabled = signedIn && (mode.kind === "unfiltered" || mode.kind === "metadata");
   const taxonomyZeroEnabled = signedIn && mode.kind === "single_taxonomy";
   const domainKey = mode.kind === "single_taxonomy" ? mode.domainKey : null;
@@ -692,6 +692,7 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   const zeroData = useMemo(
     /** Build the REST-ordered Library collection from replicated Zero publications and stored facet counts. */
     () => {
+      if (!enabled) return undefined;
       if (mode.kind === "unfiltered") return zeroRows ? datasetCollectionFromZero(zeroRows) : undefined;
       // Review finding (word answers trusted before the first build) does not hold: a task's text is found after the
       // next catalog-index build, which `catalog-search-index.md` states for users, and REST reads the same chunks.
@@ -702,7 +703,7 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
       }
       return undefined;
     },
-    [mode, zeroRows, zeroSnapshot, found, wordsAnswered],
+    [enabled, mode, zeroRows, zeroSnapshot, found, wordsAnswered],
   );
   const zeroWaiting =
     (listZeroEnabled && zeroList === ZERO_PENDING) ||
@@ -711,7 +712,7 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   // Review note: a completed empty Zero list answers directly without calling REST;
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
-  const restEnabled = !zeroWaiting && zeroData === undefined;
+  const restEnabled = enabled && !zeroWaiting && zeroData === undefined;
   // Review finding (PR 3305): keep rejected taxonomy snapshots out of `zeroAnswer`.
   // When Zero previously served (`zeroData !== undefined`), `zeroServedEpochs` already
   // forces a one-shot REST refresh on guard rejection; passing rejected snapshots would

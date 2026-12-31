@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { hashKey, useQueryClient, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 
+import { SEARCH_V2_LIVE_SUBJECT } from "@/data/search-v2-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { refusalDelay, retryableStatus } from "@/lib/stream-backoff";
 
@@ -730,4 +731,6 @@ export const liveSubject = {
   activity: "activity",
   /** An admin turned the collecting of refinement sessions on or off. */
   refinementSessions: "refinement_sessions",
+  /** Ranked search index publication or access revision changed. */
+  searchV2: SEARCH_V2_LIVE_SUBJECT,
 } as const;

@@ -1,0 +1,197 @@
+"use client";
+
+import { hashKey, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import type { SearchFacetCounts } from "@/components/search/types";
+import { accessFailure } from "@/lib/benchmark-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
+import {
+  isSearchUnavailableError,
+  isStaleSearchCursorError,
+  RankedSearchError,
+  searchBenchmarks,
+  searchTasks,
+  type BenchmarkHit,
+  type RankedPage,
+  type RankedSearchOptions,
+  type RankedSearchQuery,
+  type RankedTaskSearchQuery,
+  type SearchV2RequestRevision,
+  type TaskHit,
+} from "./search-v2-client";
+import type { RankedUrlState } from "./search-v2-url";
+
+/** Default page size requested from `/search/benchmarks` and `/search/tasks`. */
+export const SEARCH_V2_PAGE_LIMIT = 50;
+
+/** Flattened ranked search hook state shared by Benchmark and Task Search pages. */
+export interface RankedSearchHookResult<Hit> {
+  readonly data: {
+    readonly items: readonly Hit[];
+    readonly total: number;
+    readonly facets: SearchFacetCounts;
+    readonly revision: SearchV2RequestRevision;
+  } | undefined;
+  readonly items: readonly Hit[];
+  readonly total: number;
+  readonly facets: SearchFacetCounts | undefined;
+  readonly revision: SearchV2RequestRevision | undefined;
+  readonly error: Error | null;
+  readonly isPending: boolean;
+  readonly isFetching: boolean;
+  readonly isFetchingNextPage: boolean;
+  readonly hasNextPage: boolean;
+  readonly isUnavailable: boolean;
+  readonly isUnauthorized: boolean;
+  readonly cursorResetNotice: boolean;
+  readonly fetchNextPage: () => Promise<unknown>;
+  readonly refetch: () => Promise<unknown>;
+}
+
+/** Whether a search error requires discarding accumulated cursors and restarting page 1. */
+function isCursorResetError(error: unknown): boolean {
+  return (
+    isStaleSearchCursorError(error) ||
+    (error instanceof RankedSearchError && error.status === 400 && error.code === "invalid_cursor")
+  );
+}
+
+/** Map shared URL state into the request query object accepted by `search-v2-client`. */
+function toSearchQuery(state: RankedUrlState): RankedTaskSearchQuery {
+  return {
+    q: state.q || undefined,
+    appSlug: state.filters.appSlug,
+    mcp: state.filters.mcp,
+    domain: state.filters.domain,
+    capability: state.filters.capability,
+    difficulty: state.filters.difficulty,
+    empiricalDifficulty: state.filters.empiricalDifficulty,
+    minRuntimeSec: state.filters.minRuntimeSec,
+    maxRuntimeSec: state.filters.maxRuntimeSec,
+    limit: SEARCH_V2_PAGE_LIMIT,
+    datasetId: state.datasetId,
+  };
+}
+
+/** Build the stable TanStack Query key for one ranked search query. */
+export function searchV2QueryKey(
+  surface: "benchmarks" | "tasks",
+  devUserId: string,
+  state: RankedUrlState,
+) {
+  return ["search-v2", surface, devUserId, state.datasetId ?? "", state.q, state.filters] as const;
+}
+
+/** Shared infinite-query engine for Benchmark and Task Search v2 with SSE invalidation. */
+function useRankedSearchPages<Hit>(
+  surface: "benchmarks" | "tasks",
+  devUserId: string,
+  state: RankedUrlState,
+  enabled: boolean,
+  fetcher: (query: RankedTaskSearchQuery, options: RankedSearchOptions) => Promise<RankedPage<Hit>>,
+): RankedSearchHookResult<Hit> {
+  const client = useQueryClient();
+  const queryKey = useMemo(
+    /** Keep one stable query key identity for this surface, viewer, and filter state. */
+    () => searchV2QueryKey(surface, devUserId, state),
+    [surface, devUserId, state],
+  );
+  const keyHash = hashKey(queryKey);
+  const requestQuery = useMemo(/** Build client request params from URL state. */ () => toSearchQuery(state), [state]);
+  const autoResetKeysRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  const [resetNoticeKey, setResetNoticeKey] = useState<string | null>(null);
+
+  useEffect(/** Track mounted lifetime so async cursor resets never update an unmounted hook. */ () => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useLiveSubjects([enabled && liveSubject.searchV2], queryKey);
+
+  const query = useInfiniteQuery({
+    queryKey,
+    initialPageParam: null as string | null,
+    queryFn: /** Fetch one ranked page and auto-reset once on a stale or invalid continuation cursor. */ async ({
+      pageParam,
+      signal,
+    }) => {
+      try {
+        return await fetcher({ ...requestQuery, cursor: pageParam }, { signal });
+      } catch (error) {
+        if (pageParam !== null && isCursorResetError(error) && !autoResetKeysRef.current.has(keyHash)) {
+          autoResetKeysRef.current.add(keyHash);
+          queueMicrotask(/** Reset accumulated pages to page 1 after the rejected fetch settles. */ () => {
+            if (mountedRef.current) setResetNoticeKey(keyHash);
+            void client.resetQueries({ queryKey, exact: true });
+          });
+        }
+        throw error;
+      }
+    },
+    getNextPageParam: /** Advance paging while the server supplies an opaque continuation cursor. */ (lastPage) =>
+      lastPage.next_cursor ?? undefined,
+    enabled,
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+
+  const isUnauthorized = accessFailure(query.error);
+  const isUnavailable = isSearchUnavailableError(query.error);
+  const data = useMemo(() => {
+    const pages = query.data?.pages;
+    if (isUnauthorized || !pages || pages.length === 0) return undefined;
+    const latest = pages[pages.length - 1]!;
+    return {
+      items: pages.flatMap(/** Flatten items in server relevance order. */ (page) => page.items),
+      total: latest.total,
+      facets: latest.facets as SearchFacetCounts,
+      revision: latest.revision,
+    };
+  }, [isUnauthorized, query.data]);
+
+  return {
+    data,
+    items: data?.items ?? [],
+    total: data?.total ?? 0,
+    facets: data?.facets,
+    revision: data?.revision,
+    error: query.error,
+    isPending: query.isPending,
+    isFetching: query.isFetching,
+    isFetchingNextPage: query.isFetchingNextPage,
+    hasNextPage: !isUnauthorized && query.hasNextPage,
+    isUnavailable,
+    isUnauthorized,
+    cursorResetNotice: resetNoticeKey === keyHash,
+    fetchNextPage: query.fetchNextPage,
+    refetch: query.refetch,
+  };
+}
+
+/** Query ranked Library benchmarks from `GET /search/benchmarks` with cursor paging and SSE wakes. */
+export function useRankedBenchmarkSearch(
+  devUserId: string,
+  state: RankedUrlState,
+  enabled = true,
+): RankedSearchHookResult<BenchmarkHit> {
+  return useRankedSearchPages(
+    "benchmarks",
+    devUserId,
+    state,
+    enabled,
+    /** Forward ranked query fields to `searchBenchmarks`. */
+    (query: RankedSearchQuery, options) => searchBenchmarks(query, options),
+  );
+}
+
+/** Query ranked evaluation tasks from `GET /search/tasks` with optional `datasetId` scope. */
+export function useRankedTaskSearch(
+  devUserId: string,
+  state: RankedUrlState,
+  enabled = true,
+): RankedSearchHookResult<TaskHit> {
+  return useRankedSearchPages("tasks", devUserId, state, enabled, searchTasks);
+}

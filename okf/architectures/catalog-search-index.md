@@ -57,6 +57,10 @@ covers:
   - "services/api/tests/test_search_v2_http.py"
   - "web/src/data/search-v2-client.ts"
   - "web/src/data/search-v2-client.test.ts"
+  - "web/src/data/search-v2-url.ts"
+  - "web/src/data/search-v2-url.test.ts"
+  - "web/src/data/search-v2-hooks.ts"
+  - "web/src/data/search-v2-hooks.test.tsx"
 ---
 
 # Catalog search index
@@ -360,6 +364,27 @@ It checks the HTTP status and structured `detail.code` together for cursor
 errors and search unavailability.
 A bridge 503 without that code is classified as `unknown`. The client exports
 `SEARCH_V2_LIVE_SUBJECT` for consumers that subscribe to `search_v2`.
+
+Shared URL state (`web/src/data/search-v2-url.ts`) and hooks
+(`web/src/data/search-v2-hooks.ts`) back the `/benchmarks` Library UI
+(`web/src/app/(app)/benchmarks/benchmarks-index.tsx`,
+`benchmark-filters.tsx`). `shouldUseRankedBenchmarkSearch` keeps unfiltered
+views and single-select `domain`/`capability` browsing on Zero (`useDatasets`
+and `useDatasetFacets`) and routes nonempty `q`, multi-select `domain` or
+`capability`, and advanced Search v2 filters (`app_slug`, `mcp`, `difficulty`,
+`empirical_difficulty`, `min_runtime_sec`, `max_runtime_sec`) to
+`useRankedBenchmarkSearch` (`GET /search/benchmarks`, `limit=50`, cursor
+paging via `Load more benchmarks`). `useRankedSearchPages` subscribes to
+`liveSubject.searchV2` via `useLiveSubjects` with no polling, resets once per
+query key to page 1 with `cursorResetNotice` on `409 stale_cursor` or
+`400 invalid_cursor` continuation errors, and clears retained hits on
+`accessFailure` (`401`/`403`/`404`). Ranked cards hydrate O(1) from the
+unfiltered Zero catalog map with a safe `dataset_id` fallback card during
+replication lag, render `SearchMatchReasonBadge` and an optional
+`Empirical: <band>` chip, and fall back on `503 search_unavailable` to legacy
+`useDatasets`/`useDatasetFacets` with a `role="status"` banner and Retry when
+no advanced filter is active (or a `role="alert"` banner with Retry and
+`Clear advanced filters` when an advanced filter is active).
 
 ## Current v1 index
 
