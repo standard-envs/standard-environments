@@ -346,6 +346,8 @@ def capture_sql(
         # Review: reward value alone changes neither counted selection nor seat scores;
         # complete_grade reads status and dimension, and seat grades hold the scores.
         "trial_rewards": ("status",),
+        # Review: trial detail selects by replacement job submission order, not
+        # Analyze's outcome finish time; S3B must withhold ambiguous same-job grades.
         "trials": ("job_id", "owner_only", "submitted_by", "task_id"),
         "job_submissions": (
             "grading_purpose",
