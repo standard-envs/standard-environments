@@ -620,3 +620,42 @@ def test_retry_superseded_rollout_after_read_failure(
         "c",
     ]
     assert (result.total_tokens, result.estimated_cost_usd) == (170, pytest.approx(1.7))
+
+
+@pytest.mark.parametrize("kind", ["claude-code", "grok-build"])
+@pytest.mark.parametrize("late_counters", [False, True])
+def test_cost_only_session_token_coverage(
+    tmp_path: Path, kind: str, late_counters: bool
+) -> None:
+    """A missing count can be filled until the next session starts."""
+    path = _log(tmp_path, kind, "")
+    terminal = (
+        {"type": "result", "session_id": "b"}
+        if kind == "claude-code"
+        else {"type": "end", "sessionId": "b"}
+    )
+
+    def check(events: str, tokens: int | None, price: float) -> None:
+        """Restart for each update and compare both published totals."""
+        _append(path, events)
+        meta = _publisher().publish(tmp_path, job_id=_JOB, agent_name=kind)
+        batch = read_latest_step_batch(tmp_path)
+        assert batch is not None
+        assert (meta.total_tokens, batch.total_tokens) == (tokens, tokens)
+        assert meta.estimated_cost_usd == pytest.approx(price)
+        assert batch.estimated_cost_usd == pytest.approx(price)
+
+    if late_counters:
+        check(_session(kind, "a", 100), 100, 1.0)
+    check(
+        _events({**terminal, "total_cost_usd": 0.5}),
+        None,
+        1.5 if late_counters else 0.5,
+    )
+    if late_counters:
+        check(_session(kind, "b", 50), 150, 1.5)
+        check(_session(kind, "c", 0), 150, 1.5)
+        check(_session(kind, "d", 20), 170, 1.7)
+    else:
+        check(_session(kind, "c", 20), None, 0.7)
+        check(_session(kind, "c", 30), None, 0.8)

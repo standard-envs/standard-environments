@@ -153,6 +153,7 @@ class SessionUsageAccumulator(NativeProjector):
         self._estimate_cost = estimator
         self.model_name: str | None = None
         self.sealed_tokens: int | None = None
+        self.tokens_unknown = False
         self.sealed_cost_usd: float | None = None
         self.cost_unknown = False
         self.active_id: str | None = None
@@ -179,6 +180,7 @@ class SessionUsageAccumulator(NativeProjector):
         if self.total_usage is not None or self.active_cost_usd is not None:
             self.sealed_cost_usd = self.session_cost()
             self.sealed_tokens = self.session_tokens()
+            self.tokens_unknown = self.sealed_tokens is None
             self.cost_unknown = self.sealed_cost_usd is None
         self.active_incomplete = False
         self.total_usage = None
@@ -223,12 +225,15 @@ class SessionUsageAccumulator(NativeProjector):
         }
 
     def session_tokens(self) -> int | None:
-        """Add the active native token buckets to the sealed count."""
+        """Keep the total unknown if a priced session lacks a token count."""
+        if self.tokens_unknown:
+            return None
         active = self.total_usage or {}
         counts = [active[k] for k in self.token_fields if k in active]
-        if counts:
-            return (self.sealed_tokens or 0) + sum(counts)
-        return active.get("total_tokens", self.sealed_tokens)
+        count = sum(counts) if counts else active.get("total_tokens")
+        if count is None:
+            return None if self.active_cost_usd is not None else self.sealed_tokens
+        return (self.sealed_tokens or 0) + count
 
     def session_cost(self) -> float | None:
         """Return the combined price when each session has one."""
@@ -259,6 +264,7 @@ class SessionUsageAccumulator(NativeProjector):
         return dict(
             model_name=self.model_name,
             sealed_tokens=self.sealed_tokens,
+            tokens_unknown=self.tokens_unknown,
             sealed_cost_usd=self.sealed_cost_usd,
             cost_unknown=self.cost_unknown,
             active_id=self.active_id,
@@ -273,6 +279,7 @@ class SessionUsageAccumulator(NativeProjector):
         """Resume a checkpoint or a legacy batch containing flat totals."""
         self.model_name = state.get("model_name")
         self.sealed_tokens = state.get("sealed_tokens")
+        self.tokens_unknown = state.get("tokens_unknown", False)
         self.sealed_cost_usd = state.get("sealed_cost_usd")
         self.cost_unknown = state.get("cost_unknown", False)
         self.active_id = state.get("active_id")

@@ -58,3 +58,15 @@
   kind: reread
   status: pass
   method: "Checked checkpoint fallback and Codex drain errors against the reader, tailer, publisher and projector. Ran local restarts with damaged checkpoints and simulated read and projection failures."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T04:01:19.556733Z"
+  kind: reread
+  status: pass
+  method: "Checked the new token coverage paragraphs against Claude and Grok results, session sealing, checkpoint restore and structured publication. Replayed local synthetic cost-only sessions, late counts and explicit zero across publisher restarts. No live CLI, cloud or browser run."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T04:01:19.556733Z"
+  kind: reread
+  status: pass
+  method: "Checked the new token coverage paragraphs against Claude and Grok results, session sealing, checkpoint restore and structured publication. Replayed local synthetic cost-only sessions, late counts and explicit zero across publisher restarts. No live CLI, cloud or browser run."

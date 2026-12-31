@@ -276,6 +276,12 @@ the active session. Replays within the active named session keep the higher
 counters. A return to A after B starts another session. In Codex exec,
 `turn.started` begins a new count even on the same thread. Two completed
 turns of 100 and 20 tokens then contribute 120 tokens.
+
+If a Claude Code or Grok Build session reports a cost but has no token count,
+the worker keeps the price and publishes a null token total. A count for that
+session, including zero, can fill the gap until the next session starts.
+After that the checkpoint keeps the total unknown across restarts.
+
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
 last record. A malformed rollout record lets the worker discard the unpublished

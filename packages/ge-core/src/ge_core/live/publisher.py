@@ -310,7 +310,8 @@ class LiveTrialPublisher:
             )
             total_tokens = (
                 result.projection.total_tokens
-                if result.projection.total_tokens is not None
+                if result.usage_state is not None
+                or result.projection.total_tokens is not None
                 else published.total_tokens
                 if published is not None
                 else previous.total_tokens
