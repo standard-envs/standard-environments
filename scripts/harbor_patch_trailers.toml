@@ -284,3 +284,21 @@ pr = 150
 patch = "agy-cli-adapter, grok-session-auth"
 why = "a step's time limit that hit in that moment left a sign-in in the saved container"
 proof = "tests/unit/agents/installed/test_sign_in_file.py"
+
+[c6a87a76a3afb41b288b188d25a5e64d956e1a25]
+pr = 156
+patch = "cleared-grok-antigravity-usage"
+why = "Grok Build and Antigravity CLI did not accumulate usage and cost across a trial's sessions, so a context clear dropped the earlier sessions from the total"
+proof = "tests/unit/agents/installed/test_grok_build.py"
+
+[329dc0657c73e4ef388c9ea2ecdbd7f00881c340]
+pr = 158
+patch = "cleared-codex-pi-usage"
+why = "Codex and Pi did not count a trial's sessions across context clears, and a resumed run could bill history it already counted"
+proof = "tests/unit/agents/installed/test_codex_usage.py"
+
+[61b1e1b2bd14ceb5e29ad49165d976e6804eb564]
+pr = 157
+patch = "cleared-claude-cost"
+why = "a /clear opens a session whose result is its own total, so the last result of the whole stream undercounted every session but the newest"
+proof = "tests/unit/agents/installed/test_claude_code_metrics.py"

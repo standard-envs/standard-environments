@@ -1269,3 +1269,38 @@ The pin moves from `cc4cacec` to `c3ed93c3f929eea97e677164ef53fa744bcdcb7b`
   `packages/ge-core/tests/test_attempt_outcome.py` and `services/api/tests/test_board_inputs.py`.
 - Stored runs keep their recorded names; historical repair is separate (`STA-1521`).
 - Not verified: no live platform trial, Docker trial or Batch trial has run on `c3ed93c3`.
+
+## 2026-12-30 pin move for cleared-session usage (`STA-1954`)
+
+The pin moves from `c3ed93c3` to `61b1e1b2bd14ceb5e29ad49165d976e6804eb564` (`patched/v0.28.0`,
+`harbor-patches#156`, `#158` and `#157`, all off `c3ed93c3`). Upstream's base and `packages/rewardkit`
+are unchanged. The three commits change five installed-agent adapters, add `_session_inventory.py`
+and touch nine unit-test files. `uv.lock` changed only the `harbor` and `harbor-rewardkit` revisions.
+
+- **#156 (`c6a87a76`, `cleared-grok-antigravity-usage`):** Grok Build and Antigravity CLI accumulate
+  usage and cost across a trial's sessions. `test_terminal_sessions_accumulate_usage_and_cost`
+  (`test_grok_build.py`) asserts 120 input tokens and cost 1.2. Antigravity's
+  `test_separate_conversations_sum_result_totals` (`test_antigravity_cli.py`) asserts
+  `_stream_usage_totals()` of `(120, 0, 0, None)`.
+- **#158 (`329dc065`, `cleared-codex-pi-usage`):** Codex and Pi count each session the trial owns once
+  across context clears, and a resumed run does not bill history it already counted. The new
+  `_session_inventory.py` records each session file's position at the start of a run, so a resume can
+  tell this run's sessions from earlier ones. `test_codex_resume_excludes_older_unrelated_roots`
+  (`test_codex_trajectory.py`) and `test_pi_clears_exclude_unrelated_sessions_and_keep_zero_usage`
+  (`test_pi.py`) each assert 120 total prompt tokens.
+- **#157 (`61b1e1b2`, `cleared-claude-cost`):** Claude Code sums the last result of each session by
+  session id. A `/clear` opens a session whose result is its own total, so the whole stream's last
+  result undercounted every session but the newest. A session with calls and no result keeps the cost
+  unknown. `test_total_cost_accumulates_distinct_sessions` (`test_claude_code_metrics.py`) asserts a cost
+  of 1.2 from session results 1.0 and 0.2. It checks cost, not a token total.
+- The three commits carry no Patch, Why or Proof trailers, so `scripts/harbor_patch_trailers.toml` has a
+  row for each.
+- No GE code changes. The reviewed launch snapshot `packages/ge-core/tests/fixtures/harness_launches.json`
+  changes for six rows: each of the three Codex launches gains one exec step that loads nvm and runs a Node
+  script recording each session file's position, and each of the three Pi launches runs its command inside a
+  Node snapshot of the same kind. Flags, model names, env and endpoints do not change. The GE installed-pin
+  tests are `packages/ge-core/tests/test_harbor_pin.py` and `packages/ge-core/tests/test_harbor_pin_refusals.py`.
+- Not verified: no live platform trial, Docker trial or Batch trial has run on `61b1e1b2`. The evidence is
+  the fork's unit tests above, run against the installed commit, and an import of the five converters.
+  In GE's venv (litellm 1.112.9, where the fork's lock has 1.93.0), `test_cache_creation_is_prompt_input_not_cache_read`
+  fails at `61b1e1b2` and at `c3ed93c3` alike, so it is not a result of this pin move.

@@ -1,0 +1,27 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1954-pin-harbor-pin"
+  at: "2026-12-31T00:04:23.027781Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-12-30 section and its Not verified line against the fork diff c3ed93c3..61b1e1b2 (five installed-agent adapters, the new _session_inventory.py header, nine unit-test files), the three commit messages, and the five named tests in the fork tree at 61b1e1b2. All five passed in real run STA-1954-PIN on 36c412df5; that run's one red test is named in the note and also fails at c3ed93c3. Earlier sections were not re-read."
+  details: "Adds the 2026-12-30 pin move c3ed93c3 to 61b1e1b2 (harbor-patches #156, #158, #157) with its tests and Not verified line."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-1954-pin-harbor-pin"
+  at: "2026-12-31T00:04:24.996273Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Current pin paragraph at line 208 against the commit messages of c6a87a76, 329dc065 and 61b1e1b2 from the GitHub compare, and the accumulation tests the pin history names in the fork tree at 61b1e1b2. The earlier pins in that paragraph and the Changing the pin procedure were not re-read."
+  details: "Current pin moves from c3ed93c3 to 61b1e1b2 with the cleared-session change of each PR (#156, #158, #157); the previous pin stays as The pin before it."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-1954-pin-harbor-pin"
+  at: "2026-12-31T00:04:27.566382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its source uv.lock changed. Searched the note for harbor, pin, uv.lock and the c3ed93c3 hash and read the matched lines; the lock hash at line 133 records the November lock and is historical. Not re-read: the rest of the note."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1954-pin-harbor-pin"
+  at: "2026-12-31T00:24:13.271537Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bullet at lines 1298-1302 against the field-level diff of the six launch rows in harness_launches.json: the origin/main fixture against the launches derived at 6c91015ae. Only exec steps differ: three Codex rows gain one step and three Pi rows change their run command. Flags, model names, env and endpoints are equal. Earlier sections were not re-read."
+  details: "The No GE code changes bullet now names the reviewed launch snapshot change for six rows (Codex gains an nvm and session-snapshot step, Pi runs inside a session snapshot)."
