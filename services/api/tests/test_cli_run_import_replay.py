@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 from uuid import UUID
 
 import pytest
@@ -24,19 +27,24 @@ from cli_run_import_test_support import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import cli
 from ge_api.db.tables import CliJobImport, Job, JobSubmission, Trial, TrialAnalysis
 from ge_api.services import cli_run_import, results, score_projection
 from ge_api.services.cli_run_artifacts import (
     CliAnalysisArtifact,
+    CliRunInventory,
     CliTrialArtifact,
     DatasetRunInventory,
+    _artifact_digest,
 )
 from ge_api.services.cli_run_import import CliRunImportConflict, apply_cli_run_import
 from ge_api.services.results import _TrialCandidate
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import digest_bytes
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import StoredObject
 
 
 class _ReplaySession(_PlannerSession):
@@ -312,7 +320,15 @@ def _stub_ingest(monkeypatch: pytest.MonkeyPatch) -> None:
 def _stub_apply_io(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep apply tests on the in-memory session and outside artifact storage."""
 
-    async def preserve_artifacts(*_args: object, **_kwargs: object) -> bool:
+    async def store_evidence(planned, _recorded, **_options: object) -> dict:
+        """Name every planned job as stored without touching a store."""
+        return {
+            job_id: None
+            for item in planned
+            for job_id in (item.run_job_id, item.analysis_job_id)
+        }
+
+    async def attach_artifacts(*_args: object, **_kwargs: object) -> bool:
         """Report that the external artifact store attached no new snapshot."""
         return False
 
@@ -323,7 +339,8 @@ def _stub_apply_io(monkeypatch: pytest.MonkeyPatch) -> None:
         """Skip downstream score projection, which is outside import replay."""
 
     _stub_ingest(monkeypatch)
-    monkeypatch.setattr(cli_run_import, "_preserve_artifacts", preserve_artifacts)
+    monkeypatch.setattr(cli_run_import, "_store_planned_evidence", store_evidence)
+    monkeypatch.setattr(cli_run_import, "_attach_artifacts", attach_artifacts)
     monkeypatch.setattr(cli_run_import, "prelock_trial_identities", prelock_identities)
     monkeypatch.setattr(score_projection, "project_then_mark", project_then_mark)
 
@@ -331,7 +348,7 @@ def _stub_apply_io(monkeypatch: pytest.MonkeyPatch) -> None:
 async def _apply(session, inventory: DatasetRunInventory, root: Path):
     """Apply *inventory* from *root* as the importer."""
     return await apply_cli_run_import(
-        session,
+        _OpenSessions(session).scope,
         inventory,
         ADMIN,
         storage=LocalFileStorage(root / "objects"),
@@ -722,3 +739,217 @@ async def test_apply_propagates_incomplete_ingest_before_score_projection(
         await _apply(cast(AsyncSession, fixture.session), fixture.inventory, tmp_path)
 
     assert not projected
+
+
+class _OpenSessions:
+    """Hand out one fake session and count the scopes open at any moment."""
+
+    def __init__(self, session: _ReplaySession) -> None:
+        """Share *session*'s rows across every scope the command opens."""
+        self.session = session
+        self.open = 0
+        self.entered = 0
+
+    @asynccontextmanager
+    async def scope(self) -> AsyncIterator[AsyncSession]:
+        """Stand in for `session_scope`, whose transaction lives until exit."""
+        self.open += 1
+        self.entered += 1
+        try:
+            yield cast(AsyncSession, self.session)
+        finally:
+            self.open -= 1
+
+
+class _WatchedStorage(LocalFileStorage):
+    """A real local store that notes how many sessions each call ran under."""
+
+    def __init__(self, root: Path, sessions: _OpenSessions) -> None:
+        """Keep uploads and manifest reads apart, each with its session count."""
+        super().__init__(root)
+        self.sessions = sessions
+        self.uploads: list[int] = []
+        self.reads: list[int] = []
+        self.unavailable = False
+
+    async def put_dir_layered(
+        self, source: Path, *, resolve_links: bool = False
+    ) -> StoredObject:
+        """Note the open sessions, then upload or fail as the backend would."""
+        self.uploads.append(self.sessions.open)
+        if self.unavailable:
+            raise OSError("object store unavailable")
+        return await super().put_dir_layered(source, resolve_links=resolve_links)
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Note the open sessions, then read the stored manifest."""
+        self.reads.append(self.sessions.open)
+        return await super().get_prefix(digest, max_bytes)
+
+
+def _retained_on_disk(root: Path, artifact: CliTrialArtifact) -> CliTrialArtifact:
+    """Write the run's and analyzer's retained files and bind their real digests."""
+
+    def write(job_dir: Path, name: str, payload: object) -> dict[str, Any]:
+        """Write one source job holding one trial."""
+        trial_dir = job_dir / name
+        (trial_dir / "agent").mkdir(parents=True)
+        (trial_dir / "result.json").write_text(json.dumps(payload))
+        (trial_dir / "lock.json").write_text("{}")
+        (trial_dir / "agent/trajectory.json").write_text('{"steps": []}')
+        (job_dir / "result.json").write_text("{}")
+        return {
+            "source_job_dir": job_dir,
+            "source_trial_dir": trial_dir,
+            "job_digest": digest_bytes((job_dir / "result.json").read_bytes()),
+            "trial_digest": _artifact_digest(
+                trial_dir / "result.json", trial_dir / "lock.json"
+            ),
+        }
+
+    analysis = artifact.analysis
+    report_path = root / "analysis-report.json"
+    root.mkdir()
+    report_path.write_text(json.dumps(analysis.report))
+    return replace(
+        artifact,
+        **write(root / "run", artifact.trial_name, artifact.trial_candidate.result),
+        analysis=replace(
+            analysis,
+            **write(
+                root / "analyze", "analysis-task-a", analysis.trial_candidate.result
+            ),
+            source_report_path=report_path,
+            report_digest=digest_bytes(report_path.read_bytes()),
+        ),
+    )
+
+
+def _command_fixture(
+    root: Path, monkeypatch: pytest.MonkeyPatch, policy: str
+) -> tuple[_ReplayFixture, _OpenSessions, _WatchedStorage, Path, list[str]]:
+    """Run `cli-runs --apply` over real files, a real store and fake sessions."""
+    fixture = _replay_fixture(existing=False)
+    artifact = _retained_on_disk(root / "source", fixture.artifact)
+    inventory = replace(fixture.inventory, trials=(artifact,))
+    sessions = _OpenSessions(fixture.session)
+    storage = _WatchedStorage(root / "objects", sessions)
+
+    async def admin(*_args: object) -> object:
+        """Resolve the command's identity without reading a user row."""
+        return ADMIN
+
+    async def prelock_identities(*_args: object, **_kwargs: object) -> None:
+        """Leave PostgreSQL identity-lock behavior outside this unit test."""
+
+    async def project_then_mark(_session: object, _refresh: object) -> None:
+        """Skip downstream score projection, which is outside import replay."""
+
+    _stub_ingest(monkeypatch)
+    monkeypatch.setattr(cli_run_import, "prelock_trial_identities", prelock_identities)
+    monkeypatch.setattr(score_projection, "project_then_mark", project_then_mark)
+    monkeypatch.setattr(
+        cli, "inventory_cli_runs", lambda *_a, **_k: CliRunInventory((inventory,), ())
+    )
+    monkeypatch.setattr(cli, "_cli_run_principal", admin)
+    monkeypatch.setattr(cli, "_ensure_user", admin)
+    monkeypatch.setattr(cli, "session_scope", sessions.scope)
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: storage)
+    monkeypatch.setattr(cli, "build_private_evidence_storage", lambda *_args: storage)
+    report = root / "report.json"
+    command = [
+        "cli-runs",
+        str(root / "catalog"),
+        "--jobs-root",
+        str(root / "jobs"),
+        "--apply",
+        "--evidence-policy",
+        policy,
+        "--report",
+        str(report),
+    ]
+    return fixture, sessions, storage, report, command
+
+
+@pytest.mark.parametrize(
+    ("policy", "uploads"), [("full", 2), ("numeric-grading-v1", 4)]
+)
+async def test_import_and_replay_touch_storage_only_with_no_session_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: str, uploads: int
+) -> None:
+    """No upload or manifest read runs while the command holds a transaction."""
+    fixture, _sessions, storage, report, command = _command_fixture(
+        tmp_path, monkeypatch, policy
+    )
+    args = cli.build_parser().parse_args(command)
+
+    assert await cli._run_cli_runs(args) == 0
+    jobs = [
+        fixture.session.jobs[fixture.item.run_job_id],
+        fixture.session.jobs[fixture.item.analysis_job_id],
+    ]
+    snapshots = [job.output_dir for job in jobs]
+    [first] = json.loads(report.read_text())["datasets"]
+    assert await cli._run_cli_runs(args) == 0
+    [replayed] = json.loads(report.read_text())["datasets"]
+
+    assert storage.uploads == [0] * uploads * 2
+    assert set(storage.reads) == {0}
+    assert all(name and name.startswith("cas:sha256:") for name in snapshots)
+    assert [job.output_dir for job in jobs] == snapshots
+    assert (first["created_runs"], first["created_analyses"]) == (1, 1)
+    assert first["artifact_snapshots_attached"] == 2
+    assert (replayed["created_runs"], replayed["already_present"]) == (0, 2)
+    assert replayed["artifact_snapshots_attached"] == 0
+
+
+async def test_failed_upload_opens_no_write_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A storage outage is reported per dataset before any row is written."""
+    fixture, sessions, storage, report, command = _command_fixture(
+        tmp_path, monkeypatch, "full"
+    )
+    storage.unavailable = True
+
+    assert await cli._run_cli_runs(cli.build_parser().parse_args(command)) == 1
+
+    [dataset] = json.loads(report.read_text())["datasets"]
+    assert [issue["code"] for issue in dataset["quarantined"]] == ["artifact_error"]
+    assert storage.uploads == [0]
+    assert sessions.entered == 2  # The admin check and the read-only plan.
+    assert (fixture.session.jobs, fixture.session.imports) == ({}, {})
+
+
+async def test_write_step_keeps_the_publication_the_upload_was_planned_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write step pins the publication, reads no source file again, and refuses
+    a run the upload never covered."""
+    fixture = _replay_fixture(existing=False)
+    _stub_apply_io(monkeypatch)
+    passes: list[tuple[UUID | None, bool]] = []
+    plan = cli_run_import._plan
+
+    async def recorded_plan(session, inventory, **kwargs):
+        """Note each planning pass's pin and whether it reads source files."""
+        passes.append(
+            (inventory.publication_dataset_id, kwargs.get("check_sources", True))
+        )
+        return await plan(session, inventory, **kwargs)
+
+    monkeypatch.setattr(cli_run_import, "_plan", recorded_plan)
+    session = cast(AsyncSession, fixture.session)
+    await _apply(session, fixture.inventory, tmp_path)
+    assert passes == [
+        (None, True),
+        (fixture.session.publication.dataset_id, False),
+    ]
+
+    async def store_nothing(*_args: object, **_kwargs: object) -> dict:
+        """Leave the later plan with a run the upload never covered."""
+        return {}
+
+    monkeypatch.setattr(cli_run_import, "_store_planned_evidence", store_nothing)
+    with pytest.raises(CliRunImportConflict, match="plan changed during the upload"):
+        await _apply(session, fixture.inventory, tmp_path)

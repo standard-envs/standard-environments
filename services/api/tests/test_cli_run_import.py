@@ -14,7 +14,6 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
-    JobSubmission,
     Task,
 )
 from ge_api.services import cli_run_import, results
@@ -139,65 +138,44 @@ async def test_non_string_identity_fields_are_rejected_before_upsert(
         await intern(object(), identity)
 
 
-async def test_preserve_artifacts_translates_expected_io_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("raised", "expected", "message"),
+    [
+        (
+            OSError("source trial became unreadable"),
+            CliRunArtifactError,
+            "artifact preservation failed.*source trial became unreadable",
+        ),
+        (
+            AssertionError("unexpected implementation defect"),
+            AssertionError,
+            "unexpected implementation defect",
+        ),
+    ],
+)
+async def test_storing_translates_io_failures_but_not_programmer_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raised: BaseException,
+    expected: type[BaseException],
+    message: str,
 ) -> None:
-    """Preserve artifacts translates expected io failure."""
-    job = type("Job", (), {"output_dir": None})()
-    trial = object()
-
-    class Session:
-        async def get(self, model, identity):
-            return job if model is JobSubmission else trial
-
-        async def flush(self) -> None:
-            pytest.fail("failed artifact preservation flushed the session")
+    """Expected I/O failures become artifact errors; defects stay themselves."""
 
     async def store(*args: object, **kwargs: object) -> None:
-        raise OSError("source trial became unreadable")
+        """Fail the way the case names."""
+        raise raised
 
     monkeypatch.setattr(cli_run_import, "store_cli_trial_artifacts", store)
 
-    with pytest.raises(
-        CliRunArtifactError,
-        match="artifact preservation failed.*source trial became unreadable",
-    ):
-        await cli_run_import._preserve_artifacts(
-            Session(),  # type: ignore[arg-type]
+    with pytest.raises(expected, match=message):
+        await cli_run_import._store_artifacts(
             job_id=uuid4(),
             trial_id=uuid4(),
             trial_name="task-a__trial",
             source_job_dir=tmp_path / "job",
             source_trial_dir=tmp_path / "job/task-a__trial",
-            storage=object(),  # type: ignore[arg-type]
-            snapshot_root=tmp_path / "cache",
-        )
-
-
-async def test_preserve_artifacts_does_not_translate_programmer_errors(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Preserve artifacts does not translate programmer errors."""
-    job = type("Job", (), {"output_dir": None})()
-    trial = object()
-
-    class Session:
-        async def get(self, model, identity):
-            return job if model is JobSubmission else trial
-
-    async def store(*args: object, **kwargs: object) -> None:
-        raise AssertionError("unexpected implementation defect")
-
-    monkeypatch.setattr(cli_run_import, "store_cli_trial_artifacts", store)
-
-    with pytest.raises(AssertionError, match="unexpected implementation defect"):
-        await cli_run_import._preserve_artifacts(
-            Session(),  # type: ignore[arg-type]
-            job_id=uuid4(),
-            trial_id=uuid4(),
-            trial_name="task-a__trial",
-            source_job_dir=tmp_path / "job",
-            source_trial_dir=tmp_path / "job/task-a__trial",
+            recorded=cli_run_import._RecordedSnapshot(),
             storage=object(),  # type: ignore[arg-type]
             snapshot_root=tmp_path / "cache",
         )
