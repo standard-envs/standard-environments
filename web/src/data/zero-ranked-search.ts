@@ -129,9 +129,12 @@ function usePage<Card>(
   const waiting = active && !display.failed && !input.unavailable && (!cards || limit < input.limit);
   const slow = useZeroSlow(waiting, waitKey);
   const hasNextPage = !!data && data.hits.length > limit;
-  const missing = data && cards && cards.length < Math.min(data.hits.length, limit);
+  let total = cards && data?.total;
+  if (data && cards && cards.length < Math.min(data.hits.length, limit)) {
+    total = hasNextPage ? undefined : cards.length;
+  }
   return {
-    items: cards ?? [], total: missing ? (hasNextPage ? undefined : cards.length) : cards && data?.total,
+    items: cards ?? [], total,
     facets: display.failed ? undefined : data?.facets, scope: data?.scope, hasNextPage,
     isPending: waiting && !slow && !cards, isFetchingNextPage: waiting && !slow && input.limit > PAGE,
     isUnavailable: input.unavailable || display.failed || !!slow, refetch, fetchNextPage,

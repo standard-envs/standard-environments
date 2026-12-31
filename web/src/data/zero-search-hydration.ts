@@ -43,11 +43,15 @@ export function readPublications(read: SearchRead, key: string) {
   return rows && new Map(rows.map(/** Look up the current summary. */ row => [row.datasetId, row]));
 }
 
+const BENCHMARK_REASONS = {
+  exact: "name", prefix: "name", coverage: "name", direct: "benchmark", member: "task", filter: "filter",
+} as const satisfies Record<ZeroBenchmarkHit["reason"], RankedBenchmarkCard["reason"]["kind"]>;
+
 /** Preserve match counts and full-publication measurements as separate figures. */
 export function benchmarkCard(hit: ZeroBenchmarkHit, benchmark: DatasetSummary, row?: Publication): RankedBenchmarkCard | undefined {
   if (!row?.isCurrent) return;
   const metric = row.metrics;
-  const kind = hit.reason === "direct" ? "benchmark" : hit.reason === "member" ? "task" : hit.reason === "filter" ? "filter" : "name";
+  const kind = BENCHMARK_REASONS[hit.reason];
   return {
     dataset_id: hit.datasetId, benchmark: { ...benchmark, matchingTaskCount: hit.matchingTaskCount },
     matching_task_count: hit.matchingTaskCount, visible_member_count: hit.visibleMemberCount, reason: { kind },
@@ -69,8 +73,10 @@ export function taskWindow(hits: readonly ZeroTaskHit[]) {
     if ("taskId" in hit) ids.add(hit.taskId);
     else pins.set(pinKey(hit), { datasetId: hit.datasetId, ordinal: hit.ordinal });
   }
-  const members = [...pins.values()].sort(/** Sort numeric ordinals within each lowercase GUID. */ (a, b) =>
-    a.datasetId === b.datasetId ? a.ordinal - b.ordinal : a.datasetId < b.datasetId ? -1 : 1);
+  const members = [...pins.values()].sort(/** Sort numeric ordinals within each lowercase GUID. */ (a, b) => {
+    if (a.datasetId === b.datasetId) return a.ordinal - b.ordinal;
+    return a.datasetId < b.datasetId ? -1 : 1;
+  });
   return JSON.stringify({ members, ids: [...ids].sort() });
 }
 
