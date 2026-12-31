@@ -19,6 +19,20 @@ from ge_cli_core.codex_projection import (
 )
 
 _FALLBACK_RESULT = "[no result recorded in live preview]"
+_COST_USAGE_KEYS = frozenset(
+    {
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "cache_write_input_tokens",
+        "cache_write_1h_input_tokens",
+        "total_tokens",
+        "input",
+        "output",
+        "prompt_tokens",
+        "completion_tokens",
+    }
+)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _DECORATION = re.compile(r"^[\s│┃|─━┌┐└┘├┤┬┴┼╭╮╰╯═╔╗╚╝╠╣╦╩╬+\-=*#~_.·…]*$")
 _SEGMENT = re.compile(r"^([^\[\]]*)(?:\[([^\]]*)\])?$")
@@ -754,11 +768,13 @@ class UniversalProjector:
         total = self.total_usage or {}
         # Every numeric field is summed as the agent CLI reported it, for the cost
         # estimator; a usage object is the CLI's own output, so no key budget is kept.
+        track_cost = self._estimate_cost is not None
         for key, value in usage.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             total[key] = total.get(key, 0) + value
-            self.unemitted_usage[key] = self.unemitted_usage.get(key, 0) + value
+            if track_cost and key in _COST_USAGE_KEYS:
+                self.unemitted_usage[key] = self.unemitted_usage.get(key, 0) + value
         self.total_usage = total
         counted = _usage_total(usage)
         if counted is not None:

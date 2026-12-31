@@ -379,3 +379,39 @@ def test_rotated_claude_and_codex_exec_do_not_drop_published_tokens_to_zero(
     os.replace(enext, elog)
     e2 = pub2.publish(exec_trial, job_id=job2, agent_name="codex")
     assert e2.total_tokens == 100
+
+
+def test_universal_committed_usage_bounds_keys_and_skips_without_estimator() -> None:
+    """Arbitrary extra usage keys never enter committed_usage, and None skips it."""
+    extra_usage: dict[str, Any] = {
+        "input_tokens": 80,
+        "output_tokens": 20,
+        **{f"extra_{i}": i for i in range(50)},
+    }
+    line = _j(
+        {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "ok"}],
+                "usage": extra_usage,
+            },
+        }
+    )
+    end = _j({"type": "turn_end", "message": {"role": "assistant"}})
+
+    no_est = incremental_projector_for("pi", estimate_cost=None)
+    assert isinstance(no_est, UniversalProjector)
+    no_est.feed_line(line)
+    assert no_est.unemitted_usage == {}
+    no_est.feed_line(end)
+    assert no_est.committed_usage is None
+
+    with_est = incremental_projector_for("pi", estimate_cost=_per_100_cost)
+    assert isinstance(with_est, UniversalProjector)
+    with_est.feed_line(line)
+    assert with_est.unemitted_usage == {"input_tokens": 80, "output_tokens": 20}
+    with_est.feed_line(end)
+    assert with_est.unemitted_usage == {}
+    assert with_est.committed_usage == {"input_tokens": 80, "output_tokens": 20}
+    assert with_est.snapshot([]).estimated_cost_usd == pytest.approx(1.0)
