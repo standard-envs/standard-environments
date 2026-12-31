@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched for catalog-search-index, zero-ranked-search, zero-search modules, search-v2-hooks, SearchMatchReasonBadge and search.members. Read the builder query paragraph at lines 93-98. Did not reread the rest of the builder note."
   details: "The builder references the catalog index. The new reader covers Library and Tasks."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-zn-ui"
+  at: "2026-12-31T22:00:00.567921Z"
+  kind: reread
+  status: pass
+  method: "Read the standalone pagination and Retry paragraph against useRankedInput, usePage, both card hooks, searchViews and the delayed expansion tests. Other sections were outside this reread."
+  details: "Documented completed windows and unanswered reads."

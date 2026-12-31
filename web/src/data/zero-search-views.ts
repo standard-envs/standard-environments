@@ -33,20 +33,21 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
     });
   }
   /** Close retired views before accepting another event from them. */
-  function releaseUnused(wanted: Set<string>) {
+  function releaseUnused(keep: (id: string, view: View) => boolean) {
     for (const [id, view] of views) {
-      if (wanted.has(id)) continue;
+      if (keep(id, view)) continue;
       views.delete(id);
       view.stop();
     }
   }
   /** Evaluate one selection, including any boundaries that a live ordinal page moved. */
-  function update(key?: string, previousKey?: string) {
+  function update(key?: string, previousKey?: string, retry = false) {
+    if (retry) releaseUnused(/** Retain complete answers during Retry. */ (_, view) => view.data !== undefined);
     current = key;
     previous = previousKey;
     if (answered !== key && answered !== previous) answered = undefined;
     const wanted = new Set<string>();
-    if (key === undefined) return releaseUnused(wanted);
+    if (key === undefined) return releaseUnused(() => false);
     let failed = false;
     /** Return complete rows for this exact wire request, subscribing on first use. */
     const read: SearchRead = (request) => {
@@ -73,9 +74,9 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
     try {
       let data = select(read, key);
       // Re-read the smaller window from live views until the larger one answers.
-      const expanding = !failed && data === undefined && previousKey !== undefined && previousKey !== key && previousKey === answered;
+      const expanding = data === undefined && previousKey !== undefined && previousKey !== key && previousKey === answered;
       if (expanding) data = select(read, previousKey);
-      if (failed || data === undefined) answered = undefined;
+      if (data === undefined) answered = undefined;
       else if (!expanding) answered = key;
       publish(key, { data, failed, expanding });
     } catch {
@@ -84,7 +85,7 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
       publish(key, { failed: true });
     } finally {
       reading = false;
-      releaseUnused(wanted);
+      releaseUnused(id => wanted.has(id));
     }
   }
   return update;
@@ -92,8 +93,9 @@ function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: st
 
 /** Isolate each connection's subscription set and suppress answers from earlier selections. */
 export function useSearchViews<T>(
-  connection: SearchConnection | undefined, key: string | undefined, select: Select<T>, previousKey?: string,
+  connection: SearchConnection | undefined, key: string | undefined, select: Select<T>, attempt: number, previousKey?: string,
 ): Answer<T> {
+  const lastAttempt = useRef(attempt);
   const update = useRef<ReturnType<typeof searchViews<T>>>(undefined);
   const [answer, setAnswer] = useState<Answer<T> & { connection: SearchConnection; key: string }>();
   const current = answer?.connection === connection && answer?.key === key;
@@ -106,8 +108,9 @@ export function useSearchViews<T>(
     return () => { update.current = undefined; run(); };
   }, [connection, select]);
   useEffect(/** Retain common requests when only the selection changed. */ () => {
-    update.current?.(key, previousKey);
-  }, [connection, key, select, previousKey]);
+    update.current?.(key, previousKey, attempt !== lastAttempt.current);
+    lastAttempt.current = attempt;
+  }, [connection, key, select, attempt, previousKey]);
   if (answer && current) return answer;
   return expanding ? { ...answer, expanding: true } : { failed: false };
 }

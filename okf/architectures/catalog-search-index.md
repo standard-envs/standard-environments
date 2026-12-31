@@ -928,7 +928,9 @@ Results can differ from Search v2:
 The hooks in `zero-ranked-search.ts` use the signed-in Zero client and request
 zero retention for their views. They rank the hits, then load cards for the
 first 50 and the first hit of the next page. Each additional page expands
-that window by 50. A task scope without words or filters uses ordinals from
+that window by 50. While a page loads, the hooks keep the last completed
+window live and ignore further page requests, even after the loading deadline.
+Retry reopens unanswered views. A task scope without words or filters uses ordinals from
 the canonical member pages and the facet mapping in `zero-search-codec.ts`.
 The hooks hide missing cards and clear results on disconnect. Both pages
 still use `search-v2-hooks.ts` pending the cutover.

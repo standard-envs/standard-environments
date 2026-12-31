@@ -58,6 +58,8 @@ function selectResults(read: SearchRead, key: string) {
   });
   const publications = read(queries.datasets.list({}));
   const facets = read(queries.search.facets({ axes }));
+  // Review finding (sync fewer candidates) declined. ADR-0119 packs current pins separately.
+  // Global word rarity includes the viewer's standalone tasks even when they lack the word.
   const keyed = globalTasks ? read(queries.search.keyedTasks({})) : [];
   const words = normalizeZeroSearchWords(q).map(/** One view per distinct normalized word. */ word => read(queries.search.word({ word })));
   if (!publications || !facets || !keyed || words.some(/** Empty arrays are answers. */ rows => !rows)) return;
@@ -96,27 +98,35 @@ function useRankedInput(viewer: string, state: RankedUrlState, surface: Surface,
   const [attempt, retry] = useState(0);
   const selection = JSON.stringify({ surface, state: { ...state, datasetId } });
   const key = JSON.stringify([viewer, selection, active]);
-  const [window, setWindow] = useState({ key, limit: PAGE });
-  const limit = window.key === key ? window.limit : PAGE;
-  if (window.key !== key) setWindow({ key, limit });
+  const initial = { key, requested: PAGE, settled: 0 };
+  const [window, setWindow] = useState(initial);
+  const { requested, settled } = window.key === key ? window : initial;
+  if (window.key !== key) setWindow(initial);
+  const fallback = settled > 0 && settled < requested ? settled : undefined;
   const client = active && valid && connected ? zero : undefined;
-  const connection = useMemo(/** Reopen on retry and on each new connection. */ () =>
-    client && { zero: client, epoch, attempt, viewer },
-  [client, epoch, attempt, viewer]);
+  const connection = useMemo(/** Bind views to this viewer and connection. */ () =>
+    client && { zero: client, epoch, viewer },
+  [client, epoch, viewer]);
   /** A scope without terms loads one more canonical member page on expansion. */
   const scoped = (scopeLimit: number) => JSON.stringify({ surface, state: { ...state, datasetId }, scopeLimit });
-  const input = useSearchViews(connection, terms ? selection : scoped(limit), selectResults,
-    !terms && limit > PAGE ? scoped(limit - PAGE) : undefined);
+  const input = useSearchViews(connection, terms ? selection : scoped(requested), selectResults,
+    attempt, !terms && fallback ? scoped(fallback) : undefined);
   return {
-    connection, limit, waitKey: JSON.stringify([key, attempt]), active, input, unavailable: active && (!valid || !wait || input.failed),
-    refetch: /** Retry failed views without a network fallback. */ () => retry(value => value + 1),
-    fetchNextPage: /** Expand once even if the button is clicked twice before rendering. */ () => setWindow({ key, limit: limit + PAGE }),
+    connection, requested, settled, fallback, attempt, waitKey: JSON.stringify([key, attempt]), active, input,
+    unavailable: active && (!valid || !wait || input.failed),
+    refetch: /** Reopen unanswered views. */ () => retry(value => value + 1),
+    settle: /** Both the selection and its cards have answered. */ () => setWindow({ key, requested, settled: requested }),
+    fetchNextPage: /** Ignore repeated requests until both views settle, even after the deadline. */ () => {
+      if (requested !== settled) return;
+      setWindow(current => current.key === key && current.requested === requested
+        ? { key, requested: settled + PAGE, settled } : current);
+    },
   };
 }
 
-/** Show the previous window during either the ordinal read or the card read. */
+/** Show the last settled window during either the ordinal read or the card read. */
 function visibleLimit(input: ReturnType<typeof useRankedInput>, display: { expanding?: boolean }) {
-  return input.limit - (input.input.expanding || display.expanding ? PAGE : 0);
+  return input.input.expanding || display.expanding ? input.settled : input.requested;
 }
 
 /** When cards are missing, keep paging available and defer the total until the last page. */
@@ -126,7 +136,9 @@ function usePage<Card>(
   const { active, waitKey, refetch, fetchNextPage } = input;
   const data = input.input.data;
   const limit = visibleLimit(input, display);
-  const waiting = active && !display.failed && !input.unavailable && (!cards || limit < input.limit);
+  const answered = cards && limit === input.requested && !display.failed && !input.input.failed;
+  if (answered && input.settled !== limit) input.settle();
+  const waiting = active && !display.failed && !input.unavailable && !answered;
   const slow = useZeroSlow(waiting, waitKey);
   const hasNextPage = !!data && data.hits.length > limit;
   let total = cards && data?.total;
@@ -136,7 +148,7 @@ function usePage<Card>(
   return {
     items: cards ?? [], total,
     facets: display.failed ? undefined : data?.facets, scope: data?.scope, hasNextPage,
-    isPending: waiting && !slow && !cards, isFetchingNextPage: waiting && !slow && input.limit > PAGE,
+    isPending: waiting && !slow && !cards, isFetchingNextPage: waiting && !slow && !!input.fallback,
     isUnavailable: input.unavailable || display.failed || !!slow, refetch, fetchNextPage,
   };
 }
@@ -149,8 +161,8 @@ export function useRankedBenchmarkSearch(viewer: string, state: RankedUrlState, 
   /** Include the first publication beyond the visible window. */
   const key = (limit: number) => hits && JSON.stringify([...new Set(hits.slice(0, limit + 1)
     .map(/** Canonical publication ID. */ hit => hit.datasetId))].sort());
-  const display = useSearchViews(input.connection, key(input.limit), readPublications,
-    input.limit > PAGE ? key(input.limit - PAGE) : undefined);
+  const display = useSearchViews(input.connection, key(input.requested), readPublications,
+    input.attempt, input.fallback ? key(input.fallback) : undefined);
   const datasets = new Map(data?.rows.datasets.map(/** Current catalog entries. */ row => [row.id, row]));
   const items = display.data && hits?.slice(0, visibleLimit(input, display)).flatMap(/** Skip a missing summary until it returns. */ hit => {
     const card = benchmarkCard(hit, datasets.get(hit.datasetId)!, display.data?.get(hit.datasetId));
@@ -165,8 +177,8 @@ export function useRankedTaskSearch(viewer: string, state: RankedUrlState, enabl
   const data = input.input.data;
   /** Include the first task beyond the visible window. */
   const key = (limit: number) => data?.surface === "task" ? taskWindow(data.hits.slice(0, limit + 1)) : undefined;
-  const display = useSearchViews(input.connection, key(input.limit), readTasks,
-    input.limit > PAGE && !input.input.expanding ? key(input.limit - PAGE) : undefined);
+  const display = useSearchViews(input.connection, key(input.requested), readTasks,
+    input.attempt, input.fallback ? key(input.fallback) : undefined);
   const limit = visibleLimit(input, display);
   const items = useMemo(/** Decode timing evidence once for the visible cards. */ () =>
     display.data && data?.surface === "task" ? taskCards(data.hits.slice(0, limit), display.data, data.rows, state.q) : undefined,
