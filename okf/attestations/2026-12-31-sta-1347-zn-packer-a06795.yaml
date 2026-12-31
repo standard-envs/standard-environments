@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for catalog search and read the lines that name the catalog index. They describe the v1 index, which this change does not touch. The rest was not read."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1347-zn-packer"
+  at: "2026-12-31T15:47:53.094572Z"
+  kind: reread
+  status: pass
+  method: "Re-read the final 'Packed rows for ranking over Zero' section line by line against zero_search_codec.py, zero-search-codec.ts and search_v2_query.py. The other sections were not re-read this time."
+  details: "Corrected where rarity is applied and listed the differences from Search v2."

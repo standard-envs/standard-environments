@@ -825,9 +825,15 @@ TypeScript must rank those rows into its expected results.
 - **Keyed tasks:** `keyed_task_row` is for a task outside every current benchmark. Its
   `search_text` holds `word:score` pairs, so it ranks with the same scores.
 
-`matchZeroSearch` requires every word and every filtered axis on the same task. Without a
-benchmark scope, a task search drops `superseded` ordinals and adds keyed tasks. Benchmark and
-scoped searches keep superseded pins. `rankTasks` weights each word by how rare it is, and
-`rankBenchmarks` follows ADR-0119's order. Three things differ from Search v2: a word matches only
-as a whole word, except at the start of a benchmark's name. A phrase in a title earns no
-bonus. A query does not match a taxonomy subject by itself, though its label is searchable text.
+`matchZeroSearch` requires every word and every filtered axis on the same task, and weights
+each word by how rare it is among the tasks in scope. Without a benchmark scope, a task search
+drops `superseded` ordinals and adds keyed tasks. Benchmark and scoped searches keep superseded
+pins. `rankTasks` sorts by score, and `rankBenchmarks` follows ADR-0119's order.
+
+Results can differ from Search v2:
+
+- A word matches only as a whole word, except at the start of a benchmark's name.
+- Field length does not change a score, and a phrase in a title earns no bonus.
+- Rarity counts every task in scope. Search v2 counts only the tasks that matched.
+- A query does not match a taxonomy subject by itself, though its label is searchable text.
+- Facet counts leave out run times.
