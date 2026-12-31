@@ -464,7 +464,7 @@ def _transform_task_id(row: _Row, mapping: PublicScoreFieldMap) -> object:
     if mapping.task_id_slug is not None:
         slugged = mapping.task_id_slug(key)
         if slugged is None:
-            return None
+            return _UNMAPPED
         task_id = slugged
     else:
         if mapping.task_id_map is not None and key in mapping.task_id_map:
@@ -507,7 +507,7 @@ def _mapped_rows(
                 yield None
                 continue
             task_id = _transform_task_id(row, mapping)
-            if task_id is None:
+            if task_id is _UNMAPPED:
                 yield None
                 continue
             yield _ScoreRow(
@@ -521,6 +521,7 @@ def _mapped_rows(
 
 
 _HARBOR_TIMING_FIELD = "agent_execution"
+_UNMAPPED = object()
 
 
 def _harbor_runtime(row: _Row) -> float | None:
