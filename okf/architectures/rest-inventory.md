@@ -215,6 +215,10 @@ for this action and the owner list.
 STA-1774 adds `GET /refinement/status`; the inventory classifies it as a `page-read`
 called by `web/src/data/refinement-status-client.ts`.
 
+STA-1944 adds `GET /refinement/workflows/{workflow_id}/refinement-logs` (tagged
+`refinement`). Its JSON response and lack of a web data caller in this slice give
+it the `api-read` kind.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

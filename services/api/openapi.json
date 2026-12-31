@@ -59620,6 +59620,128 @@
         ]
       }
     },
+    "/refinement/workflows/{workflow_id}/refinement-logs": {
+      "get": {
+        "description": "Send exactly one of `round_id`, `request_id`, or both `lane` and `run`.",
+        "operationId": "getRefinementLogs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Round Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lane"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementlogs",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The format and refinement_logs document",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A signed-in owner is required"
+          },
+          "404": {
+            "description": "Workflow or logs not found, or refinement is not set up"
+          },
+          "422": {
+            "description": "Invalid selector. The detail is a field error list or a fixed message."
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Launch progress and redacted activity for one refinement the caller owns",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/workflows/{workflow_id}/refinements": {
       "get": {
         "description": "Those on show, or the ones older than *before*, each with its run's name.",

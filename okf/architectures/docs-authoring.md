@@ -407,6 +407,9 @@ The Hub guide's `tasks-agent-traces-workflow-launch-p` (STA-1943) explains where
 to follow a Batch launch, what Scheduled, Running and PID show, and when the badge disappears.
 The workflow refinement paragraph (`tasks-agent-traces-refinement-p`, STA-1729) explains
 which runs count as waiting and how owners and shared readers see activity and review lanes.
+The Hub guide's Refinements section (`tasks-refinements-logs-api`, STA-1944)
+documents the owner-only Logs GET, its three selectors, the progress and activity
+limits, optional Batch details and refusal statuses.
 The Agent traces link paragraph says uppercase workflow and run UUIDs keep receiving live updates (STA-1728).
 The Plugins paragraph (`tasks-agent-traces-workflow-plugin-p`, STA-1646) explains where the
 viewer sees their Workflow refinement pick, how to change it and what the credential states mean.
