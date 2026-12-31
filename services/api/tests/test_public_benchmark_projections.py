@@ -525,12 +525,45 @@ def test_public_run_without_trials_keeps_the_run_grade() -> None:
 
 
 @pytest.mark.parametrize("stored", [True, False])
-def test_unproven_trials_stay_individual_even_in_a_mixed_run(stored: bool) -> None:
+@pytest.mark.parametrize("excluded", ["same", "extra-seat", "unresolved"])
+async def test_unproven_trials_stay_individual_even_in_a_mixed_run(
+    monkeypatch: pytest.MonkeyPatch, stored: bool, excluded: str
+) -> None:
     """The raw 1.0 stays in history without winning the pooled grade or pass@k."""
-    from typing import Any
+    from unittest.mock import AsyncMock
+
+    from test_package_team_scoring import _payload
 
     from ge_api.schemas import RunRead
+    from ge_api.services import run_totals
+    from ge_api.services.evaluation_config import TeamScoring, evaluate_configuration
+    from ge_api.services.runs import public_evaluation_configuration
+    from ge_core.models.market import CredentialSource
 
+    model = "anthropic/claude-haiku-5-5"
+    lead = {"cli": "claude", "model": model}
+    seats = {"lead": lead}
+    source = CredentialSource.BYO_API_KEY
+    qualified = evaluate_configuration(
+        _payload(SECOND, model),
+        team_seats=seats,
+        team_scoring=TeamScoring(source, {}, {"lead": model}),
+    )
+    assert isinstance(qualified, tuple)
+    record, digest = qualified
+    config = public_evaluation_configuration(digest, record)
+    assert config is not None
+    raw = evaluate_configuration(
+        _payload(FIRST, model),
+        team_seats=seats | ({"helper": lead} if excluded == "extra-seat" else {}),
+        team_scoring=TeamScoring(source, {}, {}),
+    )
+    assert isinstance(raw, tuple)
+    other, stamp = raw if excluded != "unresolved" else (None, None)
+    rejected = public_evaluation_configuration(stamp, other)
+    mixed = [config]
+    if rejected and rejected.digest != config.digest:
+        mixed.append(rejected)
     runs = [
         RunRead.model_construct(
             **vars(
@@ -538,6 +571,8 @@ def test_unproven_trials_stay_individual_even_in_a_mixed_run(stored: bool) -> No
                     trial_ids=[FIRST, SECOND],
                     trial_rewards={FIRST: 1.0, SECOND: 0.4},
                     best_reward=1.0,
+                    evaluation_configurations=mixed,
+                    evaluation_configuration_unresolved_count=int(rejected is None),
                 )
             )
         ),
@@ -548,22 +583,34 @@ def test_unproven_trials_stay_individual_even_in_a_mixed_run(stored: bool) -> No
                     trial_ids=[THIRD],
                     trial_rewards={THIRD: 0.7},
                     best_reward=0.7,
+                    evaluation_configurations=[config],
                 )
             )
         ),
     ]
-    total = _total()
-    total.trial_count, total.best_reward, total.pass_at_k = 2, 0.7, {"1": 0.0}
-    totals: Any = SimpleNamespace(
-        configurations=[total] if stored else [], individual_trials={FIRST}
-    )
+    session = AsyncMock()
+    session.scalars.return_value = [FIRST]
+    session.execute.side_effect = [
+        [(TASK, digest, record, 2, 2, 0, 0.7, THIRD)] if stored else [],
+        [(FIRST, stamp, other), (SECOND, digest, record)],
+    ]
+    monkeypatch.setattr(run_totals, "family_states", AsyncMock(return_value={}))
+    monkeypatch.setattr(run_totals, "_grade_counts", AsyncMock(return_value={}))
+    totals = (
+        await run_totals.task_run_totals(
+            session, subject.STRANGER, {TASK: runs}, public_listing=True
+        )
+    )[TASK]
     groups = subject._groups(runs, totals)
     rows = [subject._public_run(group, 1, {}) for group in groups]
     assert sorted((r.trials, r.best_grade, r.grouped, r.pass_at_k) for r in rows) == [
         (1, 1.0, False, {}),
-        (2, 0.7, True, {"1": 0.0} if stored else {}),
+        (2, 0.7, True, {"1": 0.0, "2": 0.0} if stored else {}),
     ]
     assert {subject._best(group)[0] for group in groups} == {FIRST, THIRD}
+    individual = next(g.members[0] for g in groups if g.members[0].trial_ids == [FIRST])
+    assert individual.evaluation_configurations == ([rejected] if rejected else [])
+    assert individual.evaluation_configuration_unresolved_count == int(rejected is None)
 
 
 async def test_public_run_chunk_requires_proof_before_tallying(

@@ -662,7 +662,9 @@ listed, as for any other account. The page never shows a saved model group's nam
 its model, harness and reasoning instead. On every lane, **Show all graded runs** includes visible grades from other accounts.
 A team trial without [public scoring proof](../architectures/run-outcome-classification.md#team-scoring)
 gets its own row without pass@k. It has no effect on the group's trial count, best grade or
-pass@k. Even when the group lacks a stored total, its best grade comes from the remaining trials. Details, trial links, votes, selection, task contents, files, the Queued line and a run's token breakdown stay
+pass@k. When a run splits, the page checks the configurations of the remaining visible trials
+to decide whether they belong with other runs. Even when the group lacks a stored total,
+its best grade comes from the remaining trials. Details, trial links, votes, selection, task contents, files, the Queued line and a run's token breakdown stay
 in the app. Each `leaderboard` row carries its tokens per round split into input, cached and output (2026-11-14), which
 the page does not draw yet, and no reasoning tokens, since a leaderboard row's usage (`LeaderboardRoundUsage`) records none. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.

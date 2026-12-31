@@ -58,6 +58,7 @@ from ge_api.public_benchmark_schemas import (
 )
 from ge_api.schemas import (
     BenchmarkLeaderboardRow,
+    EvaluationConfigurationRead,
     RunConfigurationTotalRead,
     RunRead,
     RunTrialSummaryRead,
@@ -450,6 +451,26 @@ def _group_key(run: RunRead) -> Any:
     return run.task_id, run.task_version, run.evaluation_configurations[0].digest
 
 
+def _run_subset(read: RunRead, trials: list[UUID], totals: TaskRunTotals) -> RunRead:
+    """Group and label a split row by the configurations of its own trials."""
+    configs: dict[str, EvaluationConfigurationRead] = {}
+    unresolved = 0
+    for trial in trials:
+        config = totals.split_configurations[trial]
+        if config is None:
+            unresolved += 1
+        else:
+            configs.setdefault(config.digest, config)
+    return read.model_copy(
+        update={
+            "trial_ids": trials,
+            "best_reward": None,
+            "evaluation_configurations": list(configs.values()),
+            "evaluation_configuration_unresolved_count": unresolved,
+        }
+    )
+
+
 def _groups(reads: Sequence[RunRead], totals: TaskRunTotals) -> list[_RunGroup]:
     """Keep unproven trials separate from groups and their fallback grades."""
     by_digest = {
@@ -460,21 +481,25 @@ def _groups(reads: Sequence[RunRead], totals: TaskRunTotals) -> list[_RunGroup]:
     for read in reads:
         individual = totals.individual_trials.intersection(read.trial_ids)
         if individual:
+            if len(read.trial_ids) == 1:
+                trial = read.trial_ids[0]
+                single = read.model_copy(
+                    update={"best_reward": read.trial_rewards.get(trial)}
+                )
+                groups[("trial", trial)] = _RunGroup([single], None)
+                continue
             remaining = []
             for trial in read.trial_ids:
+                if trial not in totals.split_configurations:
+                    continue
                 if trial in individual:
-                    single = read.model_copy(
-                        update={
-                            "trial_ids": [trial],
-                            "best_reward": read.trial_rewards.get(trial),
-                        }
-                    )
+                    single = _run_subset(read, [trial], totals)
                     groups[("trial", trial)] = _RunGroup([single], None)
                 else:
                     remaining.append(trial)
             if not remaining:
                 continue
-            read = read.model_copy(update={"trial_ids": remaining, "best_reward": None})
+            read = _run_subset(read, remaining, totals)
         key = _group_key(read)
         if key not in groups:
             total = None

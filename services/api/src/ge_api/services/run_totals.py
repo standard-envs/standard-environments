@@ -4,7 +4,7 @@ of runs shows the numbers of every run it may see rather than of the rows loaded
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,7 +18,11 @@ from ge_api.db.tables import (
     TrialGrade,
     TrialOutcome,
 )
-from ge_api.schemas import RunConfigurationTotalRead, RunRead
+from ge_api.schemas import (
+    EvaluationConfigurationRead,
+    RunConfigurationTotalRead,
+    RunRead,
+)
 from ge_api.services.dataset_leaderboard import public_team_score
 from ge_api.services.imported_runs import import_comparison, scored_import
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
@@ -38,6 +42,9 @@ class TaskRunTotals:
     scores_updating: bool
     scores_stale: bool
     individual_trials: frozenset[UUID] = frozenset()
+    split_configurations: Mapping[UUID, EvaluationConfigurationRead | None] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -252,6 +259,7 @@ async def task_run_totals(
         session, principal, versions, families, public_listing=public_listing
     )
     individual: frozenset[UUID] = frozenset()
+    split_configs: dict[UUID, EvaluationConfigurationRead | None] = {}
     if public_listing and trial_ids:
         # Keep visible history separate even when no eligible total exists.
         individual = frozenset(
@@ -262,6 +270,28 @@ async def task_run_totals(
                 )
             )
         )
+        # A run lists distinct configurations without mapping them to its trials.
+        split_ids = [
+            trial
+            for row in rows
+            if len(row.trial_ids) > 1 and not individual.isdisjoint(row.trial_ids)
+            for trial in row.trial_ids
+        ]
+        if split_ids:
+            configs = await session.execute(
+                sa.select(
+                    Trial.trial_id,
+                    Trial.evaluation_config_digest,
+                    Trial.evaluation_config,
+                ).where(
+                    Trial.trial_id == sa.any_(uuid_array(split_ids)),
+                    trial_visible_to(principal),
+                )
+            )
+            split_configs = {
+                trial: public_evaluation_configuration(digest, document)
+                for trial, digest, document in configs
+            }
     compared = {
         row.task_id
         for row in rows
@@ -292,5 +322,6 @@ async def task_run_totals(
             scores_updating=queued,
             scores_stale=stale,
             individual_trials=individual,
+            split_configurations=split_configs,
         )
     return result
