@@ -2916,6 +2916,11 @@ sentinel trial is still stored ungraded; only the release with this rule runs it
 release never drains those rows between Migrate and Deploy, and a projected family no longer
 matches.
 
+The view `public.trial_agent_worked` (migration `7b1d5e0c93af`) gives each trial's ID and the
+answer of `trial_policy.agent_worked_sql`. It reads `trials` with its owner's rights, so a login
+granted the view alone gets the answer and is refused `trials.harbor_payload`. The migration holds
+its own copy of the rule, so changing the rule takes a new migration that replaces the view.
+
 The contract (2026-10-28): a task's `reward` is a mean from 0 to 1, and a 1-or-0 is a pass@k
 measure only. [A 2026-11-11 survey](../research/reward-scoring-survey-2026-11-11.md) found 81
 published sets that write 1-or-0 while holding a partial count; of the 68 whose source scorer
