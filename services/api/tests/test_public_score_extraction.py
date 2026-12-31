@@ -83,22 +83,22 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
     assert cli.main(["public-scores", "sources"]) == 0
     records = json.loads(capsys.readouterr().out)
     expected = {
+        "PatrickHua/ResearchCodeBench": "9e2aebde419579e58d7183136184b0071faac3a3",
         "appsci-bench": "c3bb5a5c5eb90dfb1e188bee5de93a170144c62c",
         "automationbench": "4dcfa213b64b1f73a83f25a89aac238cbe431614",
         "bigcodebench-hard": "9e2aebde419579e58d7183136184b0071faac3a3",
         "cad-silent-failure-bench": "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369",
         "deepsearchqa": "1a01f157ada5b267cdaa50e134ac936b3ebb13de",
         "distdebug-bench": "7f33ae27797ceb40e0017c71afd32ee7af702e85",
-        "finance-agent-benchmark": "9e2aebde419579e58d7183136184b0071faac3a3",
         "humanevalfix": "9e2aebde419579e58d7183136184b0071faac3a3",
         "longtail-swe": "dfd6075c56b7841b9c254cc70a57e39c1df0076c",
+        "openai/simpleqa": "9e2aebde419579e58d7183136184b0071faac3a3",
         "otel-bench": "e2c2b1e7e8e8652db00577155494d7404852a625",
-        "research-code-bench": "9e2aebde419579e58d7183136184b0071faac3a3",
         "robo-swe": "bbc22b944fa353cdd5016d044b23b63d2af6329b",
         "robocode": "7dec3d08af944eed88f8529d030a5e531a21f5b2",
-        "simpleqa": "9e2aebde419579e58d7183136184b0071faac3a3",
         "tau2-bench-v2": "07264f1d253a618fc20966670eddc44246212916",
         "tau3-bench": "07264f1d253a618fc20966670eddc44246212916",
+        "vals-ai/finance-agent-benchmark": "9e2aebde419579e58d7183136184b0071faac3a3",
         "webarena-pro": "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0",
         "whatworkedbench": "ddb68ea0f59965d2270b0334ed1fb1b4de56dd8c",
         "wildbench": "d6b8dcaf377d173d031980f97c16e1a82618c03d",
@@ -107,9 +107,16 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
     for record in records:
         revision = expected[record["benchmark"]]
         assert record["source_revision"] == revision
-        assert record["source_url"].endswith(
-            f"/{revision}/{record['artifact_path_hint']}"
-        )
+        if record["benchmark"] in {"tau2-bench-v2", "tau3-bench"}:
+            assert record["artifact_path_hint"] == "."
+            assert record["source_url"] == (
+                "https://huggingface.co/datasets/AgentSuite/"
+                f"tau2-bench-trajectories/tree/{revision}"
+            )
+        else:
+            assert record["source_url"].endswith(
+                f"/{revision}/{record['artifact_path_hint']}"
+            )
         assert record["adapter_id"] in PUBLIC_SCORE_ADAPTERS
 
 

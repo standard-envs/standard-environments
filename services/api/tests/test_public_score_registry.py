@@ -377,7 +377,7 @@ def test_wildbench_combines_model_files_and_scales_wb_scores(tmp_path: Path) -> 
 
 
 def test_a_mapped_task_id_is_still_slugified(tmp_path: Path) -> None:
-    """Slugify the value a task_id_map returns, not only the raw id."""
+    """Slugify the value returned by task_id_map."""
     from ge_api.services.public_score_adapters import PublicScoreFieldMap, ScoreUnit
     from ge_api.services.public_score_registry import PublicScoreSourceSpec
 
@@ -482,7 +482,7 @@ def test_deepsearchqa_filters_completed_maps_ids_and_converts_ms(
 
 
 def _harbor_trial(task: str, model: str, reward: float) -> str:
-    """One Harbor trial result.json with a one-second agent execution."""
+    """Build a Harbor trial with a one-second agent execution."""
     return json.dumps(
         {
             "task_name": task,
@@ -505,13 +505,13 @@ def test_tau_slug_hashes_the_long_telecom_ids() -> None:
         "data_usage_exceeded|unseat_sim_card|"
         "user_abroad_roaming_disabled_on[PERSONA:Hard]"
     )
-    assert tau_task_id(long_id + "|telecom").endswith("-c80b3b90")
+    slug = tau_task_id(long_id + "|telecom")
+    assert slug is not None and slug.endswith("-c80b3b90")
 
 
 def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
     """Map meta.task_id plus the domain, and skip a row that omits the id."""
-    artifact = tmp_path / "trajectories"
-    artifact.mkdir()
+    artifact = tmp_path
     row = {
         "task_name": "airline",
         "meta": {"task_id": "0", "duration_seconds": 12.5},
@@ -521,9 +521,11 @@ def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
     (artifact / "a.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     row["model_path"] = "org/model-b"
     row["eval_result"] = {"score": 0.0}
-    row["meta"] = {"duration_seconds": 9.0}
+    row["meta"] = {"id": 0, "duration_seconds": 9.0}
     (artifact / "b.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
-    export = extract_public_scores(get_public_score_source("tau2-bench-v2"), artifact)
+    spec = get_public_score_source("tau2-bench-v2")
+    assert spec.artifact_path_hint == "."
+    export = extract_public_scores(spec, artifact / spec.artifact_path_hint)
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     assert record["task_name"] == "airline-0"
     assert record["per_model_scores"] == {"org/model-a": 1.0}
@@ -533,8 +535,7 @@ def test_tau2_bench_v2_maps_meta_ids_and_keeps_runtime(tmp_path: Path) -> None:
 
 def test_tau3_bench_uses_the_same_id_mapping(tmp_path: Path) -> None:
     """tau3-bench reads the same trajectories and maps the joined id the same way."""
-    artifact = tmp_path / "trajectories"
-    artifact.mkdir()
+    artifact = tmp_path
     (artifact / "a.jsonl").write_text(
         json.dumps(
             {
@@ -547,7 +548,9 @@ def test_tau3_bench_uses_the_same_id_mapping(tmp_path: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
-    export = extract_public_scores(get_public_score_source("tau3-bench"), artifact)
+    spec = get_public_score_source("tau3-bench")
+    assert spec.artifact_path_hint == "."
+    export = extract_public_scores(spec, artifact / spec.artifact_path_hint)
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     assert record["task_name"] == "retail-12"
     assert record["typical_runtime_sec"] == 3.0
@@ -557,8 +560,7 @@ def test_tau_long_telecom_id_keeps_its_hash_and_a_missing_domain_is_dropped(
     tmp_path: Path,
 ) -> None:
     """Hash the long telecom ids, and drop a row whose domain column is absent."""
-    artifact = tmp_path / "trajectories"
-    artifact.mkdir()
+    artifact = tmp_path
     rows = [
         {
             "task_name": "telecom",
@@ -592,7 +594,9 @@ def test_tau_long_telecom_id_keeps_its_hash_and_a_missing_domain_is_dropped(
     (artifact / "a.jsonl").write_text(
         "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
     )
-    export = extract_public_scores(get_public_score_source("tau2-bench-v2"), artifact)
+    spec = get_public_score_source("tau2-bench-v2")
+    assert spec.artifact_path_hint == "."
+    export = extract_public_scores(spec, artifact / spec.artifact_path_hint)
     records = {
         record["task_name"]: record
         for record in (json.loads(line) for line in export.jsonl.splitlines())
@@ -620,7 +624,7 @@ def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     export = extract_public_scores(
-        get_public_score_source("finance-agent-benchmark"), tmp_path / "trial1"
+        get_public_score_source("vals-ai/finance-agent-benchmark"), tmp_path / "trial1"
     )
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     assert record["task_name"] == "0"
@@ -629,7 +633,7 @@ def test_finance_agent_reads_job_dir_runtime(tmp_path: Path) -> None:
 
 
 def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
-    """Read result.json two directories down when the job holds no direct trials."""
+    """Average nested trials per model and ignore the parent job summary."""
     jobs = (("job-a", "openai/gpt-4.1-mini"), ("job-b", "openai/gpt-4o-mini"))
     for job, model in jobs:
         trial = tmp_path / "harbor_parity" / job / "trial"
@@ -646,7 +650,8 @@ def test_research_code_bench_reads_two_job_levels(tmp_path: Path) -> None:
         json.dumps({"stats": {}}), encoding="utf-8"
     )
     export = extract_public_scores(
-        get_public_score_source("research-code-bench"), tmp_path / "harbor_parity"
+        get_public_score_source("PatrickHua/ResearchCodeBench"),
+        tmp_path / "harbor_parity",
     )
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     assert record["task_name"] == "paper_task_1"
@@ -664,7 +669,7 @@ def test_simpleqa_pads_task_ids(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     export = extract_public_scores(
-        get_public_score_source("simpleqa"), tmp_path / "job"
+        get_public_score_source("openai/simpleqa"), tmp_path / "job"
     )
     (record,) = [json.loads(line) for line in export.jsonl.splitlines()]
     assert record["task_name"] == "simpleqa-0007"

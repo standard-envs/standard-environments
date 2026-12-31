@@ -10,6 +10,7 @@ covers:
   - "services/api/src/ge_api/services/public_score_adapters.py"
   - "services/api/tests/test_public_score_adapters.py"
   - "services/api/src/ge_api/services/public_score_registry.py"
+  - "services/api/src/ge_api/services/tau_task_ids.py"
   - "services/api/tests/test_public_score_registry.py"
   - "services/api/src/ge_api/services/public_score_extract.py"
   - "services/api/src/ge_api/cli.py"
@@ -148,32 +149,35 @@ Two more general single-file sources are registered from full pinned artifacts:
   tasks), using `score` (`normalized_0_1`) for single model
   `minimax/minimax-m3` and `durationMs` in milliseconds.
 
-Five more general sources are registered from the same pinned artifacts:
+### Trajectories and Harbor jobs
 
-- `tau2-bench-v2` and `tau3-bench` share `AgentSuite/tau2-bench-trajectories`
-  at `07264f1d253a618fc20966670eddc44246212916` (`*.jsonl`), reading
-  `eval_result.score` as `pass_rate` and `meta.duration_seconds`. Twenty of the
-  30 model files carry `meta.task_id`; the other ten omit it, and
-  `skip_missing_task_id` drops them.
-  `task_id_slug` joins `meta.task_id` and `task_name` and spells the Dev id
-  with the generator's slug rule: lowercase, non-alphanumerics to dashes, and
-  the sha1 of the raw task id once the slug passes 96 characters. It covers the
-  278 airline, retail and telecom tasks. The 97 banking tasks are absent. Dev
-  stores distinct task UUIDs and digests for the two publications.
-- `finance-agent-benchmark` reads the `trial1` job directory of
-  `harborframework/parity-experiments` at
-  `9e2aebde419579e58d7183136184b0071faac3a3` (50/50 tasks,
-  `openai/gpt-5.2-2025-12-11`, `agent_execution` timing). `task_by_trial` maps
-  `financeagent-0..49` to Dev `0..49` on native trial results.
-- `research-code-bench` reads that pin's
-  `adapters/research-code-bench/harbor_parity` directory. All six job
-  directories under it store the untruncated `task_name`: three `gpt-4.1-mini`
-  runs and three `gpt-4o-mini` runs. `nested_jobs` reads its trials two
-  levels down. Repeated trials of one task
-  average, so the score unit is `pass_rate`.
-- `simpleqa` reads that pin's `simpleqa-parity-claude-opus4-6-trial1` job
-  directory (50 of 4,326 tasks, `claude-opus-4-6`, `agent_execution` timing).
-  `task_by_trial` maps `simpleqa-0..49` to `simpleqa-0000..0049`.
+`tau2-bench-v2` and `tau3-bench` use the same observations from the root
+`*.jsonl` files of `AgentSuite/tau2-bench-trajectories` at
+`07264f1d253a618fc20966670eddc44246212916`. A source with a file glob
+can use `.` as its artifact hint for the repository root. The adapter reads
+`eval_result.score` as a pass rate by `model_path` and measures runtime
+from `meta.duration_seconds`. Twenty of 30 model files include `meta.task_id`.
+The other ten omit it, so `skip_missing_task_id` excludes their rows.
+
+The field map joins the raw task ID to the domain in `task_name` for
+`task_id_slug`. The tau mapper accepts airline, retail and telecom. It
+lowercases the domain and ID, replaces runs outside `a-z0-9` with hyphens
+and trims edge hyphens. For slugs longer than 96 characters it takes the
+first 86, strips trailing hyphens and appends a hyphen and the first eight
+hex digits of the raw ID's SHA-1. The 278 matched tasks exclude the 97
+banking tasks. The two publications have distinct task UUIDs and digests.
+
+Three sources use `agent_execution` timing from `harborframework/parity-experiments`
+at `9e2aebde419579e58d7183136184b0071faac3a3`. Native trials apply
+`task_by_trial` to the recorded task name and keep unmapped names.
+
+- `vals-ai/finance-agent-benchmark` reads `trial1`, mapping
+  `financeagent-0..49` to `0..49` for 50 of 50 tasks.
+- `PatrickHua/ResearchCodeBench` sets `nested_jobs` to read
+  `*/*/result.json` under `adapters/research-code-bench/harbor_parity`.
+  Six jobs cover 191 of 212 tasks. Repeated trials average per task and model.
+- `openai/simpleqa` reads `simpleqa-parity-claude-opus4-6-trial1`, mapping
+  `simpleqa-0..49` to `simpleqa-0000..0049` for 50 of 4,326 tasks.
 
 `goldibench` (`episodes_paper.parquet`) is skipped: its `task_id` values
 (`b000`, ...) collide across apps and levels against canonical IDs
