@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/sta-1350-scores-wave-5"
+  at: "2026-12-31T01:12:47.206311Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120 and checked the directory patterns, seed join, eligibility, binary score and summed timing against the registry, adapter and extraction tests."

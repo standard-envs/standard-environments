@@ -187,9 +187,10 @@ rows are deferred, and single-column `eligibility_col` cannot jointly filter
 
 ### Multi-file general sources
 
-When `--input` is a directory, `hf_github_per_task` requires a relative POSIX
-`file_glob` (rejecting blank, NUL, absolute, backslash, or `..` patterns), reads
-matching regular files in sorted relative POSIX path order, rejects matched
+For directory input, `hf_github_per_task` accepts a relative POSIX pattern
+or a nonempty tuple of patterns in `file_glob`. It rejects blank, NUL,
+absolute, backslash or `..` patterns. It reads each matching regular file
+path once in sorted relative POSIX order, rejects matched
 symlinks resolving outside the directory (including broken symlinks), and fails
 if no regular files match. Single-file `--input` paths read the file directly.
 
@@ -216,17 +217,21 @@ Two verified multi-file general Parquet sources are registered:
 `eval_results/v2.0625/score.v2/eval=gpt-4o-2024-05-13`. It groups
 `score` by `session_id` and `model_test` and scales the 1–10 range to [0, 1].
 
-The task registry omits three sources that require different decoders.
+`beyond-plain-mcp` reads `test_*_core.jsonl` and `ext2_*_s345.jsonl` in
+`traces/confirmatory`. It selects `config = C` and `split = confirmatory`
+and records binary `metrics.success` by `sut` for `test-s{world_seed}-{task_id}`.
+The join accepts an integer (including zero) or a nonblank string without
+NUL as the second column. It excludes booleans. The path `steps[].ms` sums
+nonnegative step durations in milliseconds per scored trial before the
+adapter takes the median of positive totals in seconds.
+
+The task registry omits two sources that require different decoders.
 
 - `multiverse` stores task IDs as keys under `tasks` and model names in
   `entry.model.name` outside that object. The benchmark adapter reads totals.
 - `dolphinbench` (`results/<harness>/<model>/<memory>/<persona>/tests.json`):
   harness, model, memory, and persona appear only in directory path segments,
   and `tests[].id` omits the persona prefix.
-- `beyond-plain-mcp` (`traces/confirmatory/test_*_core.jsonl`,
-  `ext2_*_s345.jsonl`): raw `task_id` matches 0/238 canonical IDs and collides
-  across `world_seed` 0–5; matching requires composite task
-  (`test-s{world_seed}-{task_id}`) and model (`{sut}/{config}`) keys.
 
 ## Benchmark-level leaderboard registry and extraction
 

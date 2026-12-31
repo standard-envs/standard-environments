@@ -86,6 +86,7 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
         "PatrickHua/ResearchCodeBench": "9e2aebde419579e58d7183136184b0071faac3a3",
         "appsci-bench": "c3bb5a5c5eb90dfb1e188bee5de93a170144c62c",
         "automationbench": "4dcfa213b64b1f73a83f25a89aac238cbe431614",
+        "beyond-plain-mcp": "a86e26293ecd98129e6b70757f0b802db5f27729",
         "bigcodebench-hard": "9e2aebde419579e58d7183136184b0071faac3a3",
         "cad-silent-failure-bench": "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369",
         "deepsearchqa": "1a01f157ada5b267cdaa50e134ac936b3ebb13de",
