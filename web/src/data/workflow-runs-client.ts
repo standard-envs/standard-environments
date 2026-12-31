@@ -15,6 +15,9 @@ import {
 import { retryableStatus } from "@/lib/stream-backoff";
 
 const finiteNonnegative = z.number().finite().nonnegative();
+// Review (#5229), shown invalid: API sends JSON numbers (`int | float`, no int64 cap),
+// lossless through 9e15; rejecting >MAX_SAFE_INTEGER with `.int()` would crash the run
+// page on valid unbounded counts, and stringifying breaks the numeric OpenAPI contract.
 const nonnegativeInteger = finiteNonnegative.refine(Number.isInteger, "Expected integer");
 
 /** One live metric figure with its observed versus eligible coverage. */

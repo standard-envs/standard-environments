@@ -366,10 +366,10 @@ describe("workflow live metrics formatting", () => {
     );
     expect(formatWorkflowToolErrorCoverageTitle(sample)).toBeUndefined();
     expect(formatWorkflowRunMetricParts(sample)).toEqual([
-      "38,500 net tokens",
-      "70% cache hit",
-      "13 model calls",
-      "20 tools (2 errors)",
+      { text: "38,500 net tokens", title: "Based on 10 usage records across 13 model calls" },
+      { text: "70% cache hit", title: "Based on 10 usage records across 13 model calls" },
+      { text: "13 model calls" },
+      { text: "20 tools (2 errors)" },
     ]);
   });
 
@@ -396,10 +396,10 @@ describe("workflow live metrics formatting", () => {
     expect(formatWorkflowToolsSummary(zeroAndSingle)).toBe("0");
     expect(formatWorkflowUsageCoverageTitle(zeroAndSingle, "net_tokens")).toBeUndefined();
     expect(formatWorkflowRunMetricParts(zeroAndSingle)).toEqual([
-      "0 net tokens",
-      "0% cache hit",
-      "1 model call",
-      "0 tools",
+      { text: "0 net tokens" },
+      { text: "0% cache hit" },
+      { text: "1 model call" },
+      { text: "0 tools" },
     ]);
 
     const codexUnknown = {
@@ -417,10 +417,10 @@ describe("workflow live metrics formatting", () => {
     expect(formatWorkflowCacheHitRate(codexUnknown)).toBeNull();
     expect(formatWorkflowToolsSummary(codexUnknown)).toBe("15 / —");
     expect(formatWorkflowRunMetricParts(codexUnknown)).toEqual([
-      `${(1e20).toLocaleString("en-US")} net tokens`,
-      "4 model calls",
-      "15 tools (errors —)",
-      "1 of 3 sessions measured",
+      { text: `${(1e20).toLocaleString("en-US")} net tokens` },
+      { text: "4 model calls" },
+      { text: "15 tools (errors —)" },
+      { text: "1 of 3 sessions measured" },
     ]);
 
     const partialTools = {
@@ -443,10 +443,10 @@ describe("workflow live metrics formatting", () => {
       "6 of 10 tool calls reported error status",
     );
     expect(formatWorkflowRunMetricParts(partialTools)).toEqual([
-      "500 net tokens",
-      "75.3% cache hit",
-      "2 model calls",
-      "10 tools (1 error, 6/10 checked)",
+      { text: "500 net tokens", title: "Based on 1 usage record across 2 model calls" },
+      { text: "75.3% cache hit", title: "Based on 1 usage record across 2 model calls" },
+      { text: "2 model calls" },
+      { text: "10 tools (1 error, 6/10 checked)", title: "6 of 10 tool calls reported error status" },
     ]);
   });
 });

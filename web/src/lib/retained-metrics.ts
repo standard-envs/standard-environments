@@ -220,41 +220,55 @@ export function formatWorkflowToolErrorCoverageTitle(
   return `${formatWorkflowCount(errors.covered)} of ${formatWorkflowCount(errors.eligible)} ${calls} reported error status`;
 }
 
+/** One inline run-header metric segment and its optional partial-coverage hover detail. */
+export interface WorkflowRunMetricPart {
+  readonly text: string;
+  readonly title?: string;
+}
+
 /** Build the inline run-header metric segments from stored live session metrics. */
 export function formatWorkflowRunMetricParts(
   metrics: WorkflowMetrics | null | undefined,
-): string[] {
+): WorkflowRunMetricPart[] {
   if (!metrics) return [];
-  const parts: string[] = [];
+  const parts: WorkflowRunMetricPart[] = [];
   const net = formatWorkflowNetTokens(metrics);
-  if (net !== null) parts.push(`${net} net tokens`);
+  if (net !== null) {
+    const title = formatWorkflowUsageCoverageTitle(metrics, "net_tokens");
+    parts.push(title !== undefined ? { text: `${net} net tokens`, title } : { text: `${net} net tokens` });
+  }
   const hit = formatWorkflowCacheHitRate(metrics);
-  if (hit !== null) parts.push(`${hit} cache hit`);
+  if (hit !== null) {
+    const title = formatWorkflowUsageCoverageTitle(metrics, "cache_hit_rate");
+    parts.push(title !== undefined ? { text: `${hit} cache hit`, title } : { text: `${hit} cache hit` });
+  }
   const modelCalls = metrics.measures.model_calls?.value;
   if (modelCalls !== null && modelCalls !== undefined) {
-    parts.push(`${formatWorkflowCount(modelCalls)} ${modelCalls === 1 ? "model call" : "model calls"}`);
+    parts.push({
+      text: `${formatWorkflowCount(modelCalls)} ${modelCalls === 1 ? "model call" : "model calls"}`,
+    });
   }
   const tools = workflowToolCounts(metrics);
   if (tools) {
     const label = `${formatWorkflowCount(tools.calls)} ${tools.calls === 1 ? "tool" : "tools"}`;
-    if (tools.kind === "zero") {
-      parts.push(label);
-    } else if (tools.kind === "unknown") {
-      parts.push(`${label} (errors —)`);
-    } else {
+    const title = formatWorkflowToolErrorCoverageTitle(metrics);
+    let text = label;
+    if (tools.kind === "unknown") {
+      text = `${label} (errors —)`;
+    } else if (tools.kind !== "zero") {
       const errLabel = `${formatWorkflowCount(tools.errors)} ${tools.errors === 1 ? "error" : "errors"}`;
-      parts.push(
+      text =
         tools.kind === "partial"
           ? `${label} (${errLabel}, ${formatWorkflowCount(tools.covered)}/${formatWorkflowCount(tools.eligible)} checked)`
-          : `${label} (${errLabel})`,
-      );
+          : `${label} (${errLabel})`;
     }
+    parts.push(title !== undefined ? { text, title } : { text });
   }
   // Review note (STA-1942): partial session coverage mirrors priced_sessions (STA-1928).
   if (metrics.measured_sessions > 0 && metrics.measured_sessions < metrics.total_sessions) {
-    parts.push(
-      `${formatWorkflowCount(metrics.measured_sessions)} of ${formatWorkflowCount(metrics.total_sessions)} sessions measured`,
-    );
+    parts.push({
+      text: `${formatWorkflowCount(metrics.measured_sessions)} of ${formatWorkflowCount(metrics.total_sessions)} sessions measured`,
+    });
   }
   return parts;
 }

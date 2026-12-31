@@ -1469,6 +1469,18 @@ it("renders live session metrics in the run header and per-agent table with spli
   expect(header).toHaveTextContent("8 model calls");
   expect(header).toHaveTextContent("19 tools (1 error, 4/19 checked)");
   expect(header).toHaveTextContent("2 of 3 sessions measured");
+  expect(within(header).getByText("15,500 net tokens")).toHaveAttribute(
+    "title",
+    "Based on 7 usage records across 8 model calls",
+  );
+  expect(within(header).getByText("62.5% cache hit")).toHaveAttribute(
+    "title",
+    "Based on 7 usage records across 8 model calls",
+  );
+  expect(within(header).getByText("19 tools (1 error, 4/19 checked)")).toHaveAttribute(
+    "title",
+    "4 of 19 tool calls reported error status",
+  );
 
   const agentsRegion = screen.getByRole("region", { name: "Agents" });
   const rows = within(agentsRegion).getAllByRole("row");

@@ -2844,7 +2844,7 @@ render `—`, `Tools / errors` renders `0` when `tool_calls == 0`, `<calls> / �
 never display error wording. The run header appends non-null `formatWorkflowRunMetricParts`
 segments (`<n> net tokens`, `<pct>% cache hit`, `<n> model call(s)`, tool calls/errors, and
 `<measured> of <total> sessions measured` when partial) after cost when `run.data.metrics`
-is present. In `SessionPane`, `SessionChainNav` shows `<label> · Session <k> of <N>`
+is present, attaching matching hover titles to partial usage and tool-error segments. In `SessionPane`, `SessionChainNav` shows `<label> · Session <k> of <N>`
 with `Previous session` and `Next session` buttons whenever the selected session belongs to an
 agent with `session_ids.length > 1`. Stream `state` frames carry no gateway fields, so the
 run page overlays REST session cost props onto `stream.transcript` so a stream frame never
