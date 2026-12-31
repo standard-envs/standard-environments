@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { RefinementLogs, useRefinementLogs } from "./refinement-logs";
@@ -145,4 +146,57 @@ it("aborts an in-flight read on scope change without aborting a click started un
   expect(screen.getByText("Fresh run-2")).toBeVisible();
   expect(screen.queryByText("Stale run-1")).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("never repopulates the new scope if the previous scope resolves before passive cleanup", async () => {
+  const first = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", vi.fn(() => first.promise));
+
+  /** Minimal split caller to exercise `resetKey` scope transitions before passive effects flush. */
+  function Harness({ resetKey, onLayout, onEffect }: { resetKey: string; onLayout?: () => void; onEffect?: () => void }) {
+    const { trigger, panel } = useRefinementLogs(workflowId, selector, { resetKey });
+    useLayoutEffect(() => { onLayout?.(); }, [resetKey, onLayout]);
+    useEffect(() => { onEffect?.(); }, [resetKey, onEffect]);
+    return <div>{trigger}{panel}</div>;
+  }
+
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<Harness resetKey="run-1" />); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Logs" })); });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading logs");
+
+    // Non-discrete commit outside act(): run-2 commits and resolves run-1's fetch during layout
+    // so run-1's microtask settles before React's deferred passive cleanup aborts it.
+    const previousActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+    const passiveFlushed = Promise.withResolvers<void>();
+    try {
+      let resolved = false;
+      root.render(<Harness
+        resetKey="run-2"
+        onLayout={() => {
+          if (resolved) return;
+          resolved = true;
+          first.resolve(Response.json({
+            format: 1,
+            refinement_logs: { progress: [], activity: [{ phase: "plan", text: "Stale run-1 logs" }] },
+          }));
+        }}
+        onEffect={() => passiveFlushed.resolve()}
+      />);
+      await passiveFlushed.promise;
+    } finally {
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = previousActEnv;
+    }
+    await act(async () => {});
+
+    expect(screen.queryByText("Stale run-1 logs")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Refinement logs" })).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    host.remove();
+  }
 });

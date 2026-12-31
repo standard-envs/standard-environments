@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { useRefinementLogs } from "@/components/refinement-logs";
@@ -81,6 +81,23 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
   /** The owner's button on one round, where the round's record offers it. */
   const retry = (round: RefinementRound) =>
     owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} disabled={disabled} /> : null;
+  let actions: ReactNode = null;
+  if (owned && run.ended_at === null) {
+    actions = (
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end [&_button]:h-8">
+        <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} disabled={disabled} />
+        {logs.trigger}
+      </div>
+    );
+  } else if (owned && records && run.ended_at !== null) {
+    actions = <RunActions userId={userId} run={run} record={record} disabled={disabled} layout="grid" trailing={logs.trigger} />;
+  } else if (logs.trigger) {
+    actions = (
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end">
+        {logs.trigger}
+      </div>
+    );
+  }
   return (
     <li aria-label={run.name} className="space-y-2.5 py-3.5">
       <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
@@ -117,18 +134,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
             ) : null}
           </div>
         </div>
-        {owned && run.ended_at === null ? (
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end [&_button]:h-8">
-            <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} disabled={disabled} />
-            {logs.trigger}
-          </div>
-        ) : owned && records && run.ended_at !== null ? (
-          <RunActions userId={userId} run={run} record={record} disabled={disabled} layout="grid" trailing={logs.trigger} />
-        ) : logs.trigger ? (
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end">
-            {logs.trigger}
-          </div>
-        ) : null}
+        {actions}
       </div>
       <div className="rounded-[var(--radius)] border border-border-soft/70 bg-elev/35 px-3 py-1.5">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

@@ -69,29 +69,34 @@ export function useRefinementLogs(
 ) {
   const pending = useRef<{ scope: string; controller: AbortController } | null>(null);
   const scope = `${enabled ? "1" : "0"}:${resetKey}`;
-  const [prevScope, setPrevScope] = useState(scope);
-  const [view, setView] = useState<RefinementLogSnapshot | "loading" | "missing" | "failed" | null>(null);
-  if (scope !== prevScope) {
-    setPrevScope(scope);
-    if (view !== null) setView(null);
-  }
+  const [entry, setEntry] = useState<{
+    scope: string;
+    value: RefinementLogSnapshot | "loading" | "missing" | "failed";
+  } | null>(null);
+  const view = enabled && entry?.scope === scope ? entry.value : null;
+
   useEffect(() => () => {
     if (pending.current?.scope === scope) pending.current.controller.abort();
+    setEntry((prev) => (prev?.scope === scope ? null : prev));
   }, [scope]);
   useEffect(() => () => { pending.current?.controller.abort(); }, []);
 
-  /** Ignore late replies after the owner closes or reopens Logs. */
+  /** Ignore late replies after the owner closes, reopens, or switches Logs scope. */
   async function load() {
     pending.current?.controller.abort();
+    const requestScope = scope;
     const controller = new AbortController();
-    pending.current = { scope, controller };
-    setView("loading");
+    pending.current = { scope: requestScope, controller };
+    setEntry({ scope: requestScope, value: "loading" });
     try {
       const logs = await readRefinementLogs(workflowId, selector, controller.signal);
-      if (!controller.signal.aborted && pending.current?.controller === controller) setView(logs);
+      if (!controller.signal.aborted && pending.current?.controller === controller) {
+        setEntry((prev) => (prev && prev.scope !== requestScope ? prev : { scope: requestScope, value: logs }));
+      }
     } catch (error) {
       if (controller.signal.aborted || pending.current?.controller !== controller) return;
-      setView(error instanceof DatasetRequestError && error.status === 404 ? "missing" : "failed");
+      const next = error instanceof DatasetRequestError && error.status === 404 ? "missing" : "failed";
+      setEntry((prev) => (prev && prev.scope !== requestScope ? prev : { scope: requestScope, value: next }));
     }
   }
 
@@ -100,7 +105,7 @@ export function useRefinementLogs(
     if (view === null) return void load();
     pending.current?.controller.abort();
     pending.current = null;
-    setView(null);
+    setEntry(null);
   }
 
   if (!enabled) return { open: false, trigger: null, panel: null };
