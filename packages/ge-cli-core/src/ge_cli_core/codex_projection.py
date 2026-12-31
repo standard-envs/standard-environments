@@ -77,6 +77,13 @@ def clean_cost(candidate: Any) -> float | None:
         return None
 
 
+def session_digest(key: Any) -> str | None:
+    """Hash a session's native ID, or None when the record names none."""
+    if not isinstance(key, str) or not key:
+        return None
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
+
+
 def join_loose_parts(parts: list[str], loose: int, separator: str = "") -> int:
     """Join the last *loose* pieces of *parts* with *separator* once PENDING_JOIN_PARTS
     have arrived; returns how many pieces stay loose."""
@@ -165,11 +172,7 @@ class SessionUsageAccumulator(NativeProjector):
 
     def start_session(self, key: Any) -> bool:
         """Seal usage and return true on a new identity or anonymous start."""
-        digest = (
-            hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
-            if isinstance(key, str) and key
-            else None
-        )
+        digest = session_digest(key)
         if digest is not None and digest == self.active_id:
             return False
         self.seal_usage()

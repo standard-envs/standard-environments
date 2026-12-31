@@ -302,6 +302,24 @@ without a price or estimate also leaves the cost unknown.
 If the next session starts before the count arrives, the token total stays
 unknown across restarts.
 
+Harnesses on the universal projector can write usage before the log names a
+model. When a replacement file arrives, the worker holds the old file's usage
+apart if it is one group with input and output counts, no model and a session
+ID on its usage record. The published cost is null while that group waits. A
+record that names both the same session and its model prices it. The new file's
+calls are priced separately, so counts from two files never form one price.
+If that model has no price, or a second replacement arrives with another
+unpriced group, the cost stays unknown. Usage that does not qualify leaves the
+cost unknown at the replacement, including two or more groups without a model;
+each turn's usage is one group (STA-1951).
+
+Within one file, a call that names its session takes a late model only from
+such a record. Partial counts of two named sessions are never paired. The
+session ID comes from the `session` path on the harness's `EventShape`
+(Antigravity CLI), or from `session_id`, `sessionId`, `sessionID` or
+`conversation_id` for a harness without a row. The other rows declare no path,
+so their unpriced usage leaves the cost unknown at a replacement.
+
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
 last record. If a record is malformed, the worker publishes the valid steps

@@ -17,6 +17,7 @@ from ge_cli_core.codex_projection import (
     clean_cost,
     estimate_cost,
     join_loose_parts,
+    session_digest,
 )
 
 _FALLBACK_RESULT = "[no result recorded in live preview]"
@@ -34,6 +35,7 @@ COST_USAGE_KEYS = frozenset(
         "outputTokens",
     )
 )
+_PRICED_COUNTS = frozenset({"input_tokens", "output_tokens"})
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _DECORATION = re.compile(r"^[\s│┃|─━┌┐└┘├┤┬┴┼╭╮╰╯═╔╗╚╝╠╣╦╩╬+\-=*#~_.·…]*$")
 _SEGMENT = re.compile(r"^([^\[\]]*)(?:\[([^\]]*)\])?$")
@@ -173,6 +175,7 @@ class EventShape:
     kind: tuple[str, ...]
     rules: Mapping[str, EventRule]
     prose: str = "step"  # step | drop: what a non-JSON line becomes
+    session: str | None = None  # the session ID on a model or usage record
 
     def kind_of(self, event: Mapping[str, Any]) -> str:
         parts = []
@@ -194,6 +197,7 @@ class _Event:
     merge_calls_by_id: bool = False
     model: str | None = None
     version: str | None = None
+    session: str | None = None
     usage: dict[str, Any] | None = None
     delta: bool = False
     opens: bool = False
@@ -227,6 +231,7 @@ _CALL_ID_KEYS = ("toolCallId", "tool_call_id", "callID", "call_id", "tool_use_id
 _RESULT_KEYS = ("result", "output", "return_value", "partialResult", "observation")
 _USAGE_KEYS = ("usage", "tokens", "token_usage", "aggregateUsage")
 _MODEL_KEYS = ("model", "model_name", "modelName")
+_SESSION_KEYS = ("session_id", "sessionId", "sessionID", "conversation_id")
 _KIND_KEYS = ("type", "event", "method", "kind", "subtype")
 _NEST_KEYS = ("event", "params", "payload", "step_update", "part", "data", "item")
 _PAYLOAD_KEYS = (*_CALL_ARG_KEYS, *_RESULT_KEYS)  # tool data, never the turn's shape
@@ -308,6 +313,8 @@ def heuristic_lift(obj: Mapping[str, Any]) -> _Event:
             event.role = role
         if event.model is None:
             event.model = _first_str(node, _MODEL_KEYS)
+        if event.session is None:
+            event.session = _first_str(node, _SESSION_KEYS)
         if event.usage is None:
             for key in _USAGE_KEYS:
                 if isinstance(node.get(key), dict):
@@ -396,6 +403,8 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
         boundary=rule.boundary,
         replay=rule.replay,
     )
+    if shape.session and (rule.model or rule.usage):
+        event.session = resolve_path(obj, shape.session)
     if rule.model:
         model = resolve_path(obj, rule.model)
         if rule.model_from_list and isinstance(model, list):
@@ -498,6 +507,12 @@ class UniversalProjector:
         self.committed_model_name: str | None = None
         self.cursor_model_name: str | None = None
         self.unemitted_model_name: str | None = None
+        self.committed_session: str | None = None  # hashed, as named by the usage
+        self.unemitted_session: str | None = None
+        self.unemitted_split = False  # one turn mixes two sessions' prices
+        # A replaced file's complete call, held until a record names its model.
+        self.replaced_usage: dict[str, int] | None = None
+        self.replaced_session: str | None = None
         self.carried_cost_usd: float | None = None
         self.cost_unknown = False
         self.unemitted_tokens = 0  # counted since the last flush, no step out yet
@@ -600,6 +615,9 @@ class UniversalProjector:
             model_name=self.cursor_model_name if self.has_pending else self.model_name,
             committed_model_name=self.committed_model_name,
             committed_usage=self.committed_usage,
+            committed_session=self.committed_session,
+            replaced_usage=self.replaced_usage,
+            replaced_session=self.replaced_session,
             carried_cost_usd=self.carried_cost_usd,
             cost_unknown=self.cost_unknown,
         )
@@ -615,16 +633,52 @@ class UniversalProjector:
         self.cost_unknown = state.get(
             "cost_unknown", bool(self.total_tokens) and self.carried_cost_usd is None
         )
-        usage = state.get("committed_usage")
-        if usage:
-            if self._estimate_cost is None:
-                self.cost_unknown = True
-            else:
-                self.committed_usage = {
-                    k: usage[k] for k in COST_USAGE_KEYS if k in usage
-                }
+        self.committed_session = state.get("committed_session")
+        self.replaced_session = state.get("replaced_session")
+        self.committed_usage = self._stored_counts(state.get("committed_usage"))
+        self.replaced_usage = self._stored_counts(state.get("replaced_usage"))
         if rotated and self.committed_usage:
+            self._replace_usage(self.committed_usage)
+
+    def _stored_counts(self, usage: dict[str, int] | None) -> dict[str, int] | None:
+        """Read back the counts still to price; without an estimator none can be."""
+        if not usage:
+            return None
+        if self._estimate_cost is None:
+            self.cost_unknown = True
+            return None
+        return {k: usage[k] for k in COST_USAGE_KEYS if k in usage}
+
+    def _replace_usage(self, usage: dict[str, int]) -> None:
+        """Hold the old file's one complete, named call without a model; seal others."""
+        if (
+            self.cost_unknown
+            or self.replaced_usage
+            or self.committed_model_name
+            or not self.committed_session
+            or not usage.keys() >= _PRICED_COUNTS
+        ):
             self._seal_cost(self._committed_cost())
+            return
+        self.replaced_usage = usage
+        self.replaced_session = self.committed_session
+        self.committed_usage = None
+
+    def _learn_model(self, model: str, session: str | None) -> None:
+        """Give an earlier call its model when one record names it and the session."""
+        if session is None:
+            return
+        if self.replaced_usage and session == self.replaced_session:
+            price = estimate_cost(self._estimate_cost, model, dict(self.replaced_usage))
+            if price is not None:
+                price = clean_cost((self.carried_cost_usd or 0) + price)
+            self.carried_cost_usd = price
+            self.cost_unknown = self.cost_unknown or price is None
+            self.replaced_usage = self.replaced_session = None
+        if not self.committed_model_name and session == self.committed_session:
+            self.committed_model_name = model
+        if not self.unemitted_model_name and session == self.unemitted_session:
+            self.unemitted_model_name = model
 
     def _seal_cost(self, price: float | None) -> None:
         """Carry the cumulative price and retire the counters that produced it."""
@@ -647,20 +701,25 @@ class UniversalProjector:
 
     def _commit_usage(self) -> None:
         """Keep partial groups from inheriting previously priced fields."""
-        model = self.unemitted_model_name or self.model_name
-        if not self.committed_model_name:
+        model = self.unemitted_model_name
+        # A named session's late model comes only from a record that names both.
+        if not model and self.unemitted_session is None:
+            model = self.model_name
+        same_session = self.unemitted_session == self.committed_session
+        self.cost_unknown = self.cost_unknown or self.unemitted_split
+        if not self.committed_model_name and self.committed_session is None:
             self.committed_model_name = model
         if self.unemitted_usage:
             if self.committed_usage:
                 price = self._committed_cost()
                 # Complementary input/output counts can complete a partial group.
-                components = {"input_tokens", "output_tokens"}
-                partial = components.intersection(self.committed_usage)
+                partial = _PRICED_COUNTS.intersection(self.committed_usage)
                 if (
                     price is not None
+                    or not same_session
                     or model != self.committed_model_name
                     or len(partial) != 1
-                    or not components.intersection(self.unemitted_usage)
+                    or not _PRICED_COUNTS.intersection(self.unemitted_usage)
                 ):
                     self._seal_cost(price)
             merged = dict(self.committed_usage or {})
@@ -668,10 +727,13 @@ class UniversalProjector:
                 merged[key] = merged.get(key, 0) + value
             self.committed_usage = merged
             self.committed_model_name = model
+            self.committed_session = self.unemitted_session
         elif self.unemitted_tokens:
             self.cost_unknown = True
         self.unemitted_usage = {}
         self.unemitted_model_name = None
+        self.unemitted_session = None
+        self.unemitted_split = False
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """Price the same committed records as the token total."""
@@ -685,7 +747,7 @@ class UniversalProjector:
             },
             steps=steps,
             total_tokens=self.committed_tokens,
-            estimated_cost_usd=self._committed_cost(),
+            estimated_cost_usd=None if self.replaced_usage else self._committed_cost(),
         )
 
     # -- lines ------------------------------------------------------------------
@@ -733,6 +795,7 @@ class UniversalProjector:
         results."""
         if event.model:
             self.model_name = event.model
+            self._learn_model(event.model, session_digest(event.session))
         if event.version:
             self.agent_version = event.version
         if event.usage is not None:
@@ -740,7 +803,7 @@ class UniversalProjector:
                 self._flush(steps)  # a usage still waiting with no content is a call
             # A usage on an event that opens a turn counts before that flush, so a saved
             # total would hold it past the cursor; no row has one, and a test says so.
-            self._add_usage(event.usage)
+            self._add_usage(event.usage, session_digest(event.session))
         if event.role == "ignore":
             return
         if event.role in ("user", "system"):
@@ -832,13 +895,23 @@ class UniversalProjector:
             )
         self.saw_content = True
 
-    def _add_usage(self, usage: dict[str, Any]) -> None:
+    def _add_usage(self, usage: dict[str, Any], session: str | None) -> None:
         """Keep an event's usage for its step and add its numeric fields to the run's
         totals."""
+        # Two sessions in one turn price together only when complete on one model.
+        mixed = bool(self.unemitted_usage) and session != self.unemitted_session
+        if mixed and not (
+            usage.keys() & self.unemitted_usage.keys() >= _PRICED_COUNTS
+            and self.model_name
+            and self.model_name == self.unemitted_model_name
+        ):
+            self.unemitted_split = True
+        self.unemitted_session = None if mixed else session
         self.pending_usage = usage
         total = self.total_usage or {}
         # Keep the full diagnostic totals separate from the fixed pricing fields.
-        self.unemitted_model_name = self.model_name
+        if self.unemitted_model_name or not (session and self.unemitted_usage):
+            self.unemitted_model_name = self.model_name
         for key, value in usage.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue

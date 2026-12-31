@@ -35,6 +35,10 @@ _FILES = {
     "pi": "pi.txt",
     "antigravity-cli": "antigravity-cli.txt",
 }
+_NAMED_FILES = {
+    "antigravity-cli": "antigravity-cli.txt",
+    "qwen-coder": "qwen-code.txt",
+}
 _CUMULATIVE = ("rollout", "codex", "claude-code", "grok-build")
 
 
@@ -156,7 +160,7 @@ def _session(kind: str, sid: str, n: int) -> str:
 
 def _log(trial: Path, kind: str, body: str) -> Path:
     """Start a trial with the registered native log."""
-    path = trial / "agent" / _FILES[kind]
+    path = trial / "agent" / (_FILES | _NAMED_FILES)[kind]
     path.parent.mkdir(parents=True)
     path.write_text(body)
     return path
@@ -1050,3 +1054,206 @@ def test_grok_named_calls_after_terminal(
     assert publish("usage", "b", 20) == (120, pytest.approx(1.2))
     assert publish("usage", "b", 5) == (125, 1.25)
     assert publish(terminal, "b", 30) == (130, 1.3)
+
+
+def _named(
+    kind: str, sid: str | None, usage: dict[str, int] | None, model: str | None = None
+) -> str:
+    """One model announcement, call or both, as the CLI names its session."""
+    if kind == "qwen-coder":
+        message: dict[str, Any] = {"role": "assistant"}
+        if model:
+            message["model"] = model
+        if usage:
+            message |= {"usage": usage, "content": [{"type": "text", "text": "ok"}]}
+        row: dict[str, Any] = {"type": "assistant", "message": message}
+        return _events(row | ({"session_id": sid} if sid else {}))
+    name = {"conversation_id": sid} if sid else {}
+    rows: list[dict[str, Any]] = []
+    if model:
+        rows.append({"event": "init", **name, "init": {"model": model}})
+    if usage:
+        step = {"step_type": "agent_response", "state": "DONE", "usage": usage}
+        rows.append({"event": "step_update", "step_update": {**name, **step}})
+    return _events(*rows)
+
+
+def _usage(n: int, out: int = 0) -> dict[str, int]:
+    """Complete counts for one call."""
+    return {"input_tokens": n, "output_tokens": out}
+
+
+def _published(trial: Path, kind: str, pub: LiveTrialPublisher) -> tuple[Any, Any]:
+    """Publish once and read the totals, which the durable batch must share."""
+    meta = pub.publish(trial, job_id=_JOB, agent_name=kind)
+    batch = read_latest_step_batch(trial)
+    assert meta.state == LiveStreamState.RUNNING and batch is not None
+    assert batch.total_tokens == meta.total_tokens
+    assert batch.estimated_cost_usd == meta.estimated_cost_usd
+    return meta.total_tokens, meta.estimated_cost_usd
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+def test_replacement_prices_a_proven_session(
+    tmp_path: Path, kind: str, restart: bool
+) -> None:
+    """A record naming the old session and its model prices that session's call."""
+    path = _log(tmp_path, kind, _named(kind, "private-a", _usage(80)))
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (80, None)
+    _rotate(path, _named(kind, "private-a", _usage(0, 20), "priced"))
+    if restart:
+        pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (100, 1.0)
+    assert "private-a" not in (tmp_path / ".ge-live/usage-state.json").read_text()
+    _append(path, _named(kind, "private-a", _usage(10)))
+    assert _published(tmp_path, kind, _publisher()) == (110, pytest.approx(1.1))
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+def test_calls_before_the_proof_are_priced_apart(
+    tmp_path: Path, kind: str, restart: bool
+) -> None:
+    """The old call waits in its own slot while another session's calls are priced."""
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    pub = _publisher()
+    _published(tmp_path, kind, pub)
+    _rotate(path, _named(kind, "b", {"input_tokens": 5}, "priced"))
+    for body, expected in [
+        ("", (85, None)),
+        (_named(kind, "b", {"output_tokens": 5}), (90, None)),
+        (_named(kind, "a", None, "priced"), (90, 0.9)),
+        (_named(kind, "a", None, "priced"), (90, 0.9)),
+        (_named(kind, "a", _usage(10)), (100, pytest.approx(1.0))),
+    ]:
+        _append(path, body)
+        if restart:
+            pub = _publisher()
+        meta = pub.publish(tmp_path, job_id=_JOB, agent_name=kind)
+        assert (meta.total_tokens, meta.estimated_cost_usd) == expected
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize(
+    "case", ["other", "unnamed-model", "unnamed-call", "partial", "two-calls", "model"]
+)
+def test_replacement_without_proof_stays_unknown(
+    tmp_path: Path, kind: str, restart: bool, case: str
+) -> None:
+    """Another session, a missing name or an incomplete group proves no price."""
+    call = {"input_tokens": 80} if case == "partial" else _usage(80)
+    first = _named(kind, None if case == "unnamed-call" else "a", call)
+    if case == "two-calls":
+        turn = {"type": "user", "message": {"role": "user", "content": "next"}}
+        first = _events(turn).join([_named(kind, "a", _usage(40))] * 2)
+    path = _log(tmp_path, kind, first)
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (80, None)
+    sid = {"other": "b", "partial": "b", "unnamed-model": None}.get(case, "a")
+    model = "unpriced" if case == "model" else "priced"
+    later = _named(kind, sid, _usage(0, 20), "priced" if case == "model" else None)
+    _rotate(path, _named(kind, sid, None, model) + later)
+    if restart:
+        pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (100, None)
+    data = json.loads((tmp_path / ".ge-live/usage-state.json").read_bytes())
+    waiting = data["entries"][-1]["state"]["replaced_usage"]
+    assert waiting == (_usage(80) if case in ("other", "unnamed-model") else None)
+    if case not in ("other", "unnamed-model"):
+        _append(path, _named(kind, "a", _usage(10), "priced"))
+        assert _published(tmp_path, kind, _publisher()) == (110, None)
+
+
+@pytest.mark.parametrize(
+    ("middle", "last"), [("priced", "a"), (None, "a"), (None, "b")]
+)
+def test_second_replacement_keeps_one_waiting_call(
+    tmp_path: Path, middle: str | None, last: str
+) -> None:
+    """A priced file in between leaves the call waiting, an unpriced one ends it."""
+    kind = "antigravity-cli"
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    _published(tmp_path, kind, _publisher())
+    _rotate(path, _named(kind, "b", _usage(20), middle))
+    assert _published(tmp_path, kind, _publisher()) == (100, None)
+    _rotate(path, _named(kind, last, _usage(10), "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (
+        110,
+        pytest.approx(1.1) if middle else None,
+    )
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize("case", ["model", "counts"])
+@pytest.mark.parametrize("same", [False, True])
+@pytest.mark.parametrize("together", [False, True])
+def test_one_file_keeps_named_sessions_apart(
+    tmp_path: Path, kind: str, case: str, same: bool, together: bool
+) -> None:
+    """Only the same session can supply a call's missing model or counts."""
+    first = (
+        _named(kind, "a", _usage(80))
+        if case == "model"
+        else _named(kind, "a", {"input_tokens": 80}, "priced")
+    )
+    path = _log(tmp_path, kind, first)
+    if not together:
+        assert _published(tmp_path, kind, _publisher()) == (80, None)
+    _append(path, _named(kind, "a" if same else "b", {"output_tokens": 20}, "priced"))
+    if case == "model":
+        _append(path, _named(kind, "a" if same else "b", {"input_tokens": 0}))
+    assert _published(tmp_path, kind, _publisher()) == (100, 1.0 if same else None)
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("replaced_usage", {"input_tokens": 80, "output_tokens": True}),
+        ("replaced_session", "private-a"),
+        ("committed_session", 7),
+    ],
+)
+def test_damaged_waiting_call_stays_unknown(
+    tmp_path: Path, field: str, bad: Any
+) -> None:
+    """A bad slot falls back to the flat totals and cannot be priced later."""
+    kind = "antigravity-cli"
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    _published(tmp_path, kind, _publisher())
+    _rotate(path, _named(kind, "b", _usage(20), "priced"))
+    _published(tmp_path, kind, _publisher())
+    checkpoint = tmp_path / ".ge-live/usage-state.json"
+    data = json.loads(checkpoint.read_bytes())
+    state = data["entries"][-1]["state"]
+    assert state[field]
+    state[field] = bad
+    checkpoint.write_text(json.dumps(data))
+    batch = read_latest_step_batch(tmp_path)
+    assert batch is not None and read_usage_state(tmp_path, batch) is None
+    _append(path, _named(kind, "a", _usage(10), "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (110, None)
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize("together", [False, True])
+@pytest.mark.parametrize("later", [None, "a", "b"])
+def test_one_session_never_borrows_anothers_model(
+    tmp_path: Path, kind: str, together: bool, later: str | None
+) -> None:
+    """Session b's model leaves session a's call unpriced until a names its own."""
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    if not together:
+        assert _published(tmp_path, kind, _publisher()) == (80, None)
+    if later != "b":
+        _append(path, _named(kind, "b", None, "priced"))
+    if later:
+        model = "priced" if later == "b" else None
+        _append(path, _named(kind, later, _usage(20), model))
+        assert _published(tmp_path, kind, _publisher()) == (100, None)
+        return
+    assert _published(tmp_path, kind, _publisher()) == (80, None)
+    _append(path, _named(kind, "a", None, "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (80, 0.8)

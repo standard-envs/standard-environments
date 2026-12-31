@@ -141,6 +141,7 @@ HARNESS_SHAPES: dict[str, EventShape] = {
     # Antigravity CLI --print: step updates keyed by step type and state.
     "antigravity-cli": EventShape(
         kind=("event", "step_update.step_type", "step_update.state"),
+        session="conversation_id|step_update.conversation_id",
         rules={
             "init": EventRule(role="ignore", model="init.model"),
             "step_update.user_input.DONE": _IGNORE,

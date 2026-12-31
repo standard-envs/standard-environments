@@ -36,12 +36,12 @@ def _valid_usage_field(key: str, value: Any) -> bool:
             return value is None or (
                 isinstance(value, str) and not re.search(r"[\ud800-\udfff]", value)
             )
-        case "active_id":
+        case "active_id" | "committed_session" | "replaced_session":
             return value is None or (
                 isinstance(value, str)
                 and re.fullmatch("[0-9a-f]{64}", value) is not None
             )
-        case "active_usage" | "committed_usage" | "summed":
+        case "active_usage" | "committed_usage" | "replaced_usage" | "summed":
             if value is None:
                 return True
             if not isinstance(value, dict) or any(
@@ -50,7 +50,7 @@ def _valid_usage_field(key: str, value: Any) -> bool:
                 return False
             if key == "summed":
                 return value.keys() == GrokUsage.model_fields.keys()
-            if key == "committed_usage":
+            if key in ("committed_usage", "replaced_usage"):
                 return value.keys() <= COST_USAGE_KEYS
             return value.keys() <= {
                 *COST_TOKEN_FIELDS,
