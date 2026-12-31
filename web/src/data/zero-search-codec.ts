@@ -179,6 +179,8 @@ function keyedScore(row: KeyedSearchTaskRow, word: string): number | undefined {
 
 /** ADR-0119's name tier for a benchmark, as `_title_tier` ranks its basename. */
 function nameTier(dataset: DatasetSummary, tokens: readonly string[]): "exact" | "prefix" | "coverage" | null {
+  // A publication stores no title, so its projected title is this basename.
+  // Publishing sets `org` to the ASCII text before the name's first slash.
   const name = dataset.name.trim();
   const owned = pinnedLower(name).startsWith(`${pinnedLower(dataset.org.trim())}/`);
   const basename = name.slice((owned ? name.indexOf("/") : name.lastIndexOf("/")) + 1);

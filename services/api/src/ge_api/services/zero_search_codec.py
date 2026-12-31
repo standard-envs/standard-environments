@@ -1,6 +1,4 @@
-"""Pack one benchmark's searchable words and facets for ranking over Zero.
-
-`web/src/data/zero-search-codec.ts` reads these rows, held to one golden file."""
+"""Pack one benchmark's words and facets for `web/src/data/zero-search-codec.ts`."""
 
 import hashlib
 import json
@@ -110,7 +108,6 @@ def unpack_ordinals(packed: str) -> list[int]:
 
 def _word_scores(surface: SearchSurface, fields: dict[str, str]) -> dict[str, int]:
     """Score each word 1 to 255 by field boost and saturated term frequency.
-
     No corpus statistic enters, so one benchmark can be rebuilt alone."""
     boosts = _BOOSTS[surface]
     raw: defaultdict[str, float] = defaultdict(float)
@@ -143,7 +140,6 @@ def build_benchmark_rows(
     benchmark: BenchmarkSearchDoc, members: Iterable[tuple[int, TaskSearchDoc]]
 ) -> BenchmarkRows:
     """Build one benchmark's rows from its `(ordinal, task)` members.
-
     An axis on which no member has a value gets no row."""
     direct = _word_scores(SearchSurface.BENCHMARK, benchmark.projected_text_fields())
     hits: defaultdict[str, list[tuple[int, int]]] = defaultdict(list)
@@ -184,7 +180,6 @@ def build_benchmark_rows(
 
 def keyed_task_row(task: TaskSearchDoc) -> dict[str, Any]:
     """Project a task outside every current benchmark, for its key holders.
-
     `search_text` holds spaced `word:score` pairs, so it ranks as a member does."""
     scores = _word_scores(SearchSurface.TASK, task.projected_text_fields())
     pairs = (f"{word}:{score}" for word, score in sorted(scores.items()))
