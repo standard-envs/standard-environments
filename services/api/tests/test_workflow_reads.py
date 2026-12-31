@@ -1525,14 +1525,60 @@ async def test_run_detail_and_agents_expose_live_metrics_with_partial_coverage()
     body = detail.model_dump()
     assert body["metrics"]["measured_sessions"] == 2
     assert body["metrics"]["total_sessions"] == 4
-    expected_run_totals = live_metrics.add_totals(
-        live_metrics.totals_through(claude_stored, 2) or {},
-        live_metrics.totals_through(codex_stored, 1) or {},
-    )
-    assert body["metrics"]["measures"] == live_metrics.measures(expected_run_totals)
-    assert body["metrics"]["measures"]["tool_errors"]["value"] == 1
-    assert body["metrics"]["measures"]["tool_errors"]["covered"] == 2
-    assert body["metrics"]["measures"]["tool_errors"]["eligible"] == 4
+    run_measures = body["metrics"]["measures"]
+    assert run_measures["model_calls"] == {
+        "value": 4,
+        "source": "live session steps",
+        "covered": 4,
+        "eligible": 4,
+    }
+    assert run_measures["input_tokens"] == {
+        "value": 2500,
+        "source": "live session steps",
+        "covered": 3,
+        "eligible": 4,
+    }
+    assert run_measures["cached_input_tokens"] == {
+        "value": 1500,
+        "source": "live session steps",
+        "covered": 3,
+        "eligible": 4,
+    }
+    assert run_measures["output_tokens"] == {
+        "value": 200,
+        "source": "live session steps",
+        "covered": 3,
+        "eligible": 4,
+    }
+    assert run_measures["cache_write_input_tokens"] == {
+        "value": 200,
+        "source": "live session steps",
+        "covered": 1,
+        "eligible": 4,
+    }
+    assert run_measures["net_tokens"] == {
+        "value": 1200,
+        "source": "live session steps",
+        "covered": 3,
+        "eligible": 4,
+    }
+    assert run_measures["cache_hit_rate"]["value"] == pytest.approx(0.6)
+    assert (
+        run_measures["cache_hit_rate"]["covered"],
+        run_measures["cache_hit_rate"]["eligible"],
+    ) == (3, 4)
+    assert run_measures["tool_calls"] == {
+        "value": 4,
+        "source": "live session steps",
+        "covered": 4,
+        "eligible": 4,
+    }
+    assert run_measures["tool_errors"] == {
+        "value": 1,
+        "source": "live session steps",
+        "covered": 2,
+        "eligible": 4,
+    }
 
     builder, reviewer, legacy = body["agents"]
     assert builder["metrics"]["measured_sessions"] == 1
@@ -1607,6 +1653,18 @@ async def test_run_detail_preserves_big_ints_and_omits_all_unmeasured() -> None:
     assert type(net.value) is int
     assert net.value == huge
     assert str(huge) in big_detail.model_dump_json()
+
+    from pydantic import ValidationError
+
+    for bad_value in (-1, -0.5, float("nan"), float("inf")):
+        with pytest.raises(ValidationError):
+            trace_reads.WorkflowMetricRead(
+                value=bad_value, source="live session steps", covered=1, eligible=1
+            )
+    schema = trace_reads.WorkflowMetricRead.model_json_schema()["properties"]["value"]
+    assert "ge" not in schema
+    numeric_branches = [b for b in schema["anyOf"] if b.get("type") != "null"]
+    assert all(b.get("minimum") == 0 for b in numeric_branches)
 
 
 async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefix(

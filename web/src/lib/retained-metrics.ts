@@ -150,20 +150,34 @@ export function formatWorkflowModelCalls(
   return value == null ? null : formatWorkflowCount(value);
 }
 
+/** Classify tool call and error coverage once for both table cells and the run header. */
+function workflowToolCounts(metrics: WorkflowMetrics | null | undefined) {
+  const calls = metrics?.measures.tool_calls?.value;
+  if (calls == null) return null;
+  if (calls === 0) return { kind: "zero" as const, calls: 0 };
+  const errors = metrics?.measures.tool_errors;
+  if (!errors || errors.value == null) return { kind: "unknown" as const, calls };
+  return {
+    kind: errors.covered < errors.eligible ? ("partial" as const) : ("full" as const),
+    calls,
+    errors: errors.value,
+    covered: errors.covered,
+    eligible: errors.eligible,
+  };
+}
+
 /** Format table-cell tool calls and errors, preserving unknown and partial coverage. */
 export function formatWorkflowToolsSummary(
   metrics: WorkflowMetrics | null | undefined,
 ): string | null {
-  const calls = metrics?.measures.tool_calls?.value;
-  if (calls == null) return null;
-  if (calls === 0) return "0";
-  const errors = metrics?.measures.tool_errors;
-  if (!errors || errors.value == null) return `${formatWorkflowCount(calls)} / —`;
-  const base = `${formatWorkflowCount(calls)} / ${formatWorkflowCount(errors.value)}`;
-  if (errors.covered < errors.eligible) {
-    return `${base} (${formatWorkflowCount(errors.covered)}/${formatWorkflowCount(errors.eligible)})`;
-  }
-  return base;
+  const tools = workflowToolCounts(metrics);
+  if (!tools) return null;
+  if (tools.kind === "zero") return "0";
+  if (tools.kind === "unknown") return `${formatWorkflowCount(tools.calls)} / —`;
+  const base = `${formatWorkflowCount(tools.calls)} / ${formatWorkflowCount(tools.errors)}`;
+  return tools.kind === "partial"
+    ? `${base} (${formatWorkflowCount(tools.covered)}/${formatWorkflowCount(tools.eligible)})`
+    : base;
 }
 
 /** Neutral hover detail when usage records are fewer than model calls (e.g. split Claude replies). */
@@ -206,27 +220,23 @@ export function formatWorkflowRunMetricParts(
   if (modelCalls != null) {
     parts.push(`${formatWorkflowCount(modelCalls)} ${modelCalls === 1 ? "model call" : "model calls"}`);
   }
-  const toolCalls = metrics.measures.tool_calls?.value;
-  if (toolCalls != null) {
-    const label = `${formatWorkflowCount(toolCalls)} ${toolCalls === 1 ? "tool" : "tools"}`;
-    if (toolCalls === 0) {
+  const tools = workflowToolCounts(metrics);
+  if (tools) {
+    const label = `${formatWorkflowCount(tools.calls)} ${tools.calls === 1 ? "tool" : "tools"}`;
+    if (tools.kind === "zero") {
       parts.push(label);
+    } else if (tools.kind === "unknown") {
+      parts.push(`${label} (errors —)`);
     } else {
-      const errors = metrics.measures.tool_errors;
-      if (!errors || errors.value == null) {
-        parts.push(`${label} (errors —)`);
-      } else {
-        const errLabel = `${formatWorkflowCount(errors.value)} ${errors.value === 1 ? "error" : "errors"}`;
-        if (errors.covered < errors.eligible) {
-          parts.push(
-            `${label} (${errLabel}, ${formatWorkflowCount(errors.covered)}/${formatWorkflowCount(errors.eligible)} checked)`,
-          );
-        } else {
-          parts.push(`${label} (${errLabel})`);
-        }
-      }
+      const errLabel = `${formatWorkflowCount(tools.errors)} ${tools.errors === 1 ? "error" : "errors"}`;
+      parts.push(
+        tools.kind === "partial"
+          ? `${label} (${errLabel}, ${formatWorkflowCount(tools.covered)}/${formatWorkflowCount(tools.eligible)} checked)`
+          : `${label} (${errLabel})`,
+      );
     }
   }
+  // Review note (STA-1942): partial session coverage mirrors priced_sessions (STA-1928).
   if (metrics.measured_sessions > 0 && metrics.measured_sessions < metrics.total_sessions) {
     parts.push(
       `${formatWorkflowCount(metrics.measured_sessions)} of ${formatWorkflowCount(metrics.total_sessions)} sessions measured`,

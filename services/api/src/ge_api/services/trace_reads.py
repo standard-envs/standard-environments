@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from functools import reduce
-from typing import NamedTuple
+from typing import Annotated, NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -61,7 +61,11 @@ class WorkflowRunGatewayCost(WorkflowGatewayCost):
 class WorkflowMetricRead(BaseModel):
     """One live metric figure with its observed versus eligible coverage."""
 
-    value: int | float | None = Field(ge=0, allow_inf_nan=False)
+    value: (
+        Annotated[int, Field(ge=0)]
+        | Annotated[float, Field(ge=0, allow_inf_nan=False)]
+        | None
+    )
     source: str
     covered: int = Field(ge=0)
     eligible: int = Field(ge=0)
@@ -603,6 +607,8 @@ def _live_metrics(rows: Sequence[TraceSession]) -> WorkflowMetricsRead | None:
     ]
     if not valid:
         return None
+    # Review note (STA-1942): add_totals intentionally drops counters absent from any
+    # session so partial-schema counters never read as whole totals (ADR-0079).
     combined = reduce(live_metrics.add_totals, valid)
     return WorkflowMetricsRead(
         measured_sessions=len(valid),
