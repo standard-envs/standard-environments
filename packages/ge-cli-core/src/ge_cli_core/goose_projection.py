@@ -8,6 +8,7 @@ from typing import Any
 
 from ge_cli_core.codex_projection import (
     CostEstimator,
+    NativeProjector,
     Projection,
     ProjectionState,
     join_loose_parts,
@@ -28,7 +29,7 @@ class GooseProjector:
         )
 
 
-class IncrementalGooseProjector:
+class IncrementalGooseProjector(NativeProjector):
     """Fold goose's one-event-per-line stream into ATIF steps by message id
     (181): one goose turn becomes one step, mirroring `IncrementalCodexProjector`."""
 
@@ -88,6 +89,14 @@ class IncrementalGooseProjector:
             if isinstance(message, dict):
                 self._consume_message(message, steps)
         return steps
+
+    def export_state(self) -> dict[str, Any]:
+        """Goose reports a model but no live token or cost totals."""
+        return {"model_name": self.model_name}
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Carry the model label forward."""
+        self.model_name = state.get("model_name")
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         return Projection(

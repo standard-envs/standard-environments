@@ -13,6 +13,7 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    SessionUsageAccumulator,
 )
 
 _NO_RESULT = "[no result recorded]"
@@ -31,8 +32,10 @@ class CodexExecProjector:
         )
 
 
-class IncrementalCodexExecProjector:
+class IncrementalCodexExecProjector(SessionUsageAccumulator):
     """One completed exec item is one step; nothing is ever pending."""
+
+    token_fields = ("input_tokens", "output_tokens")
 
     def __init__(
         self,
@@ -40,14 +43,13 @@ class IncrementalCodexExecProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
+        """Start a new exec transcript at the next available step ID."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
-        self._estimate_cost = estimate_cost
-        self.model_name: str | None = None
+        super().__init__(estimate_cost)
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {"originator": "codex_exec"}
-        self.total_usage: dict[str, Any] | None = None
 
     @property
     def has_pending(self) -> bool:
@@ -77,7 +79,9 @@ class IncrementalCodexExecProjector:
         if kind == "error" and isinstance(event.get("message"), str):
             self._emit(steps, message=f"Error: {event['message']}")
         elif kind == "turn.completed" and isinstance(event.get("usage"), dict):
-            self.total_usage = event["usage"]
+            self.record_usage(event["usage"])
+        elif kind == "thread.started":
+            self.start_session(event.get("thread_id"))
         elif kind == "item.completed":
             item = event.get("item")
             if isinstance(item, dict):
@@ -86,12 +90,6 @@ class IncrementalCodexExecProjector:
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """*steps* as a supported projection, with the run's tokens totalled so far."""
-        usage = self.total_usage or {}
-        total = (
-            _count(usage.get("input_tokens")) + _count(usage.get("output_tokens"))
-            if self.total_usage
-            else None
-        )
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -101,8 +99,8 @@ class IncrementalCodexExecProjector:
                 "extra": self.agent_extra,
             },
             steps=steps,
-            total_tokens=total,
-            estimated_cost_usd=None,
+            total_tokens=self.session_tokens(),
+            estimated_cost_usd=self.session_cost(),
         )
 
     def _consume_item(self, item: dict[str, Any], steps: list[dict[str, Any]]) -> None:
@@ -190,7 +188,3 @@ def _mcp_result_text(item: dict[str, Any]) -> str:
         else:
             rendered.append(json.dumps(block))
     return "\n".join(rendered)
-
-
-def _count(value: Any) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0

@@ -27,6 +27,7 @@ from ge_cli_core.live_models import (
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _MAX_META_BYTES = 64 * 1024
+_USAGE_STATE = "usage-state.json"
 _MAX_CURSOR_BYTES = 8 * 1024
 #: Existing Harbor trial configuration budget.
 MAX_CONFIG_BYTES = 128 * 1024
@@ -228,13 +229,24 @@ def read_steps_checkpoint(
 
 
 def remove_tail_cursor(trial_dir: Path) -> None:
+    """Remove the legacy cursor."""
+    _remove_control(trial_dir, "native-cursor.json")
+
+
+def remove_usage_state(trial_dir: Path) -> None:
+    """Remove the local usage checkpoint once terminal metadata is durable."""
+    _remove_control(trial_dir, _USAGE_STATE)
+
+
+def _remove_control(trial_dir: Path, name: str) -> None:
+    """Unlink a private control file and sync its directory."""
     try:
         directory_fd = _open_live_directory(trial_dir, create=False)
     except (FileNotFoundError, NotADirectoryError):
         return
     try:
         with suppress(FileNotFoundError):
-            os.unlink("native-cursor.json", dir_fd=directory_fd)
+            os.unlink(name, dir_fd=directory_fd)
         os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
@@ -332,6 +344,47 @@ def read_meta(trial_dir: Path) -> LiveStreamMeta | None:
 def append_step(trial_dir: Path, step: dict[str, Any]) -> None:
     data = (json.dumps(step, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
     _append_record(trial_dir, data)
+
+
+def _usage_key(batch: LiveStepBatch) -> dict[str, Any]:
+    """Identify the stream and exact published generation including its source fence."""
+    return batch.model_dump(
+        mode="json", include={"stream_ref", "cursor", "last_step_id"}
+    )
+
+
+def read_usage_state(trial_dir: Path, batch: LiveStepBatch) -> dict[str, Any] | None:
+    """Find the checkpoint matching the durable batch on either side of an append."""
+    try:
+        data = json.loads(_read_control(trial_dir, _USAGE_STATE, _MAX_META_BYTES))
+    except FileNotFoundError:
+        return None
+    key = _usage_key(batch)
+    for entry in data["entries"]:
+        if entry["key"] == key:
+            return entry["state"]
+    return None
+
+
+def write_usage_state(
+    trial_dir: Path,
+    previous: LiveStepBatch | None,
+    batch: LiveStepBatch,
+    state: dict[str, Any],
+) -> None:
+    """Keep the last durable generation alongside the proposed one."""
+    entries = []
+    if previous is not None:
+        prior = read_usage_state(trial_dir, previous)
+        if prior is not None:
+            entries.append({"key": _usage_key(previous), "state": prior})
+    entries.append({"key": _usage_key(batch), "state": state})
+    payload = json.dumps(
+        {"entries": entries}, separators=(",", ":"), allow_nan=False
+    ).encode()
+    if len(payload) > _MAX_META_BYTES:
+        raise ValueError("live usage state exceeds size limit")
+    _atomic_write_control(trial_dir, _USAGE_STATE, payload)
 
 
 def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:

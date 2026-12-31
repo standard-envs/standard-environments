@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 from typing import Any
 
@@ -15,6 +14,8 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    SessionUsageAccumulator,
+    clean_cost,
     estimate_cost,
     join_loose_parts,
 )
@@ -82,7 +83,7 @@ class GrokBuildProjector:
         )
 
 
-class IncrementalGrokBuildProjector:
+class IncrementalGrokBuildProjector(SessionUsageAccumulator):
     """Projects Grok Build's JSON stream into ATIF steps, one line at a time."""
 
     def __init__(
@@ -96,11 +97,10 @@ class IncrementalGrokBuildProjector:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
-        self._estimate_cost = estimate_cost
-        self.model_name: str | None = None
+        super().__init__(None)
+        self._estimate_calls = estimate_cost
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
-        self.total_usage: dict[str, Any] | None = None
         self.pending_text: list[str] = []
         self.loose_text = 0  # deltas appended since `pending_text` was last joined
         #: `thought` deltas: the reasoning behind the next call or text step.
@@ -109,19 +109,22 @@ class IncrementalGrokBuildProjector:
         #: Outstanding calls by id, in order, each with its title and reasoning: grok
         #: may open a second call before the first one's update arrives.
         self.pending_calls: dict[str, tuple[dict[str, Any], str, str | None]] = {}
-        #: Usage as Harbor reads it: the calls' running sum, then the latest `end` or
-        #: `error` total and reported cost, which replace it (subagents included).
         self.summed: GrokUsage | None = None
-        self.terminal: GrokUsage | None = None
-        self.reported_cost: float | None = None
-        self.can_estimate = True
-        #: The usage as of the tailer's last commit point, which a restore resumes from.
-        self.settled: tuple[GrokUsage | None, GrokUsage | None, float | None, bool] = (
-            None,
-            None,
-            None,
-            True,
-        )
+        self.settled: GrokUsage | None = None
+        self.terminal = False
+
+    def export_state(self) -> dict[str, Any]:
+        """Keep call sums at the cursor separate from the last terminal snapshot."""
+        return super().export_state() | {
+            "summed": self.settled.model_dump() if self.settled else None,
+            "terminal": self.terminal,
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Restore settled calls and any terminal snapshot that takes precedence."""
+        super().restore_state(state)
+        self.summed = self.settled = _usage({"usage": state.get("summed")})
+        self.terminal = state.get("terminal", False)
 
     @property
     def has_pending(self) -> bool:
@@ -140,25 +143,64 @@ class IncrementalGrokBuildProjector:
         if finalize:
             self._flush_text(steps)
             self._close_turn(steps)
-            self.settled = self._accounting()
+            self.settled = self.summed
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
         """Project one line into the steps it completes; usage settles where the tailer
         commits: past a quiet line, or before one that emits and stays open."""
-        before = self._accounting()
+        before = self.summed
         steps = self._project_line(line)
         if not self.has_pending:
-            self.settled = self._accounting()
+            self.settled = self.summed
         elif steps:
             self.settled = before
         return steps
 
-    def _accounting(
-        self,
-    ) -> tuple[GrokUsage | None, GrokUsage | None, float | None, bool]:
-        """The usage state now: calls' sum, terminal total, reported cost, estimable."""
-        return (self.summed, self.terminal, self.reported_cost, self.can_estimate)
+    def _price(self, usage: GrokUsage) -> float | None:
+        """Include cache reads and writes in the estimator's prompt count."""
+        return estimate_cost(
+            self._estimate_calls,
+            self.model_name,
+            {
+                "input_tokens": usage.prompt_tokens,
+                "cached_input_tokens": usage.cache_read_input_tokens,
+                "cache_write_input_tokens": usage.cache_creation_input_tokens,
+                "output_tokens": usage.completion_tokens,
+                "total_tokens": usage.prompt_tokens + usage.completion_tokens,
+            },
+        )
+
+    def _finish_session(self, event: dict[str, Any]) -> None:
+        """Replace running calls with the terminal total."""
+        terminal = _usage(event)
+        usage = terminal or self.summed
+        price = _reported_cost(event)
+        if (
+            price is None
+            and usage
+            and (terminal is None or terminal == self.summed)
+            and event.get("usage_is_incomplete") is not True
+            and event.get("cost_is_partial") is not True
+        ):
+            price = self._price(usage)
+        if not self.terminal:
+            self.total_usage = self.active_cost_usd = self.legacy_tokens = None
+        if event.get("sessionId"):
+            self.start_session(event["sessionId"])
+        if usage:
+            self.record_usage(
+                {
+                    "total_tokens": usage.prompt_tokens + usage.completion_tokens,
+                    "input_tokens": usage.prompt_tokens,
+                    "output_tokens": usage.completion_tokens,
+                },
+                price,
+            )
+        else:
+            self.record_usage(None, price)
+        self.terminal = True
+        self.summed = None
 
     def _project_line(self, line: str) -> list[dict[str, Any]]:
         """Project one line into the steps it completes; plain text is a system step."""
@@ -180,12 +222,7 @@ class IncrementalGrokBuildProjector:
             return steps
         self._flush_text(steps)
         if kind in ("end", "error"):
-            self.terminal = _usage(event)
-            self.reported_cost = _reported_cost(event)
-            self.can_estimate = not (
-                event.get("usage_is_incomplete") is True
-                or event.get("cost_is_partial") is True
-            )
+            self._finish_session(event)
         if kind == "thought" and isinstance(event.get("data"), str):
             # A new model turn: like text, it closes calls still waiting for output.
             self._flush_calls(steps)
@@ -227,39 +264,14 @@ class IncrementalGrokBuildProjector:
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         """*steps* with the settled tokens and cost: the terminal event's when it has
         come, else the calls on top of any total a restore carried over."""
-        summed, terminal, reported_cost, can_estimate = self.settled
-        usage = terminal or summed
-        restored = self.total_usage.get("total_tokens") if self.total_usage else None
-        carried = (
-            restored
-            if terminal is None
-            and isinstance(restored, int)
-            and not isinstance(restored, bool)
-            else None
-        )
-        total_tokens = None
-        if usage is not None or carried is not None:
-            total_tokens = (carried or 0) + (
-                usage.prompt_tokens + usage.completion_tokens if usage else 0
-            )
-        estimated_cost = reported_cost
-        if (
-            estimated_cost is None
-            and usage is not None
-            and carried is None
-            and can_estimate
-            and (terminal is None or summed == terminal)
-        ):
-            estimated_cost = estimate_cost(
-                self._estimate_cost,
-                self.model_name,
-                {
-                    "input_tokens": usage.prompt_tokens,
-                    "cached_input_tokens": usage.cache_read_input_tokens,
-                    "cache_write_input_tokens": usage.cache_creation_input_tokens,
-                    "output_tokens": usage.completion_tokens,
-                    "total_tokens": usage.prompt_tokens + usage.completion_tokens,
-                },
+        total_tokens = self.session_tokens()
+        estimated_cost = self.session_cost()
+        if not self.terminal and self.settled:
+            estimated_cost = self._price(self.settled) if total_tokens is None else None
+            total_tokens = (
+                (total_tokens or 0)
+                + self.settled.prompt_tokens
+                + self.settled.completion_tokens
             )
         return Projection(
             state=ProjectionState.SUPPORTED,
@@ -420,13 +432,8 @@ def _reported_cost(event: dict[str, Any]) -> float | None:
         return None
     ticks = event.get("total_cost_usd_ticks")
     if isinstance(ticks, int) and not isinstance(ticks, bool) and ticks >= 0:
-        return ticks / _USD_TICKS_PER_DOLLAR
-    cost = event.get("total_cost_usd")
-    if (
-        isinstance(cost, (int, float))
-        and not isinstance(cost, bool)
-        and math.isfinite(cost)
-        and cost >= 0
-    ):
-        return float(cost)
-    return None
+        try:
+            return ticks / _USD_TICKS_PER_DOLLAR
+        except OverflowError:
+            return None
+    return clean_cost(event.get("total_cost_usd"))

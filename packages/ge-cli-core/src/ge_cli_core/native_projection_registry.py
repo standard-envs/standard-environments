@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from ge_cli_core.claude_code_projection import IncrementalClaudeCodeProjector
 from ge_cli_core.codex_exec_projection import IncrementalCodexExecProjector
@@ -35,6 +35,15 @@ class IncrementalProjector(Protocol):
     def feed_line(
         self, line: str, *, strict: bool = False
     ) -> list[dict[str, object]]: ...
+
+    def export_state(self) -> dict[str, Any]:
+        """Return accounting at the cursor."""
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        """Seed accounting from a checkpoint or legacy batch."""
+
+    def flush_idle(self) -> list[dict[str, Any]]:
+        """Emit steps that need no further input."""
 
     def snapshot(self, steps: list[dict[str, object]]) -> Projection: ...
 
