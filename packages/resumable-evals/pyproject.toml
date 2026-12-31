@@ -22,33 +22,24 @@ classifiers = [
     "Topic :: Software Development :: Testing",
 ]
 
-[project.urls]
-Repository = "https://github.com/Froredion/resumable-eval-envs"
-Issues = "https://github.com/Froredion/resumable-eval-envs/issues"
-Design = "https://github.com/Froredion/resumable-eval-envs/blob/main/docs/DESIGN.md"
-
 [project.scripts]
 resumable-evals = "resumable_evals.orchestrator:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = [
+    "pytest==9.2.0",
+]
 
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/resumable_evals"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "examples", "docs", "LICENSE", "NOTICE", "README.md", "CONTRIBUTING.md", "SECURITY.md"]
+include = ["src", "tests", "examples", "docs", "LICENSE", "NOTICE", "README.md", "CONTRIBUTING.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[tool.ruff]
-line-length = 140
-target-version = "py312"
-
-[tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP"]

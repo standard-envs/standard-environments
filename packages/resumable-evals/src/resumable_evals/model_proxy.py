@@ -117,8 +117,14 @@ from .recording import Recording
 
 DIVERGED_EXIT = 3
 HOP_BY_HOP = {
-    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-    "te", "trailer", "transfer-encoding", "upgrade",
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
 }
 Response = tuple[int, list[tuple[str, str]], bytes]
 
@@ -127,10 +133,12 @@ Response = tuple[int, list[tuple[str, str]], bytes]
 # module docstring): read-only ones harnesses use. In a live Claude Code run
 # (-p, MCP and Bash) it made none; anything refused shows in the attempt
 # record (model_api_refused).
-PASSTHROUGH: frozenset[tuple[str, str]] | None = frozenset({
-    ("POST", "/v1/messages/count_tokens"),
-    ("GET", "/v1/models"),
-})
+PASSTHROUGH: frozenset[tuple[str, str]] | None = frozenset(
+    {
+        ("POST", "/v1/messages/count_tokens"),
+        ("GET", "/v1/models"),
+    }
+)
 
 
 def shape(body: dict[str, Any]) -> dict[str, Any]:
@@ -151,7 +159,9 @@ def tool_results(body: dict[str, Any]) -> list[dict[str, Any]]:
     """
     messages = body.get("messages") or []
     i = len(messages)
-    while i > 0 and not (isinstance(messages[i - 1], dict) and messages[i - 1].get("role") == "assistant"):
+    while i > 0 and not (
+        isinstance(messages[i - 1], dict) and messages[i - 1].get("role") == "assistant"
+    ):
         i -= 1
     out = []
     for message in messages[i:]:
@@ -167,7 +177,11 @@ def tool_results(body: dict[str, Any]) -> list[dict[str, Any]]:
 
 def assistant_turns(body: dict[str, Any]) -> list[Any]:
     """The conversation's earlier model turns, as the harness sends them back."""
-    return [m.get("content") for m in body.get("messages") or [] if isinstance(m, dict) and m.get("role") == "assistant"]
+    return [
+        m.get("content")
+        for m in body.get("messages") or []
+        if isinstance(m, dict) and m.get("role") == "assistant"
+    ]
 
 
 def mismatch(recorded: dict[str, Any], body: dict[str, Any]) -> str | None:
@@ -186,8 +200,12 @@ def mismatch(recorded: dict[str, Any], body: dict[str, Any]) -> str | None:
 def state_differences(recorded: dict[str, Any], state: dict[str, Any]) -> list[str]:
     """Names of state probes whose result differs from the recording."""
     names = sorted(set(recorded) | set(state))
-    return [n for n in names if (recorded.get(n) or {}).get("sha256") != (state.get(n) or {}).get("sha256")
-            or (recorded.get(n) or {}).get("exit") != (state.get(n) or {}).get("exit")]
+    return [
+        n
+        for n in names
+        if (recorded.get(n) or {}).get("sha256") != (state.get(n) or {}).get("sha256")
+        or (recorded.get(n) or {}).get("exit") != (state.get(n) or {}).get("exit")
+    ]
 
 
 def unrecorded(status: int) -> bool:
@@ -198,7 +216,9 @@ def unrecorded(status: int) -> bool:
 
 
 def _error(status: int, message: str, kind: str = "api_error") -> Response:
-    body = json.dumps({"type": "error", "error": {"type": kind, "message": message}}).encode()
+    body = json.dumps(
+        {"type": "error", "error": {"type": kind, "message": message}}
+    ).encode()
     return status, [("Content-Type", "application/json")], body
 
 
@@ -213,12 +233,18 @@ class ModelProxy:
         self.recording = recording
         self.clock = clock
         self.upstream_headers = upstream_headers or {}
-        self.state_probe: Callable[[], dict[str, Any]] | None = None  # see the module docstring
-        self.processes: Callable[[], list[str]] | None = None  # see the module docstring
+        self.state_probe: Callable[[], dict[str, Any]] | None = (
+            None  # see the module docstring
+        )
+        self.processes: Callable[[], list[str]] | None = (
+            None  # see the module docstring
+        )
         self.idle: Callable[[], bool] | None = None  # see the module docstring
         self.settle_timeout = 30.0
         self.settle_timeouts: list[dict[str, Any]] = []
-        self.on_record: Callable[[int], None] | None = None  # called with the step count after each live reply is recorded
+        self.on_record: Callable[[int], None] | None = (
+            None  # called with the step count after each live reply is recorded
+        )
         self.cursor = RebuildCursor(recording)
         u = urlsplit(upstream)
         self._https = u.scheme == "https"
@@ -226,15 +252,23 @@ class ModelProxy:
         self._base = u.path.rstrip("/")
         self._lock = threading.Condition()
         self.overlap_wait = 60.0  # see the module docstring
-        self._last_sent = float("-inf")  # monotonic time the last model reply was handed back
+        self._last_sent = float(
+            "-inf"
+        )  # monotonic time the last model reply was handed back
         self._steps = len(recording.of_kind("model"))
         models = recording.of_kind("model")
-        self.live_base: float | None = models[-1].meta.get("live") if models else 0.0  # None: recorded without it
+        self.live_base: float | None = (
+            models[-1].meta.get("live") if models else 0.0
+        )  # None: recorded without it
         self._live_since: float | None = None  # monotonic time live counting started
         self.diverged: Diverged | None = None
-        self.auth_failed: int | None = None  # status of the last upstream auth failure on a model call
+        self.auth_failed: int | None = (
+            None  # status of the last upstream auth failure on a model call
+        )
         self.httpd: ThreadingHTTPServer | None = None
-        self.passthrough: frozenset[tuple[str, str]] | None = PASSTHROUGH  # see the module docstring
+        self.passthrough: frozenset[tuple[str, str]] | None = (
+            PASSTHROUGH  # see the module docstring
+        )
         self.forwarded: set[str] = set()  # "METHOD path" passed through
         self.refused: set[str] = set()  # "METHOD path" not on the passthrough list
 
@@ -245,9 +279,13 @@ class ModelProxy:
 
     @property
     def diverged_path(self) -> Path:
-        return self.recording.path.with_name(self.recording.path.name + ".diverged.json")
+        return self.recording.path.with_name(
+            self.recording.path.name + ".diverged.json"
+        )
 
-    def forward(self, method: str, path: str, headers: Any, body: bytes | None) -> Response:
+    def forward(
+        self, method: str, path: str, headers: Any, body: bytes | None
+    ) -> Response:
         skip = HOP_BY_HOP | {"host", "content-length", "accept-encoding"}
         if self.upstream_headers:
             skip |= {"x-api-key", "authorization"}
@@ -260,13 +298,19 @@ class ModelProxy:
                 out.pop(mine, None)
                 out[k] = v
         out["Accept-Encoding"] = "identity"  # store and replay plain text
-        conn_cls = http.client.HTTPSConnection if self._https else http.client.HTTPConnection
+        conn_cls = (
+            http.client.HTTPSConnection if self._https else http.client.HTTPConnection
+        )
         conn = conn_cls(self._netloc, timeout=600)
         try:
             conn.request(method, self._base + path, body=body, headers=out)
             resp = conn.getresponse()
             data = resp.read()
-            keep = [(k, v) for k, v in resp.getheaders() if k.lower() not in HOP_BY_HOP | {"content-length", "content-encoding"}]
+            keep = [
+                (k, v)
+                for k, v in resp.getheaders()
+                if k.lower() not in HOP_BY_HOP | {"content-length", "content-encoding"}
+            ]
             return resp.status, keep, data
         except OSError as e:
             return _error(502, f"resumable-evals: upstream unreachable: {e}")
@@ -282,14 +326,25 @@ class ModelProxy:
     def live_time(self) -> float:
         """The episode's working time so far: recorded, plus this attempt's since replay ended."""
         base = self.live_base or 0.0
-        return base + (time.monotonic() - self._live_since if self._live_since is not None else 0.0)
+        return base + (
+            time.monotonic() - self._live_since if self._live_since is not None else 0.0
+        )
 
-    def other(self, method: str, path: str, headers: Any, raw: bytes | None) -> Response:
+    def other(
+        self, method: str, path: str, headers: Any, raw: bytes | None
+    ) -> Response:
         """Any request but a model call: forwarded unrecorded if on the passthrough list."""
         key = f"{method} {urlsplit(path).path}"
-        if self.passthrough is not None and (method, urlsplit(path).path) not in self.passthrough:
+        if (
+            self.passthrough is not None
+            and (method, urlsplit(path).path) not in self.passthrough
+        ):
             self.refused.add(key)
-            return _error(404, f"resumable-evals: {key} is not passed through to the model API", "not_found_error")
+            return _error(
+                404,
+                f"resumable-evals: {key} is not passed through to the model API",
+                "not_found_error",
+            )
         self.forwarded.add(key)
         return self.forward(method, path, headers, raw)
 
@@ -301,17 +356,32 @@ class ModelProxy:
         arrived = time.monotonic()
         deadline = arrived + self.overlap_wait
         with self._lock:
-            while (response := self._messages(path, headers, raw, body, arrived, time.monotonic() < deadline)) is None:
+            while (
+                response := self._messages(
+                    path, headers, raw, body, arrived, time.monotonic() < deadline
+                )
+            ) is None:
                 self._lock.wait(max(0.0, deadline - time.monotonic()))
             self._last_sent = time.monotonic()
             self._lock.notify_all()
             return response
 
-    def _messages(self, path: str, headers: Any, raw: bytes, body: dict[str, Any], arrived: float,
-                  may_wait: bool) -> Response | None:
+    def _messages(
+        self,
+        path: str,
+        headers: Any,
+        raw: bytes,
+        body: dict[str, Any],
+        arrived: float,
+        may_wait: bool,
+    ) -> Response | None:
         """Answer a model request; None means wait for an earlier one first."""
         if self.diverged:
-            return _error(400, f"resumable-evals: rebuild {self.diverged}", "invalid_request_error")
+            return _error(
+                400,
+                f"resumable-evals: rebuild {self.diverged}",
+                "invalid_request_error",
+            )
         # Sent before the previous reply was back: another conversation's request (subagents).
         overlaps = arrived < self._last_sent
         window = self.cursor.model_window()
@@ -320,8 +390,15 @@ class ModelProxy:
             fits = [e for e, why in checked if why is None]
             # Several fit (subagents' first requests have no turns to tell them apart):
             # prefer the one whose messages are the same, which a subagent's prompt usually is.
-            event = next((e for e in fits if compare(e.request["body"].get("messages"), body.get("messages")) is None),
-                         fits[0] if fits else None)
+            event = next(
+                (
+                    e
+                    for e in fits
+                    if compare(e.request["body"].get("messages"), body.get("messages"))
+                    is None
+                ),
+                fits[0] if fits else None,
+            )
             if event is None:
                 later = [e for e in self.cursor.unanswered_models() if e not in window]
                 if may_wait and any(mismatch(e.request, body) is None for e in later):
@@ -334,16 +411,27 @@ class ModelProxy:
                 state = self.state_probe()
                 differing = state_differences(event.meta["state"], state)
                 if differing:
-                    return self._diverge(event, f"environment state differs: {', '.join(differing)}",
-                                         {"recorded_state": event.meta["state"], "state": state})
-            if (self.processes and "processes" in event.meta) or (self.idle and event.meta.get("idle")):
+                    return self._diverge(
+                        event,
+                        f"environment state differs: {', '.join(differing)}",
+                        {"recorded_state": event.meta["state"], "state": state},
+                    )
+            if (self.processes and "processes" in event.meta) or (
+                self.idle and event.meta.get("idle")
+            ):
                 self._settle(event)
             reply = self.cursor.take_model(event)
             if self.clock and "t" in event.meta:
                 self.clock.pin(event.meta["t"])
             if not self.cursor.model_window() and self._live_since is None:
-                self._live_since = time.monotonic()  # the last replayed reply: the agent works live from here
-            return reply["status"], [("Content-Type", reply["content_type"])], reply["body"].encode()
+                self._live_since = (
+                    time.monotonic()
+                )  # the last replayed reply: the agent works live from here
+            return (
+                reply["status"],
+                [("Content-Type", reply["content_type"])],
+                reply["body"].encode(),
+            )
         state = self.state_probe() if self.state_probe and not overlaps else None
         status, out, data = self.forward("POST", path, headers, raw)
         self.auth_failed = status if status in (401, 403) else None
@@ -352,7 +440,9 @@ class ModelProxy:
             idle = self.idle() if self.idle and not overlaps else None
             t = time.time()
             live = self.live_time()
-            content_type = next((v for k, v in out if k.lower() == "content-type"), "application/json")
+            content_type = next(
+                (v for k, v in out if k.lower() == "content-type"), "application/json"
+            )
             self.recording.append(
                 self._steps,
                 "model",
@@ -380,7 +470,9 @@ class ModelProxy:
             recorded = Counter(event.meta["processes"])
             while extra := Counter(self.processes()) - recorded:
                 if time.monotonic() > deadline:
-                    self.settle_timeouts.append({"step": event.step, "still_running": sorted(extra.elements())})
+                    self.settle_timeouts.append(
+                        {"step": event.step, "still_running": sorted(extra.elements())}
+                    )
                     return
                 time.sleep(0.2)
         if self.idle and event.meta.get("idle"):
@@ -390,11 +482,18 @@ class ModelProxy:
                     return
                 time.sleep(0.2)
 
-    def _diverge(self, event: Any, detail: str, extra: dict[str, Any] | None = None) -> Response:
+    def _diverge(
+        self, event: Any, detail: str, extra: dict[str, Any] | None = None
+    ) -> Response:
         d = Diverged(event, detail)
         self.diverged = d
         with self.diverged_path.open("w") as f:
-            json.dump({"seq": event.seq, "step": event.step, "detail": detail} | (extra or {}), f, indent=2)
+            json.dump(
+                {"seq": event.seq, "step": event.step, "detail": detail}
+                | (extra or {}),
+                f,
+                indent=2,
+            )
             f.flush()
             os.fsync(f.fileno())
         print(f"resumable-evals: rebuild {d}", file=sys.stderr)
@@ -411,10 +510,17 @@ class ModelProxy:
             def _handle(self) -> None:
                 n = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(n) if n else None
-                if self.command == "POST" and urlsplit(self.path).path == "/v1/messages":
-                    status, out, data = proxy.messages(self.path, self.headers, raw or b"")
+                if (
+                    self.command == "POST"
+                    and urlsplit(self.path).path == "/v1/messages"
+                ):
+                    status, out, data = proxy.messages(
+                        self.path, self.headers, raw or b""
+                    )
                 else:
-                    status, out, data = proxy.other(self.command, self.path, self.headers, raw)
+                    status, out, data = proxy.other(
+                        self.command, self.path, self.headers, raw
+                    )
                 self.send_response(status)
                 for k, v in out:
                     self.send_header(k, v)
@@ -431,7 +537,9 @@ class ModelProxy:
             daemon_threads = True
 
             def handle_error(self, request: Any, client_address: Any) -> None:
-                if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+                if isinstance(
+                    sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)
+                ):
                     return  # harness went away (crashed or killed); nothing to report
                 super().handle_error(request, client_address)
 
@@ -440,17 +548,30 @@ class ModelProxy:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m resumable_evals.model_proxy", description=__doc__.splitlines()[0])
-    parser.add_argument("--recording", required=True, type=Path, help="JSONL recording for this episode's model calls")
+    parser = argparse.ArgumentParser(
+        prog="python -m resumable_evals.model_proxy",
+        description=__doc__.splitlines()[0],
+    )
+    parser.add_argument(
+        "--recording",
+        required=True,
+        type=Path,
+        help="JSONL recording for this episode's model calls",
+    )
     parser.add_argument("--upstream", default="https://api.anthropic.com")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--clock-file", type=Path, help="libfaketime timestamp file to pin at each step")
+    parser.add_argument(
+        "--clock-file", type=Path, help="libfaketime timestamp file to pin at each step"
+    )
     args = parser.parse_args(argv)
     clock = Clock(args.clock_file) if args.clock_file else None
     proxy = ModelProxy(Recording(args.recording), args.upstream, clock)
     httpd = proxy.serve(args.host, args.port)
-    print(f"resumable-evals: model proxy on http://{args.host}:{httpd.server_address[1]}", file=sys.stderr)
+    print(
+        f"resumable-evals: model proxy on http://{args.host}:{httpd.server_address[1]}",
+        file=sys.stderr,
+    )
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

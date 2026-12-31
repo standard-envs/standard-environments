@@ -26,7 +26,9 @@ def main() -> int:
             if not data:
                 break
             conn.sendall(data)
-        conn.shutdown(socket.SHUT_WR)  # the harness closed the server: so does the proxy
+        conn.shutdown(
+            socket.SHUT_WR
+        )  # the harness closed the server: so does the proxy
 
     threading.Thread(target=upstream, daemon=True).start()
     out = sys.stdout.buffer

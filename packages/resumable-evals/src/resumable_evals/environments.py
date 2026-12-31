@@ -39,7 +39,9 @@ from .clock import Clock
 CONTAINER_CLOCK = "/run/resumable-evals/clock"
 CONTAINER_RANDOM = "/run/resumable-evals/random"
 
-Command = tuple[list[str], dict[str, str], str | None]  # argv, host process env, host cwd
+Command = tuple[
+    list[str], dict[str, str], str | None
+]  # argv, host process env, host cwd
 
 
 @dataclass
@@ -47,14 +49,22 @@ class Runtime:
     workdir: str  # harness working directory, as seen inside
     model_host: str  # host name of the proxies, as seen inside
     python: list[str]  # runs Python inside
-    command: Callable[[list[str], dict[str, str]], Command]  # run argv inside with these env vars
-    put: Callable[[str, str], str]  # put a file (name, content) inside for the harness; returns its path inside
+    command: Callable[
+        [list[str], dict[str, str]], Command
+    ]  # run argv inside with these env vars
+    put: Callable[
+        [str, str], str
+    ]  # put a file (name, content) inside for the harness; returns its path inside
 
 
 class Environment(Protocol):
-    proxy_bind: str  # address the model proxy listens on so the environment can reach it
+    proxy_bind: (
+        str  # address the model proxy listens on so the environment can reach it
+    )
     platform: str  # OS inside: "linux", "darwin"
-    clock: Clock  # the environment's pinned clock; pins before start take effect at boot
+    clock: (
+        Clock  # the environment's pinned clock; pins before start take effect at boot
+    )
     random_dir: str  # where the randomness shim keeps its counters, as seen inside; empty at every start
 
     def start(self, boot_env: dict[str, str]) -> Runtime:
@@ -149,8 +159,12 @@ class DockerEnvironment:
     image: str
     name: str
     workdir: str = "/work"
-    run_args: list[str] = field(default_factory=list)  # e.g. --network, --memory, read-only mounts
-    volumes: dict[str, str] = field(default_factory=dict)  # name -> path inside; recreated empty every attempt
+    run_args: list[str] = field(
+        default_factory=list
+    )  # e.g. --network, --memory, read-only mounts
+    volumes: dict[str, str] = field(
+        default_factory=dict
+    )  # name -> path inside; recreated empty every attempt
     proxy_bind: str = "127.0.0.1"
     python: str = "python"
     platform: str = "linux"
@@ -166,10 +180,21 @@ class DockerEnvironment:
     def start(self, boot_env: dict[str, str]) -> Runtime:
         self.stop()
         env_flags = [x for k, v in boot_env.items() for x in ("-e", f"{k}={v}")]
-        _docker("create", "--name", self.name,
-                "--add-host", "host.docker.internal:host-gateway",
-                *(x for key, path in self.volumes.items() for x in ("-v", f"{self._volume(key)}:{path}")),
-                *env_flags, *self.run_args, self.image)
+        _docker(
+            "create",
+            "--name",
+            self.name,
+            "--add-host",
+            "host.docker.internal:host-gateway",
+            *(
+                x
+                for key, path in self.volumes.items()
+                for x in ("-v", f"{self._volume(key)}:{path}")
+            ),
+            *env_flags,
+            *self.run_args,
+            self.image,
+        )
         # In place before the image's command starts its services: the clock,
         # and the randomness shim's counter directory, writable by every user
         # (Postgres runs as its own).
@@ -181,7 +206,11 @@ class DockerEnvironment:
                 (run_dir / "clock").write_text(self._staged_clock)
             (run_dir / os.path.basename(CONTAINER_RANDOM)).mkdir()
             os.chmod(run_dir / os.path.basename(CONTAINER_RANDOM), 0o777)
-            _docker("cp", str(run_dir), f"{self.name}:{os.path.dirname(os.path.dirname(CONTAINER_CLOCK))}/")
+            _docker(
+                "cp",
+                str(run_dir),
+                f"{self.name}:{os.path.dirname(os.path.dirname(CONTAINER_CLOCK))}/",
+            )
         finally:
             shutil.rmtree(staging)
         _docker("start", self.name)
@@ -189,12 +218,18 @@ class DockerEnvironment:
         deadline = time.monotonic() + 30
         while not self.alive():
             if time.monotonic() > deadline:
-                raise RuntimeError(f"container {self.name} did not start: {_docker('logs', self.name, check=False)}")
+                raise RuntimeError(
+                    f"container {self.name} did not start: {_docker('logs', self.name, check=False)}"
+                )
             time.sleep(0.2)
 
         def command(argv: list[str], env: dict[str, str]) -> Command:
             flags = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
-            return ["docker", "exec", "-i", "-w", self.workdir, *flags, self.name, *argv], dict(os.environ), None
+            return (
+                ["docker", "exec", "-i", "-w", self.workdir, *flags, self.name, *argv],
+                dict(os.environ),
+                None,
+            )
 
         def put(name: str, content: str) -> str:
             path = f"{os.path.dirname(CONTAINER_CLOCK)}/{name}"
@@ -217,8 +252,15 @@ class DockerEnvironment:
             return
         d = os.path.dirname(CONTAINER_CLOCK)
         try:
-            _docker("exec", "-i", self.name, "sh", "-c",
-                    f"mkdir -p {d} && cat > {CONTAINER_CLOCK}.tmp && mv {CONTAINER_CLOCK}.tmp {CONTAINER_CLOCK}", input=text)
+            _docker(
+                "exec",
+                "-i",
+                self.name,
+                "sh",
+                "-c",
+                f"mkdir -p {d} && cat > {CONTAINER_CLOCK}.tmp && mv {CONTAINER_CLOCK}.tmp {CONTAINER_CLOCK}",
+                input=text,
+            )
         except RuntimeError:
             if self.alive():
                 raise  # a running container whose clock cannot be pinned would drift unnoticed until a divergence
@@ -227,7 +269,9 @@ class DockerEnvironment:
         return f"{self.name}-{key}"
 
     def stop(self) -> None:
-        _docker("rm", "-f", "-v", self.name, check=False)  # -v: its anonymous volumes too
+        _docker(
+            "rm", "-f", "-v", self.name, check=False
+        )  # -v: its anonymous volumes too
         for key in self.volumes:
             _docker("volume", "rm", "-f", self._volume(key), check=False)
         self._running = False
@@ -236,7 +280,12 @@ class DockerEnvironment:
         _docker("kill", self.name, check=False)
 
     def alive(self) -> bool:
-        return _docker("inspect", "-f", "{{.State.Running}}", self.name, check=False).strip() == "true"
+        return (
+            _docker(
+                "inspect", "-f", "{{.State.Running}}", self.name, check=False
+            ).strip()
+            == "true"
+        )
 
     def exec(self, *argv: str) -> str:
         """Run a command in the container (for grading or inspecting the final state)."""
@@ -266,9 +315,13 @@ def check_mounts(run_args: list[str]) -> None:
             source = opts.get("source") or opts.get("src")
             readonly = "readonly" in opts or "ro" in opts
             if kind == "volume" and source:
-                raise ValueError(f"--mount {spec}: named volume outlives the container; use DockerEnvironment.volumes")
+                raise ValueError(
+                    f"--mount {spec}: named volume outlives the container; use DockerEnvironment.volumes"
+                )
             if kind == "bind" and not readonly:
-                raise ValueError(f"--mount {spec}: writable host directory outlives the container; add readonly")
+                raise ValueError(
+                    f"--mount {spec}: writable host directory outlives the container; add readonly"
+                )
         else:
             parts = spec.split(":")
             if len(parts) == 1:
@@ -276,9 +329,13 @@ def check_mounts(run_args: list[str]) -> None:
             source, opts = parts[0], parts[2].split(",") if len(parts) > 2 else []
             if source.startswith(("/", ".", "~")):
                 if "ro" not in opts:
-                    raise ValueError(f"-v {spec}: writable host directory outlives the container; mount it :ro")
+                    raise ValueError(
+                        f"-v {spec}: writable host directory outlives the container; mount it :ro"
+                    )
             else:
-                raise ValueError(f"-v {spec}: named volume outlives the container; use DockerEnvironment.volumes")
+                raise ValueError(
+                    f"-v {spec}: named volume outlives the container; use DockerEnvironment.volumes"
+                )
 
 
 def _docker(*args: str, check: bool = True, input: str | None = None) -> str:

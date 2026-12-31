@@ -31,7 +31,9 @@ class RebuildCursor:
     recording: Recording
     _model_i: int = 0  # first model event not yet answered
     _tool_i: int = 0
-    _taken: set[int] = field(default_factory=set)  # model events answered out of order, past _model_i
+    _taken: set[int] = field(
+        default_factory=set
+    )  # model events answered out of order, past _model_i
 
     def __post_init__(self) -> None:
         self._models = self.recording.of_kind("model")
@@ -47,7 +49,9 @@ class RebuildCursor:
 
     def peek_model(self) -> Event | None:
         """Recorded event the next model request will be answered from, or None once live."""
-        return self._models[self._model_i] if self._model_i < len(self._models) else None
+        return (
+            self._models[self._model_i] if self._model_i < len(self._models) else None
+        )
 
     def next_model_reply(self) -> Any | None:
         """Recorded reply for the next model request, or None once live."""
@@ -74,7 +78,11 @@ class RebuildCursor:
 
     def unanswered_models(self) -> list[Event]:
         """Every recorded model event not yet answered, in order."""
-        return [e for i, e in enumerate(self._models) if i >= self._model_i and i not in self._taken]
+        return [
+            e
+            for i, e in enumerate(self._models)
+            if i >= self._model_i and i not in self._taken
+        ]
 
     def take_model(self, event: Event) -> Any:
         """Mark a model event from :meth:`model_window` answered; return its reply."""
@@ -98,7 +106,9 @@ class RebuildCursor:
         """
         event = self.next_tool_call()
         if event is not None and request != event.request:
-            raise Diverged(event, f"request differs: recorded {event.request!r}, got {request!r}")
+            raise Diverged(
+                event, f"request differs: recorded {event.request!r}, got {request!r}"
+            )
         return event
 
     def check_tool(self, request: Any, result: Any) -> None:

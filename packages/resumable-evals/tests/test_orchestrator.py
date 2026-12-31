@@ -37,13 +37,26 @@ class Upstream:
                 time.sleep(up.delay)
                 n = len(body["messages"])
                 if (n - 1) // 2 < len(up.script):
-                    content = [{"type": "tool_use", "id": f"toolu_{n}_{i}", "name": t, "input": {}}
-                               for i, t in enumerate(up.script[(n - 1) // 2])]
+                    content = [
+                        {
+                            "type": "tool_use",
+                            "id": f"toolu_{n}_{i}",
+                            "name": t,
+                            "input": {},
+                        }
+                        for i, t in enumerate(up.script[(n - 1) // 2])
+                    ]
                     reply = {"content": content, "stop_reason": "tool_use"}
                 else:
-                    reply = {"content": [{"type": "text", "text": "counted"}], "stop_reason": "end_turn"}
+                    reply = {
+                        "content": [{"type": "text", "text": "counted"}],
+                        "stop_reason": "end_turn",
+                    }
                 if up.status != 200:
-                    reply = {"type": "error", "error": {"type": "authentication_error", "message": "invalid"}}
+                    reply = {
+                        "type": "error",
+                        "error": {"type": "authentication_error", "message": "invalid"},
+                    }
                 data = json.dumps(reply).encode()
                 self.send_response(up.status)
                 self.send_header("Content-Type", "application/json")
@@ -75,8 +88,14 @@ def base(tmp_path):
 
 def episode(tmp_path, base, upstream, **kw):
     kw.setdefault("attempt_timeout", 30)
-    return Episode(dir=tmp_path / "episode", harness=HARNESS, environment=DirEnvironment(base, tmp_path / "work"),
-                   mcp_servers=MCP, upstream=upstream.url, **kw)
+    return Episode(
+        dir=tmp_path / "episode",
+        harness=HARNESS,
+        environment=DirEnvironment(base, tmp_path / "work"),
+        mcp_servers=MCP,
+        upstream=upstream.url,
+        **kw,
+    )
 
 
 def crash_once(tmp_path, at_step):
@@ -87,12 +106,20 @@ def crash_once(tmp_path, at_step):
 
 def final_state(tmp_path):
     work = tmp_path / "work"
-    return (work / "notes.txt").read_text().splitlines(), (work / "app_data" / "counter").read_text(), (work / "done.txt").read_text()
+    return (
+        (work / "notes.txt").read_text().splitlines(),
+        (work / "app_data" / "counter").read_text(),
+        (work / "done.txt").read_text(),
+    )
 
 
 def test_clean_run(tmp_path, base, upstream):
     meta = episode(tmp_path, base, upstream).run()
-    assert meta["status"] == "completed" and not meta["resumed"] and len(meta["attempts"]) == 1
+    assert (
+        meta["status"] == "completed"
+        and not meta["resumed"]
+        and len(meta["attempts"]) == 1
+    )
     assert final_state(tmp_path) == (["step 0", "step 1", "step 2"], "3", "counted")
     assert upstream.hits == 4
 
@@ -100,7 +127,11 @@ def test_clean_run(tmp_path, base, upstream):
 def test_crash_mid_step_rebuilds_and_resumes(tmp_path, base, upstream):
     meta = episode(tmp_path, base, upstream, env=crash_once(tmp_path, at_step=1)).run()
     assert [a["outcome"] for a in meta["attempts"]] == ["failed", "completed"]
-    assert meta["status"] == "completed" and meta["resumed"] and meta["resumed_from_steps"] == [2]
+    assert (
+        meta["status"] == "completed"
+        and meta["resumed"]
+        and meta["resumed_from_steps"] == [2]
+    )
     # Fresh environment: the crashed attempt's half-done step is not doubled.
     assert final_state(tmp_path) == (["step 0", "step 1", "step 2"], "3", "counted")
     assert upstream.hits == 4  # replayed steps were never re-requested
@@ -133,16 +164,32 @@ def test_divergence_reruns_from_scratch(tmp_path, base, upstream):
     ep = episode(tmp_path, base, upstream, env=crash_once(tmp_path, at_step=1))
     ep.environment = DirtyOnRebuild(base, tmp_path / "work")
     meta = ep.run()
-    assert [a["outcome"] for a in meta["attempts"]] == ["failed", "diverged", "completed"]
+    assert [a["outcome"] for a in meta["attempts"]] == [
+        "failed",
+        "diverged",
+        "completed",
+    ]
     div = meta["attempts"][1]["divergence"]
     assert any(d["recording"] == "mcp-fake.jsonl" for d in div)
-    assert meta["status"] == "completed" and meta["reran_after_divergence"] and not meta["resumed"]
-    assert (tmp_path / "episode" / "diverged-1" / "mcp-fake.jsonl.diverged.json").exists()
+    assert (
+        meta["status"] == "completed"
+        and meta["reran_after_divergence"]
+        and not meta["resumed"]
+    )
+    assert (
+        tmp_path / "episode" / "diverged-1" / "mcp-fake.jsonl.diverged.json"
+    ).exists()
     assert final_state(tmp_path) == (["step 0", "step 1", "step 2"], "3", "counted")
 
 
 def test_divergence_can_end_the_episode(tmp_path, base, upstream):
-    ep = episode(tmp_path, base, upstream, env=crash_once(tmp_path, at_step=1), rerun_on_divergence=False)
+    ep = episode(
+        tmp_path,
+        base,
+        upstream,
+        env=crash_once(tmp_path, at_step=1),
+        rerun_on_divergence=False,
+    )
     ep.environment = DirtyOnRebuild(base, tmp_path / "work")
     meta = ep.run()
     assert meta["status"] == "diverged" and len(meta["attempts"]) == 2
@@ -151,7 +198,10 @@ def test_divergence_can_end_the_episode(tmp_path, base, upstream):
 def test_attempt_timeout_counts_as_failure(tmp_path, base, upstream):
     """A hang: the attempt is retried."""
     ep = episode(tmp_path, base, upstream, max_attempts=2)
-    ep.harness, ep.attempt_timeout = [sys.executable, "-c", "import time; time.sleep(30)"], 0.5
+    ep.harness, ep.attempt_timeout = (
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        0.5,
+    )
     meta = ep.run()
     assert meta["status"] == "failed"
     assert [a["reason"] for a in meta["attempts"]] == ["attempt timeout after 0.5s"] * 2
@@ -170,20 +220,27 @@ def test_a_resumed_episode_gets_no_extra_time(tmp_path, base):
     slow = Upstream(delay=0.4)
     try:
         straight = episode(tmp_path / "a", base, slow, timeout=1.4).run()
-        resumed = episode(tmp_path / "b", base, slow, timeout=1.4, env=crash_once(tmp_path, at_step=1)).run()
+        resumed = episode(
+            tmp_path / "b", base, slow, timeout=1.4, env=crash_once(tmp_path, at_step=1)
+        ).run()
     finally:
         slow.httpd.shutdown()
     assert straight["status"] == "timed_out"
-    assert [a["outcome"] for a in resumed["attempts"]] == ["failed", "timed_out"], resumed
+    assert [a["outcome"] for a in resumed["attempts"]] == ["failed", "timed_out"], (
+        resumed
+    )
     events = Recording(tmp_path / "b" / "episode" / "model.jsonl").events
     lives = [e.meta["live"] for e in events]
-    assert lives == sorted(lives)  # the second attempt carried on from the first one's time
+    assert lives == sorted(
+        lives
+    )  # the second attempt carried on from the first one's time
 
 
 def test_episode_json_is_saved_before_the_first_attempt(tmp_path, base, upstream):
     class Broken(DirEnvironment):
         def start(self, boot_env):
             raise RuntimeError("orchestrator host lost")
+
     ep = episode(tmp_path, base, upstream)
     ep.environment = Broken(base, tmp_path / "work")
     with pytest.raises(RuntimeError):
@@ -192,8 +249,12 @@ def test_episode_json_is_saved_before_the_first_attempt(tmp_path, base, upstream
     assert meta["seed"] == 0 and meta["started"] and meta["attempts"] == []
 
 
-def test_a_recording_without_live_time_is_not_resumed_under_a_time_limit(tmp_path, base, upstream):
-    Recording(tmp_path / "episode" / "model.jsonl").append(0, "model", {"shape": {}, "body": {}}, {}, t=1.0)
+def test_a_recording_without_live_time_is_not_resumed_under_a_time_limit(
+    tmp_path, base, upstream
+):
+    Recording(tmp_path / "episode" / "model.jsonl").append(
+        0, "model", {"shape": {}, "body": {}}, {}, t=1.0
+    )
     with pytest.raises(ValueError, match="no live working time"):
         episode(tmp_path, base, upstream, timeout=30).run()
 
@@ -225,14 +286,46 @@ def test_settling_needs_a_container(tmp_path, base, upstream):
 
 def test_cli_builds_the_container_environment(tmp_path, monkeypatch):
     from resumable_evals import orchestrator
+
     seen = {}
-    monkeypatch.setattr(orchestrator.Episode, "run", lambda self: seen.setdefault("ep", self) and {"status": "completed"})
-    orchestrator.main(["--episode", str(tmp_path / "ep"), "--image", "img", "--workdir", "/w", "--proxy-bind", "172.17.0.1",
-                       "--volume", "pgdata=/var/lib/postgresql/data", "--docker-arg=--memory=1g",
-                       "--random-lib", "/r.so", "--ready", "pg_isready", "--", "harness"])
+    monkeypatch.setattr(
+        orchestrator.Episode,
+        "run",
+        lambda self: seen.setdefault("ep", self) and {"status": "completed"},
+    )
+    orchestrator.main(
+        [
+            "--episode",
+            str(tmp_path / "ep"),
+            "--image",
+            "img",
+            "--workdir",
+            "/w",
+            "--proxy-bind",
+            "172.17.0.1",
+            "--volume",
+            "pgdata=/var/lib/postgresql/data",
+            "--docker-arg=--memory=1g",
+            "--random-lib",
+            "/r.so",
+            "--ready",
+            "pg_isready",
+            "--",
+            "harness",
+        ]
+    )
     ep = seen["ep"]
     env = ep.environment
     assert (env.image, env.workdir, env.run_args, env.volumes, env.proxy_bind) == (
-        "img", "/w", ["--memory=1g"], {"pgdata": "/var/lib/postgresql/data"}, "172.17.0.1")
-    assert ep.random_lib == "/r.so" and ep.ready == ["sh", "-c", "pg_isready"] and ep.settle_timeout == 30
+        "img",
+        "/w",
+        ["--memory=1g"],
+        {"pgdata": "/var/lib/postgresql/data"},
+        "172.17.0.1",
+    )
+    assert (
+        ep.random_lib == "/r.so"
+        and ep.ready == ["sh", "-c", "pg_isready"]
+        and ep.settle_timeout == 30
+    )
     assert ep.harness == ["harness"]

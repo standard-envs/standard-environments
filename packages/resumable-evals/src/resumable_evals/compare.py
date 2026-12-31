@@ -31,6 +31,8 @@ def normalize(value: Any, rules: tuple[tuple[str, str], ...] = DEFAULT_RULES) ->
     return text
 
 
-def compare(expected: Any, actual: Any, rules: tuple[tuple[str, str], ...] = DEFAULT_RULES) -> Mismatch | None:
+def compare(
+    expected: Any, actual: Any, rules: tuple[tuple[str, str], ...] = DEFAULT_RULES
+) -> Mismatch | None:
     e, a = normalize(expected, rules), normalize(actual, rules)
     return None if e == a else Mismatch(e, a)

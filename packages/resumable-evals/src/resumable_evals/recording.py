@@ -55,7 +55,9 @@ class Recording:
     def last_step(self) -> int:
         return self.events[-1].step if self.events else -1
 
-    def append(self, step: int, kind: Kind, request: Any, response: Any, **meta: Any) -> Event:
+    def append(
+        self, step: int, kind: Kind, request: Any, response: Any, **meta: Any
+    ) -> Event:
         event = Event(len(self.events), step, kind, request, response, meta)
         line = json.dumps(asdict(event), separators=(",", ":"), sort_keys=True) + "\n"
         self.path.parent.mkdir(parents=True, exist_ok=True)

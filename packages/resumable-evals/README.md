@@ -1,7 +1,5 @@
 # resumable-evals
 
-[![CI](https://github.com/Froredion/resumable-eval-envs/actions/workflows/ci.yml/badge.svg)](https://github.com/Froredion/resumable-eval-envs/actions/workflows/ci.yml)
-
 Resume an eval episode that failed partway through, from its last completed step, without changing the harness or the agent.
 
 ## Why this exists
@@ -32,12 +30,7 @@ Status: alpha. Claude Code on the Anthropic Messages API, with stdio MCP servers
 
 ## Install
 
-```sh
-uv tool install git+https://github.com/Froredion/resumable-eval-envs   # or: pip install git+https://github.com/Froredion/resumable-eval-envs
-resumable-evals --help
-```
-
-From a checkout: `uv sync`, then `uv run resumable-evals --help` (also `python -m resumable_evals`).
+It is a uv workspace member of this repository, so a root `uv sync` installs it; then `uv run resumable-evals --help` (also `python -m resumable_evals`).
 
 ## Layout
 
@@ -175,17 +168,14 @@ The model proxy holds the credential and forwards model calls to the provider, s
 - **Linux hosts:** set `--proxy-bind` to the Docker bridge gateway (`docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'`, often 172.17.0.1). Never 0.0.0.0, which would expose the proxy and its credential to the network. On macOS the default 127.0.0.1 works.
 - Recordings hold full model transcripts and tool results. Keep episode directories private if your tasks are.
 
-To report a vulnerability, see [SECURITY.md](SECURITY.md).
-
 ## Development
 
 ```sh
-uv sync
-uv run pytest          # 71 tests; the 12 Docker tests skip without Docker
-uv run ruff check .
+uv run pytest packages/resumable-evals   # the Docker tests skip without Docker
+uv run ruff check packages/resumable-evals
 ```
 
-On a Linux host, the Docker tests need `RESUMABLE_EVALS_TEST_PROXY_BIND` set to the bridge gateway, as in CI. See [CONTRIBUTING.md](CONTRIBUTING.md) before changing record or rebuild behaviour.
+On a Linux host, the Docker tests need `RESUMABLE_EVALS_TEST_PROXY_BIND` set to the bridge gateway. See [CONTRIBUTING.md](CONTRIBUTING.md) before changing record or rebuild behaviour.
 
 ## License
 

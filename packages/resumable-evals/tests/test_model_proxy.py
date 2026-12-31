@@ -30,12 +30,18 @@ class FakeUpstream:
                 up.hits.append((self.path, dict(self.headers)))
                 time.sleep(up.delay)
                 if up.fail_next:
-                    return self._send(up.fail_next.pop(0), "application/json", b'{"type":"error"}')
+                    return self._send(
+                        up.fail_next.pop(0), "application/json", b'{"type":"error"}'
+                    )
                 n = len(up.hits)
                 if body.get("stream"):
-                    data = f"event: message_start\ndata: {{\"n\":{n}}}\n\nevent: message_stop\ndata: {{}}\n\n".encode()
+                    data = f'event: message_start\ndata: {{"n":{n}}}\n\nevent: message_stop\ndata: {{}}\n\n'.encode()
                     return self._send(200, "text/event-stream", data)
-                self._send(200, "application/json", json.dumps({"content": [{"text": f"reply{n}"}]}).encode())
+                self._send(
+                    200,
+                    "application/json",
+                    json.dumps({"content": [{"text": f"reply{n}"}]}).encode(),
+                )
 
             def do_GET(self):
                 up.hits.append((self.path, dict(self.headers)))
@@ -70,11 +76,25 @@ def start(rec, upstream, clock=None, headers=None):
     return proxy, httpd.server_address[1]
 
 
-def call(port, messages, model="claude-opus-5-5", stream=False, method="POST", path="/v1/messages?beta=true", auth=None):
+def call(
+    port,
+    messages,
+    model="claude-opus-5-5",
+    stream=False,
+    method="POST",
+    path="/v1/messages?beta=true",
+    auth=None,
+):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    body = json.dumps({"model": model, "stream": stream, "messages": messages}) if method == "POST" else None
+    body = (
+        json.dumps({"model": model, "stream": stream, "messages": messages})
+        if method == "POST"
+        else None
+    )
     headers = auth or {"Authorization": f"Bearer {TOKEN}"}
-    conn.request(method, path, body=body, headers=headers | {"Content-Type": "application/json"})
+    conn.request(
+        method, path, body=body, headers=headers | {"Content-Type": "application/json"}
+    )
     r = conn.getresponse()
     out = r.status, r.getheader("Content-Type"), r.read()
     conn.close()
@@ -113,10 +133,14 @@ def test_shape_divergence_stops_proxy(tmp_path, upstream):
     proxy.httpd.shutdown()
 
     proxy, port = start(rec, upstream)
-    status, _, body = call(port, msgs(1), model="claude-haiku-5-5")  # e.g. a side call arrived first
+    status, _, body = call(
+        port, msgs(1), model="claude-haiku-5-5"
+    )  # e.g. a side call arrived first
     assert status == 400 and "diverged" in json.loads(body)["error"]["message"]
     report = json.loads((tmp_path / "model.jsonl.diverged.json").read_text())
-    assert "claude-opus-5-5" in report["detail"] and "claude-haiku-5-5" in report["detail"]
+    assert (
+        "claude-opus-5-5" in report["detail"] and "claude-haiku-5-5" in report["detail"]
+    )
     assert proxy.diverged and len(upstream.hits) == 1
 
 
@@ -133,7 +157,9 @@ def test_transient_and_auth_failures_are_not_recorded(tmp_path, upstream):
 
 def test_client_errors_are_recorded(tmp_path, upstream):
     rec = tmp_path / "model.jsonl"
-    upstream.fail_next = [400]  # e.g. prompt too long: the harness reacts, so the rebuild must too
+    upstream.fail_next = [
+        400
+    ]  # e.g. prompt too long: the harness reacts, so the rebuild must too
     proxy, port = start(rec, upstream)
     assert call(port, msgs(1))[0] == 400
     proxy.httpd.shutdown()
@@ -154,7 +180,14 @@ def test_other_endpoints_pass_through_unrecorded(tmp_path, upstream):
 def tool_turn(n, result):
     """n messages, the last reporting a tool result (as Claude Code does after running Bash)."""
     m = msgs(n - 1)
-    m.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": result}]})
+    m.append(
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": result}
+            ],
+        }
+    )
     return m
 
 
@@ -165,12 +198,16 @@ def test_harness_tool_results_are_checked(tmp_path, upstream):
     proxy.httpd.shutdown()
 
     proxy, port = start(rec, upstream)
-    assert call(port, tool_turn(3, "3 passed in 0.61s"))[0] == 200  # duration normalized
+    assert (
+        call(port, tool_turn(3, "3 passed in 0.61s"))[0] == 200
+    )  # duration normalized
     proxy.httpd.shutdown()
 
     proxy, port = start(rec, upstream)
     status, _, body = call(port, tool_turn(3, "1 failed, 2 passed in 0.5s"))
-    assert status == 400 and "tool results differ" in json.loads(body)["error"]["message"]
+    assert (
+        status == 400 and "tool results differ" in json.loads(body)["error"]["message"]
+    )
     assert proxy.diverged
 
 
@@ -191,42 +228,71 @@ def test_clock_pinned_to_recorded_time(tmp_path, upstream):
 
 def test_proxy_supplies_credentials_harness_never_sees(tmp_path, upstream):
     rec = tmp_path / "model.jsonl"
-    proxy, port = start(rec, upstream, headers={"Authorization": f"Bearer {TOKEN}", "anthropic-beta": "oauth-2025-04-20"})
-    call(port, msgs(1), auth={"x-api-key": "placeholder", "anthropic-beta": "harness-beta"})
+    proxy, port = start(
+        rec,
+        upstream,
+        headers={
+            "Authorization": f"Bearer {TOKEN}",
+            "anthropic-beta": "oauth-2025-04-20",
+        },
+    )
+    call(
+        port,
+        msgs(1),
+        auth={"x-api-key": "placeholder", "anthropic-beta": "harness-beta"},
+    )
     call(port, None, method="GET", path="/v1/models", auth={"x-api-key": "placeholder"})
     proxy.httpd.shutdown()
     for _, headers in upstream.hits:
         lower = {k.lower(): v for k, v in headers.items()}
-        assert "x-api-key" not in lower and lower.get("authorization") == f"Bearer {TOKEN}"
-    assert {k.lower(): v for k, v in upstream.hits[0][1].items()}["anthropic-beta"] == "harness-beta,oauth-2025-04-20"
+        assert (
+            "x-api-key" not in lower and lower.get("authorization") == f"Bearer {TOKEN}"
+        )
+    assert {k.lower(): v for k, v in upstream.hits[0][1].items()}[
+        "anthropic-beta"
+    ] == "harness-beta,oauth-2025-04-20"
     assert TOKEN not in rec.read_text()
 
 
 def test_tool_results_followed_by_a_harness_message_are_checked(tmp_path, upstream):
     rec = tmp_path / "model.jsonl"
-    nudge = {"role": "system", "content": [{"type": "text", "text": "The user hasn't heard from you in a while"}]}
+    nudge = {
+        "role": "system",
+        "content": [
+            {"type": "text", "text": "The user hasn't heard from you in a while"}
+        ],
+    }
     proxy, port = start(rec, upstream)
     call(port, tool_turn(3, "alpha") + [nudge])
     proxy.httpd.shutdown()
 
     proxy, port = start(rec, upstream)
     status, _, body = call(port, tool_turn(3, "beta") + [nudge])
-    assert status == 400 and "tool results differ" in json.loads(body)["error"]["message"]
+    assert (
+        status == 400 and "tool results differ" in json.loads(body)["error"]["message"]
+    )
 
 
 # -- parallel conversations (subagents) -------------------------------------
+
 
 def turn(task, *replies):
     """A conversation: the task, then each earlier reply and a user follow-up."""
     m = [{"role": "user", "content": f"task {task}"}]
     for r in replies:
-        m += [{"role": "assistant", "content": json.loads(r)["content"]}, {"role": "user", "content": "go on"}]
+        m += [
+            {"role": "assistant", "content": json.loads(r)["content"]},
+            {"role": "user", "content": "go on"},
+        ]
     return m
 
 
 def in_parallel(*calls):
     out = [None] * len(calls)
-    threads = [threading.Thread(target=lambda i=i, c=c: out.__setitem__(i, c())) for i, c in enumerate(calls)]
+    threads = [
+        threading.Thread(target=lambda i=i, c=c: out.__setitem__(i, c()))
+        for i, c in enumerate(calls)
+    ]
     for t in threads:
         t.start()
         time.sleep(0.05)  # start in this order
@@ -240,16 +306,30 @@ def test_parallel_conversations_replay_in_another_order(tmp_path, upstream):
     upstream.delay = 0.3  # B arrives while A is in flight
     proxy, port = start(rec, upstream)
     a1, b1 = in_parallel(lambda: call(port, turn("A")), lambda: call(port, turn("B")))
-    a2, b2 = in_parallel(lambda: call(port, turn("A", a1[2])), lambda: call(port, turn("B", b1[2])))
+    a2, b2 = in_parallel(
+        lambda: call(port, turn("A", a1[2])), lambda: call(port, turn("B", b1[2]))
+    )
     proxy.httpd.shutdown()
     events = Recording(rec).events
-    assert [e.meta.get("overlaps_previous", False) for e in events] == [False, True, False, True]
+    assert [e.meta.get("overlaps_previous", False) for e in events] == [
+        False,
+        True,
+        False,
+        True,
+    ]
 
     # Rebuild: the same conversations, each round arriving in the opposite order.
     proxy, port = start(rec, upstream)
     rb1, ra1 = in_parallel(lambda: call(port, turn("B")), lambda: call(port, turn("A")))
-    rb2, ra2 = in_parallel(lambda: call(port, turn("B", rb1[2])), lambda: call(port, turn("A", ra1[2])))
-    assert (ra1, rb1, ra2, rb2) == (a1, b1, a2, b2)  # each conversation got its own replies
+    rb2, ra2 = in_parallel(
+        lambda: call(port, turn("B", rb1[2])), lambda: call(port, turn("A", ra1[2]))
+    )
+    assert (ra1, rb1, ra2, rb2) == (
+        a1,
+        b1,
+        a2,
+        b2,
+    )  # each conversation got its own replies
     assert not proxy.diverged and len(upstream.hits) == 4
     proxy.httpd.shutdown()
 
@@ -260,13 +340,18 @@ def test_a_conversation_running_ahead_waits_for_the_other(tmp_path, upstream):
     proxy, port = start(rec, upstream)
     a1, b1 = in_parallel(lambda: call(port, turn("A")), lambda: call(port, turn("B")))
     upstream.delay = 0
-    b2 = call(port, turn("B", b1[2]))  # sent after both replies: strictly ordered after them
+    b2 = call(
+        port, turn("B", b1[2])
+    )  # sent after both replies: strictly ordered after them
     proxy.httpd.shutdown()
 
     proxy, port = start(rec, upstream)
     assert call(port, turn("B")) == b1
     # B's next request arrives before A's first; it waits for A instead of diverging.
-    rb2, ra1 = in_parallel(lambda: call(port, turn("B", b1[2])), lambda: (time.sleep(0.3), call(port, turn("A")))[1])
+    rb2, ra1 = in_parallel(
+        lambda: call(port, turn("B", b1[2])),
+        lambda: (time.sleep(0.3), call(port, turn("A")))[1],
+    )
     assert (ra1, rb2) == (a1, b2) and not proxy.diverged
     proxy.httpd.shutdown()
 
@@ -281,9 +366,14 @@ def test_answer_from_the_wrong_conversation_diverges(tmp_path, upstream):
 
     proxy, port = start(rec, upstream)
     call(port, turn("A"))
-    other = json.dumps({"content": [{"text": "a reply from another conversation"}]}).encode()
+    other = json.dumps(
+        {"content": [{"text": "a reply from another conversation"}]}
+    ).encode()
     status, _, body = call(port, turn("A", other))
-    assert status == 400 and "assistant turns differ" in json.loads(body)["error"]["message"]
+    assert (
+        status == 400
+        and "assistant turns differ" in json.loads(body)["error"]["message"]
+    )
     assert proxy.diverged
 
 
@@ -299,18 +389,26 @@ def test_settle_timeout_is_noted_and_the_replay_carries_on(tmp_path, upstream):
     proxy.processes = lambda: ["harness", "server --port 8000"]  # never exits
     proxy.settle_timeout = 0.3
     assert call(port, msgs(1)) == first
-    assert proxy.settle_timeouts == [{"step": 0, "still_running": ["server --port 8000"]}]
+    assert proxy.settle_timeouts == [
+        {"step": 0, "still_running": ["server --port 8000"]}
+    ]
     proxy.httpd.shutdown()
 
 
 def test_only_listed_endpoints_are_passed_through(tmp_path, upstream):
     """The proxy adds the credential, so it forwards only what the harness needs."""
-    proxy, port = start(tmp_path / "model.jsonl", upstream, headers={"Authorization": f"Bearer {TOKEN}"})
+    proxy, port = start(
+        tmp_path / "model.jsonl", upstream, headers={"Authorization": f"Bearer {TOKEN}"}
+    )
     proxy.passthrough = frozenset({("GET", "/v1/models")})
     assert call(port, None, method="GET", path="/v1/models?limit=5")[0] == 200
     status, _, body = call(port, None, method="GET", path="/v1/files")
-    assert status == 404 and "not passed through" in json.loads(body)["error"]["message"]
-    assert [path for path, _ in upstream.hits] == ["/v1/models?limit=5"]  # the refused one never left
+    assert (
+        status == 404 and "not passed through" in json.loads(body)["error"]["message"]
+    )
+    assert [path for path, _ in upstream.hits] == [
+        "/v1/models?limit=5"
+    ]  # the refused one never left
     assert proxy.forwarded == {"GET /v1/models"} and proxy.refused == {"GET /v1/files"}
     proxy.httpd.shutdown()
 

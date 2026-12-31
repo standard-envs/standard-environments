@@ -45,7 +45,12 @@ from pathlib import Path
 
 
 class Clock:
-    def __init__(self, path: Path | str, write: Callable[[str], None] | None = None, mode: str = "frozen"):
+    def __init__(
+        self,
+        path: Path | str,
+        write: Callable[[str], None] | None = None,
+        mode: str = "frozen",
+    ):
         self.path = Path(path)  # where the environment's processes read it
         self._write = write or self._write_local
         self.mode = mode
@@ -62,7 +67,11 @@ class Clock:
         tmp.write_text(text)
         os.replace(tmp, self.path)  # readers never see a half-written file
 
-    def env(self, lib: str | Sequence[str | None] | None = None, platform: str = sys.platform) -> dict[str, str]:
+    def env(
+        self,
+        lib: str | Sequence[str | None] | None = None,
+        platform: str = sys.platform,
+    ) -> dict[str, str]:
         """Environment variables that put a process on this clock.
 
         ``lib`` is the libfaketime library to preload, or several libraries
@@ -83,7 +92,10 @@ class Clock:
         libs = [x for x in ([lib] if isinstance(lib, str) else lib or []) if x]
         if libs:
             if platform == "darwin":
-                env |= {"DYLD_INSERT_LIBRARIES": ":".join(libs), "DYLD_FORCE_FLAT_NAMESPACE": "1"}
+                env |= {
+                    "DYLD_INSERT_LIBRARIES": ":".join(libs),
+                    "DYLD_FORCE_FLAT_NAMESPACE": "1",
+                }
             else:
                 env["LD_PRELOAD"] = ":".join(libs)
         return env

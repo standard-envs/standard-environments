@@ -62,13 +62,22 @@ def _parse(line: bytes) -> dict[str, Any] | None:
 
 
 class StdioProxy:
-    def __init__(self, recording: Recording, server_cmd: list[str], client_in: BinaryIO, client_out: BinaryIO,
-                 env: dict[str, str] | None = None, cwd: str | None = None):
+    def __init__(
+        self,
+        recording: Recording,
+        server_cmd: list[str],
+        client_in: BinaryIO,
+        client_out: BinaryIO,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
+    ):
         self.recording = recording
         self.cursor = RebuildCursor(recording)
         self.client_in = client_in
         self.client_out = client_out
-        self.server = subprocess.Popen(server_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, cwd=cwd)
+        self.server = subprocess.Popen(
+            server_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, cwd=cwd
+        )
         self.diverged: Diverged | None = None
         self._tool_count = len(recording.of_kind("tool"))
         self._calls: queue.Queue[dict[str, Any] | None] = queue.Queue()
@@ -80,7 +89,9 @@ class StdioProxy:
 
     @property
     def diverged_path(self) -> Path:
-        return self.recording.path.with_name(self.recording.path.name + ".diverged.json")
+        return self.recording.path.with_name(
+            self.recording.path.name + ".diverged.json"
+        )
 
     def run(self) -> int:
         for target in (self._pump_client, self._pump_server, self._dispatch):
@@ -130,13 +141,19 @@ class StdioProxy:
         try:
             for line in self.client_in:
                 msg = _parse(line)
-                if msg is not None and msg.get("method") == "tools/call" and "id" in msg:
+                if (
+                    msg is not None
+                    and msg.get("method") == "tools/call"
+                    and "id" in msg
+                ):
                     self._calls.put(msg)
                 else:
                     self._to_server(line)
         except OSError:
             pass  # the client's connection was reset (the harness was killed): same as it closing
-        self._calls.put(None)  # client closed: finish queued calls, then close the server
+        self._calls.put(
+            None
+        )  # client closed: finish queued calls, then close the server
 
     def _pump_server(self) -> None:
         for line in self.server.stdout:
@@ -174,7 +191,9 @@ class StdioProxy:
                 return
         self._close_server_stdin()
 
-    def _finish_call(self, call: dict[str, Any], reply: dict[str, Any], line: bytes) -> None:
+    def _finish_call(
+        self, call: dict[str, Any], reply: dict[str, Any], line: bytes
+    ) -> None:
         request = tool_request(call.get("params"))
         response = tool_response(reply)
         if self.cursor.next_tool_call() is not None:
@@ -205,7 +224,11 @@ class StdioProxy:
             os.fsync(f.fileno())
         print(f"resumable-evals: rebuild {d}", file=sys.stderr)
         self._to_client(
-            {"jsonrpc": "2.0", "id": call["id"], "error": {"code": -32000, "message": f"resumable-evals: rebuild {d}"}}
+            {
+                "jsonrpc": "2.0",
+                "id": call["id"],
+                "error": {"code": -32000, "message": f"resumable-evals: rebuild {d}"},
+            }
         )
         self.server.terminate()
         self._stop.set()
@@ -222,7 +245,12 @@ class McpListener:
     start the recording over from the first call.
     """
 
-    def __init__(self, recording_path: Path, server: tuple[list[str], dict[str, str], str | None], bind: str):
+    def __init__(
+        self,
+        recording_path: Path,
+        server: tuple[list[str], dict[str, str], str | None],
+        bind: str,
+    ):
         self.recording_path = recording_path
         self.server = server
         self.sock = socket.create_server((bind, 0))
@@ -245,7 +273,14 @@ class McpListener:
                 continue
             argv, env, cwd = self.server
             self._conn = conn
-            self.proxy = StdioProxy(Recording(self.recording_path), argv, conn.makefile("rb"), conn.makefile("wb"), env, cwd)
+            self.proxy = StdioProxy(
+                Recording(self.recording_path),
+                argv,
+                conn.makefile("rb"),
+                conn.makefile("wb"),
+                env,
+                cwd,
+            )
             self._serving = threading.Thread(target=self._serve, daemon=True)
             self._serving.start()
 
@@ -272,14 +307,22 @@ class McpListener:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m resumable_evals.mcp_proxy", description=__doc__.splitlines()[0])
-    parser.add_argument("--recording", required=True, type=Path, help="JSONL recording for this server")
-    parser.add_argument("server", nargs=argparse.REMAINDER, help="-- server command and arguments")
+    parser = argparse.ArgumentParser(
+        prog="python -m resumable_evals.mcp_proxy", description=__doc__.splitlines()[0]
+    )
+    parser.add_argument(
+        "--recording", required=True, type=Path, help="JSONL recording for this server"
+    )
+    parser.add_argument(
+        "server", nargs=argparse.REMAINDER, help="-- server command and arguments"
+    )
     args = parser.parse_args(argv)
     cmd = args.server[1:] if args.server[:1] == ["--"] else args.server
     if not cmd:
         parser.error("missing server command after --")
-    proxy = StdioProxy(Recording(args.recording), cmd, sys.stdin.buffer, sys.stdout.buffer)
+    proxy = StdioProxy(
+        Recording(args.recording), cmd, sys.stdin.buffer, sys.stdout.buffer
+    )
     return proxy.run()
 
 

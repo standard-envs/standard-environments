@@ -1,13 +1,10 @@
 # Contributing
 
-Thanks for your interest. Issues and pull requests are welcome.
-
 ## Setup
 
 ```sh
-uv sync
-uv run pytest
-uv run ruff check .
+uv run pytest packages/resumable-evals
+uv run ruff check packages/resumable-evals
 ```
 
 The Docker tests (`tests/test_docker.py`) build two small images and skip when Docker isn't available. On a Linux host, set `RESUMABLE_EVALS_TEST_PROXY_BIND` to the Docker bridge gateway so containers can reach the proxies:
@@ -29,4 +26,4 @@ Read [docs/DESIGN.md](docs/DESIGN.md) before changing behaviour; it is the sourc
 
 ## Pull requests
 
-Keep changes focused, describe what you verified and how, and make sure CI (lint and tests on Python 3.12 and 3.13) passes. By contributing you agree that your contributions are licensed under the Apache License 2.0.
+The repository's root `CLAUDE.md` rules apply to this package as to every other. Contributions are licensed under the Apache License 2.0.
