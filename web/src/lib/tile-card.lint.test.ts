@@ -27,6 +27,11 @@ it.each([
   ["a link in a list item", '<ul><li><a href="https://example.org" className="surface-card">Open</a></li></ul>'],
   ["a bordered panel", 'rows.map(id => <div key={id} className="rounded-lg border border-border bg-panel p-4" />)'],
   ["a computed class", 'rows.map(id => <div key={id} className={cn(base, id && "p-4")} />)', 'const base = "surface-card";'],
+  ["an array of classes", 'rows.map(id => <div key={id} className={cn(["p-4", ["surface-card"]])} />)'],
+  ["an enabled class key", 'rows.map(id => <div key={id} className={cn({ "surface-card": true })} />)'],
+  ["conditional panel classes", 'rows.map(id => <div key={id} className={cn({ border: true, "rounded-lg bg-panel": id })} />)'],
+  ["a conditional child", 'rows.map(id => <div key={id}>{id && <div className="surface-card" />}</div>)'],
+  ["a nested card", 'rows.map(id => <div key={id}><section><div className="surface-card" /></section></div>)'],
   ["a recursive renderer", "rows.map(render)", `
     function render(id: string) { return id ? <div className="surface-card" /> : render("empty"); }`],
 ])("refuses %s", (_label, jsx, helpers = "") => {
@@ -47,6 +52,13 @@ it.each([
   ["a chart", '<section className="paper rounded-xl border"><svg /></section>'],
   ["a divided list", '<ul className="surface-card divide-y">{rows.map(id => <li key={id}>{id}</li>)}</ul>'],
   ["filter buttons", 'rows.map(id => <button key={id} className="rounded-lg border bg-panel">{id}</button>)'],
+  ["a disabled class key", 'rows.map(id => <div key={id} className={cn({ "surface-card": false })} />)'],
+  ["a row dialog", 'rows.map(id => <div key={id}>{id && <div role="dialog"><div className="surface-card" /></div>}</div>)'],
+  ["a row popover", 'rows.map(id => <div key={id}>{id && <div popover="auto" className="surface-card" />}</div>)'],
+  ["a report's expandable JSON", `rows.map(id => <div key={id}>
+    <button>Typed fields</button>
+    {id && <pre className="rounded-lg border bg-panel"><code>{id}</code></pre>}
+  </div>)`],
 ])("allows %s", (_label, jsx, helpers = "") => {
   expect(findings(jsx, helpers)).toEqual([]);
 });

@@ -10,7 +10,7 @@ function definition(context, id) {
   }
 }
 
-/** Collect class tokens from strings, template literals and conditional class helpers. */
+/** Collect class tokens from strings, templates and class helper arguments. */
 function classes(context, element) {
   const attr = element.openingElement.attributes.find(
     (item) => item.type === "JSXAttribute" && item.name.name === "className",
@@ -48,6 +48,21 @@ function classes(context, element) {
       case "CallExpression":
         node.arguments.forEach(collect);
         break;
+      case "ArrayExpression":
+        node.elements.forEach(collect);
+        break;
+      case "SpreadElement":
+        collect(node.argument);
+        break;
+      case "ObjectExpression":
+        for (const property of node.properties) {
+          if (property.type === "SpreadElement") collect(property);
+          else if (property.value.type !== "Literal" || property.value.value) {
+            if (!property.computed && property.key.type === "Identifier") tokens.add(property.key.name);
+            else collect(property.key);
+          }
+        }
+        break;
       case "Identifier":
         collect(definition(context, node));
         break;
@@ -72,16 +87,20 @@ function isCard(context, element) {
 function inspectMap(context, callback, candidates) {
   const visited = new Set();
 
-  /** Inspect the returned element and its direct children when it is a wrapper. */
-  function inspect(element, wrapped = false) {
-    const tag = element.openingElement.name;
-    if (tag.type !== "JSXIdentifier" || ["tr", "td", "option", "dialog"].includes(tag.name)) return;
+  /** Follow wrappers down to the card, leaving dialogs and popovers out of the row layout. */
+  function inspect(element) {
+    const { name: tag, attributes } = element.openingElement;
+    if (tag.type !== "JSXIdentifier" || ["tr", "td", "option", "dialog", "pre"].includes(tag.name)) return;
+    if (attributes.some((attr) =>
+      attr.name?.name === "popover" || (attr.name?.name === "role" && attr.value?.value === "dialog")
+    )) return;
     if (/^[A-Z]/.test(tag.name) && tag.name !== "Link") {
+      // Imported renderers have no local body. The shared Tile applies its own width limit.
       visit(definition(context, tag));
     } else if (isCard(context, element)) {
       candidates.add(element);
-    } else if (!wrapped) {
-      for (const child of element.children) if (child.type === "JSXElement") inspect(child, true);
+    } else {
+      element.children.forEach(visit);
     }
   }
 
