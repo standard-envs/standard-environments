@@ -1,0 +1,18 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1347-zn-keyed-triggers"
+  at: "2026-12-31T17:45:08.681235Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraphs of 'Ranked search tables for Zero' and the new amendment sentences against migration 20261231_standalone_search_marks.py, the parent migration's routes and run_visibility.account_run_keys. A PG 18.7 scratch run exercised each listed mark and the private-run cases. The rest of both notes was outside this reread."
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "claude/sta-1347-zn-keyed-triggers"
+  at: "2026-12-31T17:45:08.681235Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraphs of 'Ranked search tables for Zero' and the new amendment sentences against migration 20261231_standalone_search_marks.py, the parent migration's routes and run_visibility.account_run_keys. A PG 18.7 scratch run exercised each listed mark and the private-run cases. The rest of both notes was outside this reread."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1347-zn-keyed-triggers"
+  at: "2026-12-31T17:45:10.298923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for benchmark_search_, search_v2, Search v2, catalog-search-index, task_search_, trial_outcomes, run_list_keys, standalone and trigger, and read the matching lines. None describes the marks this migration adds. The rest of the note was not read."
