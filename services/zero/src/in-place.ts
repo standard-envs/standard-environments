@@ -3,6 +3,8 @@ import {ZERO_APP_ID} from './config.ts';
 
 /** Zero's own schema: its app id and shard 0. */
 const SHARD = `"${ZERO_APP_ID}_0"`;
+/** Where Zero keeps its change log and what it has yet to copy. */
+const CHANGES = `"${ZERO_APP_ID}_0/cdc"`;
 /** The shard schema version the pinned Zero migrates to (`change-source/pg/schema/init.js`), held to the package by a test. */
 export const SHARD_SCHEMA_VERSION = 32;
 
@@ -31,7 +33,7 @@ export async function openShard(sql: postgres.Sql): Promise<void> {
       (SELECT coalesce(json_agg("initialSchema") FILTER (WHERE "initialSchema" IS NOT NULL), '[]') FROM ${SHARD}.replicas) AS copied`);
     const held: Schema[] = on ? [told] : copied;
     const known = held.every(/** Whether Zero holds today's list. */ list => names(list) === names(now));
-    if (!known) await tx.unsafe(`UPDATE "${ZERO_APP_ID}_0/cdc"."replicationConfig" SET "resetRequired" = true`);
+    if (!known) await tx.unsafe(`UPDATE ${CHANGES}."replicationConfig" SET "resetRequired" = true`);
     await tx.unsafe(`UPDATE ${SHARD}."publishedSchema" SET current = ${SHARD}.schema_specs()`);
     // The migrator owns the revision table; `converge` in zero_publication.py uses these grants.
     const [{owner}] = await tx.unsafe(`SELECT pg_get_userbyid(relowner) AS owner FROM pg_class WHERE oid = 'public.zero_publication_revisions'::regclass`);
@@ -39,5 +41,8 @@ export async function openShard(sql: postgres.Sql): Promise<void> {
     await tx.unsafe(`GRANT USAGE ON SCHEMA ${SHARD} TO ${migrator}`);
     await tx.unsafe(`GRANT SELECT, UPDATE ON ${SHARD}."publishedSchema" TO ${migrator}`);
     await tx.unsafe(`GRANT SELECT ON ${SHARD}."shardConfig" TO ${migrator}`);
+    // Converge keeps a table's copy permissions while Zero lists it here. Zero creates this schema before its own.
+    await tx.unsafe(`GRANT USAGE ON SCHEMA ${CHANGES} TO ${migrator}`);
+    await tx.unsafe(`GRANT SELECT ON ${CHANGES}."backfilling" TO ${migrator}`);
   }).catch(/** Leave Zero to start as it is. */ error => console.error('could not open Zero to changes in place', error));
 }

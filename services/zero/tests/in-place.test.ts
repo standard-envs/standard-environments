@@ -13,6 +13,12 @@ const list = (tables: Record<string, string[]>, typeOID = 25) => ({indexes: [{na
 const NOW = {runs: ['run_id', 'score'], tasks: ['task_id']};
 const OLD = {runs: ['run_id'], tasks: ['task_id']};
 
+/** What lets converge see which tables Zero is still copying, and nothing else in that schema. */
+const PENDING_GRANTS = [
+  `GRANT USAGE ON SCHEMA "ge_display_0/cdc" TO "${MIGRATOR}"`,
+  `GRANT SELECT ON "ge_display_0/cdc"."backfilling" TO "${MIGRATOR}"`,
+];
+
 /** Run openShard against a shard at one version (undefined: no shard yet), detection on or not, and return the statements that changed something. */
 async function opened(version: number | undefined, told = list(NOW), copied: ReturnType<typeof list>[] = [], on = true): Promise<string[]> {
   const changes: string[] = [];
@@ -44,6 +50,7 @@ test('a shard at the pinned version turns detection on and lets the migrator ann
     `GRANT USAGE ON SCHEMA "ge_display_0" TO "${MIGRATOR}"`,
     `GRANT SELECT, UPDATE ON "ge_display_0"."publishedSchema" TO "${MIGRATOR}"`,
     `GRANT SELECT ON "ge_display_0"."shardConfig" TO "${MIGRATOR}"`,
+    ...PENDING_GRANTS,
   ]);
 });
 

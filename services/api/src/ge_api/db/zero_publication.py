@@ -21,6 +21,8 @@ PUBLICATION_FILE = REPO_ROOT / "services" / "zero" / "publication.json"
 PUBLICATION_CHANNEL = "ge_zero_publication_changed"
 #: Zero's own schema: its app id (`config.ts`, ZERO_APP_ID) and shard 0.
 SHARD_SCHEMA = "ge_display_0"
+#: Where Zero keeps its change log, and each column it has yet to copy.
+CHANGE_SCHEMA = f"{SHARD_SCHEMA}/cdc"
 
 
 class PublishedTable(TypedDict):
@@ -199,18 +201,68 @@ MAINTAINED_TABLES = sa.text(
 )
 
 
-def revoke_statements(
+#: Whether the launcher has let this role read what Zero has yet to copy.
+COPIES_READABLE = sa.text(
+    "SELECT count(*) = 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = :schema AND c.relname = 'backfilling' "
+    "AND has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT')"
+)
+# Review note (2026-12-31): an inactive slot counts, since Zero's own is inactive while
+# Zero is down with the announcement unread. Zero drops one left inactive for 5 minutes.
+#: Per table: whether Zero lists a column to copy, and the ages in transactions of the
+#: table's last change and of the oldest one a slot of Zero's has yet to confirm.
+COPY_STATE = sa.text(
+    "SELECT c.relname, EXISTS ("
+    f'SELECT 1 FROM {quote(CHANGE_SCHEMA)}."backfilling" b '
+    'WHERE b."schema" = n.nspname AND b."table" = c.relname), age(c.xmin), ('
+    "SELECT max(age(s.catalog_xmin)) FROM pg_replication_slots s "
+    "WHERE NOT s.temporary AND s.database = current_database() "
+    "AND starts_with(s.slot_name, :slots)) "
+    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = 'public' AND c.relname = ANY(:tables)"
+)
+
+
+def still_copying(
     connection: sa.Connection, document: PublicationDocument, login: str
 ) -> list[str]:
+    """The published tables `copy_grants` lent *login* that Zero may not have copied
+    yet: all of them while this role cannot read what Zero still owes."""
+    listed = {item["table"] for item in document["tables"]}
+    rows = connection.execute(MAINTAINED_TABLES, {"login": login})
+    lent = [table for (table,) in rows if table in listed]
+    if not connection.scalar(COPIES_READABLE, {"schema": CHANGE_SCHEMA}):
+        return lent
+    states = connection.execute(
+        COPY_STATE, {"tables": lent, "slots": f"{SHARD_SCHEMA}_"}
+    )
+    # Zero lists a copy only once it reads the announcement, so a slot that has not
+    # passed the change that lent the permissions may still have a copy to come.
+    return sorted(
+        table
+        for table, pending, changed, unread in states
+        if pending or (unread is not None and unread >= changed)
+    )
+
+
+def revoke_statements(
+    connection: sa.Connection,
+    document: PublicationDocument,
+    login: str,
+    copying: list[str],
+) -> list[str]:
     """REVOKEs for every SELECT *login* holds beyond the columns `granted` lists, and
-    for what the last `copy_grants` gave: `ctid` is in no list, nor is MAINTAIN."""
+    for what `copy_grants` gave (`ctid`, MAINTAIN) on all but the *copying* tables."""
     wanted: dict[str, set[str]] = {}
     for item in granted(document):
         wanted.setdefault(item["table"], set()).update(item["columns"])
+    for table in copying:
+        wanted[table].add("ctid")
     extra: dict[str, set[str]] = {}
     statements = [
         f"REVOKE MAINTAIN ON {quote(table)} FROM {quote(login)}"
         for (table,) in connection.execute(MAINTAINED_TABLES, {"login": login})
+        if table not in copying
     ]
     for table, column in connection.execute(GRANTED_SELECTS, {"login": login}):
         if column is None:
@@ -279,7 +331,7 @@ def announce(connection: sa.Connection, document: PublicationDocument) -> None:
 
 def copy_grants(tables: list[str], login: str) -> list[str]:
     """What Zero needs to lock and page through *tables* while it copies them; the
-    next converge revokes both."""
+    first converge after the copy (`still_copying`) revokes both."""
     return [
         f"GRANT MAINTAIN, SELECT (ctid) ON {quote(table)} TO {quote(login)}"
         for table in tables
@@ -305,8 +357,9 @@ def converge(
     if has_login is None:
         raise RuntimeError(f"database role {login} does not exist")
     wanted = {item["table"]: sorted(item["columns"]) for item in document["tables"]}
+    copying = still_copying(connection, document, login)
     privileges = [
-        *revoke_statements(connection, document, login),
+        *revoke_statements(connection, document, login, copying),
         *grant_statements(document, login),
         "GRANT SELECT (name, generation) ON public.zero_publication_revisions "
         f"TO {quote(login)}",
@@ -330,4 +383,6 @@ def converge(
     # holding that lock would wait on a privilege row written first and deadlock.
     for statement in privileges:
         connection.execute(sa.text(statement))
+    if copying:
+        done += f"; copy permissions kept on {', '.join(copying)}"
     return done
