@@ -1448,12 +1448,6 @@ async def drain_run_asks(
 ) -> tuple[bool, bool]:
     """Answer the asks present in commits of `RUN_BATCH` runs, oldest first, those
     asked meanwhile next in their own; returns whether one was asked, one failed."""
-    # Each pass, not worker start alone: an older worker still running beside this one
-    # can answer an ask later, and leave the seat-score marker it does not know.
-    async with factory() as session, session.begin():
-        await session.execute(
-            sa.insert(RunListAsk).from_select(["job_id"], orphaned_jobs())
-        )
     read: set[int] = set()
     waiting = await _unread(factory, read)
     late: dict[UUID, list[tuple[int, UUID]]] = {}
@@ -1480,6 +1474,11 @@ async def drain_run_asks(
     async with factory() as session, session.begin():
         await session.execute(sa.select(sa.func.pg_advisory_xact_lock(_LOCK_CLASS, 0)))
         await record_built_shape(session)
+        # Last and under the lock: an older worker can take an ask this pass read and
+        # leave its seat-score marker, and this insert's own notice starts a new pass.
+        await session.execute(
+            sa.insert(RunListAsk).from_select(["job_id"], orphaned_jobs())
+        )
     return asked, failed
 
 

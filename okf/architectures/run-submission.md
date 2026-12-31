@@ -4772,9 +4772,10 @@ trial page reads (`services/trial_seat_scores.py`, called from `_answer` after `
 `counted_grade` in `trial_policy.py` marks for the Grades panel; when it marks more than one, no `counted` part is
 stored. A pass that fails rolls back, so markers and parts stay as they were.
 
-`drain_run_asks` first asks again for each job with a marker and no ask, which an older worker leaves when it answers
-an ask it does not know the marker of. `ask_for_stale_rows` asks at worker start for each team trial's job with no
-`activity` part, unless the job is a regrade.
+`drain_run_asks` ends by asking again, under the run-list lock, for each job with a marker and no ask. An older worker
+leaves one when it answers an ask it does not know the marker of, even an ask this drain had already read. The insert
+notifies the consumer, so a new drain answers it. `ask_for_stale_rows` asks at worker start for each team trial's job
+with no `activity` part, unless the job is a regrade.
 
 ## Stored run rows (2026-11-14)
 

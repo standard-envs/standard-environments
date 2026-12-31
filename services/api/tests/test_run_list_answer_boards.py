@@ -122,17 +122,26 @@ async def test_a_pass_keys_the_root_and_grade_jobs_before_it_stores_their_parts(
     assert steps == ["lock", "keys", "parts", "clear"]
 
 
-def _recorder(monkeypatch) -> tuple[MagicMock, list[str]]:
-    """A session factory over an empty queue and a finished build, and the SQL its
-    sessions run."""
+def _recorder(
+    monkeypatch, asks: tuple[tuple[int, UUID], ...] = ()
+) -> tuple[MagicMock, list[str]]:
+    """A session factory over a finished build and a queue whose *asks* are gone once
+    read, and the SQL its sessions run."""
     ran: list[str] = []
 
     async def execute(statement: sa.ClauseElement) -> MagicMock:
-        """Record one statement as PostgreSQL reads it; it finds nothing."""
-        ran.append(str(statement.compile(dialect=postgresql.dialect())))
-        return MagicMock(all=list)
+        """Record one statement as PostgreSQL reads it; only the queue finds rows."""
+        ran.append(
+            " ".join(str(statement.compile(dialect=postgresql.dialect())).split())
+        )
+        found = asks if ran[-1].startswith("SELECT run_list_asks") else ()
+        return MagicMock(all=lambda: list(found))
 
-    session = MagicMock(execute=execute, scalar=AsyncMock(return_value=rows.SHAPE))
+    session = MagicMock(
+        execute=execute,
+        scalar=AsyncMock(return_value=rows.SHAPE),
+        scalars=AsyncMock(return_value=[]),
+    )
     factory = MagicMock()
     factory.return_value.__aenter__.return_value = session
     monkeypatch.setattr(rows, "store_trial_keys", AsyncMock())
@@ -140,19 +149,23 @@ def _recorder(monkeypatch) -> tuple[MagicMock, list[str]]:
     return factory, ran
 
 
-async def test_each_drain_first_asks_again_for_markers_left_with_no_ask(
-    monkeypatch,
+@pytest.mark.parametrize("asks", [(), ((1, uuid4()),)])
+async def test_a_drain_ends_by_asking_under_the_lock_for_markers_left_with_no_ask(
+    monkeypatch, asks
 ) -> None:
-    """An older worker clears an ask and leaves its marker, so the drain asks for that
-    job before it reads the queue, and not for one whose ask is still there."""
-    factory, ran = _recorder(monkeypatch)
-    assert await rows.drain_run_asks(factory) == (False, False)
-    asked, read = ran[0], ran[1]
-    assert asked.startswith("INSERT INTO run_list_asks (job_id) SELECT DISTINCT")
-    assert "FROM trial_seat_score_pending" in asked
-    assert "NOT (EXISTS (SELECT *" in asked
-    assert "run_list_asks.job_id = trial_seat_score_pending.job_id" in asked
-    assert read.startswith("SELECT run_list_asks")
+    """An older worker can answer an ask this drain read, before the drain has the lock,
+    and leave its marker; the insert's own notice then starts the pass that answers."""
+    factory, ran = _recorder(monkeypatch, asks)
+    assert await rows.drain_run_asks(factory) == (bool(asks), False)
+    assert ran[0].startswith("SELECT run_list_asks")
+    assert "pg_advisory_xact_lock" in ran[-2]
+    assert [sql for sql in ran if sql.startswith("INSERT")] == [ran[-1]]
+    assert ran[-1] == (
+        "INSERT INTO run_list_asks (job_id) "
+        "SELECT DISTINCT trial_seat_score_pending.job_id FROM trial_seat_score_pending "
+        "WHERE NOT (EXISTS (SELECT * FROM run_list_asks "
+        "WHERE run_list_asks.job_id = trial_seat_score_pending.job_id))"
+    )
 
 
 async def test_a_start_asks_for_team_runs_with_no_part_and_stale_rows_in_one_insert(

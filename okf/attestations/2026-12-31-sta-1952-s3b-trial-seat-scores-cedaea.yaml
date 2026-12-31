@@ -113,3 +113,10 @@
   status: pass
   method: "Read the edited Ungraded and Unavailable sentences against seatVerdict in trial-team-members.tsx, zero-seat-scores.ts, activity_payload in trial_seat_scores.py and the marker scopes in 20261231_trial_seat_score_parts.py; the rest of each note was not re-read."
   details: "A seat no stored part lists shows a dash labelled Unavailable, not Ungraded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T09:05:15.090768Z"
+  kind: reread
+  status: pass
+  method: "Read the edited drain_run_asks sentences against drain_run_asks in run_list_rows.py, orphaned_jobs in trial_seat_scores.py, serve_asks in ask_consumer.py and the run_list_asks_wake trigger in 20261114_run_list_rows.py, and ran the race on a scratch PostgreSQL; the rest of the note was not re-read."
+  details: "The drain asks for leftover seat-score markers as it ends, under the run-list lock."
