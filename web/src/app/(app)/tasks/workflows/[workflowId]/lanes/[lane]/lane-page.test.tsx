@@ -738,7 +738,8 @@ it("shares one lane catalog across run picks and sends only the chosen row's ove
   const model = nightly.getByRole("button", { name: /^Round model:/ });
   const effort = nightly.getByRole("combobox", { name: "Round effort" });
   expect(model).toHaveTextContent("z-first");
-  expect(within(effort).getAllByRole("option").map((option) => option.textContent)).toEqual(["", "high", "low"]);
+  expect(within(effort).getAllByRole("option").map((option) => option.textContent)).toEqual(["Lane default", "high", "low"]);
+  expect(within(effort).getAllByRole("option")[0]).toHaveAttribute("value", "");
   chooseModel(model, "a-added");
   fireEvent.change(effort, { target: { value: "low" } });
   await refreshCatalog(made, catalog("removed"));

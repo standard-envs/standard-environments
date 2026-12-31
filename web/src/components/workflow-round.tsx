@@ -103,18 +103,22 @@ export function WorkflowRound({ round, linked, withStatus = false, children }: {
 }) {
   const { cli, model, effort } = round.agent;
   return (
-    <div className="space-y-0.5">
-      <p className="flex flex-wrap items-center gap-2 text-[10.5px] text-faint">
+    <div className="space-y-1.5 rounded-[var(--radius)] border border-border-soft/80 bg-elev/30 px-3 py-2">
+      <p className="flex flex-wrap items-center gap-2 text-[11px] text-faint">
         {withStatus ? <RoundChip status={round.status} /> : null}
         <BatchChip launch={round} />
-        <span className="min-w-0 break-words font-mono">
+        <span className="min-w-0 break-words font-mono tabular-nums text-muted">
           {["Round", cli, model, effort, round.createdAt && formatRelative(round.createdAt)].filter(Boolean).join(" · ")}
         </span>
-        {round.retryOf ? <span className="font-mono">tried again after a failed round</span> : null}
+        {round.retryOf ? <span className="font-mono text-faint">tried again after a failed round</span> : null}
       </p>
       <RoundSteps stages={round.stages} />
-      {round.failure ? <p className="text-[11.5px] text-err"><CreditRefusalText text={reasonText(round.failure, linked)} /></p> : null}
-      {children}
+      {round.failure ? (
+        <p className="rounded-[var(--radius)] border border-err/40 bg-err-dim px-2.5 py-1 text-[11.5px] text-err">
+          <CreditRefusalText text={reasonText(round.failure, linked)} />
+        </p>
+      ) : null}
+      {children ? <div className="space-y-1.5 pt-0.5">{children}</div> : null}
     </div>
   );
 }

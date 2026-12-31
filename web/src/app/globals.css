@@ -242,6 +242,7 @@
    var() reference live, so utilities follow the theme attribute. */
 @theme inline {
   --color-bg: var(--bg);
+  --color-screen: var(--screen);
   --color-panel: var(--panel);
   --color-elev: var(--elev);
   --color-elev2: var(--elev2);

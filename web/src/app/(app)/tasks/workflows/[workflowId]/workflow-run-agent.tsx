@@ -36,6 +36,7 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
     <LoopModelCombobox
       userId={userId} cli={cli.value} models={cli.models ?? []} credentials={offered?.credentials}
       active={pick.credentialId ?? active} model={pick.model} label={modelLabel} effort={pick.effort} effortLabel={effortLabel}
+      defaultEffort="Lane default"
       rolesToCheck={isError || !offered ? undefined : roles} settingsLink={other ? undefined : settingsLink}
       onModel={(model, levels, credentialId) => setPick({
         cli: pick.cli, model, effort: levels.includes(pick.effort) ? pick.effort : "",
@@ -45,8 +46,8 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
     >
       {(model, effort) => (
         <>
-          <div className="grid min-w-0 flex-1 gap-1 text-[11px] text-muted">
-            {modelLabel}
+          <div className="grid min-w-0 flex-1 basis-[14rem] gap-1 text-[11px] text-muted">
+            <span>{modelLabel}</span>
             {model}
             {isError ? <Failure text="Could not load your sign-ins and keys." onRetry={() => void refetch()} /> : null}
             {other ? (
@@ -55,7 +56,10 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
               </p>
             ) : null}
           </div>
-          <label className="grid min-w-0 gap-1 text-[11px] text-muted">{effortLabel}{effort}</label>
+          <label className="grid min-w-0 gap-1 text-[11px] text-muted">
+            <span>{effortLabel}</span>
+            {effort}
+          </label>
         </>
       )}
     </LoopModelCombobox>
@@ -78,27 +82,33 @@ export function useRunAgent(offered: boolean, disabled: boolean) {
 
   // Forget removed service choices so a later catalog cannot silently restore them.
   if (pick && (!cli || pick.model !== model || pick.effort !== effort)) setPick(agent);
-  if (!catalog || !choices) return { fields: null, agent: undefined };
+  if (!catalog || !choices) return { cliControl: null, modelPanel: null, agent: undefined };
 
-  const fields = (
-    <fieldset disabled={disabled} className="flex min-w-0 flex-wrap items-start gap-2">
-      <label className="grid min-w-0 gap-1 text-[11px] text-muted">
-        {catalog.cli}
-        <select className="input max-w-full text-xs" value={cli?.value ?? ""} onChange={(event) => {
-          const next = event.target.value;
-          setPick(next ? { cli: next, model, effort } : undefined);
-        }}>
-          <option value="">On the lane&apos;s CLI</option>
-          {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-      {cli && agent ? (
-        <RunModel
-          userId={catalog.userId} workflowId={catalog.workflowId} lane={catalog.lane}
-          cli={cli} pick={{ ...pick, ...agent }} setPick={setPick} modelLabel={catalog.model} effortLabel={catalog.effort}
-        />
-      ) : null}
-    </fieldset>
+  const cliControl = (
+    <select
+      aria-label={catalog.cli}
+      disabled={disabled}
+      className="input h-8 max-w-[11.5rem] text-xs"
+      value={cli?.value ?? ""}
+      onChange={(event) => {
+        const next = event.target.value;
+        setPick(next ? { cli: next, model, effort } : undefined);
+      }}
+    >
+      <option value="">On the lane&apos;s CLI</option>
+      {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+    </select>
   );
-  return { fields, agent };
+  const modelPanel = cli && agent ? (
+    <fieldset
+      disabled={disabled}
+      className="flex min-w-0 max-w-full flex-wrap items-end gap-3 rounded-[var(--radius)] border border-border-soft bg-elev/40 px-3 py-2"
+    >
+      <RunModel
+        userId={catalog.userId} workflowId={catalog.workflowId} lane={catalog.lane}
+        cli={cli} pick={{ ...pick, ...agent }} setPick={setPick} modelLabel={catalog.model} effortLabel={catalog.effort}
+      />
+    </fieldset>
+  ) : null;
+  return { cliControl, modelPanel, agent };
 }

@@ -21,6 +21,7 @@ import {
   type RefinementRun,
 } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
+import { cn } from "@/lib/utils";
 
 import { useRunAgent } from "./workflow-run-agent";
 
@@ -98,11 +99,17 @@ export function RunActions({
   run,
   record,
   disabled = false,
+  layout = "stack",
+  trailing,
 }: {
   userId: string;
   run: WorkflowRun;
   record: RefinementRun | undefined;
   disabled?: boolean;
+  /** `"grid"` places controls in column 2 and any override/feedback panel across `sm:col-span-2`. */
+  layout?: "stack" | "grid";
+  /** Optional aligned button (such as `Logs`) placed on the same `h-8` action bar. */
+  trailing?: ReactNode;
 }) {
   const submitting = useRef(false);
   const markPending = useRef(false);
@@ -119,9 +126,16 @@ export function RunActions({
   const offer = record ? record.refine : unknown;
   const refineDisabled = disabled || refine.isPending || !offer?.enabled;
   // The owner's catalog is not a Refine offer. Unknown runs and older actions keep the three-argument press.
-  const { fields, agent } = useRunAgent(record?.refine?.acceptsAgent === true, refineDisabled);
+  const { cliControl, modelPanel, agent } = useRunAgent(record?.refine?.acceptsAgent === true, refineDisabled);
   const marking = record?.mark;
-  if (!offer && !marking) return null;
+  if (!offer && !marking) {
+    if (!trailing) return null;
+    return (
+      <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-2", layout === "grid" && "sm:justify-end")}>
+        {trailing}
+      </div>
+    );
+  }
   const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter(Boolean);
   const markLabel = record?.refined ? "Mark as not refined" : "Mark as refined";
 
@@ -136,44 +150,64 @@ export function RunActions({
     });
   }
 
-  return (
-    <div className="space-y-1">
-      {/* Review note: one press leaves the other button on: the service takes a mark while a
-          Refine is being asked, and the run's row says how it then stands. */}
-      <div className="flex flex-wrap items-center gap-2">
-        {fields}
-        {offer ? (
-          <button
-            type="button"
-            className="button-secondary"
-            disabled={refineDisabled}
-            onClick={submit}
-          >
-            {refine.isPending ? "Sending…" : offer.label}
-          </button>
-        ) : null}
-        {record && marking ? (
-          <button
-            type="button"
-            className="button-secondary"
-            disabled={disabled || mark.isPending || !marking.enabled}
-            onClick={() => {
-              if (disabled || markPending.current) return;
-              markPending.current = true;
-              if (!submitting.current && refine.isError) refine.reset();
-              mark.mutate(!record.refined, {
-                /** Release Mark after the workflow refresh, including on refusal. */
-                onSettled: () => { markPending.current = false; },
-              });
-            }}
-          >
-            {mark.isPending ? "Sending…" : markLabel}
-          </button>
-        ) : null}
-      </div>
+  const controls = (
+    /* Review note: one press leaves the other button on: the service takes a mark while a
+       Refine is being asked, and the run's row says how it then stands. */
+    <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-2", layout === "grid" && "sm:justify-end")}>
+      {cliControl}
+      {offer ? (
+        <button
+          type="button"
+          className={cn(refineDisabled ? "button-secondary" : "button-primary", "h-8 whitespace-nowrap disabled:opacity-50")}
+          disabled={refineDisabled}
+          onClick={submit}
+        >
+          {refine.isPending ? "Sending…" : offer.label}
+        </button>
+      ) : null}
+      {record && marking ? (
+        <button
+          type="button"
+          className="button-secondary h-8 whitespace-nowrap disabled:opacity-50"
+          disabled={disabled || mark.isPending || !marking.enabled}
+          onClick={() => {
+            if (disabled || markPending.current) return;
+            markPending.current = true;
+            if (!submitting.current && refine.isError) refine.reset();
+            mark.mutate(!record.refined, {
+              /** Release Mark after the workflow refresh, including on refusal. */
+              onSettled: () => { markPending.current = false; },
+            });
+          }}
+        >
+          {mark.isPending ? "Sending…" : markLabel}
+        </button>
+      ) : null}
+      {trailing}
+    </div>
+  );
+  const hasPanel = Boolean(modelPanel || reasons.length > 0 || refine.isError || mark.isError);
+  const panel = hasPanel ? (
+    <div className={cn("min-w-0 max-w-full space-y-1.5", layout === "grid" && "sm:col-span-2")}>
+      {modelPanel}
       {reasons.map((why) => <p key={why} className="text-[11px] text-faint">{why}</p>)}
       {refine.isError ? <Refused error={refine.error} on="run" /> : null}
       {mark.isError ? <Refused error={mark.error} on="run" /> : null}
+    </div>
+  ) : null;
+
+  if (layout === "grid") {
+    return (
+      <>
+        {controls}
+        {panel}
+      </>
+    );
+  }
+  return (
+    <div className="min-w-0 max-w-full space-y-2">
+      {controls}
+      {panel}
     </div>
   );
 }
@@ -216,7 +250,7 @@ export function RetryBuild({ userId, workflowId, round, disabled = false }: {
             {buildShown ? (
               <button
                 type="button"
-                className="button-secondary"
+                className="button-secondary h-8 whitespace-nowrap disabled:opacity-50"
                 disabled={disabled || buildRetry.isPending}
                 onClick={() => { if (!disabled) buildRetry.mutate(); }}
               >
@@ -226,7 +260,7 @@ export function RetryBuild({ userId, workflowId, round, disabled = false }: {
             {prShown ? (
               <button
                 type="button"
-                className="button-secondary"
+                className="button-secondary h-8 whitespace-nowrap disabled:opacity-50"
                 disabled={disabled || prRetry.isPending}
                 onClick={() => { if (!disabled) prRetry.mutate(); }}
               >

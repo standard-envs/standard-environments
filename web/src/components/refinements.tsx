@@ -166,7 +166,7 @@ function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder
   const identity = card.workRun ? `Run ${card.workRun}` : `Session ${card.tree}`;
   return (
     <article aria-label={card.title ?? identity} className="space-y-2 px-4 py-3">
-      {card.title && <h2 className="break-words text-sm font-semibold text-ink">{card.title}</h2>}
+      {card.title && <h2 className="break-words text-sm font-semibold text-text">{card.title}</h2>}
       <p className="flex flex-wrap gap-x-3 gap-y-0.5 break-all text-[11px] text-muted">
         <span>{folder.name}</span>
         <span>{identity}</span>
@@ -176,7 +176,7 @@ function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder
         {owned && card.agentSession && <span>Agent session {card.agentSession.cli} · {card.agentSession.id}</span>}
       </p>
       {card.goal && (
-        <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">
+        <p className="whitespace-pre-wrap break-words text-[12.5px] text-text">
           <span className="font-medium text-muted">Goal:</span> {card.goal}
         </p>
       )}

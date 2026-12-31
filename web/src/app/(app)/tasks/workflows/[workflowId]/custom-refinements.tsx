@@ -7,7 +7,7 @@ import { type ReactNode, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
-import { RefinementLogs } from "@/components/refinement-logs";
+import { useRefinementLogs } from "@/components/refinement-logs";
 import { Chip } from "@/components/ui/chip";
 import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
 import { BatchChip, reasonText, repositoryRefusal, RoundChip } from "@/components/workflow-round";
@@ -123,6 +123,7 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
   const [copyFailed, setCopyFailed] = useState(false);
   const number = row.pullRequest?.split("/").at(-1);
   const linked = Boolean(repositoryForLane(refinement, row.lane));
+  const logs = useRefinementLogs(workflowId, { request_id: row.id }, { enabled: owned, resetKey: `${userId}:${workflowId}:${row.id}` });
   /** Open the form filled from this row: a new refinement, under an id of its own. */
   function again(onReset?: () => void) {
     const run = { lane: row.lane, folder: row.run, name: row.runName };
@@ -137,56 +138,76 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
     onReset?.();
     router.push(workflowRefineHref(workflowId));
   }
+  const hasActions = Boolean(row.round || (starts && row.roundStatus === "plan_failed") || row.pullRequest || logs.trigger);
   return (
-    <li className="space-y-1 py-2.5">
-      <p className="flex flex-wrap items-center gap-2">
-        <Status row={row} />
-        <BatchChip launch={row} />
-        <span className="min-w-0 break-words text-[13px] font-medium">{(row.wrong.trim() || row.goal.trim()).split("\n")[0]}</span>
-      </p>
-      <p className="font-mono text-[10.5px] text-faint">
-        {row.runName} · {row.lane} · {formatRelative(row.requestedAt)}
-      </p>
+    <li className="space-y-2 py-3">
+      <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+        <div className="min-w-0 space-y-1">
+          <p className="flex flex-wrap items-center gap-2">
+            <Status row={row} />
+            <BatchChip launch={row} />
+            <span className="min-w-0 break-words text-[13px] font-semibold text-text">
+              {(row.wrong.trim() || row.goal.trim()).split("\n")[0]}
+            </span>
+          </p>
+          <p className="font-mono tabular-nums text-[11px] text-faint">
+            {row.runName} · {row.lane} · {formatRelative(row.requestedAt)}
+          </p>
+        </div>
+        {hasActions ? (
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end">
+            {row.round ? (
+              <Link className="button-secondary h-8 whitespace-nowrap" href={workflowRoundHref(workflowId, row.round)}>
+                Open plan
+              </Link>
+            ) : null}
+            {starts && row.roundStatus === "plan_failed" ? (
+              <button
+                type="button"
+                className="button-secondary h-8 whitespace-nowrap"
+                onClick={/** Copy the failed row into a fresh draft. */ () => again()}
+              >
+                Start again
+              </button>
+            ) : null}
+            {row.pullRequest ? (
+              <a className="button-secondary h-8 whitespace-nowrap" href={row.pullRequest} target="_blank" rel="noreferrer">
+                Pull request #{number}
+              </a>
+            ) : null}
+            {logs.trigger}
+          </div>
+        ) : null}
+      </div>
       {row.waiting ? (
-        <p className="flex flex-wrap items-center gap-2 text-[11.5px] text-warn">
+        <p className="flex flex-wrap items-center gap-2 rounded-[var(--radius)] border border-warn/40 bg-warn-dim px-3 py-1.5 text-[11.5px] text-warn">
           <CreditRefusalText text={reasonText(row.waiting, linked)} />
-          {row.waiting.lastAttempt ? <span className="font-mono text-[10.5px]">{formatRelative(row.waiting.lastAttempt)}</span> : null}
+          {row.waiting.lastAttempt ? <span className="font-mono tabular-nums text-[10.5px]">{formatRelative(row.waiting.lastAttempt)}</span> : null}
           {owned && repositoryRefusal(row.waiting) ? (
-            <Link className="text-accent underline" href={workflowSettingsHref(workflowId, row.lane)}>Target</Link>
+            <Link className="font-medium text-text underline hover:text-accent" href={workflowSettingsHref(workflowId, row.lane)}>Target</Link>
           ) : null}
         </p>
       ) : null}
       <details>
-        <summary className="cursor-pointer text-[12px] text-muted">{owned ? "What you asked" : "What was asked"}</summary>
-        <dl className="space-y-1 py-1 text-[12px]">
+        <summary className="cursor-pointer select-none text-[11.5px] text-muted transition-colors hover:text-text">
+          {owned ? "What you asked" : "What was asked"}
+        </summary>
+        <dl className="mt-1.5 space-y-1.5 rounded-[var(--radius)] border border-border-soft/70 bg-elev/30 px-3 py-2 text-[12px]">
           {TYPED.filter(([field]) => row[field]).map(([field, label]) => (
             <div key={field}>
               <dt className="text-faint">{label}</dt>
-              <dd className="whitespace-pre-wrap break-words">{row[field]}</dd>
+              <dd className="whitespace-pre-wrap break-words text-text">{row[field]}</dd>
             </div>
           ))}
         </dl>
       </details>
-      <div className="flex flex-wrap items-center gap-2">
-        {row.round ? (
-          <Link className="button-secondary" href={workflowRoundHref(workflowId, row.round)}>
-            Open plan
-          </Link>
-        ) : null}
-        {starts && row.roundStatus === "plan_failed" ? (
-          <button type="button" className="button-secondary" onClick={/** Copy the failed row into a fresh draft. */ () => again()}>
-            Start again
-          </button>
-        ) : null}
-        {row.pullRequest ? (
-          <a className="text-[12px] underline" href={row.pullRequest} target="_blank" rel="noreferrer">
-            Pull request #{number}
-          </a>
-        ) : null}
-      </div>
-      {owned ? <RefinementLogs workflowId={workflowId} selector={{ request_id: row.id }} /> : null}
+      {logs.panel}
       {starts && row.tryAgain ? <TryAgain row={row} workflowId={workflowId} userId={userId} onStartAgain={again} /> : null}
-      {copyFailed ? <p role="alert" className="text-[11.5px] text-err">{COPY_FAILED}</p> : null}
+      {copyFailed ? (
+        <p role="alert" className="rounded-[var(--radius)] border border-err/40 bg-err-dim px-3 py-1.5 text-[11.5px] text-err">
+          {COPY_FAILED}
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -206,15 +227,15 @@ function TryAgain({ row, workflowId, userId, onStartAgain }: {
   const conflict = press.isError && press.error instanceof DatasetRequestError && press.error.status === 409;
   const showStartAgain = conflict && row.roundStatus !== "plan_failed";
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="button-secondary" disabled={press.isPending || !row.tryAgain?.enabled} onClick={/** Press it. */ () => press.mutate()}>
+        <button type="button" className="button-secondary h-8 whitespace-nowrap" disabled={press.isPending || !row.tryAgain?.enabled} onClick={/** Press it. */ () => press.mutate()}>
           {press.isPending ? "Sending…" : row.tryAgain?.label}
         </button>
         {showStartAgain ? (
           <button
             type="button"
-            className="button-secondary"
+            className="button-secondary h-8 whitespace-nowrap"
             onClick={/** Start a fresh draft from this row and clear the conflict error. */ () => onStartAgain(() => press.reset())}
           >
             Start again

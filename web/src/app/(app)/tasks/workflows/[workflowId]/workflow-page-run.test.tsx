@@ -567,3 +567,66 @@ it("shows Batch details separately for an importing run and a different run's bu
   expect(incoming.getByText("Batch · Scheduled")).toBeVisible();
   expect(within(screen.getByRole("listitem", { name: "nightly" })).getByText("Batch · Running · PID 42")).toBeVisible();
 });
+
+it("uses neutral title and disclosure styling, uniform h-8 actions with primary Refine, tinted callouts, and right-aligned tabular grade cells", async () => {
+  const counts = { outcome: 2, round: 1, finding: 3, reopen: 0, regression: 0, mistake: 0, wrong: 0 };
+  const outcomes = { counts, seats: [{ ...counts, seat: "builder", models: ["example-model"], pr_rounds: 2 }] };
+  const when = new Date(Date.now() - 3_600_000).toISOString();
+  stubRefinement(detailDoc({
+    lanes: [laneRecord("control-plane", { next_run: "f-enabled" })],
+    runs: [
+      runRecord("enabled", {
+        actions: [
+          { id: "refine", label: "Refine this run", enabled: true, why_not: null, input: [] },
+          { id: "mark_refined", label: "Refined", enabled: true, why_not: null, input: [] },
+        ],
+        waiting: { code: "no_repository", summary: "No repository is linked. Link one, then retry.", last_attempt: when },
+        board: { code: "unread", summary: "Its board could not be read." },
+      }),
+      runRecord("blocked", {
+        actions: [
+          { id: "refine", label: "Refine this run", enabled: false, why_not: "Already running", input: [] },
+          { id: "mark_refined", label: "Refined", enabled: true, why_not: null, input: [] },
+        ],
+      }),
+    ],
+  }));
+  mountLane({
+    runs: [
+      makeRun("r-1", "enabled", { outcomes }),
+      makeRun("r-2", "blocked"),
+    ],
+  });
+
+  const enabled = within(await screen.findByRole("listitem", { name: "enabled" }));
+  const refineEnabled = await enabled.findByRole("button", { name: "Refine this run" });
+  const markEnabled = enabled.getByRole("button", { name: "Mark as refined" });
+  const logsEnabled = enabled.getByRole("button", { name: "Logs" });
+  expect(refineEnabled).toHaveClass("button-primary", "h-8");
+  expect(markEnabled).toHaveClass("button-secondary", "h-8");
+  expect(logsEnabled).toHaveClass("button-secondary", "h-8");
+
+  const title = enabled.getByRole("link", { name: "enabled" });
+  expect(title).toHaveClass("text-text");
+  expect(title).not.toHaveClass("text-accent");
+
+  const usageSummary = enabled.getByText("Usage");
+  expect(usageSummary).not.toHaveClass("text-accent");
+
+  const targetLink = enabled.getByRole("link", { name: "Target" });
+  expect(targetLink.closest("p")).toHaveClass("bg-warn-dim", "border-warn/40");
+  expect(enabled.getByText("Its board could not be read.")).toHaveClass("bg-err-dim", "border-err/40");
+
+  await userEvent.click(enabled.getByText("2 PRs merged · 1 review round recorded · 3 findings"));
+  const seatRow = enabled.getByRole("row", { name: /builder/ });
+  const cells = within(seatRow).getAllByRole("cell");
+  for (const numericCell of cells.slice(2)) {
+    expect(numericCell).toHaveClass("tabular-nums", "text-right");
+  }
+
+  const blocked = within(screen.getByRole("listitem", { name: "blocked" }));
+  const refineDisabled = blocked.getByRole("button", { name: "Refine this run" });
+  expect(refineDisabled).toBeDisabled();
+  expect(refineDisabled).toHaveClass("button-secondary", "h-8");
+  expect(refineDisabled).not.toHaveClass("button-primary");
+});
