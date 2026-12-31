@@ -1,0 +1,42 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-client-ranked-search"
+  at: "2026-12-29T12:55:14.230684Z"
+  kind: reread
+  status: pass
+  method: "Read the added Ranked HTTP search paragraph against search-v2-client.ts, api-base.ts, its two call sites, and the status and detail-code classifier. Compared the exported subject to the M branch live_changes.py. Reviewed this paragraph and source links."
+  details: "Describe the web ranked search client, parsed pages, task scope, cancellation, error classification and exported live subject."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1347-client-ranked-search"
+  at: "2026-12-29T12:55:15.924984Z"
+  kind: reread
+  status: pass
+  method: "Read the updated call-sites paragraph against the two route literals, both generated rows, the existing unresolved docs-client row and the generator classification. Reviewed the edited paragraph."
+  details: "Both ranked routes now list the shared web client as a page-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-client-ranked-search"
+  at: "2026-12-29T12:56:05.852508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder note for catalog-search-index, Search v2, search-v2-client and both ranked route paths. Read the catalog dependency matches and searched Web application and component callers. Did not reread the full builder note."
+  details: "The ranked frontend data module adds no Benchmark Builder caller or behavior."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-client-ranked-search"
+  at: "2026-12-31T02:00:40.228071Z"
+  kind: reread
+  status: pass
+  method: "Read Ranked HTTP search against the route literals, bridge, query serializer, hit schemas, signal forwarding and HTTP error classifier in the web client. Checked the open subject in live_changes.py."
+  details: "Describe the shared ranked search client and its empirical metrics and task display fields."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1347-client-ranked-search"
+  at: "2026-12-31T02:00:42.989958Z"
+  kind: reread
+  status: pass
+  method: "Read the call-sites paragraph against both route literals, their regenerated rows, the generator classification, and the unresolved docs-client call and prefix."
+  details: "List the shared web client as the call site for both ranked reads."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-client-ranked-search"
+  at: "2026-12-31T02:00:45.269277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder note for catalog-search-index, Search v2, the client path and both ranked routes. Read the matching dependency lines and searched application and component callers. Did not reread the full builder note."
+  details: "The diff changes the web ranked data client and its contract."
