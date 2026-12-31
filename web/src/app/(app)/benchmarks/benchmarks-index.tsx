@@ -143,8 +143,7 @@ export function BenchmarksIndex() {
   let displayedRankedTotal: number | undefined;
   if (ranked.data && !zeroRankedPending) {
     if (zeroRankedWithdrawn) {
-      const omitted = ranked.items.length - zeroRanked.items.length;
-      displayedRankedTotal = zeroRanked.items.length === 0 ? 0 : Math.max(0, ranked.data.total - omitted);
+      displayedRankedTotal = ranked.hasNextPage ? undefined : zeroRanked.items.length;
     } else {
       displayedRankedTotal = ranked.data.total;
     }
@@ -225,7 +224,19 @@ export function BenchmarksIndex() {
   const [startLaunching, setStartLaunching] = useState(false);
   const startOpen = startFor !== null || (linkedStart && !startClosed);
   const hardUnavailable = rankedMode && ranked.isUnavailable && advancedFilters;
-  const canLoadMore = !legacyActive && ranked.hasNextPage && !(zeroRankedWithdrawn && zeroRanked.items.length === 0);
+  const canLoadMore = !legacyActive && ranked.hasNextPage;
+  const loadMoreButton = canLoadMore ? (
+    <div className="mt-5 flex justify-center">
+      <Button
+        type="button"
+        variant="default"
+        disabled={ranked.isFetchingNextPage}
+        onClick={() => void ranked.fetchNextPage()}
+      >
+        {ranked.isFetchingNextPage ? "Loading…" : "Load more benchmarks"}
+      </Button>
+    </div>
+  ) : null;
 
   let libraryBody: ReactNode;
   if (hardUnavailable) {
@@ -262,10 +273,14 @@ export function BenchmarksIndex() {
   } else if (!rows) {
     libraryBody = <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>;
   } else if (rows.length === 0) {
+    let emptyMessage = "No published benchmarks are visible.";
+    if (canLoadMore) emptyMessage = "No visible benchmarks on loaded pages. Load more to check remaining results.";
+    else if (filtered) emptyMessage = "No benchmarks match these filters. Try a broader keyword or clear filters.";
     libraryBody = (
-      <p className="mt-5 font-mono text-[11.5px] text-faint">
-        {filtered ? "No benchmarks match these filters. Try a broader keyword or clear filters." : "No published benchmarks are visible."}
-      </p>
+      <>
+        <p className="mt-5 font-mono text-[11.5px] text-faint">{emptyMessage}</p>
+        {loadMoreButton}
+      </>
     );
   } else {
     libraryBody = (
@@ -292,18 +307,7 @@ export function BenchmarksIndex() {
               />
             ))}
         </TileGrid>
-        {canLoadMore ? (
-          <div className="mt-5 flex justify-center">
-            <Button
-              type="button"
-              variant="default"
-              disabled={ranked.isFetchingNextPage}
-              onClick={() => void ranked.fetchNextPage()}
-            >
-              {ranked.isFetchingNextPage ? "Loading…" : "Load more benchmarks"}
-            </Button>
-          </div>
-        ) : null}
+        {loadMoreButton}
       </>
     );
   }

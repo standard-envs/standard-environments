@@ -1024,36 +1024,73 @@ describe("BenchmarksPage Search v2", () => {
     expect(screen.getByText("Empirical: hard")).toBeInTheDocument();
   });
 
-  it("omits withdrawn publications from signed-in ranked results without resurrecting HTTP hits", async () => {
+  it("omits withdrawn publications from signed-in ranked results, hides speculative totals while paging, and keeps Load more reachable", async () => {
+    const user = userEvent.setup();
     window.history.replaceState(null, "", "/benchmarks?q=finance");
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
-    vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
-      items: [
-        { dataset_id: AGENCY_BENCH.id, matching_task_count: 9, visible_member_count: 14, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null },
-        { dataset_id: APEX_AGENTS.id, matching_task_count: 2, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null },
-      ],
-      total: 2,
-      facets: { domains: {}, capabilities: {} },
-      revision,
-      next_cursor: "page-2",
-    });
+    vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockResolvedValueOnce({
+        items: [
+          { dataset_id: AGENCY_BENCH.id, matching_task_count: 9, visible_member_count: 14, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null },
+          { dataset_id: APEX_AGENTS.id, matching_task_count: 2, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null },
+        ],
+        total: 5,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: "page-2",
+      })
+      .mockResolvedValueOnce({
+        items: [
+          { dataset_id: APEX_AGENTS.id, matching_task_count: 2, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null },
+        ],
+        total: 5,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: null,
+      });
     zeroReplica.rankedBenchmarks = (_viewer, hits) => ({
       status: "withdrawn",
       items: hits.filter((hit) => hit.dataset_id === AGENCY_BENCH.id),
     });
 
     const partial = renderPage();
-    expect(await screen.findByText("1 benchmarks found")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Agency Bench" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Agency Bench" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2, name: "Apex Agents" })).not.toBeInTheDocument();
+    // While more cursor pages exist under withdrawal, omit speculative count rather than overcounting unloaded pages.
+    expect(screen.queryByText(/benchmarks found/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
+    // Once all pages are loaded (!hasNextPage), show exact remaining visible count.
+    expect(await screen.findByText("1 benchmarks found")).toBeInTheDocument();
     partial.unmount();
 
-    zeroReplica.rankedBenchmarks = () => ({ status: "withdrawn", items: [] });
+    // When every hit on page 1 is withdrawn but next_cursor exists, keep Load more reachable to fetch page 2.
+    vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockResolvedValueOnce({
+        items: [{ dataset_id: AGENCY_BENCH.id, matching_task_count: 9, visible_member_count: 14, reason: { kind: "exact", fields: ["name"] }, empirical_metrics: null }],
+        total: 2,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: "page-2",
+      })
+      .mockResolvedValueOnce({
+        items: [{ dataset_id: APEX_AGENTS.id, matching_task_count: 2, visible_member_count: 480, reason: { kind: "direct", fields: ["name"] }, empirical_metrics: null }],
+        total: 2,
+        facets: { domains: {}, capabilities: {} },
+        revision,
+        next_cursor: null,
+      });
+    zeroReplica.rankedBenchmarks = (_viewer, hits) => ({
+      status: "withdrawn",
+      items: hits.filter((hit) => hit.dataset_id === APEX_AGENTS.id),
+    });
     renderPage();
-    expect(await screen.findByText("0 benchmarks found")).toBeInTheDocument();
-    expect(screen.getByText("No benchmarks match these filters. Try a broader keyword or clear filters.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Load more benchmarks" })).toBeInTheDocument();
+    expect(screen.queryByText(/benchmarks found/)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Load more benchmarks" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Load more benchmarks" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
+    expect(screen.getByText("1 benchmarks found")).toBeInTheDocument();
   });
 
   it("sends omitDisplayMetrics only when signed in with a connected unrevoked Zero client and refetches metrics on disconnect", async () => {

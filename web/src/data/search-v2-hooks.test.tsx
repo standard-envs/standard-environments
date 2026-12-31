@@ -372,4 +372,37 @@ describe("useRankedBenchmarkSearch and useRankedTaskSearch", () => {
     await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("33333333-3333-4333-8333-333333333333"));
     expect(search.mock.calls[2]![0]).not.toHaveProperty("omitDisplayMetrics", true);
   });
+
+  it("refetches full metrics when returning to a cached omitted query after Zero disconnects", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000, gcTime: 60_000 } } });
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <LiveEventsProvider>{children}</LiveEventsProvider>
+      </QueryClientProvider>
+    );
+    const healthState: RankedUrlState = { q: "health", filters: EMPTY_SEARCH_FILTER_STATE, datasetId: null };
+    const search = vi.spyOn(client, "searchBenchmarks")
+      .mockResolvedValueOnce(benchmarkPage(["11111111-1111-4111-8111-111111111111"]))
+      .mockResolvedValueOnce(benchmarkPage(["22222222-2222-4222-8222-222222222222"]))
+      .mockResolvedValueOnce(benchmarkPage(["33333333-3333-4333-8333-333333333333"]));
+
+    const { result, rerender } = renderHook(
+      /** Switch A -> B while connected, disconnect Zero, then return to cached A within staleTime. */
+      ({ state, omit }: { state: RankedUrlState; omit: boolean }) =>
+        useRankedBenchmarkSearch("user-1", state, true, omit),
+      { initialProps: { state: FINANCE_STATE, omit: true }, wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("11111111-1111-4111-8111-111111111111"));
+    expect(search).toHaveBeenNthCalledWith(1, expect.objectContaining({ q: "finance", omitDisplayMetrics: true }), expect.any(Object));
+
+    rerender({ state: healthState, omit: true });
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("22222222-2222-4222-8222-222222222222"));
+
+    // Return to fresh cached query A after Zero disconnected: must refetch full metrics without omitDisplayMetrics.
+    rerender({ state: FINANCE_STATE, omit: false });
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("33333333-3333-4333-8333-333333333333"));
+    expect(search).toHaveBeenCalledTimes(3);
+    expect(search.mock.calls[2]![0]).not.toHaveProperty("omitDisplayMetrics", true);
+  });
 });

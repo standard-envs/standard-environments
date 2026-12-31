@@ -385,12 +385,16 @@ key change), participates in `BenchmarkSession` cancellation and cross-tab acces
 purges (`web/src/lib/benchmark-session.tsx`), and clears retained hits on
 `accessFailure` (`401`/`403`/`404`). For signed-in viewers, `BenchmarksIndex` passes `omitDisplayMetrics: true` to
 `useRankedBenchmarkSearch` only while a Zero client is connected and unrevoked
-(omitting the flag for visitors or disconnected/revoked sessions so fallback HTTP
-hits keep `empirical_metrics`), and passes ranked hits through
+(omitting the flag for visitors or disconnected/revoked sessions, tagging each
+cached page with `omittedDisplayMetrics` so returning to or disconnecting on an
+omitted cached query refetches full `empirical_metrics` in place without resetting
+loaded pages on Zero connect), and passes ranked hits through
 `useZeroRankedBenchmarks` (`web/src/data/search-v2-zero.ts`) to display live
 `signed_in` empirical metrics in server relevance order, waiting while `pending`,
-omitting `withdrawn` publications without falling back to HTTP hits, and falling
-back to HTTP hits for anonymous viewers or when Zero is `unavailable`. Retained
+omitting `withdrawn` publications without falling back to HTTP hits (hiding
+speculative totals and keeping `Load more benchmarks` reachable while
+`hasNextPage` is true), and falling back to HTTP hits for anonymous viewers or
+when Zero is `unavailable`. Retained
 facet options in `BenchmarksIndex` stay scoped per viewer and clear immediately
 on any access failure (`401`/`403`/`404`) across both Browse and ranked reads. Ranked facet pickers preserve
 same-axis controlled taxonomy options from `BUNDLED_TAXONOMY_REGISTRY` when

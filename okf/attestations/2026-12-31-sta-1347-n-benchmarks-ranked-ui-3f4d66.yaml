@@ -82,3 +82,10 @@
   status: pass
   method: "Read updated catalog-search-index.md:375-405 and rebased docs-authoring.md:115-145 against search-v2-hooks.ts:86-278 and benchmarks-index.tsx:110-205."
   details: "PR #5238 round 4: rebase onto origin/main bac62e3b60, wire omitDisplayMetrics for signed-in connected unrevoked Zero viewers, and clear retainedFacets on Browse and ranked access failures (PRRT_kwDOT8sw5c7Kywis)."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T09:45:20.259703Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:382-412 against search-v2-hooks.ts:115-225 and benchmarks-index.tsx:135-310."
+  details: "PR #5238 round 5: store omittedDisplayMetrics on cached ranked pages so returning to an omitted cached query after Zero disconnects refetches full metrics (PRRT_kwDOT8sw5c7KzKE-), omit speculative withdrawn totals while hasNextPage (PRRT_kwDOT8sw5c7KzUSm), and keep Load more reachable on withdrawn-empty pages (PRRT_kwDOT8sw5c7KzUSq)."

@@ -118,6 +118,7 @@ function useRankedSearchPages<Hit>(
   const requestQuery = useMemo(/** Build client request params from URL state. */ () => toSearchQuery(state), [state]);
   const recoveryRef = useRef<ActiveCursorRecovery>({ keyHash, latestBinding: null, blockedBinding: null });
   const omittedKeyRef = useRef<string | null>(null);
+  const refetchedOmittedRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const [previousKeyHash, setPreviousKeyHash] = useState(keyHash);
   const [resetNoticeKey, setResetNoticeKey] = useState<string | null>(null);
@@ -136,6 +137,7 @@ function useRankedSearchPages<Hit>(
   useEffect(/** Reset O(1) cursor-recovery and omitted-metrics state whenever the active query key changes. */ () => {
     recoveryRef.current = { keyHash, latestBinding: null, blockedBinding: null };
     omittedKeyRef.current = null;
+    refetchedOmittedRef.current = null;
   }, [keyHash]);
 
   useLiveSubjects([enabled && liveSubject.searchV2], queryKey);
@@ -143,7 +145,7 @@ function useRankedSearchPages<Hit>(
   const query = useInfiniteQuery({
     queryKey,
     initialPageParam: null as string | null,
-    queryFn: /** Fetch one ranked page, updating only the active query's O(1) cursor-recovery record. */ async ({
+    queryFn: /** Fetch one ranked page, tagging whether display metrics were omitted and updating active cursor recovery. */ async ({
       pageParam,
       signal,
     }) => {
@@ -159,7 +161,7 @@ function useRankedSearchPages<Hit>(
             recovery.blockedBinding = null;
           }
         }
-        return page;
+        return { ...page, omittedDisplayMetrics: omitDisplayMetrics };
       } catch (error) {
         const recovery = recoveryRef.current;
         if (
@@ -191,12 +193,23 @@ function useRankedSearchPages<Hit>(
 
   const rawFetchNextPage = query.fetchNextPage;
   const rawRefetch = query.refetch;
-  useEffect(/** Refetch full metrics in place when Zero disconnects after an omitted fetch. */ () => {
-    if (enabled && !omitDisplayMetrics && omittedKeyRef.current === keyHash) {
+  const hasOmittedPage = Boolean(
+    query.data?.pages.some(/** Detect any cached page fetched without display metrics. */ (page) => page.omittedDisplayMetrics),
+  );
+  const cachedOmittedToken = hasOmittedPage ? `${keyHash}:${query.dataUpdatedAt}` : null;
+  useEffect(/** Refetch full metrics in place when Zero is unavailable and any cached or in-flight page omitted them. */ () => {
+    if (!enabled || omitDisplayMetrics) return;
+    if (omittedKeyRef.current === keyHash) {
       omittedKeyRef.current = null;
+      if (cachedOmittedToken) refetchedOmittedRef.current = cachedOmittedToken;
+      void rawRefetch();
+      return;
+    }
+    if (cachedOmittedToken && !query.isFetching && !query.error && refetchedOmittedRef.current !== cachedOmittedToken) {
+      refetchedOmittedRef.current = cachedOmittedToken;
       void rawRefetch();
     }
-  }, [enabled, keyHash, omitDisplayMetrics, rawRefetch]);
+  }, [enabled, keyHash, omitDisplayMetrics, cachedOmittedToken, query.isFetching, query.error, rawRefetch]);
   const fetchNextPage = useCallback(/** Clear any prior recovery notice before loading the next page. */ () => {
     setResetNoticeKey((current) => (current === keyHash ? null : current));
     return rawFetchNextPage();
