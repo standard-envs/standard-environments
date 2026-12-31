@@ -68,3 +68,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for member_task and organization_id IS NOT NULL, and read the REST/Zero rule at lines 228-252 against member_task and the updated test; the rest of the note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T03:47:49.026571Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added seat-score storage paragraph against the migration and the agreed RES-1952-S3 parts contract; the rest of the note was not re-read."
+  details: "State that the future payload excludes activity provenance."

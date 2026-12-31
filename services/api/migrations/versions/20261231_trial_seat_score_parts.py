@@ -319,6 +319,8 @@ def capture_sql(
     insert = _mark(each.format(rows=new, seed=source), scopes)
     delete = _mark(each.format(rows=old, seed=source), scopes)
     watched = {
+        # Review: the parts contract excludes provenance; state changes mark both
+        # scopes while provenance stays on the source row.
         "trial_team_members": ("activity_state",),
         # Review: reward value alone changes neither counted selection nor seat scores;
         # complete_grade reads status and dimension, and seat grades hold the scores.
