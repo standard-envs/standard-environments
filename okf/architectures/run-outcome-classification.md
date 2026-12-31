@@ -3244,11 +3244,11 @@ Without member rows, ingest and configuration repair read explicit custom seats 
 retained result. A bare `team-harness` result cannot supply a plan. Ingest checks the run's team
 evidence before deciding whether a regrade or replay has a complete cost.
 
-Ingest, backfill and public scoring check both the grading and agent jobs. A `start_sh`
-key, frozen seat or first agent named `team-harness` on either job rules out a solo
-score even if the result omits its roster. In-place grading alone does not identify a team.
-The agent job is `source_agent_job_id` or, for older retries, the parent trial's job.
-Backfill cannot prove a retry with a missing or self-referencing parent job and no explicit source.
+To admit a solo score, ingest, backfill and public scoring follow each grading job's
+`source_agent_job_id` and retry parent trial to their jobs. A cycle, a retry with neither
+source nor parent job, or any job with a `start_sh` key, frozen seat or first agent named
+`team-harness` rules out a solo score even without a roster. An explicit source survives
+when the replacement owns its parent trial. In-place grading alone does not identify a team.
 `team_scoring` requires Temporal on both jobs. An imported `start_sh` cannot prove a launch.
 Ingest, backfill and the worker use `package_credential_sources` for funding.
 The grading job's selectors take precedence over launcher defaults.

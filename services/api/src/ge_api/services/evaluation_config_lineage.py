@@ -75,24 +75,31 @@ EVALUATION_CREDENTIALS = sa.union(
 
 
 def team_job(job_id: Any) -> sa.Exists:
-    """A package or team on either job cannot claim a solo setup through result.json."""
-    grade, job = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
-    parent = sa.orm.aliased(Trial)
-    source = sa.func.coalesce(grade.source_agent_job_id, parent.job_id)
+    """A solo score requires an intact regrade chain without a package or team."""
+    job, parent = sa.orm.aliased(JobSubmission), sa.orm.aliased(Trial)
     config = job.harbor_job_config
-    return sa.exists(
-        sa.select(1)
-        .select_from(grade)
-        .outerjoin(parent, parent.trial_id == grade.retry_of_trial_id)
-        .join(job, job.job_id.in_((grade.job_id, source)))
-        .where(
-            grade.job_id == job_id,
-            sa.or_(
-                config.has_key(START_SH_KEY),
-                config["agents"][0]["name"].astext == TEAM_HARNESS,
-                sa.exists().where(JobTeamSeat.job_id == job.job_id),
-            ),
-        )
+    team = sa.or_(
+        config.has_key(START_SH_KEY),
+        config["agents"][0]["name"].astext == TEAM_HARNESS,
+        sa.exists().where(JobTeamSeat.job_id == job.job_id),
+    )
+    jobs = sa.select(
+        job.job_id, job.source_agent_job_id, job.retry_of_trial_id, team.label("team")
+    )
+    seed = jobs.where(job.job_id == job_id).correlate(Trial, JobSubmission)
+    walk = seed.cte("scoring_jobs", recursive=True, nesting=True)
+    source, retry = walk.c.source_agent_job_id, walk.c.retry_of_trial_id
+    # A replacement can own the original trial. Follow its explicit source then.
+    replaced = sa.case((source.is_not(None), walk.c.job_id))
+    prior = sa.func.nullif(parent.job_id, replaced)
+    walk = walk.union_all(
+        jobs.select_from(walk)
+        .outerjoin(parent, parent.trial_id == retry)
+        .outerjoin(job, job.job_id.in_((source, prior)))
+        .where(sa.or_(source.is_not(None), retry.is_not(None)))
+    ).suffix_with("CYCLE job_id SET cycled USING visited")
+    return sa.exists().where(
+        sa.or_(walk.c.team, walk.c.job_id.is_(None), sa.literal_column("cycled"))
     )
 
 
@@ -159,8 +166,10 @@ async def package_credential_sources(
                 )
             )
         )
-        for job_id, key, kind, provider in rows.all():
-            kinds[job_id, key] = kind if provider in model_providers else None
+        kinds = {
+            (job_id, key): kind if provider in model_providers else None
+            for job_id, key, kind, provider in rows.all()
+        }
     sources = {}
     for job_id, keys in picks.items():
         if keys - kinds.keys():

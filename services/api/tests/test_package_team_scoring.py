@@ -725,3 +725,46 @@ async def test_backfill_rejects_historical_solo_package_score(
     """An old solo stamp cannot establish public proof for a package."""
     row = await _project(monkeypatch, "backfill", "solo-package-historical")
     assert row["evaluation_config"]["judge"].get("team_public") is False
+
+
+async def test_round_completion_counts_one_judge_across_team_admission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mixed admission must not displace the round's most-used replay judge."""
+    from ge_api.services import round_completion
+    from ge_api.services.dataset_leaderboard import progress_configuration
+
+    result = await _project(monkeypatch, "job", "platform-proxy")
+    document = result["evaluation_config"]
+    judge = document["judge"]
+    other = {**judge, "model": "other-judge"}
+    shared = await _project(monkeypatch, "job", "platform-shared")
+    assert shared["evaluation_config_digest"] == result["evaluation_config_digest"]
+    private = shared["evaluation_config"]["judge"]
+    assert private["team_public"] is False
+    entries = [other, other, private, judge, private]
+    rows = Rows(
+        [
+            (
+                {**document, "judge": entry},
+                result["evaluation_config_digest"],
+                CredentialSource.BYO_API_KEY,
+                FINISHED,
+                "owner",
+                "Owner",
+            )
+            for entry in entries
+        ]
+    )
+    session = AsyncMock()
+    session.execute.return_value = rows
+    stats = await round_completion._round_trials(session, [uuid4() for _ in rows])
+    progress = progress_configuration(
+        stats.document, stats.digest, stats.judges, stats.credential_sources, levels=[]
+    )
+    assert [(item.model, item.trial_count) for item in progress.judges] == [
+        (judge["model"], 3),
+        ("other-judge", 2),
+    ]
+    assert all("team_public" not in share["judge"] for share in stats.judges)
+    assert judge["team_public"] is True

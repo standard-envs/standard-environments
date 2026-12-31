@@ -185,6 +185,23 @@ def test_team_grant_filters_rounds_without_dropping_regrade_roots(
         assert "custom_benchmarks.visibility = 'public'" in clause
 
 
+def test_solo_admission_follows_regrades_past_the_first_source() -> None:
+    """Follow stored source and parent-only links at each hop."""
+    from ge_api.services.evaluation_config_lineage import team_job
+
+    for table in (Trial, JobSubmission):
+        sql = _compile(sa.select(table.job_id, team_job(table.job_id)))
+        assert "WITH RECURSIVE" in sql
+        seed, step = sql.split(" UNION ", 1)
+        assert f".job_id = {table.__tablename__}.job_id" in seed
+        joins, verdict = step.rsplit("WHERE", 1)
+        links = joins.split("FROM scoring_jobs", 1)[1].split("WHERE", 1)[0]
+        assert "scoring_jobs.retry_of_trial_id" in links
+        assert "scoring_jobs.source_agent_job_id" in links
+        assert "CYCLE job_id" in joins
+        assert "cycled" in verdict and "job_id IS NULL" in verdict
+
+
 def test_empty_lineup_and_blank_seat_names_do_not_establish_a_team() -> None:
     """SQL must respect Python's JSON truth values and Unicode whitespace."""
     from ge_api.services.reward_rules import reward_agent_name

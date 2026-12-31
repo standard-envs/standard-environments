@@ -274,3 +274,9 @@
   kind: reread
   status: pass
   method: "Compared the edited team scoring section and Runs guide with team_job, both ingest paths, backfill source and roster selection, team_scoring, evaluate_configuration, public_team_score, task_run_totals, calculate_runs and familyTotals. Checked owner-only imports in task_history. Did not reread unrelated sections."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T11:18:01.456967Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited solo admission paragraph against team_job, ingest, backfill and public_team_score and the judge grouping sentence against _round_trials, shown_judge, public_judge and _round_judge. Other sections not reread."

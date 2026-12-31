@@ -1508,7 +1508,7 @@ async def _round_trials(session: AsyncSession, trial_ids: list[UUID]) -> _RoundT
         )
     ).all()
     judges = Counter(
-        json.dumps(config["judge"], sort_keys=True)
+        json.dumps(shown_judge(config["judge"]), sort_keys=True)
         for config, *_ in rows
         if isinstance(config.get("judge"), dict)
     )
