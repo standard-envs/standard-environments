@@ -30,6 +30,7 @@ def _tables() -> dict[str, list[list[int]]]:
     expansions: list[list[int]] = []
     cased: list[list[int]] = []
     ignorable: list[list[int]] = []
+    alphanumeric: list[list[int]] = []
     for point in chain(range(0xD800), range(0xE000, sys.maxunicode + 1)):
         char = chr(point)
         tokens = search_tokens(char)
@@ -40,6 +41,9 @@ def _tables() -> dict[str, list[list[int]]]:
                 _extend(lower, point, ord(tokens[0]) - point)
             else:
                 expansions.append([point, *map(ord, tokens[0])])
+
+        if char.isalnum():
+            _extend(alphanumeric, point)
 
         # A final sigma needs a cased predecessor. An ignored character lets
         # the earlier A supply that predecessor, while a boundary blocks it.
@@ -53,6 +57,7 @@ def _tables() -> dict[str, list[list[int]]]:
         "expansions": expansions,
         "cased": cased,
         "ignorable": ignorable,
+        "alphanumeric": alphanumeric,
     }
 
 
@@ -102,6 +107,11 @@ function lookup(rows: number[][], point: number): number[] | undefined {
 /** Whether a single character separates tokens, including NUL. */
 export function isSearchSeparator(character: string): boolean {
   return character.length > 0 && !!lookup(rule.separators, character.codePointAt(0)!);
+}
+
+/** Whether one character is a letter or number to Python's `str.isalnum`. */
+export function isAlphanumeric(character: string): boolean {
+  return character.length > 0 && !!lookup(rule.alphanumeric, character.codePointAt(0)!);
 }
 
 /** Skip ignorable neighbors in the original input, before any expansion. */

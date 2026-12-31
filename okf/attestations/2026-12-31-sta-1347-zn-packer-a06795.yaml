@@ -1,0 +1,33 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1347-zn-packer"
+  at: "2026-12-31T15:39:59.498993Z"
+  kind: reread
+  status: pass
+  method: "Read 'Generated word rule', 'Ranking a Search v2 page' and 'Search v2 projection registry', and the new 'Packed rows for ranking over Zero' section against zero_search_codec.py, zero-search-codec.ts and generate_search_words.py. The other sections were not re-read."
+  details: "STA-1347 adds the packed row format, its scores and browser ranking, and the generated alphanumeric table. Nothing writes or reads the rows yet."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1347-zn-packer"
+  at: "2026-12-31T15:40:00.990717Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for search-words, pinnedLower and splitSearchWords and read the paragraph on the generated separator table. It still holds, because this change only adds isAlphanumeric. The rest was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1347-zn-packer"
+  at: "2026-12-31T15:41:42.036463Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog search and read the lines that name the catalog index. They describe the v1 index, which this change does not touch. The rest was not read."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1347-zn-packer"
+  at: "2026-12-31T15:47:53.094572Z"
+  kind: reread
+  status: pass
+  method: "Re-read the final 'Packed rows for ranking over Zero' section line by line against zero_search_codec.py, zero-search-codec.ts and search_v2_query.py. The other sections were not re-read this time."
+  details: "Corrected where rarity is applied and listed the differences from Search v2."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1347-zn-packer"
+  at: "2026-12-31T16:31:59.989469Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Packed rows for ranking over Zero' against zero_search_codec.py and zero-search-codec.ts. Other sections were not re-read."
+  details: "Adds the shared axis and drops superseded keyed tasks."
