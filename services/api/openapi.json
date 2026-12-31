@@ -3259,6 +3259,95 @@
         "title": "BenchmarkDeletionRead",
         "type": "object"
       },
+      "BenchmarkEmpiricalMetrics": {
+        "description": "Audience-scoped empirical metrics and coverage for one canonical publication.",
+        "properties": {
+          "difficulty_band": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty Band"
+          },
+          "mean_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Score"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "scored_task_count": {
+            "default": 0,
+            "title": "Scored Task Count",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "internal_ge",
+              "public_leaderboard",
+              "blended"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "strongest_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strongest Score"
+          },
+          "total_task_count": {
+            "default": 0,
+            "title": "Total Task Count",
+            "type": "integer"
+          },
+          "typical_runtime_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typical Runtime Sec"
+          },
+          "weakest_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weakest Score"
+          }
+        },
+        "required": [
+          "source",
+          "model_count"
+        ],
+        "title": "BenchmarkEmpiricalMetrics",
+        "type": "object"
+      },
       "BenchmarkHit": {
         "description": "One current publication and the visible membership behind its rank.",
         "properties": {
@@ -3266,6 +3355,16 @@
             "format": "uuid",
             "title": "Dataset Id",
             "type": "string"
+          },
+          "empirical_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BenchmarkEmpiricalMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "matching_task_count": {
             "title": "Matching Task Count",
@@ -34305,6 +34404,85 @@
         "title": "TaskDiagnosticsRead",
         "type": "object"
       },
+      "TaskEmpiricalMetrics": {
+        "description": "Audience-scoped empirical scores and runtime for one exact task version.",
+        "properties": {
+          "difficulty_band": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty Band"
+          },
+          "mean_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Score"
+          },
+          "model_count": {
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "internal_ge",
+              "public_leaderboard",
+              "blended"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "strongest_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strongest Score"
+          },
+          "typical_runtime_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typical Runtime Sec"
+          },
+          "weakest_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weakest Score"
+          }
+        },
+        "required": [
+          "source",
+          "model_count"
+        ],
+        "title": "TaskEmpiricalMetrics",
+        "type": "object"
+      },
       "TaskFacetField": {
         "description": "Which task columns may be tallied by `GET /tasks/facets`.\n\nA closed enum rather than a free-text column name. The value reaches a\n`GROUP BY`, so accepting an arbitrary string would be both an injection\nsurface and an enumeration one -- a caller could tally `contributor_id` and\nread off the shape of everyone's estate from the counts alone.\n\nBoth members are already `?`-filterable on `GET /tasks` and both are\nlow-cardinality, which is what makes a facet chip useful: the tally is the\nindex, and clicking a value hands it straight back as a filter.",
         "enum": [
@@ -34432,8 +34610,73 @@
       "TaskHit": {
         "description": "An exact task version with its viewer's measured runtime.",
         "properties": {
+          "apps": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Id"
+          },
+          "benchmark_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Name"
+          },
+          "declared_difficulty": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Difficulty"
+          },
           "digest": {
             "title": "Digest",
+            "type": "string"
+          },
+          "empirical_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskEmpiricalMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mcps": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mcps",
+            "type": "array"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
             "type": "string"
           },
           "reason": {
@@ -34457,6 +34700,17 @@
             "format": "uuid",
             "title": "Task Id",
             "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
         "required": [
@@ -64524,6 +64778,19 @@
           },
           {
             "in": "query",
+            "name": "empirical_difficulty",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Empirical Difficulty",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
             "name": "min_runtime_sec",
             "required": false,
             "schema": {
@@ -64719,6 +64986,19 @@
                 "type": "string"
               },
               "title": "Difficulty",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "empirical_difficulty",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Empirical Difficulty",
               "type": "array"
             }
           },

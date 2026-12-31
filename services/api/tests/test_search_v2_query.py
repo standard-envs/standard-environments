@@ -121,12 +121,36 @@ async def _pair(
         await holder.close()
 
 
+def _metric(
+    subject: SimpleNamespace | BenchmarkSearchDoc,
+    band: str | None,
+    seconds: float | None,
+) -> SimpleNamespace:
+    """Return a scored or timing-only row with the loader's selected columns."""
+    if isinstance(subject, BenchmarkSearchDoc):
+        row = SimpleNamespace(
+            dataset_id=subject.dataset_id,
+            scored_task_count=int(band is not None),
+            total_task_count=1,
+        )
+    else:
+        row = SimpleNamespace(task_id=subject.task_id, digest=subject.digest)
+    mean = {"easy": 0.8, "medium": 0.5, "hard": 0.2}.get(band or "")
+    row.source = "internal_ge"
+    row.model_count = 2 if band else 0
+    row.strongest_score = row.weakest_score = row.mean_score = mean
+    row.difficulty_band = band
+    row.typical_runtime_sec = seconds
+    return row
+
+
 def _sessions(
     parents: tuple[BenchmarkSearchDoc, ...],
     rows: list[SimpleNamespace],
     edges: list[tuple[int, int]],
     access: int = 3,
     medians: dict[int, float] | None = None,
+    metrics: dict[str, list[SimpleNamespace]] | None = None,
 ) -> MagicMock:
     """Supply live publication IDs, exact visible pins and authorized task records."""
     sessions = MagicMock()
@@ -160,6 +184,33 @@ def _sessions(
             result.tuples.return_value.all.return_value = [
                 (parent, sum(parent in pins for pins in memberships.values()))
                 for parent in _uuid_arrays(statement)[0]
+            ]
+        elif "typical_runtime_sec" in columns:
+            audience = statement.compile().params["audience_1"]
+            ids = _uuid_arrays(statement)[0]
+            key = "dataset_id" if "dataset_id" in columns else "task_id"
+            result.all.return_value = [
+                row
+                for row in (metrics or {}).get(audience, [])
+                if getattr(row, key, None) in ids
+            ]
+        elif "benchmark_name" in columns:
+            ids = _uuid_arrays(statement)[0]
+            scope = {
+                v for v in statement.compile().params.values() if isinstance(v, UUID)
+            }
+            result.all.return_value = [
+                SimpleNamespace(
+                    task_id=row.task_id,
+                    task_digest=row.digest,
+                    dataset_id=parent.dataset_id,
+                    ordinal=ordinal,
+                    benchmark_name=parent.name,
+                )
+                for parent in sorted(parents, key=lambda p: p.dataset_id)
+                if not scope or parent.dataset_id in scope
+                for ordinal, row in enumerate(rows)
+                if row.task_id in ids and parent.dataset_id in memberships[row.task_id]
             ]
         elif "document" in columns:
             ids = _uuid_arrays(statement)[0]
@@ -307,6 +358,7 @@ async def test_buckets_equal_new_axis_totals(
             "domains": {"finance_accounting": 1},
             "capabilities": {"tool_api_use": 1},
             "difficulty": {"easy": 1},
+            "empirical_difficulty": {},
             "runtime": {10.0: 1},
         }
         for axis, buckets in page.facets.items():
@@ -557,6 +609,67 @@ async def test_viewer_only_tasks_and_empty_text_filters(tmp_path: Path) -> None:
         assert (
             await read(replace(query, q="draft", apps=("calendar",)), rows)
         ).total == 0
+
+
+@pytest.mark.parametrize("surface", list(SearchSurface))
+async def test_empirical_member_buckets(tmp_path: Path, surface: SearchSurface) -> None:
+    """Count distinct hits and require declared and observed bands on one member."""
+    parents = (_parent(1, "first"), _parent(2, "second"))
+    rows = [
+        _row(10, "mail", difficulty="easy"),
+        _row(11, "mail", difficulty="hard"),
+        _row(12, "mail", difficulty="easy"),
+        _row(13, "mail", declared_agent_timeout_sec=20),
+    ]
+    edges = [(1, 0), (1, 1), (2, 2), (2, 3)]
+    stale = _metric(rows[3], "easy", 20)
+    stale.digest = f"sha256:{99:064x}"
+    metrics = {
+        "public": [
+            _metric(rows[0], "hard", 20),
+            _metric(rows[1], "hard", None),
+            _metric(rows[2], None, 20),
+            stale,
+        ]
+    }
+    async with _pair(tmp_path, parents, rows, edges) as holder:
+
+        async def read(**filters: Any) -> SearchV2Page:
+            """Force pagination while matching against exact task versions."""
+            return await query_search_v2(
+                holder,
+                _sessions(
+                    parents, rows, edges, medians={10: 5, 11: 9}, metrics=metrics
+                ),
+                SearchV2Query(surface, q="mail", **filters),
+                principal=None,
+                limit=1,
+                signing_key=b"synthetic",
+            )
+
+        page = await read()
+        count = 1 if surface is SearchSurface.BENCHMARK else 2
+        assert page.facets.get("empirical_difficulty") == {"hard": count}
+        assert page.facets["runtime"] == {20: 2, 9: 1}
+        assert (await read(empirical_difficulty=("hard",))).total == count
+        assert (await read(empirical_difficulty=("easy",))).total == 0
+        assert (await read(min_runtime_sec=20, max_runtime_sec=20)).total == 2
+        assert (await read(min_runtime_sec=9, max_runtime_sec=9)).total == 1
+        assert (await read(max_runtime_sec=5)).total == 0
+        joint = await read(difficulty=("easy",), empirical_difficulty=("hard",))
+        assert joint.total == 1
+        assert joint.facets["runtime"] == {20: 1}
+        hit = joint.items[0]
+        if isinstance(hit, BenchmarkHit):
+            assert hit.matching_task_count == 1
+            assert hit.empirical_metrics is None
+        else:
+            assert hit.task_id.int == 10
+            assert hit.runtime and hit.runtime.median_seconds == 5
+            assert (
+                hit.empirical_metrics
+                and hit.empirical_metrics.typical_runtime_sec == 20
+            )
 
 
 async def test_direct_score_then_share_then_best_member(tmp_path: Path) -> None:
