@@ -1,0 +1,98 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:17.698584Z"
+  kind: reread
+  status: pass
+  method: "Read the new three-step apply paragraph and the CLI-run paragraphs around it (lines 615 to 680) against apply_cli_run_import, _store_planned_evidence, _store_artifacts, _attach_artifacts, _write_cli_run_import and _plan in cli_run_import.py, apply_dataset in cli.py, estimate_retained_cost in retained_metrics.py and GcsStorage._upload_file. The rest of the note was not re-read."
+  details: "STA-1926: cli-runs uploads a dataset's evidence with no database session open, between a read-only plan and one write transaction."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:19.359762Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI-run lock-order, convergence and snapshot paragraphs (lines 1396 to 1436) and the protected projection section against _write_cli_run_import, _attach_artifacts and store_cli_trial_artifacts. The locks are still taken before projection inside the per-dataset write transaction, and provenance is written in it. No text changed. The rest of the note was not re-read."
+  details: "STA-1926: evidence uploads moved ahead of that transaction."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/runbooks/incident-response.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:47:20.857366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, CLI run import, _ensure_user, apply_dataset, session_scope and artifact_error, and read the matching passages: none states when evidence is uploaded relative to the database transaction. The rest was not read."
+  details: "STA-1926 changed only the cli-runs apply path in cli.py."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-1926-cli-runs-tx-upload"
+  at: "2026-12-31T09:48:00.050898Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-runs, cli_run, CLI import, artifact_error and links to dataset-loading-pipeline: the one claim is that imported rows are external and get no workflow, which this change leaves alone. The rest was not read."
+  details: "STA-1926 changed dataset-loading-pipeline.md, which this depends on."
