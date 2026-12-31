@@ -122,6 +122,10 @@ class MappedRows(list[Any]):
         """The same rows, stored as mappings."""
         return list(self)
 
+    def all(self) -> list[Any]:
+        """Every row."""
+        return list(self)
+
 
 ROOT, ROOT_JOB = uuid4(), uuid4()
 
@@ -138,11 +142,14 @@ def _scope(*trials: Any, markers: tuple[Any, ...] = ()) -> Any:
     return scores.SeatScoreScope(markers, frozenset({ROOT}), trials, jobs)
 
 
-def _graded(*trials: UUID, stored: list[Any] | None = None) -> Replies:
-    """A session where ROOT has one used seat and each of *trials* scored it 0.5."""
+def _graded(
+    *trials: UUID, stored: list[Any] | None = None, status: str = "ok"
+) -> Replies:
+    """A session where ROOT has one used seat and each of *trials* scored it 0.5 in a
+    report of *status*."""
     return Replies(
         trial_team_members=[(ROOT, "lead", "used")],
-        trial_seat_grade_reports=[(t, "ok", "lead", 0.5, False) for t in trials],
+        trial_seat_grade_reports=[(t, status, "lead", 0.5, False) for t in trials],
         trial_seat_score_parts=stored or [],
     )
 
@@ -168,6 +175,10 @@ async def test_a_pass_reads_its_markers_before_any_source_and_deletes_only_those
     await scores.store_seat_scores(session, scope)  # type: ignore[arg-type]
     deleted = session.wrote("DELETE", "FROM trial_seat_score_pending")
     assert [list(row.values()) for row in deleted] == [[[ROOT_JOB], ["counted"], [7]]]
+    matched = ", ".join(
+        f"trial_seat_score_pending.{column}" for column in ("job_id", "scope", "ask_id")
+    )
+    assert f"WHERE ({matched}) IN" in session.ran[-1][0]
 
 
 async def test_a_replacing_grade_fills_the_overlay_with_its_own_job_and_purge() -> None:
@@ -218,17 +229,118 @@ async def test_a_root_with_no_trials_left_loses_its_parts() -> None:
     assert [list(row.values()) for row in deleted] == [[[ROOT], ["activity"]]]
 
 
-@pytest.mark.parametrize("column", ["root_job_id", "grade_job_id", "subject_job_id"])
-async def test_a_write_to_any_job_a_part_names_rebuilds_the_root_it_is_under(
-    column,
+def _sql(statement: sa.ClauseElement) -> str:
+    """One statement on one line, as PostgreSQL reads it, with its values in place."""
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    return " ".join(str(compiled).split())
+
+
+#: The clause that keeps team trials alone.
+HAS_TEAM = (
+    "(EXISTS (SELECT * FROM trial_team_members "
+    "WHERE trial_team_members.trial_id = trials.trial_id))"
+)
+
+
+def test_a_write_reaches_the_roots_of_its_trials_and_of_the_parts_stored_from_it() -> (
+    None
+):
+    """A job's team trials, its regrades and the trials they regrade; and by the stored
+    part alone, the old root of a regrade that moved or a trial that left its job."""
+    asked = f"= ANY (ARRAY['{ROOT_JOB}'])"
+    part = "trial_seat_score_parts"
+    assert _sql(scores._touched([ROOT_JOB])).split(" UNION ") == [
+        f"SELECT trials.trial_id FROM trials WHERE trials.job_id {asked} "
+        f"AND {HAS_TEAM}",
+        "SELECT trials.trial_id FROM trials "
+        "JOIN job_submissions ON job_submissions.job_id = trials.job_id "
+        f"WHERE trials.job_id {asked} "
+        "AND job_submissions.retry_of_trial_id IS NOT NULL",
+        "SELECT job_submissions.retry_of_trial_id FROM job_submissions "
+        f"WHERE job_submissions.job_id {asked} "
+        "AND job_submissions.retry_of_trial_id IS NOT NULL",
+        *(
+            f"SELECT {part}.root_trial_id FROM {part} WHERE {part}.{column} {asked}"
+            for column in ("root_job_id", "grade_job_id", "subject_job_id")
+        ),
+    ]
+
+
+def test_a_lineage_starts_at_a_team_root_and_counts_no_deeper_regrade(
+    monkeypatch,
 ) -> None:
-    """A regrade moved to another root, or a trial that left its job, is found under the
-    old root by the part stored there alone."""
-    session = Replies()
-    await scores.seat_score_scope(session, {ROOT_JOB})  # type: ignore[arg-type]
-    (touched,) = [sql for sql, _values in session.ran if " UNION " in sql]
-    roots = touched.partition("SELECT trial_seat_score_parts.root_trial_id")
-    assert f"WHERE trial_seat_score_parts.{column} = ANY" in roots[2]
+    """Every regrade below a root with a job and seats is read, and the Grades rule
+    picks the counted one from the root and its direct regrades."""
+    monkeypatch.setattr(
+        scores, "counted_grade", lambda _trial: sa.literal_column("the_grades_rule")
+    )
+    assert _sql(scores._lineage([ROOT])) == (
+        "WITH RECURSIVE below(trial_id, root_id) AS ("
+        "SELECT trials.trial_id AS trial_id, trials.trial_id AS root_id FROM trials "
+        f"WHERE trials.trial_id = ANY (ARRAY['{ROOT}']) "
+        f"AND trials.job_id IS NOT NULL AND {HAS_TEAM} "
+        "UNION SELECT trials_1.trial_id AS trial_id, below.root_id AS root_id "
+        "FROM trials AS trials_1 JOIN job_submissions AS job_submissions_1 "
+        "ON job_submissions_1.job_id = trials_1.job_id "
+        "JOIN below ON below.trial_id = job_submissions_1.retry_of_trial_id) "
+        "SELECT below.root_id, trials.trial_id, trials.job_id, "
+        "job_submissions.purged_at IS NOT NULL AS purged, "
+        "(trials.trial_id = below.root_id "
+        "OR job_submissions.retry_of_trial_id = below.root_id) "
+        "AND the_grades_rule AS counted "
+        "FROM below JOIN trials ON trials.trial_id = below.trial_id "
+        "LEFT OUTER JOIN job_submissions ON job_submissions.job_id = trials.job_id"
+    )
+
+
+async def test_a_regrade_brings_its_root_and_both_jobs_into_the_pass(
+    monkeypatch,
+) -> None:
+    """The lineage is read from the root alone. A loop has no root, so it gets no rows,
+    and stays in the scope only to lose the parts it had."""
+    regrade, regrade_job, loop = uuid4(), uuid4(), uuid4()
+
+    async def resolved(*_args: Any, check_source: bool) -> dict[UUID, Any]:
+        """The regrade's root, and a loop."""
+        assert check_source is False
+        return {
+            regrade: SimpleNamespace(
+                trial=SimpleNamespace(trial_id=ROOT), cyclic=False
+            ),
+            loop: SimpleNamespace(trial=SimpleNamespace(trial_id=loop), cyclic=True),
+        }
+
+    monkeypatch.setattr(scores, "resolve_regrade_roots", resolved)
+    rows = (_trial(ROOT, ROOT_JOB), _trial(regrade, regrade_job))
+    session = Replies(touched=[regrade, loop], trials=list(rows))
+    scope = await scores.seat_score_scope(session, {regrade_job})  # type: ignore[arg-type]
+    (lineage,) = [
+        values for sql, values in session.ran if sql.startswith("WITH RECURSIVE")
+    ]
+    assert [ROOT] in lineage.values()
+    assert scope.roots == {ROOT, regrade, loop}
+    assert scope.trials == rows
+    assert scope.jobs == {ROOT_JOB, regrade_job}
+
+
+async def test_a_purged_root_says_so_on_each_part_and_a_bad_report_scores_no_seat() -> (
+    None
+):
+    """Zero closes a part by the purge flags stored on it, and a report that is not ok
+    adds no score."""
+    regrade = uuid4()
+    root = _trial(ROOT, ROOT_JOB, purged=True, counted=True)
+    scope = _scope(root, _trial(regrade, uuid4()))
+    parts = await _stored(_graded(ROOT), scope)
+    assert {name: part["root_purged"] for name, part in parts.items()} == {
+        (ROOT, "activity"): True,
+        (ROOT, "counted"): True,
+        (regrade, "root_link"): True,
+    }
+    unread = await _stored(_graded(ROOT, status="unavailable"), scope)
+    assert set(unread) == {(ROOT, "activity"), (regrade, "root_link")}
 
 
 async def test_a_part_that_did_not_change_is_not_written_again() -> None:

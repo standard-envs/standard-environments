@@ -42,13 +42,18 @@ function count(value: number | null): string {
   return value === null ? "—" : value.toLocaleString("en-US");
 }
 
-/** A seat's own score, "not used" for one that did no work, or a dash; a grader that disagrees with the run is marked. */
+/** "Not used" for a seat that did no work, else its own score, else a dash. */
+function seatVerdict(seat: SeatScore | undefined) {
+  if (seat?.notUsed) return <Chip tone="neutral">not used</Chip>;
+  if (seat?.score !== undefined) return <span className="font-mono">{seat.score.toFixed(2)}</span>;
+  return <span aria-label="Ungraded" className="text-muted">—</span>;
+}
+
+/** What a seat shows as its score, with a mark when the grader disagrees with the run. */
 function SeatScoreValue({ seat }: { seat: SeatScore | undefined }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      {seat?.notUsed ? <Chip tone="neutral">not used</Chip>
-        : seat?.score !== undefined ? <span className="font-mono">{seat.score.toFixed(2)}</span>
-        : <span aria-label="Ungraded" className="text-muted">—</span>}
+      {seatVerdict(seat)}
       {seat?.conflict ? <Chip tone="warn">conflict</Chip> : null}
     </span>
   );
