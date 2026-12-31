@@ -74,6 +74,7 @@ _CURRENT = """NOT EXISTS (
 )"""
 _PUBLICATIONS = f"""JOIN canonical_dataset_publications p USING (dataset_id)
     WHERE {_CURRENT}"""
+_CURRENT_DATASETS = f"SELECT p.dataset_id FROM changed {_PUBLICATIONS}"
 _MEMBERS = "SELECT DISTINCT dataset_id FROM changed"
 _NAMED = f"""{_MEMBERS}
     UNION SELECT p.dataset_id FROM canonical_dataset_publications p
@@ -81,6 +82,7 @@ _NAMED = f"""{_MEMBERS}
 _TASK_DATASETS = f"""SELECT DISTINCT m.dataset_id FROM {{source}} c
     JOIN canonical_dataset_tasks m ON m.task_id = c.task_id{{digest}}
     {_PUBLICATIONS}"""
+# The Cloud Run writer will refresh keyed rows outside current publications.
 _TASKS = _TASK_DATASETS.format(source="changed", digest="")
 _VERSIONS = _TASK_DATASETS.format(
     source="changed", digest=" AND m.task_digest = c.digest"
@@ -113,6 +115,7 @@ class _Route(NamedTuple):
 
 
 _ROUTES = {
+    "datasets": _Route("dataset_id org description", _CURRENT_DATASETS),
     "canonical_dataset_publications": _Route(
         "dataset_id name version created_at is_current source_published_at "
         "source_published_at_kind source_published_at_source "
@@ -129,7 +132,7 @@ _ROUTES = {
     ),
     "benchmark_search_metrics": _Route(
         f"dataset_id {_METRICS} scored_task_count total_task_count",
-        f"SELECT p.dataset_id FROM changed {_PUBLICATIONS}",
+        _CURRENT_DATASETS,
         "audience = 'public'",
     ),
     "task_taxonomy_assignments": _Route(

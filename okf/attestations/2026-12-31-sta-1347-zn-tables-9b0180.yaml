@@ -40,3 +40,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for db/tables/__init__.py and the five new table names. The shared module diff exports search ORM classes. Other note text was outside this check."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T15:56:53.548452Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset text invalidation sentence against the new datasets route, its current-publication join and the old/new field comparison. The rest of the note is outside this reread."

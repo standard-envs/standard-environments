@@ -1,10 +1,17 @@
 """Schema contracts for the ranked search projections and their durable marks."""
 
+import re
+from io import StringIO
+
 import pytest
 import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.util import load_python_file
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import Base
+from ge_api.testing import API_ROOT
 
 
 @pytest.mark.parametrize(
@@ -61,3 +68,30 @@ def test_ranked_search_payloads_and_cascades_follow_source_identity() -> None:
     assert not stale.foreign_keys
     assert stale.c.mark_id.identity is not None
     assert stale.c.mark_id.identity.always
+
+
+def test_dataset_text_edits_have_a_publication_stale_trigger() -> None:
+    """The metadata source of direct benchmark words must request a rebuild."""
+    migration = load_python_file(
+        str(API_ROOT / "migrations/versions"), "20261231_benchmark_search_tables.py"
+    )
+    output = StringIO()
+    context = MigrationContext.configure(
+        dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output}
+    )
+    with Operations.context(context):
+        migration.upgrade()
+    ddl = output.getvalue()
+    assert re.search(
+        r"AFTER UPDATE ON datasets\s+REFERENCING OLD TABLE AS old_rows "
+        r"NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION "
+        r"mark_benchmark_search_datasets\(\)",
+        ddl,
+    )
+    handler = ddl.split("CREATE FUNCTION mark_benchmark_search_datasets()", 1)[1]
+    assert (
+        "SELECT dataset_id, org, description FROM old_rows" in handler.split("$$;")[0]
+    )
+    assert (
+        "SELECT dataset_id, org, description FROM new_rows" in handler.split("$$;")[0]
+    )
