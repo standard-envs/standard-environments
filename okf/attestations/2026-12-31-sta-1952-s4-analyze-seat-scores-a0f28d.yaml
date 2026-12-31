@@ -89,3 +89,10 @@
   status: pass
   method: "Verified edited lines 2195-2235 (Stored as parts) and 2800-2840 (Workflow views) of analyze-board.md against freshly read seat_grade_resolution.py:1-203, analyze_queries.py:640-1060, analyze_team.py:35-360,670-745, analyze_stats.py:1315-1345,3045-3140, analyze-team.ts:1-209, team-actor-metrics.tsx:1-100, team-member-breakdown.tsx:1-161, and team-role-viability.tsx:1-105. Other sections of analyze-board.md (including lines 1-800) were read for context only and not re-verified against code."
   details: "Documented counted-grade seat-score joins, 5 coverage counts, TEAM_SEAT_SCORES backfill marker, and Member Breakdown / By Role Seat score cells."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1952-s4-analyze-seat-scores"
+  at: "2026-12-31T03:30:36.407274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/analyze.json and test_docs_seed_content.py changed; searched docs-authoring.md with rg for analyze.json, seat_score, Seat score, and analyze-team (0 matches); rest of note not re-read."
+  details: "Updated Analyze in-app guide seat-score documentation only; no change to docs authoring pipeline or targets."
