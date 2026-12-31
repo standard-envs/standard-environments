@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1347-zn-worked-view"
+  at: "2026-12-31T18:36:54.450277Z"
+  kind: reread
+  status: pass
+  method: "Read the new trial_agent_worked paragraph and the sentinel paragraph above it against migration 20261231_trial_agent_worked.py and trial_policy.agent_worked_sql. A PG 18.7 scratch run compared the view with the SQL and Python rules over 19 cases and showed a login holding only the view refused trials.harbor_payload. The rest of the note was not reread."
+  details: "Added the paragraph on the public.trial_agent_worked view."
