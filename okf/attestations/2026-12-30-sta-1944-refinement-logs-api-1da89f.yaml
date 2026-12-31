@@ -54,3 +54,17 @@
   status: pass
   method: "Reread the revised Logs status paragraphs against read_logs, _refusal_body and _records in refinement_service.py, the Tasks guide block, and the service refusal handlers at trace-to-skill 5f672bf35c71. Unrelated sections were outside this review."
   details: "Use the paired upstream error code and status for known Logs refusals. Other failures use the app 503 response."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-31T00:38:55.307841Z"
+  kind: reread
+  status: pass
+  method: "Reread the revised Logs paragraphs against _LogsDocument, _LogProgress, _LogActivity, _LogBatch, _logs_records and read_logs in refinement_service.py, the Hub guide block and the Logs contract at trace-to-skill 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Validate the required build and plan records and optional Batch field types in format 1. Use 503 for a malformed document and retain added fields."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1944-refinement-logs-api"
+  at: "2026-12-31T00:38:55.307841Z"
+  kind: reread
+  status: pass
+  method: "Reread the revised Logs paragraphs against _LogsDocument, _LogProgress, _LogActivity, _LogBatch, _logs_records and read_logs in refinement_service.py, the Hub guide block and the Logs contract at trace-to-skill 5f672bf35c71. Unrelated sections were outside this review."
+  details: "Validate the required build and plan records and optional Batch field types in format 1. Use 503 for a malformed document and retain added fields."

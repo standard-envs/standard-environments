@@ -172,6 +172,80 @@ async def test_non_contract_refusals_are_service_failures(
     assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
 
 
+@pytest.mark.parametrize(
+    "document",
+    [
+        {},
+        {"detail": "internal details"},
+        {**DOCUMENT, "format": 2},
+        {**DOCUMENT, "format": True},
+        {"format": 1, "refinement_logs": {"progress": []}},
+        {"format": 1, "refinement_logs": {"progress": {}, "activity": []}},
+        {
+            "format": 1,
+            "refinement_logs": {
+                "progress": [{"phase": "plan", "text": "Agent started"}],
+                "activity": [],
+            },
+        },
+        {
+            "format": 1,
+            "refinement_logs": {
+                "progress": [],
+                "activity": [{"phase": "build", "text": 42}],
+            },
+        },
+        {
+            "format": 1,
+            "refinement_logs": {
+                "progress": [],
+                "activity": [],
+                "batch": {"state": "RUNNING", "timestamps": [AT]},
+            },
+        },
+    ],
+    ids=[
+        "empty object",
+        "detail envelope",
+        "wrong format",
+        "boolean format",
+        "missing activity",
+        "non-array progress",
+        "progress without time",
+        "non-text activity",
+        "batch timestamps list",
+    ],
+)
+async def test_malformed_success_is_a_service_failure(
+    logs_world: World, document: dict[str, object]
+) -> None:
+    """A successful HTTP status still requires a Logs document."""
+    logs_world.answer = lambda _request: httpx.Response(200, json=document)
+    answer = await logs_world.get(OWNER, PATH, params={"round_id": ROUND})
+    assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
+
+
+async def test_valid_logs_preserve_added_fields(logs_world: World) -> None:
+    """A later compatible response can add fields at any level."""
+    document = {
+        "format": 1,
+        "display": "Logs",
+        "refinement_logs": {
+            "progress": [{"phase": "plan", "text": "Queued", "at": AT, "step": 1}],
+            "activity": [],
+            "batch": {"state": "RUNNING", "timestamps": {}, "created_at": AT},
+            "finished": False,
+        },
+    }
+    logs_world.answer = lambda _request: httpx.Response(200, json=document)
+    answer = await logs_world.get(OWNER, PATH, params={"round_id": ROUND})
+    assert (answer.status_code, answer.json(), answer.headers["cache-control"]) == (
+        200,
+        document,
+        "no-store",
+    )
+
+
 async def test_logs_return_unavailable_when_the_service_cannot_be_reached(
     logs_world: World,
 ) -> None:

@@ -490,6 +490,8 @@ alone grants no access. The refinement service supplies structured phase progres
 redacted failed-phase activity and optional Batch timestamps. The app marks the
 successful response `Cache-Control: no-store`. It checks the upstream status and error
 code together before using a fixed public refusal message.
+For a successful response, it checks the Logs document version and field types
+before forwarding the document.
 See [ADR-0092](../adrs/adr-0092-refinement-job-admission.md).
 
 ### Security follow-ups

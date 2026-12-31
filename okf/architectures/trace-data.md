@@ -878,7 +878,9 @@ API keys and upstream `owner_only` refusals get 403. A missing or inaccessible w
 missing logs, or an unconfigured service gets 404. Lane removal can also hide logs
 selected by lane or round ([ADR-0108](../adrs/adr-0108-workflow-lane-deletion.md)).
 Invalid selectors get 422. Upstream 404 and 422 must carry `not_found` and `bad_request`,
-respectively. Other service failures get 503.
+respectively. A successful response must use format 1, with typed progress and activity
+lists and typed Batch details when present. Added fields pass through. Malformed
+successes and other service failures get 503.
 
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
 An ended map-only eval or a failed eval reads its map. A null map draws no map. When the

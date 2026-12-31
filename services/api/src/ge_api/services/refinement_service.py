@@ -8,11 +8,12 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict
 from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, status
+from pydantic import TypeAdapter, ValidationError
 from pydantic_core import from_json
 
 from ge_api.services import refinement_claim
@@ -54,6 +55,45 @@ class OpenArchive:
     pieces: AsyncIterator[bytes]
     #: Hangs up, whether or not all of it came.
     aclose: Callable[[], Awaitable[None]]
+
+
+class _LogActivity(TypedDict):
+    """One redacted activity line from a refinement phase."""
+
+    phase: Literal["plan", "build"]
+    text: str
+
+
+class _LogProgress(_LogActivity):
+    """One timestamped progress line from a refinement phase."""
+
+    at: str
+
+
+class _LogBatch(TypedDict):
+    """Batch state and timestamps supplied when the job is available."""
+
+    state: str
+    timestamps: dict[str, str]
+    created_at: NotRequired[str]
+
+
+class _RefinementLogs(TypedDict):
+    """One refinement's progress, redacted activity and optional Batch details."""
+
+    progress: list[_LogProgress]
+    activity: list[_LogActivity]
+    batch: NotRequired[_LogBatch]
+
+
+class _LogsDocument(TypedDict):
+    """The response fields the app expects from the Logs endpoint."""
+
+    format: int
+    refinement_logs: _RefinementLogs
+
+
+_LOGS_DOCUMENT: TypeAdapter[_LogsDocument] = TypeAdapter(_LogsDocument)
 
 
 class RefinementService:
@@ -130,7 +170,7 @@ class RefinementService:
             }.get(reply.status_code, (None, None))
             if code is not None and _refusal_body(reply).get("error") == code:
                 raise HTTPException(reply.status_code, detail)
-            return _records(reply)
+            return _logs_records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflow, exc) from None
 
@@ -329,6 +369,18 @@ def _records(reply: httpx.Response) -> dict[str, Any]:
         records = None
     if not isinstance(records, dict):
         raise _NoAnswer("status 200 without a JSON object")
+    return records
+
+
+def _logs_records(reply: httpx.Response) -> dict[str, Any]:
+    """Require the Logs wire shape and retain fields added by the service."""
+    records = _records(reply)
+    try:
+        checked = _LOGS_DOCUMENT.validate_python(records, strict=True)
+    except ValidationError:
+        raise _NoAnswer("status 200 with invalid refinement logs") from None
+    if checked["format"] != 1:
+        raise _NoAnswer("status 200 with unsupported refinement logs format")
     return records
 
 
