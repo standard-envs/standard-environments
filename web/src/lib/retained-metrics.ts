@@ -131,7 +131,7 @@ export function formatWorkflowNetTokens(
   metrics: WorkflowMetrics | null | undefined,
 ): string | null {
   const value = metrics?.measures.net_tokens?.value;
-  return value == null ? null : formatWorkflowCount(value);
+  return value === null || value === undefined ? null : formatWorkflowCount(value);
 }
 
 /** Format cache hit rate from live session metrics, or null when unavailable. */
@@ -139,7 +139,7 @@ export function formatWorkflowCacheHitRate(
   metrics: WorkflowMetrics | null | undefined,
 ): string | null {
   const value = metrics?.measures.cache_hit_rate?.value;
-  return value == null ? null : WORKFLOW_PERCENT.format(value);
+  return value === null || value === undefined ? null : WORKFLOW_PERCENT.format(value);
 }
 
 /** Format model call count from live session metrics, or null when unavailable. */
@@ -147,16 +147,18 @@ export function formatWorkflowModelCalls(
   metrics: WorkflowMetrics | null | undefined,
 ): string | null {
   const value = metrics?.measures.model_calls?.value;
-  return value == null ? null : formatWorkflowCount(value);
+  return value === null || value === undefined ? null : formatWorkflowCount(value);
 }
 
 /** Classify tool call and error coverage once for both table cells and the run header. */
 function workflowToolCounts(metrics: WorkflowMetrics | null | undefined) {
   const calls = metrics?.measures.tool_calls?.value;
-  if (calls == null) return null;
+  if (calls === null || calls === undefined) return null;
   if (calls === 0) return { kind: "zero" as const, calls: 0 };
   const errors = metrics?.measures.tool_errors;
-  if (!errors || errors.value == null) return { kind: "unknown" as const, calls };
+  if (!errors || errors.value === null || errors.value === undefined) {
+    return { kind: "unknown" as const, calls };
+  }
   return {
     kind: errors.covered < errors.eligible ? ("partial" as const) : ("full" as const),
     calls,
@@ -186,7 +188,13 @@ export function formatWorkflowUsageCoverageTitle(
   key: "net_tokens" | "cache_hit_rate",
 ): string | undefined {
   const measure = metrics?.measures[key];
-  if (!measure || measure.value == null || measure.covered <= 0 || measure.covered >= measure.eligible) {
+  if (
+    !measure ||
+    measure.value === null ||
+    measure.value === undefined ||
+    measure.covered <= 0 ||
+    measure.covered >= measure.eligible
+  ) {
     return undefined;
   }
   const records = measure.covered === 1 ? "usage record" : "usage records";
@@ -199,7 +207,13 @@ export function formatWorkflowToolErrorCoverageTitle(
   metrics: WorkflowMetrics | null | undefined,
 ): string | undefined {
   const errors = metrics?.measures.tool_errors;
-  if (!errors || errors.value == null || errors.covered <= 0 || errors.covered >= errors.eligible) {
+  if (
+    !errors ||
+    errors.value === null ||
+    errors.value === undefined ||
+    errors.covered <= 0 ||
+    errors.covered >= errors.eligible
+  ) {
     return undefined;
   }
   const calls = errors.eligible === 1 ? "tool call" : "tool calls";
@@ -217,7 +231,7 @@ export function formatWorkflowRunMetricParts(
   const hit = formatWorkflowCacheHitRate(metrics);
   if (hit !== null) parts.push(`${hit} cache hit`);
   const modelCalls = metrics.measures.model_calls?.value;
-  if (modelCalls != null) {
+  if (modelCalls !== null && modelCalls !== undefined) {
     parts.push(`${formatWorkflowCount(modelCalls)} ${modelCalls === 1 ? "model call" : "model calls"}`);
   }
   const tools = workflowToolCounts(metrics);

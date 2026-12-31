@@ -85,10 +85,13 @@ export function WorkflowRunAgents({
                   agent.priced_sessions,
                   agent.total_sessions,
                 );
-                const partialMetrics =
-                  agent.metrics != null &&
+                const measuredSessions =
+                  agent.metrics !== null &&
+                  agent.metrics !== undefined &&
                   agent.metrics.measured_sessions > 0 &&
-                  agent.metrics.measured_sessions < agent.metrics.total_sessions;
+                  agent.metrics.measured_sessions < agent.metrics.total_sessions
+                    ? agent.metrics.measured_sessions
+                    : null;
                 const netTokens = formatWorkflowNetTokens(agent.metrics);
                 const cacheHit = formatWorkflowCacheHitRate(agent.metrics);
                 const modelCalls = formatWorkflowModelCalls(agent.metrics);
@@ -114,8 +117,8 @@ export function WorkflowRunAgents({
                         )}
                       </td>
                       <td className="tabular-nums">
-                        {partialMetrics
-                          ? `${agent.total_sessions} (${agent.metrics!.measured_sessions} measured)`
+                        {measuredSessions !== null
+                          ? `${agent.total_sessions} (${measuredSessions} measured)`
                           : agent.total_sessions}
                       </td>
                       <td className="tabular-nums">{agent.step_count.toLocaleString()}</td>
