@@ -1376,7 +1376,7 @@ it("deduplicates disabled reasons and distinguishes saving refine from enabled m
 it.each([
   ["someone the workflow is shared with", "someone-else", buttons()],
   ["an owner whose records offer none", USER, []],
-])("draws no button on a run for %s even if actions are supplied to a shared reader", async (_who, owner, actions) => {
+])("offers no run actions to %s and reserves Logs for the owner", async (_who, owner, actions) => {
   service(doc({
     runs: [record("nightly", { rounds: ["r1"], round: "r1", actions })],
     rounds: [round("r1", { status: "build_failed", actions: owner === USER ? [] : [action("retry_build", "Retry the build")] })],
@@ -1384,7 +1384,7 @@ it.each([
   setup({ owner, setUp: true });
   const nightly = await screen.findByRole("listitem", { name: "nightly" });
   expect(await within(nightly).findByText("Build failed")).toBeInTheDocument();
-  expect(within(nightly).queryByRole("button")).not.toBeInTheDocument();
+  expect(within(nightly).queryAllByRole("button").map((button) => button.textContent)).toEqual(owner === USER ? ["Logs"] : []);
 });
 
 const NO_ANSWER = "No answer came back, so this may already be under way.";
@@ -1493,7 +1493,8 @@ it("offers a failed or unstarted build's button only when it can be pressed, wit
   });
   const failed = await screen.findByRole("listitem", { name: "failed" });
   expect(await within(failed).findByText(again)).toBeInTheDocument();
-  expect(within(screen.getByRole("listitem", { name: "running" })).queryByRole("button")).not.toBeInTheDocument();
+  const running = within(screen.getByRole("listitem", { name: "running" }));
+  expect(running.getByRole("button")).toHaveAccessibleName("Logs");
   const unstarted = screen.getByRole("listitem", { name: "unstarted" });
   expect(within(unstarted).getByRole("button", { name: "Start the build" })).toBeEnabled();
   expect(within(unstarted).queryByText(again)).not.toBeInTheDocument();
@@ -1675,6 +1676,7 @@ it("disables mounted lane content actions while lane deletion is pending and res
   expect(refine).toBeDisabled();
   expect(mark).toBeDisabled();
   expect(retryBuild).toBeDisabled();
+  expect(within(endedRow).queryByText("Logs")).toBeNull();
   expect(showMore).toBeDisabled();
   expect(stopAt).toBeDisabled();
 
@@ -1685,6 +1687,7 @@ it("disables mounted lane content actions while lane deletion is pending and res
   expect(refine).toBeEnabled();
   expect(mark).toBeEnabled();
   expect(retryBuild).toBeEnabled();
+  expect(within(endedRow).getByRole("button", { name: "Logs" })).toBeEnabled();
   expect(showMore).toBeEnabled();
   expect(stopAt).toBeEnabled();
 });

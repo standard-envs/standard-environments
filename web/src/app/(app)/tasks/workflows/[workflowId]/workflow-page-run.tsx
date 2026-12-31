@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
+import { RefinementLogs } from "@/components/refinement-logs";
 import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
@@ -121,6 +122,13 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           {run.ended_at === null ? ` · updated ${formatViewerTimestamp(run.last_event_at)}` : ""}
         </p>
       </details>
+      {owned && record && !disabled ? (
+        <RefinementLogs
+          key={JSON.stringify([userId, run.workflow_id, record.lane, record.folder])}
+          workflowId={run.workflow_id}
+          selector={{ lane: record.lane, run: record.folder }}
+        />
+      ) : null}
       {unsent ? (
         <p role={reportSent ? "status" : undefined} className={`flex flex-wrap items-center gap-2 text-[11px] ${reportSent ? "text-ok" : "text-muted"}`}>
           {reportSent ? "End report sent" : "End report missing"}

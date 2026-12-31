@@ -193,6 +193,41 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("loads round logs on click and removes them when ownership changes", async () => {
+  const made = app();
+  renderPlan();
+  await screen.findByText("Text of R2.");
+  /** Count log requests separately from live plan reads. */
+  const logs = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/refinement-logs"));
+  expect(logs()).toHaveLength(0);
+  const button = screen.getByRole("button", { name: "Logs" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    format: 1,
+    refinement_logs: {
+      progress: [{ phase: "plan", at: AT, text: "Reading the task" }],
+      activity: [{ phase: "build", text: "Stopped [redacted]" }],
+      batch: { state: "FAILED", created_at: AT, timestamps: { RUNNING: "2026-12-23T10:01:00Z" } },
+    },
+  }));
+  fireEvent.click(button);
+  expect(await screen.findByText("Reading the task")).toBeVisible();
+  expect(screen.getByText("Stopped [redacted]")).toBeVisible();
+  expect(screen.getByText("FAILED")).toBeVisible();
+  expect(screen.getByText("RUNNING")).toBeVisible();
+  const panel = screen.getByRole("region", { name: "Refinement logs" });
+  expect(Array.from(panel.querySelectorAll("time"), (time) => time.dateTime)).toEqual([AT, "2026-12-23T10:01:00Z", AT]);
+  await notice(made);
+  expect(logs()).toEqual([[`/api/ge/refinement/workflows/${WF}/refinement-logs?round_id=${ROUND}`,
+    expect.objectContaining({ method: "GET", cache: "no-store" })]]);
+  folder({ owner: "other" });
+  act(() => emitChange([`trace_folder:${WF}`]));
+  await waitFor(() => expect(button).not.toBeInTheDocument());
+  expect(panel).not.toBeInTheDocument();
+  expect(screen.queryByText("Logs")).toBeNull();
+  expect(logs()).toHaveLength(1);
+});
+
 it("refreshes the shared round at an uppercase workflow link on its named notice", async () => {
   const made = app({ body: roundDoc({ texts: [planText("Original plan.")] }) });
   folder({ owner: "someone else" });
@@ -203,6 +238,8 @@ it("refreshes the shared round at an uppercase workflow link on its named notice
   const { client, Wrapper } = liveWrapper();
   render(page, { wrapper: Wrapper });
   expect(await screen.findByText("Original plan.")).toBeInTheDocument();
+  expect(screen.queryByText("Logs")).toBeNull();
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/refinement-logs"))).toBe(false);
   await act(async () => markReady(["trace_folder:" + WF, NOTICE]));
   await waitFor(() => expect(client.isFetching()).toBe(0));
 

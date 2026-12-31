@@ -165,6 +165,20 @@ afterEach(() => {
 });
 
 describe("normal producer-shaped fixtures", () => {
+  it("opens logs for the matched lane and run folder only on click", async () => {
+    const calls = stubRefinement(detailDoc({ runs: [runRecord("nightly")] }));
+    mountLane({ runs: [makeRun("r-1", "nightly"), makeRun("r-2", "another")] });
+    await screen.findByText("Waiting");
+    expect(calls.some((path) => path.includes("/refinement-logs"))).toBe(false);
+    const button = screen.getByRole("button", { name: "Logs" });
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      format: 1, refinement_logs: { progress: [], activity: [] },
+    }));
+    await userEvent.click(button);
+    expect(await screen.findByText("No logs recorded yet.")).toBeVisible();
+    expect(fetch).toHaveBeenCalledWith(`/api/ge/refinement/workflows/${WF}/refinement-logs?lane=control-plane&run=f-nightly`, expect.anything());
+  });
+
   it("shows duration, sessions, tokens, and costs on the row and keeps full timestamps in Usage", async () => {
     pinTimeZone("America/New_York");
     stubRefinement(detailDoc({ runs: [runRecord("nightly")] }));
@@ -388,7 +402,7 @@ describe("normal producer-shaped fixtures", () => {
 
   it("shows the same saved timestamp and single Next to refine badge to a shared reader without actions", async () => {
     pinTimeZone("UTC");
-    stubRefinement(detailDoc({
+    const calls = stubRefinement(detailDoc({
       lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
       runs: [runRecord("nightly")],
     }));
@@ -399,6 +413,7 @@ describe("normal producer-shaped fixtures", () => {
     expect(within(row).queryByText("Waiting")).toBeNull();
     expect(within(row).getByText("Dec 26, 03:30")).toHaveAttribute("datetime", ENDED);
     expect(within(row).queryByRole("button")).toBeNull();
+    expect(calls.some((path) => path.includes("/refinement-logs"))).toBe(false);
   });
 
   it("matches next_run and status strictly to the viewed lane when two lanes share a folder name", async () => {

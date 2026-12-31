@@ -309,6 +309,8 @@ shared card fields, and empty, unconfigured and failed responses.
 STA-1774 adds the service-off message, access refusal, Retry, the service-address status read and
 the list staying when a later status check fails.
 It also documents the round detail API and when it returns the original repository, folder and commit.
+The Logs paragraph (`tasks-refinements-logs`, STA-1944) tells workflow owners where to open
+a snapshot and how to refresh it or retry a failed read.
 Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403, updated in STA-1753) says who can start
 a refinement from the workflow header, when the Custom refinements card appears (only when rows exist, loading, or on error), what to fill in and what keeps Start off, what starting one is charged
 to, that it stops at its plan, what a row shows and offers, and who can read the typed text.

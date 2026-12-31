@@ -53,6 +53,26 @@ function service(documents: Record<string, object>, posts: Reply[] = []) {
   return made;
 }
 
+it.each([true, false])("keeps custom logs private and selects the request on click (owner %s)", async (owned) => {
+  const id = "c1000000-0000-4000-8000-000000000002";
+  const url = `/refinement/workflows/${WF}/refinement-logs?request_id=${id}`;
+  const made = service({
+    [PATH]: listed([record(id)]),
+    [url]: { format: 1, refinement_logs: { progress: [], activity: [{ phase: "plan", text: "Stopped safely" }] } },
+  });
+  const { Wrapper } = liveWrapper();
+  render(<CustomRefinements workflowId={WF} userId={USER} owned={owned} refinement={{ repository: REPOSITORY }} />, { wrapper: Wrapper });
+  await screen.findByText(`Asked in ${id}`);
+  expect(made.asked).toEqual([PATH]);
+  if (!owned) {
+    expect(screen.queryByText("Logs")).toBeNull();
+    return;
+  }
+  await userEvent.click(screen.getByRole("button", { name: "Logs" }));
+  expect(await screen.findByText("Stopped safely")).toBeVisible();
+  expect(made.asked).toEqual([PATH, url]);
+});
+
 /** Mount the owner's card. */
 function renderCard(refinement: {
   repository: typeof REPOSITORY | null;

@@ -2748,6 +2748,38 @@ export async function fetchPullRequestState(workflowId: string, roundId: string,
   return z.object({ state: z.string() }).parse(await datasetJson(path, signal)).state;
 }
 
+const logTime = z.string();
+const logLine = z.object({ phase: z.enum(["plan", "build"]), text: z.string() });
+const logDocument = z.object({
+  format: z.literal(1),
+  refinement_logs: z.object({
+    progress: z.array(logLine.extend({ at: logTime })),
+    activity: z.array(logLine),
+    batch: z.object({
+      state: z.string(),
+      timestamps: z.record(z.string(), logTime),
+      created_at: logTime.optional(),
+    }).optional(),
+  }),
+});
+
+export type RefinementLogSelector = { round_id: string } | { request_id: string } | { lane: string; run: string };
+export type RefinementLogSnapshot = z.infer<typeof logDocument>["refinement_logs"];
+
+/** Read the owner's snapshot for one round, custom request or lane run. */
+export async function readRefinementLogs(
+  workflowId: string,
+  selector: RefinementLogSelector,
+  signal?: AbortSignal,
+): Promise<RefinementLogSnapshot> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/refinement-logs`;
+  const response = await fetch(`${API_BASE_URL}${path}?${new URLSearchParams(selector)}`, {
+    method: "GET", cache: "no-store", signal,
+  });
+  if (!response.ok) throw new DatasetRequestError("Could not load refinement logs.", response.status);
+  return logDocument.parse(await response.json()).refinement_logs;
+}
+
 // Review finding shown invalid: the API's sentence is not read here. A round's patch is kept as long
 // as the round, so a failed download is one to try again, which is what the page says.
 /** What the round's build changed, as a patch for `git apply`. Fetched, not linked, as `lib/download.ts` says why. */

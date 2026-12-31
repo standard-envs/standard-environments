@@ -217,8 +217,8 @@ STA-1774 adds `GET /refinement/status`; the inventory classifies it as a `page-r
 called by `web/src/data/refinement-status-client.ts`.
 
 STA-1944 adds `GET /refinement/workflows/{workflow_id}/refinement-logs` (tagged
-`refinement`). Its JSON response and lack of a web data caller in this slice give
-it the `api-read` kind.
+`refinement`). The inventory lists it as a `page-read` called by
+`web/src/data/refinement-client.ts`.
 
 ## Drift
 

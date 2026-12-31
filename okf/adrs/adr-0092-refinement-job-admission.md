@@ -615,6 +615,8 @@ another: every job's machine runs as the same Google account.
     workflow as missing. Its upstream claim names that workflow and permits the owner to
     act. [Trace data](../architectures/trace-data.md#routes-and-access) describes the selectors,
     response and errors. [ADR-0108](adr-0108-workflow-lane-deletion.md) describes lane removal.
+    The page requests a snapshot when the owner opens Logs, chooses Refresh or
+    retries a failed read. Live status updates do not request logs.
 
 ## Alternatives considered
 
