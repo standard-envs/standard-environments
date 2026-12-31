@@ -103,9 +103,9 @@ deduplicates names in document order. A replacement with no names removes the
 projection row. Deleting a task cascades to its document and its MCP row.
 
 After deploying the updated importer and finishing any imports started by the
-previous version, run `ge-ingest task-search-mcps-backfill` to project existing
+previous version, run `ge-ingest task-search-mcps-backfill --batch-size N` to project existing
 documents. The command locks and commits one task UUID-ordered batch at a time.
-`--batch-size` sets the document count per transaction and defaults to 500.
+`N` is the document count per transaction and must be positive.
 The JSON result reports how many documents the command scanned. Run the
 command again after interruption. It scans from the beginning and leaves equal
 projection rows untouched.

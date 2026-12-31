@@ -8,7 +8,19 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Delete, Insert
 
+from ge_api.cli import build_parser
 from ge_api.services.task_search_mcps import backfill_task_search_mcps
+
+
+def test_backfill_requires_a_batch_size(capsys: pytest.CaptureFixture[str]) -> None:
+    """Require the operator to choose the size of each write transaction."""
+    parser = build_parser()
+    with pytest.raises(SystemExit) as missing:
+        parser.parse_args(["task-search-mcps-backfill"])
+    assert missing.value.code == 2
+    assert "--batch-size" in capsys.readouterr().err
+    args = parser.parse_args(["task-search-mcps-backfill", "--batch-size", "2"])
+    assert args.batch_size == 2
 
 
 @pytest.mark.asyncio

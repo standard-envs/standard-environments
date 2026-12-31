@@ -295,7 +295,7 @@ from ge_api.services.skill_overlays import (
 )
 from ge_api.services.soft_refusal_backfill import backfill_soft_refusals
 from ge_api.services.storage_sync import sync_storage
-from ge_api.services.task_metadata_import import CHUNK_RECORDS, import_task_metadata
+from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_search_mcps import backfill_task_search_mcps
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -911,8 +911,8 @@ def build_parser() -> argparse.ArgumentParser:
     task_search_mcps.add_argument(
         "--batch-size",
         type=int,
-        default=CHUNK_RECORDS,
-        help="Metadata documents per transaction (default: %(default)s).",
+        required=True,
+        help="Metadata documents per transaction.",
     )
 
     restore_layered = sub.add_parser(
