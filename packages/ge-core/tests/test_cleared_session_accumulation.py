@@ -415,3 +415,202 @@ def test_universal_committed_usage_bounds_keys_and_skips_without_estimator() -> 
     assert with_est.unemitted_usage == {}
     assert with_est.committed_usage == {"input_tokens": 80, "output_tokens": 20}
     assert with_est.snapshot([]).estimated_cost_usd == pytest.approx(1.0)
+
+
+def test_universal_rotation_carries_unpriced_usage_until_model_arrives(
+    tmp_path: Path,
+) -> None:
+    """Pre-rotation usage with no model is priced once a later event names a model."""
+
+    def model_gated_cost(model: str | None, usage: dict[str, Any]) -> float | None:
+        if model != "pi-priced":
+            return None
+        return _per_100_cost(model, usage)
+
+    # (a) No model before rotation -> model arrives after rotation -> prices 100 + 20.
+    t1 = tmp_path / "pi__late_model"
+    log1 = t1 / "agent" / "pi.txt"
+    log1.parent.mkdir(parents=True)
+    log1.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "content": [{"type": "text", "text": "s1"}],
+                            "usage": {"input_tokens": 80, "output_tokens": 20},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    job1 = uuid4()
+    pub1 = LiveTrialPublisher(
+        raw_tailer=RawTextNativeTailer(estimate_cost=model_gated_cost)
+    )
+    m1 = pub1.publish(t1, job_id=job1, agent_name="pi")
+    assert m1.total_tokens == 100
+    assert m1.estimated_cost_usd is None
+
+    next1 = log1.with_suffix(".next")
+    next1.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "pi-priced",
+                            "content": [{"type": "text", "text": "s2"}],
+                            "usage": {"input_tokens": 15, "output_tokens": 5},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    os.replace(next1, log1)
+    m2 = pub1.publish(t1, job_id=job1, agent_name="pi")
+    assert m2.total_tokens == 120
+    assert m2.estimated_cost_usd == pytest.approx(1.2)
+
+    # (b) Already-priced pre-rotation cost is NOT double-charged on rotation.
+    t2 = tmp_path / "pi__already_priced"
+    log2 = t2 / "agent" / "pi.txt"
+    log2.parent.mkdir(parents=True)
+    log2.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "pi-priced",
+                            "content": [{"type": "text", "text": "p1"}],
+                            "usage": {"input_tokens": 80, "output_tokens": 20},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    job2 = uuid4()
+    pub2 = LiveTrialPublisher(
+        raw_tailer=RawTextNativeTailer(estimate_cost=model_gated_cost)
+    )
+    p1 = pub2.publish(t2, job_id=job2, agent_name="pi")
+    assert p1.estimated_cost_usd == pytest.approx(1.0)
+    next2 = log2.with_suffix(".next")
+    next2.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "pi-priced",
+                            "content": [{"type": "text", "text": "p2"}],
+                            "usage": {"input_tokens": 15, "output_tokens": 5},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    os.replace(next2, log2)
+    p2 = pub2.publish(t2, job_id=job2, agent_name="pi")
+    assert p2.total_tokens == 120
+    assert p2.estimated_cost_usd == pytest.approx(1.2)
+
+    # (c) Named unpriced model before rotation is NOT mispriced under a new model.
+    t3 = tmp_path / "pi__named_unpriced"
+    log3 = t3 / "agent" / "pi.txt"
+    log3.parent.mkdir(parents=True)
+    log3.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "unpriced-model",
+                            "content": [{"type": "text", "text": "u1"}],
+                            "usage": {"input_tokens": 80, "output_tokens": 20},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    job3 = uuid4()
+    pub3 = LiveTrialPublisher(
+        raw_tailer=RawTextNativeTailer(estimate_cost=model_gated_cost)
+    )
+    u1 = pub3.publish(t3, job_id=job3, agent_name="pi")
+    assert u1.total_tokens == 100
+    assert u1.estimated_cost_usd is None
+    next3 = log3.with_suffix(".next")
+    next3.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "pi-priced",
+                            "content": [{"type": "text", "text": "u2"}],
+                            "usage": {"input_tokens": 15, "output_tokens": 5},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    os.replace(next3, log3)
+    u2 = pub3.publish(t3, job_id=job3, agent_name="pi")
+    assert u2.total_tokens == 120
+    assert u2.estimated_cost_usd == pytest.approx(0.2)
+
+    # (d) restore_totals filters committed_usage keys and ignores it when cost is set.
+    proj_unpriced = incremental_projector_for("pi", estimate_cost=_per_100_cost)
+    assert isinstance(proj_unpriced, UniversalProjector)
+    proj_unpriced.restore_totals(
+        100,
+        None,
+        committed_usage={
+            "input_tokens": 80,
+            "output_tokens": 20,
+            "extra_untrusted": 999,
+            "total_tokens": 10**400,
+            "cached_input_tokens": True,
+        },
+    )
+    assert proj_unpriced.committed_usage == {"input_tokens": 80, "output_tokens": 20}
+
+    proj_priced = incremental_projector_for("pi", estimate_cost=_per_100_cost)
+    assert isinstance(proj_priced, UniversalProjector)
+    proj_priced.restore_totals(
+        100, 1.0, committed_usage={"input_tokens": 80, "output_tokens": 20}
+    )
+    assert proj_priced.committed_usage is None
+    assert proj_priced.snapshot([]).estimated_cost_usd == pytest.approx(1.0)

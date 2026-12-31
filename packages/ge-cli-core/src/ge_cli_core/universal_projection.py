@@ -582,6 +582,8 @@ class UniversalProjector:
         self,
         total_tokens: int | None,
         estimated_cost_usd: float | None,
+        *,
+        committed_usage: Mapping[str, Any] | None = None,
     ) -> None:
         """Restore durable token and cost baselines across rotations and restarts."""
         cleaned_tokens = _clean_int(total_tokens)
@@ -590,6 +592,22 @@ class UniversalProjector:
         cleaned_cost = _clean_cost(estimated_cost_usd)
         if cleaned_cost is not None:
             self.carried_cost_usd = cleaned_cost
+        elif self._estimate_cost is not None and isinstance(committed_usage, Mapping):
+            carried: dict[str, int | float] = {}
+            for key, value in committed_usage.items():
+                if (
+                    key in _COST_USAGE_KEYS
+                    and not isinstance(value, bool)
+                    and isinstance(value, (int, float))
+                ):
+                    try:
+                        numeric = float(value)
+                    except OverflowError:
+                        continue
+                    if numeric >= 0 and math.isfinite(numeric):
+                        carried[key] = value
+            if carried:
+                self.committed_usage = carried
 
     def _committed_cost_usd(self) -> float | None:
         """Price only cursor-committed usage so pending turns never double-charge."""

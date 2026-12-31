@@ -9,7 +9,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Callable, Sized
+from collections.abc import Callable, Mapping, Sized
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +31,7 @@ from ge_cli_core.native_projection_registry import (
 )
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.task_layout import is_step_name
+from ge_cli_core.universal_projection import UniversalProjector
 from ge_core.live.task_log import LOG_FILE_NAME
 from ge_core.live_trajectory import (
     CHECKPOINT_BYTES,
@@ -557,10 +558,15 @@ class RawTextNativeTailer:
         if not continued:
             prior_tokens: int | None = None
             prior_cost: float | None = None
+            prior_usage: Mapping[str, object] | None = None
             if state is not None and state.projector is not None:
                 prior_snap = state.projector.snapshot([])
                 prior_tokens = prior_snap.total_tokens
                 prior_cost = prior_snap.estimated_cost_usd
+                if prior_cost is None and state.projector.model_name is None:
+                    raw_usage = getattr(state.projector, "committed_usage", None)
+                    if isinstance(raw_usage, Mapping):
+                        prior_usage = raw_usage
             projector = (
                 incremental_projector_for(
                     agent_name,
@@ -578,9 +584,14 @@ class RawTextNativeTailer:
                 else None
             )
             if restore is not None and (
-                prior_tokens is not None or prior_cost is not None
+                prior_tokens is not None or prior_cost is not None or prior_usage
             ):
-                restore(prior_tokens, prior_cost)
+                if isinstance(projector, UniversalProjector):
+                    projector.restore_totals(
+                        prior_tokens, prior_cost, committed_usage=prior_usage
+                    )
+                else:
+                    restore(prior_tokens, prior_cost)
             state = _RawTailState(
                 source=source,
                 identity=identity,
