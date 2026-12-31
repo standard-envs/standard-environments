@@ -1295,8 +1295,11 @@ and touch nine unit-test files. `uv.lock` changed only the `harbor` and `harbor-
   of 1.2 from session results 1.0 and 0.2. It checks cost, not a token total.
 - The three commits carry no Patch, Why or Proof trailers, so `scripts/harbor_patch_trailers.toml` has a
   row for each.
-- No GE code changes. The GE installed-pin tests are `packages/ge-core/tests/test_harbor_pin.py` and
-  `packages/ge-core/tests/test_harbor_pin_refusals.py`.
+- No GE code changes. The reviewed launch snapshot `packages/ge-core/tests/fixtures/harness_launches.json`
+  changes for six rows: each of the three Codex launches gains one exec step that loads nvm and runs a Node
+  script recording each session file's position, and each of the three Pi launches runs its command inside a
+  Node snapshot of the same kind. Flags, model names, env and endpoints do not change. The GE installed-pin
+  tests are `packages/ge-core/tests/test_harbor_pin.py` and `packages/ge-core/tests/test_harbor_pin_refusals.py`.
 - Not verified: no live platform trial, Docker trial or Batch trial has run on `61b1e1b2`. The evidence is
   the fork's unit tests above, run against the installed commit, and an import of the five converters.
   In GE's venv (litellm 1.112.9, where the fork's lock has 1.93.0), `test_cache_creation_is_prompt_input_not_cache_read`

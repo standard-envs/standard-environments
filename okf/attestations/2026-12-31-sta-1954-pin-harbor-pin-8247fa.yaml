@@ -18,3 +18,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because its source uv.lock changed. Searched the note for harbor, pin, uv.lock and the c3ed93c3 hash and read the matched lines; the lock hash at line 133 records the November lock and is historical. Not re-read: the rest of the note."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-1954-pin-harbor-pin"
+  at: "2026-12-31T00:24:13.271537Z"
+  kind: reread
+  status: pass
+  method: "Read the edited bullet at lines 1298-1302 against the field-level diff of the six launch rows in harness_launches.json: the origin/main fixture against the launches derived at 6c91015ae. Only exec steps differ: three Codex rows gain one step and three Pi rows change their run command. Flags, model names, env and endpoints are equal. Earlier sections were not re-read."
+  details: "The No GE code changes bullet now names the reviewed launch snapshot change for six rows (Codex gains an nvm and session-snapshot step, Pi runs inside a session snapshot)."
