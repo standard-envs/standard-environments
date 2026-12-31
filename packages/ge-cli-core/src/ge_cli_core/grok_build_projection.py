@@ -120,11 +120,17 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
             "terminal": self.terminal,
         }
 
-    def restore_state(self, state: dict[str, Any]) -> None:
-        """Restore settled calls and any terminal snapshot that takes precedence."""
-        super().restore_state(state)
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
+        """A replacement starts its own call sum after the prior file's last total."""
+        super().restore_state(state, rotated=rotated)
         self.summed = self.settled = _usage({"usage": state.get("summed")})
         self.terminal = state.get("terminal", False)
+        if rotated:
+            if not self.terminal and self.settled:
+                self._finish_session({})
+                self.seal_usage()
+            self.summed = self.settled = None
+            self.terminal = False
 
     @property
     def has_pending(self) -> bool:
@@ -267,12 +273,18 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
         total_tokens = self.session_tokens()
         estimated_cost = self.session_cost()
         if not self.terminal and self.settled:
-            estimated_cost = self._price(self.settled) if total_tokens is None else None
-            total_tokens = (
-                (total_tokens or 0)
-                + self.settled.prompt_tokens
-                + self.settled.completion_tokens
+            price = self._price(self.settled)
+            estimated_cost = (
+                None
+                if price is None or self.cost_unknown or self.total_usage is not None
+                else clean_cost((self.sealed_cost_usd or 0) + price)
             )
+            if not self.tokens_unknown:
+                total_tokens = (
+                    (total_tokens or 0)
+                    + self.settled.prompt_tokens
+                    + self.settled.completion_tokens
+                )
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={

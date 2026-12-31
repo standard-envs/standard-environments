@@ -39,8 +39,8 @@ class IncrementalProjector(Protocol):
     def export_state(self) -> dict[str, Any]:
         """Return accounting at the cursor."""
 
-    def restore_state(self, state: dict[str, Any]) -> None:
-        """Seed accounting from a checkpoint or legacy batch."""
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
+        """Resume at the cursor or carry prior totals into a replacement file."""
 
     def flush_idle(self) -> list[dict[str, Any]]:
         """Emit steps that need no further input."""

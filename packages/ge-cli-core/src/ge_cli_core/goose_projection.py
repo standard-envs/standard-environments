@@ -94,7 +94,7 @@ class IncrementalGooseProjector(NativeProjector):
         """Goose reports a model but no live token or cost totals."""
         return {"model_name": self.model_name}
 
-    def restore_state(self, state: dict[str, Any]) -> None:
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
         """Carry the model label forward."""
         self.model_name = state.get("model_name")
 

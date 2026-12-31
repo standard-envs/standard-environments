@@ -180,14 +180,9 @@ class CodexNativeTailer:
             return NativeTailResult(projection, None, source_exhausted=True)
         source, descriptor, file_stat = opened
         try:
-            try:
-                draining = self._drain_previous(trial, source, last_step_id, resume)
-            except MalformedRolloutRecord:
-                # Other failures must leave the durable cursor on the old rollout.
-                self.evict(trial)
-            else:
-                if draining is not None:
-                    return draining
+            draining = self._drain_previous(trial, source, last_step_id, resume)
+            if draining is not None:
+                return draining
             return self._tail_open_file(
                 trial,
                 source,
@@ -324,7 +319,7 @@ class CodexNativeTailer:
                 next_step_id=last_step_id + 1, estimate_cost=self._estimate_cost
             )
             if state is not None:
-                projector.restore_state(state.projector.export_state())
+                _rotate_projector(projector, state.projector)
             state = _TailState(
                 source=source,
                 identity=identity,
@@ -373,34 +368,40 @@ class CodexNativeTailer:
         steps: list[dict] = []
         line_offset = buffer_start
         committed = False
+        damaged = False
         last_index = len(lines) - 1
         for index, line in enumerate(lines):
             terminator = 0 if unterminated and index == last_index else 1
-            line_offset += len(line) + terminator
             if line:
-                state.event_count += 1
                 try:
-                    decoded = (
-                        decode_final_record(line)
-                        if final and not terminator
-                        else line.decode("utf-8")
+                    decoded = _decode_rollout_record(
+                        line, final=final and not terminator
                     )
-                except UnicodeDecodeError as exc:
-                    raise MalformedRolloutRecord(
-                        "native log is not valid UTF-8"
-                    ) from exc
-                steps.extend(state.projector.feed_line(decoded, strict=True))
+                    steps.extend(state.projector.feed_line(decoded, strict=True))
+                except MalformedRolloutRecord:
+                    if not draining:
+                        raise
+                    damaged = True
+                    break
+                state.event_count += 1
+            line_offset += len(line) + terminator
             if not state.projector.has_pending:
                 state.committed_offset = line_offset
                 state.committed_event_count = state.event_count
                 committed = True
-        if at_eof and (final or draining) and state.projector.has_pending:
+        if (
+            damaged or (at_eof and (final or draining))
+        ) and state.projector.has_pending:
             steps.extend(state.projector.feed([], finalize=True).steps)
             if not state.projector.has_pending:
                 state.committed_offset = line_offset
                 state.committed_event_count = state.event_count
                 committed = True
         if committed:
+            if damaged:
+                # Retire the damaged suffix with the prefix. Without a prefix
+                # the unchanged cursor lets the caller switch immediately.
+                state.committed_offset = file_stat.st_size
             state.committed_checkpoint = _read_checkpoint(
                 descriptor, state.committed_offset
             )
@@ -410,12 +411,17 @@ class CodexNativeTailer:
             offset=state.offset,
             checkpoint=state.checkpoint,
         )
+        if damaged:
+            state.partial.clear()
+            if committed:
+                state.offset = state.committed_offset
+                state.checkpoint = state.committed_checkpoint
         return NativeTailResult(
             projection=state.projector.snapshot(steps),
             usage_state=state.projector.export_state(),
             cursor=_cursor_for(trial, state),
             source_exhausted=state.committed_offset == verified.st_size,
-            has_unread_input=state.offset < verified.st_size,
+            has_unread_input=not damaged and state.offset < verified.st_size,
             holds_pending=(resume is not None or final)
             and (state.projector.has_pending or bool(state.partial)),
         )
@@ -638,7 +644,7 @@ class RawTextNativeTailer:
                 and state is not None
                 and state.projector is not None
             ):
-                projector.restore_state(state.projector.export_state())
+                _rotate_projector(projector, state.projector)
             state = _RawTailState(
                 source=source,
                 identity=identity,
@@ -923,6 +929,14 @@ def _raw_projection(agent_name: str, steps: list[dict]) -> Projection:
         },
         steps=steps,
     )
+
+
+def _decode_rollout_record(data: bytes | bytearray, *, final: bool) -> str:
+    """Classify invalid log bytes separately from errors in the projector."""
+    try:
+        return decode_final_record(data) if final else data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MalformedRolloutRecord("native log is not valid UTF-8") from exc
 
 
 def decode_final_record(data: bytes | bytearray) -> str:
@@ -1544,8 +1558,16 @@ def _read_suffix_matches(descriptor: int, chunk: bytes, offset: int) -> bool:
     return os.pread(descriptor, length, offset - length) == chunk[-length:]
 
 
+def _rotate_projector(
+    projector: IncrementalProjector, previous: IncrementalProjector
+) -> None:
+    """Carry the last reported version and accounting to a replacement log."""
+    projector.agent_version = previous.agent_version
+    projector.restore_state(previous.export_state(), rotated=True)
+
+
 def _restore_projector(
-    trial: Path, projector: IncrementalProjector, batch: LiveStepBatch
+    trial: Path, projector: IncrementalProjector, batch: LiveStepBatch, *, rotated: bool
 ) -> None:
     """Restore the matching local checkpoint or the flat totals of an older batch."""
     projector.agent_version = batch.agent_version or "unknown"
@@ -1557,7 +1579,7 @@ def _restore_projector(
             total_tokens=batch.total_tokens,
             estimated_cost_usd=batch.estimated_cost_usd,
         )
-    projector.restore_state(state)
+    projector.restore_state(state, rotated=rotated)
 
 
 def _restore_tail_state(
@@ -1576,7 +1598,7 @@ def _restore_tail_state(
     published = resume.prior_batch if resume is not None else _resume_batch(trial)
     if prior_cursor is None and (resume is not None or published is None):
         return None
-    cursor = _resume_cursor(
+    cursor, rotated = _resume_cursor(
         trial,
         source,
         descriptor,
@@ -1590,7 +1612,7 @@ def _restore_tail_state(
         next_step_id=last_step_id + 1, estimate_cost=estimate_cost
     )
     if published is not None:
-        _restore_projector(trial, projector, published)
+        _restore_projector(trial, projector, published, rotated=rotated)
     state = _TailState(
         source=source,
         identity=identity,
@@ -1634,7 +1656,7 @@ def _restore_raw_state(
     published = resume.prior_batch if resume is not None else _resume_batch(trial)
     if prior_cursor is None and (resume is not None or published is None):
         return None
-    cursor = _resume_cursor(
+    cursor, rotated = _resume_cursor(
         trial,
         source,
         descriptor,
@@ -1651,7 +1673,7 @@ def _restore_raw_state(
         else None
     )
     if projector is not None and published is not None:
-        _restore_projector(trial, projector, published)
+        _restore_projector(trial, projector, published, rotated=rotated)
     state = _RawTailState(
         source=source,
         identity=identity,
@@ -1686,8 +1708,8 @@ def _resume_cursor(
     published: LiveStepBatch | None,
     last_step_id: int,
     prior_cursor: LiveTailCursor | None = None,
-) -> LiveTailCursor:
-    """Validate a durable cursor and rebase it when the source rotated."""
+) -> tuple[LiveTailCursor, bool]:
+    """Validate a durable cursor and report whether a replacement reset it."""
     if prior_cursor is not None:
         cursor = prior_cursor
     elif published is not None:
@@ -1717,7 +1739,7 @@ def _resume_cursor(
         or os.fstat(descriptor).st_size < cursor.offset
     )
     if not rotated:
-        return cursor
+        return cursor, False
     return LiveTailCursor(
         source=str(current_source),
         device=identity[0],
@@ -1725,7 +1747,7 @@ def _resume_cursor(
         offset=0,
         checkpoint_sha256=_read_checkpoint(descriptor, 0),
         event_count=0,
-    )
+    ), True
 
 
 def _read_checkpoint(descriptor: int, offset: int) -> str:

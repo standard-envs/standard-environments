@@ -275,7 +275,7 @@ class SessionUsageAccumulator(NativeProjector):
             legacy_tokens=self.legacy_tokens,
         )
 
-    def restore_state(self, state: dict[str, Any]) -> None:
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
         """Resume a checkpoint or a legacy batch containing flat totals."""
         self.model_name = state.get("model_name")
         self.sealed_tokens = state.get("sealed_tokens")
@@ -292,6 +292,11 @@ class SessionUsageAccumulator(NativeProjector):
         self.legacy_tokens = state.get("legacy_tokens", state.get("total_tokens"))
         if self.legacy_tokens is not None:
             self.total_usage = {"total_tokens": self.legacy_tokens}
+        # A flat count cannot serve as a baseline for separate input/output buckets.
+        if rotated or (
+            "total_tokens" in state and "total_tokens" not in self.token_fields
+        ):
+            self.start_session(None)
 
 
 class IncrementalCodexProjector(SessionUsageAccumulator):
@@ -377,6 +382,8 @@ class IncrementalCodexProjector(SessionUsageAccumulator):
 
     def _consume_session_meta(self, payload: dict[str, Any]) -> None:
         """Read the session boundary and CLI metadata."""
+        # Codex rewinds start a new file (trace-data.md). Within one file a
+        # repeated ID may replay lower counters and must not count them twice.
         self.start_session(payload.get("id"))
         version = payload.get("cli_version")
         if isinstance(version, str):

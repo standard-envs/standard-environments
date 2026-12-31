@@ -407,7 +407,9 @@ def test_overflowing_reported_cost_still_publishes_tokens(
     assert (result.total_tokens, result.estimated_cost_usd) == (20, None)
 
 
-@pytest.mark.parametrize("ending", ["large", "complete", "torn", "invalid"])
+@pytest.mark.parametrize(
+    "ending", ["large", "complete", "torn", "invalid", "invalid-first"]
+)
 def test_drain_superseded_rollout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
@@ -430,8 +432,9 @@ def test_drain_superseded_rollout(
         monkeypatch.setattr(native_tail, "MAX_READ_BYTES_PER_POLL", 128)
     if ending == "torn":
         old += '{"type":"response_item"'
-    elif ending == "invalid":
-        old += _events(_count(500), {"type": "response_item", "payload": {"type": []}})
+    elif ending in ("invalid", "invalid-first"):
+        broken = _events({"type": "response_item", "payload": {"type": []}})
+        old = old + _events(_count(500)) + broken if ending == "invalid" else broken
     else:
         old = old.rstrip()
     _append(path, old)
@@ -440,10 +443,13 @@ def test_drain_superseded_rollout(
     assert result.state == LiveStreamState.RUNNING
     steps = read_steps(tmp_path)
     assert [s["message"] for s in steps] == (
-        ["", ""] if ending == "invalid" else ["", message, ""]
+        ["", ""] if ending == "invalid-first" else ["", message, ""]
     )
     assert steps[-1]["tool_calls"][0]["tool_call_id"] == "b"
-    assert result.total_tokens == 120
+    assert result.total_tokens == (520 if ending == "invalid" else 120)
+    assert result.estimated_cost_usd == pytest.approx(
+        5.2 if ending == "invalid" else 1.2
+    )
 
 
 async def test_state_stays_local_and_is_removed_on_seal(tmp_path: Path) -> None:
@@ -659,3 +665,173 @@ def test_cost_only_session_token_coverage(
     else:
         check(_session(kind, "c", 20), None, 0.7)
         check(_session(kind, "c", 30), None, 0.8)
+
+
+@pytest.mark.parametrize("damaged", [b"{bad}\n", b"\xff\n"])
+def test_drain_commits_good_records_before_corruption(
+    tmp_path: Path, damaged: bytes
+) -> None:
+    """Persist the old rollout's valid prefix before switching, even across restart."""
+    path = _log(tmp_path, "rollout", _session("rollout", "a", 100))
+    pub = _publisher()
+    pub.publish(tmp_path, job_id=_JOB, agent_name="codex")
+    _append(path, _session("rollout", "b", 50))
+    with path.open("ab") as stream:
+        stream.write(damaged)
+    path.with_name("rollout-2.jsonl").write_text(_session("rollout", "c", 20))
+    prefix = pub.publish(tmp_path, job_id=_JOB, agent_name="codex")
+    assert (prefix.state, prefix.total_tokens) == (LiveStreamState.RUNNING, 150)
+    result = _publisher().publish(tmp_path, job_id=_JOB, agent_name="codex")
+    assert [s["tool_calls"][0]["tool_call_id"] for s in read_steps(tmp_path)] == [
+        "a",
+        "b",
+        "c",
+    ]
+    assert (result.total_tokens, result.estimated_cost_usd) == (170, pytest.approx(1.7))
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_codex_rewind_starts_a_new_file_with_the_same_id(
+    tmp_path: Path, restart: bool
+) -> None:
+    """A repeated count within a file replays, a new rollout after rewind adds."""
+    path = _log(tmp_path, "rollout", _session("rollout", "a", 100))
+    pub = _publisher()
+    pub.publish(tmp_path, job_id=_JOB, agent_name="codex")
+    _append(path, _events(_count(20)))
+    assert pub.publish(tmp_path, job_id=_JOB, agent_name="codex").total_tokens == 100
+    path.with_name("rollout-2.jsonl").write_text(
+        _events(
+            {
+                "type": "session_meta",
+                "payload": {"id": "a", "history_base": {"end_ordinal_exclusive": 15}},
+            },
+            _count(20),
+        )
+    )
+    if restart:
+        pub = _publisher()
+    result = pub.publish(tmp_path, job_id=_JOB, agent_name="codex")
+    assert (result.total_tokens, result.estimated_cost_usd) == (120, pytest.approx(1.2))
+
+
+@pytest.mark.parametrize("kind", ["claude-code", "codex"])
+@pytest.mark.parametrize("rotate", [False, True])
+def test_flat_batch_before_native_counters(
+    tmp_path: Path, kind: str, rotate: bool
+) -> None:
+    """Keep earlier tokens and cost when provider counters follow a flat restore."""
+    path = _log(tmp_path, kind, _session(kind, "a", 100))
+    _publisher().publish(tmp_path, job_id=_JOB, agent_name=kind, model_name="priced")
+    (tmp_path / ".ge-live/usage-state.json").unlink()
+    event = (
+        {"type": "result", "total_cost_usd": 0.2}
+        if kind == "claude-code"
+        else {"type": "turn.completed"}
+    )
+    update = _events({**event, "usage": {"input_tokens": 20, "output_tokens": 0}})
+    (_rotate if rotate else _append)(path, update)
+    result = _publisher().publish(
+        tmp_path, job_id=_JOB, agent_name=kind, model_name="priced"
+    )
+    assert (result.total_tokens, result.estimated_cost_usd) == (120, pytest.approx(1.2))
+
+
+@pytest.mark.parametrize("kind", ["rollout", "claude-code"])
+def test_replacement_keeps_agent_version(tmp_path: Path, kind: str) -> None:
+    """A replacement without a version keeps the last reported one."""
+    agent = "codex" if kind == "rollout" else kind
+    rows = _session(kind, "a", 100).splitlines()
+    init = json.loads(rows[0])
+    if kind == "rollout":
+        init["payload"]["cli_version"] = "0.179.0"
+    else:
+        init["claude_code_version"] = "2.1.0"
+    rows[0] = json.dumps(init)
+    path = _log(tmp_path, kind, "\n".join(rows) + "\n")
+    pub = _publisher()
+    pub.publish(tmp_path, job_id=_JOB, agent_name=agent)
+    _rotate(path, _session(kind, "b", 20))
+    pub.publish(tmp_path, job_id=_JOB, agent_name=agent)
+    batch = read_latest_step_batch(tmp_path)
+    assert batch is not None and batch.total_tokens == 120
+    assert batch.agent_version == ("0.179.0" if kind == "rollout" else "2.1.0")
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("terminal", [False, True])
+def test_grok_calls_after_replacement(
+    tmp_path: Path, restart: bool, terminal: bool
+) -> None:
+    """A replacement counts its own calls until its terminal total supersedes them."""
+    kind = "grok-build"
+    path = _log(tmp_path, kind, _session(kind, "a", 100))
+    pub = _publisher()
+    pub.publish(tmp_path, job_id=_JOB, agent_name=kind, model_name="priced")
+    _rotate(
+        path,
+        _events({"type": "usage", "usage": {"input_tokens": 20, "output_tokens": 0}}),
+    )
+    if restart:
+        pub = _publisher()
+    live = pub.publish(tmp_path, job_id=_JOB, agent_name=kind, model_name="priced")
+    assert (live.total_tokens, live.estimated_cost_usd) == (120, pytest.approx(1.2))
+    if terminal:
+        _append(
+            path,
+            _events(
+                {
+                    "type": "end",
+                    "sessionId": "b",
+                    "total_cost_usd": 0.3,
+                    "usage": {"input_tokens": 30, "output_tokens": 0},
+                }
+            ),
+        )
+    final = _publisher().drain(tmp_path, job_id=_JOB, agent_name=kind, final=True)
+    assert final.total_tokens == (130 if terminal else 120)
+    assert final.estimated_cost_usd == pytest.approx(1.3 if terminal else 1.2)
+    _rotate(path, _session(kind, "c", 10))
+    next_file = _publisher().publish(tmp_path, job_id=_JOB, agent_name=kind)
+    assert next_file.total_tokens == (140 if terminal else 130)
+    assert next_file.estimated_cost_usd == pytest.approx(1.4 if terminal else 1.3)
+
+
+@pytest.mark.parametrize("switch", [False, True])
+def test_antigravity_init_model_survives_pending_response(
+    tmp_path: Path, switch: bool
+) -> None:
+    """Resume after init prices the response even without a configured model."""
+    kind = "antigravity-cli"
+    step = {"step_index": 1, "conversation_id": "c", "step_type": "agent_response"}
+    path = _log(tmp_path, kind, "")
+    if switch:
+        _append(path, _events({"event": "init", "init": {"model": "priced"}}))
+        _append(path, _session(kind, "a", 100))
+    _append(
+        path,
+        _events(
+            {"event": "init", "init": {"model": "unpriced" if switch else "priced"}},
+            {
+                "event": "step_update",
+                "step_update": {**step, "state": "ACTIVE", "text_delta": "hello"},
+            },
+        ),
+    )
+    _publisher().publish(tmp_path, job_id=_JOB, agent_name=kind)
+    _append(
+        path,
+        _events(
+            {
+                "event": "step_update",
+                "step_update": {
+                    **step,
+                    "state": "DONE",
+                    "usage": {"input_tokens": 20, "output_tokens": 0},
+                },
+            }
+        ),
+    )
+    result = _publisher().publish(tmp_path, job_id=_JOB, agent_name=kind)
+    assert result.total_tokens == (120 if switch else 20)
+    assert result.estimated_cost_usd == (None if switch else pytest.approx(0.2))

@@ -496,6 +496,7 @@ class UniversalProjector:
         self.committed_usage: dict[str, int] | None = None
         self.unemitted_usage: dict[str, int] = {}
         self.committed_model_name: str | None = None
+        self.cursor_model_name: str | None = None
         self.unemitted_model_name: str | None = None
         self.carried_cost_usd: float | None = None
         self.cost_unknown = False
@@ -545,8 +546,18 @@ class UniversalProjector:
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
-        """Project one log line into the steps it completes; JSON events and prose both
-        count."""
+        """Keep the model at the cursor even when the next turn is still pending."""
+        before = self.model_name
+        was_pending = self.has_pending
+        steps = self._project_line(line)
+        if not self.has_pending:
+            self.cursor_model_name = self.model_name
+        elif steps or not was_pending:
+            self.cursor_model_name = before
+        return steps
+
+    def _project_line(self, line: str) -> list[dict[str, Any]]:
+        """Project JSON events and prose into completed steps."""
         steps: list[dict[str, Any]] = []
         if not line:
             self._flush_prose(steps)
@@ -586,19 +597,17 @@ class UniversalProjector:
         """Checkpoint only the usage whose records will not replay."""
         return dict(
             total_tokens=self.committed_tokens,
-            model_name=self.committed_model_name
-            if self.has_pending
-            else self.model_name,
+            model_name=self.cursor_model_name if self.has_pending else self.model_name,
             committed_model_name=self.committed_model_name,
             committed_usage=self.committed_usage,
             carried_cost_usd=self.carried_cost_usd,
             cost_unknown=self.cost_unknown,
         )
 
-    def restore_state(self, state: dict[str, Any]) -> None:
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
         """Restore the prior price and the last counters still available to price."""
         self.total_tokens = state.get("total_tokens")
-        self.model_name = state.get("model_name")
+        self.cursor_model_name = self.model_name = state.get("model_name")
         self.committed_model_name = state.get("committed_model_name", self.model_name)
         self.carried_cost_usd = state.get(
             "carried_cost_usd", state.get("estimated_cost_usd")

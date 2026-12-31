@@ -277,6 +277,10 @@ counters. A return to A after B starts another session. In Codex exec,
 `turn.started` begins a new count even on the same thread. Two completed
 turns of 100 and 20 tokens then contribute 120 tokens.
 
+A replacement file starts a new count and inherits the last reported CLI
+version. In Grok Build the old file's terminal total stays in the sum while
+the new file's calls accrue. Its own terminal total replaces those calls.
+
 If a Claude Code or Grok Build session reports a cost but has no token count,
 the worker keeps the price and publishes a null token total. A count for that
 session, including zero, can fill the gap until the next session starts.
@@ -284,8 +288,9 @@ After that the checkpoint keeps the total unknown across restarts.
 
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
-last record. A malformed rollout record lets the worker discard the unpublished
-part and switch files. An unexpected read or projector failure leaves the
+last record. If a record is malformed, the worker publishes the valid steps
+and usage before it and skips the damaged suffix. With no progress to publish,
+it switches immediately. An unexpected read or projector failure leaves the
 published cursor on the old file for the next attempt.
 
 The raw tailer
@@ -2377,6 +2382,9 @@ to drop. Each one's source is a data row, so the next harness is a row:
   that usage out, and a restart that replays it counts it once.
   The universal projector prices the committed usage. It carries earlier costs
   separately so a partial call cannot borrow counters from a priced call.
+  The checkpoint keeps the model at the cursor separately from the model
+  that priced the last usage, so a restart after Antigravity's `init` preserves
+  the model for the pending response.
   A finished fold flushes everything first, so its total counts every usage. The step
   does not change the message an antigravity `result.response` replay is trimmed against.
   The web viewer
