@@ -795,3 +795,71 @@ def test_universal_fail_closed_cost_across_partial_rotation_and_restart(
     proj_carried.feed_line(_j({"type": "turn_end", "message": {"role": "assistant"}}))
     assert proj_carried.snapshot([]).total_tokens == 150
     assert proj_carried.snapshot([]).estimated_cost_usd is None
+
+    # 5. Prefixed config model_name does not false-mismatch event model_name on rotate.
+    def alias_cost(model: str | None, usage: dict[str, Any]) -> float | None:
+        """Price both bare and provider-prefixed spellings of `pi-priced`."""
+        if model not in ("pi-priced", "anthropic/pi-priced"):
+            return None
+        return strict_cost("pi-priced", usage)
+
+    t5 = tmp_path / "pi__prefixed_alias"
+    log5 = t5 / "agent" / "pi.txt"
+    log5.parent.mkdir(parents=True)
+    log5.write_text(
+        "\n".join(
+            [
+                _j(
+                    {
+                        "type": "message_end",
+                        "message": {
+                            "role": "assistant",
+                            "model": "pi-priced",
+                            "content": [{"type": "text", "text": "a1"}],
+                            "usage": {"input_tokens": 80},
+                        },
+                    }
+                ),
+                _j({"type": "turn_end", "message": {"role": "assistant"}}),
+            ]
+        )
+        + "\n"
+    )
+    job5 = uuid4()
+    pub5 = LiveTrialPublisher(raw_tailer=RawTextNativeTailer(estimate_cost=alias_cost))
+    a1 = pub5.publish(
+        t5, job_id=job5, agent_name="pi", model_name="anthropic/pi-priced"
+    )
+    assert a1.total_tokens == 80
+    assert a1.estimated_cost_usd is None
+
+    next5 = log5.with_suffix(".next")
+    next5.write_text("")
+    os.replace(next5, log5)
+    # Empty poll after rotation must not latch cost_unknown on config alias mismatch.
+    pub5.publish(t5, job_id=job5, agent_name="pi", model_name="anthropic/pi-priced")
+    with log5.open("a") as stream:
+        stream.write(
+            "\n".join(
+                [
+                    _j(
+                        {
+                            "type": "message_end",
+                            "message": {
+                                "role": "assistant",
+                                "model": "pi-priced",
+                                "content": [{"type": "text", "text": "a2"}],
+                                "usage": {"output_tokens": 20},
+                            },
+                        }
+                    ),
+                    _j({"type": "turn_end", "message": {"role": "assistant"}}),
+                ]
+            )
+            + "\n"
+        )
+    a2 = pub5.publish(
+        t5, job_id=job5, agent_name="pi", model_name="anthropic/pi-priced"
+    )
+    assert a2.total_tokens == 100
+    assert a2.estimated_cost_usd == pytest.approx(1.0)

@@ -634,7 +634,6 @@ class UniversalProjector:
                 and self.model_name is not None
                 and self.committed_model_name != self.model_name
             ):
-                self.cost_unknown = True
                 return None
             effective_model = self.model_name or self.committed_model_name
             added_cost = estimate_cost(

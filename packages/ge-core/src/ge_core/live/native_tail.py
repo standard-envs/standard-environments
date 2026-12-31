@@ -565,18 +565,31 @@ class RawTextNativeTailer:
                 prior_snap = state.projector.snapshot([])
                 prior_tokens = prior_snap.total_tokens
                 prior_cost = prior_snap.estimated_cost_usd
-                prior_cost_unknown = bool(
-                    getattr(state.projector, "cost_unknown", False)
-                ) or (
-                    prior_cost is None
-                    and getattr(state.projector, "carried_cost_usd", None) is not None
+                prior_committed_model = getattr(
+                    state.projector, "committed_model_name", None
+                )
+                prior_mismatch = (
+                    prior_committed_model is not None
+                    and state.projector.model_name is not None
+                    and prior_committed_model != state.projector.model_name
+                )
+                prior_cost_unknown = (
+                    bool(getattr(state.projector, "cost_unknown", False))
+                    or prior_mismatch
+                    or (
+                        prior_cost is None
+                        and getattr(state.projector, "carried_cost_usd", None)
+                        is not None
+                    )
                 )
                 if prior_cost is None and not prior_cost_unknown:
                     raw_usage = getattr(state.projector, "committed_usage", None)
                     if isinstance(raw_usage, Mapping):
                         prior_usage = raw_usage
-                        prior_model = state.projector.model_name or getattr(
-                            state.projector, "committed_model_name", None
+                        prior_model = state.projector.model_name or (
+                            prior_committed_model
+                            if isinstance(prior_committed_model, str)
+                            else None
                         )
             projector = (
                 incremental_projector_for(
@@ -587,8 +600,13 @@ class RawTextNativeTailer:
                 if structured
                 else None
             )
-            if projector is not None and model_name and projector.model_name is None:
-                projector.model_name = model_name
+            fallback_model = prior_model or model_name
+            if (
+                projector is not None
+                and fallback_model
+                and projector.model_name is None
+            ):
+                projector.model_name = fallback_model
             restore = (
                 getattr(projector, "restore_totals", None)
                 if projector is not None
