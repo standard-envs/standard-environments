@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0123-add-to-live-sync-in-place.md"
+  by: "agent1/sta-1347-zero-converge-fix"
+  at: "2026-12-31T08:03:23.295039Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 1 to 4 and the Consequences section against still_copying, UNCOPIED, COPIES_READABLE, revoke_statements, copy_grants and converge in zero_publication.py, openShard in in-place.ts, and cookieOps, createBackfillTables and the storer in the installed Zero 1.12. Decisions 5 to 7 were not re-read against the code."
+  details: "STA-1347: converge keeps the copy permissions until Zero has copied the table; the launcher grants the migrator the read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1347-zero-converge-fix"
+  at: "2026-12-31T08:03:25.042227Z"
+  kind: reread
+  status: pass
+  method: "Read the Additions apply in place paragraph against converge and still_copying in zero_publication.py and openShard in in-place.ts. The rest of the note was not re-read."
+  details: "STA-1347: a converge revokes the copy permissions once the copy is finished; the launcher also opens the list of pending copies."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-1347-zero-converge-fix"
+  at: "2026-12-31T08:03:26.825282Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-dev-zero paragraph's sentence on copy permissions against still_copying and copy_grants in zero_publication.py and openShard in in-place.ts. The rest of the note was not re-read."
+  details: "STA-1347: how long the two permissions last, and the migrator's read of the pending column names."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/sta-1347-zero-converge-fix"
+  at: "2026-12-31T08:03:28.445706Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on converge's log line and copy permissions against converge, still_copying and copy_grants in zero_publication.py. The rest of the note was not re-read."
+  details: "STA-1347: a later migrate run keeps the permissions while Zero is copying and says so in its log line."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-1347-zero-converge-fix"
+  at: "2026-12-31T08:03:30.033040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for MAINTAIN, ctid, converge, copy permission, backfilling, openShard, in place, changeLog and migrator: campaigns.md has three unrelated uses of in place, the other none. The bodies were not read."
+  details: "STA-1347 changed zero-display-sync.md, which these depend on."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-1347-zero-converge-fix"
+  at: "2026-12-31T08:03:30.033040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both bodies for MAINTAIN, ctid, converge, copy permission, backfilling, openShard, in place, changeLog and migrator: campaigns.md has three unrelated uses of in place, the other none. The bodies were not read."
+  details: "STA-1347 changed zero-display-sync.md, which these depend on."

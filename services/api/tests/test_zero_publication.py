@@ -277,6 +277,8 @@ class Catalog:
         self.told = HELD
         self.selects: list[tuple[str, str | None]] = []
         self.maintained: list[str] = []
+        #: The tables `UNCOPIED` finds, or None before the launcher opened that read.
+        self.uncopied: list[str] | None = []
         self.changes: list[str] = []
 
     def execute(self, statement, parameters=None):
@@ -286,6 +288,10 @@ class Catalog:
             return list(self.selects)
         if statement is zero_publication.MAINTAINED_TABLES:
             return [(table,) for table in self.maintained]
+        if statement is zero_publication.UNCOPIED:
+            assert self.uncopied is not None, "read a table the migrator cannot use"
+            asked = parameters["tables"]
+            return [(table,) for table in self.uncopied if table in asked]
         if "FROM pg_publication_tables" in sql:
             return [(table, list(columns)) for table, columns in HELD.items()]
         if sql.startswith("SELECT 1 FROM"):
@@ -300,12 +306,18 @@ class Catalog:
         """Whether Zero's schema is open, and the revision table's existence."""
         if statement is zero_publication.SHARD_OPEN:
             return self.ready
+        if statement is zero_publication.COPIES_READABLE:
+            return self.uncopied is not None
         return "zero_publication_revisions"
 
     def index(self, part: str) -> int:
         """Where the one change naming *part* sits."""
         (position,) = [i for i, sql in enumerate(self.changes) if part in sql]
         return position
+
+    def revokes(self) -> list[str]:
+        """What converge took from the login, in order."""
+        return [sql for sql in self.changes if sql.startswith("REVOKE")]
 
     def restarts_zero(self) -> bool:
         """Whether the launcher would be told to copy everything again."""
@@ -404,8 +416,68 @@ def test_an_addition_after_a_change_nobody_announced_copies_afresh(told) -> None
     assert not [sql for sql in catalog.changes if "publishedSchema" in sql]
 
 
+def lend(catalog: Catalog, *tables: str) -> None:
+    """The login holds its columns, and on *tables* what an addition lent too."""
+    catalog.maintained = list(tables)
+    catalog.selects = [(t, c) for t, columns in HELD.items() for c in columns]
+    catalog.selects += [(table, "ctid") for table in tables]
+
+
+def taken_back(*tables: str) -> list[str]:
+    """The REVOKEs that end both permissions on *tables*."""
+    return [
+        *(f'REVOKE MAINTAIN ON "{t}" FROM "{GRANTEE}"' for t in tables),
+        *(f'REVOKE SELECT ("ctid") ON "{t}" FROM "{GRANTEE}"' for t in tables),
+    ]
+
+
+def test_a_table_zero_is_still_copying_keeps_both_permissions() -> None:
+    """A migrate run 91 seconds after an addition took them back mid-copy, and every
+    retry was refused (2026-12-31); a table already copied still loses them."""
+    catalog = Catalog()
+    lend(catalog, "runs", "tasks")
+    catalog.uncopied = ["runs"]
+    done = zero_publication.converge(catalog, listing(HELD))
+    assert catalog.revokes() == taken_back("tasks")
+    assert "runs" in done and "tasks" not in done
+
+
+def test_permissions_stay_while_converge_cannot_see_zeros_copies() -> None:
+    """Migrate runs before the launcher that opens the read: not knowing is no proof
+    that the copy finished."""
+    catalog = Catalog()
+    lend(catalog, "runs")
+    catalog.uncopied = None
+    done = zero_publication.converge(catalog, listing(HELD))
+    assert catalog.revokes() == []
+    assert "runs" in done
+
+
+@pytest.mark.parametrize("uncopied", [["tasks"], None], ids=["pending", "unreadable"])
+def test_a_table_no_longer_published_loses_both_permissions(uncopied) -> None:
+    """Zero has no copy left to finish of a table the release takes away."""
+    catalog = Catalog()
+    lend(catalog, "tasks")
+    catalog.uncopied = uncopied
+    zero_publication.converge(catalog, listing({"runs": HELD["runs"]}))
+    maintain, columns = catalog.revokes()
+    assert maintain == f'REVOKE MAINTAIN ON "tasks" FROM "{GRANTEE}"'
+    assert '"ctid"' in columns and 'ON "tasks"' in columns
+
+
+def test_a_second_addition_leaves_the_first_ones_copy_its_permissions() -> None:
+    """Two releases close together each add a table; neither copy may be cut off."""
+    catalog = Catalog()
+    lend(catalog, "runs")
+    catalog.uncopied = ["runs"]
+    zero_publication.converge(catalog, listing({**HELD, "new": ["id"]}))
+    assert catalog.revokes() == []
+    grants = [sql for sql in catalog.changes if "GRANT MAINTAIN" in sql]
+    assert grants == [f'GRANT MAINTAIN, SELECT (ctid) ON "new" TO "{GRANTEE}"']
+
+
 def test_the_next_migration_takes_both_permissions_back() -> None:
-    """A run that changes nothing still revokes what the last addition granted."""
+    """A run that changes nothing still revokes what a finished copy was lent."""
     catalog = Catalog()
     catalog.maintained = ["runs"]
     catalog.selects = [("runs", "run_id"), ("runs", "score"), ("runs", "ctid")]

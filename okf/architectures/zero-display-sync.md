@@ -812,10 +812,13 @@ publication still matches the list Zero stored last,
 `converge` refreshes `ge_display_0."publishedSchema"`, runs the ALTER and calls
 `ge_display_0.update_schemas()` in one transaction. The running Zero then copies only what was
 added, and the generation stays, so nothing restarts. The Zero login gets `MAINTAIN` and
-`SELECT (ctid)` on the changed tables for that copy, and the next converge revokes both.
+`SELECT (ctid)` on the changed tables for that copy, and the first converge that finds the copy
+finished revokes both (`still_copying`, 2026-12-31, STA-1347; ADR-0123, decision 2, lists what
+keeps them).
 `openShard` in `services/zero/src/in-place.ts` opens the schema at each launcher start once Zero has created it: it sets
 `shardConfig."ddlDetection"` to whether the schema is at the version the pinned Zero writes.
-At that version it also grants the migrator what `converge` uses there, and compares the published
+At that version it also grants the migrator what `converge` uses there, with `SELECT` on Zero's
+list of pending copies once that table exists, and compares the published
 table and column names with Zero's stored list, or with every replica's first-copy list when
 detection was off until then. On a difference nobody announced the change, so it sets Zero's
 `resetRequired` flag and Zero copies afresh. An error
