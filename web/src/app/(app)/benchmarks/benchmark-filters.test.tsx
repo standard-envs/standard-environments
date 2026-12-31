@@ -330,3 +330,29 @@ it("exposes removable chips and Clear filters for active advanced URL filters on
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(window.location.search).toBe("");
 });
+
+it("keeps facet pickers enabled and active chip labels human-readable while a ranked query loads", async () => {
+  const user = userEvent.setup();
+  let resolveRanked!: (value: searchV2Api.RankedPage<searchV2Api.BenchmarkHit>) => void;
+  vi.mocked(searchV2Api.searchBenchmarks).mockImplementationOnce(
+    () => new Promise((resolve) => { resolveRanked = resolve; }),
+  );
+  mount();
+
+  const domain = screen.getByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(domain).toBeEnabled());
+  await user.click(domain);
+  await user.type(domain, "finance");
+  await user.keyboard("{Enter}");
+  await user.clear(domain);
+  await user.type(domain, "health");
+  await user.keyboard("{Enter}");
+
+  await waitFor(() => expect(resolveRanked).toBeDefined());
+  expect(domain).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Domain Health & Medicine filter" })).toBeInTheDocument();
+
+  await act(async () => { resolveRanked(rankedResponse()); });
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Health" })).toBeInTheDocument());
+});

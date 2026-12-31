@@ -35,7 +35,7 @@ import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 
-import { BenchmarkFilters, rankedFacetsToDatasetFacets, useBenchmarkFilters } from "./benchmark-filters";
+import { BenchmarkFilters, rankedFacetsToDatasetFacets, useBenchmarkFilters, type BenchmarkFacetOptions } from "./benchmark-filters";
 
 import { CampaignStart, startableBenchmarks } from "./campaign-start";
 
@@ -159,6 +159,21 @@ export function BenchmarksIndex() {
     () => rankedFacetsToDatasetFacets(ranked.facets, urlState.filters.domain, urlState.filters.capability),
     [ranked.facets, urlState.filters.domain, urlState.filters.capability],
   );
+  const activeFacets = legacyActive ? facets.data : rankedFacets;
+  const [retainedFacets, setRetainedFacets] = useState<{
+    readonly userId: string;
+    readonly facets: BenchmarkFacetOptions | undefined;
+  }>({ userId: identity.userId, facets: undefined });
+  if (
+    retainedFacets.userId !== identity.userId ||
+    (!legacyActive && ranked.isUnauthorized && retainedFacets.facets !== undefined)
+  ) {
+    setRetainedFacets({ userId: identity.userId, facets: undefined });
+  } else if (activeFacets && retainedFacets.facets !== activeFacets) {
+    setRetainedFacets({ userId: identity.userId, facets: activeFacets });
+  }
+  const displayedFacets = activeFacets ?? (retainedFacets.userId === identity.userId ? retainedFacets.facets : undefined);
+  const displayedFacetsLoading = !displayedFacets && (legacyActive ? facets.isPending : ranked.isPending);
   const rankedRows = useMemo(
     /** Hydrate displayed Search v2 hits in strict server relevance order. */
     () => (displayedRankedHits
@@ -305,8 +320,8 @@ export function BenchmarksIndex() {
         <BenchmarkFilters
           filters={filters}
           update={update}
-          facets={legacyActive ? facets.data : rankedFacets}
-          facetsLoading={legacyActive ? facets.isPending : ranked.isPending}
+          facets={displayedFacets}
+          facetsLoading={displayedFacetsLoading}
           advancedFilters={urlState.filters}
           onUpdateUrlState={updateUrlState}
         />

@@ -247,8 +247,12 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading, advan
     : filters.capability ?? (filters.category ? [filters.category] : []);
   const hasAdvanced = advancedFilters ? hasAdvancedSearchV2Filters(advancedFilters) : false;
   const active = Boolean(filters.q || domains.length || capabilities.length || hasAdvanced);
-  const labelFor = (key: string, options: readonly BenchmarkFacetOption[]) => options.find((option) => option.key === key)?.label ?? key;
   const labels = taxonomyFacetLabels();
+  const labelFor = (
+    key: string,
+    options: readonly BenchmarkFacetOption[],
+    fallback?: Readonly<Record<string, string>>,
+  ) => options.find((option) => option.key === key)?.label ?? fallback?.[key] ?? key;
   const hasRuntime = advancedFilters !== undefined && (advancedFilters.minRuntimeSec !== null || advancedFilters.maxRuntimeSec !== null);
   return (
     <section aria-label="Filter benchmarks" className="mt-5 space-y-3">
@@ -264,15 +268,15 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading, advan
           aria-label="Remove keyword filter" onClick={() => update({ q: "" })}>Keyword: {filters.q} ×</button> : null}
         {domains.map((domain) => <button key={`domain-${domain}`} type="button"
           className="rounded-full border border-border px-3 py-1 text-muted"
-          aria-label={`Remove Domain ${labelFor(domain, facets?.domains ?? [])} filter`}
+          aria-label={`Remove Domain ${labelFor(domain, facets?.domains ?? [], labels.domains)} filter`}
           onClick={() => update({ domain: domains.filter((value) => value !== domain) })}>
-          Domain: {labelFor(domain, facets?.domains ?? [])} ×
+          Domain: {labelFor(domain, facets?.domains ?? [], labels.domains)} ×
         </button>)}
         {capabilities.map((capability) => <button key={`capability-${capability}`} type="button"
           className="rounded-full border border-border px-3 py-1 text-muted"
-          aria-label={`Remove Capability ${labelFor(capability, facets?.capabilities ?? facets?.categories ?? [])} filter`}
+          aria-label={`Remove Capability ${labelFor(capability, facets?.capabilities ?? facets?.categories ?? [], labels.capabilities)} filter`}
           onClick={() => update({ capability: capabilities.filter((value) => value !== capability) })}>
-          Capability: {labelFor(capability, facets?.capabilities ?? facets?.categories ?? [])} ×
+          Capability: {labelFor(capability, facets?.capabilities ?? facets?.categories ?? [], labels.capabilities)} ×
         </button>)}
         {advancedFilters && onUpdateUrlState ? (
           <>
