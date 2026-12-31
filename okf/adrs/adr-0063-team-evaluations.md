@@ -146,7 +146,7 @@ where the transcript has none (2026-12-25, [STA-1592](https://linear.app/standar
 The hub's cost counts for a seat only when it priced every call, because a sum of some calls is not the seat's
 cost. The trial's and the run's tokens are the seats' added up, and their cost keeps its own rule.
 [Run outcome classification](../architectures/run-outcome-classification.md) states both.
-The trial page lists each stored seat's state, assignment and usage (STA-1077). It shows no seat of a
+The trial page lists each stored seat's state, own score, assignment and usage (STA-1077, [ADR-0111](adr-0111-team-agent-analytics.md)). It shows no seat of a
 running trial, because seats are stored when the trial's results are. Since STA-1568 it also shows a failed
 seat's recorded error and files, to viewers who may read the run folder. Since STA-1624 it shows each agent's
 transcript with a download, and no longer lists the hub's raw messages (which stay in the run folder; [What a team run shows](../architectures/ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads)). That page and the planner write

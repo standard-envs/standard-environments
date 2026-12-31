@@ -344,6 +344,76 @@ class TrialKey(Base):
     key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
 
 
+class TrialSeatScorePart(Base):
+    """One audience's part of a team trial's per-agent scores: root activity, the
+    counted grade's overlay, or a regrade's link to its root. No raw report is here."""
+
+    __tablename__ = "trial_seat_score_parts"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "payload IS NULL OR COALESCE(jsonb_typeof(payload) = 'object' "
+            "AND jsonb_typeof(payload->'version') = 'number', false)",
+            name="payload",
+        ),
+        sa.CheckConstraint(
+            """(part = 'activity' AND subject_trial_id = root_trial_id
+            AND subject_job_id IS NULL AND subject_purged IS NULL
+            AND grade_trial_id IS NULL AND grade_job_id IS NULL
+            AND grade_purged IS NULL AND payload IS NOT NULL)
+            OR (part = 'counted' AND subject_trial_id = root_trial_id
+            AND subject_job_id IS NULL AND subject_purged IS NULL
+            AND grade_trial_id IS NOT NULL AND grade_job_id IS NOT NULL
+            AND grade_purged IS NOT NULL AND payload IS NOT NULL)
+            OR (part = 'root_link' AND subject_trial_id <> root_trial_id
+            AND subject_job_id IS NOT NULL AND subject_purged IS NOT NULL
+            AND grade_trial_id IS NULL AND grade_job_id IS NULL
+            AND grade_purged IS NULL AND payload IS NULL)""",
+            name="shape",
+        ),
+    )
+
+    subject_trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    part: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    subject_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
+    subject_purged: Mapped[bool | None] = mapped_column(sa.Boolean)
+    root_trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    root_job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    root_purged: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+    grade_trial_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), index=True
+    )
+    grade_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
+    grade_purged: Mapped[bool | None] = mapped_column(sa.Boolean)
+    #: A link carries SQL NULL: a JSON null would fail the table's checks.
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class TrialSeatScorePending(Base):
+    """One write a job's score parts have not answered yet, by the scope it changed:
+    Zero hides those parts until the run-list pass deletes the row."""
+
+    __tablename__ = "trial_seat_score_pending"
+    __table_args__ = (
+        sa.CheckConstraint("scope IN ('activity', 'counted')", name="scope"),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    scope: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The ask of the writing commit; an older worker can answer it and leave this row.
+    ask_id: Mapped[int] = mapped_column(
+        sa.BigInteger, primary_key=True, autoincrement=False
+    )
+
+
 class TrialAnalysis(Base):
     """One durable Harbor trajectory analysis of one retained trial."""
 

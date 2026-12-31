@@ -1,0 +1,122 @@
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:32.863189Z"
+  kind: reread
+  status: pass
+  method: "Read the added or edited seat-score sentences against trial_seat_scores.py, run_list_rows.py, counted_grade in trial_policy.py, trials.seatScores in services/zero/src/queries.ts, zero-seat-scores.ts and trial-team-members.tsx; the rest of each note was not re-read."
+  details: "Per-seat scores on the trial page: the parts, who may read them, and the Score column."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:32.863189Z"
+  kind: reread
+  status: pass
+  method: "Read the added or edited seat-score sentences against trial_seat_scores.py, run_list_rows.py, counted_grade in trial_policy.py, trials.seatScores in services/zero/src/queries.ts, zero-seat-scores.ts and trial-team-members.tsx; the rest of each note was not re-read."
+  details: "Per-seat scores on the trial page: the parts, who may read them, and the Score column."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:32.863189Z"
+  kind: reread
+  status: pass
+  method: "Read the added or edited seat-score sentences against trial_seat_scores.py, run_list_rows.py, counted_grade in trial_policy.py, trials.seatScores in services/zero/src/queries.ts, zero-seat-scores.ts and trial-team-members.tsx; the rest of each note was not re-read."
+  details: "Per-seat scores on the trial page: the parts, who may read them, and the Score column."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:32.863189Z"
+  kind: reread
+  status: pass
+  method: "Read the added or edited seat-score sentences against trial_seat_scores.py, run_list_rows.py, counted_grade in trial_policy.py, trials.seatScores in services/zero/src/queries.ts, zero-seat-scores.ts and trial-team-members.tsx; the rest of each note was not re-read."
+  details: "Per-seat scores on the trial page: the parts, who may read them, and the Score column."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:32.863189Z"
+  kind: reread
+  status: pass
+  method: "Read the added or edited seat-score sentences against trial_seat_scores.py, run_list_rows.py, counted_grade in trial_policy.py, trials.seatScores in services/zero/src/queries.ts, zero-seat-scores.ts and trial-team-members.tsx; the rest of each note was not re-read."
+  details: "Per-seat scores on the trial page: the parts, who may read them, and the Score column."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T04:28:34.614168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for counted_grade, trial_gradings, TrialTeamMembers, trial-team, seat score, seat_score, Team table and TrialSeatScore; hits only in adr-0076 line 153 and run-outcome-classification's seat-score contract, which this change leaves as it is; their full text was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T07:52:26.407622Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Ungraded and Unavailable sentences against seatVerdict in trial-team-members.tsx, zero-seat-scores.ts, activity_payload in trial_seat_scores.py and the marker scopes in 20261231_trial_seat_score_parts.py; the rest of each note was not re-read."
+  details: "A seat no stored part lists shows a dash labelled Unavailable, not Ungraded."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T07:52:26.407622Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Ungraded and Unavailable sentences against seatVerdict in trial-team-members.tsx, zero-seat-scores.ts, activity_payload in trial_seat_scores.py and the marker scopes in 20261231_trial_seat_score_parts.py; the rest of each note was not re-read."
+  details: "A seat no stored part lists shows a dash labelled Unavailable, not Ungraded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1952-s3b-trial-seat-scores"
+  at: "2026-12-31T09:05:15.090768Z"
+  kind: reread
+  status: pass
+  method: "Read the edited drain_run_asks sentences against drain_run_asks in run_list_rows.py, orphaned_jobs in trial_seat_scores.py, serve_asks in ask_consumer.py and the run_list_asks_wake trigger in 20261114_run_list_rows.py, and ran the race on a scratch PostgreSQL; the rest of the note was not re-read."
+  details: "The drain asks for leftover seat-score markers as it ends, under the run-list lock."

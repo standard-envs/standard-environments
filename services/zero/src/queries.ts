@@ -530,6 +530,25 @@ const boardKeyRows = ({boardId}: z.infer<typeof boardArgs>, {keys}: SyncContext)
   const rows = zql.analyzeBoardKeys.where('boardId', boardId);
   return keys ? rows.where('key', 'IN', keys) : rows;
 };
+/** Whose keys, job's markers and purge state open each seat-score part, and which writes hide it (`trial_seat_scores.py`). */
+const SEAT_SCORE_PARTS = [
+  {part: 'activity', scope: 'activity', sides: ['root']},
+  {part: 'counted', scope: 'counted', sides: ['root', 'grade']},
+  {part: 'root_link', scope: 'activity', sides: ['subject', 'root']},
+] as const;
+/** A trial's seat-score parts the viewer may read: every trial a part names holds one of *keys*, waits on no write and, for all
+ *  but an operator, is unpurged, as `job_evidence_allowed` rules (`visibility.py`). A client keeps what the server synced. */
+const seatScoreRows = (trialId: string, {keys}: SyncContext) => {
+  const rows = zql.trialSeatScoreParts.where('subjectTrialId', trialId);
+  if (!keys) return rows;
+  const operator = keys.includes('audience:evidence');
+  return rows.where(/** One branch for each part, whose trials are checked one by one. */ ({or, and, cmp, not, exists}) =>
+    or(...SEAT_SCORE_PARTS.map(({part, scope, sides}) => and(cmp('part', part), ...sides.flatMap(side => [
+      exists(`${side}Keys`, /** A key of this trial the viewer holds. */ held => held.where('key', 'IN', keys)),
+      not(exists(`${side}Pending`, /** A write to this trial's job the worker has not answered. */ marker => marker.where('scope', scope))),
+      ...(operator ? [] : [cmp(`${side}Purged`, false)]),
+    ])))));
+};
 /** A public selection's grant row, under one of the viewer's keys. */
 const grantRows = (args: z.infer<typeof publicBoardArgs>, {keys}: SyncContext) => {
   let chosen = zql.publicAnalyzeBoards.where('benchmarkId', args.benchmarkId);
@@ -799,6 +818,9 @@ export const coreQueryDefinitions = {
       const rows = zql.trialDisplay.where('state', 'ready').where('projectorVersion', 2).where('scrubVersion', 3).where('trialId', args.trialId).where('artifactPath', args.artifactPath);
       return (keys ? rows.whereExists('keys', /** The trial's key rows the viewer holds. */ held => held.where('key', 'IN', keys)) : rows).one();
     }),
+    // A purge or an unanswered write hides a part through its own columns and markers, in the commit that made it.
+    seatScores: defineQuery(z.object({trialId: lowerUuid}), /** A team trial's per-agent score parts, or a regrade's link to the trial that has them. */
+      ({args, ctx}) => seatScoreRows(args.trialId, ctx)),
   },
   jobs: {
     // A job is read through its run's stored keys, as the runs list reads it; a client has no keys and keeps what the server synced.

@@ -20,6 +20,7 @@ import { loads, loadsSent, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import * as trialStream from "@/data/trial-stream";
 import type { TranscriptReadState } from "@/lib/transcript-read";
+import * as seatScores from "@/lib/zero-seat-scores";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -648,6 +649,16 @@ it("keeps an unassigned seat, a failed start and an unrecorded value apart, each
   expect(team.later).toMatchObject({ "Harness and model": "—", State: "paused", Assigned: "—" });
   expect(screen.getByText("startup_failed")).toHaveClass("text-err");
   expect(screen.getByText("unassigned")).not.toHaveClass("text-err");
+});
+
+it("shows this trial's live seat scores once it has seats, and subscribes to none before", async () => {
+  const read = vi.spyOn(seatScores, "useZeroSeatScores")
+    .mockImplementation((id, enabled) => new Map(enabled && id === TRIAL ? [["agent8", { score: 0 }], ["spare", { notUsed: true }]] : []));
+  renderPage(TRIAL, undefined, { team_members: SEATS });
+
+  const team = await teamTable();
+  expect([team.agent8.Score, team.spare.Score, team.stuck.Score]).toEqual(["0.00", "not used", "—"]);
+  expect(read.mock.calls[0]).toEqual([TRIAL, false]);
 });
 
 it("shows no Team section on a trial with no seats", async () => {

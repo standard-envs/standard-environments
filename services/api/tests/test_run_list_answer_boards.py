@@ -12,6 +12,17 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import run_list_rows as rows
+from ge_api.services.trial_seat_scores import SeatScoreScope
+
+
+def _seats(monkeypatch, jobs: frozenset[UUID] = frozenset()) -> AsyncMock:
+    """Stand in for the pass's seat-score step, whose roots and grades are in *jobs*;
+    returns the store."""
+    scope = SeatScoreScope((), frozenset(), (), jobs)
+    monkeypatch.setattr(rows, "seat_score_scope", AsyncMock(return_value=scope))
+    store = AsyncMock()
+    monkeypatch.setattr(rows, "store_seat_scores", store)
+    return store
 
 
 async def test_a_pass_asks_the_boards_covering_a_purged_runs_trials(
@@ -30,6 +41,7 @@ async def test_a_pass_asks_the_boards_covering_a_purged_runs_trials(
     monkeypatch.setattr(rows, "store_runs", AsyncMock())
     monkeypatch.setattr(rows, "store_trial_keys", AsyncMock(return_value={moved}))
     monkeypatch.setattr(rows, "store_covering_board_keys", boards)
+    _seats(monkeypatch)
 
     await rows._answer(factory, [(1, job)])
 
@@ -67,40 +79,105 @@ async def test_an_answer_skips_the_runs_another_answered_while_it_waited(
     monkeypatch.setattr(rows, "store_runs", stored)
     monkeypatch.setattr(rows, "store_trial_keys", AsyncMock(return_value=set()))
     monkeypatch.setattr(rows, "store_covering_board_keys", AsyncMock())
+    _seats(monkeypatch)
 
     await rows._answer(factory, [(1, jobs[0]), (2, jobs[1])])
 
     assert [call.args[1] for call in stored.await_args_list] == [{jobs[0]}] * left
-    assert steps == ["lock", "asks", *["purged", "clear", "clear"] * left]
+    assert steps == ["lock", "asks", *["purged", "clear"] * left]
 
 
-@pytest.mark.parametrize("startup", [False, True])
-async def test_worker_prunes_unreferenced_score_markers(monkeypatch, startup) -> None:
-    """An answer or startup prunes markers only when no score part refers to the job."""
-    job = uuid4()
+async def test_a_pass_keys_the_root_and_grade_jobs_before_it_stores_their_parts(
+    monkeypatch,
+) -> None:
+    """A part is read through its root's and grade's keys, so a pass over one job keys
+    the others' too, and stores the parts after them and before it clears the ask."""
+    job, root_job = uuid4(), uuid4()
+    steps: list[str] = []
     session = MagicMock()
-    session.execute = AsyncMock()
     session.scalar = AsyncMock(return_value=datetime(2026, 12, 1, tzinfo=UTC))
     session.scalars = AsyncMock(side_effect=[[job], []])
+
+    async def execute(statement: sa.Executable) -> None:
+        """Record the lock and the clear of the asks answered."""
+        steps.append("lock" if "advisory" in str(statement) else "clear")
+
+    async def keys(_session: object, jobs: set[UUID]) -> set[UUID]:
+        """Record which jobs' trials are keyed."""
+        steps.append("keys")
+        assert jobs == {job, root_job}
+        return set()
+
+    session.execute = execute
     factory = MagicMock()
     factory.return_value.__aenter__.return_value = session
     monkeypatch.setattr(rows, "store_runs", AsyncMock())
-    monkeypatch.setattr(rows, "store_trial_keys", AsyncMock(return_value=set()))
+    monkeypatch.setattr(rows, "store_trial_keys", keys)
     monkeypatch.setattr(rows, "store_covering_board_keys", AsyncMock())
-    monkeypatch.setattr(rows, "record_built_shape", AsyncMock())
+    store = _seats(monkeypatch, frozenset({root_job}))
+    store.side_effect = lambda *_args: steps.append("parts")
+
+    await rows._answer(factory, [(1, job)])
+
+    assert steps == ["lock", "keys", "parts", "clear"]
+
+
+def _recorder(
+    monkeypatch, asks: tuple[tuple[int, UUID], ...] = ()
+) -> tuple[MagicMock, list[str]]:
+    """A session factory over a finished build and a queue whose *asks* are gone once
+    read, and the SQL its sessions run."""
+    ran: list[str] = []
+
+    async def execute(statement: sa.ClauseElement) -> MagicMock:
+        """Record one statement as PostgreSQL reads it; only the queue finds rows."""
+        ran.append(
+            " ".join(str(statement.compile(dialect=postgresql.dialect())).split())
+        )
+        found = asks if ran[-1].startswith("SELECT run_list_asks") else ()
+        return MagicMock(all=lambda: list(found))
+
+    session = MagicMock(
+        execute=execute,
+        scalar=AsyncMock(return_value=rows.SHAPE),
+        scalars=AsyncMock(return_value=[]),
+    )
+    factory = MagicMock()
+    factory.return_value.__aenter__.return_value = session
+    monkeypatch.setattr(rows, "store_trial_keys", AsyncMock())
     monkeypatch.setattr(rows, "store_board_keys", AsyncMock())
+    return factory, ran
 
-    if startup:
-        await rows.ask_for_stale_rows(factory)
-    else:
-        await rows._answer(factory, [(1, job)])
 
-    statements = [str(call.args[0]) for call in session.execute.await_args_list]
-    deletes = [
-        sql for sql in statements if "DELETE FROM trial_seat_score_pending" in sql
-    ]
-    assert len(deletes) == 1
-    assert "NOT (EXISTS" in deletes[0]
-    for column in ("root_job_id", "grade_job_id", "subject_job_id"):
-        assert column in deletes[0]
-    assert ("run_list_asks" in deletes[0]) is startup
+@pytest.mark.parametrize("asks", [(), ((1, uuid4()),)])
+async def test_a_drain_ends_by_asking_under_the_lock_for_markers_left_with_no_ask(
+    monkeypatch, asks
+) -> None:
+    """An older worker can answer an ask this drain read, before the drain has the lock,
+    and leave its marker; the insert's own notice then starts the pass that answers."""
+    factory, ran = _recorder(monkeypatch, asks)
+    assert await rows.drain_run_asks(factory) == (bool(asks), False)
+    assert ran[0].startswith("SELECT run_list_asks")
+    assert "pg_advisory_xact_lock" in ran[-2]
+    assert [sql for sql in ran if sql.startswith("INSERT")] == [ran[-1]]
+    assert ran[-1] == (
+        "INSERT INTO run_list_asks (job_id) "
+        "SELECT DISTINCT trial_seat_score_pending.job_id FROM trial_seat_score_pending "
+        "WHERE NOT (EXISTS (SELECT * FROM run_list_asks "
+        "WHERE run_list_asks.job_id = trial_seat_score_pending.job_id))"
+    )
+
+
+async def test_a_start_asks_for_team_runs_with_no_part_and_stale_rows_in_one_insert(
+    monkeypatch,
+) -> None:
+    """Runs from before the parts existed are asked for with the stale rows; a regrade
+    roots no run, so it is never asked for as one."""
+    factory, ran = _recorder(monkeypatch)
+    await rows.ask_for_stale_rows(factory)
+    assert ran[0].startswith("INSERT INTO run_list_asks (job_id)")
+    stale, union, unseeded = ran[0].partition(" UNION ")
+    assert "run_list_rows.shape != " in stale
+    assert union
+    assert "trial_seat_score_parts" in unseeded
+    assert "job_submissions.retry_of_trial_id IS NULL" in unseeded

@@ -241,6 +241,22 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     return sa.and_(primary_score, ~errored_grade, not_withheld_or_incomplete)
 
 
+def counted_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """Whether *trial*, outer joined to its `JobSubmission`, holds its run's counted
+    grade: complete, not replaced, and any replacing regrade's own job succeeded."""
+    # A replacing regrade counts only once its job succeeded, as `authoritative_trial`
+    # keeps the original counted until then.
+    settled = sa.or_(
+        JobSubmission.retry_of_trial_id.is_(None),
+        sa.func.coalesce(JobSubmission.replaces_grade, False).is_(False),
+        sa.and_(
+            JobSubmission.status == RunStatus.SUCCEEDED,
+            JobSubmission.purged_at.is_(None),
+        ),
+    )
+    return sa.and_(authoritative_trial(trial), complete_grade(trial), settled)
+
+
 #: Output a trial's or step's agent reported, or that is known of a team; one unmeasured
 #: step or seat leaves the total NULL.
 _REPORTED_OUTPUT = (

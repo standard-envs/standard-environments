@@ -6,6 +6,7 @@ import { FileRow, runFolderQueryKey } from "@/components/run-folder";
 import { TrialTeamMembers } from "@/components/trial-team-members";
 import type { fetchApiTrial } from "@/data/client";
 import { fetchAllTrialFiles, type RunFolderPhase } from "@/data/trial-stream";
+import type { SeatScore } from "@/lib/zero-seat-scores";
 
 type TeamMember = Awaited<ReturnType<typeof fetchApiTrial>>["team_members"][number];
 
@@ -20,10 +21,11 @@ function seatLog(path: string, seat: string): string | null {
 /** A team trial's seats, and its failed seats' logs from the run folder, only for a
  *  viewer who may read it (its submitter, or an admin). */
 // Review (PR 4823, JEf2-), shown invalid: raw hub messages.json UI was removed by STA-1624; the file stays in Run folder.
-export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, phase }: {
+export function TrialTeam({ trialId, devUserId, members, scores, errors, canReadFolder, phase }: {
   trialId: string;
   devUserId: string;
   members: readonly TeamMember[];
+  scores?: ReadonlyMap<string, SeatScore>;
   errors: Readonly<Record<string, string>>;
   canReadFolder: boolean;
   phase?: RunFolderPhase;
@@ -56,7 +58,7 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
   };
   return (
     <>
-      <TrialTeamMembers members={members} errors={errors} logs={logs} />
+      <TrialTeamMembers members={members} scores={scores} errors={errors} logs={logs} />
       {listing.error ? (
         <p role="alert" className="px-3 pb-3 font-mono text-[11px] text-err">
           Failed to read the team&apos;s files: {listing.error.message}

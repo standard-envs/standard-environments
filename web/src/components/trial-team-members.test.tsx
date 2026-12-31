@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 
 import { trialWireSchema } from "@/data/client";
@@ -27,4 +27,20 @@ it.each([
 ])("shows the effort of %s", /** The second cell is the seat's harness, model and effort. */ (_case, seat, shown) => {
   render(<TrialTeamMembers members={SEATS} />);
   expect(screen.getByText(seat).closest("tr")?.children[1].textContent).toBe(shown);
+});
+
+it("shows a zero as a score and an idle seat as not used, and calls a seat ungraded only once a part lists it", () => {
+  render(<TrialTeamMembers members={SEATS} scores={new Map([
+    ["lead", { score: 0 }], ["worker", { score: 0.625 }], ["fixed", { notUsed: true }],
+    ["kept", { notUsed: true, conflict: true }], ["lowered", { conflict: true }], ["logged", {}],
+  ])} />);
+  const column = screen.getAllByRole("columnheader").findIndex((head) => head.textContent === "Score");
+  /** One seat's Score cell. */
+  const cell = (seat: string) => screen.getByText(seat).closest("tr")!.children[column];
+  expect(["lead", "worker", "fixed", "kept", "lowered", "logged", "imported"].map((seat) => cell(seat).textContent))
+    .toEqual(["0.00", "0.63", "not used", "not usedconflict", "—conflict", "—", "—"]);
+  // A label on a plain span has no role to name, so the dash is found by its role.
+  for (const [seat, name] of [["lowered", "Ungraded"], ["logged", "Ungraded"], ["imported", "Unavailable"]])
+    expect(within(cell(seat) as HTMLElement).getByRole("img", { name })).toHaveTextContent("—");
+  expect(screen.getAllByText("conflict")[0]).toHaveClass("text-warn");
 });

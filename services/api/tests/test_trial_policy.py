@@ -1,13 +1,18 @@
-"""The Python halves of the trial policy: did the agent work, does a no-answer count."""
+"""The trial policy: did the agent work, does a no-answer count, which grade counts."""
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from ge_api.services import trial_policy
 from ge_api.services.trial_policy import (
     agent_worked,
     agent_worked_sql,
+    counted_grade,
     no_answer_counts,
     timeout_grade_evidence,
 )
@@ -104,3 +109,23 @@ def test_the_sql_form_reads_known_output_for_a_team_alone() -> None:
         '(@.agent_info.name == "team-harness"'
         " && @._ge_retained_metrics.known_completion_tokens > 0)"
     ) in path
+
+
+def test_a_replacing_regrade_counts_only_once_its_job_succeeded_unpurged(
+    monkeypatch,
+) -> None:
+    """A counted grade is complete and not replaced, and any regrade holding it settled:
+    Grades and the seat scores both read this one rule."""
+    for rule in ("authoritative_trial", "complete_grade"):
+        named = MagicMock(return_value=sa.literal_column(rule))
+        monkeypatch.setattr(trial_policy, rule, named)
+    compiled = counted_grade().compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    assert " ".join(str(compiled).split()) == (
+        "authoritative_trial AND complete_grade "
+        "AND (job_submissions.retry_of_trial_id IS NULL "
+        "OR coalesce(job_submissions.grading_purpose = 'replace', false) IS false "
+        "OR job_submissions.status = 'succeeded' "
+        "AND job_submissions.purged_at IS NULL)"
+    )
