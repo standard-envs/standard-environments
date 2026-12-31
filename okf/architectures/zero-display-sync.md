@@ -887,6 +887,12 @@ and declared difficulty from `tasks`.
 
 Both queries attach `signed_in` metrics by ID, with a matching digest for tasks.
 A missing metric leaves the hit with `empirical_metrics: null`.
+`search.tasks` also joins `task_search_mcps` by task ID and digest. Zero publishes
+those two columns and `names`. The source metadata documents stay out of the publication.
+Run the [backfill before enabling this read](../adrs/adr-0130-task-mcp-search-projection.md).
+For each visible task in a complete answer, the hook replaces the ranked MCP names
+with the matching row's names, or `[]` if that row is absent or either key differs.
+
 The hooks omit missing parents and task versions whose digest differs from the
 ranked hit, and report `withdrawn` when they omit a hit. A viewer mismatch
 withdraws the whole page. Key changes and metric updates can lag until they

@@ -29,6 +29,7 @@ The task foreign key cascades task deletion. Keeping the foreign key on `tasks` 
 leave `task_metadata_documents` free of DDL locks. A direct SQL deletion of a metadata document
 would leave its projection behind.
 
-Apply the schema migration and run the bounded backfill before enabling a Zero reader. That
-reader must match visible task UUIDs and digests. The publication of this compact row is a
-separate change.
+Apply the schema migration and run the [backfill](../architectures/task-metadata-documents.md#named-mcp-servers)
+before enabling the [ranked Zero reader](../architectures/zero-display-sync.md#ranked-search-display).
+An absent row can mean either that backfill has yet to reach the task or that its document
+has no named servers. After backfill, the reader can clear names when the importer removes a row.

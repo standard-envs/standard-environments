@@ -101,6 +101,8 @@ document. Each row has the task UUID, exact digest and non-empty array of names 
 `mcp.servers[*].name`. The Search v2 extractor strips surrounding whitespace and
 deduplicates names in document order. A replacement with no names removes the
 projection row. Deleting a task cascades to its document and its MCP row.
+The [ranked Zero query](zero-display-sync.md#ranked-search-display) reads the
+compact projection for visible task versions.
 
 After deploying the updated importer and finishing any imports started by the
 previous version, run `ge-ingest task-search-mcps-backfill --batch-size N` to project existing

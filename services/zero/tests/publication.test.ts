@@ -296,6 +296,7 @@ test('authorized Analyze board grants and states publish their selection and pri
 
 test('ranked search publishes compact task fields and metrics without source documents', /** Check the upstream column grants. */ () => {
   assert.deepEqual(columnsOf('tasks'), ['app_slugs', 'difficulty', 'digest', 'name', 'task_id', 'title']);
+  assert.deepEqual(columnsOf('task_search_mcps'), ['digest', 'names', 'task_id']);
   assert.deepEqual(columnsOf('task_search_metrics'), [
     'audience', 'difficulty_band', 'digest', 'mean_score', 'model_count', 'source', 'strongest_score', 'task_id', 'typical_runtime_sec', 'weakest_score',
   ]);
