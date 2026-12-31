@@ -40,3 +40,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for parse_usage, _session_metrics, session_usage, retained_agent_metadata, conversation_id, token_count and total_token_usage. Checked the Task QA shared stream passage. Did not reread the remaining text."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1951-post-run"
+  at: "2026-12-31T01:11:12.301434Z"
+  kind: reread
+  status: pass
+  method: "Reread the Codex rollout paragraph against _usage_reset, _add_session_counts and _session_metrics, including the first ID, filename fallback and comparison at EOF. Did not reread the rest of this note."

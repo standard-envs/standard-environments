@@ -2984,12 +2984,13 @@ identity; session limits also bound cost and token parsing across the job.
 post-trial aggregate reconciliation. Manifest session paths stream before the cap,
 without a whole-tree glob or sort.
 
-For Codex, `_session_metrics` adds the last cumulative counts before each reset
-to those after it. A reset means at least one comparable input, output or total
-count fell and none grew. A change of session ID or the end of the file closes
-that snapshot. For copies of the same session, the reader keeps the snapshot
-with the largest combined input count, taking the later one on a tie.
-A counter missing from a segment stays unknown in the combined snapshot.
+For each Codex rollout, `_session_metrics` adds the last cumulative counts of
+each segment. A change of session ID or a drop in any comparable input, output
+or total count starts a new segment, even if another count grows. A counter
+missing from a segment stays unknown in the combined snapshot. The reader
+records at most one snapshot per file, keyed by its first session ID or,
+without one, its filename. For copies with the same key, the largest combined
+input count wins, with the later snapshot winning ties.
 
 Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires

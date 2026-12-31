@@ -426,28 +426,22 @@ def _sid_key(session_id: str) -> bytes:
 
 
 def _usage_reset(previous: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
-    """Recognize a counter drop only when no comparable cumulative count grew."""
-    dropped = False
+    """Start a segment when any comparable cumulative counter drops."""
     for field in ("input_tokens", "output_tokens", "total_tokens"):
         old, new = atif_count(previous, field), atif_count(current, field)
-        if old is None or new is None:
-            continue
-        if new > old:
-            return False
-        if new < old:
-            dropped = True
-    return dropped
+        if old is not None and new is not None and new < old:
+            return True
+    return False
 
 
 def _add_session_counts(
     sealed: dict[str, int | None], latest: Mapping[str, Any]
-) -> dict[str, int | None]:
+) -> None:
     """Add one segment, keeping a missing counter unknown across resets."""
     for _, field in _SESSION_FIELDS:
         prior = sealed.get(field, 0)
         value = atif_count(latest, field)
         sealed[field] = None if prior is None or value is None else prior + value
-    return sealed
 
 
 def _session_metrics(
@@ -491,7 +485,8 @@ def _session_metrics(
     for path in sorted(paths):
         latest: Mapping[str, Any] | None = None
         file_sealed: dict[str, int | None] = {}
-        session_id = _sid_key(path.name)
+        file_session_id: bytes | None = None
+        current_id: bytes | None = None
         try:
             if isinstance(path, ManifestPath) and path.stat().st_size > _MAX_ATIF_BYTES:
                 invalid_usage = True
@@ -522,13 +517,12 @@ def _session_metrics(
                         payload.get("id"), str
                     ):
                         new_id = _sid_key(payload["id"])
-                        if new_id != session_id and latest is not None:
-                            _record_session(
-                                session_id, _add_session_counts(file_sealed, latest)
-                            )
-                            file_sealed = {}
+                        if file_session_id is None:
+                            file_session_id = new_id
+                        elif new_id != current_id and latest is not None:
+                            _add_session_counts(file_sealed, latest)
                             latest = None
-                        session_id = new_id
+                        current_id = new_id
                     info = (
                         payload.get("info")
                         if payload.get("type") == "token_count"
@@ -547,7 +541,9 @@ def _session_metrics(
             invalid_usage = True
             continue
         if latest is not None:
-            _record_session(session_id, _add_session_counts(file_sealed, latest))
+            _add_session_counts(file_sealed, latest)
+        if file_sealed:
+            _record_session(file_session_id or _sid_key(path.name), file_sealed)
     if invalid_usage:
         return {}
     result: dict[str, Any] = {}
