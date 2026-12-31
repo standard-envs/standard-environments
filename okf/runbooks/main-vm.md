@@ -1750,12 +1750,10 @@ catalog search build (54.3 MB a version on 2026-11-09), the CA certificate of a 
 database while the API tries one login there, and the GCS adapter's staged
 download of the archive the API extracts the catalog search index from, or of a guide
 seed's duplicate upload it verifies. Each is removed by its writer
-before the call returns. The [Search v2 job](#search-v2-build-job) stages
-the pair under `search-v2-build/` on the Cloud Run execution host.
-The API keeps separate `DERIVED` copies under `catalog-search/` and `search-v2/`.
+before the call returns. The API keeps its `catalog-search/` copy.
 A legacy swap briefly holds two versions (109 MB at the 2026-11-09 size).
-[Search v2](../architectures/catalog-search-index.md#loading-a-search-v2-pair)
-keeps a retired pair until its last reader releases it.
+The [Search v2 job](#search-v2-build-job) writes PostgreSQL rows and
+the API no longer loads a second pair under `search-v2/`.
 
 On 2026-12-31 the API lacked space to load the first 410,510-task snapshot.
 At 03:40 UTC the mount had 427,757,568 bytes free. The GCS adapter stages the
@@ -1882,14 +1880,23 @@ authorize a needed image build; no VM process receives the publication private k
 
 ## Search v2 build job
 
-After Terraform creates the builder login, run
-`infra/control-plane/scripts/grant_search_v2_build.sql` once with psql
+After Terraform creates the builder login and migrations install the ranked
+tables and `trial_agent_worked` view, run
+`infra/control-plane/scripts/grant_search_v2_build.sql` with psql
 as the migrator on the application database. Set the psql variables
 `database_name` and `builder_user` from the control-plane outputs
 `database_name` and `search_v2_builder_database_user` respectively.
-The builder reads the projection inputs and the queue columns used by
-the commit hook. On `search_v2_index_versions` it gets `INSERT` for
-publication and `MAINTAIN` for the PostgreSQL 18 snapshot's `SHARE` lock.
+Reapply it for existing logins when switching from the manifest writer.
+The script grants read access to the view and revokes direct reads of
+`trials.harbor_payload` and `trials.n_output_tokens`. It grants metric and
+projection writes, stale mark processing and revision updates.
+It revokes manifest insertion and grants `MAINTAIN`
+for the metric triggers' lock on `search_v2_index_versions`.
+
+Before Zero publication, run `uv run ge-ingest zero-search-build --full`
+against the target database. The CLI reports changed word, facet and
+keyed row counts. See [incremental builds](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2)
+for the scope of a rerun without `--full`.
 
 Terraform ignores image changes after bootstrap. After the VM report,
 Deploy requests the selected `control_plane` image for the job named in

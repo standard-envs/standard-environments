@@ -33,7 +33,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.score_projection import TrialOutcome
 from ge_api.services.agent_receipts import replaced_by_retry
-from ge_api.services.dataset_filters import member_task_join
+from ge_api.services.dataset_filters import current_publication_ids, member_task_join
 from ge_api.services.gate import NOP_AGENT, ORACLE_AGENT
 from ge_api.services.run_visibility import (
     account_run_keys,
@@ -41,8 +41,12 @@ from ge_api.services.run_visibility import (
     pinned_version_of,
     run_family,
 )
-from ge_api.services.task_run_times import RunTimes, spread, task_run_times
-from ge_api.services.trial_policy import agent_worked_sql
+from ge_api.services.task_run_times import (
+    RunTimes,
+    spread,
+    task_run_times,
+    trial_agent_worked,
+)
 
 MetricAudience = Literal["public", "signed_in"]
 MetricSource = Literal["internal_ge", "public_leaderboard", "blended"]
@@ -557,7 +561,7 @@ def build_internal_ge_scores_query(
             TrialOutcome.score_reward >= 0.0,
             TrialOutcome.score_reward <= 1.0,
             JobSubmission.purged_at.is_(None),
-            ~sa.exists().where(
+            ~sa.exists(root_job.job_id).where(
                 root_job.job_id == root_trial.job_id,
                 root_job.purged_at.is_not(None),
             ),
@@ -626,6 +630,21 @@ def build_benchmark_metrics_delete(
     )
 
 
+def standalone_versions() -> sa.Select[tuple[UUID, str]]:
+    """Active versions outside every current pin, including private forks."""
+    pinned = (
+        sa.exists()
+        .where(
+            member_task_join(),
+            CanonicalDatasetTask.dataset_id.in_(current_publication_ids()),
+        )
+        .correlate(Task)
+    )
+    return sa.select(Task.task_id, Task.digest).where(
+        Task.superseded_by_task_id.is_(None), ~pinned
+    )
+
+
 async def _load_scope(
     session: AsyncSession, *, benchmark: str | None
 ) -> tuple[list[UUID], dict[UUID, list[tuple[UUID, str]]], dict[UUID, str]]:
@@ -670,6 +689,10 @@ async def _load_scope(
             task_digests[task_id] = digest
 
     if benchmark is None:
+        # A fork with no trials of its own can inherit its family's run times.
+        for task_id, digest in await session.execute(standalone_versions()):
+            task_digests[task_id] = digest
+
         snap_tasks = (
             await session.execute(
                 sa.select(
@@ -692,10 +715,10 @@ async def _load_scope(
                     TrialOutcome.outcome_class != "void",
                     sa.or_(
                         TrialOutcome.outcome_class == "scored",
-                        agent_worked_sql(Trial),
+                        trial_agent_worked(),
                     ),
                     JobSubmission.purged_at.is_(None),
-                    ~sa.exists().where(
+                    ~sa.exists(root_job.job_id).where(
                         root_job.job_id == Trial.job_id,
                         root_job.purged_at.is_not(None),
                     ),

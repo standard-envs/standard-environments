@@ -61,6 +61,8 @@ covers:
   - "services/api/tests/test_search_v2_http.py"
   - "web/src/data/search-v2-client.ts"
   - "web/src/data/search-v2-client.test.ts"
+  - "services/api/src/ge_api/services/zero_search_build.py"
+  - "services/api/tests/test_zero_search_build.py"
   - "services/api/src/ge_api/services/zero_search_codec.py"
   - "services/api/tests/test_zero_search_codec.py"
   - "web/src/data/zero-search-codec.ts"
@@ -80,10 +82,12 @@ covers:
 
 # Catalog search index
 
-Search v2 publishes separate positional Benchmark and Task indexes as one
-generation under [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md).
-The ranked API returns results and exact facets together for keywords,
-advanced filters and Task Search. Live Library browsing stays on Zero.
+The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) writes ranked
+search rows to PostgreSQL ahead of Zero publication. The API leaves the
+Tantivy pair unloaded. During this rollout the ranked endpoints report
+`503 search_unavailable` when they need the pair. The Library can still
+use standard catalog matching without advanced filters. The pair, loading
+and HTTP ranking sections below describe the legacy code paths.
 
 ## Ranked search tables for Zero
 
@@ -91,7 +95,7 @@ The schema for the [ADR-0119 amendment](../adrs/adr-0119-ranked-dual-tantivy-sea
 stores word scores and packed hits in `benchmark_search_words`, and counts and packed
 ordinals by axis in `benchmark_search_facets`. `task_search_keyed` uses an exact
 task-version foreign key. `benchmark_search_digests` records each publication's build
-digest. The tables await the Cloud Run writer and the first fill before Zero publication.
+digest. Fill these tables before adding them to Zero.
 
 Changes to dataset text, publications, membership, pinned task versions,
 member metadata, MCP names, search metrics, taxonomy assignments and finished
@@ -99,8 +103,7 @@ trials or outcomes append IDs to `benchmark_search_stale`. The queue can retain 
 deleted publication's ID. A pinned task's visibility, review state or supersession
 can mark its current publication. Writes that append marks send
 `search_v2_content_changed` at commit. An outcome update
-that sets just `projected_at` skips the trigger. The writer release will use
-pending marks in the launch, reconnect and completion checks.
+that sets just `projected_at` skips the trigger.
 
 Migration `9a25b0eb8b98` adds the all-zero UUID to the queue as the mark for tasks
 outside current publications. It replaces ten trigger functions and takes no lock on
@@ -130,10 +133,9 @@ commits waits for the next build.
 A change to shared index inputs advances `content_generation` and sends
 `search_v2_content_changed` at commit. Grants, revocations and changes to
 live results advance `access_generation` and send `search_v2_access_changed`.
-Both channels carry empty payloads. An access change can restart paging
-for other viewers, but does not request a build. Subscribe before reading
-revisions, read again on reconnect and check `task_access.visible_to` on
-each request.
+Both channels carry empty payloads. These revision counters describe the
+legacy pair. A content notice now prompts a check for
+[pending work](#publishing-and-refreshing-search-v2).
 
 Migration `e7c153e1bd42` routes the inputs from `a2f7c4e91d68` and
 `d3a8b62f10ce` in `_ROUTES`. Statement triggers check matching rows on
@@ -145,10 +147,10 @@ Truncation advances the counters assigned to the table.
   counts, the selected dataset’s organization and description, and exact
   membership pins visible to anonymous readers.
 - Community benchmarks must be public, unarchived and not being deleted.
-  Publishing and withdrawing a benchmark both request a build. Tasks enter
+  Publishing and withdrawing a benchmark both advance content. Tasks enter
   the pair through benchmark visibility or Community membership without
   an unapproved generated origin. Metadata must match the task ID and
-  digest. Assignment changes on shared tasks can request a build. Taxonomy
+  digest. Assignment changes on shared tasks can advance content. Taxonomy
   labels come from the packaged registry, so editing the database registry
   has no direct effect on the pair.
 - Private task and Community edits invalidate live results. So do watched
@@ -159,7 +161,7 @@ Truncation advances the counters assigned to the table.
   from updates into one access increment per transaction.
 - Raw [score snapshots](../adrs/adr-0120-public-task-score-adapters.md#snapshot-identity-and-search-metrics)
   send no direct revision notice. Changes to public metrics on shared task
-  versions or selected publications request a build. Other metric changes
+  versions or selected publications advance content. Other metric changes
   advance access. Updating just `updated_at` changes neither revision.
 
 Writers take a free row in `search_v2_revisions` with `FOR UPDATE SKIP LOCKED`
@@ -169,6 +171,9 @@ Two writers can commit in either order and each commit increases the sum
 of the counters it changed.
 
 ## Search v2 index pair
+
+This section describes the retained Tantivy helpers. The Cloud Run job
+uses the [Zero writer](#publishing-and-refreshing-search-v2) instead.
 
 `publish_search_v2_index` reads revisions, current benchmarks, public
 benchmark metrics, streamed memberships and streamed tasks in one
@@ -232,39 +237,38 @@ permission checks.
 
 ## Publishing and refreshing Search v2
 
-After both CAS writes, the Cloud Run task inserts the manifest fields and digest into
-`search_v2_index_versions` and sends the digest on `search_v2_index_ready`
-in the same transaction. Repeating the digest leaves its row unchanged.
-Migration `e7c153e1bd42` creates the table and its lookup index. The v1
-worker prunes rows in its own table, `catalog_search_indexes`.
+With [automatic builds](../runbooks/main-vm.md#search-v2-build-job) enabled,
+the API checks for work on startup, LISTEN reconnect and content notices.
+Any stale mark or current publication missing a digest warrants a request.
+The worker checks again before launching the job and after the named
+execution succeeds. Outstanding work or a new ask prompts another check.
+The API ignores late `search_v2_index_ready` notices. Access notices still
+[wake subscribers](live-events.md). The v1 workflow remains separate.
 
-Each API process subscribes before checking for a stored pair. On the
-first connection and each reconnect, `resync()` starts a background load.
-When [automatic builds](../runbooks/main-vm.md#search-v2-build-job) are
-enabled, it also checks for a missing or outdated pair and requests a build
-if needed. Startup can proceed without a pair. Both reads match schema,
-normalizer and taxonomy versions. They choose
-the highest content generation, breaking ties by latest build time and then
-greatest manifest digest. A late build of an older snapshot cannot win
-by finishing last.
+The job runs `python -m ge_worker.search_v2_build_job`. Its `--selftest`
+checks imports. For a manual build use `uv run ge-ingest zero-search-build`.
+Both take the same advisory lock. The builder commits a full
+[metrics rollup](../adrs/adr-0120-public-task-score-adapters.md#audience-separated-search-metrics-rollup)
+before reading marks and catalog data in a new repeatable-read snapshot.
 
-The [Cloud Run job](gcp-control-plane.md#search-v2-build-job) runs
-`python -m ge_worker.search_v2_build_job` for one publication through
-`publish_and_announce`. The command exits on failure. Its `--selftest`
-checks imports without publishing.
-
-The API and control worker require `GE_SEARCH_V2_BUILD_ENABLED=true`
-and a nonblank project, job and region for new work. With builds enabled,
-content changes signal the [deployment workflow](temporal-orchestration.md).
-Before launch the worker checks whether a build is still due. After Cloud Run
-reports success, the latest compatible manifest must cover the prelaunch
-content generation. A newer revision still awaiting publication or an
-`ask` during the pass schedules another check.
-
-The v1 `CatalogSearchHolder` and `CatalogSearchIndexWorkflow` remain active.
-A ready notice prompts a fresh lookup even with builds off, so its payload
-cannot choose the pair. Failed loads retry with backoff.
-See [live events](live-events.md) for access changes and subscriber wakes.
+- Rebuild marked current publications and those missing a digest. Include
+  siblings that share a task with a changed publication and repair differences
+  between stored and current sharing after withdrawals. Use `--full` to
+  recompute every current publication, including after a codec change
+  that produces no database mark.
+- Pack exact pins with benchmark visibility, preserving their ordinals
+  and superseded status. A shared task belongs to at least two distinct
+  current publications. Use `signed_in` metrics for
+  task and benchmark documents.
+- Refresh non-superseded tasks outside current pins on every build,
+  including a wake with the all-zero dataset UUID. A pin hidden by a
+  visibility change stays out of the keyed rows while still pinned.
+- Skip matching digests. Otherwise compare stored values in Python and
+  commit changed words, facets and the digest together per publication.
+  Remove retired projections and write keyed changes in task batches.
+- After the writes commit, delete the exact mark IDs visible both at the
+  end of the rollup and in the catalog snapshot. This includes marks from
+  the rollup itself. A lower ID can commit late and still need another pass.
 
 ## Loading a Search v2 pair
 
@@ -850,8 +854,8 @@ the v1 index and word-set builder untouched.
 ## Packed rows for ranking over Zero
 
 `zero_search_codec.py` builds one benchmark's search rows and `web/src/data/zero-search-codec.ts`
-ranks them in the browser (STA-1347). No job writes these rows and no page reads them yet, so
-search still works as described above. Both languages test against
+provides the browser ranker (STA-1347). The writer runs before the reader rollout.
+Both languages test against
 `web/src/data/__fixtures__/zero-search-golden.json`: Python must produce its rows, and
 TypeScript must rank those rows into its expected results.
 

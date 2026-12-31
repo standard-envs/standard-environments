@@ -152,8 +152,9 @@ A run counts when the builder's audience could read it with no principal: its st
 (`run_list_keys`) hold one of `run_visibility.account_run_keys()`, the keys every non-operator
 account holds (`audience:public`, `audience:signed_in`, `bench:open`). Callers may also pass an
 explicit `run_keys` sequence to `task_run_times` to restrict aggregation to a narrower audience
-(such as `audience_keys(None)` for anonymous Search v2 snapshots); the builder leaves `run_keys`
-unset so its default stays `account_run_keys()`. An owner-only, unshared
+as the [search metrics rollup](../adrs/adr-0120-public-task-score-adapters.md#audience-separated-search-metrics-rollup)
+does for public results. The benchmark builder leaves `run_keys` unset so its
+default stays `account_run_keys()`. An owner-only, unshared
 or draft run, a purged job, an attempt a retry replaced (`agent_receipts.replaced_by_retry`, as
 graded-run counts apply it), a regrade's extra trial (only `authoritative` trials count), a
 `void` trial, a platform (`system`) failure and a trial marked `owner_only` are left out; run
@@ -164,10 +165,11 @@ run twice: each `root_trial_id` counts once, under its root trial's own task, ev
 regrade graded a newer version (69 of 474 on 2026-12-01). A no-answer counts only when its agent produced
 output, as `answered_or_worked` scores it. A counted run is timed by its `root_trial_id`, the
 trial its agent ran in: a regrade moves the grade to a grading trial, and on 2026-11-30 309 of
-production's 474 authoritative regrade trials carried no agent time. Any other trial that is
-not `scored` counts only when its agent produced output (`trial_policy.agent_worked_sql`): a
-timeout after real work is a long run, while `agent_no_model_calls` or a failed image build
-says nothing of the task. A task answers `runs`, `median_seconds` and `p90_seconds`
+production's 474 authoritative regrade trials carried no agent time. The
+`trial_agent_worked` view supplies the root trial's output flag for failures,
+unscored attempts and no-answers. A timeout after real work is a long run, while
+`agent_no_model_calls` or a failed image build says nothing of the task.
+A task answers `runs`, `median_seconds` and `p90_seconds`
 (`percentile_cont`, to a tenth), `timing`, and its declared agent timeout; with no counted run
 it answers `runs: 0` and no figures. A benchmark's figures are the median and p90 of its
 lineages' medians under the first timing any task has (`benchmark_run_times`), interpolated as

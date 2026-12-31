@@ -1294,7 +1294,8 @@ alike. The retry lineage (`agent_receipts._parent_job`) follows a replacement's
 `predecessor_job_id` where an agent retry follows `retry_of_job_id`, but only while no
 slot still runs that predecessor: a succeeded batch job whose void trials were rerun
 keeps its counted trials, and the reruns (one-slot jobs) take the next rounds of the
-same group. A slot's failed
+same group. The shared retry query selects job IDs in its existence checks
+so the ranked search job can use it with column grants. A slot's failed
 attempts are therefore superseded once a later attempt succeeds: they count as attempts
 but neither as error trials nor as retained usage, on private rounds and the public dataset
 leaderboard alike. Completed-round members name a

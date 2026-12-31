@@ -25,8 +25,9 @@ links:
 
 For [STA-1347](https://linear.app/standard-environments/issue/STA-1347), replace
 query-time Tantivy on the main VM with whole-word ranked search over normal Zero
-WebSockets. The existing short-lived Cloud Run job will precompute publication words
-and facets and a keyed projection for tasks outside current publications. The reader
+WebSockets. The existing short-lived Cloud Run job precomputes publication words
+and facets and a keyed projection for tasks outside current publications.
+The API leaves the legacy pair unloaded during the transition. The reader
 will show name, benchmark and task match badges and apply the viewer's task access.
 Fill the tables in the first release and add them to Zero in the second release.
 Edits to tasks outside current publications, and late changes to runs that signed-in

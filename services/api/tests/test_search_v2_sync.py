@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import re
-from dataclasses import replace
-from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -316,152 +314,43 @@ def _session(rows: list[SearchV2IndexVersion], content: int = 5) -> MagicMock:
     return session
 
 
-async def test_latest_compatible_and_owed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Late finishes and newer incompatible builds cannot displace the current pair."""
-    taxonomy = build._taxonomy_version()
-
-    def row(
-        key: str, generation: int, day: int, **changes: object
-    ) -> SearchV2IndexVersion:
-        """One publication with an earlier access revision than the live catalog."""
-        return SearchV2IndexVersion(
-            manifest_digest="sha256:" + key * 64,
-            artifact_digest="sha256:" + "0" * 64,
-            schema_version=changes.get(
-                "schema_version", build.SEARCH_V2_SCHEMA_VERSION
-            ),
-            normalizer_version=changes.get(
-                "normalizer_version", build.SEARCH_V2_NORMALIZER_VERSION
-            ),
-            taxonomy_version=changes.get("taxonomy_version", taxonomy),
-            content_generation=generation,
-            access_generation=8,
-            benchmark_count=0,
-            task_count=0,
-            membership_count=0,
-            unpacked_bytes=1024,
-            built_at=datetime(2026, 12, day, tzinfo=UTC),
-        )
-
-    winner = row("b", 5, 2)
-    rows = [
-        row("a", 5, 2),
-        row("c", 5, 1),
-        row("d", 4, 3),
-        row("e", 6, 4, schema_version=0),
-        row("f", 7, 4, normalizer_version=0),
-        row("1", 8, 4, taxonomy_version="sha256:" + "2" * 64),
-        winner,
-    ]
-    session = _session(rows)
-    assert await sync.latest_compatible_search_v2_manifest(session) is winner
-    assert not await sync.search_v2_build_owed(session)
-    assert await sync.search_v2_build_owed(_session(rows, content=6))
-    registry = build.TAXONOMY_REGISTRY
-    first, *rest = registry.terms
-    edited = replace(registry, terms=(replace(first, label="Renamed"), *rest))
-    monkeypatch.setattr(build, "TAXONOMY_REGISTRY", edited)
-    assert await sync.latest_compatible_search_v2_manifest(session) is None
-    assert await sync.search_v2_build_owed(session)
-
-
-async def test_announce_only_a_stored_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Publish the manifest address and metadata together after the CAS succeeds."""
-    storage = LocalFileStorage(tmp_path / "cas")
-    manifest, digest = await build.store_search_v2_snapshot(
-        SearchV2Snapshot((), (), ()), SearchV2Revisions(5, 8), storage, tmp_path
-    )
-    upload = AsyncMock(side_effect=[OSError("upload failed"), (manifest, digest)])
-    monkeypatch.setattr(build, "publish_search_v2_index", upload)
-    sessions = MagicMock()
-    transaction = sessions.begin.return_value
-    session = transaction.__aenter__.return_value
-    with pytest.raises(OSError, match="upload failed"):
-        await sync.publish_and_announce(sessions, storage, tmp_path)
-    assert not transaction.__aenter__.called
-    await sync.publish_and_announce(sessions, storage, tmp_path)
-    statements = [call.args[0] for call in session.execute.await_args_list]
-    assert len(statements) == 2
-    insert, notice = statements
-    assert insert.table.name == "search_v2_index_versions"
-    compiled = insert.compile(dialect=postgresql.dialect())
-    assert compiled.params == dict(manifest.model_dump(), manifest_digest=digest)
-    assert "ON CONFLICT DO NOTHING" in str(compiled)
-    function = notice.selected_columns[0]
-    assert function.name == "pg_notify"
-    assert [arg.value for arg in function.clauses] == ["search_v2_index_ready", digest]
-
-
 async def _settle(coordinator: sync.SearchV2Coordinator) -> None:
     """Join the passes already started, including a request the check queued."""
-    for work in (coordinator._loader, coordinator._checker, coordinator._asker):
+    for work in (coordinator._checker, coordinator._asker):
         if work._task is not None:
             await work._task
 
 
 @pytest.mark.timeout(2, func_only=True)
-async def test_empty_start_ready_access_and_reconnect(tmp_path: Path) -> None:
-    """Recover missed publications and changes without rebuilding on access."""
-    rows: list[SearchV2IndexVersion] = []
-    session = _session(rows)
+async def test_reconnect_and_late_ready_leave_legacy_index_unloaded(
+    tmp_path: Path,
+) -> None:
+    """A compatible stored pair must stay off the main VM, including while paused."""
     storage = LocalFileStorage(tmp_path / "cas")
-    holder = SearchV2Holder(storage, tmp_path / "reader")
-    asks = AsyncMock()
-    seen: list[str] = []
-
-    def invalidate() -> None:
-        """Record the generation available to a subscriber at the wake."""
-        seen.append(holder.current().manifest_digest)
-
-    coordinator = sync.SearchV2Coordinator(
-        MagicMock(return_value=session), holder, asks, invalidate
+    manifest, digest = await build.store_search_v2_snapshot(
+        SearchV2Snapshot((), (), ()), SearchV2Revisions(5, 12), storage, tmp_path
     )
-
-    async def publish(content: int) -> str:
-        """Make a pair selectable without delivering any notification."""
-        manifest, digest = await build.store_search_v2_snapshot(
-            SearchV2Snapshot((), (), ()),
-            SearchV2Revisions(content, 12),
-            storage,
-            tmp_path,
-        )
-        rows.append(
-            SearchV2IndexVersion(**manifest.model_dump(), manifest_digest=digest)
-        )
-        return digest
-
+    session = _session(
+        [SearchV2IndexVersion(**manifest.model_dump(), manifest_digest=digest)]
+    )
+    holder = SearchV2Holder(storage, tmp_path / "reader")
+    ask, invalidate = AsyncMock(), Mock()
+    coordinator = sync.SearchV2Coordinator(
+        MagicMock(return_value=session), holder, ask, invalidate
+    )
     try:
         coordinator.resync()
         await _settle(coordinator)
-        assert asks.await_count == 0
+        coordinator.receive_ready(None, 1, sync.READY_CHANNEL, digest)
+        await _settle(coordinator)
         with pytest.raises(SearchV2Unavailable):
             holder.current()
-        first = await publish(5)
-        coordinator.receive_ready(None, 1, sync.READY_CHANNEL, "stale")
-        await _settle(coordinator)
-        assert seen == [first]
-        binding = (await holder.current().read_revision(session)).binding
-        session.execute.return_value.one.return_value = (5, 13)
+        invalidate.assert_not_called()
         coordinator.receive_access(None, 1, "search_v2_access_changed", "")
-        await _settle(coordinator)
-        assert seen == [first, first]
-        assert not (await holder.current().read_revision(session)).accepts(binding)
-        coordinator.resync()
-        await _settle(coordinator)
-        assert asks.await_count == 0
-        assert seen == [first, first]
-        second = await publish(6)
-        session.execute.return_value.one.return_value = (7, 13)
-        coordinator.resync()
-        await _settle(coordinator)
-        assert seen == [first, first, second]
-        assert asks.await_count == 0
+        invalidate.assert_called_once_with()
+        ask.assert_not_awaited()
     finally:
         await coordinator.close()
-    with pytest.raises(SearchV2Unavailable):
-        holder.current()
 
 
 @pytest.mark.timeout(2, func_only=True)
@@ -484,11 +373,13 @@ async def test_changed_notice_does_not_request_build(
 
 
 @pytest.mark.timeout(2, func_only=True)
-async def test_enabled_builds_ask_on_missing_pair_and_content_only() -> None:
+async def test_enabled_builds_check_for_work_on_reconnect_and_content_only() -> None:
     """A reconnect recovers missed changes while access and ready stay independent."""
     ask, invalidate = AsyncMock(), Mock()
     holder = Mock(spec=SearchV2Holder)
-    session = _session([])
+    session = MagicMock(spec=AsyncSession)
+    session.__aenter__.return_value = session
+    session.scalar.side_effect = [True, False, True]
     coordinator = sync.SearchV2Coordinator(
         MagicMock(return_value=session), holder, ask, invalidate, build_enabled=True
     )
@@ -503,7 +394,11 @@ async def test_enabled_builds_ask_on_missing_pair_and_content_only() -> None:
         invalidate.assert_called_once_with()
         coordinator.receive_changed(None, 1, "search_v2_content_changed", "")
         await _settle(coordinator)
+        assert ask.await_count == 1
+        coordinator.resync()
+        await _settle(coordinator)
         assert ask.await_count == 2
+        holder.load.assert_not_awaited()
     finally:
         await coordinator.close()
 

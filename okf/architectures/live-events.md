@@ -1009,11 +1009,10 @@ database (issue 2304).
 
 The API uses the same LISTEN connection for
 [Search v2](catalog-search-index.md#publishing-and-refreshing-search-v2).
-When automatic builds are enabled, `search_v2_content_changed` asks
-the deployment workflow for a build. Regardless of that setting,
-`search_v2_index_ready` requests a reload. After a swap, the API wakes
-streams subscribed to `search_v2`. A `search_v2_access_changed` notice
-wakes those streams immediately without requesting a build. The open
+With automatic builds enabled, a content notice (`search_v2_content_changed`)
+or reconnect prompts a check for pending marks or missing digests.
+The API ignores `search_v2_index_ready`. A `search_v2_access_changed`
+notice wakes streams subscribed to `search_v2` without requesting a build. The open
 subject carries no resource ID or digest. Callers must still check permissions
 on each page. On the web client, `liveSubject.searchV2`
 (`web/src/lib/live-events.tsx`) re-exports `SEARCH_V2_LIVE_SUBJECT`

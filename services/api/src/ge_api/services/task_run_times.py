@@ -17,10 +17,25 @@ from ge_api.db.tables import JobSubmission, RunListKey, Task, Trial
 from ge_api.db.tables.score_projection import TrialMetricValue, TrialOutcome
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.run_visibility import account_run_keys
-from ge_api.services.trial_policy import agent_worked_sql
 
 #: The stored trial metrics a time is read from, preferred first (`metric_registry`).
 TIMINGS = {"agent": "agent_execution_seconds", "whole_trial": "wall_seconds"}
+
+
+def trial_agent_worked() -> sa.ColumnElement[bool]:
+    """Read the root trial's output flag without granting access to its payload."""
+    view = sa.table(
+        "trial_agent_worked",
+        sa.column("trial_id", sa.Uuid),
+        sa.column("agent_worked", sa.Boolean),
+        schema="public",
+    )
+    return (
+        sa.select(view.c.agent_worked)
+        .where(view.c.trial_id == Trial.trial_id)
+        .correlate(Trial)
+        .scalar_subquery()
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,13 +134,17 @@ async def task_run_times(
             ),
             TrialOutcome.authoritative,
             TrialOutcome.outcome_class != "void",
-            # A failure says how long the task runs only when the agent did work.
-            sa.or_(TrialOutcome.outcome_class == "scored", agent_worked_sql(Trial)),
-            # A no-answer counts only after real work (`answered_or_worked`).
-            sa.or_(TrialOutcome.no_answer.is_not(True), agent_worked_sql(Trial)),
+            # Failures and no-answers need evidence that the agent did work.
+            sa.or_(
+                sa.and_(
+                    TrialOutcome.outcome_class == "scored",
+                    TrialOutcome.no_answer.is_not(True),
+                ),
+                trial_agent_worked(),
+            ),
             TrialOutcome.failure_class.is_distinct_from("system"),
             JobSubmission.purged_at.is_(None),
-            ~sa.exists().where(
+            ~sa.exists(root_job.job_id).where(
                 root_job.job_id == Trial.job_id, root_job.purged_at.is_not(None)
             ),
             # Keys are per job; a trial kept to its owner stays hidden in a shared run.

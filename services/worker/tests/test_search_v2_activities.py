@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
 from pathlib import Path
 from time import time
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -13,8 +12,6 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.exceptions import ApplicationError
 
-from ge_api.db.tables import SearchV2IndexVersion
-from ge_api.services import search_v2_build as build
 from ge_api.services.worker_wakes import WorkerWakes
 from ge_core.adapters.cloud_run_jobs import CloudRunJobs, ExecutionState, ExecutionView
 from ge_worker import search_v2 as module
@@ -25,64 +22,47 @@ NAME = "projects/test/locations/us-east1/jobs/build/executions/build-abc"
 SUBJECT = f"search-v2:execution:{NAME}"
 
 
-def _sessions(published: int | None, content: int) -> MagicMock:
-    """Provide a compatible publication and independent live content revision."""
+def _sessions(*, owed: bool) -> MagicMock:
+    """Expose whether marks or missing digests remain at the time of the read."""
     session = MagicMock(spec=AsyncSession)
     session.__aenter__.return_value = session
-    session.scalar.return_value = (
-        SearchV2IndexVersion(
-            manifest_digest="sha256:" + "a" * 64,
-            artifact_digest="sha256:" + "b" * 64,
-            schema_version=build.SEARCH_V2_SCHEMA_VERSION,
-            normalizer_version=build.SEARCH_V2_NORMALIZER_VERSION,
-            taxonomy_version=build._taxonomy_version(),
-            content_generation=published,
-            access_generation=1,
-            benchmark_count=0,
-            task_count=0,
-            membership_count=0,
-            unpacked_bytes=1024,
-            built_at=datetime(2026, 12, 30, tzinfo=UTC),
-        )
-        if published is not None
-        else None
-    )
-    session.execute.return_value = Mock()
-    session.execute.return_value.one.return_value = (content, 7)
+    session.scalar.return_value = owed
     return MagicMock(return_value=session)
 
 
-async def test_launch_closes_the_session_and_captures_the_prelaunch_target() -> None:
-    """An owed pass releases the session before the POST and pins the target."""
+async def test_launch_releases_session_and_wait_rechecks_debt() -> None:
+    """A second builder may finish the work while the POST is in flight."""
     jobs = Mock(spec=CloudRunJobs)
-    sessions = _sessions(4, 5)
+    sessions = _sessions(owed=True)
     activities = module.SearchV2Activities(sessions, jobs, True)
 
     async def launch() -> str:
-        """A catalog write races the provider response."""
+        """The projection commits before the launch response arrives."""
         assert sessions.return_value.__aexit__.await_count == 1
-        sessions.return_value.execute.return_value.one.return_value = (6, 7)
+        sessions.return_value.scalar.return_value = False
         return NAME
 
     jobs.run_template.side_effect = launch
     assert await activities.build() is None
     handle = await activities.build(True)
     assert handle is not None
-    assert (handle.execution, handle.target_content_generation) == (NAME, 5)
-    assert sessions.return_value.execute.await_count == 1
+    assert handle.execution == NAME
+    assert sessions.return_value.scalar.await_count == 1
     activities.enabled = False
     assert await activities.build(True) is None
     assert sessions.call_count == 1
-    current = module.SearchV2Activities(_sessions(5, 5), jobs, True)
+    jobs.get.return_value = ExecutionView(NAME, ExecutionState.SUCCEEDED)
+    assert not await activities.wait(handle, 0)
+    current = module.SearchV2Activities(_sessions(owed=False), jobs, True)
     assert await current.build(True) is None
     jobs.run_template.assert_awaited_once_with()
 
 
-async def test_revision_failure_is_known_to_precede_the_post() -> None:
-    """A failed revision check cannot have started a remote job."""
+async def test_debt_check_failure_is_known_to_precede_the_post() -> None:
+    """A failed mark check cannot have started a remote job."""
     jobs = Mock(spec=CloudRunJobs)
-    sessions = _sessions(4, 5)
-    sessions.return_value.execute.side_effect = RuntimeError("lost connection")
+    sessions = _sessions(owed=True)
+    sessions.return_value.scalar.side_effect = RuntimeError("lost connection")
     activities = module.SearchV2Activities(sessions, jobs, True)
     with pytest.raises((ApplicationError, RuntimeError)) as failure:
         await activities.build(True)
@@ -100,7 +80,7 @@ async def test_wait_preserves_racing_notice_and_reconnect_after_opt_out(
     wakes.resync()
     monkeypatch.setattr(module, "worker_wakes", wakes)
     jobs = Mock(spec=CloudRunJobs)
-    sessions = _sessions(5, 6)
+    sessions = _sessions(owed=True)
     activities = module.SearchV2Activities(sessions, jobs, False)
 
     async def get(name: str) -> ExecutionView:
@@ -134,7 +114,7 @@ async def test_wait_recovers_by_handle_after_worker_loss(
     wakes.resync()
     monkeypatch.setattr(module, "worker_wakes", wakes)
     jobs = Mock(spec=CloudRunJobs)
-    activities = module.SearchV2Activities(_sessions(6, 6), jobs, True)
+    activities = module.SearchV2Activities(_sessions(owed=False), jobs, True)
     handle = module.BuildHandle(NAME, 5)
     started = asyncio.Event()
 
@@ -171,30 +151,29 @@ async def test_wait_recovers_by_handle_after_worker_loss(
 
 
 @pytest.mark.timeout(2, func_only=True)
-async def test_final_read_requires_success_and_target_coverage() -> None:
+async def test_final_read_requires_success_then_returns_outstanding_work() -> None:
     """At the cutoff, inspect exactly once even when LISTEN is unavailable."""
     jobs = Mock(spec=CloudRunJobs)
     handle = module.BuildHandle(NAME, 5)
-    for state, published, error in (
-        (ExecutionState.RUNNING, 5, module.EXPIRED),
-        (None, 5, module.EXPIRED),
-        (ExecutionState.FAILED, 5, module.BUILD_FAILED),
-        (ExecutionState.CANCELLED, 5, module.BUILD_FAILED),
-        (ExecutionState.SUCCEEDED, None, module.BUILD_FAILED),
-        (ExecutionState.SUCCEEDED, 4, module.BUILD_FAILED),
+    for state, error in (
+        (ExecutionState.RUNNING, module.EXPIRED),
+        (None, module.EXPIRED),
+        (ExecutionState.FAILED, module.BUILD_FAILED),
+        (ExecutionState.CANCELLED, module.BUILD_FAILED),
     ):
         jobs.get.reset_mock()
         jobs.get.return_value = ExecutionView(NAME, state) if state else None
-        activities = module.SearchV2Activities(_sessions(published, 5), jobs, True)
+        activities = module.SearchV2Activities(_sessions(owed=False), jobs, True)
         with pytest.raises(ApplicationError) as failure:
             await activities.wait(handle, 0)
         assert failure.value.non_retryable and failure.value.type == error
         jobs.get.assert_awaited_once_with(NAME)
-    jobs.get.reset_mock()
-    assert not await module.SearchV2Activities(_sessions(5, 5), jobs, False).wait(
-        handle, 0
-    )
-    jobs.get.assert_awaited_once_with(NAME)
+    jobs.get.return_value = ExecutionView(NAME, ExecutionState.SUCCEEDED)
+    for owed in (False, True):
+        jobs.get.reset_mock()
+        activities = module.SearchV2Activities(_sessions(owed=owed), jobs, False)
+        assert await activities.wait(handle, 0) is owed
+        jobs.get.assert_awaited_once_with(NAME)
 
 
 @pytest.mark.timeout(2, func_only=True)
@@ -219,7 +198,7 @@ async def test_missing_notice_has_one_final_get_at_absolute_cutoff(
     clock.timeout_at.side_effect = expire
     monkeypatch.setattr(module, "asyncio", clock)
     monkeypatch.setattr(module, "time", lambda: 1000.0)
-    activities = module.SearchV2Activities(_sessions(5, 5), jobs, True)
+    activities = module.SearchV2Activities(_sessions(owed=False), jobs, True)
     assert not await activities.wait(module.BuildHandle(NAME, 5), 1010.0)
     assert jobs.get.await_count == 2
     clock.timeout_at.assert_called_once_with(210.0)

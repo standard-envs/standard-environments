@@ -333,6 +333,7 @@ from ge_api.services.verifier_details_backfill import (
     backfill_verifier_details,
     preview_grader_refusals,
 )
+from ge_api.services.zero_search_build import build_zero_search
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -866,6 +867,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     public_import.add_argument(
         "--report", type=Path, default=None, help="Optional JSON report output path."
+    )
+
+    zero_search = sub.add_parser(
+        "zero-search-build", help="Write ranked search projections for Zero."
+    )
+    zero_search.add_argument(
+        "--full", action="store_true", help="Rebuild every current publication."
     )
 
     search_metrics = sub.add_parser(
@@ -6332,6 +6340,10 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_task_metadata_import(args)
         if args.command == "task-search-mcps-backfill":
             return await _run_task_search_mcps_backfill(args)
+        if args.command == "zero-search-build":
+            report = await build_zero_search(get_sessionmaker(), full=args.full)
+            print(json.dumps(report, sort_keys=True))
+            return 0
         if args.command == "search-metrics":
             return await _run_search_metrics(args)
         if args.command == "restore-layered":

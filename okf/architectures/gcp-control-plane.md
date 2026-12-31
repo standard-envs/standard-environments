@@ -393,7 +393,9 @@ With the main VM enabled, `search_v2_build_job.tf` provisions
 `ge-search-v2-build` as one Gen2 task with 2 vCPU, 4 GiB, a 600-second
 timeout and no retries. Its service account connects to Cloud SQL by
 private IP through the app subnet using IAM. On the CAS bucket it can
-list, read and create objects. On this job the VM runtime has
+list, read and create objects. The [ranked writer](catalog-search-index.md#publishing-and-refreshing-search-v2)
+writes PostgreSQL rows without using those bucket permissions.
+On this job the VM runtime has
 `roles/run.invoker` and the custom role `geSearchV2Execution`, which
 grants `run.executions.get` and `run.executions.cancel`. The control
 worker uses the VM identity to run the template without overrides.
