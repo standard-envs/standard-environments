@@ -2,12 +2,12 @@ import http.client
 import json
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 import pytest
 
 from resumable_evals.clock import Clock
-from resumable_evals.model_proxy import ModelProxy
+from resumable_evals.model_proxy import EventServer, ModelProxy
 from resumable_evals.recording import Recording
 
 TOKEN = "sk-ant-oat01-test-token-do-not-record"
@@ -68,7 +68,7 @@ class FakeUpstream:
                 """Keep request logs off stderr."""
                 pass
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd = EventServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
 
@@ -525,3 +525,17 @@ def test_replay_is_not_charged_to_the_time_limit(tmp_path, upstream):
     live = Recording(rec).events[-1].meta["live"]
     assert base + 0.3 <= live < base + 0.6
     proxy.httpd.shutdown()
+
+
+def test_the_proxy_server_wakes_only_for_connections(monkeypatch):
+    """Idle, the server never wakes (stdlib's ``serve_forever`` does every 0.5 s), and
+    ``shutdown`` returns at once."""
+    wakes = []
+    monkeypatch.setattr(EventServer, "service_actions", lambda self: wakes.append(1))
+    server = EventServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    time.sleep(0.6)
+    started = time.monotonic()
+    server.shutdown()
+    assert wakes == [] and time.monotonic() - started < 0.2
+    server.server_close()

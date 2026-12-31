@@ -3,7 +3,10 @@
 ``waiter.py pids TIMEOUT NEED:PID,PID... ...`` exits 0 once, in every group, NEED of
 its pids have exited (pidfd events). ``waiter.py file TIMEOUT PATH REGEX`` exits 0
 once PATH matches REGEX, re-reading it only on inotify events in its directory. Both
-exit 1 at TIMEOUT."""
+exit 1 at TIMEOUT. Standard library only; ``pids`` needs Python 3.9
+(``os.pidfd_open``)."""
+
+from __future__ import annotations  # runs on the image's Python, 3.8 included
 
 import ctypes
 import os
@@ -22,8 +25,8 @@ def wait_pids(deadline: float, groups: list[tuple[int, list[int]]]) -> bool:
     """Wait until each group has ``need`` exited pids; a pid already gone counts as
     exited, and so does one missing from a group shorter than ``need`` (it exited
     before the listing)."""
-    if sys.platform != "linux":
-        sys.exit("waiter: waiting for processes needs Linux pidfds")
+    if sys.platform != "linux" or sys.version_info < (3, 9):
+        sys.exit("waiter: waiting for processes needs Linux pidfds and Python 3.9+")
     poller = select.poll()
     owner: dict[int, int] = {}  # pidfd -> group index
     left = [min(need, len(pids)) for need, pids in groups]
@@ -48,14 +51,25 @@ def wait_pids(deadline: float, groups: list[tuple[int, list[int]]]) -> bool:
 
 
 def wait_file(deadline: float, path: str, pattern: str) -> bool:
-    """Wait until ``path`` matches ``pattern``; a missing file does not match yet."""
+    """Wait until ``path`` matches ``pattern``; a missing file, or a missing directory
+    on its path, does not match yet: its nearest existing ancestor is watched."""
     libc = ctypes.CDLL(None, use_errno=True)
     fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        sys.exit(f"waiter: inotify: {os.strerror(ctypes.get_errno())}")
     mask = IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE
-    if fd < 0 or libc.inotify_add_watch(fd, os.path.dirname(path).encode(), mask) < 0:
-        sys.exit(f"waiter: inotify on {path}: {os.strerror(ctypes.get_errno())}")
+    target, watched = os.path.dirname(os.path.abspath(path)), ""
     regex = re.compile(pattern)
-    while True:  # each pass reads the file once, then waits for the next event
+    while True:  # each pass watches, reads the file once, then waits for the next event
+        nearest = target
+        while not os.path.isdir(nearest):
+            nearest = os.path.dirname(nearest)
+        if nearest != watched:  # a directory on the path appeared: watch closer to it
+            if libc.inotify_add_watch(fd, nearest.encode(), mask) < 0:
+                sys.exit(
+                    f"waiter: inotify on {nearest}: {os.strerror(ctypes.get_errno())}"
+                )
+            watched = nearest
         try:
             with open(path, errors="replace") as f:
                 if regex.search(f.read()):
@@ -67,6 +81,7 @@ def wait_file(deadline: float, path: str, pattern: str) -> bool:
             return False
         while True:  # drain the batch of events
             try:
+                # a read size, not a limit: the loop reads until the batch is drained
                 if len(os.read(fd, 65536)) < struct.calcsize("iIII"):
                     break
             except BlockingIOError:

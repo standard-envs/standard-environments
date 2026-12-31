@@ -156,9 +156,9 @@ class DirEnvironment:
 class DockerEnvironment:
     """A new container from ``image`` per attempt.
 
-    The image's own command must keep the container up (start its services,
-    then wait); the harness is run with ``docker exec``. Python 3.8+ must be
-    on the image's PATH as ``python``, for the MCP relay.
+    The image's own command must keep the container up (start its services, then wait);
+    the harness is run with ``docker exec``. Python 3.8+ (3.9+ for settling, whose
+    waiter uses pidfds) must be on the image's PATH as ``python``, for the MCP relay.
 
     Nothing may carry state from one attempt to the next, or the rebuild
     would start from a dirty environment: containers are removed with their

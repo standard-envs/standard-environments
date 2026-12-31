@@ -91,9 +91,9 @@ On a Linux host, set `--proxy-bind` to the Docker bridge gateway (see [Security]
 | `--volume NAME=PATH` | A volume recreated empty every attempt. |
 | `--state-probe NAME=COMMAND` | Run before every model step; its exit status and output hash must replay (see below). |
 | `--ready COMMAND` | Run once in every attempt before the harness starts. It must block until the image's own services are up, then exit 0; nonzero, or still running at `--ready-timeout` (default 120 s), fails the attempt. |
-| `--settle-timeout S` | How long a replayed reply waits for background jobs (default 30, 0 to turn off). |
+| `--settle-timeout S` | How long a replayed reply waits for background jobs and for `--idle-wait` (default 30; 0 waits for neither). |
 | `--idle COMMAND` | Succeeds when no queued background work is pending (the example checks a Celery queue in Redis). Run once as each reply is recorded. |
-| `--idle-wait COMMAND` | Run once by a rebuild where the original run was idle and `--idle` now fails. It must block until idle, then exit 0. Without it the rebuild does not wait: it notes `not_idle` in `settle_timeouts`. |
+| `--idle-wait COMMAND` | Needs `--idle`. Run once by a rebuild where the original run was idle and `--idle` now fails. It must block until idle, then exit 0. Without it the rebuild does not wait: it notes `not_idle` in `settle_timeouts`. |
 | `--timeout S` | The episode's live working time, across attempts. Replay isn't charged, a resumed attempt carries on from the time already used, and running out ends the episode as `timed_out`. |
 | `--attempt-timeout S` | Wall-clock limit per attempt, for hangs; retried. |
 | `--fault-after-steps N --fault environment` | Kills the first attempt's container after N model steps, to try resume on demand. |
@@ -103,13 +103,13 @@ On a Linux host, set `--proxy-bind` to the Docker bridge gateway (see [Security]
 - `python "$RESUMABLE_EVALS_WAITER" file TIMEOUT PATH REGEX` exits 0 once `PATH` matches `REGEX`. It reads the file again only when inotify reports a change in its directory. The Postgres example above waits for `postmaster.pid` to read `ready` with a listen address. The image's init server listens on none.
 - `python "$RESUMABLE_EVALS_WAITER" pids TIMEOUT NEED:PID,...` exits 0 once `NEED` of the listed processes have exited. Settling uses this mode.
 
-Both exit 1 at the timeout. Nothing in resumable-evals re-checks on a timer; a check that repeats on a timer inside your own command is up to you.
+Both exit 1 at the timeout. A missing directory on the path is waited for too: the waiter watches its nearest existing ancestor. `pids` needs Python 3.9 in the image (`os.pidfd_open`); `file` runs on 3.8. Nothing in resumable-evals re-checks on a timer, its HTTP server included, which wakes only for a connection; a check that repeats on a timer inside your own command is up to you.
 
 `resumable-evals --help` lists the rest.
 
 ## Status
 
-Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 77 tests; 12 of them run in Docker:
+Steps 1–3 of the [rollout plan](docs/DESIGN.md#rollout-plan) (prototype, determinism controls, orchestrator) work with Docker environments. There are 86 tests; 15 of them run in Docker:
 
 - A container killed mid-episode is rebuilt from its image, and the episode finishes with nothing done twice. `date` inside the container read the pinned step time in both runs.
 - A container running Postgres is killed mid-episode. On the fresh database, the re-executed inserts return the same ids and `created_at`, each exactly its step's pinned time. With the randomness shim, `gen_random_uuid()` replays too. Without the shim, the rebuild diverges on it.

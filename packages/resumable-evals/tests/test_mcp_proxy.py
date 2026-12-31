@@ -1,9 +1,11 @@
+import io
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from resumable_evals.mcp_proxy import DIVERGED_EXIT
+from resumable_evals.mcp_proxy import DIVERGED_EXIT, StdioProxy
 from resumable_evals.recording import Recording
 
 SERVER = Path(__file__).with_name("fake_mcp_server.py")
@@ -161,3 +163,19 @@ def test_listener_refuses_a_second_connection(tmp_path):
     first.close()
     listener.stop()
     assert len(Recording(tmp_path / "mcp.jsonl").events) == 1
+
+
+def test_a_lingering_server_is_waited_for_without_rechecking(tmp_path, monkeypatch):
+    """A server that closes stdout, then exits 0.3 s later, is reaped by a blocking
+    wait: nothing sleeps and re-checks, as ``Popen.wait(timeout=...)`` does."""
+    sleeps = []
+    real = time.sleep
+    monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s) or real(s))
+    linger = "import os, time; os.close(1); time.sleep(0.3)"
+    proxy = StdioProxy(
+        Recording(tmp_path / "mcp.jsonl"),
+        [sys.executable, "-c", linger],
+        io.BytesIO(b""),
+        io.BytesIO(),
+    )
+    assert proxy.run() == 0 and sleeps == []

@@ -250,14 +250,18 @@ class Episode:
             )
         if self.state_probes:
             proxy.state_probe = lambda: self._probe(rt, boot_env)
-        if self.settle_timeout is not None:
+        if self.settle_timeout is not None:  # 0: neither processes nor idle wait
+            proxy.settle_timeout = self.settle_timeout
+        if self.settle_timeout:
             proxy.processes = lambda: self._processes(rt)
             proxy.wait_exits = lambda extra, timeout: self._wait_exits(
                 rt, wait_env, extra, timeout
             )
-            proxy.settle_timeout = self.settle_timeout
         if self.idle:
             proxy.idle = lambda: self._idle(rt, boot_env)
+        # Review, shown invalid: --idle-wait without --idle has nothing recorded to wait
+        # for, so it does nothing; refusing it would be a new run refusal (Code rule
+        # 14).
         if self.idle_wait:
             idle_wait = self.idle_wait
             proxy.idle_wait = lambda timeout: self._run_blocking(
@@ -420,9 +424,7 @@ class Episode:
                     "exit": p.returncode,
                     "sha256": hashlib.sha256(p.stdout).hexdigest(),
                 }
-                text = p.stdout.decode(errors="replace")
-                if len(text) <= 4096:
-                    result["output"] = text
+                result["output"] = p.stdout.decode(errors="replace")
             except subprocess.TimeoutExpired:
                 result = {"exit": None, "sha256": None, "output": "probe timed out"}
             out[name] = result
@@ -754,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
         help="command a rebuild runs once inside the environment where the original "
         "run was idle: "
         "blocks until idle and exits 0 (RESUMABLE_EVALS_WAITER and "
-        "RESUMABLE_EVALS_TIMEOUT are set)",
+        "RESUMABLE_EVALS_TIMEOUT are set); needs --idle",
     )
     parser.add_argument(
         "--random-lib",
@@ -850,9 +852,7 @@ def main(argv: list[str] | None = None) -> int:
         random_lib=args.random_lib,
         ready=["sh", "-c", args.ready] if args.ready else None,
         ready_timeout=args.ready_timeout,
-        settle_timeout=args.settle_timeout
-        if args.image and args.settle_timeout > 0
-        else None,
+        settle_timeout=args.settle_timeout if args.image else None,
         idle=["sh", "-c", args.idle] if args.idle else None,
         idle_wait=["sh", "-c", args.idle_wait] if args.idle_wait else None,
         clock_mode=args.clock,

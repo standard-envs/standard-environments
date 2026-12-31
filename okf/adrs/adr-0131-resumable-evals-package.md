@@ -22,9 +22,12 @@ Import `Froredion/resumable-eval-envs` into `packages/resumable-evals` with `git
 its history, as a uv workspace member under the root ruff, mypy and pin rules. The principal chose
 the import over a rewrite on 2026-12-31, in the session that did it; no Linear issue records it.
 
-The package had five timed re-checks, which Code rule 10 forbids. Each one is replaced by an event
-wait or a one-shot deadline:
+The package had five timed re-checks, and two more hidden in the standard library, which Code
+rule 10 forbids. Each one is replaced by an event wait or a one-shot deadline:
 
+- **The model proxy's HTTP server:** stdlib `serve_forever` wakes every 0.5 s; `EventServer` blocks
+  in `select` until a connection, and `shutdown` makes one. An MCP server left running is reaped
+  by a blocking wait in a thread instead of `Popen.wait(timeout=...)`.
 - **Attempt loop:** wakes on the harness exiting, a proxy saving a divergence or live time starting,
   and otherwise sleeps until the nearer of the attempt and time-limit deadlines.
 - **Container start:** checked once, since `docker start` returns when the container's process runs.

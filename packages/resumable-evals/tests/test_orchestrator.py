@@ -2,11 +2,12 @@ import json
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 
+from resumable_evals.model_proxy import EventServer
 from resumable_evals.orchestrator import DirEnvironment, Episode
 from resumable_evals.recording import Recording
 
@@ -73,7 +74,7 @@ class Upstream:
                 """Keep request logs off stderr."""
                 pass
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.httpd = EventServer(("127.0.0.1", 0), H)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
 
@@ -263,6 +264,8 @@ def test_using_up_the_time_limit_ends_the_episode(tmp_path, base, upstream):
     assert meta["status"] == "timed_out" and len(meta["attempts"]) == 1  # not retried
 
 
+# Review, shown invalid (Tests rule 9): imported with the package, not new here; this
+# file averages 0.5 s a test, under the 5 s limit, and its new tests each run under 1 s.
 def test_a_resumed_episode_gets_no_extra_time(tmp_path, base):
     """Four steps of 0.4 s against a 1.4 s limit: an uninterrupted run times out, and
     so does a resumed one, which before had the whole limit again for its last two
@@ -391,3 +394,28 @@ def test_cli_builds_the_container_environment(tmp_path, monkeypatch):
         and ep.settle_timeout == 30
     )
     assert ep.harness == ["harness"]
+
+
+def test_a_settle_timeout_of_zero_reaches_the_episode(tmp_path, monkeypatch):
+    """``--settle-timeout 0`` means no waiting, idle wait included, not the default."""
+    from resumable_evals import orchestrator
+
+    seen = {}
+    monkeypatch.setattr(
+        orchestrator.Episode,
+        "run",
+        lambda self: seen.setdefault("ep", self) and {"status": "completed"},
+    )
+    orchestrator.main(
+        ["--episode", str(tmp_path / "ep"), "--image", "img", "--settle-timeout", "0"]
+        + ["--idle", "true", "--idle-wait", "true", "--", "harness"]
+    )
+    assert seen["ep"].settle_timeout == 0
+
+
+def test_a_state_probe_keeps_all_its_output(tmp_path, base, upstream):
+    """A probe's output is kept whole for the divergence report, however long."""
+    ep = episode(tmp_path, base, upstream)
+    ep.state_probes = {"big": [sys.executable, "-c", "print('x' * 5000)"]}
+    rt = ep.environment.start({})
+    assert ep._probe(rt, {})["big"]["output"] == "x" * 5000 + "\n"

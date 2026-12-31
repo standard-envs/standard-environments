@@ -115,9 +115,15 @@ class StdioProxy:
         self._stop.wait()
         if self.server.poll() is None:
             self._close_server_stdin()
-            try:
-                self.server.wait(timeout=10)
-            except subprocess.TimeoutExpired:
+            exited = threading.Event()  # set by a blocking wait, not by re-checking
+
+            def reap() -> None:
+                """Wait for the server to exit."""
+                self.server.wait()
+                exited.set()
+
+            threading.Thread(target=reap, daemon=True).start()
+            if not exited.wait(10):
                 self.server.kill()
                 self.server.wait()
         if self.diverged:

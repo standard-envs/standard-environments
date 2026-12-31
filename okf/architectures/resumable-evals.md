@@ -63,6 +63,10 @@ No part of the package re-checks state on a timer (Code rule 10):
   (`on_diverge`) and when live time starts counting (`on_live`). Between events it sleeps until the
   nearer one-shot deadline: `--attempt-timeout`, or the time limit's remaining live time.
 - **A container's start** is checked once after `docker start`.
+- **The model proxy's HTTP server** (`EventServer`) blocks in `select` with no timeout, where the
+  stdlib's `serve_forever` wakes every 0.5 s; `shutdown` wakes it with one connection of its own.
+- **An MCP server** still running after its stdout closes is reaped by `wait()` in a thread, with a
+  one-shot 10 s deadline, not `Popen.wait(timeout=...)`, which sleeps and re-checks.
 - **Settling** on background jobs (Docker, `--settle-timeout`) lists the processes, then runs the waiter
   in the environment, which blocks on the extra processes' pidfds until they exit or the settle time
   runs out. It lists again only after that wait returns.
@@ -73,11 +77,12 @@ No part of the package re-checks state on a timer (Code rule 10):
 
 `--ready` and `--idle-wait` get `RESUMABLE_EVALS_TIMEOUT` and `RESUMABLE_EVALS_WAITER`, the waiter's
 path inside the environment. Its `file` mode blocks until a file matches a pattern, re-reading it
-only on inotify events. The Docker tests use it to wait for Postgres's `postmaster.pid`, and for
+only on inotify events, and watches the nearest existing ancestor of a directory not yet there.
+The `pids` mode needs Python 3.9 in the image. The Docker tests use it to wait for Postgres's `postmaster.pid`, and for
 the queue fixture's pending count. The harness never sees the waiter's variable.
 
 ## Tests
 
-`uv run pytest packages/resumable-evals` runs 77 tests; the 12 in `tests/test_docker.py` build two
+`uv run pytest packages/resumable-evals` runs 86 tests; the 15 in `tests/test_docker.py` build two
 images and skip without Docker. That file averages over 5 s a test and is kept against Tests
 rule 9, as the only test of record and rebuild in a real container (ADR-0131).

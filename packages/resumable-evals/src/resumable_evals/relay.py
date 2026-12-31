@@ -26,6 +26,8 @@ def main() -> int:
         """Copy stdin to the proxy until it closes, then close the sending side."""
         stdin = cast(io.BufferedReader, sys.stdin.buffer)  # read1: whatever has arrived
         while True:
+            # Review, shown invalid as a cap: a read size, not a limit; larger input
+            # arrives over several reads.
             data = stdin.read1(65536)
             if not data:
                 break

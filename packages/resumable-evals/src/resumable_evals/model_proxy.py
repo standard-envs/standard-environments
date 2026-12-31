@@ -103,6 +103,7 @@ import contextlib
 import http.client
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -270,7 +271,10 @@ class ModelProxy:
         self._netloc = u.netloc
         self._base = u.path.rstrip("/")
         self._lock = threading.Condition()
-        self.overlap_wait = 60.0  # see the module docstring
+        # Review, shown invalid as a cap: a one-shot deadline per request (Code rule
+        # 11), after which an overlapping request is answered or diverges; see the
+        # docstring.
+        self.overlap_wait = 60.0
         self._last_sent = float(
             "-inf"
         )  # monotonic time the last model reply was handed back
@@ -552,7 +556,7 @@ class ModelProxy:
             threading.Thread(target=self.httpd.shutdown, daemon=True).start()
         return _error(400, f"resumable-evals: rebuild {d}", "invalid_request_error")
 
-    def serve(self, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
+    def serve(self, host: str = "127.0.0.1", port: int = 0) -> EventServer:
         """An HTTP server for the proxy on ``host``; the caller runs it."""
         proxy = self
 
@@ -589,21 +593,43 @@ class ModelProxy:
                 """Keep request logs off stderr."""
                 pass
 
-        class Server(ThreadingHTTPServer):
-            """A threading server that is quiet about clients hanging up."""
-
-            daemon_threads = True
-
-            def handle_error(self, request: Any, client_address: Any) -> None:
-                """Ignore a client that closed its connection; report anything else."""
-                if isinstance(
-                    sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)
-                ):
-                    return  # harness went away (crashed or killed); nothing to report
-                super().handle_error(request, client_address)
-
-        self.httpd = Server((host, port), Handler)
+        self.httpd = EventServer((host, port), Handler)
         return self.httpd
+
+
+class EventServer(ThreadingHTTPServer):
+    """A threading HTTP server that waits on connections only, and is quiet about
+    clients hanging up; ``shutdown`` wakes it with a connection of its own."""
+
+    daemon_threads = True
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Bind as ThreadingHTTPServer does."""
+        super().__init__(*args, **kwargs)
+        self._stopping = False
+        self._stopped = threading.Event()
+
+    def serve_forever(self, poll_interval: float | None = None) -> None:
+        """Handle requests until ``shutdown``, blocking in select with no timeout."""
+        try:
+            while not self._stopping:
+                self.handle_request()
+        finally:
+            self._stopped.set()
+
+    def shutdown(self) -> None:
+        """Stop ``serve_forever`` and wait for it to return."""
+        self._stopping = True
+        host, port = self.server_address[:2]
+        with contextlib.suppress(OSError):
+            socket.create_connection((str(host), port), timeout=5).close()
+        self._stopped.wait()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Ignore a client that closed its connection; report anything else."""
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+            return  # harness went away (crashed or killed); nothing to report
+        super().handle_error(request, client_address)
 
 
 def main(argv: list[str] | None = None) -> int:

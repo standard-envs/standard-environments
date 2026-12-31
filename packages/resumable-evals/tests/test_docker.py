@@ -637,3 +637,51 @@ def test_an_idle_check_waits_for_queued_jobs_as_the_original_run_did(
         r["content"] for r in events[2].request["body"]["messages"][-1]["content"]
     ]
     assert cancel == ["order 1 already shipped"]
+
+
+# -- the waiter, in a real Linux container ----------------------------------------
+
+
+@pytest.fixture(scope="module")
+def waiter_box(image):
+    """A running test container with the waiter copied in; removed afterwards."""
+    name = f"resumable-test-waiter-{uuid.uuid4().hex[:8]}"
+    subprocess.run(
+        ["docker", "run", "-d", "--name", name, image], check=True, capture_output=True
+    )
+    src = Path(__file__).parent.parent / "src" / "resumable_evals" / "waiter.py"
+    subprocess.run(["docker", "cp", str(src), f"{name}:/w.py"], check=True)
+    yield name
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def in_box(box, script):
+    """Run ``script`` with sh in the container; return its exit code."""
+    return subprocess.run(["docker", "exec", box, "sh", "-c", script]).returncode
+
+
+def test_waiting_for_a_file_whose_directory_does_not_exist_yet(waiter_box):
+    """The nearest existing ancestor is watched until the directory appears."""
+    script = (
+        "(sleep 0.2; mkdir -p /tmp/a/b; echo ready > /tmp/a/b/f) & "
+        "exec python /w.py file 5 /tmp/a/b/f ready"
+    )
+    assert in_box(waiter_box, script) == 0
+
+
+def test_waiting_for_a_file_that_never_matches_times_out(waiter_box):
+    """No match by the timeout: exit 1."""
+    assert in_box(waiter_box, "exec python /w.py file 0.3 /tmp/never nothing") == 1
+
+
+def test_waiting_for_processes(waiter_box):
+    """NEED exits per group; gone or missing pids count as exited; else it times out."""
+    script = (
+        "sleep 0.2 & a=$!; sleep 30 & b=$!; "
+        "python /w.py pids 5 1:$a,$b || exit 10; "  # one of two exits
+        "python /w.py pids 5 2:$a || exit 11; "  # a group shorter than NEED
+        "python /w.py pids 5 1:999999 || exit 12; "  # a pid already gone
+        "python /w.py pids 0.3 1:$b; test $? = 1 || exit 13; "  # still running
+        "kill $b"
+    )
+    assert in_box(waiter_box, script) == 0
