@@ -3244,37 +3244,31 @@ Without member rows, ingest and configuration repair read explicit custom seats 
 retained result. A bare `team-harness` result cannot supply a plan. Ingest checks the run's team
 evidence before deciding whether a regrade or replay has a complete cost.
 
-For a platform-run team, `team_scoring` checks that both the agent and grading jobs use
-Temporal. Ingest and backfill use `source_agent_job_id` for seats and grants. When a
-retry omits it, they use the parent trial's job. Backfill cannot prove the retry if
-that lookup finds no job or points back to the grading job.
-An imported `start_sh` cannot prove a platform launch. Ingest,
-`evaluation-config-backfill` and the worker use `package_credential_sources` for package
-funding. The grading job's selectors take precedence over launcher defaults.
+Ingest, backfill and public scoring check both the grading and agent jobs. A `start_sh`
+key, frozen seat or first agent named `team-harness` on either job rules out a solo
+score even if the result omits its roster. In-place grading alone does not identify a team.
+The agent job is `source_agent_job_id` or, for older retries, the parent trial's job.
+Backfill cannot prove a retry with a missing or self-referencing parent job and no explicit source.
+`team_scoring` requires Temporal on both jobs. An imported `start_sh` cannot prove a launch.
+Ingest, backfill and the worker use `package_credential_sources` for funding.
+The grading job's selectors take precedence over launcher defaults.
 
 On a private custom benchmark, a verified launch keeps its setup with any login, unknown
 funding, a shared judge login or an in-place grade. The roster, agent, environment,
 verifier and judge settings must still pass their usual checks.
 
-In a task's graded history, a public team trial needs the same proof as a dataset
-score to count toward another reader's Best grade, Trials and pass@k. This includes
-admins and readers with a share. On every execution lane the trial submitter keeps
-their own eligible result. Without proof, other readers see that grade in its
-own row without pass@k.
-The rule uses `public_task_trial_clause`, so it leaves private trials and import
-comparisons alone. See [stored run rows](run-submission.md) for the reader keys.
+On every lane, another person's public team trial needs dataset proof to count toward
+Best grade, Trials and pass@k in task history, even for admins and readers with a share.
+The submitter keeps their eligible trial. Private trials keep their usual rules.
+A visible grade without proof appears separately for other readers. Both the API and
+Zero omit individual trials from configuration and import totals. See [stored run rows](run-submission.md).
 
 Dataset boards (including creator views), live published benchmarks and campaigns require
-`judge.team_public` to be true for a team. A package team cannot qualify, even after a
-separate regrade. Both the agent and grading jobs must use hosted execution without
-`start.sh`, and the current grade must run separately.
-
-The agent job must have at least one non-scripted seat. Its frozen grants must match
-the names and exact models of the non-scripted seats, with no extra grants.
-The server accepts `byok` bindings and validated single-model proxy routes. No seat
-may use the original or replacement judge's login. The judge checks must establish
-isolation and any required judge funding. A hosted team's separate replacement can
-qualify after an in-place grade if these checks pass.
+`judge.team_public` for teams. Both jobs must be hosted without `start.sh`. The current
+grade must run separately, even if it replaces an in-place grade. Frozen grants must match the names and exact models
+of every non-scripted seat, with at least one such seat and no extra grants.
+The server accepts `byok` bindings and validated single-model proxy routes. No seat may
+use either judge's login. The judge checks must prove isolation and any required funding.
 
 The flag belongs to the grade. Round identity, judge grouping and API output omit it.
 The public scoring query, Runs grade summaries and backfill recognize recorded seats,

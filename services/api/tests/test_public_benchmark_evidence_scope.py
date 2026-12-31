@@ -175,6 +175,10 @@ def test_team_grant_filters_rounds_without_dropping_regrade_roots(
     assert "'seats'] IS NULL" in clause and "'team_public'" in clause
     assert "trials.agent_name" in clause and "'team-harness'" in clause
     assert "'lineup_digest'" in clause and "'agent_info'" in clause
+    assert "harbor_job_config ? 'start_sh'" in clause
+    assert "harbor_job_config['agents'][0]" in clause
+    assert "job_team_seats.job_id" in clause
+    assert "source_agent_job_id" in clause and "retry_of_trial_id" in clause
     assert "@.agent_result.metadata.team.seats" in clause
     assert "@.step_results[*].agent_result.metadata.team.seats" in clause
     if audience in ("owner", "reader"):

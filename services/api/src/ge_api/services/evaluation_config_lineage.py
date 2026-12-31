@@ -74,6 +74,28 @@ EVALUATION_CREDENTIALS = sa.union(
 ).subquery("evaluation_credentials")
 
 
+def team_job(job_id: Any) -> sa.Exists:
+    """A package or team on either job cannot claim a solo setup through result.json."""
+    grade, job = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
+    parent = sa.orm.aliased(Trial)
+    source = sa.func.coalesce(grade.source_agent_job_id, parent.job_id)
+    config = job.harbor_job_config
+    return sa.exists(
+        sa.select(1)
+        .select_from(grade)
+        .outerjoin(parent, parent.trial_id == grade.retry_of_trial_id)
+        .join(job, job.job_id.in_((grade.job_id, source)))
+        .where(
+            grade.job_id == job_id,
+            sa.or_(
+                config.has_key(START_SH_KEY),
+                config["agents"][0]["name"].astext == TEAM_HARNESS,
+                sa.exists().where(JobTeamSeat.job_id == job.job_id),
+            ),
+        )
+    )
+
+
 def package_launch(config: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """The package launch recorded by the same job config the runner consumes."""
     launch = config.get(START_SH_KEY)

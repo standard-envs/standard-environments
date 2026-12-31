@@ -42,6 +42,7 @@ from ge_api.services.evaluation_config_lineage import (
     member_seat_config_map,
     scoring_seats,
     self_hosted_route_facts,
+    team_job,
     team_operator_classes,
     team_scoring,
     team_seat_config_map,
@@ -145,7 +146,7 @@ async def backfill_evaluation_configs(
                 misstamped,
                 legacy_proxy_name,
                 sa.and_(
-                    sa.or_(*team_evidence()),
+                    sa.or_(team_job(Trial.job_id), *team_evidence()),
                     Trial.evaluation_config["judge"]["team_public"].is_(None),
                 ),
             )
@@ -180,6 +181,7 @@ async def backfill_evaluation_configs(
     route_facts: dict[UUID, tuple[str | None, ModelParameters | None]] = {}
     frozen_by_job: dict[UUID, FrozenCompaction | None] = {}
     team_seats_by_job: dict[UUID, dict[str, dict[str, Any]]] = {}
+    team_ids: set[UUID] = set()
     if job_ids:
         job_query = (
             sa.select(
@@ -198,6 +200,7 @@ async def backfill_evaluation_configs(
                 JobSubmission.environment,
                 JobSubmission.submitted_at,
                 JobSubmission.harbor_job_config,
+                team_job(JobSubmission.job_id).label("team_job"),
             )
             .where(JobSubmission.job_id.in_(job_ids))
             .order_by(JobSubmission.job_id)
@@ -205,12 +208,14 @@ async def backfill_evaluation_configs(
         if not dry_run:
             job_query = job_query.with_for_update(key_share=True)
         job_rows = (await session.execute(job_query)).all()
+        team_ids = {row[0] for row in job_rows if row[6]}
         lineage_by_job = {
             row_job_id: (retry_of_trial_id, source_agent_job_id)
             for (
                 row_job_id,
                 retry_of_trial_id,
                 source_agent_job_id,
+                _,
                 _,
                 _,
                 _,
@@ -225,6 +230,7 @@ async def backfill_evaluation_configs(
                 environment,
                 submitted_at,
                 harbor_job_config,
+                _,
             ) in job_rows
         }
         frozen_by_job = {
@@ -303,6 +309,9 @@ async def backfill_evaluation_configs(
 
         route_facts = await self_hosted_route_facts(session, job_ids | source_job_ids)
     members = await _run_seats(session, trials)
+    for trial in trials:
+        if trial.job_id in team_ids:
+            members.setdefault(trial.trial_id, [])
     team_jobs: dict[UUID, UUID] = {}
     seat_rows: dict[UUID, tuple[JobTeamSeat, ...]] = {}
     if job_ids:
@@ -377,16 +386,15 @@ async def backfill_evaluation_configs(
             operator = (
                 team_operator_classes(execution[2], installed) if execution else None
             )
-            judge_env = (
-                env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
-            )
             return evaluate_configuration(
                 trial.harbor_payload or {},
                 agent_proxy=agent_credential_job_id is not None
                 and (agent_credential_job_id, CredentialRole.AGENT) in proxy_roles,
                 judge_proxy=trial.job_id is not None
                 and (trial.job_id, CredentialRole.JUDGE) in proxy_roles,
-                judge_env=judge_env,
+                judge_env=(
+                    env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
+                ),
                 credential_source=configuration_credential_source(
                     trial.credential_source,
                     tier,
@@ -474,7 +482,7 @@ async def backfill_evaluation_configs(
         if (
             old
             and read_digest
-            and reward_agent(trial) == TEAM_HARNESS
+            and (trial.job_id in team_ids or reward_agent(trial) == TEAM_HARNESS)
             and (
                 old["agent_options"].get("seats")
                 or not isinstance(document, tuple)

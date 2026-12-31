@@ -116,6 +116,7 @@ from ge_api.services.evaluation_config_lineage import (
     scoring_seats,
     self_hosted_route_facts,
     source_agent_quantization,
+    team_job,
     team_operator_classes,
     team_scoring,
     team_seat_config_map,
@@ -2618,6 +2619,7 @@ async def ingest_trial_result(
                     JobSubmission.source_agent_provenance,
                     Trial.harbor_payload.label("source_payload"),
                     Trial.job_id.label("source_job_id"),
+                    team_job(JobSubmission.job_id).label("team_job"),
                 )
                 .outerjoin(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
                 .where(JobSubmission.job_id == job_id)
@@ -3345,22 +3347,22 @@ async def ingest_trial_result(
     if self_hosted:
         team_known = None
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
+    team_setup = (
+        is_team or bool(_job_roster) or (lineage is not None and lineage.team_job)
+    )
     seat_job_id = source_agent_job_id or job_id
-    if is_team:
-        if (
-            source_agent_job_id is None
-            and lineage is not None
-            and lineage.retry_of_trial_id is not None
-        ):
-            seat_job_id = lineage.source_job_id or job_id
+    if team_setup:
         if _job_team_seats is not _JOB_TEAM_SEATS_UNSET:
             team_seat_rows = cast(tuple[JobTeamSeat, ...], _job_team_seats)
-        elif seat_job_id is not None:
-            team_seat_rows = (
-                await load_job_team_seat_rows(session, [seat_job_id])
-            ).get(seat_job_id, ())
+        else:
+            if lineage is not None and lineage.retry_of_trial_id is not None:
+                seat_job_id = source_agent_job_id or lineage.source_job_id or job_id
+            if seat_job_id is not None:
+                team_seat_rows = (
+                    await load_job_team_seat_rows(session, [seat_job_id])
+                ).get(seat_job_id, ())
     write_members = (
-        is_team
+        team_setup
         and not run_members
         and (not grading_only or evidence.agent_record is not None)
     )
@@ -3386,11 +3388,11 @@ async def ingest_trial_result(
     )
     team_seats_config = (
         scoring_seats(frozen, lineup_seats if parsed else {}, _team_operator) or {}
-        if is_team
+        if team_setup
         else None
     )
     launch = None
-    if is_team and job_id is not None and seat_job_id is not None:
+    if team_setup and job_id is not None and seat_job_id is not None:
         if context.team_scoring is None:
             context.team_scoring = await team_scoring(
                 session, {job_id: seat_job_id}, {seat_job_id: team_seat_rows}

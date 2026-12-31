@@ -489,6 +489,7 @@ def _groups(reads: Sequence[RunRead], totals: TaskRunTotals) -> list[_RunGroup]:
     for read in reads:
         individual = totals.individual_trials.intersection(read.trial_ids)
         if individual:
+            # The visitor can read this grade. Only grouped totals require proof.
             if len(read.trial_ids) == 1:
                 trial = read.trial_ids[0]
                 single = read.model_copy(

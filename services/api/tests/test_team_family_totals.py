@@ -132,3 +132,53 @@ async def test_public_team_outcome_preserves_grade_but_limits_totals(
     if submitter:
         assert held["user:owner"]["eligible"] is True
         assert not held["user:owner"].get("individual")
+
+
+@pytest.mark.parametrize("public", [True, False])
+async def test_import_totals_exclude_individual_trials(
+    monkeypatch: pytest.MonkeyPatch, public: bool
+) -> None:
+    """An individual success cannot inflate a matching import's grade or pass rate."""
+    from test_imported_run_rows import _job, _meta, _outcome, _row, _sql
+
+    from ge_api.services import runs
+    from ge_api.services.imported_runs import imported_run_read
+
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    task = uuid4()
+    denied, kept = (_outcome(task, solved=solved) for solved in (True, False))
+    page = []
+    for outcome in (denied, kept):
+        job = _job(_meta(), task_id=task)
+        imported = imported_run_read(job, outcome.trial_id, None, "config")
+        page.append(
+            runs.run_public_read(_row(job, (outcome.trial_id,), imported=imported))
+        )
+    monkeypatch.setattr(run_totals, "family_states", AsyncMock(return_value={}))
+    monkeypatch.setattr(run_totals, "_configuration_totals", AsyncMock(return_value={}))
+    monkeypatch.setattr(run_totals, "_grade_counts", AsyncMock(return_value={}))
+    session = AsyncMock()
+    session.scalars.return_value = [denied.trial_id]
+
+    def select_imports(query: Any) -> list[Any]:
+        """Apply the viewer predicate when it is required by the query."""
+        predicate = run_totals._groupable(viewer, public)
+        return (
+            [kept]
+            if _sql(predicate) in {_sql(c) for c in query._where_criteria}
+            else [denied, kept]
+        )
+
+    session.execute.side_effect = select_imports
+    result = (
+        await run_totals.task_run_totals(
+            session, viewer, {task: page}, public_listing=public
+        )
+    )[task]
+    assert result.individual_trials == {denied.trial_id}
+    (total,) = result.configurations
+    assert (total.trial_count, total.best_reward, total.pass_at_k) == (
+        1,
+        0.0,
+        {"1": 0.0},
+    )

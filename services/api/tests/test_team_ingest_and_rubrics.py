@@ -868,13 +868,13 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
     }
     lineage = {regrade: (trials[before].trial_id, before)}
     job_rows = [
-        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config)
+        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config, True)
         for job_id, config in configs.items()
     ]
 
     async def scalars(stmt: Any) -> list[Any]:
         """Serve the trials, and the seats of the two jobs whose agents ran."""
-        if "FROM job_team_seats" in str(stmt):
+        if stmt.column_descriptions[0]["expr"] is JobTeamSeat:
             return [*_job_seats(froze), *_job_seats(before)]
         return list(trials.values())
 
@@ -2806,9 +2806,9 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         harbor_payload=spoofed_payload,
     )
     job_rows: list[tuple[Any, ...]] = [
-        (job_id, None, None, "gcp_batch", FINISHED, {}),
-        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}),
-        (missing_job_id, None, None, "gcp_batch", FINISHED, {}),
+        (job_id, None, None, "gcp_batch", FINISHED, {}, True),
+        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}, True),
+        (missing_job_id, None, None, "gcp_batch", FINISHED, {}, False),
     ]
     source_rows = [(job_id, None, None, CredentialSource.OWNER_KEYS)]
     backfill_seat_queries = 0
@@ -2816,8 +2816,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     async def bf_scalars(stmt: Any) -> list[Any]:
         """Serve trials and frozen JobTeamSeat queries for backfill dry_run."""
         nonlocal backfill_seat_queries
-        sql = str(stmt.compile(dialect=postgresql.dialect()))
-        if "FROM job_team_seats" in sql:
+        if stmt.column_descriptions[0]["expr"] is JobTeamSeat:
             backfill_seat_queries += 1
             compiled = stmt.compile(dialect=postgresql.dialect())
             wanted = {

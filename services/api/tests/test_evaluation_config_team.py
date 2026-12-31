@@ -260,7 +260,7 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
                 ]
             )
         if "harbor_job_config" in sql and "job_submissions.environment" in sql:
-            return Rows([(job_id, None, source_job, "gcpbatch", FINISHED, {})])
+            return Rows([(job_id, None, source_job, "gcpbatch", FINISHED, {}, False)])
         if source_job and "job_submissions.credential_source" in sql:
             return Rows([(source_job, None, None, CredentialSource.BYO_API_KEY)])
         return Rows([])
@@ -293,6 +293,8 @@ async def test_backfill_revisits_solo_setups_with_retained_team_results() -> Non
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
     )
+    assert "harbor_job_config ? 'start_sh'" in sql
+    assert "job_team_seats.job_id" in sql
     assert "team_public" in sql
     assert "trials.agent_name" in sql and "'team-harness'" in sql
     assert "'lineup_digest'" in sql
@@ -332,7 +334,7 @@ async def test_backfill_marks_a_lost_lineup_private(
         """A regrade can retain the trial reference but lack the original job."""
         if "job_submissions.environment" in str(statement):
             retry = uuid4() if missing_source else None
-            return Rows([(trial.job_id, retry, None, "gcpbatch", FINISHED, {})])
+            return Rows([(trial.job_id, retry, None, "gcpbatch", FINISHED, {}, False)])
         return Rows([])
 
     session.execute.side_effect = read
@@ -483,6 +485,7 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
         retry_of_trial_id=source["trial_id"] if retry else None,
         source_agent_job_id=source["job_id"],
         source_agent_provenance=None,
+        team_job=bool(stored.job_seats),
         source_payload=source["harbor_payload"] if retry else None,
         source_job_id=source["job_id"] if retry else None,
     )

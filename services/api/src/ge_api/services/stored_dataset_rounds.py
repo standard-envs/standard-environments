@@ -129,7 +129,9 @@ ROUND_FIELDS: Mapping[str, frozenset[str]] = {
     for table, fields in {
         "canonical_dataset_tasks": "dataset_id ordinal task_digest task_id",
         "draft_revision_runs": "job_id",
-        "job_submissions": "harbor_job_config job_id kind purged_at",
+        "job_submissions": "harbor_job_config job_id kind purged_at retry_of_trial_id"
+        " source_agent_job_id",
+        "job_team_seats": "job_id",
         "task_run_returns": "fork_digest fork_task_id parent_name parent_org"
         " parent_task_id parent_version",
         "tasks": "digest generated_origin name org state task_id version visibility",

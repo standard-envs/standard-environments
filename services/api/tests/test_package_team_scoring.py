@@ -202,6 +202,22 @@ async def _project(
                 grant=None if case == "platform-missing" else grant,
             )
         )
+    solo = case.startswith("solo-")
+    if solo:
+        payload = _team_payload(trial_id=trial_id)
+        payload.pop("agent_result")
+        payload.update(
+            agent_info={
+                "name": "codex",
+                "version": "0.40.0",
+                "model_info": {"provider": "openai", "name": "gpt-5.4"},
+            },
+            config={
+                "agent": {"name": "codex", "model_name": "openai/gpt-5.4", "kwargs": {}}
+            },
+        )
+        if case == "solo-harbor-in-place":
+            launch = {}
     current = {"source_jobs": [str(source_id)]} if regrade else launch
     orchestration = "external" if case == "external" else "temporal"
     job = JobSubmission(
@@ -224,12 +240,18 @@ async def _project(
     trial = Trial(
         trial_id=trial_id,
         job_id=job_id,
-        agent_name="team-harness",
+        agent_name=payload["agent_info"]["name"],
         task_name=payload["task_name"],
         trial_name=payload["trial_name"],
         credential_source=CredentialSource.BYO_API_KEY,
         harbor_payload=payload,
     )
+    if case == "solo-package-historical":
+        old = evaluate_configuration(
+            payload, credential_source=CredentialSource.BYO_API_KEY
+        )
+        assert isinstance(old, tuple)
+        trial.evaluation_config, trial.evaluation_config_digest = old
     stored = _MockIngestSession(job_submission=job, job_seats=frozen)
     _stub_ingest(monkeypatch, stored, None)
     fallback = stored.execute
@@ -291,6 +313,17 @@ async def _project(
                 )
             [requested] = bound(stmt)
             return Rows(row for row in logins if row[:2] in requested)
+        if solo and "source_agent_provenance" in sql:
+            return SimpleNamespace(
+                one_or_none=lambda: SimpleNamespace(
+                    retry_of_trial_id=None,
+                    source_agent_job_id=None,
+                    source_agent_provenance=None,
+                    source_payload=None,
+                    source_job_id=None,
+                    team_job=bool(launch or frozen),
+                )
+            )
         if "job_submissions.environment" in sql and "harbor_job_config" in sql:
             if path == "backfill":
                 agent_job = job.source_agent_job_id
@@ -313,6 +346,11 @@ async def _project(
                             job.environment,
                             FINISHED,
                             current,
+                            *(
+                                (bool(launch or frozen),)
+                                if "team_job" in stmt.selected_columns
+                                else ()
+                            ),
                         )
                     ]
                 )
@@ -326,11 +364,14 @@ async def _project(
                 if parent_only
                 else _payload(cast(UUID, job.retry_of_trial_id), model),
                 source_job_id=source_id,
+                team_job=bool(launch or frozen),
             )
             return SimpleNamespace(one_or_none=lambda: lineage)
         if "endpoint_models" in sql:
             return Rows([])
         if "trial_team_members" in sql and "source_agent_job_id" in sql:
+            if solo:
+                return Rows([])
             return Rows(
                 [
                     SimpleNamespace(
@@ -380,7 +421,7 @@ async def _project(
         )
     monkeypatch.setattr(stored, "scalar", scalar)
     monkeypatch.setattr(stored, "execute", read)
-    roster = {"lead": PlannedSeatSpec(cli="claude", model=model)}
+    roster = {} if solo else {"lead": PlannedSeatSpec(cli="claude", model=model)}
     db = cast(AsyncSession, stored)
     if path == "direct":
         await results.ingest_trial_result(
@@ -645,3 +686,42 @@ def test_class_and_retention_belong_to_package_identity() -> None:
     hosted = _evaluate(payload, package=False)
     assert isinstance(hosted, tuple)
     assert hosted[1] not in digests
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+@pytest.mark.parametrize(
+    "case", ["solo-package-in-place", "solo-package", "solo-harbor-in-place"]
+)
+async def test_solo_result_cannot_override_package_launch(
+    monkeypatch: pytest.MonkeyPatch, path: str, case: str
+) -> None:
+    """A launcher cannot earn a solo digest by omitting the team from its result."""
+    row = await _project(monkeypatch, path, case)
+    if case == "solo-harbor-in-place":
+        assert row["evaluation_config_digest"]
+        assert row["evaluation_config"]["harness"] == "codex"
+    else:
+        assert not row.get("evaluation_config_digest")
+        assert (
+            row["evaluation_config_unrecorded"] == UnrecordedReason.NO_MODEL_INFO.value
+        )
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+async def test_solo_result_keeps_frozen_seats(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A frozen team cannot swap in the outer CLI's solo setup."""
+    row = await _project(monkeypatch, path, "solo-platform-in-place")
+    config = row["evaluation_config"]
+    assert "seats" in config["agent_options"]
+    assert config["agent_options"]["seats"]["lead"]["cli"] == "claude"
+    assert config["judge"]["team_public"] is False
+
+
+async def test_backfill_rejects_historical_solo_package_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An old solo stamp cannot establish public proof for a package."""
+    row = await _project(monkeypatch, "backfill", "solo-package-historical")
+    assert row["evaluation_config"]["judge"].get("team_public") is False

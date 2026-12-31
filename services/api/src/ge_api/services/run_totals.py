@@ -179,7 +179,11 @@ def _total_keys(row: RunRead) -> list[str]:
 
 
 async def _import_totals(
-    session: AsyncSession, principal: Principal, task_ids: Sequence[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    *,
+    public_listing: bool,
 ) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
     """Totals per task version and import comparison over the viewer's scored imports,
     which `eligible` leaves out as they carry no platform attestation."""
@@ -204,6 +208,7 @@ async def _import_totals(
             JobSubmission.task_id == sa.any_(uuid_array(task_ids)),
             JobSubmission.task_id == TrialOutcome.task_id,
             JobSubmission.imported_history.is_not(None),
+            _groupable(principal, public_listing),
             JobSubmission.purged_at.is_(None),
             job_visible_to(principal),
             trial_visible_to(principal),
@@ -312,7 +317,9 @@ async def task_run_totals(
     if compared:
         # Review (local, STA-1077): no import key can replace a hosted one. Both are
         # SHA-256 of a document, and only an import's has `executed` and `grader`.
-        totals |= await _import_totals(session, principal, sorted(compared))
+        totals |= await _import_totals(
+            session, principal, sorted(compared), public_listing=public_listing
+        )
     grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     result: dict[UUID, TaskRunTotals] = {}
     for task_id, page in pages.items():

@@ -268,3 +268,9 @@
   kind: reread
   status: pass
   method: "Compared the team scoring passages with public_team_score, campaign comparison, carry, adoption, job settlement, repair, recount and publication reads. Checked the retry source against ingest, source_agent_quantization and the backfill job query, seat grants and evaluation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T08:03:53.396455Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring section and Runs guide with team_job, both ingest paths, backfill source and roster selection, team_scoring, evaluate_configuration, public_team_score, task_run_totals, calculate_runs and familyTotals. Checked owner-only imports in task_history. Did not reread unrelated sections."

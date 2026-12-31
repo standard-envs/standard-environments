@@ -55,6 +55,7 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     round_model_parameters,
 )
+from ge_api.services.evaluation_config_lineage import team_job
 from ge_api.services.leaderboard_workflows import (
     WorkflowInput,
     batch_metadata,
@@ -364,7 +365,7 @@ def team_evidence() -> tuple[sa.ColumnElement[bool], ...]:
 def public_team_score() -> sa.ColumnElement[bool]:
     """Keep solo trials and teams with affirmative proof on this grade."""
     return sa.or_(
-        sa.and_(*(~fact for fact in team_evidence())),
+        sa.and_(~team_job(Trial.job_id), *(~fact for fact in team_evidence())),
         (
             Trial.evaluation_config["judge"]["team_public"]
             == sa.func.to_jsonb(sa.true())

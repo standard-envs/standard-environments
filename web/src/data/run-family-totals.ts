@@ -100,6 +100,7 @@ function visibleRun(stored: ZeroRunRow, collected: Map<string, Collected>): Run 
 
 /** The digest an outcome totals under: a hosted run's configuration, or the comparison its listed import counts under. */
 function totalDigest(trialId: string, outcome: Outcome, run: Run | undefined): string | null {
+  if (outcome.individual) return null;
   if (outcome.eligible) return outcome.configuration;
   return run?.trialIds.includes(trialId) ? importedComparison(run) : null;
 }
