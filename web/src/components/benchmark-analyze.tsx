@@ -25,9 +25,10 @@ import { zipStore } from "@/data/zip";
 import { boundedMap, fetchTrialSetObservability } from "@/data/run-observability";
 import { exportRead } from "@/data/export-reads";
 import { runTracesQuery } from "@/data/run-traces-query";
-import { AnalyzeControl } from "@/components/analyze-control";
+import { ANALYSIS_TONE, AnalyzeControl } from "@/components/analyze-control";
 import { PickYourOwnLink } from "@/components/pick-your-own-link";
 import { FourRowScroll } from "@/components/four-row-scroll";
+import { Chip } from "@/components/ui/chip";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { analysisCursor, analyzedTarget, benchmarkAnalysesKey, fetchAnalyses, fetchAnalysis, fetchBenchmarkAnalyses, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
 import type { DatasetLeaderboardPage } from "@/data/dataset-client";
@@ -252,6 +253,21 @@ interface WorkspaceProps {
   reports: ReportState[];
 }
 
+const PANEL = "surface-card min-h-0 min-w-0 overflow-clip";
+const SUMMARY = "cursor-pointer border-b border-transparent bg-elev/65 px-4 py-2.5 text-sm font-semibold tabular-nums text-text marker:text-muted hover:bg-elev focus-visible:-outline-offset-2 group-open:border-border-soft";
+const TABLE = "w-full text-left text-sm [&_th]:px-4 [&_th]:py-2 [&_th]:text-xs [&_th]:font-medium [&_th]:text-muted [&_td]:px-4 [&_td]:py-2";
+const HEAD = "sticky top-0 z-10 bg-elev whitespace-nowrap";
+const MEASURE = "whitespace-nowrap font-mono text-xs tabular-nums text-muted";
+const RUN_HEAD = (
+  <thead className={HEAD}>
+    <tr>
+      <th scope="col">Select</th><th scope="col">Baseline</th><th scope="col">Tasks / versions</th>
+      <th scope="col">Configuration</th><th scope="col">Completed</th><th scope="col">Date</th>
+      <th scope="col" className="text-right">Analysis</th>
+    </tr>
+  </thead>
+);
+
 /** Render run selection and baseline controls without owning their URL state. */
 function RunSelector({ items, selected, standing, selectedCount, baseline, filter, select }: {
   items: Candidate[];
@@ -280,27 +296,38 @@ function RunSelector({ items, selected, standing, selectedCount, baseline, filte
     return <tr key={c.id} className="border-t border-border-soft">
         <td><input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} checked={selected.includes(c.id)} onChange={(e) => tick([c.id], e.target.checked)} /></td>
         <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.tasks.join("; ") || c.label} (${c.id})`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => { const now = standing(); if (now.includes(c.id)) select(now, c.id); }} /></td>
-        <td className="min-w-52 max-w-sm py-3 pr-4">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td><td className="max-w-xl py-3"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td><td className="whitespace-nowrap px-2">{c.completion}</td>
-        <td className="whitespace-nowrap px-2"><time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td><td>{selected.includes(c.id) && c.target ? <AnalyzeControl target={c.target} launchable={c.launchable} /> : "Select to view"}</td>
+        <td className="min-w-52 max-w-sm [overflow-wrap:anywhere]">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td>
+        <td className="min-w-48 max-w-xl [overflow-wrap:anywhere]"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td>
+        <td className={MEASURE}>{c.completion}</td>
+        <td className={MEASURE}><time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td>
+        <td className="min-w-56 text-right">{selected.includes(c.id) && c.target ? <AnalyzeControl target={c.target} launchable={c.launchable} /> : "Select to view"}</td>
       </tr>;
   }
   const matching = [...batches.values()].filter((batch) => filter.toLowerCase().trim().split(/\s+/).every((term) => batch.some((c) => `${c.label} ${c.tasks.join(" ")} ${c.date}`.toLowerCase().includes(term))));
-  return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><p className="mt-2 text-xs text-muted">Only completed, graded rounds are shown. Matching model, harness, configuration and task versions share one row. Expand rounds to choose a baseline or individual rounds.</p><div className="mt-3"><FourRowScroll label="Runs"><table className="w-full text-left text-sm">
-    <thead className="sticky top-0 z-10 bg-bg"><tr><th className="pr-3">Select</th><th className="pr-3">Baseline</th><th className="pr-3">Tasks / versions</th><th>Configuration</th><th>Completed</th><th>Date</th><th>Analysis</th></tr></thead>
+  return <details className={`group ${PANEL}`}>
+    <summary className={SUMMARY}>Choose runs and baseline · {selectedCount} selected</summary>
+    <p className="px-4 py-2.5 text-xs text-muted">Only completed, graded rounds are shown. Matching model, harness, configuration and task versions share one row. Expand rounds to choose a baseline or individual rounds.</p>
+    <FourRowScroll label="Runs"><table className={TABLE}>
+    {RUN_HEAD}
     <tbody>{matching.map((batch) => {
       if (batch.length === 1) return roundRow(batch[0]);
       const first = batch[0], ids = batch.map((c) => c.id);
       const count = ids.filter((id) => selected.includes(id)).length;
-      return <tr key={first.groupingKey} className="border-t border-border-soft"><td colSpan={7} className="py-3">
-        <div className="flex items-start gap-4">
+      return <tr key={first.groupingKey} className="border-t border-border-soft"><td colSpan={7}>
+        <div className="flex items-start gap-4 [overflow-wrap:anywhere]">
           <input type="checkbox" aria-label={`Select all ${batch.length} rounds of ${first.label}`} aria-checked={count > 0 && count < ids.length ? "mixed" : count === ids.length} ref={(node) => { if (node) node.indeterminate = count > 0 && count < ids.length; }} checked={count === ids.length} onChange={(event) => tick(ids, event.target.checked)} />
           <div className="min-w-0 flex-1"><div>{first.configurationLabel}</div><div className="text-xs text-muted">{first.tasks.slice(0, 2).join("; ")}{first.tasks.length > 2 ? ` · +${first.tasks.length - 2} tasks` : ""}</div>
-            <details className="mt-2"><summary className="cursor-pointer">{batch.length} rounds</summary><p className="py-2 text-xs text-muted">{count} selected{baseline && ids.includes(baseline) ? ` · Baseline: ${new Date(batch.find((c) => c.id === baseline)!.date).toLocaleString()}` : ""}</p><table className="w-full text-left text-sm"><tbody>{batch.map(roundRow)}</tbody></table></details>
+            <details className="mt-2">
+              <summary className="cursor-pointer font-mono text-xs tabular-nums">{batch.length} rounds</summary>
+              <p className="py-2 font-mono text-xs tabular-nums text-muted">{count} selected{baseline && ids.includes(baseline) ? ` · Baseline: ${new Date(batch.find((c) => c.id === baseline)!.date).toLocaleString()}` : ""}</p>
+              <div className="overflow-x-auto"><table className={TABLE}>{RUN_HEAD}<tbody>{batch.map(roundRow)}</tbody></table></div>
+            </details>
           </div>
         </div>
       </td></tr>;
     })}</tbody>
-  </table></FourRowScroll></div></details>;
+    </table></FourRowScroll>
+  </details>;
 
 }
 
@@ -329,21 +356,21 @@ function ModelRowSelector({ rows, groups = false, filter, launchable, viewing, o
   /** The model, harness, reasoning and graded cells a row shows. */
   function settings(row: Candidate) {
     return <>
-      <td className="py-2 pr-3">{row.groupName ? <span className="block font-medium">{row.groupName}</span> : null}{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
-      <td className="py-2 pr-3">{String(row.comparison?.harness ?? "")} / {String(row.comparison?.harness_version ?? "")}</td>
-      <td className="py-2 pr-3">{row.effort ?? String(row.comparison?.reasoning_effort ?? "")}</td>
-      <td className="whitespace-nowrap py-2 pr-3">{row.completion}</td>
+      <td className="min-w-40 [overflow-wrap:anywhere]">{row.groupName ? <span className="block font-medium">{row.groupName}</span> : null}{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
+      <td className="min-w-32 [overflow-wrap:anywhere]">{String(row.comparison?.harness ?? "")} / {String(row.comparison?.harness_version ?? "")}</td>
+      <td>{row.effort ?? String(row.comparison?.reasoning_effort ?? "")}</td>
+      <td className={MEASURE}>{row.completion}</td>
     </>;
   }
-  return <div className="overflow-x-auto rounded-lg border border-border-soft p-3">
-    <p className="text-xs text-muted">{groups ? "Rows follow the saved model groups: one per group." : "Rows follow the selected leaderboard group: one per model and reasoning setting."} GE analyze reads every graded attempt a row pools.</p>
-    <div className="mt-2"><FourRowScroll label="Model rows"><table aria-label="Model rows" className="w-full text-left text-sm">
-      <thead className="sticky top-0 z-10 bg-bg"><tr><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Analysis</th></tr></thead>
-      <tbody>{matching.map((row) => <tr key={row.id} aria-current={row.id === viewing ? "true" : undefined} className={`border-t border-border-soft align-top ${row.id === viewing ? "bg-elev" : ""}`}>
+  return <div className={PANEL}>
+    <p className="border-b border-border-soft bg-elev/65 px-4 py-2.5 text-xs text-muted">{groups ? "Rows follow the saved model groups: one per group." : "Rows follow the selected leaderboard group: one per model and reasoning setting."} {ANALYZE_NAME} reads every graded attempt a row pools.</p>
+    <FourRowScroll label="Model rows"><table aria-label="Model rows" className={TABLE}>
+      <thead className={HEAD}><tr><th scope="col">Model</th><th scope="col">Harness / version</th><th scope="col">Reasoning</th><th scope="col">Graded</th><th scope="col" className="text-right">Analysis</th></tr></thead>
+      <tbody>{matching.map((row) => <tr key={row.id} aria-current={row.id === viewing ? "true" : undefined} className={`border-t border-border-soft ${row.id === viewing ? "bg-elev" : ""}`}>
         {settings(row)}
-        <td className="py-2">{row.loading ? <span className="text-muted">Loading…</span> : null}{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
+        <td className="min-w-56 text-right">{row.loading ? <span className="text-muted">Loading…</span> : null}{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
       </tr>)}</tbody>
-    </table></FourRowScroll></div>
+    </table></FourRowScroll>
   </div>;
 }
 
@@ -372,15 +399,6 @@ function targetKindLabel(kind: Analysis["targetKind"]): string {
   if (kind === "round") return "Round";
   if (kind === "run_group") return "Run group";
   return "Jobs";
-}
-
-/** Semantic color class for an analysis row's status (UI rule 1). */
-function statusTone(status: Analysis["status"]): string {
-  if (status === "ready") return "text-ok";
-  if (status === "failed") return "text-err";
-  if (status === "queued") return "text-accent";
-  if (status === "cancelled") return "text-warn";
-  return "";
 }
 
 /** All round, run-group and jobs analyses of this benchmark, newest first, with button-styled links and no count. */
@@ -420,44 +438,55 @@ function BenchmarkAnalysesList({ source, userId, onDeleted }: {
     ...subjects,
     ...analyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
   ], queryKey);
-  return <details className="rounded-lg border border-border-soft p-3" onToggle={/** Read history only while expanded. */ (event) => setOpen(event.currentTarget.open)}>
-    <summary className={`cursor-pointer list-none ${buttonVariants({ size: "sm" })}`}>All analyses of this benchmark</summary>
-    {history.error ? <p role="alert" className="mt-2 text-sm text-err">{history.error.message}</p> : null}
-    {open && history.isPending ? <p role="status" className="mt-2 text-accent">Loading analyses…</p> : null}
-    {open && history.isSuccess && history.data && !analyses.length ? <p className="mt-2 text-warn">No analyses yet.</p> : null}
-    {open && analyses.length > 0 ? <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
-      <thead><tr className="text-xs text-muted"><th className="pr-3">Started</th><th className="pr-3">Target</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Status</th><th /></tr></thead>
+  return <details className={`group ${PANEL}`} onToggle={/** Read history only while expanded. */ (event) => setOpen(event.currentTarget.open)}>
+    <summary className={SUMMARY}>All analyses of this benchmark</summary>
+    {history.error ? <p role="alert" className="px-4 py-2 text-sm text-err [overflow-wrap:anywhere]">{history.error.message}</p> : null}
+    {open && history.isPending ? <p role="status" className="px-4 py-2 text-sm text-muted">Loading analyses…</p> : null}
+    {open && history.isSuccess && history.data && !analyses.length ? <p className="px-4 py-2 text-sm text-warn">No analyses yet.</p> : null}
+    {/* On 2026-12-31, 25 reports pushed both history headers out of view during page scrolling. */}
+    {open && analyses.length > 0 ? <FourRowScroll label="Benchmark analyses"><table className={TABLE}>
+      <thead className={HEAD}><tr><th scope="col">Started</th><th scope="col">Target</th><th scope="col">Plugin</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
-        <td className="whitespace-nowrap py-2 pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
-        <td className="whitespace-nowrap pr-3">{targetKindLabel(a.targetKind)}</td>
-        <td className="whitespace-nowrap pr-3">{a.producer.replace("run-analysis@", "v")}</td>
-        <td className="pr-3">{displayModelName(a.model ?? a.agent ?? "")}</td>
-        <td className={`pr-3 ${statusTone(a.status)}`}>{a.status}</td>
-        <td className="whitespace-nowrap py-1"><span className="inline-flex items-center gap-2"><Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span></td>
+        <td className={MEASURE}><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
+        <td className="whitespace-nowrap">{targetKindLabel(a.targetKind)}</td>
+        <td className="whitespace-nowrap">{a.producer.replace("run-analysis@", "v")}</td>
+        <td className="min-w-40 [overflow-wrap:anywhere]">{displayModelName(a.model ?? a.agent ?? "")}</td>
+        <td><Chip tone={ANALYSIS_TONE[a.status]}>{a.status}</Chip></td>
+        <td className="text-right">
+          <span className="inline-flex flex-wrap items-center justify-end gap-2">
+            <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link>
+            <span className="min-w-8"><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span>
+          </span>
+        </td>
       </tr>)}</tbody>
-    </table></div> : null}
-    {open && history.data && history.hasNextPage ? <div className="mt-2"><Button size="sm" disabled={history.isFetchingNextPage} onClick={/** Append the next page of reports. */ () => void history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
+    </table></FourRowScroll> : null}
+    {open && history.data && history.hasNextPage ? <div className="border-t border-border-soft px-4 py-2"><Button size="sm" disabled={history.isFetchingNextPage} onClick={/** Append the next page of reports. */ () => void history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
   </details>;
 }
 
 /** Every analysis of one run: choose the one shown, open it, or delete it. */
-function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { analyses: readonly Analysis[]; shown: string | undefined; pick: (id: string) => void; open: boolean; setOpen: (open: boolean) => void; onDeleted: (ids: readonly string[]) => void }) {
+function AnalysisList({ runLabel, analyses, shown, pick, open, setOpen, onDeleted }: { runLabel: string; analyses: readonly Analysis[]; shown: string | undefined; pick: (id: string) => void; open: boolean; setOpen: (open: boolean) => void; onDeleted: (ids: readonly string[]) => void }) {
   if (!analyses.length) return null;
   const ids = analyses.map((a) => a.analysisId);
-  return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="rounded-lg border border-border-soft p-3">
-    <summary className="cursor-pointer text-sm text-faint">All analyses of this run · {analyses.length}</summary>
-    <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
-      <thead><tr className="text-xs text-muted"><th className="pr-3">Shown</th><th className="pr-3">Started</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Tokens in</th><th className="pr-3">Status</th><th /></tr></thead>
+  return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={`group ${PANEL}`}>
+    <summary className={SUMMARY}>All analyses of this run · {analyses.length}</summary>
+    <FourRowScroll label={`Run analyses for ${runLabel}`}><table className={TABLE}>
+      <thead className={HEAD}><tr><th scope="col">Shown</th><th scope="col">Started</th><th scope="col">Plugin</th><th scope="col">Model</th><th scope="col">Tokens in</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
-        <td className="py-2 pr-3"><input type="radio" name={`analysis-shown-${ids[0]}`} aria-label={`Show the analysis from ${new Date(a.createdAt).toLocaleString()}`} checked={a.analysisId === shown} disabled={a.status !== "ready"} onChange={() => pick(a.analysisId)} /></td>
-        <td className="whitespace-nowrap pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time>{a.analysisId === shown ? <span className="ml-2 text-xs font-semibold text-accent">Viewing</span> : null}</td>
-        <td className="whitespace-nowrap pr-3">{a.producer.replace("run-analysis@", "v")}</td>
-        <td className="pr-3">{displayModelName(a.model ?? a.agent ?? "")}</td>
-        <td className="pr-3">{tokensIn(a)}</td>
-        <td className={`pr-3 ${a.status === "failed" ? "text-err" : a.status === "ready" ? "" : "text-muted"}`}>{a.status}</td>
-        <td className="whitespace-nowrap"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link> <AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></td>
+        <td><input type="radio" name={`analysis-shown-${ids[0]}`} aria-label={`Show the analysis from ${new Date(a.createdAt).toLocaleString()}`} checked={a.analysisId === shown} disabled={a.status !== "ready"} onChange={() => pick(a.analysisId)} /></td>
+        <td className={MEASURE}><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time>{a.analysisId === shown ? <span className="ml-2 font-sans font-semibold text-text">Viewing</span> : null}</td>
+        <td className="whitespace-nowrap">{a.producer.replace("run-analysis@", "v")}</td>
+        <td className="min-w-40 [overflow-wrap:anywhere]">{displayModelName(a.model ?? a.agent ?? "")}</td>
+        <td className={MEASURE}>{tokensIn(a)}</td>
+        <td><Chip tone={ANALYSIS_TONE[a.status]}>{a.status}</Chip></td>
+        <td className="text-right">
+          <span className="inline-flex flex-wrap items-center justify-end gap-2">
+            <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link>
+            <span className="min-w-8"><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span>
+          </span>
+        </td>
       </tr>)}</tbody>
-    </table></div>
+    </table></FourRowScroll>
   </details>;
 }
 
@@ -486,10 +515,15 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
     return <article key={c.id} className="space-y-4">
-      <h3 className="font-medium">{c.label}</h3>
-      {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
-      {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest {ANALYZE_NAME}: {data.newest.status} {data.newest.error}</p> : null}
-      {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
+      <h3 className="text-sm font-semibold text-text [overflow-wrap:anywhere]">{c.label}</h3>
+      {isPending ? <p className="text-sm text-muted">Loading report status…</p> : error ? <p role="alert" className="text-sm text-err [overflow-wrap:anywhere]">{error.message}</p> : null}
+      {data?.newest?.status && data.newest.status !== "ready" ? (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-muted [overflow-wrap:anywhere]">
+          Latest {ANALYZE_NAME}: <Chip tone={ANALYSIS_TONE[data.newest.status]}>{data.newest.status}</Chip>
+          {data.newest.error ? <span className="text-err">{data.newest.error}</span> : null}
+        </p>
+      ) : null}
+      {data ? <AnalysisList runLabel={c.label} analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
         <GEAnalysisResults analysisId={data.ready.analysisId} filePanel={filePanel} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
@@ -1201,7 +1235,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     enabled: Boolean(comparisonId),
   });
   useLiveSubjects([comparison.data?.status === "queued" && liveSubject.analysis(comparisonId)], comparisonQueryKey);
-  return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
+  return <section className="min-w-0 space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", ANALYZE_NAME]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     {followsGrouping ? <GroupingControl models={grouping.models} chooseGrouping={grouping.chooseGrouping} /> : null}
     {modelSubjects && <ModelGroupControls benchmarkId={source.id} devUserId={identity.userId ?? ""} ownerKind={ownerKind}
@@ -1212,12 +1246,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       createRequest={grouping.createRequest} onCreateTaken={grouping.takeCreateRequest} />}
     <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
-    <div className="flex flex-wrap items-center gap-3">
-      {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
-      {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run ${ANALYZE_NAME} (${launchable.length})`}</Button>
-      <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare {ANALYZE_NAME} reports</Button></> : null}
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className={`input mr-auto h-8 w-full min-w-0 text-xs sm:w-72 ${custom ? "max-sm:flex-1" : ""}`} value={filter} onChange={(e) => setFilter(e.target.value)} />}
+      {workspace === "analysis" && !custom ? <><Button variant="primary" className="h-8 max-sm:w-full" disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run ${ANALYZE_NAME} (${launchable.length})`}</Button>
+      <Button variant="default" className="h-8 max-sm:flex-1" disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare {ANALYZE_NAME} reports</Button></> : null}
 
-      <Button variant="ghost" onClick={/** Refresh histories and retry the failed Standard list or dataset page. */ async () => {
+      <Button variant={boardWorkspace ? "ghost" : "default"} className={boardWorkspace ? undefined : "h-8"} onClick={/** Refresh histories and retry the failed Standard list or dataset page. */ async () => {
         setRefreshes((n) => n + 1);
         if (showsStandardComparison && group.summaryRefused) void group.retry();
         else if (pageFailed) {
@@ -1233,15 +1267,27 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
         void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       }}>Refresh</Button>
     </div>
-    {comparisonId ? <div className="rounded border border-border-soft p-3">
-      <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>
-      {comparison.data?.error ? <p role="alert">{comparison.data.error}</p> : null}
-      {comparison.error ? <p role="alert">{comparison.error.message}</p> : null}
+    {comparisonId ? <div className="surface-card space-y-2 px-4 py-2.5">
+      <Link className="inline-flex items-center gap-2 text-sm font-semibold text-text hover:underline" href={`/benchmarks/analyses/${comparisonId}`}>
+        Comparison synthesis · <Chip tone={comparison.data ? ANALYSIS_TONE[comparison.data.status] : "neutral"}>{comparison.data?.status ?? "loading"}</Chip>
+      </Link>
+      {comparison.data?.error ? <p role="alert" className="text-sm text-err [overflow-wrap:anywhere]">{comparison.data.error}</p> : null}
+      {comparison.error ? <p role="alert" className="text-sm text-err [overflow-wrap:anywhere]">{comparison.error.message}</p> : null}
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
     {workspace === "analysis" ? <ComparisonVerdicts groupIds={chosen.flatMap((c) => c.target?.kind === "run_group" ? [c.target.groupId] : [])} /> : null}
     {workspace === "analysis" ? <BenchmarkAnalysesList key={hashKey(benchmarkAnalysesKey(identity.userId, source))} source={source} userId={identity.userId} onDeleted={dismissDeletedAnalyses} /> : null}
-    {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
+    {workspace === "analysis" && savedComparisons.length ? <details className={`group ${PANEL}`}>
+      <summary className={SUMMARY}>Saved comparisons ({savedComparisons.length})</summary>
+      <ul className="divide-y divide-border-soft">{savedComparisons.map((a) => (
+        <li key={a.analysisId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+          <Link className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-xs tabular-nums text-text hover:underline" href={`/benchmarks/analyses/${a.analysisId}`}>
+            <time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time> · <Chip tone={ANALYSIS_TONE[a.status]}>{a.status}</Chip> · {a.analysisId.slice(0, 8)}
+          </Link>
+          <AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} />
+        </li>
+      ))}</ul>
+    </details> : null}
     {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" plugin={options.data.plugin} />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}
     {modelDeciding ? <p role="status">Loading stored statistics…</p> : null}
@@ -1250,11 +1296,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {showsStandardComparison && standardPage ? <ComparisonScope data={standardPage} partitionId={group.partitionId} effectiveGroupId={standardGroup} chooseComparison={group.chooseComparison} /> : null}
     {standardList && list.isPending && !split && !keptRows ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? (
-      <p role="alert">
+      <p role="alert" className="text-sm text-err [overflow-wrap:anywhere]">
         <CreditRefusalText text={listError?.message ?? launch.error?.message ?? synthesize.error?.message ?? ""} />
       </p>
     ) : null}
-    {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
+    {ownership.error ? <p role="alert" className="text-sm text-err [overflow-wrap:anywhere]">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection && (!split || metricsIds) && !storedLineup ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}

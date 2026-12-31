@@ -91,7 +91,9 @@ export const RECORDED_RUN_GROUPS = [
 ];
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(syncedState.heldSearch ?? window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
-vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
+vi.mock("@/components/analyze-control", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/analyze-control")>(),
+  AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
 export const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
@@ -202,6 +204,20 @@ beforeEach(() => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+
+/** Verify each cell has a named column header in its own table, including expanded rounds. */
+export function expectColumnHeaders(value: HTMLElement, labels: string[]) {
+  const row = value.closest("tr")!;
+  const head = row.closest("table")!.tHead;
+  expect(head).toHaveClass("sticky", "top-0", "bg-elev", "whitespace-nowrap");
+  expect(head).toBeVisible();
+  expect(row.cells).toHaveLength(labels.length);
+  labels.forEach((label, index) => {
+    const header = head!.rows[0].cells[index];
+    expect(header).toHaveAttribute("scope", "col");
+    expect(header).toHaveAccessibleName(label);
+  });
+}
 
 /** Open SE Analyze, where a public benchmark picks its runs; its Metrics tab is the stored board. */
 export async function openAnalyze() {

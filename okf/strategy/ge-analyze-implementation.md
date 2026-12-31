@@ -146,11 +146,12 @@ report is not owner-only. Dismiss follows `may_cancel`: the raising analysis's l
 Deleting the raising analysis, its run group or its benchmark deletes the issue and its verdicts;
 deleting an analysis that only judged an issue deletes that verdict and leaves the state as it was.
 
-The panel sits on the SE Analyze workspace of `BenchmarkAnalyze` for custom benchmarks and public
-datasets, and shows nothing until a scope has issues. It lists state, tasks, the raising run group
-and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
-list. A report reads `ready` before the worker keeps its findings; keeping them notifies the report's
-`analysis:` live subject, which the panel subscribes to, so the list re-reads once they are written. The API stages a launch's issues for the next analysis as "Findings and issues" above says (known issues,
+On custom benchmarks and public datasets, SE Analyze shows Issues when the list has entries.
+Select the heading to fold the list and keep its open and resolved counts visible.
+Current issues and the Dismissed disclosure share a scrolling area above the report.
+Dismiss requires a reason. The panel follows the benchmark's
+[issue notices](../architectures/zero-display-sync.md).
+The API stages a launch's issues for the next analysis as "Findings and issues" above says (known issues,
 with dismissed and same-run issues under `do_not_raise`); that analysis owes none a verdict and, from
 run-analysis 0.21.0, reads none. No cap is set, since none has been measured as a problem.
 

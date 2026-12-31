@@ -1,4 +1,4 @@
-import { FIRST, mount, openAnalyze } from "./benchmark-analyze.test-support";
+import { expectColumnHeaders, FIRST, mount, openAnalyze } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -52,6 +52,7 @@ it("lists drifted jobs and pooled run-group analyses on a custom benchmark with 
   const section = summary.closest("details")!;
   expect((await within(section).findAllByText("ready"))[0].className).toContain("text-ok");
   const links = within(section).getAllByRole("link", { name: "Open" });
+  expectColumnHeaders(links[0], ["Started", "Target", "Plugin", "Model", "Status", "Actions"]);
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     `/benchmarks/analyses/${drifted}`,
     `/benchmarks/analyses/${pooled}`,
@@ -118,6 +119,9 @@ it("lists dataset jobs and older round analyses and loads more via cursor withou
   await user.click(summary);
   const section = summary.closest("details")!;
   expect(await within(section).findAllByRole("link", { name: "Open" })).toHaveLength(25);
+  const viewport = within(section).getByRole("table").closest<HTMLElement>(".overflow-auto");
+  expect(viewport).toHaveAccessibleName("Benchmark analyses");
+  expect(viewport).toHaveAttribute("tabindex", "0");
 
   await user.click(await within(section).findByRole("button", { name: "Load more" }));
   await waitFor(() =>
@@ -130,6 +134,7 @@ it("lists dataset jobs and older round analyses and loads more via cursor withou
     expect.anything(),
   );
   expect(within(section).queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(within(viewport!).getAllByRole("link", { name: "Open" })).toHaveLength(26);
 });
 
 it("updates the benchmark analysis list via live subjects without a timer", async () => {

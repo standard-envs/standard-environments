@@ -6,7 +6,9 @@ import Link from "next/link";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { PickYourOwnLink } from "@/components/pick-your-own-link";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import { cn } from "@/lib/utils";
 import {
   analysesKey,
   analyzedTarget,
@@ -20,6 +22,13 @@ import { useIdentity } from "@/lib/identity";
 import { analysesQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { displayModelName } from "@/lib/self-hosted";
 import { SITE_SHORT_NAME } from "@/lib/site";
+
+export const ANALYSIS_TONE = {
+  queued: "neutral", ready: "ok", cancelled: "warn", failed: "err",
+} satisfies Record<Analysis["status"], ChipProps["tone"]>;
+
+const CONTROL_ROW = "inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5";
+const REPORT_LINK = cn(buttonVariants({ size: "sm" }), "h-7");
 
 /** What to do about each refusal a launch can give, per its code. */
 const REPAIR: Record<string, string> = {
@@ -50,7 +59,7 @@ function LaunchError({ error }: { error: Error | null }) {
   if (!error) return null;
   const code = (error as { code?: string | null }).code ?? null;
   return (
-    <span role="alert" className="font-mono text-[11px] text-err">
+    <span role="alert" className="min-w-0 whitespace-normal font-mono text-[11px] text-err [overflow-wrap:anywhere]">
       <CreditRefusalText text={error.message} />
       {code && REPAIR[code] && REPAIR[code] !== error.message ? ` ${REPAIR[code]}` : null}
     </span>
@@ -75,15 +84,16 @@ export function AnalyzeButton({
   if (!launchable.shown) return null;
   if (launchable.needsPick) return <PickYourOwnLink label={label} plugin={launchable.plugin} />;
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className={CONTROL_ROW}>
       {/* A caller with no list of its own (the leaderboard) still links what it launched. */}
       {launch.data && !onLaunched ? (
-        <Link href={`/benchmarks/analyses/${launch.data.analysisId}`} className="font-mono text-[11px] text-accent underline">
+        <Link href={`/benchmarks/analyses/${launch.data.analysisId}`} className={REPORT_LINK}>
           Launched analysis
         </Link>
       ) : null}
       <Button
-        variant="ghost"
+        size="sm"
+        className="h-7"
         disabled={disabled || !launchable.ready || launch.isPending}
         title={launchable.ready ? undefined : REPAIR.not_set_up}
         onClick={() => launch.mutate()}
@@ -102,11 +112,11 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
   if (newest.status === "queued") {
     return (
       <>
-        <Link href={href} className="font-mono text-[11px] text-accent underline">
-          Analyzing…
+        <Link href={href} className="inline-flex rounded-full hover:underline">
+          <Chip tone={ANALYSIS_TONE[newest.status]} className="h-7">Analyzing…</Chip>
         </Link>
         {newest.canCancel ? (
-          <Button variant="ghost" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate()}>
+          <Button size="sm" variant="ghost" className="h-7" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate()}>
             {cancel.isSuccess ? "Cancelling…" : "Cancel"}
           </Button>
         ) : null}
@@ -115,8 +125,10 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
     );
   }
   return (
-    <Link href={href} title={newest.error ?? undefined} className="font-mono text-[11px] text-accent underline">
-      {newest.status === "cancelled" ? "Analysis cancelled" : "Analysis failed"}
+    <Link href={href} title={newest.error ?? undefined} className="inline-flex rounded-full hover:underline">
+      <Chip tone={ANALYSIS_TONE[newest.status]} className="h-7">
+        {newest.status === "cancelled" ? "Analysis cancelled" : "Analysis failed"}
+      </Chip>
     </Link>
   );
 }
@@ -166,7 +178,7 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
 
   return (
     <span
-      className={docsTarget ? "inline-flex items-center gap-2 empty:hidden" : "inline-flex items-center gap-2"}
+      className={cn(CONTROL_ROW, docsTarget && "empty:hidden")}
       data-docs-target={docsTarget}
       tabIndex={docsTarget ? -1 : undefined}
     >
@@ -179,7 +191,7 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
           {onPick && ready.length > 1 ? (
             <select
               aria-label="Analysis to view"
-              className="rounded border border-border-soft bg-panel px-1 py-0.5 font-mono text-[11px]"
+              className="input h-7 min-h-0 min-w-0 max-w-[15rem] truncate py-0 font-mono text-[11px]"
               value={shown}
               onChange={(event) => onPick(event.target.value)}
             >
@@ -190,12 +202,12 @@ export function AnalyzeControl({ target, label = `${SITE_SHORT_NAME} analyze`, l
               ))}
             </select>
           ) : null}
-          <button type="button" onClick={() => onView(shown)} className="font-mono text-[11px] text-accent underline">
+          <Button type="button" size="sm" className="h-7" onClick={() => onView(shown)}>
             View analysis
-          </button>
+          </Button>
         </>
       ) : report ? (
-        <Link href={`/benchmarks/analyses/${report.analysisId}`} className="font-mono text-[11px] text-accent underline">
+        <Link href={`/benchmarks/analyses/${report.analysisId}`} className={REPORT_LINK}>
           View analysis
         </Link>
       ) : null}
