@@ -152,6 +152,9 @@ person's SSH or command connection starts a stopped sandbox; service connections
 browser terminals and ports do not. Opened ports are accessible to signed-in people
 only, rather than publicly, to restrict access.
 
+A program in a running sandbox can report a named port to its local relay, which
+passes it to the service for display in Ports; reporting the same name replaces its port.
+
 Deleting a stopped sandbox with its files saved applies the same enrollment and
 prepaid credit checks as starting it; refusal returns HTTP 402. An internal payer is
 exempt from enrollment. Deleting without saving skips those checks

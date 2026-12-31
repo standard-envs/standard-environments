@@ -32,6 +32,33 @@ def _text(block: dict) -> str:
     return _inline(block["content"])
 
 
+def test_sandbox_guide_explains_connect_and_reported_ports():
+    """Readers can connect from their computer and forward a reported port."""
+    setup = _text(_block("sandboxes", "sandboxes-ssh-setup-p"))
+    connect = _text(_block("sandboxes", "sandboxes-ssh-connect-p"))
+    ports = _text(_block("sandboxes", "sandboxes-ports"))
+    assert "install" in setup and "sign in" in setup
+    assert (
+        setup.index("install")
+        < setup.index("sign in")
+        < setup.index("se sandbox setup ssh")
+    )
+    for phrase in ("Settings", "API keys", "SSH apps", "se sandbox ssh NAME"):
+        assert phrase in setup
+    for phrase in ("Connect", "ssh://SANDBOX_ID.sandbox", "new address", "same name"):
+        assert phrase in connect
+    assert ports.index("reported") < ports.index("Port in the sandbox")
+    for phrase in (
+        "name",
+        "forwarding command",
+        "local address",
+        "7070",
+        "7071",
+        "1024",
+    ):
+        assert phrase in ports
+
+
 def test_sandboxes_guide_works_command_example_event_wrapping_and_schedules():
     """The Triggers guide opens with a worked Command example, wraps event data
     and separates Run now from Play."""
