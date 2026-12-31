@@ -1,0 +1,24 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1951-late-model"
+  at: "2026-12-31T14:23:09.649200Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for projector, projection, session, usage and hash, and read the Step projectors section (353-362). It names the modules, not how they price. The rest was not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1951-late-model"
+  at: "2026-12-31T14:23:11.324902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for read-a-trial, cost, preview and live. No line describes the live estimate sentence changed in read-a-trial-run-end. The rest was not reread."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1951-late-model"
+  at: "2026-12-31T15:49:48.095630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for usage state, checkpoint, session, scrub, mask, estimate, cost and model name, and read the rows from 'Which agent may run' to 'A regrade' (66-76). They cover a task's named live log, not the saved usage state this PR changes in publisher.py and native_tail.py. The rest was not reread."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1951-late-model"
+  at: "2026-12-31T15:49:49.585116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for usage state, checkpoint, session, scrub, mask, estimate, cost and model name, and read the live relay passage (1052-1100). Its sentence that usage-state.json stays on the VM still holds: this PR changes the file's fields, not where it goes. The rest was not reread."

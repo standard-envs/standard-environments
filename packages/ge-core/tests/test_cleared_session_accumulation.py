@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -12,6 +13,8 @@ import pytest
 
 from ge_cli_core.codex_projection import IncrementalCodexProjector
 from ge_cli_core.native_projection_registry import incremental_projector_for
+from ge_cli_core.scrubber import Scrubber
+from ge_cli_core.universal_projection import UniversalProjector
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live import native_tail, publisher
 from ge_core.live.native_tail import CodexNativeTailer, RawTextNativeTailer
@@ -35,14 +38,19 @@ _FILES = {
     "pi": "pi.txt",
     "antigravity-cli": "antigravity-cli.txt",
 }
+_NAMED_FILES = {
+    "antigravity-cli": "antigravity-cli.txt",
+    "qwen-coder": "qwen-code.txt",
+}
 _CUMULATIVE = ("rollout", "codex", "claude-code", "grok-build")
 
 
 def _price(model: str | None, usage: dict[str, Any]) -> float | None:
-    """Charge one cent per token for complete counts on the known model."""
-    if model != "priced" or not {"input_tokens", "output_tokens"} <= usage.keys():
+    """Charge complete counts one cent per token, or ten on the dear model."""
+    cents = {"priced": 1, "dear": 10}.get(model or "")
+    if cents is None or not {"input_tokens", "output_tokens"} <= usage.keys():
         return None
-    return (usage["input_tokens"] + usage["output_tokens"]) / 100
+    return (usage["input_tokens"] + usage["output_tokens"]) * cents / 100
 
 
 def _publisher() -> LiveTrialPublisher:
@@ -156,7 +164,7 @@ def _session(kind: str, sid: str, n: int) -> str:
 
 def _log(trial: Path, kind: str, body: str) -> Path:
     """Start a trial with the registered native log."""
-    path = trial / "agent" / _FILES[kind]
+    path = trial / "agent" / (_FILES | _NAMED_FILES)[kind]
     path.parent.mkdir(parents=True)
     path.write_text(body)
     return path
@@ -1050,3 +1058,588 @@ def test_grok_named_calls_after_terminal(
     assert publish("usage", "b", 20) == (120, pytest.approx(1.2))
     assert publish("usage", "b", 5) == (125, 1.25)
     assert publish(terminal, "b", 30) == (130, 1.3)
+
+
+def _named(
+    kind: str, sid: str | None, usage: dict[str, int] | None, model: str | None = None
+) -> str:
+    """One model announcement, call or both, as the CLI names its session."""
+    if kind == "qwen-coder":
+        message: dict[str, Any] = {"role": "assistant"}
+        if model:
+            message["model"] = model
+        if usage:
+            message |= {"usage": usage, "content": [{"type": "text", "text": "ok"}]}
+        row: dict[str, Any] = {"type": "assistant", "message": message}
+        return _events(row | ({"session_id": sid} if sid else {}))
+    name = {"conversation_id": sid} if sid else {}
+    rows: list[dict[str, Any]] = []
+    if model:
+        rows.append({"event": "init", **name, "init": {"model": model}})
+    if usage:
+        step = {"step_type": "agent_response", "state": "DONE", "usage": usage}
+        rows.append({"event": "step_update", "step_update": {**name, **step}})
+    return _events(*rows)
+
+
+def _usage(n: int, out: int = 0) -> dict[str, int]:
+    """Complete counts for one call."""
+    return {"input_tokens": n, "output_tokens": out}
+
+
+def _published(trial: Path, kind: str, pub: LiveTrialPublisher) -> tuple[Any, Any]:
+    """Publish once and read the totals, which the durable batch must share."""
+    meta = pub.publish(trial, job_id=_JOB, agent_name=kind)
+    batch = read_latest_step_batch(trial)
+    assert meta.state == LiveStreamState.RUNNING and batch is not None
+    assert batch.total_tokens == meta.total_tokens
+    assert batch.estimated_cost_usd == meta.estimated_cost_usd
+    return meta.total_tokens, meta.estimated_cost_usd
+
+
+def _saved_models(trial: Path) -> list[str]:
+    """The named sessions' models a restarted worker would restore, oldest first."""
+    batch = read_latest_step_batch(trial)
+    assert batch is not None and (state := read_usage_state(trial, batch))
+    return list(state["session_models"].values())
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+def test_replacement_prices_a_proven_session(
+    tmp_path: Path, kind: str, restart: bool
+) -> None:
+    """A record naming the old session and its model prices that session's call."""
+    path = _log(tmp_path, kind, _named(kind, "private-a", _usage(80)))
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (80, None)
+    _rotate(path, _named(kind, "private-a", _usage(0, 20), "priced"))
+    if restart:
+        pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (100, 1.0)
+    assert "private-a" not in (tmp_path / ".ge-live/usage-state.json").read_text()
+    _append(path, _named(kind, "private-a", _usage(10)))
+    assert _published(tmp_path, kind, _publisher()) == (110, pytest.approx(1.1))
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+def test_calls_before_the_proof_are_priced_apart(
+    tmp_path: Path, kind: str, restart: bool
+) -> None:
+    """The old call waits in its own slot while another session's calls are priced."""
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    pub = _publisher()
+    _published(tmp_path, kind, pub)
+    _rotate(path, _named(kind, "b", {"input_tokens": 5}, "priced"))
+    for body, expected in [
+        ("", (85, None)),
+        (_named(kind, "b", {"output_tokens": 5}), (90, None)),
+        (_named(kind, "a", None, "priced"), (90, 0.9)),
+        (_named(kind, "a", None, "priced"), (90, 0.9)),
+        (_named(kind, "a", _usage(10)), (100, pytest.approx(1.0))),
+    ]:
+        _append(path, body)
+        if restart:
+            pub = _publisher()
+        meta = pub.publish(tmp_path, job_id=_JOB, agent_name=kind)
+        assert (meta.total_tokens, meta.estimated_cost_usd) == expected
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize(
+    "case", ["other", "unnamed-model", "unnamed-call", "partial", "two-calls", "model"]
+)
+def test_replacement_without_proof_stays_unknown(
+    tmp_path: Path, kind: str, restart: bool, case: str
+) -> None:
+    """Another session, a missing name or an incomplete group proves no price."""
+    call = {"input_tokens": 80} if case == "partial" else _usage(80)
+    first = _named(kind, None if case == "unnamed-call" else "a", call)
+    if case == "two-calls":
+        turn = {"type": "user", "message": {"role": "user", "content": "next"}}
+        first = _events(turn).join([_named(kind, "a", _usage(40))] * 2)
+    path = _log(tmp_path, kind, first)
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (80, None)
+    sid = {"other": "b", "partial": "b", "unnamed-model": None}.get(case, "a")
+    model = "unpriced" if case == "model" else "priced"
+    later = _named(kind, sid, _usage(0, 20), "priced" if case == "model" else None)
+    _rotate(path, _named(kind, sid, None, model) + later)
+    if restart:
+        pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (100, None)
+    data = json.loads((tmp_path / ".ge-live/usage-state.json").read_bytes())
+    waiting = data["entries"][-1]["state"]["replaced_usage"]
+    assert waiting == (_usage(80) if case in ("other", "unnamed-model") else None)
+    if case not in ("other", "unnamed-model"):
+        _append(path, _named(kind, "a", _usage(10), "priced"))
+        assert _published(tmp_path, kind, _publisher()) == (110, None)
+
+
+@pytest.mark.parametrize(
+    ("middle", "last"), [("priced", "a"), (None, "a"), (None, "b")]
+)
+def test_second_replacement_keeps_one_waiting_call(
+    tmp_path: Path, middle: str | None, last: str
+) -> None:
+    """A priced file in between leaves the call waiting, an unpriced one ends it."""
+    kind = "antigravity-cli"
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    _published(tmp_path, kind, _publisher())
+    _rotate(path, _named(kind, "b", _usage(20), middle))
+    assert _published(tmp_path, kind, _publisher()) == (100, None)
+    _rotate(path, _named(kind, last, _usage(10), "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (
+        110,
+        pytest.approx(1.1) if middle else None,
+    )
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize("case", ["model", "counts"])
+@pytest.mark.parametrize("same", [False, True])
+@pytest.mark.parametrize("together", [False, True])
+def test_one_file_keeps_named_sessions_apart(
+    tmp_path: Path, kind: str, case: str, same: bool, together: bool
+) -> None:
+    """Only the same session can supply a call's missing model or counts."""
+    first = (
+        _named(kind, "a", _usage(80))
+        if case == "model"
+        else _named(kind, "a", {"input_tokens": 80}, "priced")
+    )
+    path = _log(tmp_path, kind, first)
+    if not together:
+        assert _published(tmp_path, kind, _publisher()) == (80, None)
+    _append(path, _named(kind, "a" if same else "b", {"output_tokens": 20}, "priced"))
+    if case == "model":
+        _append(path, _named(kind, "a" if same else "b", {"input_tokens": 0}))
+    assert _published(tmp_path, kind, _publisher()) == (100, 1.0 if same else None)
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("replaced_usage", {"input_tokens": 80, "output_tokens": True}),
+        ("replaced_session", "private-a"),
+        ("committed_session", 7),
+        ("session_models", {"b": "priced"}),
+        ("session_models", {"0" * 64: 7}),
+        ("session_models", ["priced"]),
+    ],
+)
+def test_damaged_waiting_call_stays_unknown(
+    tmp_path: Path, field: str, bad: Any
+) -> None:
+    """A bad slot falls back to the flat totals and cannot be priced later."""
+    kind = "antigravity-cli"
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    _published(tmp_path, kind, _publisher())
+    _rotate(path, _named(kind, "b", _usage(20), "priced"))
+    _published(tmp_path, kind, _publisher())
+    checkpoint = tmp_path / ".ge-live/usage-state.json"
+    data = json.loads(checkpoint.read_bytes())
+    state = data["entries"][-1]["state"]
+    assert state[field]
+    state[field] = bad
+    checkpoint.write_text(json.dumps(data))
+    batch = read_latest_step_batch(tmp_path)
+    assert batch is not None and read_usage_state(tmp_path, batch) is None
+    _append(path, _named(kind, "a", _usage(10), "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (110, None)
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize("together", [False, True])
+@pytest.mark.parametrize("other", ["b", None])
+@pytest.mark.parametrize("later", [None, "a", "b"])
+def test_one_session_never_borrows_anothers_model(
+    tmp_path: Path, kind: str, together: bool, other: str | None, later: str | None
+) -> None:
+    """Another record's model leaves session a's call unpriced until a names its own."""
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    if not together:
+        assert _published(tmp_path, kind, _publisher()) == (80, None)
+    if later != "b":
+        _append(path, _named(kind, other, None, "priced"))
+    if later:
+        model = "priced" if later == "b" else None
+        _append(path, _named(kind, later, _usage(20), model))
+        assert _published(tmp_path, kind, _publisher()) == (100, None)
+        return
+    assert _published(tmp_path, kind, _publisher()) == (80, None)
+    _append(path, _named(kind, "a", None, "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (80, 0.8)
+
+
+_Row = tuple[str | None, int | None, str | None]  # session, tokens, model
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize(
+    ("old", "rows", "cost"),
+    [
+        # A waiting call's proof leaves both sessions on their own models.
+        (
+            ("a", 10, None),
+            [("b", 10, "dear"), ("a", None, "priced"), ("b", 20, None)],
+            3.1,
+        ),
+        (
+            ("a", 10, None),
+            [("b", 10, "dear"), ("a", None, "priced"), ("a", 20, None)],
+            1.3,
+        ),
+        # A call waits for its own session's late model.
+        (None, [("a", 10, "priced"), ("b", 10, None), ("b", None, "dear")], 1.1),
+        (("a", 10, "priced"), [("b", 10, None), ("b", None, "dear")], 1.1),
+        (None, [("a", 10, "priced"), ("b", 10, None)], None),
+        # Any number of sessions can take turns.
+        (
+            None,
+            [("a", 10, "priced"), ("b", 10, "dear"), ("a", 10, None), ("b", 10, None)],
+            2.2,
+        ),
+        (
+            None,
+            [
+                ("a", 10, "priced"),
+                ("b", 10, "dear"),
+                ("c", 10, "dear"),
+                ("a", 10, None),
+                ("b", 10, None),
+            ],
+            3.2,
+        ),
+        # A call that names no session takes the model named last.
+        (
+            None,
+            [
+                ("a", 10, "priced"),
+                ("b", 10, "dear"),
+                ("a", 10, None),
+                (None, 10, None),
+            ],
+            2.2,
+        ),
+        # A model named by no session applies to every session.
+        (None, [(None, None, "priced"), ("b", 10, None)], 0.1),
+        (
+            None,
+            [
+                ("a", 10, "priced"),
+                ("b", 10, "dear"),
+                (None, None, "dear"),
+                ("a", 10, None),
+            ],
+            2.1,
+        ),
+    ],
+)
+def test_each_named_session_keeps_its_own_model(
+    tmp_path: Path,
+    kind: str,
+    restart: bool,
+    old: _Row | None,
+    rows: list[_Row],
+    cost: float | None,
+) -> None:
+    """A named call is priced on the model its own session named."""
+    bodies = [_named(kind, sid, _usage(n) if n else None, m) for sid, n, m in rows]
+    path = _log(tmp_path, kind, "")
+    pub = _publisher()
+    if old:
+        _append(path, _named(kind, old[0], _usage(old[1] or 0), old[2]))
+        _published(tmp_path, kind, pub)
+        _rotate(path, "")
+    for body in bodies:
+        _append(path, body)
+        if restart:
+            pub = _publisher()
+        shown = pub.publish(tmp_path, job_id=_JOB, agent_name=kind)
+    assert shown.estimated_cost_usd == (cost and pytest.approx(cost))
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize(
+    ("during", "cost"),
+    [
+        ([("a", "dear")], 1.2),
+        ([("a", "dear"), ("a", "priced")], 0.3),
+        ([("c", "dear")], 0.3),
+        ([(None, "dear")], 1.2),
+        ([(None, "dear"), ("b", "priced")], None),
+    ],
+)
+def test_pending_turn_replays_on_the_models_before_it(
+    tmp_path: Path,
+    restart: bool,
+    during: list[tuple[str | None, str]],
+    cost: float | None,
+) -> None:
+    """Models named during an open turn do not change its price on a replay."""
+    kind = "qwen-coder"
+    ask = {"type": "user", "message": {"role": "user", "content": "next"}}
+    use = {"type": "tool_use", "id": "t", "name": "run", "input": {}}
+    message = {"role": "assistant", "usage": _usage(10), "content": [use]}
+    call = {"type": "assistant", "session_id": "a", "message": message}
+    first = _named(kind, "a", _usage(10), "priced") + _named(kind, "b", None, "dear")
+    later = "".join(_named(kind, sid, None, model) for sid, model in during)
+    path = _log(tmp_path, kind, first + _events(ask, call) + later)
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (10, 0.1)
+    assert sorted(_saved_models(tmp_path)) == ["dear", "priced"]
+    if restart:
+        pub = _publisher()
+    result = {"type": "tool_result", "tool_use_id": "t", "content": "done"}
+    turn = {"type": "user", "message": {"role": "user", "content": [result]}}
+    _append(path, _events(turn) + _named(kind, "a", _usage(10)))
+    assert _published(tmp_path, kind, pub) == (30, cost and pytest.approx(cost))
+
+
+def test_a_new_open_turn_moves_the_saved_models(tmp_path: Path) -> None:
+    """A record that ends one turn and opens the next saves the models between them."""
+    use = {"type": "tool_use", "name": "run", "input": {}}
+    calls = [
+        {"role": "assistant", "usage": _usage(10), "content": [use | {"id": sid}]}
+        for sid in "tu"
+    ]
+    one, two = [
+        _events({"type": "assistant", "session_id": "a", "message": call})
+        for call in calls
+    ]
+    first, renamed = [_named("qwen-coder", "a", None, m) for m in ("priced", "dear")]
+    path = _log(tmp_path, "qwen-coder", first + one + renamed + two)
+    assert _published(tmp_path, "qwen-coder", _publisher()) == (10, 0.1)
+    assert _saved_models(tmp_path) == ["dear"]
+    _append(path, _named("qwen-coder", "a", _usage(10)))
+    assert _published(tmp_path, "qwen-coder", _publisher()) == (30, 2.1)
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+def test_a_step_shows_its_own_sessions_model(tmp_path: Path, kind: str) -> None:
+    """A call from the earlier session is labeled with that session's model."""
+    path = _log(tmp_path, kind, "")
+    pub = _publisher()
+    for sid, model in [("a", "priced"), ("b", "dear"), ("a", None), ("c", None)]:
+        _append(path, _named(kind, sid, _usage(10), model))
+        _published(tmp_path, kind, pub)
+    models = [step.get("model_name") for step in read_steps(tmp_path)]
+    assert models == ["priced", "dear", "priced", None]
+
+
+@pytest.mark.parametrize(("other", "shown"), [("priced", "priced"), ("dear", None)])
+def test_a_shared_turn_shows_only_a_shared_model(
+    tmp_path: Path, other: str, shown: str | None
+) -> None:
+    """Two sessions' calls in one step never carry a third session's model."""
+    kind = "qwen-coder"
+    names = [("a", "priced"), ("b", other), ("c", "third")]
+    body = "".join(_named(kind, sid, None, model) for sid, model in names)
+    calls = _named(kind, "a", _usage(10)) + _named(kind, "b", _usage(10))
+    ask = {"type": "user", "message": {"role": "user", "content": "next"}}
+    _log(tmp_path, kind, body + calls + _events(ask))
+    cost = 0.2 if shown else None
+    assert _published(tmp_path, kind, _publisher()) == (20, cost)
+    steps = [step for step in read_steps(tmp_path) if step["source"] == "agent"]
+    assert [step.get("model_name") for step in steps] == [shown]
+
+
+def test_an_unnamed_call_shows_a_model_named_later_in_its_turn(tmp_path: Path) -> None:
+    """With no session names, the current model labels the step, as it prices it."""
+    kind = "qwen-coder"
+    ask = {"type": "user", "message": {"role": "user", "content": "next"}}
+    call = _named(kind, None, _usage(10)) + _named(kind, None, None, "priced")
+    _log(tmp_path, kind, call + _events(ask))
+    assert _published(tmp_path, kind, _publisher()) == (10, 0.1)
+    steps = [step for step in read_steps(tmp_path) if step["source"] == "agent"]
+    assert [step.get("model_name") for step in steps] == ["priced"]
+
+
+def _nested(outer: dict[str, Any], inner: dict[str, Any]) -> str:
+    """An assistant record with fields on its envelope and on its message."""
+    message = {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
+    return _events({"type": "assistant", **outer, "message": message | inner})
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner", "cost"),
+    [
+        # The message's own session wins over its envelope's.
+        ({"session_id": "b"}, {"session_id": "a", "usage": _usage(10)}, 1.2),
+        ({"session_id": "a"}, {"usage": _usage(10)}, 1.2),
+        # A session beside the message does not name the message's usage.
+        (
+            {"info": {"session_id": "c", "model": "dear"}},
+            {"session_id": "a", "usage": _usage(10)},
+            1.2,
+        ),
+        (
+            {"info": {"session_id": "a"}, "session_id": "b"},
+            {"usage": _usage(10)},
+            2.1,
+        ),
+    ],
+)
+def test_usage_belongs_to_the_nearest_session(
+    tmp_path: Path, outer: dict[str, Any], inner: dict[str, Any], cost: float
+) -> None:
+    """A record that names two sessions prices its usage on the enclosing one."""
+    kind = "qwen-coder"
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(10), "priced"))
+    pub = _publisher()
+    _published(tmp_path, kind, pub)
+    _append(path, _named(kind, "b", _usage(10), "dear"))
+    _published(tmp_path, kind, pub)
+    _append(path, _nested(outer, inner))
+    assert _published(tmp_path, kind, pub) == (30, pytest.approx(cost))
+
+
+def _edit_state(trial: Path, edit: Callable[[dict[str, Any]], object]) -> None:
+    """Change the saved state of the last published batch."""
+    checkpoint = trial / ".ge-live/usage-state.json"
+    data = json.loads(checkpoint.read_bytes())
+    edit(data["entries"][-1]["state"])
+    checkpoint.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize(
+    ("extra", "cost"), [(None, 1.0), ("carried_cost_usd", None), ("active_id", None)]
+)
+def test_checkpoint_without_the_session_fields_still_prices(
+    tmp_path: Path, kind: str, extra: str | None, cost: float | None
+) -> None:
+    """A state saved before the session fields keeps its unpriced call."""
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    assert _published(tmp_path, kind, _publisher()) == (80, None)
+
+    def older(state: dict[str, Any]) -> None:
+        """Keep the fields of the earlier release, or break its set of them."""
+        for key in ("committed_session", "replaced_usage", "replaced_session"):
+            del state[key]
+        for key in [k for k in state if k.startswith(("session_", "model_s", "prior"))]:
+            del state[key]
+        assert len(state) == 6
+        if extra in state:
+            del state[extra]
+        elif extra:
+            state[extra] = None
+
+    _edit_state(tmp_path, older)
+    _append(path, _named(kind, "a", _usage(0, 20), "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (100, cost)
+
+
+def test_many_sessions_fit_the_checkpoint(tmp_path: Path) -> None:
+    """The saved models drop the oldest sessions to fit; none is priced wrongly."""
+    kind = "antigravity-cli"
+    names = [_named(kind, f"s{n}", None, "priced") for n in (*range(1000), 0)]
+    path = _log(tmp_path, kind, "".join(names) + _named(kind, "s999", _usage(10)))
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (10, 0.1)
+    _append(path, _named(kind, "s1", _usage(10)))
+    assert _published(tmp_path, kind, pub) == (20, 0.2)
+    assert (tmp_path / ".ge-live/usage-state.json").stat().st_size <= 64 * 1024
+    _append(path, _named(kind, "s0", _usage(10)))
+    assert _published(tmp_path, kind, _publisher()) == (30, pytest.approx(0.3))
+    _append(path, _named(kind, "s1", _usage(10)))
+    assert _published(tmp_path, kind, _publisher()) == (40, None)
+
+
+def test_saved_session_models_are_scrubbed(tmp_path: Path) -> None:
+    """A secret in a model name never reaches the checkpoint."""
+    kind = "antigravity-cli"
+    body = _named(kind, "a", _usage(10), "sk-private") + _named(kind, "b", None, "dear")
+    _log(tmp_path, kind, body + _named(kind, "b", _usage(10)))
+    _publisher().publish(
+        tmp_path,
+        job_id=_JOB,
+        agent_name=kind,
+        scrub=Scrubber(["sk-private"]),
+    )
+    assert "sk-private" not in (tmp_path / ".ge-live/usage-state.json").read_text()
+    assert len(_saved_models(tmp_path)) == 2
+
+
+def test_work_per_record_does_not_grow_with_sessions(tmp_path: Path) -> None:
+    """Naming a session copies no other, and a publish masks only what can be saved."""
+    kind = "antigravity-cli"
+    names = "".join(_named(kind, f"s{n}", None, f"m{n}") for n in range(3000))
+    projector = incremental_projector_for(kind, estimate_cost=_price)
+    assert isinstance(projector, UniversalProjector)
+    models = projector.session_models
+    projector.feed(names.splitlines())
+    assert projector.session_models is models and len(models) == 3000
+    _log(tmp_path, kind, names + _named(kind, "s0", _usage(10)))
+    masked: list[str] = []
+
+    def scrub(text: str) -> str:
+        """Record each masked text."""
+        masked.append(text)
+        return text
+
+    _publisher().publish(tmp_path, job_id=_JOB, agent_name=kind, scrub=scrub)
+    assert len(set(masked) & set(models.values())) <= 64 * 1024 // 64 + 1
+    assert "m2999" in masked and "m1" not in masked
+
+
+@pytest.mark.parametrize("bad", ["\ud800", "m" * 2000])
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+def test_an_unusable_model_name_prices_nothing(
+    tmp_path: Path, kind: str, bad: str
+) -> None:
+    """It leaves its own session unpriced, and publication goes on."""
+    path = _log(tmp_path, kind, _named(kind, "a", None, bad))
+    _append(path, _named(kind, "b", _usage(10), "dear"))
+
+    def publish() -> tuple[int | None, float | None]:
+        """Publish from a new worker whose run has a configured model."""
+        meta = _publisher().publish(
+            tmp_path, job_id=_JOB, agent_name=kind, model_name="dear"
+        )
+        assert meta.state == LiveStreamState.RUNNING
+        return meta.total_tokens, meta.estimated_cost_usd
+
+    assert publish() == (10, 1.0)
+    _append(path, _named(kind, "a", _usage(10)))
+    assert publish() == (20, None)
+
+
+@pytest.mark.parametrize("bad", ["\ud800", "m" * 2000])
+def test_an_unusable_current_model_is_not_replaced(tmp_path: Path, bad: str) -> None:
+    """After a restart the configured model does not price its session's call."""
+    kind = "antigravity-cli"
+    first = _named(kind, None, None, "priced") + _named(kind, None, _usage(10))
+    path = _log(tmp_path, kind, first + _named(kind, "a", None, bad))
+    for body, expected in [
+        ("", (10, 0.1)),
+        (_named(kind, "a", _usage(10)), (20, None)),
+    ]:
+        _append(path, body)
+        meta = _publisher().publish(
+            tmp_path, job_id=_JOB, agent_name=kind, model_name="dear"
+        )
+        assert (meta.total_tokens, meta.estimated_cost_usd) == expected
+
+
+@pytest.mark.parametrize("field", ["model", "text"])
+def test_a_step_with_a_lone_surrogate_is_published(tmp_path: Path, field: str) -> None:
+    """The character no file can hold is replaced, and the call still counts."""
+    message = {
+        "role": "assistant",
+        "model": "\ud800" if field == "model" else "priced",
+        "content": [{"type": "text", "text": "cut \ud83d" if field == "text" else "x"}],
+        "usage": _usage(10),
+    }
+    line = json.dumps({"type": "assistant", "message": message})
+    _log(tmp_path, "qwen-coder", line + "\n")
+    assert _published(tmp_path, "qwen-coder", _publisher()) == (
+        10,
+        None if field == "model" else 0.1,
+    )
+    steps = (tmp_path / ".ge-live/steps.jsonl").read_text()
+    assert ('"cut ?"' in steps) is (field == "text")

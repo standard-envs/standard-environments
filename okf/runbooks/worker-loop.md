@@ -302,6 +302,41 @@ without a price or estimate also leaves the cost unknown.
 If the next session starts before the count arrives, the token total stays
 unknown across restarts.
 
+Harnesses on the universal projector can write usage before the log names a
+model. When a replacement file arrives, the worker holds the old file's usage
+apart if it is one group with input and output counts, no model and a session
+ID on its usage record. The published cost is null while that group waits. A
+record that names both the same session and its model prices it. The new file's
+calls are priced separately, so counts from two files never form one price.
+If that model has no price, or a second replacement arrives with another
+unpriced group, the cost stays unknown. Usage that does not qualify leaves the
+cost unknown at the replacement, including two or more groups without a model;
+each turn's usage is one group (STA-1951).
+
+A call that names its session is priced on the model that session named, or on
+the current model when no session named it, such as the one from the run's
+settings. Any other named call is unpriced until a record names both its session
+and its model, and a second unpriced group before that record leaves the cost
+unknown. A step published before that record shows no model, and neither does a
+step holding calls of two sessions on different models. The worker keeps each
+named session's model, so sessions can take turns. When the saved usage state
+would pass its 64 KiB size limit, the sessions whose models were named longest
+ago are left out, and after a restart their calls are unpriced until a record
+names their model again. A model record with no session name applies to every
+session until another record names one. A call with no session name is priced on
+the model named last. Partial counts of two named sessions are never paired.
+
+A model name over 1,024 bytes, or with half of a surrogate pair, is never saved.
+After a restart, calls of the session that named it are unpriced until a record
+names its model again. In a published step, half of a surrogate pair becomes `?`.
+
+The session ID comes from the `session` path on the harness's `EventShape`
+(Antigravity CLI). For a harness without a row it is `session_id`, `sessionId`,
+`sessionID` or `conversation_id` on the JSON object that holds the model or the
+usage, or else on the nearest object around it. The other rows declare no path,
+so their unpriced usage leaves the cost unknown at a replacement. A usage state
+saved by a release without these session fields still restores its counts.
+
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
 last record. If a record is malformed, the worker publishes the valid steps

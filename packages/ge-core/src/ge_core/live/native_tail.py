@@ -32,6 +32,7 @@ from ge_cli_core.native_projection_registry import (
 )
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.task_layout import is_step_name
+from ge_cli_core.universal_projection import OPTIONAL_STATE_KEYS
 from ge_core.live.task_log import LOG_FILE_NAME
 from ge_core.live_trajectory import (
     CHECKPOINT_BYTES,
@@ -1585,7 +1586,8 @@ def _restore_projector(
     projector.agent_version = batch.agent_version or "unknown"
     projector.agent_extra = dict(batch.agent_extra)
     state = read_usage_state(trial, batch)
-    if state is None or state.keys() != projector.export_state().keys():
+    known = projector.export_state().keys()
+    if state is None or not known - OPTIONAL_STATE_KEYS <= state.keys() <= known:
         state = dict(
             model_name=batch.model_name,
             total_tokens=batch.total_tokens,
