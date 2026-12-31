@@ -181,13 +181,13 @@ it("reads the API's extended format 1 logs and drops fields the drawer does not 
   });
 });
 
-it("rejects an unsupported logs format and a malformed Batch timestamp", async () => {
+it("rejects an unsupported logs format and a non-string Batch timestamp", async () => {
   const lines = { progress: [], activity: [] };
   const selector = { round_id: "shop-web-1" };
   mockFetch(200, { format: 2, refinement_logs: lines });
   await expect(readRefinementLogs(WF, selector)).rejects.toMatchObject({ name: "ZodError" });
   mockFetch(200, {
-    format: 1, refinement_logs: { ...lines, batch: { state: "RUNNING", timestamps: { RUNNING: "unknown" } } },
+    format: 1, refinement_logs: { ...lines, batch: { state: "RUNNING", timestamps: { RUNNING: 123 } } },
   });
   await expect(readRefinementLogs(WF, selector)).rejects.toMatchObject({ name: "ZodError" });
 });

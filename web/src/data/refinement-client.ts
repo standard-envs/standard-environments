@@ -2748,7 +2748,7 @@ export async function fetchPullRequestState(workflowId: string, roundId: string,
   return z.object({ state: z.string() }).parse(await datasetJson(path, signal)).state;
 }
 
-const logTime = z.iso.datetime({ offset: true, local: true });
+const logTime = z.string();
 const logLine = z.object({ phase: z.enum(["plan", "build"]), text: z.string() });
 const logDocument = z.object({
   format: z.literal(1),

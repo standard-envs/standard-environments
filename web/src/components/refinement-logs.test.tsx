@@ -30,6 +30,25 @@ it("distinguishes missing logs from an outage and retries only on request", asyn
   expect(fetch).toHaveBeenCalledTimes(3);
 });
 
+it("keeps progress and Batch details visible when the browser cannot format a timestamp", async () => {
+  const at = "2026-12-30T19:40:00+00:09:21";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    format: 1,
+    refinement_logs: {
+      progress: [{ phase: "plan", at, text: "Agent started" }],
+      activity: [],
+      batch: { state: "FAILED", created_at: "2026-12-30T19:39:00-0500", timestamps: { RUNNING: "unknown" } },
+    },
+  })));
+  render(<RefinementLogs workflowId={workflowId} selector={selector} />);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Logs" })); });
+  expect(screen.getByText("Agent started")).toBeVisible();
+  expect(screen.getByText(at)).toBeVisible();
+  expect(screen.getByText("FAILED")).toBeVisible();
+  expect(screen.getByTitle("2026-12-30T19:39:00-0500")).toBeVisible();
+  expect(screen.getByText("unknown")).toBeVisible();
+});
+
 it("ignores a delayed response after closing and reopening", { timeout: 900 }, async () => {
   const first = Promise.withResolvers<Response>();
   const fetch = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(Response.json(empty));

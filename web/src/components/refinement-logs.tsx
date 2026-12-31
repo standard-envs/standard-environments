@@ -8,8 +8,9 @@ import { formatViewerTimestamp } from "@/lib/utils";
 
 import { Failure } from "./workflow-refinement";
 
-/** A local launch or progress time with its precise service timestamp. */
+/** Show the service timestamp as written when the browser cannot parse it. */
 function LogTime({ at }: { at: string }) {
+  if (!Number.isFinite(Date.parse(at))) return <span className="text-muted">{at}</span>;
   return <time className="text-muted" dateTime={at} title={at}>{formatViewerTimestamp(at)}</time>;
 }
 
@@ -82,18 +83,26 @@ export function RefinementLogs({ workflowId, selector }: {
     setView(null);
   }
 
+  let content = null;
+  if (view === "loading") {
+    content = <p role="status" className="text-muted">Loading logs…</p>;
+  } else if (view === "failed") {
+    content = <Failure text="Could not load logs." onRetry={load} />;
+  } else if (view !== null) {
+    content = (
+      <>
+        {view === "missing" ? <p className="text-warn">Logs not found.</p> : <Snapshot logs={view} />}
+        <button type="button" className="button-secondary" onClick={load}>Refresh</button>
+      </>
+    );
+  }
+
   return (
     <div className="min-w-0 text-[11.5px]">
       <button type="button" className="button-secondary" aria-expanded={view !== null} onClick={toggle}>Logs</button>
       {view !== null && (
         <section aria-label="Refinement logs" className="mt-2 space-y-3 rounded border border-border bg-elev p-3 font-mono [overflow-wrap:anywhere]">
-          {view === "loading" ? <p role="status" className="text-muted">Loading logs…</p> :
-            view === "failed" ? <Failure text="Could not load logs." onRetry={load} /> : (
-              <>
-                {view === "missing" ? <p className="text-warn">Logs not found.</p> : <Snapshot logs={view} />}
-                <button type="button" className="button-secondary" onClick={load}>Refresh</button>
-              </>
-            )}
+          {content}
         </section>
       )}
     </div>
