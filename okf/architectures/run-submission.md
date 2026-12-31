@@ -362,6 +362,7 @@ covers:
   - "services/api/src/ge_api/services/run_list_rows.py"
   - "services/api/src/ge_api/db/tables/run_list_rows.py"
   - "services/api/migrations/versions/20261114_run_list_rows.py"
+  - "services/api/migrations/versions/20261231_trial_seat_score_parts.py"
   - "services/api/migrations/versions/20261115_run_list_reads.py"
   - "services/api/migrations/versions/20261118_run_list_counted_trials.py"
   - "services/api/src/ge_api/services/run_list_reads.py"
@@ -4513,6 +4514,14 @@ the release that adds it, and it corrects keys an older worker left after a roll
 (its pass clears asks and writes no key) or a later change to `group_keys`, neither of
 which asks for a group
 (`test_worker_start_makes_every_groups_keys_the_calculated_ones`, deleted in STA-107).
+
+The seat-score migration adds statement triggers that ask the affected run lineage and
+keep activity or counted-grade markers in `trial_seat_score_pending`. A marker names
+the same transaction's run-list ask. The run pass prunes answered markers whose job
+is not referenced by a seat-score part, and startup prunes orphaned markers with the
+same condition, under the run-list lock. Markers for jobs referenced by a part remain.
+Score-evidence changes and reward insertions, deletions, status changes and key changes
+mark the counted scope. The score projection writer is not installed here.
 
 `trial_keys` (`TrialKey`, revision `d8f2b5c6e471`, 2026-11-29, STA-73) holds the keys Zero
 reads a trial's documents through, one row per trial and key;

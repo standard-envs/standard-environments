@@ -1,0 +1,91 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:54:54.911322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for trial_seat_score, seat.score and seat score; no hits; their full text was not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:54:54.911322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for trial_seat_score, seat.score and seat score; no hits; their full text was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:54:54.911322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for trial_seat_score, seat.score and seat score; no hits; their full text was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:54:54.911322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for trial_seat_score, seat.score and seat score; no hits; their full text was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:54:54.911322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for trial_seat_score, seat.score and seat score; no hits; their full text was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:54:54.911322Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for trial_seat_score, seat.score and seat score; no hits; their full text was not re-read."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:56:00.462976Z"
+  kind: reread
+  status: pass
+  method: "Read the added seat-score paragraphs against migration table constraints and capture generation, Zero schema and publication; the rest of each note was not re-read."
+  details: "Add the standalone seat-score storage and capture contract."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:56:00.462976Z"
+  kind: reread
+  status: pass
+  method: "Read the added seat-score paragraphs against migration table constraints and capture generation, Zero schema and publication; the rest of each note was not re-read."
+  details: "Add the standalone seat-score storage and capture contract."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T02:56:00.462976Z"
+  kind: reread
+  status: pass
+  method: "Read the added seat-score paragraphs against migration table constraints and capture generation, Zero schema and publication; the rest of each note was not re-read."
+  details: "Add the standalone seat-score storage and capture contract."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T03:09:12.096295Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added run-list seat-score paragraph against capture_sql and complete_grade after clarifying reward status and key changes; the rest of the note was not re-read."
+  details: "Clarify which reward writes create a counted marker."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T03:29:00.815334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for member_task and organization_id IS NOT NULL, and read the REST/Zero rule at lines 228-252 against member_task and the updated test; the rest of the note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T03:47:49.026571Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added seat-score storage paragraph against the migration and the agreed RES-1952-S3 parts contract; the rest of the note was not re-read."
+  details: "State that the future payload excludes activity provenance."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T04:34:52.239805Z"
+  kind: reread
+  status: pass
+  method: "Read the changed seat-score paragraphs against the marker prune predicate, both locked callers, and capture generation; the rest of each note was not re-read."
+  details: "Document guarded answer and startup marker pruning."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T04:34:52.239805Z"
+  kind: reread
+  status: pass
+  method: "Read the changed seat-score paragraphs against the marker prune predicate, both locked callers, and capture generation; the rest of each note was not re-read."
+  details: "Document guarded answer and startup marker pruning."

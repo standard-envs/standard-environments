@@ -7,6 +7,7 @@ tags: [adr, analyze, teams, leaderboard, database, triggers]
 status: stable
 timestamp: "2026-12-29"
 sources:
+  - "services/api/migrations/versions/20261231_trial_seat_score_parts.py"
   - "services/api/migrations/versions/20261229_trial_team_member_triggers.py"
   - "services/api/migrations/versions/20261229_team_member_labels.py"
   - "services/api/tests/test_trial_team_member_triggers.py"
@@ -171,6 +172,8 @@ member columns queue a drain-only refresh when watched values change and the tri
 joins a task; the member changes also notify open pages.
 The raw grade tables are not published to Zero. Ingest fills them and the member columns
 ([how](../architectures/run-outcome-classification.md#seat-scores-and-seat-use)). Display follows in a later slice.
+The seat-score projection migration creates separate activity, counted-grade and root-link
+parts plus scoped pending markers; it publishes the empty tables without a writer or query.
 
 - **It names the job.** A `drain_only` row with a job is a metric re-read: it ends no run, and while the run
   is going it only holds the board's mark. A row with no job marks every board of the task family.
