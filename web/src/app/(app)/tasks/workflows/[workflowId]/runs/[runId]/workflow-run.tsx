@@ -376,6 +376,7 @@ function WorkflowRunBody({
             onSelectSession={handleSelect}
           />
           <div className="flex shrink-0 flex-col lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[19rem_minmax(0,1fr)]">
+            {/* 2026-12-31 (QA-APP-BATCH2): 40dvh with Agents open clipped the transcript to 0px on 390px phones. */}
             <nav
               aria-label="Sessions"
               className="max-h-[24dvh] shrink-0 overflow-y-auto border-b border-border p-3 lg:max-h-none lg:min-h-0 lg:border-b-0 lg:border-r"
