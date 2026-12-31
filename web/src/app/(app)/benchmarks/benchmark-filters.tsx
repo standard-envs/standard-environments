@@ -2,9 +2,10 @@
 
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import type { SearchFacetCounts } from "@/components/search/types";
+import type { SearchFacetCounts, SearchFilterState } from "@/components/search/types";
 import { type DatasetFilters } from "@/data/dataset-client";
 import {
+  hasAdvancedSearchV2Filters,
   parseSearchV2Url,
   taxonomyFacetLabels,
   writeSearchV2Url,
@@ -226,17 +227,29 @@ function FacetPicker({ label, values, options, onChange, disabled }: {
   );
 }
 
-export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
+/** Format active runtime bounds for the removable filter chip. */
+function formatRuntimeRange(min: number | null, max: number | null): string {
+  if (min !== null && max !== null) return `${min}s–${max}s`;
+  if (min !== null) return `≥ ${min}s`;
+  return `≤ ${max}s`;
+}
+
+/** Render Library keyword, taxonomy, and active advanced URL filter controls. */
+export function BenchmarkFilters({ filters, update, facets, facetsLoading, advancedFilters, onUpdateUrlState }: {
   filters: DatasetFilters; update: (patch: DatasetFilters, clear?: boolean) => void;
   facets?: BenchmarkFacetOptions; facetsLoading: boolean;
+  advancedFilters?: SearchFilterState; onUpdateUrlState?: (patch: RankedUrlPatch, clear?: boolean) => void;
 }) {
   const [keywordReset, setKeywordReset] = useState(0);
   const domains = typeof filters.domain === "string" ? [filters.domain].filter(Boolean) : filters.domain ?? [];
   const capabilities = typeof filters.capability === "string"
     ? [filters.capability].filter(Boolean)
     : filters.capability ?? (filters.category ? [filters.category] : []);
-  const active = Boolean(filters.q || domains.length || capabilities.length);
+  const hasAdvanced = advancedFilters ? hasAdvancedSearchV2Filters(advancedFilters) : false;
+  const active = Boolean(filters.q || domains.length || capabilities.length || hasAdvanced);
   const labelFor = (key: string, options: readonly BenchmarkFacetOption[]) => options.find((option) => option.key === key)?.label ?? key;
+  const labels = taxonomyFacetLabels();
+  const hasRuntime = advancedFilters !== undefined && (advancedFilters.minRuntimeSec !== null || advancedFilters.maxRuntimeSec !== null);
   return (
     <section aria-label="Filter benchmarks" className="mt-5 space-y-3">
       <div className="flex flex-wrap items-end gap-3">
@@ -261,6 +274,51 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
           onClick={() => update({ capability: capabilities.filter((value) => value !== capability) })}>
           Capability: {labelFor(capability, facets?.capabilities ?? facets?.categories ?? [])} ×
         </button>)}
+        {advancedFilters && onUpdateUrlState ? (
+          <>
+            {advancedFilters.appSlug.map(/** Render a removable chip for one App filter. */ (app) => (
+              <button key={`app-${app}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                aria-label={`Remove App ${app} filter`}
+                onClick={/** Remove this App value from the URL. */ () => onUpdateUrlState({ filters: { appSlug: advancedFilters.appSlug.filter((v) => v !== app) } })}>
+                App: {app} ×
+              </button>
+            ))}
+            {advancedFilters.mcp.map(/** Render a removable chip for one Named MCP filter. */ (mcp) => (
+              <button key={`mcp-${mcp}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                aria-label={`Remove Named MCP ${mcp} filter`}
+                onClick={/** Remove this Named MCP value from the URL. */ () => onUpdateUrlState({ filters: { mcp: advancedFilters.mcp.filter((v) => v !== mcp) } })}>
+                Named MCP: {mcp} ×
+              </button>
+            ))}
+            {advancedFilters.difficulty.map(/** Render a removable chip for one Declared difficulty filter. */ (diff) => {
+              const label = labels.difficulty?.[diff] ?? diff;
+              return (
+                <button key={`difficulty-${diff}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                  aria-label={`Remove Declared difficulty ${label} filter`}
+                  onClick={/** Remove this declared difficulty value from the URL. */ () => onUpdateUrlState({ filters: { difficulty: advancedFilters.difficulty.filter((v) => v !== diff) } })}>
+                  Declared difficulty: {label} ×
+                </button>
+              );
+            })}
+            {advancedFilters.empiricalDifficulty.map(/** Render a removable chip for one Empirical difficulty filter. */ (band) => {
+              const label = labels.empirical_difficulty?.[band] ?? band;
+              return (
+                <button key={`empirical-${band}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                  aria-label={`Remove Empirical difficulty ${label} filter`}
+                  onClick={/** Remove this empirical difficulty value from the URL. */ () => onUpdateUrlState({ filters: { empiricalDifficulty: advancedFilters.empiricalDifficulty.filter((v) => v !== band) } })}>
+                  Empirical difficulty: {label} ×
+                </button>
+              );
+            })}
+            {hasRuntime ? (
+              <button type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                aria-label="Remove Runtime filter"
+                onClick={/** Clear active runtime bounds from the URL. */ () => onUpdateUrlState({ filters: { minRuntimeSec: null, maxRuntimeSec: null } })}>
+                Runtime: {formatRuntimeRange(advancedFilters.minRuntimeSec, advancedFilters.maxRuntimeSec)} ×
+              </button>
+            ) : null}
+          </>
+        ) : null}
         <button type="button" className="text-accent" onClick={() => { setKeywordReset((count) => count + 1); update({}, true); }}>Clear filters</button>
       </div> : null}
     </section>

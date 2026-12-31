@@ -302,3 +302,31 @@ it("keeps same-axis taxonomy options selectable for OR filtering when ranked fac
     "health_medicine",
   ]);
 });
+
+it("exposes removable chips and Clear filters for active advanced URL filters on HTTP 200 searches", async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(
+    null,
+    "",
+    "/benchmarks?app_slug=slack&mcp=github&difficulty=easy&empirical_difficulty=hard&min_runtime_sec=10&max_runtime_sec=60",
+  );
+  mount();
+
+  expect(await screen.findByRole("button", { name: "Remove App slack filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Named MCP github filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Declared difficulty Easy filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Empirical difficulty Hard filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Runtime filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Remove App slack filter" }));
+  expect(new URLSearchParams(window.location.search).has("app_slug")).toBe(false);
+  expect(new URLSearchParams(window.location.search).get("mcp")).toBe("github");
+
+  await user.click(screen.getByRole("button", { name: "Remove Runtime filter" }));
+  expect(new URLSearchParams(window.location.search).has("min_runtime_sec")).toBe(false);
+  expect(new URLSearchParams(window.location.search).has("max_runtime_sec")).toBe(false);
+
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(window.location.search).toBe("");
+});

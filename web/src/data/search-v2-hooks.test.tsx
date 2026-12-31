@@ -223,6 +223,42 @@ describe("useRankedBenchmarkSearch and useRankedTaskSearch", () => {
     expect(result.current.error).toBeNull();
   });
 
+  it("scopes cursor recovery strictly to the active query so switching away clears prior state", async () => {
+    const stale = new RankedSearchError("Stale cursor", 409, "stale_cursor");
+    const healthState: RankedUrlState = { q: "health", filters: EMPTY_SEARCH_FILTER_STATE, datasetId: null };
+    vi.spyOn(client, "searchBenchmarks")
+      .mockResolvedValueOnce(benchmarkPage(["11111111-1111-4111-8111-111111111111"], "cur-a1", 2))
+      .mockRejectedValueOnce(stale)
+      .mockResolvedValueOnce(benchmarkPage(["11111111-1111-4111-8111-111111111111"], "cur-a2", 2))
+      .mockResolvedValueOnce(benchmarkPage(["22222222-2222-4222-8222-222222222222"], null, 1))
+      .mockResolvedValueOnce(benchmarkPage(["11111111-1111-4111-8111-111111111111"], "cur-a3", 2))
+      .mockRejectedValueOnce(stale)
+      .mockResolvedValueOnce(benchmarkPage(["33333333-3333-4333-8333-333333333333"], null, 1));
+    const { Wrapper } = createWrapper();
+    const { result, rerender } = renderHook(
+      /** Exercise active-query recovery eviction across query key switches. */
+      ({ state }: { state: RankedUrlState }) => useRankedBenchmarkSearch("user-1", state, true),
+      { initialProps: { state: FINANCE_STATE }, wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("11111111-1111-4111-8111-111111111111"));
+    await act(async () => { await result.current.fetchNextPage(); });
+    await waitFor(() => expect(result.current.cursorResetNotice).toBe(true));
+
+    rerender({ state: healthState });
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("22222222-2222-4222-8222-222222222222"));
+    expect(result.current.cursorResetNotice).toBe(false);
+
+    rerender({ state: FINANCE_STATE });
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("11111111-1111-4111-8111-111111111111"));
+    expect(result.current.cursorResetNotice).toBe(false);
+
+    await act(async () => { await result.current.fetchNextPage(); });
+    await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("33333333-3333-4333-8333-333333333333"));
+    expect(result.current.cursorResetNotice).toBe(true);
+    expect(result.current.error).toBeNull();
+  });
+
   it("marks 503 search_unavailable and clears retained items on 401 unauthorized", async () => {
     const unavailable = new RankedSearchError("Index reloading", 503, "search_unavailable");
     vi.spyOn(client, "searchBenchmarks").mockRejectedValueOnce(unavailable);

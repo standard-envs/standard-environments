@@ -92,6 +92,13 @@ export function searchV2QueryKey(
   return ["search-v2", surface, devUserId, state.datasetId ?? "", state.q, state.filters] as const;
 }
 
+/** O(1) cursor-recovery state scoped strictly to the currently active query key. */
+interface ActiveCursorRecovery {
+  keyHash: string;
+  latestBinding: string | null;
+  blockedBinding: string | null;
+}
+
 /** Shared infinite-query engine for Benchmark and Task Search v2 with SSE invalidation. */
 function useRankedSearchPages<Hit>(
   surface: "benchmarks" | "tasks",
@@ -108,8 +115,7 @@ function useRankedSearchPages<Hit>(
   );
   const keyHash = hashKey(queryKey);
   const requestQuery = useMemo(/** Build client request params from URL state. */ () => toSearchQuery(state), [state]);
-  const latestBindingRef = useRef<Map<string, string>>(new Map());
-  const blockedResetBindingRef = useRef<Map<string, string>>(new Map());
+  const recoveryRef = useRef<ActiveCursorRecovery>({ keyHash, latestBinding: null, blockedBinding: null });
   const mountedRef = useRef(true);
   const [previousKeyHash, setPreviousKeyHash] = useState(keyHash);
   const [resetNoticeKey, setResetNoticeKey] = useState<string | null>(null);
@@ -123,28 +129,41 @@ function useRankedSearchPages<Hit>(
     return () => { mountedRef.current = false; };
   }, []);
 
+  useEffect(/** Reset O(1) cursor-recovery state whenever the active query key changes. */ () => {
+    recoveryRef.current = { keyHash, latestBinding: null, blockedBinding: null };
+  }, [keyHash]);
+
   useLiveSubjects([enabled && liveSubject.searchV2], queryKey);
 
   const query = useInfiniteQuery({
     queryKey,
     initialPageParam: null as string | null,
-    queryFn: /** Fetch one ranked page, rearming recovery on new revisions and resetting once per stale binding. */ async ({
+    queryFn: /** Fetch one ranked page, updating only the active query's O(1) cursor-recovery record. */ async ({
       pageParam,
       signal,
     }) => {
       try {
         const page = await fetcher({ ...requestQuery, cursor: pageParam }, { signal });
-        const sig = bindingSignature(page.revision);
-        if (sig) latestBindingRef.current.set(keyHash, sig);
-        const blockedSig = blockedResetBindingRef.current.get(keyHash);
-        if (pageParam !== null || (blockedSig !== undefined && sig !== null && blockedSig !== sig)) {
-          blockedResetBindingRef.current.delete(keyHash);
+        const recovery = recoveryRef.current;
+        if (recovery.keyHash === keyHash) {
+          const sig = bindingSignature(page.revision);
+          if (sig) recovery.latestBinding = sig;
+          if (pageParam !== null || (recovery.blockedBinding !== null && sig !== null && recovery.blockedBinding !== sig)) {
+            recovery.blockedBinding = null;
+          }
         }
         return page;
       } catch (error) {
-        if (pageParam !== null && isCursorResetError(error) && !blockedResetBindingRef.current.has(keyHash)) {
-          blockedResetBindingRef.current.set(keyHash, latestBindingRef.current.get(keyHash) ?? "");
+        const recovery = recoveryRef.current;
+        if (
+          recovery.keyHash === keyHash &&
+          pageParam !== null &&
+          isCursorResetError(error) &&
+          recovery.blockedBinding === null
+        ) {
+          recovery.blockedBinding = recovery.latestBinding ?? "";
           queueMicrotask(/** Reset accumulated pages to page 1 after the rejected fetch settles. */ () => {
+            if (recoveryRef.current.keyHash !== keyHash) return;
             if (mountedRef.current) setResetNoticeKey(keyHash);
             void client.resetQueries({ queryKey, exact: true });
           });

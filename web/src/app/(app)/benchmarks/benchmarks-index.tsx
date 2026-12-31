@@ -191,6 +191,8 @@ export function BenchmarksIndex() {
           update={update}
           facets={legacyActive ? facets.data : rankedFacets}
           facetsLoading={legacyActive ? facets.isPending : ranked.isPending}
+          advancedFilters={urlState.filters}
+          onUpdateUrlState={updateUrlState}
         />
         {legacyActive && facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
