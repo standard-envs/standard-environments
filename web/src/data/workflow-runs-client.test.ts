@@ -34,6 +34,14 @@ afterEach(() => {
 });
 
 describe("workflow run client", () => {
+  it.each([2, 2 ** 53])("keeps %s outcomes and seat counts in list responses", async (outcome) => {
+    const counts = { outcome, round: 4, finding: 1, reopen: 0, regression: 0, mistake: 0, wrong: 0 };
+    const outcomes = { counts, seats: [{ ...counts, seat: "dev", models: ["m"], pr_rounds: 4 }] };
+    const runs = [{ ...makeRun(), outcomes }];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ runs })));
+    expect((await fetchWorkflowRuns(WORKFLOW_ID))[0]?.outcomes).toEqual(outcomes);
+  });
+
   it("reads a run list that omits estimated_cost_usd as having no cost", async () => {
     const run: Record<string, unknown> = { ...makeRun() };
     delete run.estimated_cost_usd;

@@ -6,6 +6,7 @@ import { requestErrorDetail } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchZip } from "@/data/traces-client";
 import { stepSchema } from "@/data/trial-stream";
+import { workflowOutcomesSchema } from "@/data/workflow-outcomes";
 import { API_BASE_URL } from "@/lib/api-base";
 import {
   consumeSseFrames,
@@ -59,6 +60,7 @@ export const workflowRunSchema = z.object({
   started_at: z.string(),
   last_event_at: z.string(),
   ended_at: z.string().nullable(),
+  outcomes: workflowOutcomesSchema.nullish(),
   session_count: z.number().int().nonnegative(),
   // Optional so responses from APIs older than STA-1935 still parse.
   total_sessions: z.number().int().nonnegative().optional(),

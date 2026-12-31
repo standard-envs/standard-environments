@@ -30,6 +30,7 @@ from ge_api.services.traces import (
     opens_workflow,
     readable_trace_folders,
 )
+from ge_cli_core.workflow_outcomes import WorkflowOutcomes
 from ge_core.gateway_key_runs import gateway_run_id
 from ge_core.live_relay import workflow_run_prefix
 from ge_core.ports.identity import Principal
@@ -114,6 +115,9 @@ class WorkflowRunRead(WorkflowSessionTotals):
     started_at: datetime
     last_event_at: datetime
     ended_at: datetime | None
+    outcomes: WorkflowOutcomes | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     session_count: int
     gateway_cost: WorkflowRunGatewayCost | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -390,6 +394,9 @@ def _run_read(
         started_at=run.started_at,
         last_event_at=run.last_event_at,
         ended_at=run.ended_at,
+        outcomes=WorkflowOutcomes.model_validate(run.outcomes)
+        if run.outcomes is not None
+        else None,
         session_count=totals.total_sessions,
         **totals.model_dump(),
         gateway_cost=gateway_cost,

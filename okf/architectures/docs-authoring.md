@@ -209,6 +209,8 @@ Antigravity flags and Codex setting that decide whether the variables are seen.
 It explains how `se workflow done` handles an upgrade and a shared run across CLIs,
 how a lead or subagent upload triggers a saved end, and where the closing
 turn and next prompt go.
+The CLI guide shows `--outcomes` with totals. Set up a workflow gives the report
+fields and the Hub guide explains when the row uses refinement counts (STA-1940).
 It describes the session-start instruction and the line Grok users can add to `AGENTS.md`.
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, forks that send only their own turns, retries and which session pauses

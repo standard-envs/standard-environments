@@ -20384,6 +20384,58 @@
         "title": "OrgsRead",
         "type": "object"
       },
+      "OutcomeCounts": {
+        "additionalProperties": false,
+        "description": "Counts for the run or for one seat.",
+        "properties": {
+          "finding": {
+            "minimum": 0.0,
+            "title": "Finding",
+            "type": "integer"
+          },
+          "mistake": {
+            "minimum": 0.0,
+            "title": "Mistake",
+            "type": "integer"
+          },
+          "outcome": {
+            "minimum": 0.0,
+            "title": "Outcome",
+            "type": "integer"
+          },
+          "regression": {
+            "minimum": 0.0,
+            "title": "Regression",
+            "type": "integer"
+          },
+          "reopen": {
+            "minimum": 0.0,
+            "title": "Reopen",
+            "type": "integer"
+          },
+          "round": {
+            "minimum": 0.0,
+            "title": "Round",
+            "type": "integer"
+          },
+          "wrong": {
+            "minimum": 0.0,
+            "title": "Wrong",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome",
+          "round",
+          "finding",
+          "reopen",
+          "regression",
+          "mistake",
+          "wrong"
+        ],
+        "title": "OutcomeCounts",
+        "type": "object"
+      },
       "OwnCommentOut": {
         "description": "A reviewer's own comment, labelled with its round's number.",
         "properties": {
@@ -32311,6 +32363,77 @@
         "title": "SeatKey",
         "type": "object"
       },
+      "SeatOutcomes": {
+        "additionalProperties": false,
+        "description": "One seat's counts, models and review rounds on its merged pull requests.",
+        "properties": {
+          "finding": {
+            "minimum": 0.0,
+            "title": "Finding",
+            "type": "integer"
+          },
+          "mistake": {
+            "minimum": 0.0,
+            "title": "Mistake",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "outcome": {
+            "minimum": 0.0,
+            "title": "Outcome",
+            "type": "integer"
+          },
+          "pr_rounds": {
+            "minimum": 0.0,
+            "title": "Pr Rounds",
+            "type": "integer"
+          },
+          "regression": {
+            "minimum": 0.0,
+            "title": "Regression",
+            "type": "integer"
+          },
+          "reopen": {
+            "minimum": 0.0,
+            "title": "Reopen",
+            "type": "integer"
+          },
+          "round": {
+            "minimum": 0.0,
+            "title": "Round",
+            "type": "integer"
+          },
+          "seat": {
+            "title": "Seat",
+            "type": "string"
+          },
+          "wrong": {
+            "minimum": 0.0,
+            "title": "Wrong",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome",
+          "round",
+          "finding",
+          "reopen",
+          "regression",
+          "mistake",
+          "wrong",
+          "seat",
+          "models",
+          "pr_rounds"
+        ],
+        "title": "SeatOutcomes",
+        "type": "object"
+      },
       "SeatOverride": {
         "additionalProperties": false,
         "description": "Change inputs on the named seat's own runtime with an optional saved key.",
@@ -41557,6 +41680,28 @@
         "title": "WorkflowMetricsRead",
         "type": "object"
       },
+      "WorkflowOutcomes": {
+        "additionalProperties": false,
+        "description": "A run's totals and any breakdown by seat.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/OutcomeCounts"
+          },
+          "seats": {
+            "items": {
+              "$ref": "#/components/schemas/SeatOutcomes"
+            },
+            "title": "Seats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "seats"
+        ],
+        "title": "WorkflowOutcomes",
+        "type": "object"
+      },
       "WorkflowRefinementRead": {
         "description": "The explicit repository links for the workflow and its lanes.",
         "properties": {
@@ -41713,6 +41858,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "outcomes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowOutcomes"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "priced_sessions": {
             "title": "Priced Sessions",
@@ -41896,6 +42051,16 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "outcomes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowOutcomes"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "priced_sessions": {
             "title": "Priced Sessions",
@@ -75083,6 +75248,16 @@
                         "title": "Lane",
                         "type": "string"
                       },
+                      "outcomes": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/WorkflowOutcomes"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "run": {
                         "title": "Run",
                         "type": "string"
@@ -75125,6 +75300,16 @@
                         "default": "default",
                         "title": "Lane",
                         "type": "string"
+                      },
+                      "outcomes": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/WorkflowOutcomes"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "run": {
                         "title": "Run",

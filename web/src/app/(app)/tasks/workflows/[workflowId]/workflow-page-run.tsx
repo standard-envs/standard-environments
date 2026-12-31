@@ -46,6 +46,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
   disabled?: boolean;
 }) {
   const record = records?.runs?.find((each) => each.lane === run.lane && each.folder === run.folder);
+  const outcomes = run.outcomes ?? record?.outcomes;
   const lane = records?.lanes.find((each) => each.name === run.lane);
   // A workflow the service holds nothing of says so once, above; its runs then say nothing.
   const unsent =
@@ -150,7 +151,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
         <RefusalLine reason={record.waiting} linked={linked} owned={owned} workflowId={run.workflow_id} lane={run.lane} said={refusalStands(record) && lane?.on !== false} />
       ) : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
-      {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
+      {outcomes ? <Grades outcomes={outcomes} /> : null}
       {newest ? <WorkflowRound round={newest} linked={linked}><PlanLink workflowId={run.workflow_id} round={newest} />{retry(newest)}</WorkflowRound> : null}
       {earlier.length > 0 ? (
         <details className="text-[11px]">

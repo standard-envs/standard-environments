@@ -318,6 +318,13 @@ async def send_batch(
         raise HTTPException(status.HTTP_403_FORBIDDEN, _NOT_THIS_WORKFLOW) from exc
 
 
+def _end_schema(model: type[BaseModel]) -> dict[str, Any]:
+    """Reference the outcome schemas already published by the run reads."""
+    schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
+    schema.pop("$defs", None)
+    return schema
+
+
 @router.post(
     "/{workflow_id}/end",
     response_model=EndReceipt,
@@ -335,8 +342,7 @@ async def send_batch(
                 "application/json": {
                     "schema": {
                         "anyOf": [
-                            model.model_json_schema()
-                            for model in (RunEndedEvent, RunEnd)
+                            _end_schema(model) for model in (RunEndedEvent, RunEnd)
                         ]
                     }
                 }
@@ -410,6 +416,7 @@ async def _end(
             lane=named.lane,
             event=True,
             se_key_prefix=prefix,
+            outcomes=named.outcomes,
         )
     return await trace_ingest.end_run(
         session,
@@ -418,6 +425,7 @@ async def _end(
         lane=named.lane,
         cli=named.cli,
         cli_session_id=named.session,
+        outcomes=named.outcomes,
     )
 
 

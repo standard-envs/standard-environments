@@ -1054,6 +1054,128 @@ def test_done_sends_the_run_ended_event_also_when_it_is_sent_later(
     assert platform.ends == [event, event]
 
 
+@pytest.mark.parametrize("retry", ["hook", "command", "named", "late", "changed"])
+def test_done_preserves_run_outcomes(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, retry: str
+) -> None:
+    """A retry sends the saved report, and a closed named run can still receive one."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    path.write_text(
+        _line("user", "work") + _assistant("m1", [{"type": "text", "text": "ok"}])
+    )
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    if retry == "named":
+        monkeypatch.setenv("SE_WORKFLOW_RUN", "team")
+    upload(_event(path, "Stop"))
+    runner = CliRunner()
+    done = ["workflow", "done"]
+    counts = dict(
+        outcome=2, round=3, finding=0, reopen=0, regression=0, mistake=0, wrong=0
+    )
+    report: dict[str, Any] = {"counts": counts, "seats": []}
+    invalid = dict(report, counts=dict(counts, round=True))
+    refused = runner.invoke(app, [*done, "--outcomes", json.dumps(invalid)])
+    assert refused.exit_code != 0 and not platform.ends
+    if retry in {"named", "late"}:
+        assert runner.invoke(app, done).exit_code == 0
+    if retry != "named":
+        platform.next_end_status.append(503)
+    supplied = report
+    if retry == "hook":
+        credential = "sk-ant-api03-" + "A1b2C3d4" * 11 + "-abcdefAA"
+        seat = dict(counts, seat="[redacted:credential]", models=["model"], pr_rounds=3)
+        report["seats"] = [seat]
+        supplied = dict(report, seats=[dict(seat, seat=credential)])
+    sent = runner.invoke(app, [*done, "--outcomes", json.dumps(supplied)])
+    assert sent.exit_code == (0 if retry == "named" else 1), sent.output
+    if retry == "hook":
+        assert state.leads(root, WORKFLOW)[0][1]["end_outcomes"][path.stem] == report
+    event = {
+        "type": "workflow.run.ended",
+        "version": 1,
+        "run": "team" if retry == "named" else path.stem,
+    }
+    if retry == "changed":
+        platform.next_end_status.append(503)
+        changed = dict(report, counts=dict(counts, round=9))
+        retried = runner.invoke(app, [*done, "--outcomes", json.dumps(changed)])
+        assert retried.exit_code == 1, retried.output
+    if retry in {"hook", "late", "changed"}:
+        upload(_event(path, "Stop"))
+    elif retry == "command":
+        assert runner.invoke(app, done).exit_code == 0
+    reported = dict(event, outcomes=report)
+    if retry == "changed":
+        assert platform.ends == [reported, reported, reported]
+    elif retry == "late":
+        assert platform.ends == [event, reported, reported]
+    else:
+        assert platform.ends == [event if retry == "named" else reported, reported]
+
+
+def test_done_retries_the_saved_report_after_a_cut_and_late_child_batch(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retry the old run's report without closing the lead's new run."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    monkeypatch.setattr(time, "time", lambda: 130.0)
+    monkeypatch.setattr(
+        state, "off_periods", lambda project: TracingPeriods((100.0, 110.0))
+    )
+    path.touch()
+    upload(_event(path, "SessionStart"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    counts = dict(
+        outcome=2, round=3, finding=0, reopen=0, regression=0, mistake=0, wrong=0
+    )
+    report = {"counts": counts, "seats": []}
+    runner = CliRunner()
+    done = ["workflow", "done", "--outcomes"]
+    assert runner.invoke(app, [*done, json.dumps(report)]).exit_code == 0
+    assert not platform.runs
+
+    path.write_text(_line("user", "new work", timestamp=_iso_at(140)))
+    upload(_event(path, "UserPromptSubmit", prompt="new work"))
+    child = path.with_suffix("") / "subagents" / "agent-late.jsonl"
+    child.parent.mkdir(parents=True)
+    child.write_text(
+        json.dumps({"type": "progress", "timestamp": _iso_at(120)})
+        + "\n"
+        + _line("user", "late work", timestamp=_iso_at(141))
+    )
+    platform.next_end_status.extend([200, 503])
+    upload(_event(path, "SubagentStop", agent_id="late"))
+    assert not platform.runs[("default", path.stem)]["ended"]
+    before = state.leads(root, WORKFLOW)
+    assert before[0][1]["run"] == f"{path.stem}-2"
+    assert before[0][1]["end_outcomes"][path.stem] == report
+
+    changed = dict(report, counts=dict(counts, round=9))
+    with monkeypatch.context() as retry:
+        retry.setenv("SE_WORKFLOW_RUN", path.stem)
+        retry.setenv("SE_WORKFLOW_LANE", "other")
+        assert runner.invoke(app, [*done, json.dumps(changed)]).exit_code == 0
+        assert platform.ends[-1]["lane"] == "other"
+        assert platform.ends[-1]["outcomes"] == changed
+        retry.setenv("SE_WORKFLOW_LANE", "default")
+        result = runner.invoke(app, [*done, json.dumps(changed)])
+        assert result.exit_code == 0, result.output
+    assert platform.runs[("default", path.stem)]["ended"]
+    assert platform.ends[-1]["outcomes"] == report
+    assert state.leads(root, WORKFLOW) == before
+    upload(_event(path, "Stop"))
+    after = state.leads(root, WORKFLOW)[0][1]
+    assert path.stem not in after["end_pending"]
+    assert path.stem not in after["end_outcomes"]
+    assert not platform.runs[("default", f"{path.stem}-2")]["ended"]
+
+
 def test_named_run_stays_closed_after_done_and_status_reports_it(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -156,7 +156,12 @@ def _flush_end_pending(
                     target.seat,
                 )
             try:
-                owner.end(destination, done=True, cleanup=False)
+                owner.end(
+                    destination,
+                    done=True,
+                    cleanup=False,
+                    outcomes=meta.get("end_outcomes", {}).get(run),
+                )
             except UploadFailed as exc:
                 owner.error(exc)
                 if exc.status not in state.PERMANENT_REFUSALS:
@@ -171,7 +176,7 @@ def _flush_end_pending(
                 or error.get("status") not in state.PERMANENT_REFUSALS
             ):
                 continue
-        meta["end_pending"].remove(run)
+        state.clear_pending_end(meta, run)
         state.write_state(meta_path, meta)
     return retryable
 

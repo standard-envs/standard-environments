@@ -676,12 +676,13 @@ def select_run_to_end(
     routes = _routes(project, workflow_id)
 
     def target(run: str, lane: str | None) -> EndTarget:
-        """A whole-run end covers every local participant, across CLIs."""
+        """Select participants and leads still holding this run's report after a cut."""
         key = _lane_key(lane)
         matched = [
             item
             for item in routes
-            if item[1].get("run") == run and _lane_key(item[1].get("lane")) == key
+            if _lane_key(item[1].get("lane")) == key
+            and (item[1].get("run") == run or run in item[1].get("end_outcomes", {}))
         ]
         return EndTarget(run, None if key == "default" else key, matched)
 
@@ -805,12 +806,15 @@ def page_run(
 
 
 @contextmanager
-def locked_leads(target: EndTarget) -> Iterator[tuple[_EndRows, _EndRows]]:
-    """Lock senders in folder order and separate lead records from old checkpoints."""
+def locked_leads(
+    target: EndTarget,
+) -> Iterator[tuple[_EndRows, _EndRows, dict[str, Any] | None]]:
+    """Lock senders and return the saved report apart from writable participants."""
     import fcntl
 
     rows = []
     legacy = []
+    saved = None
     with ExitStack() as locks:
         for path, _ in sorted(target.leads, key=lambda item: item[0].stem):
             folder = lead_folder(path)
@@ -818,12 +822,21 @@ def locked_leads(target: EndTarget) -> Iterator[tuple[_EndRows, _EndRows]]:
             lock = locks.enter_context((folder / "send").open("a"))
             fcntl.flock(lock, fcntl.LOCK_EX)
             meta = json.loads(path.read_text())
+            if saved is None:
+                saved = meta.get("end_outcomes", {}).get(target.run)
             if meta.get("run") == target.run:
                 if path.parent.name == "sessions":
                     legacy.append((path, meta))
                 else:
                     rows.append((path, meta))
-        yield rows, legacy
+        yield rows, legacy, saved
+
+
+def clear_pending_end(meta: dict[str, Any], run: str) -> None:
+    """Forget one end and its report, keeping later cuts on the same lead."""
+    if run in meta.get("end_pending", []):
+        meta["end_pending"].remove(run)
+        meta.get("end_outcomes", {}).pop(run, None)
 
 
 def lead_position(meta: dict[str, Any]) -> int | None:

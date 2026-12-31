@@ -179,6 +179,20 @@ describe("normal producer-shaped fixtures", () => {
     expect(fetch).toHaveBeenCalledWith(`/api/ge/refinement/workflows/${WF}/refinement-logs?lane=control-plane&run=f-nightly`, expect.anything());
   });
 
+  it.each([false, true])("shows workflow outcomes first with refinement set up %s", async (setUp) => {
+    const counts = { outcome: 2, round: 0, finding: 1, reopen: 0, regression: 0, mistake: 0, wrong: 0 };
+    const outcomes = { counts, seats: [{ ...counts, seat: "dev", models: ["m"], pr_rounds: 3 }] };
+    const other = { counts: { ...counts, outcome: 5 }, seats: [] };
+    stubRefinement(detailDoc({ runs: [runRecord("nightly", { outcomes: other })] }));
+    mountLane({ setUp, runs: [makeRun("r-1", "nightly", { outcomes })] });
+    const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+    if (setUp) expect(await row.findByText(/2 trace files/)).toBeVisible();
+    expect(row.queryByText(/5 PRs merged/)).toBeNull();
+    await userEvent.click(row.getByText("2 PRs merged · 1 finding"));
+    expect(row.getByRole("cell", { name: "dev" })).toBeVisible();
+    expect(row.getByRole("cell", { name: "3" })).toBeVisible();
+  });
+
   it("shows duration, sessions, tokens, and costs on the row and keeps full timestamps in Usage", async () => {
     pinTimeZone("America/New_York");
     stubRefinement(detailDoc({ runs: [runRecord("nightly")] }));

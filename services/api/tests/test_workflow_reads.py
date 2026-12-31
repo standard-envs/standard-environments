@@ -2149,6 +2149,30 @@ async def test_lanes_count_every_run_and_keep_a_lane_past_the_50th(
     assert lanes[1].get("has_open_run") is False
 
 
+async def test_run_outcomes_follow_workflow_access(tmp_path: Path) -> None:
+    """A reader sees the report on all three views until the owner revokes access."""
+    db = _FakeWorkflowDb(readers={OWNER.user_id, SHAREE.user_id})
+    run = _make_run(UUID(int=900), ended_at=T0)
+    counts = dict(
+        outcome=2, round=1, finding=0, reopen=0, regression=0, mistake=0, wrong=0
+    )
+    run.outcomes = {"counts": counts, "seats": []}
+    db.runs[run.run_id] = run
+    app = _build_app(db, _SpyStore(tmp_path), principal=SHAREE)
+    path = f"/workflows/{WORKFLOW}"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        runs = (await client.get(f"{path}/runs")).json()["runs"]
+        lanes = (await client.get(f"{path}/lanes")).json()["lanes"]
+        detail = (await client.get(f"{path}/runs/{run.run_id}")).json()
+        for item in (runs[0], lanes[0]["newest"], detail):
+            assert item.get("outcomes") == {"counts": counts, "seats": []}
+        db.readers.remove(SHAREE.user_id)
+        for suffix in ("runs", "lanes", f"runs/{run.run_id}"):
+            assert (await client.get(f"{path}/{suffix}")).status_code == 404
+
+
 async def test_lanes_are_read_by_the_runs_lists_rule(tmp_path: Path) -> None:
     """The owner and a sharee get each run as GET /runs gives it; others get 404."""
     db = _gateway_db()

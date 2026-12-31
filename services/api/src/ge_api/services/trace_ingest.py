@@ -46,6 +46,7 @@ from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_cli_core.workflow_names import clean_lane
+from ge_cli_core.workflow_outcomes import WorkflowOutcomes
 from ge_core.gcp_batch.objects import CreateOnlyObjectStore, NamedObjectMissing
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live_relay import MAX_BATCH_NUMBER, workflow_batch_name
@@ -196,12 +197,15 @@ class RunEnd(BaseModel):
     run: Name
     cli: Name | None = None
     session: Name | None = None
+    outcomes: WorkflowOutcomes | None = None
 
     @model_validator(mode="after")
     def _session_is_whole(self) -> RunEnd:
         """Require the CLI and the session together, or neither."""
         if (self.cli is None) != (self.session is None):
             raise ValueError("cli and session go together")
+        if self.session is not None and self.outcomes is not None:
+            raise ValueError("outcomes belong to the whole run")
         require_indexable(lane=self.lane, run=self.run)
         require_indexable(cli=self.cli, session=self.session)
         return self
@@ -428,6 +432,7 @@ async def end_run(
     cli_session_id: str | None = None,
     event: bool = False,
     se_key_prefix: str | None = None,
+    outcomes: WorkflowOutcomes | None = None,
 ) -> EndReceipt:
     """End the run and its open sessions, or only the session named, once. With *event*,
     also keep the run's one end event, and log the call when a key sent it."""
@@ -461,8 +466,12 @@ async def end_run(
     run_ends = cli_session_id is None and row.ended_at is None
     if run_ends:
         row.ended_at = now
+    reported = False
+    if outcomes is not None and row.outcomes is None:
+        row.outcomes = await asyncio.to_thread(outcomes.masked_dump)
+        reported = True
     owner_id = await _record_volume(session, workflow_id, named)
-    if ending or run_ends:
+    if ending or run_ends or reported:
         await session.flush()
         if run_ends:
             if owner_id is None:
@@ -477,7 +486,7 @@ async def end_run(
             session,
             row.run_id,
             session_ids=[one.session_id for one in ending],
-            workflow_id=workflow_id if run_ends else None,
+            workflow_id=workflow_id if run_ends or reported else None,
         )
     ended_at = named[0].ended_at if cli_session_id is not None else row.ended_at
     assert ended_at is not None

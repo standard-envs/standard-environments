@@ -3,6 +3,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { DatasetRequestError, datasetJson, errorDetail } from "./dataset-client";
+import { workflowOutcomesSchema } from "./workflow-outcomes";
 
 // The refinement service's records become front-end types here and nowhere else (ADR-0086).
 // A field a page doesn't read is dropped, and a status it doesn't know stays as its word.
@@ -92,17 +93,6 @@ const laneSchema = z.object({
   next_run: z.string().nullable(),
   actions: z.array(actionSchema),
 });
-/** How many of each graded event a run or a seat of its team has. */
-const tallySchema = z.object({
-  outcome: z.number(),
-  round: z.number(),
-  finding: z.number(),
-  reopen: z.number(),
-  regression: z.number(),
-  mistake: z.number(),
-  wrong: z.number(),
-});
-const seatSchema = tallySchema.extend({ seat: z.string(), models: z.array(z.string()), pr_rounds: z.number() });
 const launchSchema = z.object({
   launch_phase: z.enum(["SCHEDULED", "RUNNING"]).optional(),
   pid: z.number().int().positive().optional(),
@@ -135,7 +125,7 @@ const runSchema = z.object({
   actions: z.array(actionSchema),
   refined_by: z.string().nullable(),
   refined_at: z.string().nullable(),
-  outcomes: z.object({ counts: tallySchema, seats: z.array(seatSchema) }).nullable(),
+  outcomes: workflowOutcomesSchema.nullable(),
   board: noteSchema,
 });
 const stageSchema = z.object({

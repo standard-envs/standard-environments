@@ -21,6 +21,7 @@ from ge_cli_core.harbor.safe_read import _open_dir_nofollow
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import linked_path
 from ge_cli_core.workflow_names import clean_lane
+from ge_cli_core.workflow_outcomes import WorkflowOutcomes
 
 _INSTALLERS = {
     name: row.add_hooks for name, row in WORKFLOW_CLIS.items() if row.add_hooks
@@ -580,8 +581,24 @@ def pull(
 
 
 @app.command()
-def done(cli: str | None = None) -> None:
+def done(
+    cli: str | None = None,
+    outcomes: Annotated[
+        str | None, typer.Option(help="Run outcomes as JSON with counts and seats.")
+    ] = None,
+) -> None:
     """End the named run, the calling session's run, or the sole open run."""
+    try:
+        report = (
+            WorkflowOutcomes.model_validate_json(outcomes).masked_dump()
+            if outcomes is not None
+            else None
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(
+            "expected JSON with seven nonnegative counts and a seats array",
+            param_hint="--outcomes",
+        ) from exc
     try:
         connection, auth = _single_connection(cli)
         project, workflow_id = connection.project, connection.workflow
@@ -596,12 +613,15 @@ def done(cli: str | None = None) -> None:
         if target.lane:
             body["lane"] = target.lane
         url = connection.endpoint(auth)
-        with state.locked_leads(target) as (rows, legacy):
+        with state.locked_leads(target) as (rows, legacy, saved):
+            if saved is not None:
+                report = saved
             # Review of 83a291f38, invalid: "a cut between select and lock prints Ended
             # with nothing sent". Only a run already marked `done` is ever cut, so its
             # end was sent then or is saved for the sender to retry.
             if (
-                target.leads
+                report is None
+                and target.leads
                 and all(r.get("done_at") is not None for _, r in legacy)
                 and all(
                     r.get("done") and target.run not in r.get("end_pending", [])
@@ -611,6 +631,8 @@ def done(cli: str | None = None) -> None:
                 typer.echo(auth.redact(f"Ended run {target.run}"))
                 return
             cut_at = time.time()
+            if report is not None:
+                body["outcomes"] = report
             pending = {}
             for path, meta in rows:
                 # Review #4422 (5039857043), not built: "a prompt can land while `/end`
@@ -623,8 +645,16 @@ def done(cli: str | None = None) -> None:
                             done=True,
                             done_at=cut_at,
                             done_pos=state.lead_position(meta),
-                            end_pending=[*meta.get("end_pending", []), target.run],
                         )
+                    waiting = meta.get("end_pending", [])
+                    if target.run not in waiting:
+                        meta["end_pending"] = [*waiting, target.run]
+                    if report is not None:
+                        meta["end_outcomes"] = {
+                            **meta.get("end_outcomes", {}),
+                            target.run: report,
+                        }
+                    if meta != pending[path]:
                         state.write_state(path, meta)
             try:
                 with _push.client() as client:
@@ -669,8 +699,7 @@ def done(cli: str | None = None) -> None:
             for path, meta in rows:
                 if meta.get("done_at") is None:
                     meta.update(done_at=time.time(), done_pos=state.lead_position(meta))
-                if target.run in meta.get("end_pending", []):
-                    meta["end_pending"].remove(target.run)
+                state.clear_pending_end(meta, target.run)
                 state.write_state(path, dict(meta, done=True))
         try:
             returned_run_id = (
