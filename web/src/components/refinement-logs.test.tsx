@@ -80,7 +80,7 @@ it("renders the expanded terminal panel on bg-screen with a header bar holding R
   const panel = screen.getByRole("region", { name: "Refinement logs" });
   expect(panel).toHaveClass("bg-screen");
   const refresh = screen.getByRole("button", { name: "Refresh" });
-  expect(refresh).toHaveClass("h-7");
+  expect(refresh).toHaveClass("h-7", "min-h-7");
   expect(refresh.parentElement).toHaveTextContent("Refinement logs");
   expect(panel.querySelector(".max-h-96.overflow-y-auto")).not.toBeNull();
 });

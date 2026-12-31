@@ -124,7 +124,7 @@ export function useRefinementLogs(
       <div className="flex items-center justify-between gap-2 border-b border-border-soft bg-elev/70 px-3 py-1.5">
         <span className="font-sans text-[11px] font-medium text-muted">Refinement logs</span>
         {view !== "loading" && view !== "failed" ? (
-          <button type="button" className="button-secondary h-7 px-2.5 text-[11px]" onClick={load}>
+          <button type="button" className="button-secondary h-7 min-h-7 px-2.5 text-[11px]" onClick={load}>
             Refresh
           </button>
         ) : null}
