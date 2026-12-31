@@ -40,3 +40,24 @@
   status: unknown
   method: "Dependency-only: Searched benchmark-builder.md and in-app-docs.md for search_v2, searchV2, search-v2, benchmarks-index, benchmark-filters, benchmarks-p-2, benchmarks-library-count, ranked, and useDatasets; 0 matches. Not re-read otherwise."
   details: "Dependency-only: flagged because catalog-search-index.md and live-events.md changed."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T03:39:45.106083Z"
+  kind: reread
+  status: pass
+  method: "Read updated paragraphs in catalog-search-index.md:345-370 and run-outcome-classification.md:3002-3012 against benchmark-session.tsx, benchmark-filters.tsx, search-v2-hooks.ts, and benchmarks-index.tsx."
+  details: "PR #5238 round 1: include search-v2 in BenchmarkSession purge/cancellation, preserve same-axis taxonomy choices when ranked facets narrow, and rearm/clear cursor recovery cleanly."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T03:39:45.106083Z"
+  kind: reread
+  status: pass
+  method: "Read updated paragraphs in catalog-search-index.md:345-370 and run-outcome-classification.md:3002-3012 against benchmark-session.tsx, benchmark-filters.tsx, search-v2-hooks.ts, and benchmarks-index.tsx."
+  details: "PR #5238 round 1: include search-v2 in BenchmarkSession purge/cancellation, preserve same-axis taxonomy choices when ranked facets narrow, and rearm/clear cursor recovery cleanly."
+- note: "okf/adrs/adr-0057-document-start-token-mint.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T03:39:47.625393Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched adr-0057-document-start-token-mint.md for datasets, custom-benchmarks, benchmarkQuery, search-v2, and BenchmarkSession; only lines 53 and 61 mention BenchmarkSession/clearBenchmarkSession channel adoption and mint cancellation, unchanged. Not re-read otherwise."
+  details: "Dependency-only: flagged because benchmark-session.tsx changed."

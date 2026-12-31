@@ -278,3 +278,27 @@ it.each(["clear", "back"])("discards a pending keyword on %s even when the commi
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
   expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
 });
+
+it("keeps same-axis taxonomy options selectable for OR filtering when ranked facets narrow to the active domain", async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", "/benchmarks?q=health&domain=finance_accounting");
+  vi.mocked(searchV2Api.searchBenchmarks).mockResolvedValue({
+    ...rankedResponse(),
+    facets: {
+      domains: { finance_accounting: 1 },
+      capabilities: { research_information_retrieval: 1 },
+    },
+  });
+  mount();
+
+  const domain = screen.getByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(domain).toBeEnabled());
+  await user.click(domain);
+  await user.type(domain, "health");
+  expect(screen.getByRole("option", { name: /Health & Medicine/ })).toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual([
+    "finance_accounting",
+    "health_medicine",
+  ]);
+});

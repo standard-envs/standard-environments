@@ -375,10 +375,15 @@ and `useDatasetFacets`) and routes nonempty `q`, multi-select `domain` or
 `empirical_difficulty`, `min_runtime_sec`, `max_runtime_sec`) to
 `useRankedBenchmarkSearch` (`GET /search/benchmarks`, `limit=50`, cursor
 paging via `Load more benchmarks`). `useRankedSearchPages` subscribes to
-`liveSubject.searchV2` via `useLiveSubjects` with no polling, resets once per
-query key to page 1 with `cursorResetNotice` on `409 stale_cursor` or
-`400 invalid_cursor` continuation errors, and clears retained hits on
-`accessFailure` (`401`/`403`/`404`). Ranked cards hydrate O(1) from the
+`liveSubject.searchV2` via `useLiveSubjects` with no polling, resets to page 1
+with a dismissible `cursorResetNotice` on `409 stale_cursor` or
+`400 invalid_cursor` continuation errors (rearming after a new revision binding
+or successful continuation page while preventing back-to-back same-revision loops),
+participates in `BenchmarkSession` cancellation and cross-tab access purges
+(`web/src/lib/benchmark-session.tsx`), and clears retained hits on
+`accessFailure` (`401`/`403`/`404`). Ranked facet pickers preserve same-axis
+controlled taxonomy options from `BUNDLED_TAXONOMY_REGISTRY` when active
+selections narrow the response counts. Ranked cards hydrate O(1) from the
 unfiltered Zero catalog map with a safe `dataset_id` fallback card during
 replication lag, render `SearchMatchReasonBadge` and an optional
 `Empirical: <band>` chip, and fall back on `503 search_unavailable` to legacy

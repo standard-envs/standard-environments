@@ -3,13 +3,28 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SearchFacetCounts } from "@/components/search/types";
-import { type DatasetFacets, type DatasetFilters } from "@/data/dataset-client";
+import { type DatasetFilters } from "@/data/dataset-client";
 import {
   parseSearchV2Url,
   taxonomyFacetLabels,
   writeSearchV2Url,
   type RankedUrlPatch,
 } from "@/data/search-v2-url";
+
+/** One selectable Library facet option with an optional benchmark count. */
+export interface BenchmarkFacetOption {
+  readonly key: string;
+  readonly label: string;
+  readonly value: string;
+  readonly benchmark_count?: number;
+}
+
+/** Domain and capability options rendered by `BenchmarkFilters`. */
+export interface BenchmarkFacetOptions {
+  readonly domains: readonly BenchmarkFacetOption[];
+  readonly capabilities?: readonly BenchmarkFacetOption[];
+  readonly categories?: readonly BenchmarkFacetOption[];
+}
 
 const FILTER_EVENT = "benchmark-filters-change";
 
@@ -29,32 +44,39 @@ function toValueList(value: string | readonly string[] | undefined): string[] {
   return typeof value === "string" ? [value] : [...value];
 }
 
-/** Map one Search v2 facet bucket record into sorted Library combobox options. */
+/** Map one Search v2 facet bucket record into sorted Library combobox options, keeping same-axis choices selectable. */
 function rankedAxisOptions(
   counts: Readonly<Record<string, number>> | undefined,
   labels: Readonly<Record<string, string>> | undefined,
   selected: readonly string[],
-): DatasetFacets["domains"] {
-  const keys = new Set<string>([...Object.keys(counts ?? {}), ...selected]);
+): BenchmarkFacetOption[] {
+  const keys = new Set<string>([
+    ...Object.keys(counts ?? {}),
+    ...selected,
+    ...(selected.length > 0 ? Object.keys(labels ?? {}) : []),
+  ]);
   return [...keys]
-    .map(/** Build one Library facet option from its key, label, and benchmark count. */ (key) => {
+    .map(/** Build one Library facet option, omitting narrowed-out counts instead of fabricating zero. */ (key) => {
       const label = labels?.[key] ?? key;
-      return { key, label, value: label, benchmark_count: counts?.[key] ?? 0 };
+      const count = counts?.[key];
+      const benchmarkCount = count !== undefined ? count : (selected.length === 0 ? 0 : undefined);
+      return { key, label, value: label, benchmark_count: benchmarkCount };
     })
-    .sort(/** Sort facet options by count descending, then deterministic label and key. */ (left, right) => {
-      const byCount = right.benchmark_count - left.benchmark_count;
-      if (byCount !== 0) return byCount;
+    .sort(/** Sort counted options descending ahead of uncounted options, then by label and key. */ (left, right) => {
+      const leftRank = left.benchmark_count ?? -1;
+      const rightRank = right.benchmark_count ?? -1;
+      if (rightRank !== leftRank) return rightRank - leftRank;
       if (left.label !== right.label) return left.label < right.label ? -1 : 1;
       return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
     });
 }
 
-/** Convert Search v2 `facets` into the `DatasetFacets` shape consumed by `BenchmarkFilters`. */
+/** Convert Search v2 `facets` into the `BenchmarkFacetOptions` shape consumed by `BenchmarkFilters`. */
 export function rankedFacetsToDatasetFacets(
   facets: SearchFacetCounts | undefined,
   selectedDomains: readonly string[],
   selectedCapabilities: readonly string[],
-): DatasetFacets | undefined {
+): BenchmarkFacetOptions | undefined {
   if (!facets) return undefined;
   const labels = taxonomyFacetLabels();
   const domains = rankedAxisOptions(facets.domains, labels.domains, selectedDomains);
@@ -143,7 +165,7 @@ function KeywordSearch({ value, resetKey, onChange }: { value: string; resetKey:
 }
 
 function FacetPicker({ label, values, options, onChange, disabled }: {
-  label: "Domain" | "Capability"; values: readonly string[]; options: DatasetFacets["domains"];
+  label: "Domain" | "Capability"; values: readonly string[]; options: readonly BenchmarkFacetOption[];
   onChange: (values: readonly string[]) => void; disabled: boolean;
 }) {
   const id = useId();
@@ -158,7 +180,7 @@ function FacetPicker({ label, values, options, onChange, disabled }: {
   useEffect(() => {
     if (open) document.getElementById(`${id}-option-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active, id, open]);
-  function choose(option: DatasetFacets["domains"][number] | null) {
+  function choose(option: BenchmarkFacetOption | null) {
     if (!option) onChange([]);
     else onChange(values.includes(option.key) ? values.filter((value) => value !== option.key) : [...values, option.key]);
     setSearch("");
@@ -194,7 +216,7 @@ function FacetPicker({ label, values, options, onChange, disabled }: {
               className={`cursor-pointer rounded px-2 py-2 text-sm ${index === active ? "bg-elev text-accent" : "text-muted"}`}
               onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => choose(option)}>
               {option?.label ?? `All ${plural}`}
-              {option ? <span className="ml-2 text-xs text-faint">{option.benchmark_count} benchmarks</span> : null}
+              {option && option.benchmark_count !== undefined ? <span className="ml-2 text-xs text-faint">{option.benchmark_count} benchmarks</span> : null}
             </li>
           ))}
           {!choices.length ? <li className="p-2 text-xs text-muted">No matching labels</li> : null}
@@ -206,7 +228,7 @@ function FacetPicker({ label, values, options, onChange, disabled }: {
 
 export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
   filters: DatasetFilters; update: (patch: DatasetFilters, clear?: boolean) => void;
-  facets?: DatasetFacets; facetsLoading: boolean;
+  facets?: BenchmarkFacetOptions; facetsLoading: boolean;
 }) {
   const [keywordReset, setKeywordReset] = useState(0);
   const domains = typeof filters.domain === "string" ? [filters.domain].filter(Boolean) : filters.domain ?? [];
@@ -214,7 +236,7 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
     ? [filters.capability].filter(Boolean)
     : filters.capability ?? (filters.category ? [filters.category] : []);
   const active = Boolean(filters.q || domains.length || capabilities.length);
-  const labelFor = (key: string, options: DatasetFacets["domains"]) => options.find((option) => option.key === key)?.label ?? key;
+  const labelFor = (key: string, options: readonly BenchmarkFacetOption[]) => options.find((option) => option.key === key)?.label ?? key;
   return (
     <section aria-label="Filter benchmarks" className="mt-5 space-y-3">
       <div className="flex flex-wrap items-end gap-3">

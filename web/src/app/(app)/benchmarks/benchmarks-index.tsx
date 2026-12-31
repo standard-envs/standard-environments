@@ -69,6 +69,40 @@ function hydrateBenchmarkHit(hit: BenchmarkHit, entry?: DatasetSummary): {
   };
 }
 
+/** Format the Library result count label for either browse or ranked Search v2 mode. */
+function libraryCountLabel(
+  legacyActive: boolean,
+  filtered: boolean,
+  legacyTotal: number | undefined,
+  rankedTotal: number | undefined,
+): string | undefined {
+  if (legacyActive) {
+    if (legacyTotal === undefined) return undefined;
+    return `${legacyTotal} benchmarks${filtered ? " found" : ""}`;
+  }
+  if (rankedTotal === undefined) return undefined;
+  return `${rankedTotal} benchmarks found`;
+}
+
+/** Format one benchmark card's task count label for either ranked or legacy browse rows. */
+function cardTaskCountLabel(
+  benchmark: DatasetSummary,
+  rankedHit: BenchmarkHit | undefined,
+  hasTaskFilter: boolean,
+): string {
+  if (rankedHit) {
+    if (rankedHit.matching_task_count > 0 || hasTaskFilter) {
+      return `${rankedHit.matching_task_count} matching of ${rankedHit.visible_member_count} tasks`;
+    }
+    return `${rankedHit.visible_member_count} tasks`;
+  }
+  const hasMatchingCount = benchmark.matchingTaskCount !== null && benchmark.matchingTaskCount !== undefined;
+  if (hasMatchingCount) {
+    return `${benchmark.matchingTaskCount} matching tasks · ${benchmark.taskCount} tasks total`;
+  }
+  return `${benchmark.taskCount} tasks`;
+}
+
 /** Benchmarks Library page switching between live Zero browsing and ranked Search v2. */
 export function BenchmarksIndex() {
   const { identity } = useIdentity();
@@ -100,9 +134,7 @@ export function BenchmarksIndex() {
   );
   const filtered = Boolean(urlState.q || hasFilter);
   const rows = legacyActive ? benchmarks.data?.items : rankedRows?.map(/** Extract hydrated summary rows. */ (entry) => entry.benchmark);
-  const count = legacyActive
-    ? (benchmarks.data ? `${benchmarks.data.total} benchmarks${filtered ? " found" : ""}` : undefined)
-    : (ranked.data ? `${ranked.total} benchmarks found` : undefined);
+  const count = libraryCountLabel(legacyActive, filtered, benchmarks.data?.total, ranked.data?.total);
   // Review finding shown invalid: `page_load` times content on screen, so a failed list marks nothing, as on every page; the failure is in `api_request`'s status.
   const view = legacyActive
     ? queryView(benchmarks, { keepsData: (error) => !accessFailure(error) })
@@ -163,8 +195,9 @@ export function BenchmarksIndex() {
         ) : null}
 
         {!legacyActive && ranked.cursorResetNotice ? (
-          <div role="status" className="mt-3 rounded-md border border-warn bg-warn-dim px-3 py-2 text-xs text-warn">
-            Results updated; restarted from page 1.
+          <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn bg-warn-dim px-3 py-2 text-xs text-warn">
+            <span>Results updated; restarted from page 1.</span>
+            <button type="button" className="font-medium text-accent underline" onClick={ranked.dismissCursorResetNotice}>Dismiss</button>
           </div>
         ) : null}
 
@@ -183,9 +216,8 @@ export function BenchmarksIndex() {
         ) : null}
 
         {/* An empty answer is still content, so a search with no match says "0 benchmarks found". */}
-        {view === "content" ? (
-          legacyActive ? <LibraryResultLine query={benchmarks} count={count} /> : <ResultLine count={count} />
-        ) : null}
+        {view === "content" && legacyActive ? <LibraryResultLine query={benchmarks} count={count} /> : null}
+        {view === "content" && !legacyActive ? <ResultLine count={count} /> : null}
         {hardUnavailable ? (
           <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-err bg-err-dim px-3 py-2 text-xs text-err">
             <span>Ranked search is temporarily unavailable. Advanced filters require the search index.</span>
@@ -311,10 +343,9 @@ function BenchmarkCard({
   startHeld: boolean;
 }) {
   const license = knownLicense(benchmark.licenseExpression);
-  const hasMatchingCount = benchmark.matchingTaskCount !== null && benchmark.matchingTaskCount !== undefined;
   const heading = !hydrated ? benchmark.id : prettyBenchmarkName(benchmark);
   const empiricalBand = rankedHit?.empirical_metrics?.difficulty_band;
-  const showRankedMatching = rankedHit ? (rankedHit.matching_task_count > 0 || hasTaskFilter) : false;
+  const taskCountLabel = cardTaskCountLabel(benchmark, rankedHit, hasTaskFilter);
   const chips = [
     ...(license ? [{ id: "license", label: license }] : []),
     ...(benchmark.derived ? [{ id: "derived", label: "derived", tone: "warn" as const }] : []),
@@ -352,11 +383,7 @@ function BenchmarkCard({
 
       <div className="flex flex-wrap gap-x-3 font-mono text-[11px] font-medium">
         <span className="text-muted">
-          {rankedHit
-            ? (showRankedMatching
-              ? `${rankedHit.matching_task_count} matching of ${rankedHit.visible_member_count} tasks`
-              : `${rankedHit.visible_member_count} tasks`)
-            : `${hasMatchingCount ? `${benchmark.matchingTaskCount} matching tasks · ` : ""}${benchmark.taskCount} tasks${hasMatchingCount ? " total" : ""}`}
+          {taskCountLabel}
         </span>
         {hydrated ? (
           <span className="text-accent">

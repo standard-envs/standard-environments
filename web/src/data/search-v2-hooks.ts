@@ -1,7 +1,7 @@
 "use client";
 
 import { hashKey, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { SearchFacetCounts } from "@/components/search/types";
 import { accessFailure } from "@/lib/benchmark-query";
@@ -46,8 +46,16 @@ export interface RankedSearchHookResult<Hit> {
   readonly isUnavailable: boolean;
   readonly isUnauthorized: boolean;
   readonly cursorResetNotice: boolean;
+  readonly dismissCursorResetNotice: () => void;
   readonly fetchNextPage: () => Promise<unknown>;
   readonly refetch: () => Promise<unknown>;
+}
+
+/** Serialize the revision binding so independent staleness across revisions can rearm recovery. */
+function bindingSignature(revision: SearchV2RequestRevision | undefined): string | null {
+  if (!revision) return null;
+  const { manifest_digest, content_generation, access_generation } = revision.binding;
+  return `${manifest_digest}:${content_generation}:${access_generation}`;
 }
 
 /** Whether a search error requires discarding accumulated cursors and restarting page 1. */
@@ -100,11 +108,15 @@ function useRankedSearchPages<Hit>(
   );
   const keyHash = hashKey(queryKey);
   const requestQuery = useMemo(/** Build client request params from URL state. */ () => toSearchQuery(state), [state]);
-  // Review note: STA-1347-N spec bounds automatic stale/invalid-cursor resets to once per
-  // query key so a persistently broken cursor never triggers an infinite reset loop.
-  const autoResetKeysRef = useRef<Set<string>>(new Set());
+  const latestBindingRef = useRef<Map<string, string>>(new Map());
+  const blockedResetBindingRef = useRef<Map<string, string>>(new Map());
   const mountedRef = useRef(true);
+  const [previousKeyHash, setPreviousKeyHash] = useState(keyHash);
   const [resetNoticeKey, setResetNoticeKey] = useState<string | null>(null);
+  if (previousKeyHash !== keyHash) {
+    setPreviousKeyHash(keyHash);
+    setResetNoticeKey(null);
+  }
 
   useEffect(/** Track mounted lifetime so async cursor resets never update an unmounted hook. */ () => {
     mountedRef.current = true;
@@ -116,15 +128,22 @@ function useRankedSearchPages<Hit>(
   const query = useInfiniteQuery({
     queryKey,
     initialPageParam: null as string | null,
-    queryFn: /** Fetch one ranked page and auto-reset once on a stale or invalid continuation cursor. */ async ({
+    queryFn: /** Fetch one ranked page, rearming recovery on new revisions and resetting once per stale binding. */ async ({
       pageParam,
       signal,
     }) => {
       try {
-        return await fetcher({ ...requestQuery, cursor: pageParam }, { signal });
+        const page = await fetcher({ ...requestQuery, cursor: pageParam }, { signal });
+        const sig = bindingSignature(page.revision);
+        if (sig) latestBindingRef.current.set(keyHash, sig);
+        const blockedSig = blockedResetBindingRef.current.get(keyHash);
+        if (pageParam !== null || (blockedSig !== undefined && sig !== null && blockedSig !== sig)) {
+          blockedResetBindingRef.current.delete(keyHash);
+        }
+        return page;
       } catch (error) {
-        if (pageParam !== null && isCursorResetError(error) && !autoResetKeysRef.current.has(keyHash)) {
-          autoResetKeysRef.current.add(keyHash);
+        if (pageParam !== null && isCursorResetError(error) && !blockedResetBindingRef.current.has(keyHash)) {
+          blockedResetBindingRef.current.set(keyHash, latestBindingRef.current.get(keyHash) ?? "");
           queueMicrotask(/** Reset accumulated pages to page 1 after the rejected fetch settles. */ () => {
             if (mountedRef.current) setResetNoticeKey(keyHash);
             void client.resetQueries({ queryKey, exact: true });
@@ -139,6 +158,20 @@ function useRankedSearchPages<Hit>(
     retry: false,
     refetchOnWindowFocus: true,
   });
+
+  const dismissCursorResetNotice = useCallback(/** Dismiss the page-1 cursor recovery status notice. */ () => {
+    setResetNoticeKey(null);
+  }, []);
+
+  const fetchNextPage = useCallback(/** Clear any prior recovery notice before loading the next page. */ () => {
+    setResetNoticeKey((current) => (current === keyHash ? null : current));
+    return query.fetchNextPage();
+  }, [keyHash, query]);
+
+  const refetch = useCallback(/** Clear any prior recovery notice before manually refetching. */ () => {
+    setResetNoticeKey((current) => (current === keyHash ? null : current));
+    return query.refetch();
+  }, [keyHash, query]);
 
   const isUnauthorized = accessFailure(query.error);
   const isUnavailable = isSearchUnavailableError(query.error);
@@ -168,8 +201,9 @@ function useRankedSearchPages<Hit>(
     isUnavailable,
     isUnauthorized,
     cursorResetNotice: resetNoticeKey === keyHash,
-    fetchNextPage: query.fetchNextPage,
-    refetch: query.refetch,
+    dismissCursorResetNotice,
+    fetchNextPage,
+    refetch,
   };
 }
 

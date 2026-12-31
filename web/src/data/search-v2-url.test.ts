@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_SEARCH_FILTER_STATE } from "@/components/search/types";
 
 import {
-  buildTaskSearchHref,
   hasAdvancedSearchV2Filters,
   hasAnySearchV2Filter,
   parseSearchV2Url,
@@ -121,29 +120,12 @@ describe("Search v2 mode predicates", () => {
   });
 });
 
-describe("taxonomyFacetLabels and buildTaskSearchHref", () => {
+describe("taxonomyFacetLabels", () => {
   it("maps bundled taxonomy keys and difficulty bands to display labels", () => {
     const labels = taxonomyFacetLabels();
     expect(labels.domains?.finance_accounting).toBe("Finance & Accounting");
     expect(labels.capabilities?.tool_api_use).toBe("Tool & API Use");
     expect(labels.difficulty).toEqual({ easy: "Easy", medium: "Medium", hard: "Hard" });
     expect(labels.empirical_difficulty).toEqual({ easy: "Easy", medium: "Medium", hard: "Hard" });
-  });
-
-  it("builds a scoped /benchmarks/tasks link preserving active search filters", () => {
-    const href = buildTaskSearchHref(
-      {
-        q: "slack",
-        datasetId: null,
-        filters: {
-          ...EMPTY_SEARCH_FILTER_STATE,
-          appSlug: ["slack"],
-          empiricalDifficulty: ["hard"],
-          minRuntimeSec: 10,
-        },
-      },
-      "dataset-42",
-    );
-    expect(href).toBe("/benchmarks/tasks?q=slack&app_slug=slack&empirical_difficulty=hard&min_runtime_sec=10&dataset_id=dataset-42");
   });
 });

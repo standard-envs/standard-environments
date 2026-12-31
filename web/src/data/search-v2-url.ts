@@ -175,17 +175,3 @@ const CACHED_FACET_LABELS: SearchFacetLabels = {
 export function taxonomyFacetLabels(): SearchFacetLabels {
   return CACHED_FACET_LABELS;
 }
-
-/** Build a `/benchmarks/tasks` deep link carrying the active query and filter state. */
-export function buildTaskSearchHref(state: RankedUrlState, datasetId?: string | null): string {
-  const target = writeSearchV2Url(
-    new URL("http://search.local/benchmarks/tasks"),
-    {
-      q: state.q,
-      filters: state.filters,
-      datasetId: datasetId !== undefined ? datasetId : state.datasetId,
-    },
-    true,
-  );
-  return `${target.pathname}${target.search}`;
-}
