@@ -285,8 +285,9 @@ If a Claude Code or Grok Build session reports a cost but has no token count,
 the worker keeps the price and publishes a null token total. A count for that
 session, including zero, can fill the gap until the next session starts.
 The first count for the active named session keeps its reported price if
-the update omits the price. An invalid or partial price on that first count
-leaves the cost unknown, as does later growth without a price or estimate.
+the update omits the price. An invalid or partial price clears the retained
+amount even when the report repeats or omits the counters. Later growth
+without a price or estimate also leaves the cost unknown.
 If the next session starts before the count arrives, the token total stays
 unknown across restarts.
 

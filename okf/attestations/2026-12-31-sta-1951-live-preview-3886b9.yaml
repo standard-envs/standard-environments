@@ -100,3 +100,9 @@
   kind: reread
   status: pass
   method: "Checked the replacement rule against Universal restore and pricing, cached rotation and durable recovery. Replayed partial counts, omitted and late models, same-file completion and restarts on local Pi logs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T06:37:31.145224Z"
+  kind: reread
+  status: pass
+  method: "Checked the retained price rule against the accumulator, Claude results and Grok end and error events. Replayed invalid or partial prices with repeated and omitted counts, cost-only sessions and publisher restarts locally."

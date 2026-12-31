@@ -188,20 +188,18 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
             self.total_usage = self.active_cost_usd = self.legacy_tokens = None
         if event.get("sessionId"):
             self.start_session(event["sessionId"])
-        price = _reported_cost(event)
-        if price is None and self.pending_reported_cost is not None:
-            if (
-                "total_cost_usd" not in event
-                and "total_cost_usd_ticks" not in event
-                and event.get("cost_is_partial") is not True
-            ):
-                price = self.pending_reported_cost
-        elif (
-            price is None
+        reported = (
+            "total_cost_usd" in event
+            or "total_cost_usd_ticks" in event
+            or event.get("cost_is_partial") is True
+        )
+        price = _reported_cost(event) if reported else self.pending_reported_cost
+        if (
+            not reported
+            and price is None
             and usage
             and (terminal is None or terminal == self.summed)
             and event.get("usage_is_incomplete") is not True
-            and event.get("cost_is_partial") is not True
         ):
             price = self._price(usage)
         if usage:
@@ -212,9 +210,10 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
                     "output_tokens": usage.completion_tokens,
                 },
                 price,
+                cost_reported=reported,
             )
         else:
-            self.record_usage(None, price)
+            self.record_usage(None, price, cost_reported=reported)
         self.terminal = True
         self.summed = None
 

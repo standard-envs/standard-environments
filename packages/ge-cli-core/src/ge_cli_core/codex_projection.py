@@ -177,7 +177,11 @@ class SessionUsageAccumulator(NativeProjector):
 
     def seal_usage(self) -> None:
         """Add completed usage to the running totals and reset the counters."""
-        if self.total_usage is not None or self.active_cost_usd is not None:
+        if (
+            self.total_usage is not None
+            or self.active_cost_usd is not None
+            or self.active_incomplete
+        ):
             self.sealed_cost_usd = self.session_cost()
             self.sealed_tokens = self.session_tokens()
             self.tokens_unknown = self.sealed_tokens is None
@@ -195,11 +199,13 @@ class SessionUsageAccumulator(NativeProjector):
             return self.active_cost_usd
         return None
 
-    def record_usage(self, usage: Any, cost: Any = None) -> None:
+    def record_usage(
+        self, usage: Any, cost: Any = None, *, cost_reported: bool = False
+    ) -> None:
         """Merge cumulative counters, recognizing a reset without an explicit ID."""
         sample = self._counters(usage)
         price = clean_cost(cost)
-        if not sample and price is None:
+        if not sample and price is None and not cost_reported:
             return
         old = self.total_usage or {}
         drops = any(v < old.get(k, 0) for k, v in sample.items())
@@ -216,8 +222,11 @@ class SessionUsageAccumulator(NativeProjector):
             self.active_incomplete = sample != self.total_usage
             self.active_model_name = self.model_name
             self.legacy_tokens = None
-        if (growing or not old) and price is None:
+        if (cost_reported or growing or not old) and price is None:
             self.active_cost_usd = None
+            # Retracting a cost-only report still leaves a gap in both totals.
+            if self.total_usage is None:
+                self.active_incomplete = True
         if price is not None and not drops:
             self.active_cost_usd = max(self.active_cost_usd or 0, price)
 
@@ -239,7 +248,9 @@ class SessionUsageAccumulator(NativeProjector):
         counts = [active[k] for k in self.token_fields if k in active]
         count = sum(counts) if counts else active.get("total_tokens")
         if count is None:
-            return None if self.active_cost_usd is not None else self.sealed_tokens
+            if self.active_cost_usd is not None or self.active_incomplete:
+                return None
+            return self.sealed_tokens
         return (self.sealed_tokens or 0) + count
 
     def session_cost(self) -> float | None:
@@ -252,9 +263,9 @@ class SessionUsageAccumulator(NativeProjector):
             and self.session_tokens() != self.legacy_tokens
         ):
             price = None
+        if self.active_incomplete and price is None:
+            return None
         if self.total_usage is not None and price is None:
-            if self.active_incomplete:
-                return None
             price = estimate_cost(
                 self._estimate_cost,
                 self.active_model_name or self.model_name,

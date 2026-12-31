@@ -264,7 +264,9 @@ class IncrementalClaudeCodeProjector(SessionUsageAccumulator):
         if event.get("session_id"):
             self.start_session(event["session_id"])
         self.record_usage(
-            event.get("usage"), event.get("total_cost_usd", self.pending_reported_cost)
+            event.get("usage"),
+            event.get("total_cost_usd", self.pending_reported_cost),
+            cost_reported="total_cost_usd" in event,
         )
 
     def _append_pending(self, parts: list[str], value: Any) -> None:

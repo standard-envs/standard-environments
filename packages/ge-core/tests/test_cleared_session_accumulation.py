@@ -922,3 +922,51 @@ def test_pi_complementary_counts_require_the_same_file(
         110,
         None if rotate else pytest.approx(1.1),
     )
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("counts", ["unchanged", "omitted", "cost-only"])
+@pytest.mark.parametrize(
+    ("kind", "event", "invalid"),
+    [
+        ("claude-code", "result", {"total_cost_usd": -1}),
+        ("grok-build", "end", {"cost_is_partial": True}),
+        ("grok-build", "error", {"total_cost_usd_ticks": -1}),
+        ("grok-build", "end", {"total_cost_usd": -1}),
+    ],
+)
+def test_repeated_terminal_price(
+    tmp_path: Path,
+    kind: str,
+    event: str,
+    invalid: dict[str, Any],
+    counts: str,
+    restart: bool,
+) -> None:
+    """An omitted price can stand, but a partial or invalid report retracts it."""
+    terminal: dict[str, Any] = {"type": event}
+    terminal["session_id" if kind == "claude-code" else "sessionId"] = "b"
+    if event == "error":
+        terminal["message"] = "interrupted"
+    if counts != "cost-only":
+        terminal["usage"] = {"input_tokens": 100, "output_tokens": 0}
+    path = _log(tmp_path, kind, _session(kind, "a", 50))
+    pub = _publisher()
+    tokens = None if counts == "cost-only" else 150
+    for extra, price in [
+        ({"total_cost_usd": 1}, 1.5),
+        ({}, 1.5),
+        (invalid, None),
+        ({}, None),
+        ({"total_cost_usd": 1.25}, 1.75),
+    ]:
+        _append(path, _events({**terminal, **extra}))
+        if restart:
+            pub = _publisher()
+        meta = pub.publish(tmp_path, job_id=_JOB, agent_name=kind)
+        batch = read_latest_step_batch(tmp_path)
+        assert batch is not None
+        assert (meta.total_tokens, meta.estimated_cost_usd) == (tokens, price)
+        assert (batch.total_tokens, batch.estimated_cost_usd) == (tokens, price)
+        if counts == "omitted":
+            terminal.pop("usage", None)
