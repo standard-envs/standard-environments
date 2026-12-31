@@ -2983,6 +2983,15 @@ identity; session limits also bound cost and token parsing across the job.
 `retained_agent_metadata` owns these bounded readers; `retained_job_metrics` owns
 post-trial aggregate reconciliation. Manifest session paths stream before the cap,
 without a whole-tree glob or sort.
+
+For each Codex rollout, `_session_metrics` adds the last cumulative counts of
+each segment. A change of session ID or a drop in any comparable input, output
+or total count starts a new segment, even if another count grows. A counter
+missing from a segment stays unknown in the combined snapshot. The reader
+records at most one snapshot per file, keyed by its first session ID or,
+without one, its filename. For copies with the same key, the largest combined
+input count wins, with the later snapshot winning ties.
+
 Missing job cost falls back to retained trial costs only when the expected trial
 count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.

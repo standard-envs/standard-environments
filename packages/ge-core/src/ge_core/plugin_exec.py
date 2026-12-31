@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
@@ -266,13 +267,22 @@ class TraceStore(Protocol):
 MAX_TOKEN_COUNT = 2**63 - 1
 
 
+def _session_usage_key(value: object) -> bytes | None:
+    """Keep a fixed-size identifier even for long or escaped CLI session names."""
+    if isinstance(value, str) and value:
+        return hashlib.sha256(value.encode("utf-8", "surrogatepass")).digest()
+    return None
+
+
 def parse_usage(
     events: Path, *, identity: tuple[int, int] | None = None
 ) -> dict[str, int] | None:
     """Sum terminal token counts, excluding streamed duplicates and cumulative repeats.
     Return None for absent usage or a total that overflows the column."""
-    totals: dict[str, int] = {}
-    cumulative: dict[str, int] = {}
+    totals: Counter[str] = Counter()
+    agy_active_id = claude_active_id = None
+    agy_active: dict[str, int] = {}
+    claude_active: dict[str, int] = {}
     for line in event_lines(events, identity):
         try:
             event = json.loads(line)
@@ -280,11 +290,26 @@ def parse_usage(
             continue  # banners and warnings are plain text
         if not isinstance(event, dict):
             continue
-        if event.get("event") == "result":
+        if event.get("event") in ("init", "result"):
+            init = event["event"] == "init"
             result = event.get("result")
-            native = result.get("usage", {}) if isinstance(result, dict) else {}
-            if isinstance(native, dict):
-                cumulative.update(agy_counters(native))
+            if init or not isinstance(result, dict):
+                result = {}
+            cid = _session_usage_key(result.get("conversation_id"))
+            if cid is None:
+                cid = _session_usage_key(event.get("conversation_id"))
+            counters = agy_counters(result.get("usage"))
+            if not init and cid is None:
+                cid = agy_active_id
+            if cid != agy_active_id or (
+                cid is None
+                and (init or any(v < agy_active.get(k, 0) for k, v in counters.items()))
+            ):
+                totals.update(agy_usage(agy_active))
+                agy_active.clear()
+            agy_active_id = cid
+            for key, value in counters.items():
+                agy_active[key] = max(agy_active.get(key, 0), value)
             continue
         usage = event.get("usage")
         if event.get("type") not in ("turn.completed", "result") or not isinstance(
@@ -292,15 +317,35 @@ def parse_usage(
         ):
             continue
         if event.get("type") == "result":
-            usage = claude_usage(usage)
+            sid = _session_usage_key(event.get("session_id"))
+            if sid != claude_active_id:
+                totals.update(claude_usage(claude_active))
+                claude_active.clear()
+                claude_active_id = sid
+            if sid is None:
+                totals.update(claude_usage(usage))
+                continue
+            # Merge partial native counters before projecting cache reads and writes.
+            for key in (
+                "input_tokens",
+                "output_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+                "cached_input_tokens",
+                "cache_write_input_tokens",
+            ):
+                count = usage.get(key)
+                if type(count) is int and count >= 0:
+                    claude_active[key] = max(claude_active.get(key, 0), count)
+            continue
         for key, value in usage.items():
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                totals[key] = totals.get(key, 0) + value
-    for key, value in agy_usage(cumulative).items():
-        totals[key] = totals.get(key, 0) + value
+                totals[key] += value
+    totals.update(agy_usage(agy_active))
+    totals.update(claude_usage(claude_active))
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
-    return totals or None
+    return dict(totals) or None
 
 
 def last_message(
