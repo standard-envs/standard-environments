@@ -1,0 +1,66 @@
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:43.667325Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages with TaskSearchIndex, BenchmarkSections, BenchmarkFilters, BenchmarksIndex, SearchFacetFilterBar, the ranked hooks and URL helpers, the benchmark guide and its route targets. Did not review unrelated sections."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:43.667325Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages with TaskSearchIndex, BenchmarkSections, BenchmarkFilters, BenchmarksIndex, SearchFacetFilterBar, the ranked hooks and URL helpers, the benchmark guide and its route targets. Did not review unrelated sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:43.667325Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages with TaskSearchIndex, BenchmarkSections, BenchmarkFilters, BenchmarksIndex, SearchFacetFilterBar, the ranked hooks and URL helpers, the benchmark guide and its route targets. Did not review unrelated sections."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:43.667325Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages with TaskSearchIndex, BenchmarkSections, BenchmarkFilters, BenchmarksIndex, SearchFacetFilterBar, the ranked hooks and URL helpers, the benchmark guide and its route targets. Did not review unrelated sections."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:43.667325Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages with TaskSearchIndex, BenchmarkSections, BenchmarkFilters, BenchmarksIndex, SearchFacetFilterBar, the ranked hooks and URL helpers, the benchmark guide and its route targets. Did not review unrelated sections."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:43.667325Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages with TaskSearchIndex, BenchmarkSections, BenchmarkFilters, BenchmarksIndex, SearchFacetFilterBar, the ranked hooks and URL helpers, the benchmark guide and its route targets. Did not review unrelated sections."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:45.370922Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub section links with docs-targets.ts and the benchmark cache purge paragraph with benchmark-session.tsx and search-v2-hooks.ts. Did not review unrelated sections."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:45:45.370922Z"
+  kind: reread
+  status: pass
+  method: "Compared Hub section links with docs-targets.ts and the benchmark cache purge paragraph with benchmark-session.tsx and search-v2-hooks.ts. Did not review unrelated sections."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:48:34.094287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /benchmarks/tasks, benchmarks-tasks, Task Search, Task search, SearchFacetFilterBar, BenchmarkSections, More filters, matching_task_count, benchmark-sections and references to catalog-search-index and custom-benchmarks.md. Did not reread the remaining text."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:48:34.094287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /benchmarks/tasks, benchmarks-tasks, Task Search, Task search, SearchFacetFilterBar, BenchmarkSections, More filters, matching_task_count, benchmark-sections and references to catalog-search-index and custom-benchmarks.md. Did not reread the remaining text."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T10:48:34.094287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for /benchmarks/tasks, benchmarks-tasks, Task Search, Task search, SearchFacetFilterBar, BenchmarkSections, More filters, matching_task_count, benchmark-sections and references to catalog-search-index and custom-benchmarks.md. Did not reread the remaining text."

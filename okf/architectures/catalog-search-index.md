@@ -61,6 +61,11 @@ covers:
   - "web/src/data/search-v2-url.test.ts"
   - "web/src/data/search-v2-hooks.ts"
   - "web/src/data/search-v2-hooks.test.tsx"
+  - "web/src/app/(app)/benchmarks/tasks/page.tsx"
+  - "web/src/app/(app)/benchmarks/tasks/task-search-index.tsx"
+  - "web/src/app/(app)/benchmarks/tasks/task-search-index.test.tsx"
+  - "web/src/components/search/SearchFacetFilterBar.tsx"
+  - "web/src/components/search/SearchFacetFilterBar.test.tsx"
 ---
 
 # Catalog search index
@@ -405,6 +410,29 @@ replication lag, render `SearchMatchReasonBadge` and an optional
 `useDatasets`/`useDatasetFacets` with a `role="status"` banner and Retry when
 no advanced filter is active (or a `role="alert"` banner with Retry and
 `Clear advanced filters` when an advanced filter is active).
+
+### Task Search
+
+The Tasks link opens `/benchmarks/tasks`. The page enables `useRankedTaskSearch`
+with a keyword, any filter or a benchmark ID. A ranked Library card with a
+positive matching-task count links to the same search scoped by `dataset_id`.
+Choosing a benchmark on a global result sets that scope. Within a scope,
+the benchmark link opens its detail page. Search all benchmarks removes the scope.
+
+The task page and Library share URL updates and a keyword field. Back
+cancels a pending edit during the 300 ms delay. Both offer App and Named MCP entries
+before counts arrive. The task page also offers Domain, Capability and both
+difficulty pickers. The Library keeps its taxonomy controls and puts the other
+four pickers and runtime bounds under More filters. The shared bar shows
+counts from the ranked response. Options without a count show just the label.
+
+Visitors see the HTTP hits. Signed-in results use
+[`useZeroRankedTasks`](zero-display-sync.md#ranked-search-display), wait on
+a pending display and use HTTP hits when the display is unavailable.
+After a withdrawal, the page shows surviving rows and withholds the total
+until the final page. Load more tasks remains available even if the loaded
+pages have no survivors. The shared hook clears retained data on an access
+failure. Search unavailability shows an alert with Retry.
 
 ## Current v1 index
 

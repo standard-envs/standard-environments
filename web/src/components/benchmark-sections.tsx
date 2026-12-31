@@ -7,6 +7,8 @@ const SECTIONS = [
   { key: "community", href: "/benchmarks/custom", label: "Community" },
 ] as const;
 
+const NAV_SECTIONS = [...SECTIONS, { key: "tasks", href: "/benchmarks/tasks", label: "Tasks" }] as const;
+
 /** Library, the published suites, or Community, the custom benchmarks an admin published. */
 export type BenchmarkSection = (typeof SECTIONS)[number]["key"];
 
@@ -21,13 +23,15 @@ export function sectionClass(picked: boolean) {
   );
 }
 
-/** Switches between the Library's published suites and Community Benchmarks, the
-    custom benchmarks an admin published. */
-export function BenchmarkSections({ current }: { current: BenchmarkSection }) {
+/** Keep shared filters when switching between Library and global Task Search. */
+export function BenchmarkSections({ current, search = "" }: { current: (typeof NAV_SECTIONS)[number]["key"]; search?: string }) {
+  const params = new URLSearchParams(search);
+  params.delete("dataset_id");
+  const query = params.size ? `?${params}` : "";
   return (
     <nav aria-label="Benchmark sections" className={SECTION_FRAME}>
-      {SECTIONS.map(({ key, href, label }) => (
-        <Link key={key} href={href} aria-current={current === key ? "page" : undefined} className={sectionClass(current === key)}>
+      {NAV_SECTIONS.map(({ key, href, label }) => (
+        <Link key={key} href={key === "community" ? href : href + query} aria-current={current === key ? "page" : undefined} className={sectionClass(current === key)}>
           {label}
         </Link>
       ))}

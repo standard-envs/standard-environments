@@ -356,3 +356,37 @@ it("keeps facet pickers enabled and active chip labels human-readable while a ra
   await act(async () => { resolveRanked(rankedResponse()); });
   await waitFor(() => expect(screen.getByRole("heading", { name: "Health" })).toBeInTheDocument());
 });
+
+it("opens More filters without duplicating taxonomy, chips or clearing controls", /** Exercise the cold and ranked Library states. */ async () => {
+  const response = rankedResponse();
+  response.facets.apps = { slack: 1 };
+  vi.mocked(searchV2Api.searchBenchmarks).mockResolvedValue(response);
+  mount();
+  expect(screen.queryByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/benchmarks/tasks");
+  const toggle = screen.queryByRole("button", { name: "More filters" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle!);
+  expect(screen.getAllByLabelText("Domain")).toHaveLength(1);
+  const app = screen.getByLabelText("App");
+  fireEvent.change(app, { target: { value: "slack" } });
+  fireEvent.keyDown(app, { key: "Enter" });
+  expect(new URLSearchParams(location.search).get("app_slug")).toBe("slack");
+  expect(await screen.findByRole("option", { name: "slack (1)" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Remove App slack filter" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Clear filters" })).toHaveLength(1);
+  fireEvent.click(toggle!);
+  expect(screen.queryByLabelText("App")).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove App slack filter" })).toBeVisible();
+});
+
+it("carries every filter to scoped task search outside the benchmark link", /** Check repeated keys and scope alongside the campaign action. */ async () => {
+  const query = "q=mail&app_slug=slack&app_slug=gmail&mcp=inbox&domain=finance_accounting&capability=tool_api_use"
+    + "&difficulty=medium&empirical_difficulty=hard&min_runtime_sec=0&max_runtime_sec=45";
+  window.history.replaceState(null, "", "/benchmarks?" + query);
+  mount();
+  await screen.findByRole("article");
+  expect(screen.queryByRole("button", { name: "More filters" })).toHaveAttribute("aria-expanded", "true");
+  const link = screen.getByRole("link", { name: "View 12 matching tasks" });
+  expect(link.parentElement?.closest("a")).toBeNull();
+  expect(link).toHaveAttribute("href", "/benchmarks/tasks?" + query + "&dataset_id=" + benchmark.id);
+});

@@ -5,7 +5,7 @@ import BenchmarkDetailPage from "@/app/(app)/benchmarks/[id]/page";
 import CustomBenchmarkPage from "@/app/(app)/benchmarks/custom/[id]/page";
 import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
 
-import { CATALOG_BENCHMARK_VIEWS, CUSTOM_BENCHMARK_VIEWS } from "./benchmark-views";
+import { benchmarkDetailKind, CATALOG_BENCHMARK_VIEWS, CUSTOM_BENCHMARK_VIEWS } from "./benchmark-views";
 
 type Page = (props: { params: Promise<{ id: string }>; searchParams: Promise<{ view?: string }> }) => Promise<unknown>;
 
@@ -38,4 +38,11 @@ it("lowercases uppercase benchmark route ids before passing them to detail views
   const catalog = (await BenchmarkDetailPage({ params: Promise.resolve({ id: upper }), searchParams: Promise.resolve({}) })) as ReactElement<{ datasetId: string }>;
   expect(custom.props.benchmarkId).toBe(upper.toLowerCase());
   expect(catalog.props.datasetId).toBe(upper.toLowerCase());
+});
+
+it("keeps task search outside benchmark detail hosts", /** Protect docs and viewer cleanup. */ () => {
+  expect(benchmarkDetailKind("/benchmarks/tasks")).toBeUndefined();
+  expect(benchmarkDetailKind("/benchmarks/tasks/")).toBeUndefined();
+  expect(benchmarkDetailKind("/benchmarks/b1")).toBe("library");
+  expect(benchmarkDetailKind("/benchmarks/custom/b1")).toBe("custom");
 });

@@ -238,7 +238,8 @@ guide of its own, so a reveal elsewhere opens `/tasks` with a notice. A custom b
 opens `/tasks` with a notice. A catalog benchmark's strip carries `benchmark-tabs` on `/benchmarks/<id>` and not on
 `/benchmarks`, the `/benchmarks/custom` routes or an analysis report, where a reveal opens `/benchmarks` with a notice.
 The two tab hosts share `benchmarkDetailKind` with viewer-scope cleanup. It recognizes one benchmark
-ID segment under the Library or Custom collection, excluding the collection routes and analysis reports.
+ID segment under the Library or Custom collection, excluding the collection routes, Task Search and analysis reports.
+The `benchmarks-tasks` target hosts `/benchmarks/tasks` exactly and focuses the Task Search container.
 `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
 names, as well as the hosts of the new rows (issue #1658, first slice). It and the check that every
 binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.

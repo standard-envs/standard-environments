@@ -1105,3 +1105,11 @@ for (const [key, fallback, detail, anchor, notice] of [
     expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
   });
 }
+
+it("hosts the Task search guide on its collection route", /** Check the host and its guide passage. */ () => {
+  expect(docsTargetHostsPath("benchmarks-tasks", "/benchmarks/tasks")).toBe(true);
+  expect(docsTargetHostsPath("benchmarks-tasks", "/benchmarks/b1")).toBe(false);
+  expect(docsTargetHostsPath("benchmark-tabs", "/benchmarks/tasks")).toBe(false);
+  const guide = seededGuides().find(/** Locate the Library guide. */ (row) => row.slug === "benchmarks");
+  expect(guide?.targets).toContainEqual({ key: "benchmarks-tasks", block_id: "benchmarks-task-search" });
+});

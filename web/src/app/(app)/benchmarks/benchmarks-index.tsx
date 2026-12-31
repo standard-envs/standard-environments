@@ -26,6 +26,7 @@ import {
 import { isSearchUnavailableError, type BenchmarkHit } from "@/data/search-v2-client";
 import { useRankedBenchmarkSearch } from "@/data/search-v2-hooks";
 import {
+  buildTaskSearchHref,
   hasAdvancedSearchV2Filters,
   hasAnySearchV2Filter,
   shouldUseRankedBenchmarkSearch,
@@ -112,7 +113,7 @@ function cardTaskCountLabel(
 /** Benchmarks Library page switching between live Zero browsing and ranked Search v2. */
 export function BenchmarksIndex() {
   const { identity } = useIdentity();
-  const { filters, urlState, update, updateUrlState } = useBenchmarkFilters();
+  const { filters, urlState, update, updateUrlState, search } = useBenchmarkFilters();
   const rankedMode = shouldUseRankedBenchmarkSearch(urlState);
   const advancedFilters = hasAdvancedSearchV2Filters(urlState.filters);
   const hasFilter = hasAnySearchV2Filter(urlState.filters);
@@ -300,6 +301,7 @@ export function BenchmarksIndex() {
                 key={hit.dataset_id}
                 benchmark={benchmark}
                 rankedHit={hit}
+                taskHref={hit.matching_task_count > 0 ? buildTaskSearchHref(urlState, hit.dataset_id, search) : undefined}
                 hydrated={hydrated}
                 hasTaskFilter={hasFilter}
                 onStartCampaign={setStartFor}
@@ -333,7 +335,7 @@ export function BenchmarksIndex() {
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="primary" onClick={() => setStartFor("")}>Start A Campaign</Button>
-            <BenchmarkSections current="library" />
+            <BenchmarkSections current="library" search={search} />
           </div>
         )}
 
@@ -343,6 +345,7 @@ export function BenchmarksIndex() {
           facets={displayedFacets}
           facetsLoading={displayedFacetsLoading}
           advancedFilters={urlState.filters}
+          rankedFacets={legacyActive || facetsAccessFailed ? undefined : ranked.facets}
           onUpdateUrlState={updateUrlState}
         />
         {legacyActive && facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
@@ -420,6 +423,7 @@ export function publishedLine(value: string, timeZone?: string): string {
 function BenchmarkCard({
   benchmark,
   rankedHit,
+  taskHref,
   hydrated = true,
   hasTaskFilter = false,
   onStartCampaign,
@@ -427,12 +431,14 @@ function BenchmarkCard({
 }: {
   benchmark: DatasetSummary;
   rankedHit?: BenchmarkHit;
+  taskHref?: string;
   hydrated?: boolean;
   hasTaskFilter?: boolean;
   onStartCampaign: (datasetId: string) => void;
   startHeld: boolean;
 }) {
   const license = knownLicense(benchmark.licenseExpression);
+  const canStart = hydrated && benchmark.id !== DERIVED_CORPUS_ID && !benchmark.derived;
   const heading = !hydrated ? benchmark.id : prettyBenchmarkName(benchmark);
   const empiricalBand = rankedHit?.empirical_metrics?.difficulty_band;
   const taskCountLabel = cardTaskCountLabel(benchmark, rankedHit, hasTaskFilter);
@@ -500,11 +506,18 @@ function BenchmarkCard({
 
       {descriptionNode}
       </Link>
-      {hydrated && benchmark.id !== DERIVED_CORPUS_ID && !benchmark.derived ? (
-        <div className="flex flex-wrap gap-2 border-t border-border-soft px-3 py-2 pl-4">
-          <Button type="button" size="sm" disabled={startHeld} onClick={() => onStartCampaign(benchmark.id)}>
-            Start A Campaign
-          </Button>
+      {canStart || taskHref ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border-soft px-3 py-2 pl-4">
+          {canStart ? (
+            <Button type="button" size="sm" disabled={startHeld} onClick={() => onStartCampaign(benchmark.id)}>
+              Start A Campaign
+            </Button>
+          ) : null}
+          {taskHref && rankedHit ? (
+            <Link href={taskHref} className="text-xs font-medium text-accent hover:underline">
+              View {rankedHit.matching_task_count} matching {rankedHit.matching_task_count === 1 ? "task" : "tasks"}
+            </Link>
+          ) : null}
         </div>
       ) : null}
     </Tile>

@@ -20,6 +20,7 @@ const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
  * benchmark page tab that shows it, which a reveal opens. */
 const TARGETS = [
   { key: "benchmarks", label: "Benchmark library", href: "/benchmarks", slug: "benchmarks" },
+  { key: "benchmarks-tasks", label: "Benchmark task search", href: "/benchmarks/tasks", hostExactPaths: ["/benchmarks/tasks"], slug: "benchmarks" },
   { key: "tasks", label: "Hub", href: "/tasks", slug: "tasks" },
   { key: "tasks-create-benchmark", label: "Hub: Create custom benchmark", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write" },
   { key: "tasks-build-agent", label: "Hub: Build with agent", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write", contextNotice: "Look in My benchmarks. The builder plugin must be installed and allow you to start a conversation or read a saved one." },

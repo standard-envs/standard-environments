@@ -123,6 +123,10 @@ the text and every selected axis together. A word on the parent or another
 task cannot satisfy part of that request. Apply the same rule to the
 matching-task count and the Task Search opened from it.
 
+Open Task Search at `/benchmarks/tasks`. Carry the Library query and filters
+into a matching-task link and scope it to that publication. Start a global
+task search when the reader supplies a keyword or a filter.
+
 Rank benchmarks by the strongest eligible evidence, in this order.
 
 1. Exact normalized title or basename, ignoring the organization prefix.

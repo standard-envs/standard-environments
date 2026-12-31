@@ -693,6 +693,7 @@ describe("BenchmarksPage Search v2", () => {
       "Apex Agents",
     ]));
     expect(screen.getByText("480 tasks")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View 0 matching tasks" })).toBeNull();
     expect(screen.getAllByText(/^Empirical:/)).toHaveLength(1);
     expect(search).toHaveBeenNthCalledWith(2, expect.objectContaining({ q: "finance", cursor: "page-2" }), expect.any(Object));
   });
@@ -721,6 +722,7 @@ describe("BenchmarksPage Search v2", () => {
     expect(within(card).getByRole("heading", { level: 2, name: missingId })).toBeInTheDocument();
     expect(within(card).getByRole("link", { name: new RegExp(missingId) })).toHaveAttribute("href", `/benchmarks/${missingId}`);
     expect(within(card).getByText("3 matching tasks")).toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: "View 3 matching tasks" })).toHaveAttribute("href", `/benchmarks/tasks?q=newsuite&dataset_id=${missingId}`);
     expect(within(card).getByText("3 matching of 12 tasks")).toBeInTheDocument();
     expect(within(card).queryByText(`/${missingId}`)).not.toBeInTheDocument();
     expect(within(card).queryByText(/scored runs/)).not.toBeInTheDocument();

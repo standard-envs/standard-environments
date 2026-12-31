@@ -17,5 +17,5 @@ export function benchmarkDetailKind(pathname: string): "custom" | "library" | un
   const detail = /^\/benchmarks\/(?:custom\/([^/]+)|([^/]+))\/?$/.exec(pathname);
   if (detail?.[1]) return "custom";
   const id = detail?.[2];
-  if (id && id !== "custom" && id !== "analyses") return "library";
+  if (id && id !== "custom" && id !== "analyses" && id !== "tasks") return "library";
 }
