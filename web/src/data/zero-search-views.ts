@@ -1,0 +1,98 @@
+"use client";
+
+import type { QueryRequest, QueryResultType, ReadonlyJSONValue, Zero } from "@rocicorp/zero";
+import { useEffect, useRef, useState } from "react";
+
+import type { Schema, SyncContext } from "../../../services/zero/src/schema";
+
+type Input = ReadonlyJSONValue | undefined;
+export type SearchRead = <Table extends keyof Schema["tables"] & string, In extends Input, Out extends Input, Row>(
+  request: QueryRequest<Table, In, Out, Schema, Row, SyncContext>,
+) => QueryResultType<typeof request.query> | undefined;
+
+type View = { stop: () => void; data?: unknown; failed: boolean };
+type Select<T> = (read: SearchRead, key: string) => T | undefined;
+type Answer<T> = { data?: T; failed: boolean };
+export type SearchConnection = { zero: Zero<Schema>; epoch: number };
+
+/** Keep a named view while its arguments are wanted, even when another word or page changes. */
+function searchViews<T>(zero: Zero<Schema>, select: Select<T>, publish: (key: string, answer: Answer<T>) => void) {
+  const views = new Map<string, View>();
+  let current: string | undefined;
+  let scheduled = false;
+  let reading = false;
+  /** Batch sibling listener updates after a Zero delivery. */
+  function changed() {
+    if (scheduled || reading) return;
+    scheduled = true;
+    queueMicrotask(/** Re-evaluate the latest selection after synchronous notifications settle. */ () => {
+      scheduled = false;
+      update(current);
+    });
+  }
+  /** Close retired views before accepting another event from them. */
+  function releaseUnused(wanted: Set<string>) {
+    for (const [id, view] of views) {
+      if (wanted.has(id)) continue;
+      views.delete(id);
+      view.stop();
+    }
+  }
+  /** Evaluate one selection, including any boundaries that a live ordinal page moved. */
+  function update(key?: string) {
+    current = key;
+    const wanted = new Set<string>();
+    if (key === undefined) return releaseUnused(wanted);
+    let failed = false;
+    /** Return complete rows for this exact wire request, subscribing on first use. */
+    const read: SearchRead = (request) => {
+      const id = JSON.stringify([request.query.queryName, request.args]);
+      wanted.add(id);
+      let entry = views.get(id);
+      if (!entry) {
+        const view = zero.materialize(request, { ttl: 0 });
+        const held: View = { failed: false, stop: () => view.destroy() };
+        views.set(id, held);
+        const stop = view.addListener(/** An empty complete result replaces any prior rows. */ (data, status) => {
+          if (views.get(id) !== held) return;
+          held.failed = status === "error";
+          held.data = status === "complete" ? structuredClone(data) : undefined;
+          changed();
+        });
+        held.stop = () => { stop(); view.destroy(); };
+        entry = held;
+      }
+      failed ||= entry.failed;
+      return entry.data as QueryResultType<typeof request.query> | undefined;
+    };
+    reading = true;
+    try {
+      const data = select(read, key);
+      publish(key, { data, failed });
+    } catch {
+      wanted.clear();
+      publish(key, { failed: true });
+    } finally {
+      reading = false;
+      releaseUnused(wanted);
+    }
+  }
+  return update;
+}
+
+/** Isolate each connection's subscription set and suppress answers from earlier selections. */
+export function useSearchViews<T>(connection: SearchConnection | undefined, key: string | undefined, select: Select<T>): Answer<T> {
+  const update = useRef<ReturnType<typeof searchViews<T>>>(undefined);
+  const [answer, setAnswer] = useState<Answer<T> & { connection: SearchConnection; key: string }>();
+  if (answer && (answer.connection !== connection || answer.key !== key)) setAnswer(undefined);
+  useEffect(/** Discard listeners on disable, reconnect or client replacement. */ () => {
+    if (!connection) return;
+    const run = searchViews(connection.zero, select, (key, value) => setAnswer({ connection, key, ...value }));
+    update.current = run;
+    return () => { update.current = undefined; run(); };
+  }, [connection, select]);
+  useEffect(/** Retain common requests when only the selection changed. */ () => {
+    update.current?.(key);
+  }, [connection, key, select]);
+  return answer && answer.connection === connection && answer.key === key ? answer : { failed: false };
+}

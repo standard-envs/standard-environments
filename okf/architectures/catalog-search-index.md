@@ -69,6 +69,13 @@ covers:
   - "services/api/tests/test_zero_search_codec.py"
   - "web/src/data/zero-search-codec.ts"
   - "web/src/data/zero-search-codec.test.ts"
+  - "web/src/data/zero-ranked-search.ts"
+  - "web/src/data/zero-ranked-search.test.tsx"
+  - "web/src/data/zero-search-hydration.ts"
+  - "web/src/data/zero-search-views.ts"
+  - "web/src/components/search/types.ts"
+  - "web/src/components/search/SearchMatchReasonBadge.tsx"
+  - "web/src/components/search/SearchMatchReasonBadge.test.tsx"
   - "web/src/data/__fixtures__/zero-search-golden.json"
   - "web/src/data/search-v2-url.ts"
   - "web/src/data/search-v2-url.test.ts"
@@ -915,3 +922,13 @@ Results can differ from Search v2:
   tasks that matched.
 - A query does not match a taxonomy subject by itself, though its label is searchable text.
 - Facet counts leave out run times.
+
+### Standalone ranked search hooks
+
+The hooks in `zero-ranked-search.ts` use the signed-in Zero client and request
+zero retention for their views. They rank the hits, then load cards for the
+first 50 and the first hit of the next page. Each additional page expands
+that window by 50. A task scope without words or filters uses ordinals from
+the canonical member pages and the facet mapping in `zero-search-codec.ts`.
+The hooks hide missing cards and clear results on disconnect. Both pages
+still use `search-v2-hooks.ts` pending the cutover.

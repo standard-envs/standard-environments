@@ -75,7 +75,7 @@ export interface ZeroSearchMatches {
   readonly keyed: readonly { readonly row: KeyedSearchTaskRow; readonly score: number; readonly reason: ZeroTaskReason }[];
 }
 
-const FILTER_AXES = [
+export const FILTER_AXES = [
   ["app", "appSlug", "apps"],
   ["mcp", "mcp", "mcps"],
   ["domain", "domain", "domains"],

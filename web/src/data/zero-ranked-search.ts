@@ -1,0 +1,157 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import type { SearchFacetCounts } from "@/components/search/types";
+import { useIdentity } from "@/lib/identity";
+import { useZeroConnectionWait, useZeroSlow } from "@/lib/zero-connection";
+import { useZeroReadClient } from "@/lib/zero-reads";
+import { lowerUuid, queries } from "../../../services/zero/src/queries";
+import { SEARCH_AXES } from "../../../services/zero/src/search-words";
+import { datasetCollectionFromZero } from "./datasets-zero";
+import { hasAnySearchV2Filter, type RankedUrlState } from "./search-v2-url";
+import {
+  countFacets, FILTER_AXES, matchZeroSearch, normalizeZeroSearchWords, rankBenchmarks, rankTasks,
+  type ZeroSearchRows, type ZeroTaskHit,
+} from "./zero-search-codec";
+import { benchmarkCard, readPublications, readTasks, taskCards, taskWindow } from "./zero-search-hydration";
+import { useSearchViews, type SearchRead } from "./zero-search-views";
+
+const PAGE = 50;
+type Surface = "benchmark" | "task";
+type Selection = { surface: Surface; state: RankedUrlState; scopeLimit?: number };
+
+/** A scope without search terms follows the canonical keyset, including gaps in the ordinals. */
+function scopedPage(read: SearchRead, datasetId: string, limit: number, rows: ZeroSearchRows) {
+  const open = read(queries.canonicalBenchmarks.taskCount({ datasetId, part: "open" }));
+  const keyed = read(queries.canonicalBenchmarks.taskCount({ datasetId, part: "keyed" }));
+  const hits: ZeroTaskHit[] = [];
+  let after: number | undefined;
+  while (hits.length < limit) {
+    const page = read(queries.canonicalBenchmarks.tasks({ datasetId, limit: PAGE, ...(after === undefined ? {} : { after }) }));
+    if (!page) return;
+    const last = hits.length + PAGE === limit;
+    for (const { ordinal } of page.slice(0, last ? PAGE + 1 : PAGE)) {
+      hits.push({ datasetId, ordinal, score: 0, reason: "filter" });
+    }
+    if (page.length <= PAGE || last) break;
+    after = page[PAGE - 1].ordinal;
+  }
+  if (open === undefined || keyed === undefined) return;
+  const buckets = new Map(rows.facets.filter(/** One publication's stored counts. */ row => row.datasetId === datasetId)
+    .map(/** Index by axis. */ row => [row.axis, row.vals]));
+  const facets: SearchFacetCounts = {};
+  for (const [axis, , name] of FILTER_AXES) {
+    facets[name] = Object.fromEntries((buckets.get(axis) ?? []).map(/** Use the full count before paging. */ ([value, count]) => [value, count]));
+  }
+  return { hits, facets, total: open + keyed };
+}
+
+/** Read the full authorized input before calculating ranks or facet counts. */
+function selectResults(read: SearchRead, key: string) {
+  const { surface, state, scopeLimit }: Selection = JSON.parse(key);
+  const { q, datasetId, filters } = state;
+  const globalTasks = surface === "task" && datasetId === null;
+  const axes = SEARCH_AXES.filter(/** Global task deduplication needs two additional axes. */ axis => {
+    if (axis === "shared" || axis === "superseded") return globalTasks;
+    return axis !== "runtime" || surface === "task" || filters.minRuntimeSec !== null || filters.maxRuntimeSec !== null;
+  });
+  const publications = read(queries.datasets.list({}));
+  const facets = read(queries.search.facets({ axes }));
+  const keyed = globalTasks ? read(queries.search.keyedTasks({})) : [];
+  const words = normalizeZeroSearchWords(q).map(/** One view per distinct normalized word. */ word => read(queries.search.word({ word })));
+  if (!publications || !facets || !keyed || words.some(/** Empty arrays are answers. */ rows => !rows)) return;
+  const catalog = datasetCollectionFromZero(publications);
+  if (!catalog) return;
+  const rows: ZeroSearchRows = { datasets: catalog.items, facets, keyed, words: words.flatMap(/** Combine answered views. */ rows => rows!) };
+  const scope = catalog.items.find(/** Preserve the header even for an empty result. */ dataset => dataset.id === datasetId);
+  if (surface === "task" && scopeLimit && scope) {
+    const page = scopedPage(read, scope.id, scopeLimit, rows);
+    return page && { surface, rows, scope, ...page };
+  }
+  const matches = matchZeroSearch(state, rows, surface);
+  const counts = countFacets(matches, facets);
+  if (surface === "task") {
+    const hits = rankTasks(matches);
+    return { surface, rows, scope, hits, total: hits.length, facets: counts };
+  }
+  const hits = rankBenchmarks(matches);
+  return { surface, rows, scope, hits, total: hits.length, facets: counts };
+}
+
+/** Check the UUID format when the caller supplies a scope. */
+function validScope(datasetId: string | null) {
+  return datasetId === null || lowerUuid.safeParse(datasetId).success;
+}
+
+/** Reset the window on a committed selection change and bind every read to this connection. */
+function useRankedInput(viewer: string, state: RankedUrlState, surface: Surface, enabled: boolean) {
+  const { identity } = useIdentity();
+  const zero = useZeroReadClient();
+  const { connected, epoch, wait } = useZeroConnectionWait(zero);
+  const terms = normalizeZeroSearchWords(state.q).length > 0 || hasAnySearchV2Filter(state.filters);
+  const datasetId = surface === "task" ? state.datasetId?.toLowerCase() ?? null : null;
+  const active = enabled && (terms || datasetId !== null);
+  const valid = !!viewer && viewer === identity.userId && validScope(datasetId);
+  const [attempt, retry] = useState(0);
+  const selection = JSON.stringify({ surface, state: { ...state, datasetId } });
+  const key = JSON.stringify([viewer, selection, active]);
+  const [window, setWindow] = useState({ key, limit: PAGE });
+  const limit = window.key === key ? window.limit : PAGE;
+  if (window.key !== key) setWindow({ key, limit });
+  const client = active && valid && connected ? zero : undefined;
+  const connection = useMemo(/** Reopen on retry and on each new connection. */ () =>
+    client && { zero: client, epoch, attempt, viewer },
+  [client, epoch, attempt, viewer]);
+  const request = terms ? selection : JSON.stringify({ surface, state: { ...state, datasetId }, scopeLimit: limit });
+  const input = useSearchViews(connection, request, selectResults);
+  return {
+    connection, limit, waitKey: JSON.stringify([key, attempt]), active, input, unavailable: active && (!valid || !wait || input.failed),
+    refetch: /** Retry failed views without a network fallback. */ () => retry(value => value + 1),
+    fetchNextPage: /** Expand once even if the button is clicked twice before rendering. */ () => setWindow({ key, limit: limit + PAGE }),
+  };
+}
+
+/** When cards are missing, keep paging available and defer the total until the last page. */
+function usePage<Card>(input: ReturnType<typeof useRankedInput>, failed: boolean, cards: Card[] | undefined) {
+  const { active, limit, waitKey, refetch, fetchNextPage } = input;
+  const data = input.input.data;
+  const waiting = active && !failed && !input.unavailable && !cards;
+  const slow = useZeroSlow(waiting, waitKey);
+  const isPending = waiting && !slow;
+  const hasNextPage = !!data && data.hits.length > limit;
+  const missing = data && cards && cards.length < Math.min(data.hits.length, limit);
+  return {
+    items: cards ?? [], total: missing ? (hasNextPage ? undefined : cards.length) : cards && data?.total,
+    facets: failed ? undefined : data?.facets, scope: data?.scope, hasNextPage,
+    isPending, isFetchingNextPage: isPending && limit > PAGE,
+    isUnavailable: input.unavailable || failed || !!slow, refetch, fetchNextPage,
+  };
+}
+
+/** Rank Library publications locally and hydrate only the expanded window and one lookahead. */
+export function useRankedBenchmarkSearch(viewer: string, state: RankedUrlState, enabled = true) {
+  const input = useRankedInput(viewer, state, "benchmark", enabled);
+  const data = input.input.data;
+  const hits = data?.surface === "benchmark" ? data.hits.slice(0, input.limit + 1) : undefined;
+  const key = hits && JSON.stringify([...new Set(hits.map(/** Canonical publication ID. */ hit => hit.datasetId))].sort());
+  const display = useSearchViews(input.connection, key, readPublications);
+  const datasets = new Map(data?.rows.datasets.map(/** Current catalog entries. */ row => [row.id, row]));
+  const items = display.data && hits?.slice(0, input.limit).flatMap(/** Skip a missing summary until it returns. */ hit => {
+    const card = benchmarkCard(hit, datasets.get(hit.datasetId)!, display.data?.get(hit.datasetId));
+    return card ? [card] : [];
+  });
+  return usePage(input, display.failed, items);
+}
+
+/** Search global or scoped tasks, restoring score order after the two card reads. */
+export function useRankedTaskSearch(viewer: string, state: RankedUrlState, enabled = true) {
+  const input = useRankedInput(viewer, state, "task", enabled);
+  const data = input.input.data;
+  const key = data?.surface === "task" ? taskWindow(data.hits.slice(0, input.limit + 1)) : undefined;
+  const display = useSearchViews(input.connection, key, readTasks);
+  const items = useMemo(/** Decode timing evidence once for the visible cards. */ () =>
+    display.data && data?.surface === "task" ? taskCards(data.hits.slice(0, input.limit), display.data, data.rows, state.q) : undefined,
+  [data, display.data, input.limit, state.q]);
+  return usePage(input, display.failed, items);
+}
