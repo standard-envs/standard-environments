@@ -140,7 +140,7 @@ class BenchmarkSearchFacet(Base):
         primary_key=True,
     )
     axis: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    vals: Mapped[list[list[str | int]]] = mapped_column(JSONB)
+    vals: Mapped[list[list[str | int | float]]] = mapped_column(JSONB)
 
 
 class TaskSearchKeyed(Base):

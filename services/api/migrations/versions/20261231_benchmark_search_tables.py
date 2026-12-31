@@ -127,13 +127,10 @@ _ROUTES = {
     ),
     "task_metadata_documents": _Route("task_id digest document", _VERSIONS),
     "task_search_mcps": _Route("task_id digest names", _VERSIONS),
-    "task_search_metrics": _Route(
-        f"task_id digest {_METRICS}", _VERSIONS, "audience = 'public'"
-    ),
+    "task_search_metrics": _Route(f"task_id digest {_METRICS}", _VERSIONS),
     "benchmark_search_metrics": _Route(
         f"dataset_id {_METRICS} scored_task_count total_task_count",
         _CURRENT_DATASETS,
-        "audience = 'public'",
     ),
     "task_taxonomy_assignments": _Route(
         "task_id taxonomy_version axis term_key is_primary", _TASKS

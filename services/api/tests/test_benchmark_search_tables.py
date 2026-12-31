@@ -70,8 +70,8 @@ def test_ranked_search_payloads_and_cascades_follow_source_identity() -> None:
     assert stale.c.mark_id.identity.always
 
 
-def test_dataset_text_edits_have_a_publication_stale_trigger() -> None:
-    """The metadata source of direct benchmark words must request a rebuild."""
+def _migration_ddl() -> str:
+    """Render the search migration with the PostgreSQL dialect."""
     migration = load_python_file(
         str(API_ROOT / "migrations/versions"), "20261231_benchmark_search_tables.py"
     )
@@ -81,7 +81,12 @@ def test_dataset_text_edits_have_a_publication_stale_trigger() -> None:
     )
     with Operations.context(context):
         migration.upgrade()
-    ddl = output.getvalue()
+    return output.getvalue()
+
+
+def test_dataset_text_edits_have_a_publication_stale_trigger() -> None:
+    """The metadata source of direct benchmark words must request a rebuild."""
+    ddl = _migration_ddl()
     assert re.search(
         r"AFTER UPDATE ON datasets\s+REFERENCING OLD TABLE AS old_rows "
         r"NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION "
@@ -95,3 +100,13 @@ def test_dataset_text_edits_have_a_publication_stale_trigger() -> None:
     assert (
         "SELECT dataset_id, org, description FROM new_rows" in handler.split("$$;")[0]
     )
+
+
+@pytest.mark.parametrize("table", ["task_search_metrics", "benchmark_search_metrics"])
+def test_search_metric_edits_keep_both_audiences(table: str) -> None:
+    """Signed-in runtime and band changes need the same marks as public changes."""
+    handler = _migration_ddl().split(
+        f"CREATE FUNCTION mark_benchmark_search_{table}()", 1
+    )[1]
+    body = handler.split("$$;")[0]
+    assert "WHERE audience" not in body
