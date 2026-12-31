@@ -140,7 +140,7 @@ export function AnalyzeIssues({ source, reports, canRefine = false }: { source: 
       </button>
     </h3>
     {/* On 2026-12-31, 254 open issues pushed the report below the entire list. */}
-    <div hidden={!expanded} className="max-h-[28rem] overflow-y-auto divide-y divide-border-soft border-t border-border-soft">
+    <div tabIndex={0} hidden={!expanded} className="max-h-[28rem] overflow-y-auto divide-y divide-border-soft border-t border-border-soft focus-visible:-outline-offset-2">
       <ul className="divide-y divide-border-soft">{current.map((issue) => <IssueRow key={issue.issueId} issue={issue} refinable={refinable} />)}</ul>
       {dismissed.length ? <details>
         <summary className="cursor-pointer bg-elev/30 px-4 py-2.5 text-sm font-medium text-muted">Dismissed ({dismissed.length})</summary>

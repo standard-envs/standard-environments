@@ -77,6 +77,21 @@ it("keeps issue counts visible when the reader folds the scrolling list", async 
   expect(screen.getAllByRole("button", { name: "Dismiss" })).toHaveLength(2);
 });
 
+it("tabs from the Issues heading into the scrolling list without actions or verdicts", async () => {
+  navigation.isAdmin = false;
+  navigation.canRefine = false;
+  serve(wire({ may_dismiss: false }));
+  const user = userEvent.setup();
+  render(panel());
+  const issues = await screen.findByRole("region", { name: "Issues" });
+  const toggle = within(issues).getByRole("button");
+  toggle.focus();
+  await user.tab();
+  expect(within(issues).getByRole("list").closest(".overflow-y-auto")).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(toggle).toHaveFocus();
+});
+
 it("shows what was measured on an issue", async () => {
   serve(wire({ measured: [{
     comparison_id: "c1", group_id: "g2", baseline_group_id: "g1", measure: "reward", label: "Mean reward", verdict: "improved",
