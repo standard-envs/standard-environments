@@ -1,0 +1,21 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-1347-zn-rollup-fix"
+  at: "2026-12-31T20:31:22.643964Z"
+  kind: reread
+  status: pass
+  method: "Read lines 120-220 (Run times section) against task_run_times.py (_visible_trials, _ended, _timing_metrics, _decode_run_times, task_run_times, build_bulk_task_run_times_query, bulk_task_run_times) and test_builder_run_times.py, and verified benchmark_builder_tools.py still calls task_run_times unchanged; the rest of the note was not re-read."
+  details: "Added bulk_task_run_times sharing _visible_trials, _ended, _timing_metrics, and _decode_run_times with exact parity to task_run_times."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-zn-rollup-fix"
+  at: "2026-12-31T20:31:24.102142Z"
+  kind: reread
+  status: pass
+  method: "Read lines 70-320 and re-read edited lines 240-278 against zero_search_build.py (_build) and test_zero_search_build.py; the rest of the note was not re-read."
+  details: "Documented decoupled REPEATABLE READ READ ONLY rollup planning, conditional READ COMMITTED metric writes, and mark-acknowledgement behavior."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agy/sta-1347-zn-rollup-fix"
+  at: "2026-12-31T20:31:25.540792Z"
+  kind: reread
+  status: pass
+  method: "Read lines 370-455 and re-read edited lines 385-455 against search_metrics_rollup.py (plan_search_metrics_rollup, apply_search_metrics_rollup, build_internal_ge_scores_query) and test_search_metrics_rollup.py; the rest of the ADR was not re-read."
+  details: "Documented plan/apply rollup split and single-query full-catalog snapshots, internal scores, and bulk_task_run_times."

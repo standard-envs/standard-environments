@@ -25,6 +25,7 @@ from ge_api.services.search_metrics_rollup import (
     SnapshotEvidence,
     TaskMetricRow,
     aggregate_public_snapshots,
+    apply_search_metrics_rollup,
     audience_run_keys,
     build_benchmark_metrics_delete,
     build_benchmark_metrics_upsert,
@@ -35,6 +36,7 @@ from ge_api.services.search_metrics_rollup import (
     compute_benchmark_metric,
     compute_task_metric,
     normalize_model_key,
+    plan_search_metrics_rollup,
     resolve_trial_model_key,
     rollup_search_metrics,
     select_active_snapshots,
@@ -55,13 +57,29 @@ def _compile_pg(stmt: object) -> str:
     )
 
 
-def _result(rows: Sequence[Any] = ()) -> SimpleNamespace:
-    """Build a minimal SQLAlchemy result fake supporting `.all()` and `.scalars()`."""
-    materialized = list(rows)
-    return SimpleNamespace(
-        all=lambda: materialized,
-        scalars=lambda: SimpleNamespace(all=lambda: materialized),
-    )
+class _Result:
+    """Minimal SQLAlchemy result fake supporting iteration, `.all()`, `.scalars()`."""
+
+    def __init__(self, rows: Sequence[Any] = ()) -> None:
+        """Materialize *rows* for repeated test access."""
+        self._rows = list(rows)
+
+    def __iter__(self) -> Any:
+        """Iterate directly over materialized rows."""
+        return iter(self._rows)
+
+    def all(self) -> list[Any]:
+        """Return all materialized rows."""
+        return self._rows
+
+    def scalars(self) -> SimpleNamespace:
+        """Return a scalar accessor over materialized rows."""
+        return SimpleNamespace(all=lambda: self._rows)
+
+
+def _result(rows: Sequence[Any] = ()) -> _Result:
+    """Build a minimal SQLAlchemy result fake supporting iteration and `.all()`."""
+    return _Result(rows)
 
 
 def test_public_audience_excludes_signed_in_only_and_private_trials() -> None:
@@ -79,14 +97,22 @@ def test_internal_ge_scores_query_enforces_audience_and_validity_predicates() ->
     task_id = uuid4()
     pub_sql = _compile_pg(build_internal_ge_scores_query([task_id], "public"))
     si_sql = _compile_pg(build_internal_ge_scores_query([task_id], "signed_in"))
+    bulk_pub_sql = _compile_pg(build_internal_ge_scores_query(None, "public"))
+    bulk_si_sql = _compile_pg(build_internal_ge_scores_query(None, "signed_in"))
 
-    assert "'audience:public'" in pub_sql
-    assert "'audience:signed_in'" not in pub_sql
-    assert "'bench:open'" not in pub_sql
-    for expected_key in ("'audience:public'", "'audience:signed_in'", "'bench:open'"):
-        assert expected_key in si_sql
+    for sql in (pub_sql, bulk_pub_sql):
+        assert "'audience:public'" in sql
+        assert "'audience:signed_in'" not in sql
+        assert "'bench:open'" not in sql
+    for sql in (si_sql, bulk_si_sql):
+        for expected_key in (
+            "'audience:public'",
+            "'audience:signed_in'",
+            "'bench:open'",
+        ):
+            assert expected_key in sql
 
-    for sql in (pub_sql, si_sql):
+    for sql in (pub_sql, si_sql, bulk_pub_sql, bulk_si_sql):
         assert "trial_outcomes.authoritative IS true" in sql
         assert "trial_outcomes.outcome_class = 'scored'" in sql
         assert "trial_outcomes.score_reward >= 0.0" in sql
@@ -98,6 +124,10 @@ def test_internal_ge_scores_query_enforces_audience_and_validity_predicates() ->
         assert "root_trial.agent_name NOT IN ('nop', 'oracle')" in sql
         assert "pinned_task.version >= ran.version" in sql
         assert "task_run_returns" in sql
+
+    assert "pinned_task.task_id = ANY" in si_sql
+    assert "pinned_task.task_id = ANY" not in bulk_si_sql
+    assert "scored_trials AS MATERIALIZED" in bulk_si_sql
 
 
 def test_model_key_normalization_and_provider_qualification() -> None:
@@ -695,6 +725,130 @@ async def test_rollup_search_metrics_rejects_unknown_benchmark() -> None:
             apply=False,
             benchmark="missing-bench",
         )
+
+
+async def test_plan_and_apply_full_catalog_uses_single_bulk_queries_and_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Full rollup runs single bulk queries, filters in Python, and splits writes."""
+    ds_id = uuid4()
+    t1 = uuid4()
+    out_of_scope = uuid4()
+    bulk_calls: list[tuple[list[UUID], tuple[str, ...]]] = []
+
+    async def fake_bulk_run_times(
+        _session: Any,
+        task_ids: Sequence[UUID] | None = None,
+        *,
+        run_keys: Sequence[str] | None = None,
+    ) -> dict[UUID, RunTimes]:
+        keys = tuple(run_keys or ())
+        bulk_calls.append((list(task_ids or ()), keys))
+        if "audience:signed_in" in keys:
+            return {t1: RunTimes(runs=2, median_seconds=18.0, p90_seconds=22.0)}
+        return {}
+
+    monkeypatch.setattr(rollup, "bulk_task_run_times", fake_bulk_run_times)
+    monkeypatch.setattr(
+        rollup,
+        "task_run_times",
+        AsyncMock(side_effect=AssertionError("full rollup must not call batched path")),
+    )
+
+    executed_sql: list[str] = []
+    responses = iter(
+        [
+            _result([(ds_id, t1, _DIGEST_A)]),  # member_rows
+            _result([]),  # standalone_versions
+            _result([]),  # snap_tasks
+            _result([]),  # trial_tasks
+            _result(
+                [
+                    SimpleNamespace(
+                        task_id=out_of_scope,
+                        digest=_DIGEST_B,
+                        benchmark="other",
+                        source_adapter="a",
+                        source_url="https://example.org/x.csv",
+                        source_revision="r1",
+                        imported_at=_NOW,
+                        per_model_scores={"m1": 0.9},
+                        typical_runtime_sec=10.0,
+                    )
+                ]
+            ),  # full task_public_score_snapshots
+            _result([]),  # benchmark_public_score_snapshots
+            _result([]),  # bulk internal scores (public)
+            _result(
+                [
+                    SimpleNamespace(
+                        task_id=t1,
+                        root_trial_id=uuid4(),
+                        model_provider="openai",
+                        resolved_model_name="gpt-5",
+                        model_name="gpt-5",
+                        eval_config_model_name=None,
+                        score_reward=0.75,
+                    ),
+                    SimpleNamespace(
+                        task_id=out_of_scope,
+                        root_trial_id=uuid4(),
+                        model_provider="openai",
+                        resolved_model_name="gpt-5",
+                        model_name="gpt-5",
+                        eval_config_model_name=None,
+                        score_reward=0.5,
+                    ),
+                ]
+            ),  # bulk internal scores (signed_in)
+            _result([]),  # existing task metrics
+            _result([]),  # existing benchmark metrics
+        ]
+    )
+
+    async def read_execute(stmt: Any) -> Any:
+        sql = _compile_pg(stmt)
+        executed_sql.append(sql)
+        assert not sql.startswith(("INSERT", "DELETE", "UPDATE"))
+        return next(responses)
+
+    read_session = SimpleNamespace(
+        scalars=AsyncMock(return_value=_result([ds_id])),
+        execute=AsyncMock(side_effect=read_execute),
+    )
+    plan = await plan_search_metrics_rollup(read_session, benchmark=None)  # type: ignore[arg-type]
+
+    assert plan.has_changes is True
+    assert plan.report.applied is False
+    assert [row.task_id for row in plan.task_upserts] == [t1]
+    assert [row.dataset_id for row in plan.benchmark_upserts] == [ds_id]
+    assert bulk_calls == [
+        ([t1], tuple(audience_keys(None))),
+        ([t1], tuple(account_run_keys())),
+    ]
+    # Full-catalog snapshot & score queries avoid ANY(uuid[]) filtering.
+    snap_sql = executed_sql[4]
+    assert "task_public_score_snapshots" in snap_sql
+    assert "task_public_score_snapshots.task_id = ANY" not in snap_sql
+    assert "scored_trials AS MATERIALIZED" in executed_sql[6]
+    assert "scored_trials AS MATERIALIZED" in executed_sql[7]
+
+    writes: list[str] = []
+
+    async def write_execute(stmt: Any) -> Any:
+        writes.append(_compile_pg(stmt))
+        return _result([])
+
+    write_session = SimpleNamespace(execute=AsyncMock(side_effect=write_execute))
+    applied_report = await apply_search_metrics_rollup(
+        write_session,  # type: ignore[arg-type]
+        plan,
+    )
+    assert applied_report.applied is True
+    assert plan.report.applied is False
+    assert len(writes) == 2
+    assert writes[0].startswith("INSERT INTO task_search_metrics")
+    assert writes[1].startswith("INSERT INTO benchmark_search_metrics")
 
 
 def test_cli_search_metrics_rollup_dry_run_apply_and_errors(
