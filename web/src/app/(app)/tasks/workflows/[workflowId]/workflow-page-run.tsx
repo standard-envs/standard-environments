@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
-import { RefinementLogs } from "@/components/refinement-logs";
+import { useRefinementLogs } from "@/components/refinement-logs";
 import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
@@ -70,68 +70,93 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
   const costs = formatWorkflowRunCostParts(run);
   if (formatWorkflowGatewayCost(run.gateway_cost) !== null) costs[0] = `gateway ${costs[0]}`;
   const duration = formatWorkflowRunDuration(run);
+  const logs = useRefinementLogs(
+    run.workflow_id,
+    { lane: record?.lane ?? run.lane, run: record?.folder ?? run.folder },
+    {
+      enabled: owned && Boolean(record) && !disabled,
+      resetKey: JSON.stringify([userId, run.workflow_id, record?.lane ?? null, record?.folder ?? null]),
+    },
+  );
   /** The owner's button on one round, where the round's record offers it. */
   const retry = (round: RefinementRound) =>
     owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} disabled={disabled} /> : null;
   return (
-    <li aria-label={run.name} className="space-y-1 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <li aria-label={run.name} className="space-y-2.5 py-3.5">
+      <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            {run.ended_at !== null ? (
-              <time className="font-mono text-[11px] text-muted" dateTime={run.ended_at}>
-                {new Intl.DateTimeFormat("en-US", {
-                  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-                  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                }).format(new Date(run.ended_at))}
-              </time>
-            ) : (
-              <span className="font-mono text-[11px] text-muted">{formatViewerDate(run.started_at)}</span>
-            )}
+            <Link
+              className="min-w-0 break-words text-[13.5px] font-semibold leading-snug text-text transition-colors hover:text-accent hover:underline"
+              href={workflowRunHref(run.workflow_id, run.run_id)}
+            >
+              {run.name}
+            </Link>
             {run.ended_at === null ? <Chip tone="accent">running</Chip> : null}
             {record ? (
               <RunStatus record={record} round={newest} laneOff={lane?.on === false} isNext={lane?.nextRun === run.folder} linked={linked} />
             ) : null}
             {record ? <BatchChip launch={record} /> : null}
           </div>
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <Link className="min-w-0 break-words text-[12.5px] font-medium text-accent hover:underline" href={workflowRunHref(run.workflow_id, run.run_id)}>
-              {run.name}
-            </Link>
-            {record && record.traceFiles > 0 ? <span className="font-mono text-[10.5px] text-faint">{counted(record.traceFiles, "trace file")}</span> : null}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums text-[11px] text-faint">
+            {run.ended_at !== null ? (
+              <time dateTime={run.ended_at}>
+                {new Intl.DateTimeFormat("en-US", {
+                  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+                  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                }).format(new Date(run.ended_at))}
+              </time>
+            ) : (
+              <span>{formatViewerDate(run.started_at)}</span>
+            )}
+            {record && record.traceFiles > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{counted(record.traceFiles, "trace file")}</span>
+              </>
+            ) : null}
           </div>
         </div>
         {owned && run.ended_at === null ? (
-          <span>
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end [&_button]:h-8">
             <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} disabled={disabled} />
-          </span>
-        ) : null}
-        {owned && records && run.ended_at !== null ? (
-          <RunActions userId={userId} run={run} record={record} disabled={disabled} />
+            {logs.trigger}
+          </div>
+        ) : owned && records && run.ended_at !== null ? (
+          <RunActions userId={userId} run={run} record={record} disabled={disabled} layout="grid" trailing={logs.trigger} />
+        ) : logs.trigger ? (
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end">
+            {logs.trigger}
+          </div>
         ) : null}
       </div>
-      <p className="min-w-0 break-words font-mono text-[10.5px] text-faint">
-        {duration !== null ? `${duration} · ` : ""}
-        {counted(run.session_count, "session")}
-        {run.total_tokens !== null ? ` · ${run.total_tokens.toLocaleString()} tokens` : ""}
-        {costs.map((part) => ` · ${part}`).join("")}
-      </p>
-      <details className="text-[11px]">
-        <summary className="cursor-pointer text-accent">Usage</summary>
-        <p className="min-w-0 break-words font-mono text-[10.5px] text-faint">
-          {formatViewerTimestamp(run.ended_at ?? run.started_at)}
-          {run.ended_at === null ? ` · updated ${formatViewerTimestamp(run.last_event_at)}` : ""}
-        </p>
-      </details>
-      {owned && record && !disabled ? (
-        <RefinementLogs
-          key={JSON.stringify([userId, run.workflow_id, record.lane, record.folder])}
-          workflowId={run.workflow_id}
-          selector={{ lane: record.lane, run: record.folder }}
-        />
-      ) : null}
+      <div className="rounded-[var(--radius)] border border-border-soft/70 bg-elev/35 px-3 py-1.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <p className="min-w-0 break-words font-mono tabular-nums text-[11px] text-muted">
+            {duration !== null ? `${duration} · ` : ""}
+            {counted(run.session_count, "session")}
+            {run.total_tokens !== null ? ` · ${run.total_tokens.toLocaleString()} tokens` : ""}
+            {costs.map((part) => ` · ${part}`).join("")}
+          </p>
+          <details className="min-w-0 text-[11px] open:w-full">
+            <summary className="cursor-pointer select-none font-sans text-faint transition-colors hover:text-text">
+              Usage
+            </summary>
+            <p className="mt-1 min-w-0 break-words border-t border-border-soft/60 pt-1 font-mono tabular-nums text-[10.5px] text-faint">
+              {formatViewerTimestamp(run.ended_at ?? run.started_at)}
+              {run.ended_at === null ? ` · updated ${formatViewerTimestamp(run.last_event_at)}` : ""}
+            </p>
+          </details>
+        </div>
+      </div>
+      {logs.panel}
       {unsent ? (
-        <p role={reportSent ? "status" : undefined} className={`flex flex-wrap items-center gap-2 text-[11px] ${reportSent ? "text-ok" : "text-muted"}`}>
+        <p
+          role={reportSent ? "status" : undefined}
+          className={`flex flex-wrap items-center gap-2 rounded-[var(--radius)] border px-3 py-1.5 text-[11.5px] [&_button]:h-8 ${
+            reportSent ? "border-ok/40 bg-ok-dim text-ok" : "border-border-soft bg-elev/40 text-muted"
+          }`}
+        >
           {reportSent ? "End report sent" : "End report missing"}
           {owned && !reportSent ? (
             <EndRun
@@ -150,13 +175,19 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
       {record?.waiting ? (
         <RefusalLine reason={record.waiting} linked={linked} owned={owned} workflowId={run.workflow_id} lane={run.lane} said={refusalStands(record) && lane?.on !== false} />
       ) : null}
-      {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
+      {record?.board ? (
+        <p className="rounded-[var(--radius)] border border-err/40 bg-err-dim px-3 py-1.5 text-[11.5px] text-err">
+          {record.board}
+        </p>
+      ) : null}
       {outcomes ? <Grades outcomes={outcomes} /> : null}
       {newest ? <WorkflowRound round={newest} linked={linked}><PlanLink workflowId={run.workflow_id} round={newest} />{retry(newest)}</WorkflowRound> : null}
       {earlier.length > 0 ? (
         <details className="text-[11px]">
-          <summary className="cursor-pointer text-muted">{counted(earlier.length, "earlier round")}</summary>
-          <div className="mt-1 space-y-2">
+          <summary className="cursor-pointer select-none text-muted transition-colors hover:text-text">
+            {counted(earlier.length, "earlier round")}
+          </summary>
+          <div className="mt-1.5 space-y-2">
             {earlier.map((round) => (
               <WorkflowRound key={round.id} round={round} linked={linked} withStatus>
                 <PlanLink workflowId={run.workflow_id} round={round} />
@@ -177,7 +208,9 @@ function PlanLink({ workflowId, round }: { workflowId: string; round: Refinement
   if (!step || step.status === "waiting") return null;
   return (
     <div>
-      <Link className="button-secondary" href={workflowRoundHref(workflowId, round.id)}>Open the plan</Link>
+      <Link className="button-secondary h-8 whitespace-nowrap" href={workflowRoundHref(workflowId, round.id)}>
+        Open the plan
+      </Link>
     </div>
   );
 }
@@ -247,10 +280,14 @@ function RefusalLine({ reason, linked, owned, workflowId, lane, said }: {
   const when = reason.lastAttempt;
   if (said && !when && !(owned && repository)) return null;
   return (
-    <p className={`flex flex-wrap items-center gap-2 text-[11px] ${repository ? "text-warn" : "text-muted"}`}>
+    <p
+      className={`flex flex-wrap items-center gap-2 rounded-[var(--radius)] border px-3 py-1.5 text-[11.5px] ${
+        repository ? "border-warn/40 bg-warn-dim text-warn" : "border-border-soft bg-elev/40 text-muted"
+      }`}
+    >
       {said ? null : <CreditRefusalText text={reasonText(reason, linked)} />}
-      {when ? <span className="font-mono text-[10.5px]">{formatRelative(when)}</span> : null}
-      {owned && repository ? <Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>Target</Link> : null}
+      {when ? <span className="font-mono tabular-nums text-[10.5px]">{formatRelative(when)}</span> : null}
+      {owned && repository ? <Link className="font-medium text-text underline hover:text-accent" href={workflowSettingsHref(workflowId, lane)}>Target</Link> : null}
     </p>
   );
 }
@@ -264,26 +301,32 @@ function Grades({ outcomes }: { outcomes: RefinementOutcomes }) {
   const [merged, ...others] = GRADES;
   return (
     <details className="text-[11px]">
-      <summary className="cursor-pointer text-muted">{counts.length > 0 ? counts.join(" · ") : counted(0, "graded event")}</summary>
-      <div className="overflow-x-auto">
-        <table className="mt-1 whitespace-nowrap text-left [&_td]:pr-3 [&_th]:pr-3 [&_th]:font-medium">
-          <thead>
+      <summary className="cursor-pointer select-none font-mono tabular-nums text-muted transition-colors hover:text-text">
+        {counts.length > 0 ? counts.join(" · ") : counted(0, "graded event")}
+      </summary>
+      <div className="mt-2 overflow-x-auto rounded-[var(--radius)] border border-border-soft bg-elev/30">
+        <table className="w-full whitespace-nowrap text-left text-[11px]">
+          <thead className="border-b border-border-soft bg-elev/70 text-[11px] text-muted">
             <tr>
-              <th>Seat</th>
-              <th>Model</th>
-              <th>{merged[3]}</th>
-              <th>Rounds on them</th>
-              {others.map(([op, , , column]) => <th key={op}>{column}</th>)}
+              <th className="px-2.5 py-1.5 font-medium">Seat</th>
+              <th className="px-2.5 py-1.5 font-medium">Model</th>
+              <th className="px-2.5 py-1.5 text-right font-medium">{merged[3]}</th>
+              <th className="px-2.5 py-1.5 text-right font-medium">Rounds on them</th>
+              {others.map(([op, , , column]) => (
+                <th key={op} className="px-2.5 py-1.5 text-right font-medium">{column}</th>
+              ))}
             </tr>
           </thead>
-          <tbody className="text-muted">
+          <tbody className="divide-y divide-border-soft/60 text-muted">
             {outcomes.seats.map((seat) => (
               <tr key={seat.seat}>
-                <td>{seat.seat}</td>
-                <td>{seat.models.join(", ") || "—"}</td>
-                <td>{seat[merged[0]]}</td>
-                <td>{seat.pr_rounds}</td>
-                {others.map(([op]) => <td key={op}>{seat[op]}</td>)}
+                <td className="px-2.5 py-1.5 font-medium text-text">{seat.seat}</td>
+                <td className="px-2.5 py-1.5 font-mono text-[10.5px]">{seat.models.join(", ") || "—"}</td>
+                <td className="px-2.5 py-1.5 text-right font-mono tabular-nums">{seat[merged[0]]}</td>
+                <td className="px-2.5 py-1.5 text-right font-mono tabular-nums">{seat.pr_rounds}</td>
+                {others.map(([op]) => (
+                  <td key={op} className="px-2.5 py-1.5 text-right font-mono tabular-nums">{seat[op]}</td>
+                ))}
               </tr>
             ))}
           </tbody>

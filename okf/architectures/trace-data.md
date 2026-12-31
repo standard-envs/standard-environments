@@ -1469,10 +1469,11 @@ uses the lane and run folder. The run hides Logs while the lane is being deleted
 Shared readers have no Logs control. Opening Logs, Refresh and Retry each request
 one snapshot. Live notices do not refresh it. Closing discards it.
 
-On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays a short
-local `run.ended_at` in a `<time>` element; an open run shows its start date and `running`
-chip. The linked name and positive trace-file count appear on the next line, followed by a
-visible summary line showing the run length (`ended_at - started_at`, or `last_event_at - started_at`
+On level 3 (`workflow-page-run.tsx`), each row leads with the linked run name and inline
+status chips (`running` on an open run, or `RunStatus` and `BatchChip` when refinement
+records exist), followed on the next line by a short local `run.ended_at` in a `<time>`
+element (or the start date when open) and any positive trace-file count, then a visible
+summary strip showing the run length (`ended_at - started_at`, or `last_event_at - started_at`
 when open, via `formatWorkflowRunDuration` / `formatDuration`; omitted when invalid or negative),
 session count, available token count, and available gateway and estimated costs (showing
 `(<priced> of <total> sessions priced)` via `formatWorkflowEstimatedCost` when

@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-2036-restyle-refinement-run-rows"
+  at: "2026-12-31T06:46:42.789902Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/trace-data.md:1465-1510 against edited workflow-page-run.tsx, workflow-run-actions.tsx, workflow-run-agent.tsx, refinement-logs.tsx, custom-refinements.tsx, and workflow-round.tsx; remaining sections of trace-data.md were not re-read."
+  details: "Updated level-3 workflow-page-run.tsx row line order (title and inline chips on line 1, short local timestamp and trace count on line 2, metrics strip below) for STA-2036 restyle."

@@ -69,3 +69,18 @@ it("ignores a delayed response after closing and reopening", { timeout: 900 }, a
   expect(screen.getByText("No logs recorded yet.")).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it("renders the expanded terminal panel on bg-screen with a header bar holding Refresh", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(empty)));
+  render(<RefinementLogs workflowId={workflowId} selector={selector} />);
+  const toggle = screen.getByRole("button", { name: "Logs" });
+  expect(toggle).toHaveClass("button-secondary", "h-8");
+  fireEvent.click(toggle);
+  expect(await screen.findByText("No logs recorded yet.")).toBeVisible();
+  const panel = screen.getByRole("region", { name: "Refinement logs" });
+  expect(panel).toHaveClass("bg-screen");
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  expect(refresh).toHaveClass("h-7");
+  expect(refresh.parentElement).toHaveTextContent("Refinement logs");
+  expect(panel.querySelector(".max-h-96.overflow-y-auto")).not.toBeNull();
+});

@@ -57,7 +57,7 @@ export function GroupHeader({ workflowId, group, lanes }: {
   if (noMembers && !(requested && group.missing.length > 0)) {
     return (
       <p className="text-[11.5px] text-muted">
-        <span className="font-medium text-ink">Group {group.number}</span>
+        <span className="font-medium text-text">Group {group.number}</span>
         {grouped ? " · gathering from each lane's next run" : " · no lane is grouped"}
       </p>
     );
@@ -107,7 +107,7 @@ export function GroupHeader({ workflowId, group, lanes }: {
   }
   return (
     <p className="break-words text-[11.5px] text-muted">
-      <span className="font-medium text-ink">Group {group.number}</span>
+      <span className="font-medium text-text">Group {group.number}</span>
       {parts.map((part) => (
         <Fragment key={part.key}> · {part.node}</Fragment>
       ))}

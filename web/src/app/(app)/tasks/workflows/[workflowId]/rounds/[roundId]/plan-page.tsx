@@ -173,7 +173,7 @@ function RoundDetails({
   return (
     <section aria-label="Round details" className="surface-card space-y-1.5 px-4 py-2.5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        {data.title && <h2 className="break-words text-sm font-semibold text-ink">{data.title}</h2>}
+        {data.title && <h2 className="break-words text-sm font-semibold text-text">{data.title}</h2>}
         {hasMeta && (
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-muted">
             {data.number !== undefined && <span className="section-label">Round {data.number}</span>}
@@ -184,14 +184,14 @@ function RoundDetails({
           </p>
         )}
       </div>
-      {data.goal && <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">{data.goal}</p>}
+      {data.goal && <p className="whitespace-pre-wrap break-words text-[12.5px] text-text">{data.goal}</p>}
       {!hasVersions && data.planVersionSummary && (
         <p className="text-[12.5px] text-warn">{data.planVersionSummary}</p>
       )}
       {data.approved === null && <RoundSteps stages={data.stages} />}
       {hasDetails && (
         <details className="text-[11px]">
-          <summary className="cursor-pointer font-medium text-accent hover:text-ink">
+          <summary className="cursor-pointer font-medium text-accent hover:text-text">
             Round details &amp; index
           </summary>
           <div className="mt-2 space-y-2">

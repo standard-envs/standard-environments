@@ -539,7 +539,7 @@ export function YourModelsRow({
                   <span>{model.efforts.length ? `${model.value} (${model.efforts.join(", ")})` : model.value}</span>
                   <button
                     type="button"
-                    className="text-muted hover:text-ink"
+                    className="text-muted hover:text-text"
                     aria-label={removeLabel}
                     title={removeLabel}
                     disabled={saving}
