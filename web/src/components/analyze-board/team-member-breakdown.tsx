@@ -5,21 +5,38 @@ import { SEAT_TASK_MEASURES, type ActorMeasureGroup, type SeatTaskValues, type T
 import { displayModelName } from "@/lib/self-hosted";
 import type { Model } from "./board-model";
 import { ChoiceCard, useCardChoice } from "./card-choices";
-import { ActorFacts, MetricGroup, workflowSelect, workflowValue } from "./team-actor-metrics";
+import { ActorFacts, MetricGroup, SeatScoreCell, workflowSelect, workflowValue } from "./team-actor-metrics";
+
+/** Extract one task's seat-score rollup fields from sparse seat-task vectors. */
+function taskSeatScoreFields(values: SeatTaskValues, index: number) {
+  const cov = values.seat_score;
+  return {
+    seat_score_mean: values.mean.seat_score?.[index] ?? null,
+    seat_scored_count: cov?.scored[index] ?? (values.mean.seat_score?.[index] != null ? (values.n[index] ?? 1) : 0),
+    seat_used_ungraded_count: cov?.used_ungraded[index] ?? 0,
+    seat_not_used_count: cov?.not_used[index] ?? 0,
+    seat_unknown_count: cov?.unknown[index] ?? 0,
+    seat_conflict_count: cov?.conflict[index] ?? 0,
+  };
+}
 
 /** Drill into a seat's recorded task means using the stored positions of its sparse vectors. */
 function SeatTasks({ tasks, values, name }: { tasks: string[]; values: SeatTaskValues; name: (task: string) => string }) {
-  const columns = Object.entries(SEAT_TASK_MEASURES).filter(([key]) => values.mean[key]?.some((value) => value != null));
+  const hasSeatScore = Boolean(values.seat_score) || Boolean(values.mean.seat_score?.some((value) => value != null));
+  const columns = Object.entries(SEAT_TASK_MEASURES).filter(([key]) =>
+    key !== "seat_score" && values.mean[key]?.some((value) => value != null));
   return <details className="space-y-2 rounded border border-border-soft px-3 py-2">
     <summary className="cursor-pointer text-sm text-accent">By task</summary>
     <div className="overflow-auto"><table aria-label="Seat measures by task" className="w-full whitespace-nowrap text-left text-sm [&_td]:p-2 [&_th]:p-2">
       <thead className="text-muted"><tr><th scope="col">Task</th><th scope="col">Attempts</th>
+        {hasSeatScore && <th scope="col">Seat score</th>}
         {columns.map(([key, [label]]) => <th key={key} scope="col">Mean {label.toLowerCase()}</th>)}
       </tr></thead>
       <tbody>{values.n.map((n, index) => {
         const task = tasks[values.task_indices ? values.task_indices[index] : index];
         return task === undefined || n == null ? null : <tr key={task} className="border-t border-border-soft">
           <th scope="row">{name(task)}</th><td>{n}</td>
+          {hasSeatScore && <td><SeatScoreCell fields={taskSeatScoreFields(values, index)} /></td>}
           {columns.map(([key, [, unit]]) => <td key={key}>{workflowValue(unit, values.mean[key]?.[index])}</td>)}
         </tr>;
       })}</tbody>
@@ -125,6 +142,9 @@ function BreakdownFigures({ row, seatStep, step, steps }: {
   const seatMeasures = step ? seatStep : row;
   return <div className="space-y-3">
     {row && <SeatRuntime row={row} />}
+    {row && !step && <div aria-label="Seat score" className="flex flex-wrap items-center gap-2 text-sm">
+      <b>Seat score</b> <SeatScoreCell fields={row} />
+    </div>}
     <MetricGroup group={group} choose={choose} />
     {row && seatMeasures && <ActorFacts row={seatMeasures} group={group} />}
     {row && !seatMeasures && <p role="status" className="text-sm text-muted">No recorded seat measures for this step.</p>}

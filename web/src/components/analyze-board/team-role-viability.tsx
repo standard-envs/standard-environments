@@ -3,7 +3,7 @@ import { MATCH_MEASURES, type ActorMeasureGroup, type TeamAppearance, type TeamM
 import { displayModelName } from "@/lib/self-hosted";
 import { ChoiceCard, useCardChoice } from "./card-choices";
 import { harnessesDiffer, type Model } from "./board-model";
-import { MetricGroup, measureColumns, workflowSelect, workflowValue } from "./team-actor-metrics";
+import { MetricGroup, SeatScoreCell, measureColumns, workflowSelect, workflowValue } from "./team-actor-metrics";
 
 const FACETS = { role: "Role", cli: "Harness", model: "Model", reasoning: "Reasoning" } as const;
 type Runtime = Pick<TeamAppearance, keyof typeof FACETS | "labels">;
@@ -47,13 +47,13 @@ function Appearances({ rows }: { rows: TeamAppearance[] }) {
     {rows.length ? <div className="overflow-auto">
       <table aria-label="All Appearances" className="w-full whitespace-nowrap text-left text-sm [&_td]:p-2 [&_th]:p-2">
         <thead className="text-muted"><tr>
-          {["Role", "Labels", "Model", "Reasoning", "Harness", "Lineups", "Seat instances", ...columns.map((column) => column.label)].map((label) =>
+          {["Role", "Labels", "Model", "Reasoning", "Harness", "Lineups", "Seat instances", "Seat score", ...columns.map((column) => column.label)].map((label) =>
             <th key={label} scope="col">{label}</th>)}
         </tr></thead>
         <tbody>{rows.map((row) => <tr key={JSON.stringify([row.role, row.labels, row.model, row.reasoning, row.cli])} className="border-t border-border-soft">
           <th scope="row">{row.role || "–"}</th><td>{Object.entries(row.labels ?? {}).map(([key, value]) => `${key}: ${value}`).join(" · ") || "–"}</td>
           <td>{displayModelName(row.model) || "–"}</td><td>{row.reasoning || "–"}</td><td>{row.cli || "–"}</td>
-          <td>{row.lineups}</td><td>{row.seat_instances}</td>
+          <td>{row.lineups}</td><td>{row.seat_instances}</td><td><SeatScoreCell fields={row} /></td>
           {columns.map(({ label, value }) => <td key={label} className="font-mono">{value(row)}</td>)}
         </tr>)}</tbody>
       </table>

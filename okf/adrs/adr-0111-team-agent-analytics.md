@@ -16,8 +16,10 @@ sources:
   - "services/api/src/ge_api/services/analyze_queries.py"
   - "services/api/src/ge_api/services/analyze_team.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/services/seat_grade_resolution.py"
   - "services/api/tests/test_analyze_team_parts.py"
   - "services/api/tests/test_analyze_team_document.py"
+  - "services/api/tests/test_seat_grade_resolution.py"
   - "services/api/src/ge_api/services/actor_parts.py"
   - "services/api/src/ge_api/services/team_hub.py"
 related:
@@ -98,6 +100,15 @@ they were.
      [one ranking per configuration](../architectures/analyze-board.md#stored-as-parts).
    - The join is on `trial_outcomes.root_trial_id`, because a Replace regrade keeps its seats on the run it
      regrades ([ADR-0067](adr-0067-run-facts-and-grade-facts.md)).
+   - Individual seat scores in `["team_seats"]`, `["team_seat_tasks"]` and `["team_roles"]` join
+     `trial_seat_grade_reports` and `trial_seat_grades` strictly on the counted `trial_outcomes.trial_id`
+     (never `root_trial_id` and never non-counted Append grades), combined with root
+     `trial_team_members.activity_state` under the shared precedence in `seat_grade_resolution.py`.
+     An inactive seat (`activity_state = 'not_used'`) never enters `seat_score_mean` and renders `not used`
+     only when every counted instance is `not_used`; `used` + finite `ok` score counts once (including `0.0`);
+     `used` + `grader_not_used = true` counts as `seat_conflict_count` and renders `—` (`Ungraded`);
+     omitted, `unknown`/null activity or non-`ok` reports render `—` (`Ungraded`). Neither individual rankings
+     nor step-level seat scores are added.
    - Their digest is `first_view.team_later`. `first_view.later` keeps its meaning, so a page from an older
      release still matches it.
    - In `["team_roles"]`, each retained configuration counts toward lineup coverage.

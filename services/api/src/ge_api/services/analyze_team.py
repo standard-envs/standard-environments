@@ -48,6 +48,14 @@ SEAT_TASK_MEASURES: tuple[tuple[str, int], ...] = (
     ("ttft_p50_ms", 2),
     ("tool_calls", 2),
     ("assigned_rate", 4),
+    ("seat_score", 6),
+)
+_SEAT_SCORE_COUNT_KEYS: tuple[tuple[str, str], ...] = (
+    ("scored", "seat_scored_count"),
+    ("used_ungraded", "seat_used_ungraded_count"),
+    ("not_used", "seat_not_used_count"),
+    ("unknown", "seat_unknown_count"),
+    ("conflict", "seat_conflict_count"),
 )
 
 
@@ -312,6 +320,17 @@ def _actor_fields(
     }
 
 
+def _seat_score_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract optional individual seat-score mean and coverage counts from a row."""
+    keys = ("seat_score_mean", *(col for _, col in _SEAT_SCORE_COUNT_KEYS))
+    if not any(key in row for key in keys):
+        return {}
+    return {
+        "seat_score_mean": _num(row.get("seat_score_mean"), 6),
+        **{col: _int(row.get(col)) for _, col in _SEAT_SCORE_COUNT_KEYS},
+    }
+
+
 def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
     """Format direct metrics shared by seats and roles."""
     seat_trials = _int(row.get("seat_trials"))
@@ -327,6 +346,7 @@ def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
         "n_steps_mean": _num(row.get("n_steps_mean"), 2),
         "assignment_count_mean": _num(row.get("assignment_count_mean"), 3),
         "team_reward_mean": _num(row.get("team_reward_mean"), 6),
+        **_seat_score_metrics(row),
         **_actor_fields(row, scored),
     }
 
@@ -692,13 +712,21 @@ def build_team_seat_tasks(
                 for vals in ([_num(x, d) for x in (row.get(f"{m}_arr") or ())],)
                 if any(v is not None for v in vals)
             }
-            seats_out[seat] = {
+            seat_entry: dict[str, Any] = {
                 "task_indices": [pos[str(t)] for t in (row.get("tasks") or ())],
                 "mean": means,
                 "n": [
                     c if (c := _int(v)) > 0 else None for v in (row.get("n_arr") or ())
                 ],
             }
+            if any(f"{col}_arr" in row for _, col in _SEAT_SCORE_COUNT_KEYS):
+                seat_counts = {
+                    short: [_int(v) for v in (row.get(f"{col}_arr") or ())]
+                    for short, col in _SEAT_SCORE_COUNT_KEYS
+                }
+                if any(any(vals) for vals in seat_counts.values()):
+                    seat_entry["seat_score"] = seat_counts
+            seats_out[seat] = seat_entry
         parts.append({"config": cfg, "tasks": tasks, "seats": seats_out})
     return parts
 

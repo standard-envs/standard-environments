@@ -35,8 +35,10 @@ covers:
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_team.py"
+  - "services/api/src/ge_api/services/seat_grade_resolution.py"
   - "services/api/tests/test_analyze_team_parts.py"
   - "services/api/tests/test_analyze_team_document.py"
+  - "services/api/tests/test_seat_grade_resolution.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
@@ -2201,9 +2203,18 @@ reads it yet.
   metrics once per root trial, even when overlapping configurations retain different
   seats. Role and seat rollups use the same rules for `drifted`, cost coverage and TTFT.
   The `["team_roles"]` part holds these appearances and contributes to `first_view.team_later`.
+  `TEAM_SEATS`, `TEAM_ROLES` and `TEAM_SEAT_TASKS` also left-join `trial_seat_grade_reports`
+  on the counted `o.trial_id` (only for `outcome_class = 'scored'`) and `trial_seat_grades`
+  on `(grade_trial_id, seat_name)` when `sgr.status = 'ok'`, never reading `sgr.detail`.
+  Together with root `tm.activity_state`, each counted scored trial falls into one of five
+  counts (`seat_scored_count`, `seat_used_ungraded_count`, `seat_not_used_count`,
+  `seat_unknown_count`, `seat_conflict_count`) matching `seat_grade_resolution.py`, while
+  `seat_score_mean` averages only `used` + finite `ok` scores (preserving `0.0`);
+  `["team_seat_tasks"]` stores aligned `mean.seat_score` and `seat_score` count vectors
+  alongside `task_indices` and aliases hidden task keys identically.
   For Standard and Model groups on benchmarks and datasets, the startup pass requests
-  a rebuild when a board has a `["team_seats"]` part and lacks either the `["team_roles"]`
-  part or the `team_comparisons` marker in `["board"]`.
+  a rebuild when a board has a `["team_seats"]` part and lacks `["team_roles"]`,
+  `team_comparisons` or `team_seat_scores` in `["board"]`.
 
 On Standard and Model boards for benchmarks and datasets, `["team_roles"]` keeps
 `appearances` separate from `matched_substitutions` (STA-1840-B). For a match, both
@@ -2802,7 +2813,10 @@ changed seat when the pair matches. Other pairs compare their displayed seat run
 The comparison picker offers a pair for each stored matched substitution whose lineups are on the board.
 
 By Role / Seat Viability filters the stored `team_roles.appearances` rows without regrouping
-their statistics. With filters set, a matched pair appears when the changed seat in either lineup
+their statistics. Each appearance row displays its individual `Seat score` cell via
+`classifySeatScoreAggregate` (`not used` only when all counted instances are `not_used`,
+numeric `seat_score_mean` including `0.00` with graded/mixed coverage when scored, and
+`—` with accessible `Ungraded` otherwise), with no individual ranking. With filters set, a matched pair appears when the changed seat in either lineup
 matches every filter. Matched Substitutions shows the server's per-measure shared task counts,
 both team values and their delta. Role and seat team rewards are labeled as team outcomes.
 Seat failure rate is startup failures, errors and timeouts divided by stored seat trial count.
@@ -2811,6 +2825,8 @@ read, search and run shares and read-to-edit ratio. Team Comparison uses the sam
 comparison for its shell-derived rankings and keeps the lineup ordering in Tool mix when harnesses differ.
 
 Member Breakdown draws seat rollups, optional named tool-call summaries for skills and MCP,
+individual `Seat score` summary and per-task cells using the same precedence (omitted on step
+selections so whole-trial seat scores are never attributed to steps),
 and per-task means from `team_seat_tasks`. Sparse task indices select the task keys for each
 seat's vectors. Older dense vectors use the task positions directly. An independent Step
 selector shows stored rollups when the board is multi-step and the selected configuration or

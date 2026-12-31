@@ -648,10 +648,30 @@ _TASK_ARR_COLS = (
     "ttft_p50_ms",
     "tool_calls",
     "assigned_rate",
+    "seat_score",
+    "seat_scored_count",
+    "seat_used_ungraded_count",
+    "seat_not_used_count",
+    "seat_unknown_count",
+    "seat_conflict_count",
 )
 _TASK_ARR_SQL = ",\n       ".join(
     f'array_agg({c} ORDER BY task COLLATE "C") AS {c}_arr' for c in _TASK_ARR_COLS
 )
+#: Two-valued NULL-safe predicates matching `seat_grade_resolution.py` precedence.
+_SG_OK = "COALESCE(sgr.status = 'ok', false)"
+_SG_FINITE = (
+    "COALESCE(sg.score > '-Infinity'::float8 AND sg.score < 'Infinity'::float8, false)"
+)
+_SG_USED = "COALESCE(tm.activity_state = 'used', false)"
+_SG_NOT_USED = "COALESCE(tm.activity_state = 'not_used', false)"
+_SG_SCORED = (
+    f"({_SG_USED} AND {_SG_OK} AND NOT COALESCE(sg.grader_not_used, false)"
+    f" AND {_SG_FINITE})"
+)
+_SG_CONFLICT = f"({_SG_USED} AND {_SG_OK} AND COALESCE(sg.grader_not_used, false))"
+_SG_USED_UNGRADED = f"({_SG_USED} AND NOT {_SG_SCORED} AND NOT {_SG_CONFLICT})"
+_SG_UNKNOWN = f"(NOT {_SG_USED} AND NOT {_SG_NOT_USED})"
 _ERR_COV = _doc_metric("tool_errors", "covered")
 _KNOWN_DOC = _doc_metric("known_cost_usd")
 _MCP_USED = _doc_metric("mcp_servers_used")
@@ -750,8 +770,8 @@ def _actor_metrics(*, step: bool) -> str:
 """
 
 
-#: Shared seat-metric aggregates over `trial_team_members` (`tm`) and
-#: `trial_actor_metric_projections` (`am`); never selects startup_error or trace paths.
+#: Shared seat-metric aggregates over `trial_team_members` (`tm`),
+#: `trial_actor_metric_projections` (`am`), and counted seat grades (`sgr`/`sg`).
 _SEAT_METRIC_SELECT = f"""
        count(*) AS seat_trials, count(*) {_SCORED} AS scored_trials,
        {_LIFE_SQL},
@@ -760,7 +780,13 @@ _SEAT_METRIC_SELECT = f"""
        avg(tm.n_steps) {_SCORED} AS n_steps_mean,
        sum(tm.unpriced_requests) {_SCORED} AS unpriced_requests_total,
        {_actor_metrics(step=False)},
-       avg(o.score_reward) {_SCORED} AS team_reward_mean
+       avg(o.score_reward) {_SCORED} AS team_reward_mean,
+       avg(sg.score) {_sf(_SG_SCORED)} AS seat_score_mean,
+       count(*) {_sf(_SG_SCORED)} AS seat_scored_count,
+       count(*) {_sf(_SG_USED_UNGRADED)} AS seat_used_ungraded_count,
+       count(*) {_sf(_SG_NOT_USED)} AS seat_not_used_count,
+       count(*) {_sf(_SG_UNKNOWN)} AS seat_unknown_count,
+       count(*) {_sf(_SG_CONFLICT)} AS seat_conflict_count
 """
 
 
@@ -803,6 +829,12 @@ SELECT o.config,
     ON tm.trial_id = o.root_trial_id AND tm.seat_name = ts.seat_name
   LEFT JOIN trial_actor_metric_projections am
     ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+  LEFT JOIN trial_seat_grade_reports sgr
+    ON sgr.grade_trial_id = o.trial_id AND o.outcome_class = 'scored'
+  LEFT JOIN trial_seat_grades sg
+    ON sg.grade_trial_id = sgr.grade_trial_id
+   AND sg.seat_name = tm.seat_name
+   AND sgr.status = 'ok'
  GROUP BY o.config, tm.seat_name
  ORDER BY o.config, tm.seat_name
 """
@@ -908,7 +940,8 @@ raw_members AS MATERIALIZED (
          {_role_runtime("reasoning")},
          ({_DRIFT_PROVEN}) AS drift_proven, ({_DRIFT_UNKNOWN}) AS drift_unknown,
          tm.lifecycle_status, tm.assigned, tm.assignment_count, tm.n_steps,
-         tm.n_input_tokens, tm.n_cache_tokens, tm.n_output_tokens, tm.unpriced_requests
+         tm.n_input_tokens, tm.n_cache_tokens, tm.n_output_tokens, tm.unpriced_requests,
+         tm.activity_state
     FROM o
     JOIN top_seats ts ON ts.config = o.config
     JOIN trial_team_members tm
@@ -927,7 +960,7 @@ top_groups AS MATERIALIZED (
 ),
 o_dedup AS (
   SELECT DISTINCT ON (o.root_trial_id)
-         o.root_trial_id, o.outcome_class, o.score_reward
+         o.trial_id, o.root_trial_id, o.outcome_class, o.score_reward
     FROM o
    ORDER BY o.root_trial_id, (o.outcome_class = 'scored') DESC,
             (o.trial_id <> o.root_trial_id) DESC, o.trial_id DESC, o.config
@@ -946,6 +979,12 @@ role_metrics AS (
     JOIN run_members tm USING (root_trial_id)
     LEFT JOIN trial_actor_metric_projections am
       ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+    LEFT JOIN trial_seat_grade_reports sgr
+      ON sgr.grade_trial_id = o.trial_id AND o.outcome_class = 'scored'
+    LEFT JOIN trial_seat_grades sg
+      ON sg.grade_trial_id = sgr.grade_trial_id
+     AND sg.seat_name = tm.seat_name
+     AND sgr.status = 'ok'
    GROUP BY role, labels, cli, model, reasoning, tm.lineups, tm.seat_instances
 )
 SELECT * FROM role_metrics
@@ -957,7 +996,7 @@ SELECT * FROM role_metrics
 TEAM_SEAT_TASKS = f"""
 WITH {_TEAM_OUTCOMES},
 scored_o AS MATERIALIZED (
-  SELECT config, task, root_trial_id FROM o WHERE outcome_class = 'scored'
+  SELECT config, task, trial_id, root_trial_id FROM o WHERE outcome_class = 'scored'
 ),
 task_budget AS MATERIALIZED (
   SELECT LEAST({MAX_BOARD_SEAT_TASK_SEATS},
@@ -981,13 +1020,25 @@ per_task AS (
          avg(am.ttft_p50_ms) AS ttft_p50_ms,
          avg(am.tool_calls) AS tool_calls,
          avg(CASE WHEN tm.assigned IS TRUE THEN 1.0
-                  WHEN tm.assigned IS FALSE THEN 0.0 END) AS assigned_rate
+                  WHEN tm.assigned IS FALSE THEN 0.0 END) AS assigned_rate,
+         avg(sg.score) FILTER (WHERE {_SG_SCORED}) AS seat_score,
+         count(*) FILTER (WHERE {_SG_SCORED}) AS seat_scored_count,
+         count(*) FILTER (WHERE {_SG_USED_UNGRADED}) AS seat_used_ungraded_count,
+         count(*) FILTER (WHERE {_SG_NOT_USED}) AS seat_not_used_count,
+         count(*) FILTER (WHERE {_SG_UNKNOWN}) AS seat_unknown_count,
+         count(*) FILTER (WHERE {_SG_CONFLICT}) AS seat_conflict_count
     FROM scored_o o
     JOIN board_seats bs ON bs.config = o.config
     JOIN trial_team_members tm
       ON tm.trial_id = o.root_trial_id AND tm.seat_name = bs.seat_name
     LEFT JOIN trial_actor_metric_projections am
       ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+    LEFT JOIN trial_seat_grade_reports sgr
+      ON sgr.grade_trial_id = o.trial_id
+    LEFT JOIN trial_seat_grades sg
+      ON sg.grade_trial_id = sgr.grade_trial_id
+     AND sg.seat_name = tm.seat_name
+     AND sgr.status = 'ok'
    GROUP BY o.config, o.task, tm.seat_name
 )
 SELECT config, seat_name,

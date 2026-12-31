@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { assembleBoard, boardFromParts } from "@/data/analyze-board";
-import { laterDigest, viewPartsDigest, type BoardPart } from "@/data/board-parts";
+import { laterDigest, teamLaterDigest, viewPartsDigest, type BoardPart } from "@/data/board-parts";
 import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import { connectTo, listenerOf, resetSync, sync, syncJwt } from "@/lib/zero-reads.test-support";
@@ -860,4 +860,147 @@ it("omits shell measures when role appearances mix known and unknown CLIs", asyn
   fireEvent.change(screen.getByLabelText("Harness"), { target: { value: "codex" } });
   expect(within(table).getByRole("columnheader", { name: "Read-to-edit ratio" })).toBeVisible();
   expect(within(table).getByRole("columnheader", { name: "Tool mix · read" })).toBeVisible();
+});
+
+it("renders individual seat scores as not used, 0.00 with coverage, or Ungraded in By Role and Member Breakdown without inventing step scores", async () => {
+  const answer = teamRest();
+  const [role] = answer.board.team_roles.appearances;
+  const [seat] = answer.board.team_seats;
+  const board = {
+    ...answer.board,
+    team_roles: {
+      ...answer.board.team_roles,
+      appearances: [
+        { ...role, role: "idle", seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 2, seat_unknown_count: 0, seat_conflict_count: 0 },
+        { ...role, role: "zero", model: "openai/gpt-zero", seat_score_mean: 0, seat_scored_count: 1, seat_used_ungraded_count: 0, seat_not_used_count: 1, seat_unknown_count: 0, seat_conflict_count: 0 },
+        { ...role, role: "mixed-ungraded", model: "openai/gpt-ungraded", seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 1, seat_unknown_count: 1, seat_conflict_count: 0 },
+        { ...role, role: "legacy-pre-s4", model: "openai/gpt-legacy" },
+      ],
+    },
+    team_seats: [
+      { ...seat, seat_name: "reviewer", seat_score_mean: 0, seat_scored_count: 1, seat_used_ungraded_count: 0, seat_not_used_count: 1, seat_unknown_count: 0, seat_conflict_count: 0 },
+      { ...seat, seat_name: "helper", steps: undefined, seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 2, seat_unknown_count: 0, seat_conflict_count: 0 },
+    ],
+    team_seat_tasks: [
+      {
+        config: configs[0].key,
+        tasks: ["dev-contributor/t-9b9285", "dev-contributor/t-af76ff", "dev-contributor/t-de7910"],
+        seats: {
+          reviewer: {
+            task_indices: [0, 1, 2],
+            mean: { seat_score: [0, null, null] },
+            n: [1, 1, 1],
+            seat_score: { scored: [1, 0, 0], used_ungraded: [0, 0, 0], not_used: [0, 1, 0], unknown: [0, 0, 1], conflict: [0, 0, 0] },
+          },
+          helper: {
+            task_indices: [0],
+            mean: {},
+            n: [2],
+            seat_score: { scored: [0], used_ungraded: [0], not_used: [2], unknown: [0], conflict: [0] },
+          },
+        },
+      },
+    ],
+  };
+  await openTeamRest({ ...answer, board });
+  openRoles();
+  const table = screen.getByRole("table", { name: "All Appearances" });
+  expect(within(table).getByRole("columnheader", { name: "Seat score" })).toBeVisible();
+  const idleRow = within(table).getByRole("row", { name: /^idle\b/ });
+  expect(within(idleRow).getByText("not used")).toBeVisible();
+  expect(within(idleRow).queryByText("0.00")).toBeNull();
+  const zeroRow = within(table).getByRole("row", { name: /^zero\b/ });
+  expect(within(zeroRow).getByText("0.00")).toBeVisible();
+  expect(within(zeroRow).getByText(/1 graded/)).toBeVisible();
+  expect(within(zeroRow).getByText(/1 not used/)).toBeVisible();
+  const mixedRow = within(table).getByRole("row", { name: /^mixed-ungraded\b/ });
+  expect(within(mixedRow).getByLabelText("Ungraded")).toBeVisible();
+  const legacyRow = within(table).getByRole("row", { name: /^legacy-pre-s4\b/ });
+  expect(within(legacyRow).getByLabelText("Ungraded")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Member Breakdown" }));
+  fireEvent.change(screen.getByLabelText("Lineup", { exact: true }), { target: { value: configs[0].key } });
+  const scoreRegion = screen.getByLabelText("Seat score");
+  expect(within(scoreRegion).getByText("0.00")).toBeVisible();
+  expect(within(scoreRegion).getByText(/1 graded/)).toBeVisible();
+  fireEvent.click(screen.getByText("By task", { exact: true }));
+  const byTask = screen.getByRole("table", { name: "Seat measures by task" });
+  expect(within(byTask).getByRole("columnheader", { name: "Seat score" })).toBeVisible();
+  expect(within(within(byTask).getByRole("row", { name: /t-9b9285/ })).getByText("0.00")).toBeVisible();
+  expect(within(within(byTask).getByRole("row", { name: /t-af76ff/ })).getByText("not used")).toBeVisible();
+  expect(within(within(byTask).getByRole("row", { name: /t-de7910/ })).getByLabelText("Ungraded")).toBeVisible();
+
+  // Selecting a step hides the whole-seat score (never invents step-level seat scores).
+  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "review" } });
+  expect(screen.queryByLabelText("Seat score")).toBeNull();
+
+  // Switching to an all-inactive seat shows "not used" in both summary and By task even with no mean.seat_score.
+  fireEvent.change(screen.getByLabelText("Step"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Seat"), { target: { value: "helper" } });
+  expect(within(screen.getByLabelText("Seat score")).getByText("not used")).toBeVisible();
+  expect(within(screen.getByLabelText("Seat score")).queryByText("0.00")).toBeNull();
+  fireEvent.click(screen.getByText("By task", { exact: true }));
+  const helperTasks = screen.getByRole("table", { name: "Seat measures by task" });
+  expect(within(within(helperTasks).getByRole("row", { name: /t-9b9285/ })).getByText("not used")).toBeVisible();
+});
+
+it("delivers individual seat scores to By Role and Member Breakdown purely through Zero with zero browser GETs", async () => {
+  const paths = serve();
+  const [baseRole] = TEAM_ROLES.appearances;
+  const zeroRoles = {
+    appearances: [
+      { ...baseRole, role: "Reviewer", seat_score_mean: 0, seat_scored_count: 2, seat_used_ungraded_count: 0, seat_not_used_count: 1, seat_unknown_count: 0, seat_conflict_count: 0 },
+      { ...baseRole, role: "Idle", model: "openai/gpt-idle", seat_score_mean: null, seat_scored_count: 0, seat_used_ungraded_count: 0, seat_not_used_count: 3, seat_unknown_count: 0, seat_conflict_count: 0 },
+    ],
+    matched_substitutions: [],
+  };
+  const zeroSeats = [
+    { ...baseRole, config: configs[0].key, seat_name: "reviewer", drifted: false, seat_score_mean: 0, seat_scored_count: 2, seat_used_ungraded_count: 0, seat_not_used_count: 1, seat_unknown_count: 0, seat_conflict_count: 0 },
+  ];
+  const zeroSeatTasks = [
+    {
+      config: configs[0].key,
+      tasks: ["dev-contributor/t-9b9285"],
+      seats: {
+        reviewer: {
+          task_indices: [0],
+          mean: { seat_score: [0] },
+          n: [2],
+          seat_score: { scored: [2], used_ungraded: [0], not_used: [1], unknown: [0], conflict: [0] },
+        },
+      },
+    },
+  ];
+  const teamParts: BoardPart[] = [
+    { part: '["team_roles"]', digest: "d-roles", content: zeroRoles },
+    { part: '["team_seats"]', digest: "d-seats", content: zeroSeats },
+    { part: '["team_seat_tasks"]', digest: "d-tasks", content: zeroSeatTasks },
+  ];
+  const digest = await teamLaterDigest(teamParts);
+  const firstView = withBoard(VIEW, "team-zero-scores", (content) => ({
+    ...content,
+    workflow_modes: ["single", "team", "mixed"],
+    configurations: (content.configurations as object[]).map((row, i) => i ? row : {
+      ...row,
+      team: {
+        lineup_digest: "team-lineup", lineup_label: "Review team", launcher: "team", n_seats: 1,
+        seats: { reviewer: { role: "Reviewer", labels: { rung: "HIGH" }, cli: "codex", model: "openai/gpt-test", reasoning: "high", drifted: false } },
+      },
+    }),
+    first_view: { ...(content.first_view as object), team_later: digest },
+  }));
+  render(page(fresh(), SHARED));
+  await opens({ publicView: SELECTION });
+  await grants("publicView", firstView);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  openRoles();
+  await opens({ publicValues: SELECTION });
+  await grants("publicValues", [...LATER, ...teamParts]);
+  const roleTable = await screen.findByRole("table", { name: "All Appearances" });
+  expect(within(within(roleTable).getByRole("row", { name: /^Reviewer\b/ })).getByText("0.00")).toBeVisible();
+  expect(within(within(roleTable).getByRole("row", { name: /^Idle\b/ })).getByText("not used")).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "Member Breakdown" }));
+  expect(within(screen.getByLabelText("Seat score")).getByText("0.00")).toBeVisible();
+  expect(within(screen.getByLabelText("Seat score")).getByText(/2 graded · 1 not used/)).toBeVisible();
+  expect(paths).toEqual([]);
 });

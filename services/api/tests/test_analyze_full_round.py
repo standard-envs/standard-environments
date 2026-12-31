@@ -1936,7 +1936,7 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
         asked = re.search(uneven, " ".join(sql.split()))
         assert asked is not None
         assert [params[asked[i]] for i in (1, 2)] == ["tools_by_task", "tool_calls"]
-    # A board with seats needs a rebuild if it lacks roles or comparisons.
+    # A board with seats needs a rebuild if it lacks roles, comparisons, or seat scores.
     held_parts = (
         r"\(SELECT analyze_board_parts\.board_id FROM analyze_board_parts "
         r"WHERE analyze_board_parts\.part IN \(__\[POSTCOMPILE_(\w+)\]\)\)"
@@ -1944,6 +1944,7 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     missing_rollup = (
         rf"OR analyze_board_parts\.board_id IN {held_parts} AND "
         rf"\(\(analyze_board_parts\.board_id NOT IN {held_parts}\) OR "
+        r"NOT \(\(analyze_board_parts\.value \? %\((\w+)\)s\)\) OR "
         r"NOT \(\(analyze_board_parts\.value \? %\((\w+)\)s\)\)\)"
     )
     for sql, params in captured_sql:
@@ -1952,6 +1953,7 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
         assert params[repair[1]] == ['["team_seats"]']
         assert params[repair[2]] == ['["team_roles"]']
         assert params[repair[3]] == "team_comparisons"
+        assert params[repair[4]] == "team_seat_scores"
     unnamed = "$.configurations[*] ? (!(exists(@.replaced)) || !(exists(@.relaunched)))"
     assert unnamed in group_ds_params.values()
     assert "analyze_model_stats" in captured_sql[1][0]

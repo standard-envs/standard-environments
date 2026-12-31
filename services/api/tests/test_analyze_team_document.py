@@ -165,6 +165,7 @@ async def test_non_team_board_issues_zero_team_queries_and_omits_team_later(
     assert doc is not None
     assert doc["team_analytics"] is True
     assert "team_comparisons" not in doc
+    assert "team_seat_scores" not in doc
     assert "team_analytics" in analyze_stats.BOARD_SECTIONS
     assert not any(
         "trial_team_members" in s or "trial_actor_metric_projections" in s
@@ -306,6 +307,7 @@ async def test_team_multistep_and_model_group_mixed_lineups_document_build(
     assert doc is not None
     assert doc["workflow_modes"] == ["team", "multi_step"]
     assert doc["team_comparisons"] is True
+    assert doc["team_seat_scores"] is True
     assert doc["step_rollups"] is True
     team_meta = doc["configurations"][0]["team"]
     assert team_meta["mixed_lineups"] is True
