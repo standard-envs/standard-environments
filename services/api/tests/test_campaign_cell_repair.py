@@ -52,6 +52,9 @@ def assert_attempt_pairs(session: Reads, pairs: list[tuple[UUID, UUID]]) -> None
     assert uuid_arrays(current) == [list(values) for values in zip(*pairs, strict=True)]
     expected = [list(values) for values in zip(*pairs, strict=True)]
     assert uuid_arrays(outcomes) == expected + expected
+    scored = outcomes.selected_columns["scored"]
+    assert "team_public" in bound(scored)
+    assert "trials.trial_id = trial_outcomes.trial_id" in str(scored)
     assert any(
         clause.compare(TrialOutcome.authoritative.expression)
         for clause in outcomes._where_criteria
@@ -654,7 +657,11 @@ async def test_recount_without_settling_or_publish_asks_disables_both_transition
 
     (query,) = session.asked[RECOUNT_COLUMNS]
     assert isinstance(query, sa.Select)
+    assert "team_public" in bound(query)
+    assert "trials.trial_id = campaign_tasks.trial_id" in str(query)
     (cte,) = query.get_final_froms()
+    assert isinstance(cte, sa.CTE) and isinstance(cte.element, sa.Update)
+    assert cte.element._values is not None
     status = next(
         value
         for key, value in cte.element._values.items()
@@ -918,6 +925,7 @@ async def test_adopt_scored_passes_ordinal_scope_and_skip_locked(
 
     hold.assert_awaited_once_with(session, [campaign])
     adopt.assert_awaited_once()
+    assert adopt.await_args is not None
     args, kwargs = adopt.await_args
     assert args[0] is session
     assert isinstance(args[1].element, sa.Select)

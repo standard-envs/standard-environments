@@ -171,7 +171,13 @@ async def _project(
         grant = JobSeatCredential(
             job_id=source_id,
             seat_name="lead",
-            credential_id=judge if case.endswith("-shared") else agent_key,
+            credential_id=(
+                replacement
+                if case.endswith("-replacement-shared")
+                else judge
+                if case.endswith("-shared")
+                else agent_key
+            ),
             binding={
                 "provider": "anthropic",
                 "kind": "api_proxy",
@@ -287,12 +293,23 @@ async def _project(
             return Rows(row for row in logins if row[:2] in requested)
         if "job_submissions.environment" in sql and "harbor_job_config" in sql:
             if path == "backfill":
+                agent_job = job.source_agent_job_id
+                if case.startswith("regrade-platform"):
+                    query = " ".join(sql.split())
+                    assert (
+                        "coalesce(job_submissions.source_agent_job_id, "
+                        "(SELECT trials.job_id FROM trials WHERE "
+                        "trials.trial_id = job_submissions.retry_of_trial_id AND "
+                        "trials.job_id != job_submissions.job_id))"
+                    ) in query
+                    if parent_only and not case.endswith(("-missing", "-self")):
+                        agent_job = source_id
                 return Rows(
                     [
                         (
                             job_id,
                             job.retry_of_trial_id,
-                            job.source_agent_job_id,
+                            agent_job,
                             job.environment,
                             FINISHED,
                             current,
@@ -470,6 +487,33 @@ async def test_public_team_requires_exact_grants_and_independent_grade(
         assert digest == native["evaluation_config_digest"]
     view = EvaluationConfigurationRead.model_validate({"digest": digest, **config})
     assert "team_public" not in view.model_dump()["judge"]
+
+
+@pytest.mark.parametrize(
+    ("source", "public"),
+    [
+        ("explicit", True),
+        ("parent", True),
+        ("parent-shared", False),
+        ("parent-replacement-shared", False),
+        ("parent-missing", None),
+        ("parent-self", None),
+    ],
+)
+async def test_backfill_checks_the_hosted_retry_source(
+    monkeypatch: pytest.MonkeyPatch, source: str, public: bool | None
+) -> None:
+    """Check the source job and both judges against the original seat grants."""
+    row = await _project(monkeypatch, "backfill", f"regrade-platform-{source}")
+    if public is None:
+        assert (
+            row["evaluation_config_unrecorded"]
+            == UnrecordedReason.REGRADE_SOURCE_UNPROVEN.value
+        )
+        assert not row.get("evaluation_config_digest")
+    else:
+        assert row["evaluation_config_digest"]
+        assert row["evaluation_config"]["judge"]["team_public"] is public
 
 
 @pytest.mark.parametrize("path", ["job", "direct"])

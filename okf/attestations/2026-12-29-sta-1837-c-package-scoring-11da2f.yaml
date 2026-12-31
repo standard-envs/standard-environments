@@ -256,3 +256,15 @@
   kind: reread
   status: pass
   method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T06:31:03.694667Z"
+  kind: reread
+  status: pass
+  method: "Compared the team scoring passages with public_team_score, campaign comparison, carry, adoption, job settlement, repair, recount and publication reads. Checked the retry source against ingest, source_agent_quantization and the backfill job query, seat grants and evaluation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T06:31:03.694667Z"
+  kind: reread
+  status: pass
+  method: "Compared the team scoring passages with public_team_score, campaign comparison, carry, adoption, job settlement, repair, recount and publication reads. Checked the retry source against ingest, source_agent_quantization and the backfill job query, seat grants and evaluation."

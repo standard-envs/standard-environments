@@ -36,7 +36,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.campaign_predicates import someone_else_in
-from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.dataset_leaderboard import contributor_label, public_team_score
 from ge_api.services.evaluation_config import same_judge
 from ge_api.services.lock_order import LockOrderError, lock_campaigns, note_key_shares
 from ge_api.services.run_group_settlement import awaiting_automatic_retry
@@ -486,12 +486,22 @@ async def hold_campaigns(
     return scope
 
 
+def public_grade(trial_id: Any) -> sa.Exists:
+    """Check the graded trial even when the surrounding query joins the root trial."""
+    return (
+        sa.exists()
+        .where(Trial.trial_id == trial_id, public_team_score())
+        .correlate_except(Trial)
+    )
+
+
 def _scored_outcome() -> sa.ColumnElement[bool]:
     """Whether a `TrialOutcome` scores its task: the one rule `_attempts` finishes a
     cell on and a returned tile is restored on."""
     return sa.and_(
         TrialOutcome.score_reward.is_not(None),
         sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
+        public_grade(TrialOutcome.trial_id),
     )
 
 
@@ -1011,7 +1021,7 @@ async def follow_jobs(
                 Campaign.status.label("campaign_status"),
                 graded.trial_id.label("graded_trial"),
                 graded.job_id.label("graded_job"),
-                graded.eligible.label("graded_eligible"),
+                sa.and_(graded.eligible, public_team_score()).label("graded_eligible"),
                 graded.score_reward.label("graded_reward"),
                 graded.finished_at.label("graded_at"),
                 graded.evaluation_config_digest.label("graded_digest"),
@@ -1157,7 +1167,7 @@ def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
             CampaignTask.task_id,
             graded.trial_id.label("graded_trial"),
             graded.job_id.label("graded_job"),
-            graded.eligible.label("graded_eligible"),
+            sa.and_(graded.eligible, public_team_score()).label("graded_eligible"),
             graded.score_reward.label("graded_reward"),
             graded.finished_at.label("graded_at"),
             graded.evaluation_config_digest.label("graded_digest"),
@@ -1177,6 +1187,7 @@ def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
             CampaignTask.trial_id.is_not(None),
             ~sa.and_(
                 counted,
+                public_team_score(),
                 carried_trial_clause(Campaign.custom_benchmark_id),
                 carried_lineage(),
             ),
@@ -1231,7 +1242,9 @@ async def recount_campaigns(
     await project_before_locks(session)
     await lock_campaigns(session, campaign_ids)
     ids = uuid_array(campaign_ids)
-    finished = CampaignTask.state == "finished"
+    finished = sa.and_(
+        CampaignTask.state == "finished", public_grade(CampaignTask.trial_id)
+    )
     tally = (
         sa.select(
             CampaignTask.campaign_id,

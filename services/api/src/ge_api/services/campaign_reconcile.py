@@ -32,6 +32,7 @@ from ge_api.services.campaign_cells import (
     hold_campaigns,
     lost_carries,
     open_cell,
+    public_grade,
     readopt_open_returned,
     recompute_cells,
     recount_campaigns,
@@ -44,6 +45,7 @@ from ge_api.services.campaign_expiry import (
 )
 from ge_api.services.campaigns import adopt_scored
 from ge_api.services.dataset_groups import lock_dataset_groups, publish_campaign_group
+from ge_api.services.dataset_leaderboard import public_team_score
 from ge_api.services.lock_order import lock_campaigns
 from ge_api.services.visibility import carried_tile
 from ge_core.ports.runner import RunStatus
@@ -60,8 +62,7 @@ _Setup = tuple[str, tuple[str, str, str, str]]
 
 
 def _stale_cell_where() -> tuple[sa.ColumnElement[bool], ...]:
-    """Predicate for claimed/running cells whose job finished or marked cells
-    whose trial now counts."""
+    """Repair completed jobs, newly counted grades and withdrawn team scores."""
     # A regrade is another trial of the held one's family, so the grade that counts
     # is found by the family's root.
     held = sa.orm.aliased(TrialOutcome)
@@ -70,6 +71,7 @@ def _stale_cell_where() -> tuple[sa.ColumnElement[bool], ...]:
         TrialOutcome.root_trial_id == held.root_trial_id,
         TrialOutcome.authoritative,
         TrialOutcome.eligible,
+        public_grade(TrialOutcome.trial_id),
     )
     return (
         sa.or_(
@@ -79,8 +81,10 @@ def _stale_cell_where() -> tuple[sa.ColumnElement[bool], ...]:
             ),
             sa.and_(
                 CampaignTask.state == "finished",
-                CampaignTask.last_failure == NOT_COMPARABLE,
-                counted,
+                sa.or_(
+                    ~public_grade(CampaignTask.trial_id),
+                    sa.and_(CampaignTask.last_failure == NOT_COMPARABLE, counted),
+                ),
             ),
         ),
         ~sa.exists().where(ScoreRefreshQueue.job_id == CampaignTask.job_id),
@@ -88,8 +92,8 @@ def _stale_cell_where() -> tuple[sa.ColumnElement[bool], ...]:
 
 
 async def _repair_cells(session: AsyncSession) -> set[UUID]:
-    """Recompute each live cell whose job finished, and each marked one whose trial now
-    counts, in one read across all campaigns; a queued score or a locked row is left."""
+    """Recompute stale group tiles across campaigns, skipping queued jobs and locked
+    tiles."""
     stale = (
         await session.execute(
             sa.select(*CELL_COLUMNS)
@@ -140,8 +144,7 @@ async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
 async def _classify(
     session: AsyncSession, ids: list[UUID]
 ) -> dict[UUID, tuple[_State, _Setup | None]]:
-    """Whether each of *ids* can publish, from two reads across all of them: which hold
-    a score marked not comparable, and which setups each one's trials ran under."""
+    """Check each campaign's marks, team grades and setups before publication."""
     ids_array = uuid_array(ids)
     marked = set(
         await session.scalars(
@@ -156,7 +159,7 @@ async def _classify(
     )
     config = Trial.evaluation_config
     seen: dict[UUID, set[_Setup]] = {}
-    for campaign_id, digest, harness, version, provider, model in await session.execute(
+    trials = await session.execute(
         sa.select(
             CampaignTask.campaign_id,
             Trial.evaluation_config_digest,
@@ -164,11 +167,15 @@ async def _classify(
             config["harness_version"].astext,
             config["model_provider"].astext,
             config["model_name"].astext,
+            public_team_score().label("public_score"),
         )
         .join(Trial, Trial.trial_id == CampaignTask.trial_id)
         .where(CampaignTask.campaign_id == sa.any_(ids_array))
         .distinct()
-    ):
+    )
+    for campaign_id, digest, harness, version, provider, model, public in trials:
+        if not public:
+            marked.add(campaign_id)
         seen.setdefault(campaign_id, set()).add(
             (digest, (harness, version, provider, model))
         )
@@ -177,8 +184,7 @@ async def _classify(
         setups = seen.get(campaign_id, set())
         models = {model for _, model in setups}
         digests = {digest for digest, _ in setups}
-        # Publishing now would leave a finished task's score out of the round; the
-        # board counts the marked tiles itself, so waiting is not stored as an error.
+        # Wait for a comparable grade or tile repair without storing a publish error.
         if campaign_id in marked:
             states[campaign_id] = ("blocked", None)
         # One setup is one digest: image kind and continuation follow each task and

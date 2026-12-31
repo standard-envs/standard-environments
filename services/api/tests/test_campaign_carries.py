@@ -35,6 +35,7 @@ from ge_api.services.campaign_cells import (
     lost_carries,
 )
 from ge_api.services.campaign_source import CampaignSource
+from ge_api.services.dataset_leaderboard import public_team_score
 from ge_api.services.evaluation_config import judge_identity
 from ge_api.services.visibility import carried_trial_clause
 from ge_core.harbor.harness_releases import UNPINNED_VERSION
@@ -97,9 +98,9 @@ def lost_unless() -> list[str]:
     # `visitors.iterate` would, accepts `~or_(counted, and_(...))`, where a counted
     # carry is never lost. The AND directly under the NOT is the behavior under
     # test, and parentheses SQLAlchemy adds stay a `Grouping`, which this unwraps.
-    (negated,) = (
-        c for c in lost_carries().whereclause.clauses if c.operator is operators.inv
-    )
+    where = lost_carries().whereclause
+    assert isinstance(where, BooleanClauseList)
+    (negated,) = (c for c in where.clauses if c.operator is operators.inv)
     joined = negated.element
     while isinstance(joined, Grouping):
         joined = joined.element
@@ -282,6 +283,7 @@ async def test_a_carry_reads_only_trials_a_tile_may_rest_on() -> None:
 
     where = session.asked[OUTCOMES][0].whereclause
     assert carried_rule(benchmark) in conditions(where)
+    assert inline(public_team_score().self_group()) in conditions(where)
 
 
 @pytest.mark.parametrize(
@@ -302,6 +304,17 @@ def test_each_carry_read_requires_the_carried_trial_rule(required: Any) -> None:
     """Outside-score reads and the lost-carry check each require a trial they count
     to pass `carried_trial_clause` on the campaign's own benchmark."""
     assert carried_rule(Campaign.custom_benchmark_id) in required()
+    assert inline(public_team_score().self_group()) in required()
+
+
+def test_campaign_score_events_check_the_grade_for_jobs_and_families() -> None:
+    """Private package scores must not supply candidate tiles to either event path."""
+    tiles = campaigns._event_score_tiles(
+        campaigns.uuid_array([uuid4()]), {("org", "task")}
+    )
+    query = inline(tiles.element)
+    assert query.count("trials.trial_id = trial_outcomes.trial_id") == 2
+    assert query.count("['judge']['team_public'] = to_jsonb(true)") == 2
 
 
 async def jobs_grade_read(monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -337,11 +350,15 @@ async def test_each_follow_read_weighs_a_grade_by_the_carried_trial_rule(
 ) -> None:
     """Both reads that hand `carried_grade_counts` a grade select `graded_readable` as
     `carried_trial_clause` on the campaign's own benchmark."""
-    readable = (await read(monkeypatch)).selected_columns["graded_readable"]
+    columns = (await read(monkeypatch)).selected_columns
+    readable = columns["graded_readable"]
 
     assert inline(readable.element.self_group()) == carried_rule(
         Campaign.custom_benchmark_id
     )
+    eligible = columns["graded_eligible"].element
+    assert "team_public" in bound(eligible)
+    assert inline(public_team_score().self_group()) in conditions(eligible)
 
 
 @pytest.mark.parametrize("readable", [True, False])

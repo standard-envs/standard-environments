@@ -3245,9 +3245,10 @@ retained result. A bare `team-harness` result cannot supply a plan. Ingest check
 evidence before deciding whether a regrade or replay has a complete cost.
 
 For a platform-run team, `team_scoring` checks that both the agent and grading jobs use
-Temporal. Ingest looks up the seats and grants on `source_agent_job_id` or, for a retry
-without that field, on the parent trial's job when available. Backfill requires an explicit
-source job for a retry. An imported `start_sh` cannot prove a platform launch. Ingest,
+Temporal. Ingest and backfill use `source_agent_job_id` for seats and grants. When a
+retry omits it, they use the parent trial's job. Backfill cannot prove the retry if
+that lookup finds no job or points back to the grading job.
+An imported `start_sh` cannot prove a platform launch. Ingest,
 `evaluation-config-backfill` and the worker use `package_credential_sources` for package
 funding. The grading job's selectors take precedence over launcher defaults.
 

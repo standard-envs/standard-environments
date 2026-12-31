@@ -185,7 +185,16 @@ async def backfill_evaluation_configs(
             sa.select(
                 JobSubmission.job_id,
                 JobSubmission.retry_of_trial_id,
-                JobSubmission.source_agent_job_id,
+                sa.func.coalesce(
+                    JobSubmission.source_agent_job_id,
+                    sa.select(Trial.job_id)
+                    .where(
+                        Trial.trial_id == JobSubmission.retry_of_trial_id,
+                        Trial.job_id != JobSubmission.job_id,
+                    )
+                    .correlate(JobSubmission)
+                    .scalar_subquery(),
+                ).label("source_agent_job_id"),
                 JobSubmission.environment,
                 JobSubmission.submitted_at,
                 JobSubmission.harbor_job_config,
