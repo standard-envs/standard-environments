@@ -1,0 +1,91 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T02:48:27.143580Z"
+  kind: reread
+  status: pass
+  method: "Read each edited OKF passage against search-v2-url.ts, search-v2-hooks.ts, live-events.tsx, hooks.ts, benchmark-filters.tsx, benchmarks-index.tsx, and docs_seed/benchmarks.json at this head."
+  details: "STA-1347-N: document shared search-v2-url & search-v2-hooks, liveSubject.searchV2, and /benchmarks Library ranked Search v2 switching, badges, paging, and 503 fallback."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T02:48:27.143580Z"
+  kind: reread
+  status: pass
+  method: "Read each edited OKF passage against search-v2-url.ts, search-v2-hooks.ts, live-events.tsx, hooks.ts, benchmark-filters.tsx, benchmarks-index.tsx, and docs_seed/benchmarks.json at this head."
+  details: "STA-1347-N: document shared search-v2-url & search-v2-hooks, liveSubject.searchV2, and /benchmarks Library ranked Search v2 switching, badges, paging, and 503 fallback."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T02:48:27.143580Z"
+  kind: reread
+  status: pass
+  method: "Read each edited OKF passage against search-v2-url.ts, search-v2-hooks.ts, live-events.tsx, hooks.ts, benchmark-filters.tsx, benchmarks-index.tsx, and docs_seed/benchmarks.json at this head."
+  details: "STA-1347-N: document shared search-v2-url & search-v2-hooks, liveSubject.searchV2, and /benchmarks Library ranked Search v2 switching, badges, paging, and 503 fallback."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T02:48:27.143580Z"
+  kind: reread
+  status: pass
+  method: "Read each edited OKF passage against search-v2-url.ts, search-v2-hooks.ts, live-events.tsx, hooks.ts, benchmark-filters.tsx, benchmarks-index.tsx, and docs_seed/benchmarks.json at this head."
+  details: "STA-1347-N: document shared search-v2-url & search-v2-hooks, liveSubject.searchV2, and /benchmarks Library ranked Search v2 switching, badges, paging, and 503 fallback."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T02:48:29.020630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched benchmark-builder.md and in-app-docs.md for search_v2, searchV2, search-v2, benchmarks-index, benchmark-filters, benchmarks-p-2, benchmarks-library-count, ranked, and useDatasets; 0 matches. Not re-read otherwise."
+  details: "Dependency-only: flagged because catalog-search-index.md and live-events.md changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T02:48:29.020630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched benchmark-builder.md and in-app-docs.md for search_v2, searchV2, search-v2, benchmarks-index, benchmark-filters, benchmarks-p-2, benchmarks-library-count, ranked, and useDatasets; 0 matches. Not re-read otherwise."
+  details: "Dependency-only: flagged because catalog-search-index.md and live-events.md changed."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T03:39:45.106083Z"
+  kind: reread
+  status: pass
+  method: "Read updated paragraphs in catalog-search-index.md:345-370 and run-outcome-classification.md:3002-3012 against benchmark-session.tsx, benchmark-filters.tsx, search-v2-hooks.ts, and benchmarks-index.tsx."
+  details: "PR #5238 round 1: include search-v2 in BenchmarkSession purge/cancellation, preserve same-axis taxonomy choices when ranked facets narrow, and rearm/clear cursor recovery cleanly."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T03:39:45.106083Z"
+  kind: reread
+  status: pass
+  method: "Read updated paragraphs in catalog-search-index.md:345-370 and run-outcome-classification.md:3002-3012 against benchmark-session.tsx, benchmark-filters.tsx, search-v2-hooks.ts, and benchmarks-index.tsx."
+  details: "PR #5238 round 1: include search-v2 in BenchmarkSession purge/cancellation, preserve same-axis taxonomy choices when ranked facets narrow, and rearm/clear cursor recovery cleanly."
+- note: "okf/adrs/adr-0057-document-start-token-mint.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T03:39:47.625393Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched adr-0057-document-start-token-mint.md for datasets, custom-benchmarks, benchmarkQuery, search-v2, and BenchmarkSession; only lines 53 and 61 mention BenchmarkSession/clearBenchmarkSession channel adoption and mint cancellation, unchanged. Not re-read otherwise."
+  details: "Dependency-only: flagged because benchmark-session.tsx changed."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T08:44:02.655958Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:360-395 against search-v2-hooks.ts:121-214, benchmarks-index.tsx:108-295, benchmark-filters.tsx:59-68, and docs_seed/benchmarks.json:8-10."
+  details: "PR #5238 round 3: wire useZeroRankedBenchmarks for signed-in ranked /benchmarks display, retain 503 unavailable state across pending refetches, qualify benchmarks-library-ranking for standard browsing, and remove style nested ternaries."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T09:09:09.878426Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:375-405 and rebased docs-authoring.md:115-145 against search-v2-hooks.ts:86-278 and benchmarks-index.tsx:110-205."
+  details: "PR #5238 round 4: rebase onto origin/main bac62e3b60, wire omitDisplayMetrics for signed-in connected unrevoked Zero viewers, and clear retainedFacets on Browse and ranked access failures (PRRT_kwDOT8sw5c7Kywis)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T09:09:09.878426Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:375-405 and rebased docs-authoring.md:115-145 against search-v2-hooks.ts:86-278 and benchmarks-index.tsx:110-205."
+  details: "PR #5238 round 4: rebase onto origin/main bac62e3b60, wire omitDisplayMetrics for signed-in connected unrevoked Zero viewers, and clear retainedFacets on Browse and ranked access failures (PRRT_kwDOT8sw5c7Kywis)."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1347-n-benchmarks-ranked-ui"
+  at: "2026-12-31T09:45:20.259703Z"
+  kind: reread
+  status: pass
+  method: "Read updated catalog-search-index.md:382-412 against search-v2-hooks.ts:115-225 and benchmarks-index.tsx:135-310."
+  details: "PR #5238 round 5: store omittedDisplayMetrics on cached ranked pages so returning to an omitted cached query after Zero disconnects refetches full metrics (PRRT_kwDOT8sw5c7KzKE-), omit speculative withdrawn totals while hasNextPage (PRRT_kwDOT8sw5c7KzUSm), and keep Load more reachable on withdrawn-empty pages (PRRT_kwDOT8sw5c7KzUSq)."

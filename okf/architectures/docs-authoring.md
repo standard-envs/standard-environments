@@ -124,7 +124,9 @@ The Benchmarks guide describes the stale-score notice and its precedence over th
 Its Ranked search API section explains declared and empirical difficulty, audience-specific
 summaries, how to omit benchmark summaries, runtime filters, task labels,
 publication selection, drill-down, paging and error recovery
-on the [ranked routes](catalog-search-index.md#ranked-http-search).
+on the [ranked routes](catalog-search-index.md#ranked-http-search), and `benchmarks-p-2` and
+`benchmarks-library-count` describe Library ranked search, match badges, Load more benchmarks
+paging, and 503 fallback to standard catalog matching.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
 Its Team and multi-step workflows section describes Team Comparison, By Role / Seat Viability, Member Breakdown and Step Breakdown.

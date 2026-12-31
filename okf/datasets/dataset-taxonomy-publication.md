@@ -177,7 +177,7 @@ implements:
 
 # Dataset Taxonomy and Publication Pipeline
 
-The benchmark index keeps “Benchmark Library” as a visually hidden heading. Its count (`N benchmarks`, `N found` under a filter) is the first item on the result line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291); the update time and Refresh now follow it only when the cards are read over the API, and a live Zero read shows the count alone. Its cards wrap in the same `TileGrid` as Community cards.
+The benchmark index keeps “Benchmark Library” as a visually hidden heading. Its count (`N benchmarks`, `N benchmarks found` under a filter) is the first item on the result line above the cards, not in the page header (`ResultLine`, 2026-12-02, STA-291); in Browse mode (unfiltered or single-select taxonomy) the update time and Refresh now follow it only when the cards are read over the API, while live Zero reads and ranked Search v2 reads show the count alone. Its cards wrap in the same `TileGrid` as Community cards.
 Each `Tile` stays within 28rem even when a filter leaves one result. A card
 keeps its name, license and derived chips, source line, task and scored-run counts, publication date and Start A
 Campaign. The name and description clamp to two lines and the source line to one; each keeps its full text in its
@@ -1222,11 +1222,15 @@ members (`viewerOnlyMemberCount > 0`), task-text searches (a `q` holding a word,
 `search_tasks=true`, served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
 visitors read REST directly.
 
-The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). A signed-in keyword
-search of at most 20 words is answered over Zero: `datasets.searchWord` per word over the stored
-word sets, with the live name, organization and description, for cards and facets alike. REST's
-`document_match` applies the same rule for visitors, multi-select taxonomy filters, longer
-searches (ADR-0026) and fallbacks.
+The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). Unfiltered views
+and single-select Domain or Capability browsing stay on Zero (`useDatasets` and
+`useDatasetFacets`, with REST fallback). Nonempty keyword searches, multi-select
+Domain or Capability filters, and advanced URL filters query ranked Search v2
+(`GET /search/benchmarks` via `useRankedBenchmarkSearch`) and refresh via the
+`search_v2` SSE subject; on `503 search_unavailable`, queries without advanced
+filters fall back to `useDatasets` and `useDatasetFacets` (Zero word sets for
+signed-in readers and REST `document_match` for visitors or fallbacks) while
+queries with advanced filters show an alert with Retry and Clear advanced filters.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

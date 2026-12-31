@@ -18,13 +18,17 @@ export function useBenchmarkSessionStatus() { return useContext(SessionStatus); 
 
 /** Benchmark queries may contain private results even when they were not persisted. */
 function benchmarkQuery(query: Query) {
-  return query.queryKey[0] === "datasets" || query.queryKey[0] === "custom-benchmarks";
+  return (
+    query.queryKey[0] === "datasets" ||
+    query.queryKey[0] === "custom-benchmarks" ||
+    query.queryKey[0] === "search-v2"
+  );
 }
 
 /** The benchmark reads formerly shared across tabs, excluding comparison settings. */
 function sharedBenchmarkKey(key: readonly unknown[]) {
   if (key.includes("model-groups")) return false;
-  if (key[0] === "datasets") return true;
+  if (key[0] === "datasets" || key[0] === "search-v2") return true;
   if (key[0] !== "custom-benchmarks") return false;
   return key[2] === "list" || key.length === 3 || (key[3] === "leaderboard" && !key.includes("groups") && !key.includes("settings"));
 }

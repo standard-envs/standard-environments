@@ -3001,7 +3001,7 @@ serializes them.
 
 `BenchmarkSession` (`web/src/lib/benchmark-session.tsx`) wraps `AccountScopedShell`
 inside `ViewerQueryClient`. It deletes the legacy `ge-benchmark-cache-v1` database once
-per page load, cancels and removes benchmark queries (`datasets`/`custom-benchmarks`) on
+per page load, cancels and removes benchmark queries (`datasets`/`custom-benchmarks`/`search-v2`) on
 an identity change from another tab, shows the account-changed notice with Reload until
 the tab reloads, and broadcasts benchmark invalidations and purges across tabs. Sign-out clears the same
 queries and announces the purge. A 401 or 403 on a benchmark read masks the affected

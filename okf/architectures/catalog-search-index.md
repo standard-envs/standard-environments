@@ -57,6 +57,10 @@ covers:
   - "services/api/tests/test_search_v2_http.py"
   - "web/src/data/search-v2-client.ts"
   - "web/src/data/search-v2-client.test.ts"
+  - "web/src/data/search-v2-url.ts"
+  - "web/src/data/search-v2-url.test.ts"
+  - "web/src/data/search-v2-hooks.ts"
+  - "web/src/data/search-v2-hooks.test.tsx"
 ---
 
 # Catalog search index
@@ -360,6 +364,47 @@ It checks the HTTP status and structured `detail.code` together for cursor
 errors and search unavailability.
 A bridge 503 without that code is classified as `unknown`. The client exports
 `SEARCH_V2_LIVE_SUBJECT` for consumers that subscribe to `search_v2`.
+
+Shared URL state (`web/src/data/search-v2-url.ts`) and hooks
+(`web/src/data/search-v2-hooks.ts`) back the `/benchmarks` Library UI
+(`web/src/app/(app)/benchmarks/benchmarks-index.tsx`,
+`benchmark-filters.tsx`). `shouldUseRankedBenchmarkSearch` keeps unfiltered
+views and single-select `domain`/`capability` browsing on Zero (`useDatasets`
+and `useDatasetFacets`) and routes nonempty `q`, multi-select `domain` or
+`capability`, and advanced Search v2 filters (`app_slug`, `mcp`, `difficulty`,
+`empirical_difficulty`, `min_runtime_sec`, `max_runtime_sec`) to
+`useRankedBenchmarkSearch` (`GET /search/benchmarks`, `limit=50`, cursor
+paging via `Load more benchmarks`). `useRankedSearchPages` subscribes to
+`liveSubject.searchV2` via `useLiveSubjects` with no polling, resets to page 1
+with a dismissible `cursorResetNotice` on `409 stale_cursor` or
+`400 invalid_cursor` continuation errors (rearming after a new revision binding
+or successful continuation page while preventing back-to-back same-revision loops),
+retains `isUnavailable` while a `503 search_unavailable` refetch with no loaded
+data is in flight (clearing on success, a different error, disable, or query
+key change), participates in `BenchmarkSession` cancellation and cross-tab access
+purges (`web/src/lib/benchmark-session.tsx`), and clears retained hits on
+`accessFailure` (`401`/`403`/`404`). For signed-in viewers, `BenchmarksIndex` passes `omitDisplayMetrics: true` to
+`useRankedBenchmarkSearch` only while a Zero client is connected and unrevoked
+(omitting the flag for visitors or disconnected/revoked sessions, tagging each
+cached page with `omittedDisplayMetrics` so returning to or disconnecting on an
+omitted cached query refetches full `empirical_metrics` in place without resetting
+loaded pages on Zero connect), and passes ranked hits through
+`useZeroRankedBenchmarks` (`web/src/data/search-v2-zero.ts`) to display live
+`signed_in` empirical metrics in server relevance order, waiting while `pending`,
+omitting `withdrawn` publications without falling back to HTTP hits (hiding
+speculative totals and keeping `Load more benchmarks` reachable while
+`hasNextPage` is true), and falling back to HTTP hits for anonymous viewers or
+when Zero is `unavailable`. Retained
+facet options in `BenchmarksIndex` stay scoped per viewer and clear immediately
+on any access failure (`401`/`403`/`404`) across both Browse and ranked reads. Ranked facet pickers preserve
+same-axis controlled taxonomy options from `BUNDLED_TAXONOMY_REGISTRY` when
+active selections narrow the response counts. Ranked cards hydrate O(1) from the
+unfiltered Zero catalog map with a safe `dataset_id` fallback card during
+replication lag, render `SearchMatchReasonBadge` and an optional
+`Empirical: <band>` chip, and fall back on `503 search_unavailable` to legacy
+`useDatasets`/`useDatasetFacets` with a `role="status"` banner and Retry when
+no advanced filter is active (or a `role="alert"` banner with Retry and
+`Clear advanced filters` when an advanced filter is active).
 
 ## Current v1 index
 

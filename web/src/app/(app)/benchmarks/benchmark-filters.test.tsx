@@ -5,15 +5,41 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as api from "@/data/dataset-client";
+import * as searchV2Api from "@/data/search-v2-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { BenchmarksIndex } from "./benchmarks-index";
 
 const benchmark: api.DatasetSummary = {
-  id: "health", org: "tests", name: "health", version: "1", taskCount: 500,
+  id: "11111111-1111-4111-8111-111111111111", org: "tests", name: "health", version: "1", taskCount: 500,
   scoredRunCount: 2, licenseExpression: null, sourceRevision: null,
   description: "Clinical conversations", sourcePublishedAt: null, derived: false,
 };
+
+const rankedRevision = {
+  binding: { manifest_digest: "sha256:filter-test", content_generation: 1, access_generation: 1 },
+  rebuild_reason: null,
+} as const;
+
+/** Build one ranked benchmark search response matching `benchmark`. */
+function rankedResponse(datasetId = benchmark.id): searchV2Api.RankedPage<searchV2Api.BenchmarkHit> {
+  return {
+    items: [{
+      dataset_id: datasetId,
+      matching_task_count: 12,
+      visible_member_count: 500,
+      reason: { kind: "direct", fields: ["name"] },
+      empirical_metrics: null,
+    }],
+    total: 1,
+    facets: {
+      domains: { finance_accounting: 1, health_medicine: 1 },
+      capabilities: { research_information_retrieval: 1, analysis_reasoning: 1 },
+    },
+    revision: rankedRevision,
+    next_cursor: null,
+  };
+}
 
 function mount() {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
@@ -25,6 +51,7 @@ beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(api, "fetchDatasets").mockResolvedValue({ items: [benchmark], total: 1 });
+  vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue(rankedResponse());
   // The index also lists the caller's private benchmarks; this caller has none.
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(api, "fetchDatasetFacets").mockResolvedValue({
@@ -41,30 +68,30 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("sends one search with no task-search flag, whatever a legacy link says", async () => {
+it("sends one ranked search with no task-search flag, whatever a legacy link says", async () => {
   const user = userEvent.setup();
   window.history.replaceState(null, "", "/benchmarks?q=health&search_tasks=false");
   mount();
   const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
-    q: "health", domain: [], capability: [],
-  }), { timeout: 200 });
-  await waitFor(() => expect(api.fetchDatasetFacets).toHaveBeenLastCalledWith(
-    { q: "health", domain: [], capability: [] }, expect.any(AbortSignal),
+  await waitFor(() => expect(searchV2Api.searchBenchmarks).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: "health", domain: [], capability: [] }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
   ), { timeout: 200 });
+  expect(api.fetchDatasetFacets).not.toHaveBeenCalled();
   expect(screen.queryByText(/Search within tasks/)).not.toBeInTheDocument();
 
   await user.clear(input);
   await user.type(input, "biology");
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
-    q: "biology", domain: [], capability: [],
-  }));
+  await waitFor(() => expect(searchV2Api.searchBenchmarks).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: "biology", domain: [], capability: [] }),
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  ));
   expect(input).toHaveFocus();
   expect(new URLSearchParams(window.location.search).get("q")).toBe("biology");
   expect(new URLSearchParams(window.location.search).has("search_tasks")).toBe(false);
 });
 
-it("selects multiple searchable facets by key and clears all filters", async () => {
+it("selects multiple searchable facets by key, uses Search v2 for multi-select, and clears all filters", async () => {
   const user = userEvent.setup();
   mount();
   const domain = screen.getByRole("combobox", { name: "Domain" });
@@ -76,17 +103,18 @@ it("selects multiple searchable facets by key and clears all filters", async () 
   await user.clear(domain);
   await user.type(domain, "health");
   await user.keyboard("{Enter}");
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
-    domain: ["finance_accounting", "health_medicine"],
-  })));
+  await waitFor(() => expect(searchV2Api.searchBenchmarks).toHaveBeenLastCalledWith(
+    expect.objectContaining({ domain: ["finance_accounting", "health_medicine"] }),
+    expect.any(Object),
+  ));
   expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual(["finance_accounting", "health_medicine"]);
   expect(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Remove Domain Health & Medicine filter" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual(["health_medicine"]));
-  expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
     domain: ["health_medicine"],
-  }));
+  })));
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(window.location.search).toBe("");
 });
@@ -118,19 +146,21 @@ it("merges capability and legacy category parameters without losing either selec
   );
   mount();
 
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenCalledWith(
-    expect.any(AbortSignal),
+  await waitFor(() => expect(searchV2Api.searchBenchmarks).toHaveBeenCalledWith(
     expect.objectContaining({
       capability: ["analysis_reasoning", "research_information_retrieval"],
     }),
+    expect.any(Object),
   ));
   await user.type(screen.getByRole("searchbox"), "health");
 
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
-    q: "health",
-    capability: ["analysis_reasoning", "research_information_retrieval"],
-  })));
-  expect(vi.mocked(api.fetchDatasets).mock.lastCall?.[1]).not.toHaveProperty("searchTasks");
+  await waitFor(() => expect(searchV2Api.searchBenchmarks).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      q: "health",
+      capability: ["analysis_reasoning", "research_information_retrieval"],
+    }),
+    expect.any(Object),
+  ));
   expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
     "analysis_reasoning",
     "research_information_retrieval",
@@ -144,10 +174,10 @@ it("restores URL filters and back navigation while cancelling pending keyword ed
   const input = screen.getByRole("searchbox");
   expect(input).toHaveValue("health");
   expect(screen.queryByText(/Search within tasks/)).not.toBeInTheDocument();
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
-    q: "health",
-  })), { timeout: 200 });
-  expect(vi.mocked(api.fetchDatasets).mock.lastCall?.[1]).not.toHaveProperty("searchTasks");
+  await waitFor(() => expect(searchV2Api.searchBenchmarks).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: "health" }),
+    expect.any(Object),
+  ), { timeout: 200 });
   fireEvent.change(input, { target: { value: "discard this" } });
   act(() => {
     window.history.replaceState(null, "", "/benchmarks?q=finance");
@@ -164,9 +194,10 @@ it("keeps U+FEFF in the keyword and trims only Python's separators from the URL 
   mount();
   const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
   expect(input).toHaveValue("\ufeffdog");
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
-    q: "\ufeffdog", domain: [], capability: [],
-  }), { timeout: 200 });
+  await waitFor(() => expect(searchV2Api.searchBenchmarks).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: "\ufeffdog", domain: [], capability: [] }),
+    expect.any(Object),
+  ), { timeout: 200 });
   act(() => {
     window.history.replaceState(null, "", "/benchmarks?q=%00%EF%BB%BFcat");
     window.dispatchEvent(new PopStateEvent("popstate"));
@@ -177,10 +208,15 @@ it("keeps U+FEFF in the keyword and trims only Python's separators from the URL 
 });
 
 it("does not show stale results after the filter changes", async () => {
-  let resolveOld!: (value: api.DatasetCollection) => void;
-  vi.mocked(api.fetchDatasets).mockImplementation((_signal, filters) => filters?.q === "old"
+  const obsoleteId = "22222222-2222-4222-8222-222222222222";
+  vi.mocked(api.fetchDatasets).mockResolvedValue({
+    items: [benchmark, { ...benchmark, id: obsoleteId, name: "obsolete" }],
+    total: 2,
+  });
+  let resolveOld!: (value: searchV2Api.RankedPage<searchV2Api.BenchmarkHit>) => void;
+  vi.mocked(searchV2Api.searchBenchmarks).mockImplementation((query) => query.q === "old"
     ? new Promise((resolve) => { resolveOld = resolve; })
-    : Promise.resolve({ items: [benchmark], total: 1 }));
+    : Promise.resolve(rankedResponse(benchmark.id)));
   window.history.replaceState(null, "", "/benchmarks?q=old");
   mount();
   await waitFor(() => expect(resolveOld).toBeDefined());
@@ -189,7 +225,7 @@ it("does not show stale results after the filter changes", async () => {
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
   await screen.findByRole("heading", { name: "Health" });
-  await act(async () => resolveOld({ items: [{ ...benchmark, name: "obsolete" }], total: 1 }));
+  await act(async () => resolveOld(rankedResponse(obsoleteId)));
   expect(screen.queryByRole("heading", { name: "Obsolete" })).not.toBeInTheDocument();
 });
 
@@ -241,4 +277,82 @@ it.each(["clear", "back"])("discards a pending keyword on %s even when the commi
   expect(screen.getByRole("searchbox")).toHaveValue("");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
   expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+});
+
+it("keeps same-axis taxonomy options selectable for OR filtering when ranked facets narrow to the active domain", async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", "/benchmarks?q=health&domain=finance_accounting");
+  vi.mocked(searchV2Api.searchBenchmarks).mockResolvedValue({
+    ...rankedResponse(),
+    facets: {
+      domains: { finance_accounting: 1 },
+      capabilities: { research_information_retrieval: 1 },
+    },
+  });
+  mount();
+
+  const domain = screen.getByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(domain).toBeEnabled());
+  await user.click(domain);
+  await user.type(domain, "health");
+  expect(screen.getByRole("option", { name: /Health & Medicine/ })).toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  expect(new URLSearchParams(window.location.search).getAll("domain")).toEqual([
+    "finance_accounting",
+    "health_medicine",
+  ]);
+});
+
+it("exposes removable chips and Clear filters for active advanced URL filters on HTTP 200 searches", async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(
+    null,
+    "",
+    "/benchmarks?app_slug=slack&mcp=github&difficulty=easy&empirical_difficulty=hard&min_runtime_sec=10&max_runtime_sec=60",
+  );
+  mount();
+
+  expect(await screen.findByRole("button", { name: "Remove App slack filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Named MCP github filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Declared difficulty Easy filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Empirical difficulty Hard filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Runtime filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Remove App slack filter" }));
+  expect(new URLSearchParams(window.location.search).has("app_slug")).toBe(false);
+  expect(new URLSearchParams(window.location.search).get("mcp")).toBe("github");
+
+  await user.click(screen.getByRole("button", { name: "Remove Runtime filter" }));
+  expect(new URLSearchParams(window.location.search).has("min_runtime_sec")).toBe(false);
+  expect(new URLSearchParams(window.location.search).has("max_runtime_sec")).toBe(false);
+
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(window.location.search).toBe("");
+});
+
+it("keeps facet pickers enabled and active chip labels human-readable while a ranked query loads", async () => {
+  const user = userEvent.setup();
+  let resolveRanked!: (value: searchV2Api.RankedPage<searchV2Api.BenchmarkHit>) => void;
+  vi.mocked(searchV2Api.searchBenchmarks).mockImplementationOnce(
+    () => new Promise((resolve) => { resolveRanked = resolve; }),
+  );
+  mount();
+
+  const domain = screen.getByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(domain).toBeEnabled());
+  await user.click(domain);
+  await user.type(domain, "finance");
+  await user.keyboard("{Enter}");
+  await user.clear(domain);
+  await user.type(domain, "health");
+  await user.keyboard("{Enter}");
+
+  await waitFor(() => expect(resolveRanked).toBeDefined());
+  expect(domain).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Remove Domain Finance & Accounting filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Domain Health & Medicine filter" })).toBeInTheDocument();
+
+  await act(async () => { resolveRanked(rankedResponse()); });
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Health" })).toBeInTheDocument());
 });

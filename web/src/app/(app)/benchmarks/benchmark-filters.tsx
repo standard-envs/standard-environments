@@ -1,11 +1,35 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { datasetFilterParams, type DatasetFacets, type DatasetFilters } from "@/data/dataset-client";
-import { trimSearchSeparators } from "@/data/dataset-facets-zero";
+import type { SearchFacetCounts, SearchFilterState } from "@/components/search/types";
+import { type DatasetFilters } from "@/data/dataset-client";
+import {
+  hasAdvancedSearchV2Filters,
+  parseSearchV2Url,
+  taxonomyFacetLabels,
+  writeSearchV2Url,
+  type RankedUrlPatch,
+} from "@/data/search-v2-url";
+
+/** One selectable Library facet option with an optional benchmark count. */
+export interface BenchmarkFacetOption {
+  readonly key: string;
+  readonly label: string;
+  readonly value: string;
+  readonly benchmark_count?: number;
+}
+
+/** Domain and capability options rendered by `BenchmarkFilters`. */
+export interface BenchmarkFacetOptions {
+  readonly domains: readonly BenchmarkFacetOption[];
+  readonly capabilities?: readonly BenchmarkFacetOption[];
+  readonly categories?: readonly BenchmarkFacetOption[];
+}
 
 const FILTER_EVENT = "benchmark-filters-change";
+
+/** Subscribe to browser history navigation and local benchmark filter updates. */
 function subscribe(listener: () => void) {
   window.addEventListener("popstate", listener);
   window.addEventListener(FILTER_EVENT, listener);
@@ -15,36 +39,97 @@ function subscribe(listener: () => void) {
   };
 }
 
-function filtersFromParams(params: URLSearchParams): DatasetFilters {
-  const q = trimSearchSeparators(params.get("q") ?? "");
-  const capabilities = [
-    ...params.getAll("capability"),
-    ...params.getAll("category"),
-  ].filter(Boolean);
-  return {
-    q,
-    domain: params.getAll("domain").filter(Boolean),
-    capability: [...new Set(capabilities)],
-  };
+/** Normalize a scalar or array legacy filter input into a string array. */
+function toValueList(value: string | readonly string[] | undefined): string[] {
+  if (value === undefined) return [];
+  return typeof value === "string" ? [value] : [...value];
 }
 
+/** Map one Search v2 facet bucket record into sorted Library combobox options, keeping same-axis choices selectable. */
+function rankedAxisOptions(
+  counts: Readonly<Record<string, number>> | undefined,
+  labels: Readonly<Record<string, string>> | undefined,
+  selected: readonly string[],
+): BenchmarkFacetOption[] {
+  const keys = new Set<string>([
+    ...Object.keys(counts ?? {}),
+    ...selected,
+    ...(selected.length > 0 ? Object.keys(labels ?? {}) : []),
+  ]);
+  return [...keys]
+    .map(/** Build one Library facet option, omitting narrowed-out counts instead of fabricating zero. */ (key) => {
+      const label = labels?.[key] ?? key;
+      let benchmarkCount = counts?.[key];
+      if (benchmarkCount === undefined && selected.length === 0) benchmarkCount = 0;
+      return { key, label, value: label, benchmark_count: benchmarkCount };
+    })
+    .sort(/** Sort counted options descending ahead of uncounted options, then by label and key. */ (left, right) => {
+      const leftRank = left.benchmark_count ?? -1;
+      const rightRank = right.benchmark_count ?? -1;
+      if (rightRank !== leftRank) return rightRank - leftRank;
+      if (left.label !== right.label) return left.label < right.label ? -1 : 1;
+      return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+    });
+}
+
+/** Convert Search v2 `facets` into the `BenchmarkFacetOptions` shape consumed by `BenchmarkFilters`. */
+export function rankedFacetsToDatasetFacets(
+  facets: SearchFacetCounts | undefined,
+  selectedDomains: readonly string[],
+  selectedCapabilities: readonly string[],
+): BenchmarkFacetOptions | undefined {
+  if (!facets) return undefined;
+  const labels = taxonomyFacetLabels();
+  const domains = rankedAxisOptions(facets.domains, labels.domains, selectedDomains);
+  const capabilities = rankedAxisOptions(facets.capabilities, labels.capabilities, selectedCapabilities);
+  return { domains, capabilities, categories: capabilities };
+}
+
+/** Read and update `/benchmarks` filter state in the browser URL. */
 export function useBenchmarkFilters() {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => "");
-  const filters = filtersFromParams(new URLSearchParams(search));
-  function update(patch: DatasetFilters, clear = false) {
-    const url = new URL(window.location.href);
-    const current = filtersFromParams(url.searchParams);
-    for (const key of ["q", "domain", "capability", "category", "search_tasks"]) url.searchParams.delete(key);
-    const next = clear ? {} : { ...current, ...patch };
-    for (const [key, value] of datasetFilterParams(next)) {
-      url.searchParams.append(key, value);
-    }
+  const urlState = useMemo(
+    /** Memoize parsed URL state on the location search string for stable downstream hook deps. */
+    () => parseSearchV2Url(new URLSearchParams(search)),
+    [search],
+  );
+  const filters: DatasetFilters = useMemo(
+    /** Project legacy `DatasetFilters` from the memoized ranked URL state. */
+    () => ({ q: urlState.q, domain: urlState.filters.domain, capability: urlState.filters.capability }),
+    [urlState],
+  );
+
+  /** Patch any Search v2 URL parameter while keeping unrelated params intact. */
+  function updateUrlState(patch: RankedUrlPatch, clear = false) {
+    const url = writeSearchV2Url(new URL(window.location.href), patch, clear);
     if (url.href !== window.location.href) {
       window.history.pushState(null, "", url);
       window.dispatchEvent(new Event(FILTER_EVENT));
     }
   }
-  return { filters, update };
+
+  /** Update legacy `q`, `domain`, and `capability` filters while delegating to `writeSearchV2Url`. */
+  function update(patch: DatasetFilters, clear = false) {
+    if (clear) {
+      updateUrlState({}, true);
+      return;
+    }
+    const nextFilters: NonNullable<RankedUrlPatch["filters"]> = {
+      ...("domain" in patch ? { domain: toValueList(patch.domain) } : {}),
+      ...("capability" in patch || "category" in patch
+        ? { capability: [...toValueList(patch.capability), ...toValueList(patch.category)] }
+        : {}),
+    };
+    updateUrlState(
+      {
+        ...("q" in patch ? { q: patch.q ?? "" } : {}),
+        ...(Object.keys(nextFilters).length > 0 ? { filters: nextFilters } : {}),
+      },
+      false,
+    );
+  }
+
+  return { filters, urlState, update, updateUrlState };
 }
 
 const controlClass = "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-2 focus:outline-accent";
@@ -61,7 +146,7 @@ function KeywordSearch({ value, resetKey, onChange }: { value: string; resetKey:
   useEffect(() => {
     const restore = () => {
       if (timer.current) clearTimeout(timer.current);
-      setDraft(filtersFromParams(new URLSearchParams(window.location.search)).q || "");
+      setDraft(parseSearchV2Url(new URLSearchParams(window.location.search)).q);
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
@@ -81,7 +166,7 @@ function KeywordSearch({ value, resetKey, onChange }: { value: string; resetKey:
 }
 
 function FacetPicker({ label, values, options, onChange, disabled }: {
-  label: "Domain" | "Capability"; values: readonly string[]; options: DatasetFacets["domains"];
+  label: "Domain" | "Capability"; values: readonly string[]; options: readonly BenchmarkFacetOption[];
   onChange: (values: readonly string[]) => void; disabled: boolean;
 }) {
   const id = useId();
@@ -96,7 +181,7 @@ function FacetPicker({ label, values, options, onChange, disabled }: {
   useEffect(() => {
     if (open) document.getElementById(`${id}-option-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active, id, open]);
-  function choose(option: DatasetFacets["domains"][number] | null) {
+  function choose(option: BenchmarkFacetOption | null) {
     if (!option) onChange([]);
     else onChange(values.includes(option.key) ? values.filter((value) => value !== option.key) : [...values, option.key]);
     setSearch("");
@@ -132,7 +217,7 @@ function FacetPicker({ label, values, options, onChange, disabled }: {
               className={`cursor-pointer rounded px-2 py-2 text-sm ${index === active ? "bg-elev text-accent" : "text-muted"}`}
               onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => choose(option)}>
               {option?.label ?? `All ${plural}`}
-              {option ? <span className="ml-2 text-xs text-faint">{option.benchmark_count} benchmarks</span> : null}
+              {option && option.benchmark_count !== undefined ? <span className="ml-2 text-xs text-faint">{option.benchmark_count} benchmarks</span> : null}
             </li>
           ))}
           {!choices.length ? <li className="p-2 text-xs text-muted">No matching labels</li> : null}
@@ -142,17 +227,33 @@ function FacetPicker({ label, values, options, onChange, disabled }: {
   );
 }
 
-export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
+/** Format active runtime bounds for the removable filter chip. */
+function formatRuntimeRange(min: number | null, max: number | null): string {
+  if (min !== null && max !== null) return `${min}s–${max}s`;
+  if (min !== null) return `≥ ${min}s`;
+  return `≤ ${max}s`;
+}
+
+/** Render Library keyword, taxonomy, and active advanced URL filter controls. */
+export function BenchmarkFilters({ filters, update, facets, facetsLoading, advancedFilters, onUpdateUrlState }: {
   filters: DatasetFilters; update: (patch: DatasetFilters, clear?: boolean) => void;
-  facets?: DatasetFacets; facetsLoading: boolean;
+  facets?: BenchmarkFacetOptions; facetsLoading: boolean;
+  advancedFilters?: SearchFilterState; onUpdateUrlState?: (patch: RankedUrlPatch, clear?: boolean) => void;
 }) {
   const [keywordReset, setKeywordReset] = useState(0);
   const domains = typeof filters.domain === "string" ? [filters.domain].filter(Boolean) : filters.domain ?? [];
   const capabilities = typeof filters.capability === "string"
     ? [filters.capability].filter(Boolean)
     : filters.capability ?? (filters.category ? [filters.category] : []);
-  const active = Boolean(filters.q || domains.length || capabilities.length);
-  const labelFor = (key: string, options: DatasetFacets["domains"]) => options.find((option) => option.key === key)?.label ?? key;
+  const hasAdvanced = advancedFilters ? hasAdvancedSearchV2Filters(advancedFilters) : false;
+  const active = Boolean(filters.q || domains.length || capabilities.length || hasAdvanced);
+  const labels = taxonomyFacetLabels();
+  const labelFor = (
+    key: string,
+    options: readonly BenchmarkFacetOption[],
+    fallback?: Readonly<Record<string, string>>,
+  ) => options.find((option) => option.key === key)?.label ?? fallback?.[key] ?? key;
+  const hasRuntime = advancedFilters !== undefined && (advancedFilters.minRuntimeSec !== null || advancedFilters.maxRuntimeSec !== null);
   return (
     <section aria-label="Filter benchmarks" className="mt-5 space-y-3">
       <div className="flex flex-wrap items-end gap-3">
@@ -167,16 +268,61 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
           aria-label="Remove keyword filter" onClick={() => update({ q: "" })}>Keyword: {filters.q} ×</button> : null}
         {domains.map((domain) => <button key={`domain-${domain}`} type="button"
           className="rounded-full border border-border px-3 py-1 text-muted"
-          aria-label={`Remove Domain ${labelFor(domain, facets?.domains ?? [])} filter`}
+          aria-label={`Remove Domain ${labelFor(domain, facets?.domains ?? [], labels.domains)} filter`}
           onClick={() => update({ domain: domains.filter((value) => value !== domain) })}>
-          Domain: {labelFor(domain, facets?.domains ?? [])} ×
+          Domain: {labelFor(domain, facets?.domains ?? [], labels.domains)} ×
         </button>)}
         {capabilities.map((capability) => <button key={`capability-${capability}`} type="button"
           className="rounded-full border border-border px-3 py-1 text-muted"
-          aria-label={`Remove Capability ${labelFor(capability, facets?.capabilities ?? facets?.categories ?? [])} filter`}
+          aria-label={`Remove Capability ${labelFor(capability, facets?.capabilities ?? facets?.categories ?? [], labels.capabilities)} filter`}
           onClick={() => update({ capability: capabilities.filter((value) => value !== capability) })}>
-          Capability: {labelFor(capability, facets?.capabilities ?? facets?.categories ?? [])} ×
+          Capability: {labelFor(capability, facets?.capabilities ?? facets?.categories ?? [], labels.capabilities)} ×
         </button>)}
+        {advancedFilters && onUpdateUrlState ? (
+          <>
+            {advancedFilters.appSlug.map(/** Render a removable chip for one App filter. */ (app) => (
+              <button key={`app-${app}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                aria-label={`Remove App ${app} filter`}
+                onClick={/** Remove this App value from the URL. */ () => onUpdateUrlState({ filters: { appSlug: advancedFilters.appSlug.filter((v) => v !== app) } })}>
+                App: {app} ×
+              </button>
+            ))}
+            {advancedFilters.mcp.map(/** Render a removable chip for one Named MCP filter. */ (mcp) => (
+              <button key={`mcp-${mcp}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                aria-label={`Remove Named MCP ${mcp} filter`}
+                onClick={/** Remove this Named MCP value from the URL. */ () => onUpdateUrlState({ filters: { mcp: advancedFilters.mcp.filter((v) => v !== mcp) } })}>
+                Named MCP: {mcp} ×
+              </button>
+            ))}
+            {advancedFilters.difficulty.map(/** Render a removable chip for one Declared difficulty filter. */ (diff) => {
+              const label = labels.difficulty?.[diff] ?? diff;
+              return (
+                <button key={`difficulty-${diff}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                  aria-label={`Remove Declared difficulty ${label} filter`}
+                  onClick={/** Remove this declared difficulty value from the URL. */ () => onUpdateUrlState({ filters: { difficulty: advancedFilters.difficulty.filter((v) => v !== diff) } })}>
+                  Declared difficulty: {label} ×
+                </button>
+              );
+            })}
+            {advancedFilters.empiricalDifficulty.map(/** Render a removable chip for one Empirical difficulty filter. */ (band) => {
+              const label = labels.empirical_difficulty?.[band] ?? band;
+              return (
+                <button key={`empirical-${band}`} type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                  aria-label={`Remove Empirical difficulty ${label} filter`}
+                  onClick={/** Remove this empirical difficulty value from the URL. */ () => onUpdateUrlState({ filters: { empiricalDifficulty: advancedFilters.empiricalDifficulty.filter((v) => v !== band) } })}>
+                  Empirical difficulty: {label} ×
+                </button>
+              );
+            })}
+            {hasRuntime ? (
+              <button type="button" className="rounded-full border border-border px-3 py-1 text-muted"
+                aria-label="Remove Runtime filter"
+                onClick={/** Clear active runtime bounds from the URL. */ () => onUpdateUrlState({ filters: { minRuntimeSec: null, maxRuntimeSec: null } })}>
+                Runtime: {formatRuntimeRange(advancedFilters.minRuntimeSec, advancedFilters.maxRuntimeSec)} ×
+              </button>
+            ) : null}
+          </>
+        ) : null}
         <button type="button" className="text-accent" onClick={() => { setKeywordReset((count) => count + 1); update({}, true); }}>Clear filters</button>
       </div> : null}
     </section>

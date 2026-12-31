@@ -57,8 +57,11 @@ it("clears prior benchmark results and cancels reads when another tab changes ac
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(["datasets", "alice", "detail"], "Alice's private result");
+  client.setQueryData(["search-v2", "benchmarks", "alice", "", "finance", {}], { pages: [] });
   const aborted = vi.fn();
   const pending = client.fetchQuery({ queryKey: ["custom-benchmarks", "alice", "list"], queryFn: ({ signal }) => new Promise<never>(() => signal.addEventListener("abort", aborted)) }).catch(() => undefined);
+  const searchAborted = vi.fn();
+  const pendingSearch = client.fetchQuery({ queryKey: ["search-v2", "tasks", "alice", "", "slack", {}], queryFn: ({ signal }) => new Promise<never>(() => signal.addEventListener("abort", searchAborted)) }).catch(() => undefined);
   const { act } = await import("@testing-library/react");
   render(<QueryClientProvider client={client}>{await AppLayout({ children: <p>Alice&apos;s private page</p> })}</QueryClientProvider>);
   expect(screen.getByText("Alice's private page")).toBeVisible();
@@ -66,8 +69,11 @@ it("clears prior benchmark results and cancels reads when another tab changes ac
   await act(async () => { channel?.onmessage?.({ data: { identity: true, scope: "another-account" } }); });
   expect(screen.queryByText("Alice's private page")).not.toBeInTheDocument();
   expect(client.getQueryData(["datasets", "alice", "detail"])).toBeUndefined();
+  expect(client.getQueryData(["search-v2", "benchmarks", "alice", "", "finance", {}])).toBeUndefined();
   expect(aborted).toHaveBeenCalledOnce();
+  expect(searchAborted).toHaveBeenCalledOnce();
   await pending;
+  await pendingSearch;
   client.clear();
 });
 
