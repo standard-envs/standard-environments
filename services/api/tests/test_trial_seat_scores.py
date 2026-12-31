@@ -105,9 +105,10 @@ class Replies:
         return MappedRows(self.tables.get(sql.split("FROM ")[1].split()[0], []))
 
     async def scalars(self, statement: Any) -> list[Any]:
-        """Run one read of the touched trials, which finds none."""
-        self.ran.append((str(statement.compile(dialect=postgresql.dialect())), None))
-        return []
+        """Run one read of trials: the touched ones, then none of them is a root."""
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        self.ran.append((sql, None))
+        return self.tables.get("touched", []) if " UNION " in sql else []
 
     def wrote(self, verb: str, table: str) -> list[Any]:
         """The parameters of each *verb* statement on *table*."""
@@ -207,11 +208,27 @@ async def test_two_counted_trials_store_no_overlay() -> None:
 
 
 async def test_a_root_with_no_trials_left_loses_its_parts() -> None:
-    """A root that lost its job or its seats has no scope rows, and keeps no part."""
-    session = _graded(stored=[{"subject_trial_id": ROOT, "part": "activity"}])
-    assert await _stored(session, _scope()) == {}
+    """A touched trial that is no root now has no scope rows, and keeps no part."""
+    stored = [{"subject_trial_id": ROOT, "part": "activity"}]
+    session = Replies(touched=[ROOT], trial_seat_score_parts=stored)
+    scope = await scores.seat_score_scope(session, {ROOT_JOB})  # type: ignore[arg-type]
+    assert scope.trials == ()
+    assert await _stored(session, scope) == {}
     deleted = session.wrote("DELETE", "FROM trial_seat_score_parts")
     assert [list(row.values()) for row in deleted] == [[[ROOT], ["activity"]]]
+
+
+@pytest.mark.parametrize("column", ["root_job_id", "grade_job_id", "subject_job_id"])
+async def test_a_write_to_any_job_a_part_names_rebuilds_the_root_it_is_under(
+    column,
+) -> None:
+    """A regrade moved to another root, or a trial that left its job, is found under the
+    old root by the part stored there alone."""
+    session = Replies()
+    await scores.seat_score_scope(session, {ROOT_JOB})  # type: ignore[arg-type]
+    (touched,) = [sql for sql, _values in session.ran if " UNION " in sql]
+    roots = touched.partition("SELECT trial_seat_score_parts.root_trial_id")
+    assert f"WHERE trial_seat_score_parts.{column} = ANY" in roots[2]
 
 
 async def test_a_part_that_did_not_change_is_not_written_again() -> None:
