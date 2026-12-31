@@ -1,4 +1,4 @@
-"""Batching and sparse writes for the task MCP backfill."""
+"""Backfill and Zero publication of task MCP names."""
 
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
@@ -9,7 +9,18 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Delete, Insert
 
 from ge_api.cli import build_parser
+from ge_api.db import zero_publication
 from ge_api.services.task_search_mcps import backfill_task_search_mcps
+
+
+def test_ranked_search_publishes_mcp_names_without_metadata_documents() -> None:
+    """Zero gets versioned server names without the source documents."""
+    committed = zero_publication.load_document()
+    tables = {item["table"]: item["columns"] for item in committed["tables"]}
+    assert tables.get("task_search_mcps") == ["digest", "names", "task_id"]
+    assert "task_metadata_documents" not in {
+        item["table"] for item in zero_publication.granted(committed)
+    }
 
 
 def test_backfill_requires_a_batch_size(capsys: pytest.CaptureFixture[str]) -> None:

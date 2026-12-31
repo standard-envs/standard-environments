@@ -1,0 +1,18 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1347-zero-mcps-pub"
+  at: "2026-12-31T07:14:51.686995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for zero-display-sync, task_search_mcps, ranked search, Search v2, search.tasks, task_keys and publication.json. Read the matches and skipped the rest."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1347-zero-mcps-pub"
+  at: "2026-12-31T07:14:51.686995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for zero-display-sync, task_search_mcps, ranked search, Search v2, search.tasks, task_keys and publication.json. Read the matches and skipped the rest."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "codex/sta-1347-zero-mcps-pub"
+  at: "2026-12-31T07:20:08.929703Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task-metadata-documents, task_search_mcps, search.tasks, zero-display-sync, publication.json, ranked Zero and named MCP. Read the dependency link and skipped the rest."

@@ -1598,11 +1598,12 @@ test('ranked search limits summaries to visible versions and current publication
       requireScalar(ast, id, 'IN', [taskId, other]);
       if (table === 'tasks') requireScalar(requireExists(ast, 'task_keys', ['task_id'], ['task_id']), 'key', 'IN', KEYS);
       else requireScalar(ast, 'is_current', '=', true);
-      assert.equal(ast.related?.length, 1);
-      const child = ast.related[0]!;
-      assert.equal(child.subquery.table, metrics);
-      assert.deepEqual(child.correlation, {parentField: fields, childField: fields});
-      requireScalar(child.subquery, 'audience', '=', 'signed_in');
+      const expected = table === 'tasks' ? [metrics, 'task_search_mcps'] : [metrics];
+      assert.deepEqual(ast.related?.map(/** Compare each published child. */ child => child.subquery.table).sort(), expected.sort());
+      for (const child of ast.related!) {
+        assert.deepEqual(child.correlation, {parentField: fields, childField: fields});
+        if (child.subquery.table === metrics) requireScalar(child.subquery, 'audience', '=', 'signed_in');
+      }
 
       assert.equal((await handleRequest(request(name, args, SIGNED_OUT))).status, 401);
       for (const forged of [{...args, audience: 'public'}, {...args, userId: ACCOUNT}, {ids: []}, {ids: ['malformed']}]) {

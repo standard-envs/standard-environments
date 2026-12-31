@@ -77,3 +77,26 @@ test('a client evaluating a task document without keys keeps every synced row', 
   const {delegate} = replica();
   assert.deepEqual(await opened(delegate), EVERY);
 });
+
+test('ranked MCP names follow requested task access and disappear with a revoked share', /** Exercise the signed-in query. */ async () => {
+  const {db, delegate} = replica();
+  db.exec(`CREATE TABLE searchTasks (taskId TEXT PRIMARY KEY, digest TEXT, name TEXT, title TEXT, appSlugs TEXT, difficulty TEXT);
+    CREATE TABLE taskSearchMcps (taskId TEXT PRIMARY KEY, digest TEXT, names TEXT);
+    CREATE TABLE taskSearchMetrics (taskId TEXT, digest TEXT, audience TEXT, source TEXT, modelCount INTEGER,
+      strongestScore REAL, weakestScore REAL, meanScore REAL, difficultyBand TEXT, typicalRuntimeSec REAL, PRIMARY KEY (taskId, audience))`);
+  const digest = 'sha256:' + 'a'.repeat(64);
+  for (const id of [OPEN, OWN, SHARED, CLOSED]) {
+    db.prepare('INSERT INTO searchTasks VALUES (?, ?, ?, ?, ?, NULL)').run(id, digest, id, id, '[]');
+    if (id !== OPEN) db.prepare('INSERT INTO taskSearchMcps VALUES (?, ?, ?)').run(id, digest, JSON.stringify([id]));
+  }
+  /** Leave OWN out of the requested IDs and ask for CLOSED without a key. */
+  async function ranked(keys: string[]) {
+    const query = queries.search.tasks.fn({args: {ids: [OPEN, SHARED, CLOSED]}, ctx: {userId: 'viewer', keys}});
+    const rows = await delegate.run(query);
+    return rows.map(/** Compare returned names by task. */ row => [row.taskId, row.mcps?.names]);
+  }
+  assert.deepEqual(await ranked(VIEWER), [[OPEN, undefined], [SHARED, [SHARED]]]);
+  assert.deepEqual(await ranked(['user:viewer']), []);
+  db.prepare('DELETE FROM taskKeys WHERE taskId = ? AND key = ?').run(SHARED, 'user:viewer');
+  assert.deepEqual(await ranked(VIEWER), [[OPEN, undefined]]);
+});

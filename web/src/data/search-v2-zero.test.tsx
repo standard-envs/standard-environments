@@ -70,8 +70,8 @@ it("hydrates exact tasks in ranked order, dropping revoked versions and replacin
   expect(result.current).toEqual({ status: "pending", items: [] });
   deliver([row, other]);
   expect(result.current).toEqual({ status: "live", items: [
-    { ...second, name: "other", title: "New", apps: ["app", "other"], declared_difficulty: "easy", empirical_metrics: null },
-    { ...task, name: "new", title: "New", apps: ["app", "other"], declared_difficulty: "easy", empirical_metrics: {
+    { ...second, name: "other", title: "New", apps: ["app", "other"], mcps: [], declared_difficulty: "easy", empirical_metrics: null },
+    { ...task, name: "new", title: "New", apps: ["app", "other"], mcps: [], declared_difficulty: "easy", empirical_metrics: {
       source: "internal_ge", model_count: 2, strongest_score: 0.5, weakest_score: 0, mean_score: 0.25,
       difficulty_band: "hard", typical_runtime_sec: 42,
     } },
@@ -93,6 +93,33 @@ it("hydrates exact tasks in ranked order, dropping revoked versions and replacin
   expect(result.current.items).toHaveLength(1);
   sync.userId = "bob";
   rerender([task]);
+  expect(result.current).toEqual({ status: "withdrawn", items: [] });
+});
+
+it("snapshots named servers for the visible version and clears stale names", /** Follow the live task and its sparse child. */ async () => {
+  const { result, rerender } = renderHook(
+    /** Stay on one ranked version. */ () => useZeroRankedTasks("alice", [task]),
+    { wrapper: ZeroReadProvider },
+  );
+  await act(mountProvider);
+  const mcps = { taskId: a, digest, names: ["mail", "calendar"] };
+  deliver([{ ...row, mcps }]);
+  mcps.names[0] = "changed";
+  mcps.names = ["replacement"];
+  rerender();
+  expect(result.current).toMatchObject({ status: "live", items: [{ mcps: ["mail", "calendar"] }] });
+  for (const child of [{ ...mcps, digest: second.digest }, { ...mcps, taskId: b }, undefined, null]) {
+    deliver([{ ...row, mcps: child }]);
+    expect(result.current).toMatchObject({ status: "live", items: [{ mcps: [] }] });
+  }
+  deliver([{ ...row, mcps }]);
+  expect(result.current.items[0].mcps).toEqual(["replacement"]);
+  act(/** Retire the current view. */ () => connectTo("disconnected"));
+  expect(result.current).toEqual({ status: "unavailable", items: [] });
+  act(/** Open a fresh listener. */ () => connectTo("connected"));
+  deliver([{ ...row, mcps }], "complete", 1);
+  expect(result.current.items[0].mcps).toEqual(["replacement"]);
+  deliver([], "complete", 1);
   expect(result.current).toEqual({ status: "withdrawn", items: [] });
 });
 

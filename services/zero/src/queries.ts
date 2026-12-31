@@ -794,7 +794,8 @@ export const coreQueryDefinitions = {
       const {keys} = ctx;
       const rows = zql.searchTasks.where('taskId', 'IN', searchIds(args.ids, ctx));
       const visible = keys ? rows.whereExists('keys', /** A read key the viewer holds. */ held => held.where('key', 'IN', keys)) : rows;
-      return visible.related('metrics', /** Keep tasks without measurements. */ metrics => metrics.where('audience', 'signed_in'));
+      return visible.related('mcps')
+        .related('metrics', /** Keep tasks without measurements. */ metrics => metrics.where('audience', 'signed_in'));
     }),
   },
   tasks: {

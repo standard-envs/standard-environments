@@ -26,9 +26,13 @@ function openTasks(zero: Zero<Schema>, ids: string): ZeroFileView {
   return zero.materialize(queries.search.tasks({ ids: ids.split(",") }), { ttl: ZERO_QUERY_TTL });
 }
 
-/** Copy the related metric before the live view changes. */
+/** Copy related rows and server names before the live view changes. */
 function snapshot<Row extends Task | Publication>(row: Row): Row {
-  return { ...row, metrics: row.metrics && { ...row.metrics } };
+  const copy = { ...row, metrics: row.metrics && { ...row.metrics } };
+  if ("mcps" in row && row.mcps) {
+    return { ...copy, mcps: { ...row.mcps, names: [...row.mcps.names] } };
+  }
+  return copy;
 }
 
 /** Use only complete answers from the ranked viewer's current listener. */
@@ -91,6 +95,7 @@ export function useZeroRankedTasks(viewer: string, hits: readonly TaskHit[]): Ra
       ? empirical(metric) : null;
     items.push({
       ...hit, name: row.name, title: row.title, declared_difficulty: optionalText(row.difficulty),
+      mcps: row.mcps?.taskId === row.taskId && row.mcps.digest === row.digest ? [...row.mcps.names] : [],
       apps: [...new Set(row.appSlugs.map(trimSearchSeparators).filter(Boolean))], empirical_metrics: summary,
     });
   }

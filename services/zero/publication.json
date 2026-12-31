@@ -1113,6 +1113,14 @@
       ]
     },
     {
+      "table": "task_search_mcps",
+      "columns": [
+        "digest",
+        "names",
+        "task_id"
+      ]
+    },
+    {
       "table": "task_search_metrics",
       "columns": [
         "audience",
