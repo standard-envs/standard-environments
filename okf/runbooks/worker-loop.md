@@ -317,13 +317,19 @@ A call that names its session is priced on the model that session named, or on
 the current model when no session named it, such as the one from the run's
 settings. Any other named call is unpriced until a record names both its session
 and its model, and a second unpriced group before that record leaves the cost
-unknown. The worker keeps the models of the last two named sessions, so two
-sessions can take turns; a third replaces the older one. A model record with no
-session name applies to every session until another record names one. Partial
-counts of two named sessions are never paired. The session ID comes from the `session` path on the harness's `EventShape`
-(Antigravity CLI), or from `session_id`, `sessionId`, `sessionID` or
-`conversation_id` for a harness without a row. The other rows declare no path,
-so their unpriced usage leaves the cost unknown at a replacement.
+unknown. The worker keeps each named session's model, so sessions can take
+turns. When the saved usage state would pass its 64 KiB size limit, the sessions
+whose models were named longest ago are left out, and after a restart their
+calls are unpriced until a record names their model again. A model record with
+no session name applies to every session until another record names one. Partial
+counts of two named sessions are never paired.
+
+The session ID comes from the `session` path on the harness's `EventShape`
+(Antigravity CLI). For a harness without a row it is `session_id`, `sessionId`,
+`sessionID` or `conversation_id` on the JSON object that holds the model or the
+usage, or else on the nearest object around it. The other rows declare no path,
+so their unpriced usage leaves the cost unknown at a replacement. A usage state
+saved by a release without these session fields still restores its counts.
 
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn

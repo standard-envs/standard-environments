@@ -394,12 +394,27 @@ def write_usage_state(
         if prior is not None:
             entries.append({"key": _usage_key(previous), "state": prior})
     entries.append({"key": _usage_key(batch), "state": state})
-    payload = json.dumps(
-        {"entries": entries}, separators=(",", ":"), allow_nan=False
-    ).encode()
-    if len(payload) > _MAX_META_BYTES:
-        raise ValueError("live usage state exceeds size limit")
+    while True:
+        payload = json.dumps(
+            {"entries": entries}, separators=(",", ":"), allow_nan=False
+        ).encode()
+        if len(payload) <= _MAX_META_BYTES:
+            break
+        if not _drop_older_session_models(entries):
+            raise ValueError("live usage state exceeds size limit")
     _atomic_write_control(trial_dir, _USAGE_STATE, payload)
+
+
+def _drop_older_session_models(entries: list[dict[str, Any]]) -> bool:
+    """Drop the older half of each saved session map, or report none can shrink."""
+    dropped = False
+    for entry in entries:
+        models = list(entry["state"].get("session_models", {}).items())
+        if len(models) > 1:  # an empty map would price any session on any model
+            kept = dict(models[len(models) // 2 :])
+            entry["state"] = entry["state"] | {"session_models": kept}
+            dropped = True
+    return dropped
 
 
 def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:

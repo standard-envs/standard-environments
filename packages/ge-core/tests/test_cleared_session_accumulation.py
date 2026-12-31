@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 
 from ge_cli_core.codex_projection import IncrementalCodexProjector
 from ge_cli_core.native_projection_registry import incremental_projector_for
+from ge_cli_core.scrubber import Scrubber
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live import native_tail, publisher
 from ge_core.live.native_tail import CodexNativeTailer, RawTextNativeTailer
@@ -1215,9 +1217,9 @@ def test_one_file_keeps_named_sessions_apart(
         ("replaced_usage", {"input_tokens": 80, "output_tokens": True}),
         ("replaced_session", "private-a"),
         ("committed_session", 7),
-        ("model_session", "b"),
-        ("prior_session", "a"),
-        ("prior_model_name", 7),
+        ("session_models", {"b": "priced"}),
+        ("session_models", {"0" * 64: 7}),
+        ("session_models", ["priced"]),
     ],
 )
 def test_damaged_waiting_call_stays_unknown(
@@ -1227,8 +1229,7 @@ def test_damaged_waiting_call_stays_unknown(
     kind = "antigravity-cli"
     path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
     _published(tmp_path, kind, _publisher())
-    models = _named(kind, "c", None, "priced") if "prior" in field else ""
-    _rotate(path, models + _named(kind, "b", _usage(20), "priced"))
+    _rotate(path, _named(kind, "b", _usage(20), "priced"))
     _published(tmp_path, kind, _publisher())
     checkpoint = tmp_path / ".ge-live/usage-state.json"
     data = json.loads(checkpoint.read_bytes())
@@ -1288,7 +1289,7 @@ _Row = tuple[str | None, int | None, str | None]  # session, tokens, model
         (None, [("a", 10, "priced"), ("b", 10, None), ("b", None, "dear")], 1.1),
         (("a", 10, "priced"), [("b", 10, None), ("b", None, "dear")], 1.1),
         (None, [("a", 10, "priced"), ("b", 10, None)], None),
-        # Two sessions can take turns; a third takes the older one's place.
+        # Any number of sessions can take turns.
         (
             None,
             [("a", 10, "priced"), ("b", 10, "dear"), ("a", 10, None), ("b", 10, None)],
@@ -1301,8 +1302,9 @@ _Row = tuple[str | None, int | None, str | None]  # session, tokens, model
                 ("b", 10, "dear"),
                 ("c", 10, "dear"),
                 ("a", 10, None),
+                ("b", 10, None),
             ],
-            None,
+            3.2,
         ),
         # A model named by no session applies to every session.
         (None, [(None, None, "priced"), ("b", 10, None)], 0.1),
@@ -1352,16 +1354,15 @@ def test_pending_turn_replays_on_the_models_before_it(
     use = {"type": "tool_use", "id": "t", "name": "run", "input": {}}
     message = {"role": "assistant", "usage": _usage(10), "content": [use]}
     call = {"type": "assistant", "session_id": "a", "message": message}
-    models = _named(kind, "b", None, "dear") + _named(kind, "c", None, "dear")
     first = _named(kind, "a", _usage(10), "priced") + _events(ask)
-    path = _log(tmp_path, kind, first + _events(call) + models)
+    path = _log(tmp_path, kind, first + _events(call) + _named(kind, "a", None, "dear"))
     pub = _publisher()
     assert _published(tmp_path, kind, pub) == (10, 0.1)
     if restart:
         pub = _publisher()
     result = {"type": "tool_result", "tool_use_id": "t", "content": "done"}
     turn = {"type": "user", "message": {"role": "user", "content": [result]}}
-    _append(path, _events(turn) + _named(kind, "c", _usage(10)))
+    _append(path, _events(turn) + _named(kind, "a", _usage(10)))
     assert _published(tmp_path, kind, pub) == (30, pytest.approx(1.2))
 
 
@@ -1375,3 +1376,111 @@ def test_a_step_shows_its_own_sessions_model(tmp_path: Path, kind: str) -> None:
         _published(tmp_path, kind, pub)
     models = [step.get("model_name") for step in read_steps(tmp_path)]
     assert models == ["priced", "dear", "priced"]
+
+
+def _nested(outer: dict[str, Any], inner: dict[str, Any]) -> str:
+    """An assistant record with fields on its envelope and on its message."""
+    message = {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
+    return _events({"type": "assistant", **outer, "message": message | inner})
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner", "cost"),
+    [
+        # The message's own session wins over its envelope's.
+        ({"session_id": "b"}, {"session_id": "a", "usage": _usage(10)}, 1.2),
+        ({"session_id": "a"}, {"usage": _usage(10)}, 1.2),
+        # A session beside the message does not name the message's usage.
+        (
+            {"info": {"session_id": "c", "model": "dear"}},
+            {"session_id": "a", "usage": _usage(10)},
+            1.2,
+        ),
+        (
+            {"info": {"session_id": "a"}, "session_id": "b"},
+            {"usage": _usage(10)},
+            2.1,
+        ),
+    ],
+)
+def test_usage_belongs_to_the_nearest_session(
+    tmp_path: Path, outer: dict[str, Any], inner: dict[str, Any], cost: float
+) -> None:
+    """A record that names two sessions prices its usage on the enclosing one."""
+    kind = "qwen-coder"
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(10), "priced"))
+    pub = _publisher()
+    _published(tmp_path, kind, pub)
+    _append(path, _named(kind, "b", _usage(10), "dear"))
+    _published(tmp_path, kind, pub)
+    _append(path, _nested(outer, inner))
+    assert _published(tmp_path, kind, pub) == (30, pytest.approx(cost))
+
+
+def _edit_state(trial: Path, edit: Callable[[dict[str, Any]], object]) -> None:
+    """Change the saved state of the last published batch."""
+    checkpoint = trial / ".ge-live/usage-state.json"
+    data = json.loads(checkpoint.read_bytes())
+    edit(data["entries"][-1]["state"])
+    checkpoint.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("kind", _NAMED_FILES)
+@pytest.mark.parametrize(
+    ("extra", "cost"), [(None, 1.0), ("carried_cost_usd", None), ("active_id", None)]
+)
+def test_checkpoint_without_the_session_fields_still_prices(
+    tmp_path: Path, kind: str, extra: str | None, cost: float | None
+) -> None:
+    """A state saved before the session fields keeps its unpriced call."""
+    path = _log(tmp_path, kind, _named(kind, "a", _usage(80)))
+    assert _published(tmp_path, kind, _publisher()) == (80, None)
+
+    def older(state: dict[str, Any]) -> None:
+        """Keep the fields of the earlier release, or break its set of them."""
+        for key in ("committed_session", "replaced_usage", "replaced_session"):
+            del state[key]
+        for key in [k for k in state if k.startswith(("session_", "model_s", "prior"))]:
+            del state[key]
+        assert len(state) == 6
+        if extra in state:
+            del state[extra]
+        elif extra:
+            state[extra] = None
+
+    _edit_state(tmp_path, older)
+    _append(path, _named(kind, "a", _usage(0, 20), "priced"))
+    assert _published(tmp_path, kind, _publisher()) == (100, cost)
+
+
+def test_many_sessions_fit_the_checkpoint(tmp_path: Path) -> None:
+    """The saved models drop the oldest sessions to fit; none is priced wrongly."""
+    kind = "antigravity-cli"
+    names = [_named(kind, f"s{n}", None, "priced") for n in (*range(1000), 0)]
+    path = _log(tmp_path, kind, "".join(names) + _named(kind, "s999", _usage(10)))
+    pub = _publisher()
+    assert _published(tmp_path, kind, pub) == (10, 0.1)
+    _append(path, _named(kind, "s1", _usage(10)))
+    assert _published(tmp_path, kind, pub) == (20, 0.2)
+    assert (tmp_path / ".ge-live/usage-state.json").stat().st_size <= 64 * 1024
+    _append(path, _named(kind, "s0", _usage(10)))
+    assert _published(tmp_path, kind, _publisher()) == (30, pytest.approx(0.3))
+    _append(path, _named(kind, "s1", _usage(10)))
+    assert _published(tmp_path, kind, _publisher()) == (40, None)
+
+
+def test_saved_session_models_are_scrubbed(tmp_path: Path) -> None:
+    """A secret in a model name never reaches the checkpoint."""
+    kind = "antigravity-cli"
+    body = _named(kind, "a", _usage(10), "sk-private") + _named(kind, "b", None, "dear")
+    _log(tmp_path, kind, body + _named(kind, "b", _usage(10)))
+    _publisher().publish(
+        tmp_path,
+        job_id=_JOB,
+        agent_name=kind,
+        scrub=Scrubber(["sk-private"]),
+    )
+    assert "sk-private" not in (tmp_path / ".ge-live/usage-state.json").read_text()
+    batch = read_latest_step_batch(tmp_path)
+    assert batch is not None and (state := read_usage_state(tmp_path, batch))
+    assert len(state["session_models"]) == 2

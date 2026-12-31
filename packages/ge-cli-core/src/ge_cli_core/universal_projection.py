@@ -197,8 +197,9 @@ class _Event:
     merge_calls_by_id: bool = False
     model: str | None = None
     version: str | None = None
-    session: str | None = None
+    model_session: str | None = None  # named beside the model
     usage: dict[str, Any] | None = None
+    usage_session: str | None = None  # named beside the usage
     delta: bool = False
     opens: bool = False
     opens_after_calls: bool = False
@@ -231,7 +232,10 @@ _CALL_ID_KEYS = ("toolCallId", "tool_call_id", "callID", "call_id", "tool_use_id
 _RESULT_KEYS = ("result", "output", "return_value", "partialResult", "observation")
 _USAGE_KEYS = ("usage", "tokens", "token_usage", "aggregateUsage")
 _MODEL_KEYS = ("model", "model_name", "modelName")
-_MODEL_STATE = ("model_name", "model_session", "prior_model_name", "prior_session")
+# Saved since STA-1951; a checkpoint without them is an earlier release's.
+OPTIONAL_STATE_KEYS = frozenset(
+    ("committed_session", "replaced_usage", "replaced_session", "session_models")
+)
 _SESSION_KEYS = ("session_id", "sessionId", "sessionID", "conversation_id")
 _KIND_KEYS = ("type", "event", "method", "kind", "subtype")
 _NEST_KEYS = ("event", "params", "payload", "step_update", "part", "data", "item")
@@ -251,17 +255,23 @@ _CALL_EXCLUDE_WORDS = ("result", "end", "complete", "response")
 
 
 def _walk(
-    obj: Any, depth: int = 0, *, skip: tuple[str, ...] = ()
-) -> Iterator[dict[str, Any]]:
+    obj: Any,
+    depth: int = 0,
+    *,
+    skip: tuple[str, ...] = (),
+    session: str | None = None,
+) -> Iterator[tuple[dict[str, Any], str | None]]:
+    """Visit each node with the session it names or its nearest parent names."""
     if isinstance(obj, dict):
-        yield obj
+        session = _first_str(obj, _SESSION_KEYS) or session
+        yield obj, session
         if depth < 5:
             for key, value in obj.items():
                 if key not in skip:
-                    yield from _walk(value, depth + 1, skip=skip)
+                    yield from _walk(value, depth + 1, skip=skip, session=session)
     elif isinstance(obj, list) and depth < 5:
         for value in obj:
-            yield from _walk(value, depth + 1, skip=skip)
+            yield from _walk(value, depth + 1, skip=skip, session=session)
 
 
 def _first_str(node: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
@@ -291,7 +301,7 @@ def _heuristic_text(
     skip: tuple[str, ...] = (),
 ) -> str:
     """The first readable text under *keys*, outermost node first, never a JSON blob."""
-    for node in _walk(obj, depth=2, skip=skip):
+    for node, _ in _walk(obj, depth=2, skip=skip):
         for key in keys:
             if key in node and key not in _THINK_KEYS and key != "data":
                 text = as_text(node[key])
@@ -304,7 +314,7 @@ def heuristic_lift(obj: Mapping[str, Any]) -> _Event:
     """Read an event of unknown vocabulary by the field names harnesses share."""
     event = _Event()
     kind = _heuristic_kind(obj).lower()
-    for node in _walk(obj, skip=_PAYLOAD_KEYS):
+    for node, session in _walk(obj, skip=_PAYLOAD_KEYS):
         role = node.get("role")
         if (
             isinstance(role, str)
@@ -312,14 +322,12 @@ def heuristic_lift(obj: Mapping[str, Any]) -> _Event:
             and role in ("user", "system")
         ):
             event.role = role
-        if event.model is None:
-            event.model = _first_str(node, _MODEL_KEYS)
-        if event.session is None:
-            event.session = _first_str(node, _SESSION_KEYS)
+        if event.model is None and (model := _first_str(node, _MODEL_KEYS)):
+            event.model, event.model_session = model, session
         if event.usage is None:
             for key in _USAGE_KEYS:
                 if isinstance(node.get(key), dict):
-                    event.usage = node[key]
+                    event.usage, event.usage_session = node[key], session
                     break
         name = _first_str(node, _CALL_NAME_KEYS)
         args: Any = None
@@ -405,7 +413,7 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
         replay=rule.replay,
     )
     if shape.session and (rule.model or rule.usage):
-        event.session = resolve_path(obj, shape.session)
+        event.model_session = event.usage_session = resolve_path(obj, shape.session)
     if rule.model:
         model = resolve_path(obj, rule.model)
         if rule.model_from_list and isinstance(model, list):
@@ -509,10 +517,9 @@ class UniversalProjector:
         self.unemitted_model_name: str | None = None
         self.committed_session: str | None = None  # hashed, as named by the usage
         self.unemitted_session: str | None = None
-        self.model_session: str | None = None  # named model_name, if a record did
-        # The last other named session, so two sessions can take turns.
-        self.prior_model_name: str | None = None
-        self.prior_session: str | None = None
+        # Each named session's model, replaced on a change so a checkpoint can share
+        # it; empty when no session named the current model.
+        self.session_models: dict[str, str] = {}
         self.cursor_models = self._models()
         self.unemitted_split = False  # one turn mixes two sessions' prices
         # A replaced file's complete call, held until a record names its model.
@@ -613,9 +620,9 @@ class UniversalProjector:
             return True
         return not self.pending_unanswered_call_ids
 
-    def _models(self) -> dict[str, str | None]:
-        """Read the named models a checkpoint saves."""
-        return {key: getattr(self, key) for key in _MODEL_STATE}
+    def _models(self) -> dict[str, Any]:
+        """Read the models a checkpoint saves."""
+        return dict(model_name=self.model_name, session_models=self.session_models)
 
     def export_state(self) -> dict[str, Any]:
         """Checkpoint only the usage whose records will not replay."""
@@ -634,8 +641,8 @@ class UniversalProjector:
     def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
         """Restore the prior price and the last counters still available to price."""
         self.total_tokens = state.get("total_tokens")
-        for key in _MODEL_STATE:
-            setattr(self, key, state.get(key))
+        self.model_name = state.get("model_name")
+        self.session_models = state.get("session_models") or {}
         self.cursor_models = self._models()
         self.committed_model_name = state.get("committed_model_name", self.model_name)
         self.carried_cost_usd = state.get(
@@ -675,14 +682,16 @@ class UniversalProjector:
         self.replaced_session = self.committed_session
         self.committed_usage = None
 
-    def _name_model(self, model: str | None, session: str | None) -> None:
-        """Make a session's model current and keep the last other named session's."""
+    def _name_model(self, model: str, session: str | None) -> None:
+        """Make a model current for its session, or for all when no session is named."""
+        self.model_name = model
         if session is None:
-            self.prior_model_name = self.prior_session = None
-        elif self.model_session not in (None, session):
-            self.prior_model_name = self.model_name
-            self.prior_session = self.model_session
-        self.model_name, self.model_session = model, session
+            self.session_models = {}
+        elif next(reversed(self.session_models.items()), None) != (session, model):
+            models = dict(self.session_models)
+            models.pop(session, None)  # the latest named goes last
+            models[session] = model
+            self.session_models = models
 
     def _learn_model(self, model: str, session: str | None) -> None:
         """Give an earlier call its model when one record names it and the session."""
@@ -814,7 +823,7 @@ class UniversalProjector:
         """Fold one parsed event into the turn: model, version, usage, text, calls and
         results."""
         if event.model:
-            named = session_digest(event.session)
+            named = session_digest(event.model_session)
             self._name_model(event.model, named)
             self._learn_model(event.model, named)
         if event.version:
@@ -824,7 +833,7 @@ class UniversalProjector:
                 self._flush(steps)  # a usage still waiting with no content is a call
             # A usage on an event that opens a turn counts before that flush, so a saved
             # total would hold it past the cursor; no row has one, and a test says so.
-            self._add_usage(event.usage, session_digest(event.session))
+            self._add_usage(event.usage, session_digest(event.usage_session))
         if event.role == "ignore":
             return
         if event.role in ("user", "system"):
@@ -919,11 +928,10 @@ class UniversalProjector:
     def _add_usage(self, usage: dict[str, Any], session: str | None) -> None:
         """Keep an event's usage for its step and add its numeric fields to the run's
         totals."""
-        if session and session == self.prior_session:
-            self._name_model(self.prior_model_name, session)
         # Another session's model does not price a named call.
-        owned = session is None or self.model_session in (None, session)
-        model = self.model_name if owned else None
+        model = None if session and self.session_models else self.model_name
+        if session in self.session_models:
+            model = self.model_name = self.session_models[session]
         # Two sessions in one turn price together only when complete on one model.
         mixed = bool(self.unemitted_usage) and session != self.unemitted_session
         if mixed and not (

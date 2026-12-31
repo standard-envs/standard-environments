@@ -338,11 +338,12 @@ class LiveTrialPublisher:
                         evidence_digests=evidence_digests,
                     )
                     if result.usage_state is not None:
-                        usage_state = {
-                            k: _safe_label(v, scrub) if k.endswith("model_name") else v
-                            for k, v in result.usage_state.items()
-                        }
-                        write_usage_state(trial, published, batch, usage_state)
+                        write_usage_state(
+                            trial,
+                            published,
+                            batch,
+                            _safe_usage_state(result.usage_state, scrub),
+                        )
                     append_step_batch(trial, batch)
                 except LiveStreamFull as exc:
                     self._full_trials[trial] = stream_ref
@@ -740,6 +741,21 @@ def _safe_label(value: Any, scrub: Scrub) -> str | None:
         return None
     candidate = scrub(value)
     return candidate if len(candidate.encode()) <= _MAX_LABEL_BYTES else None
+
+
+def _safe_usage_state(state: dict[str, Any], scrub: Scrub) -> dict[str, Any]:
+    """Mask each model name a checkpoint saves; session IDs are already hashed."""
+    safe = {
+        k: _safe_label(v, scrub) if k.endswith("model_name") else v
+        for k, v in state.items()
+    }
+    if "session_models" in state:
+        safe["session_models"] = {
+            session: label
+            for session, model in state["session_models"].items()
+            if (label := _safe_label(model, scrub))
+        }
+    return safe
 
 
 def _safe_extra(value: Any, scrub: Scrub) -> dict[str, str]:

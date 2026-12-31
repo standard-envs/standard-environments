@@ -3987,6 +3987,9 @@ The import records that store's scope beside its private snapshot digest; the co
   or has no matching entry, the projector resumes from the batch's flat totals.
   Claude Code and Codex exec add their input and output counts to that earlier
   total. Terminal publication removes the file (STA-1951).
+  A checkpoint that lacks only the universal projector's session fields, as an
+  earlier release saved it, is still used. Model names are masked before the
+  file is written, and session IDs are hashed.
   An enrolled GCP Batch canary writes through its own service account and
   managed-folder grant at `jobs/<job_id>/`. Retiring that grant preserves the
   files in place. See [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
