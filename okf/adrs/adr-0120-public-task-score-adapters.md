@@ -400,3 +400,19 @@ no-op writes with `ON CONFLICT (...) DO UPDATE ... WHERE (...) IS DISTINCT
 FROM (...)` so unchanged rollups leave `updated_at` and
 `search_v2_revisions.content_generation` unchanged. Stale rows whose evidence
 disappeared are pruned strictly within the full or `--benchmark` scope.
+
+## Nested benchmark leaderboard inputs
+
+The benchmark adapter accepts relative POSIX globs within the input directory.
+Literal column names take precedence over dotted paths, where decimal
+components index lists from zero and remain string keys in mappings.
+
+- `google/simpleqa-verified` reads `*/simpleqa_verified/*.json` under
+  `result/` and averages `summary.mean_correct` by `model_config.name`.
+  Seven of 11 files contain all 1,000 task IDs across the 10-model source.
+- `swebench-multilingual/swebench-multilingual` reads `leaderboards.0.results`
+  in the pinned `data/leaderboards.json` and divides `resolved` by 100 for
+  each `model_display`. Twelve of 13 models have all 300 expected detail
+  keys. MiniMax M2.5 has 297, including the truncated `mrdoob__three`.
+
+Both sources use published summaries and leave runtime unknown.
