@@ -299,6 +299,8 @@ const taskRunBatchWireSchema = z.object({
     limit: z.number().int().positive(),
     offset: z.number().int().nonnegative(),
     configurations: z.array(configurationTotalWireSchema).default([]),
+    individual_trials: z.array(z.string().uuid()).default([]),
+    split_configurations: z.record(z.string(), z.string().nullable()).default({}),
     grade_counts: z.record(z.string(), z.number().int()).default({}),
     scores_updating: z.boolean().default(false),
     scores_stale: z.boolean().default(false),
@@ -386,6 +388,9 @@ export interface Run {
   /** Set when the run was imported rather than run here. */
   readonly imported?: ImportedRun;
   readonly trialIds: readonly string[];
+  /** On task pages, grades shown separately and the digests of a mixed run's trials. */
+  readonly individualTrials?: readonly string[];
+  readonly splitConfigurations?: Readonly<Record<string, string | null>>;
   readonly trialRewards?: Readonly<Record<string, number | null>>;
   readonly trialSummaries?: Readonly<Record<string, RunTrialSummary>>;
   readonly trialSummariesDeferred?: boolean;
@@ -889,7 +894,11 @@ export async function fetchTaskRunBatch(
   const wire = taskRunBatchWireSchema.parse(payload);
   return new Map(
     wire.tasks.map((page) => [page.task_id, {
-      items: page.items.map(runFromWire),
+      items: page.items.map((item) => ({
+        ...runFromWire(item),
+        individualTrials: item.trial_ids.filter((id) => page.individual_trials.includes(id)),
+        splitConfigurations: page.split_configurations,
+      })),
       hasMore: page.has_more,
       limit: page.limit,
       offset: page.offset,

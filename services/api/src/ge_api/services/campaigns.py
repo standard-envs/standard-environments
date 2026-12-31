@@ -59,6 +59,7 @@ from ge_api.services.campaign_cells import (
     follow_new_versions,
     hold_campaigns,
     open_cell,
+    public_grade,
     readopt_open_returned,
     recount_campaigns,
     returned_finished_tiles,
@@ -72,7 +73,7 @@ from ge_api.services.campaign_source import (
     CampaignSource as CampaignSource,
 )
 from ge_api.services.credentials import read_credential
-from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.dataset_leaderboard import contributor_label, public_team_score
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     campaign_judge_refusal,
@@ -1077,6 +1078,7 @@ async def _carry_rows(
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .where(
             TrialOutcome.trial_id == sa.any_(uuid_array(trial_tasks)),
+            public_team_score(),
             TrialOutcome.score_reward.is_not(None),
             # `campaign_job` opens a tile's run only while every signed-in user may
             # read it, so a score on a replaced version shows with its run closed.
@@ -1262,6 +1264,7 @@ def _event_score_tiles(jobs: Any, families: Collection[tuple[str, str]]) -> sa.S
     ).where(
         TrialOutcome.authoritative,
         TrialOutcome.eligible,
+        public_grade(TrialOutcome.trial_id),
         TrialOutcome.score_reward.is_not(None),
     )
     probes = [scored.where(TrialOutcome.job_id == sa.any_(jobs))]
@@ -1462,6 +1465,7 @@ def _outside_score_reads(
     kept = (
         # The rule `_carry` writes by, so the first score kept can be written.
         carried_trial_clause(Campaign.custom_benchmark_id),
+        public_team_score(),
         config["harness"].astext == Campaign.harness,
         sa.or_(
             Campaign.harness_version == UNPINNED_VERSION,

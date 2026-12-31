@@ -674,7 +674,9 @@ Its `read-a-trial-run-end` paragraph (2026-12-25) says what stays on screen when
 where the workbench keeps a reader's place, when the saved steps replace the live ones, and that signing out or losing access removes them.
 Since STA-1602 (2026-12-25) `read-a-trial-team-traces` also says `outputs=false` leaves the output files out of the list,
 and since STA-1624 that `task_log=true` adds the log a task names.
-Since STA-1673 (2026-12-26) `read-a-trial-team-seats` and `read-a-trial-team-traces` also cover launchers whose stored result declares explicit team seats, while keeping launch plans and rubric scoring scoped to `team-harness`.
+The trial guide covers explicit seats under other harnesses in `read-a-trial-team-seats` and
+`read-a-trial-team-traces`. The latter explains the lineup's net reward. The Runs and Analyze
+guides distinguish private and public [team scoring](run-outcome-classification.md#team-scoring).
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-grades-void` paragraph says what a void trial's verifier
 panel shows, who sees the recorded failure text and how a criterion with no id is listed.
 Since 2026-12-18 the Runs guide's `runs-not-on-leaderboard` section is titled What reaches the leaderboard: it lists

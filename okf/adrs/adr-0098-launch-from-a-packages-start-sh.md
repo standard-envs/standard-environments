@@ -287,8 +287,17 @@ Such a job has no `job_team_seats` rows, since only the changed agents are in it
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
 `task.toml` with `start_sh.members` laid on top, so each agent's role, harness, model and effort
 are stored as they started. A grading takes the plan of the run it grades. A job that names no one
-stored version, or whose version cannot be read, gets no plan and shows none. Ingest can retain a
-[lineup digest](adr-0063-team-evaluations.md) even when unknown credentials leave the run unranked.
+stored version, or whose version cannot be read, gets no plan and shows none.
+
+A private custom benchmark counts one net reward per eligible lineup trial for both
+package and hosted teams ([STA-1946](https://linear.app/standard-environments/issue/STA-1946)).
+Any login can count, even when the launcher grades the run or shares the judge's login.
+
+Teams launched by `start.sh` do not rank on dataset boards, live published benchmarks
+or campaigns. Even with gateway seats and a separate regrade, the launcher can use
+another login. Those boards require a hosted team with model-locked seat grants and
+a separate grader. See [team scoring](../architectures/run-outcome-classification.md#team-scoring)
+for the checks from [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
 
 What the launcher leaves behind is what any team run leaves: the same files, in the same
 places, read by the same code (`team_evidence.py`). Only the writer differs, since the

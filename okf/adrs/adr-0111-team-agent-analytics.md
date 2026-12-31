@@ -50,7 +50,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | Decision | Issue | State on 2026-12-29 |
 |---|---|---|
 | 1. Seat writes mark boards | [STA-1838](https://linear.app/standard-environments/issue/STA-1838) | built |
-| 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | PR 03 built lineup identity. PR #5062 records package funding and displays inferred run-group rosters. Package scoring admission and historical backfill are tracked in `STA-1837-C`. |
+| 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | PR 03 built lineup identity. PR #5062 records package funding and displays inferred run-group rosters. Ingest and historical backfill now score eligible package teams. |
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b, steps, the hub's call log and session files in PR 04c, the hub's record of its seats in PR 04d |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | PR 06 built the roster, `team_seats` and `team_seat_tasks`. PR 06b adds substitutions and bounded skill/MCP name maps. PR 06c adds workflow and seat steps. PR 06d adds roles. |
@@ -77,8 +77,11 @@ they were.
 2. **A lineup is one competitor.** Any trial with a seat roster is scored as a team, whichever harness
    started it. A seat counts as planned, or as observed where it has no plan. A seat that ran something
    else keeps its planned identity and is shown as drifted. Teams started by a task's own `start.sh`
-   carry `launcher: "package"`, so they never mix with platform teams. Digests already stored do not
-   change.
+   carry `launcher: "package"` in `agent_options`. The package agent class and, for a package
+   environment, its class and container retention settings distinguish setups with the same seats.
+   The lineup scores the trial's net `reward`. Private custom benchmarks accept any login.
+   Dataset boards, live published benchmarks and campaigns require a hosted team that
+   passes the [model and judge checks](../architectures/run-outcome-classification.md#team-scoring).
 3. **Labels are open.** A member may declare any flat map of text labels, such as `rung = "HIGH"`. Labels
    group and filter; they are no part of a lineup's identity, as `role` is not.
 4. **Seat and step metrics are extracted off the ingest path.** The event-driven `display_preparation`

@@ -15,8 +15,10 @@ from ge_api.db.tables import (
     JobEnv,
     JobGatewayRoute,
     JobSubmission,
+    JobTeamSeat,
     Trial,
 )
+from ge_api.services.dataset_leaderboard import team_evidence
 from ge_api.services.evaluation_config import (
     API_PROXY_PROVIDER,
     JUDGE_ENV_NAMES,
@@ -40,10 +42,14 @@ from ge_api.services.evaluation_config_lineage import (
     member_seat_config_map,
     scoring_seats,
     self_hosted_route_facts,
+    team_job,
     team_operator_classes,
+    team_scoring,
     team_seat_config_map,
 )
 from ge_api.services.reasoning_effort_backfill import source_trial_id
+from ge_api.services.reward_rules import reward_agent
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.config import get_settings
 from ge_core.harbor.team_evidence import is_team_trial_payload
 from ge_core.models.credential import (
@@ -96,8 +102,8 @@ async def backfill_evaluation_configs(
     after: UUID | None = None,
     trial_id: UUID | None = None,
 ) -> EvaluationConfigBackfillReport:
-    """Populate missing trial configuration identities, and re-prove a misstamped
-    regrade or a proxied record under the old `proxy-` model name, in stable pages."""
+    """Fill missing setups and revisit historical teams, misstamped regrades and
+    old `proxy-` identities in stable pages."""
     installed = installed_team_operator(get_settings().gcpbatch)
     regrade, source = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
     # Asked to clear a selected regrade that fails re-proof (PR 1441): none can.
@@ -110,6 +116,10 @@ async def backfill_evaluation_configs(
             source.job_id == regrade.source_agent_job_id,
             source.credential_source.is_not(None),
             source.credential_source != CredentialSource.UNKNOWN,
+            # Package funding is proven from launch bindings, not a legacy job tier.
+            Trial.evaluation_config["agent_options"][
+                "launcher"
+            ].astext.is_distinct_from("package"),
         )
         .where(
             Trial.evaluation_config["credential_source"].astext
@@ -135,6 +145,10 @@ async def backfill_evaluation_configs(
                 ),
                 misstamped,
                 legacy_proxy_name,
+                sa.and_(
+                    sa.or_(team_job(Trial.job_id), *team_evidence()),
+                    Trial.evaluation_config["judge"]["team_public"].is_(None),
+                ),
             )
         )
         .order_by(Trial.trial_id)
@@ -167,15 +181,26 @@ async def backfill_evaluation_configs(
     route_facts: dict[UUID, tuple[str | None, ModelParameters | None]] = {}
     frozen_by_job: dict[UUID, FrozenCompaction | None] = {}
     team_seats_by_job: dict[UUID, dict[str, dict[str, Any]]] = {}
+    team_ids: set[UUID] = set()
     if job_ids:
         job_query = (
             sa.select(
                 JobSubmission.job_id,
                 JobSubmission.retry_of_trial_id,
-                JobSubmission.source_agent_job_id,
+                sa.func.coalesce(
+                    JobSubmission.source_agent_job_id,
+                    sa.select(Trial.job_id)
+                    .where(
+                        Trial.trial_id == JobSubmission.retry_of_trial_id,
+                        Trial.job_id != JobSubmission.job_id,
+                    )
+                    .correlate(JobSubmission)
+                    .scalar_subquery(),
+                ).label("source_agent_job_id"),
                 JobSubmission.environment,
                 JobSubmission.submitted_at,
                 JobSubmission.harbor_job_config,
+                team_job(JobSubmission.job_id).label("team_job"),
             )
             .where(JobSubmission.job_id.in_(job_ids))
             .order_by(JobSubmission.job_id)
@@ -183,12 +208,14 @@ async def backfill_evaluation_configs(
         if not dry_run:
             job_query = job_query.with_for_update(key_share=True)
         job_rows = (await session.execute(job_query)).all()
+        team_ids = {row[0] for row in job_rows if row[6]}
         lineage_by_job = {
             row_job_id: (retry_of_trial_id, source_agent_job_id)
             for (
                 row_job_id,
                 retry_of_trial_id,
                 source_agent_job_id,
+                _,
                 _,
                 _,
                 _,
@@ -203,6 +230,7 @@ async def backfill_evaluation_configs(
                 environment,
                 submitted_at,
                 harbor_job_config,
+                _,
             ) in job_rows
         }
         frozen_by_job = {
@@ -281,9 +309,15 @@ async def backfill_evaluation_configs(
 
         route_facts = await self_hosted_route_facts(session, job_ids | source_job_ids)
     members = await _run_seats(session, trials)
+    for trial in trials:
+        if trial.job_id in team_ids:
+            members.setdefault(trial.trial_id, [])
+    team_jobs: dict[UUID, UUID] = {}
+    seat_rows: dict[UUID, tuple[JobTeamSeat, ...]] = {}
     if job_ids:
-        team_agent_job_ids = {
-            lineage_by_job.get(trial.job_id, (None, None))[1] or trial.job_id
+        team_jobs = {
+            trial.job_id: lineage_by_job.get(trial.job_id, (None, None))[1]
+            or trial.job_id
             for trial in trials
             if trial.job_id is not None
             and (
@@ -293,14 +327,15 @@ async def backfill_evaluation_configs(
                 )
             )
         }
-        if team_agent_job_ids:
-            seat_rows = await load_job_team_seat_rows(session, team_agent_job_ids)
+        if team_jobs:
+            seat_rows = await load_job_team_seat_rows(session, set(team_jobs.values()))
             team_seats_by_job = {
                 seat_job_id: team_seat_config_map(rows)
                 for seat_job_id, rows in seat_rows.items()
                 if rows
             }
 
+    launches = await team_scoring(session, team_jobs, seat_rows)
     projected: list[UUID] = []
     unresolved: list[UUID] = []
     raced: list[UUID] = []
@@ -311,26 +346,25 @@ async def backfill_evaluation_configs(
         unresolved.append(trial.trial_id)
         reasons.setdefault(reason, []).append(trial)
 
-    for trial in trials:
-        payload = trial.harbor_payload or {}
-        source_agent_job_id: UUID | None = None
+    def evaluate(
+        trial: Trial,
+        retry_of_trial_id: UUID | None,
+        source_agent_job_id: UUID | None,
+        tier: CredentialSource | None,
+    ) -> tuple[dict[str, object], str] | UnrecordedReason:
+        """Reconstruct one setup or return the reason its evidence falls short."""
         model_quantization, judge_model_quantization = (
             quantizations_by_job.get(trial.job_id, (None, None))
             if trial.job_id is not None
             else (None, None)
         )
-        if trial.job_id is not None:
-            retry_of_trial_id, source_agent_job_id = lineage_by_job.get(
-                trial.job_id, (None, None)
-            )
-            if retry_of_trial_id is not None:
-                if (
-                    source_agent_job_id is None
-                    or source_agent_job_id not in source_quantizations_by_job
-                ):
-                    leave_unresolved(trial, UnrecordedReason.REGRADE_SOURCE_UNPROVEN)
-                    continue
-                model_quantization = source_quantizations_by_job[source_agent_job_id]
+        if retry_of_trial_id is not None:
+            if (
+                source_agent_job_id is None
+                or source_agent_job_id not in source_quantizations_by_job
+            ):
+                return UnrecordedReason.REGRADE_SOURCE_UNPROVEN
+            model_quantization = source_quantizations_by_job[source_agent_job_id]
         agent_credential_job_id = trial.job_id
         if (
             agent_credential_job_id not in agent_providers_by_job
@@ -352,8 +386,8 @@ async def backfill_evaluation_configs(
             operator = (
                 team_operator_classes(execution[2], installed) if execution else None
             )
-            document = evaluate_configuration(
-                payload,
+            return evaluate_configuration(
+                trial.harbor_payload or {},
                 agent_proxy=agent_credential_job_id is not None
                 and (agent_credential_job_id, CredentialRole.AGENT) in proxy_roles,
                 judge_proxy=trial.job_id is not None
@@ -363,9 +397,7 @@ async def backfill_evaluation_configs(
                 ),
                 credential_source=configuration_credential_source(
                     trial.credential_source,
-                    source_credential_sources.get(source_agent_job_id)
-                    if source_agent_job_id is not None
-                    else None,
+                    tier,
                 ),
                 resolved_model_name=trial.resolved_model_name,
                 model_quantization=model_quantization,
@@ -428,25 +460,68 @@ async def backfill_evaluation_configs(
                 )
                 or ({} if trial.trial_id in members else None),
                 team_operator=operator,
+                team_scoring=launches.get(trial.job_id) if trial.job_id else None,
             )
         except (TypeError, ValueError, OverflowError):
-            document = UnrecordedReason.RECORD_UNREADABLE
+            return UnrecordedReason.RECORD_UNREADABLE
+
+    for trial in trials:
+        retry_of_trial_id, source_agent_job_id = (
+            lineage_by_job.get(trial.job_id, (None, None))
+            if trial.job_id is not None
+            else (None, None)
+        )
+        tier = (
+            source_credential_sources.get(source_agent_job_id)
+            if source_agent_job_id
+            else None
+        )
+        document = evaluate(trial, retry_of_trial_id, source_agent_job_id, tier)
+        old = trial.evaluation_config
+        read_digest = trial.evaluation_config_digest
+        if (
+            old
+            and read_digest
+            and (trial.job_id in team_ids or reward_agent(trial) == TEAM_HARNESS)
+            and (
+                old["agent_options"].get("seats")
+                or not isinstance(document, tuple)
+                or not isinstance(options := document[0].get("agent_options"), dict)
+                or not options.get("seats")
+            )
+        ):
+            # Preserve the stored lineup when launch evidence is gone. A regrade's
+            # corrected source tier does not change its round.
+            retained = dict(old)
+            if (
+                old["agent_options"].get("launcher") != "package"
+                and tier is not None
+                and tier != CredentialSource.UNKNOWN
+            ):
+                retained["credential_source"] = tier.value
+            proof = (
+                isinstance(document, tuple)
+                and document[1] == read_digest
+                and isinstance(fresh := document[0].get("judge"), dict)
+                and fresh.get("team_public") is True
+            )
+            retained["judge"] = {**old["judge"], "team_public": proof}
+            document = retained, read_digest
         if isinstance(document, UnrecordedReason):
             leave_unresolved(trial, document)
             continue
         if dry_run:
             projected.append(trial.trial_id)
             continue
-        read_digest = trial.evaluation_config_digest
         updated = await session.scalar(
             sa.update(Trial)
             .where(
                 Trial.trial_id == trial.trial_id,
                 # Unchanged since read: still empty, or still the stamp being re-proven.
                 Trial.evaluation_config_digest.is_not_distinct_from(read_digest),
-                *((Trial.evaluation_config.is_(None),) if read_digest is None else ()),
+                Trial.evaluation_config.is_not_distinct_from(old),
                 Trial.job_id == trial.job_id,
-                Trial.harbor_payload == payload,
+                Trial.harbor_payload == trial.harbor_payload,
                 Trial.credential_source == trial.credential_source,
                 Trial.resolved_model_name == trial.resolved_model_name,
             )

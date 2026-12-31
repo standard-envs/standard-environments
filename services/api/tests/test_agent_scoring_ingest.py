@@ -508,7 +508,12 @@ async def test_ingest_rewards_deletes_prior_rows_on_step_only_fatal_egress() -> 
     inserts: list[str] = []
 
     async def execute(statement: Any) -> Mock:
-        if isinstance(statement, sa.Delete) and statement.table.name == "trial_rewards":
+        """Record inserts and deletes for the trial's rewards."""
+        if (
+            isinstance(statement, sa.Delete)
+            and isinstance(statement.table, sa.Table)
+            and statement.table.name == "trial_rewards"
+        ):
             params = statement.compile(dialect=postgresql.dialect()).params
             assert str(params["trial_id_1"]) == str(trial_id)
             deletes.append(statement.table.name)
@@ -576,6 +581,7 @@ async def _capture_grade(
         if (
             deletes is not None
             and isinstance(statement, sa.Delete)
+            and isinstance(statement.table, sa.Table)
             and statement.table.name == "trial_rewards"
         ):
             params = statement.compile(dialect=postgresql.dialect()).params
@@ -587,7 +593,7 @@ async def _capture_grade(
             rewards.append(
                 (params["dimension_m0"], params["value_m0"], params["status_m0"])
             )
-        return Mock(one_or_none=Mock(return_value=None))
+        return Mock(one_or_none=Mock(return_value=None), all=Mock(return_value=[]))
 
     writer: Any = SimpleNamespace(
         execute=AsyncMock(side_effect=execute),

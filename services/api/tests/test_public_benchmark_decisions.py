@@ -8,7 +8,9 @@ from uuid import UUID
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from ge_api.schemas import RunConfigurationTotalRead
 from ge_api.services import public_benchmarks as subject
+from ge_api.services.run_totals import TaskRunTotals
 
 TASK = UUID("00000000-0000-0000-0000-000000000001")
 OTHER_TASK = UUID("00000000-0000-0000-0000-000000000002")
@@ -40,7 +42,11 @@ def test_runs_group_only_when_task_version_and_configuration_are_proven() -> Non
     unresolved = _run(THIRD, evaluation_configuration_unresolved_count=1)
     different_version = _run(LISTING, task_version=2)
     other_task = _run(OTHER_TASK, task_id=OTHER_TASK)
-    total = SimpleNamespace(
+    total = RunConfigurationTotalRead(
+        trial_count=2,
+        graded_count=2,
+        success_count=0,
+        pass_at_k={"1": 0.0},
         task_id=TASK,
         configuration_digest=CONFIG,
         best_trial_id=FIRST,
@@ -49,7 +55,7 @@ def test_runs_group_only_when_task_version_and_configuration_are_proven() -> Non
 
     rows = subject._groups(
         [first, second, unresolved, different_version, other_task],
-        SimpleNamespace(configurations=[total]),
+        TaskRunTotals([total], {}, False, False),
     )
 
     assert [[run.job_id for run in row.members] for row in rows] == [

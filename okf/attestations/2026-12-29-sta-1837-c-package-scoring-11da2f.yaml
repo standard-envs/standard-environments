@@ -1,0 +1,282 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:01.220912Z"
+  kind: reread
+  status: pass
+  method: "Compared the Runs and Analyze guide passages and seed layout with runs-package-scoring and analyze-package-team, their source references, and the unchanged guide target lists. Checked package_scoring, evaluate_configuration and the leaderboard membership predicates. Did not review editor behavior."
+  details: "The two guides describe package team setup identity and judge isolation."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:02.942071Z"
+  kind: reread
+  status: pass
+  method: "Compared decisions 1 and 2 with the GET handler in llms.txt.ts and the feature list in renderLlmsTxt. Checked the package distinction against agent_options in evaluate_configuration. Did not run a public build or fetch counts."
+  details: "The Analyze feature summary distinguishes eligible package teams from hosted teams."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:04.566841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission.md, package, start.sh, start_sh, credential_source, judge_exposed_to_agent and evaluation-config-backfill. Checked the run_scrubber reference against the submission diff. Did not review artifact preparation or display."
+  details: "Run submission now describes package scoring and task matching. The scrubber reference is unchanged."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T14:21:47.141673Z"
+  kind: reread
+  status: pass
+  method: "Checked the package judge paragraphs and Runs guide against start_sh_picks, launcher_seat_grants, worker activation, package_scoring and its ingest and backfill callers. Checked guide source references. Did not inspect live jobs or unrelated guide sections."
+  details: "A gateway seat using either judge login disqualifies the package setup even with an empty launcher environment."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T14:21:47.141673Z"
+  kind: reread
+  status: pass
+  method: "Checked the package judge paragraphs and Runs guide against start_sh_picks, launcher_seat_grants, worker activation, package_scoring and its ingest and backfill callers. Checked guide source references. Did not inspect live jobs or unrelated guide sections."
+  details: "A gateway seat using either judge login disqualifies the package setup even with an empty launcher environment."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T14:21:47.141673Z"
+  kind: reread
+  status: pass
+  method: "Checked the package judge paragraphs and Runs guide against start_sh_picks, launcher_seat_grants, worker activation, package_scoring and its ingest and backfill callers. Checked guide source references. Did not inspect live jobs or unrelated guide sections."
+  details: "A gateway seat using either judge login disqualifies the package setup even with an empty launcher environment."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:58:55.327663Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited package scoring passages and Runs and Analyze blocks against _package_bindings, package_scoring, the worker launch and proxy grant, both ingest paths and backfill. Did not review unrelated guide sections or live credentials."
+  details: "Either job's launcher proxy key rules out package team scoring. The address part still counts for judge login overlap."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:58:55.327663Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited package scoring passages and Runs and Analyze blocks against _package_bindings, package_scoring, the worker launch and proxy grant, both ingest paths and backfill. Did not review unrelated guide sections or live credentials."
+  details: "Either job's launcher proxy key rules out package team scoring. The address part still counts for judge login overlap."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:58:55.327663Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited package scoring passages and Runs and Analyze blocks against _package_bindings, package_scoring, the worker launch and proxy grant, both ingest paths and backfill. Did not review unrelated guide sections or live credentials."
+  details: "Either job's launcher proxy key rules out package team scoring. The address part still counts for judge login overlap."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:45.301715Z"
+  kind: reread
+  status: pass
+  method: "Compared the aggregate and lineup passages of ADR-0063 and the Analyze score drain, task totals and team rewards passages with reward_rules, compute_family, mark_family_boards calls and analyze_queries. Did not review the planner or unrelated metrics."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:45.301715Z"
+  kind: reread
+  status: pass
+  method: "Compared the aggregate and lineup passages of ADR-0063 and the Analyze score drain, task totals and team rewards passages with reward_rules, compute_family, mark_family_boards calls and analyze_queries. Did not review the planner or unrelated metrics."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:47.356668Z"
+  kind: reread
+  status: pass
+  method: "Compared team scoring passages with TeamScoring.covers, team_scoring, evaluate_configuration, the backfill update, reward_agent_name and the dataset and custom round predicates. Did not review unrelated launch or benchmark features."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:51.483907Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0113 decisions 1 and 2 and the team guide passages with the llms.txt handler, renderLlmsTxt and the scoring blocks in Runs, Analyze and Read a trial. Did not review the editor or run a site build."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T20:56:51.483907Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0113 decisions 1 and 2 and the team guide passages with the llms.txt handler, renderLlmsTxt and the scoring blocks in Runs, Analyze and Read a trial. Did not review the editor or run a site build."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T21:34:18.521364Z"
+  kind: reread
+  status: pass
+  method: "Compared the round identity decision with ROUND_EXCLUDED_PATHS, ROUND_OPTIONAL_KEYS, round_identity_document, round_identity_digest, round_identity_sql and the dataset, benchmark and public row uses of round_model_parameters. Did not verify launch controls, campaign fingerprints or migration counts."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-30T22:20:22.977681Z"
+  kind: reread
+  status: pass
+  method: "Compared the task row in What members can use with visible_to, runnable_to, member_task, viewer_organizations, own_organizations and the MEMBER_TASK SQL expectation. Did not check Zero replication or billing."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T00:42:14.102451Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stored_dataset_rounds, ROUND_FIELDS and team scoring. Compared the header and public row passages with _rebuild_rounds_header, _settled_headers, public_round and the Zero schema and rounds query. Did not review the rest of Zero display sync or recheck the settlement migration."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T00:42:14.102451Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stored_dataset_rounds, ROUND_FIELDS and team scoring. Compared the header and public row passages with _rebuild_rounds_header, _settled_headers, public_round and the Zero schema and rounds query. Did not review the rest of Zero display sync or recheck the settlement migration."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T02:29:34.048869Z"
+  kind: reread
+  status: pass
+  method: "Compared the team scoring rules for launcher values with start_sh_grading, start_sh_judge_env, safe_job_env_selectors, team_scoring and evaluate_configuration. Did not reread unrelated sections."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T03:38:42.019096Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited task history, stored outcome and totals passages with run_totals._groupable, task_run_totals, the by-tasks route, run_list_rows._readers and calculate_runs, runs.byFamily, familyTotals and completedRunGroups. Checked the private benchmark exception in leaderboard_groups."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T03:38:42.019096Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited task history, stored outcome and totals passages with run_totals._groupable, task_run_totals, the by-tasks route, run_list_rows._readers and calculate_runs, runs.byFamily, familyTotals and completedRunGroups. Checked the private benchmark exception in leaderboard_groups."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T03:38:42.019096Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited task history, stored outcome and totals passages with run_totals._groupable, task_run_totals, the by-tasks route, run_list_rows._readers and calculate_runs, runs.byFamily, familyTotals and completedRunGroups. Checked the private benchmark exception in leaderboard_groups."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T05:11:11.097385Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring passages with reward_rules, package_credential_sources, team_scoring, TeamScoring.covers, evaluate_configuration, ingest and backfill source selection, and the dataset, benchmark and campaign scopes. Checked split labels against _run_subset, public_run_labels and trialSubset."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T06:31:03.694667Z"
+  kind: reread
+  status: pass
+  method: "Compared the team scoring passages with public_team_score, campaign comparison, carry, adoption, job settlement, repair, recount and publication reads. Checked the retry source against ingest, source_agent_quantization and the backfill job query, seat grants and evaluation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T06:31:03.694667Z"
+  kind: reread
+  status: pass
+  method: "Compared the team scoring passages with public_team_score, campaign comparison, carry, adoption, job settlement, repair, recount and publication reads. Checked the retry source against ingest, source_agent_quantization and the backfill job query, seat grants and evaluation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T08:03:53.396455Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited team scoring section and Runs guide with team_job, both ingest paths, backfill source and roster selection, team_scoring, evaluate_configuration, public_team_score, task_run_totals, calculate_runs and familyTotals. Checked owner-only imports in task_history. Did not reread unrelated sections."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-31T11:18:01.456967Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited solo admission paragraph against team_job, ingest, backfill and public_team_score and the judge grouping sentence against _round_trials, shown_judge, public_judge and _round_judge. Other sections not reread."

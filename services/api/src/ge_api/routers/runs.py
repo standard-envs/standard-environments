@@ -296,6 +296,11 @@ async def list_graded_runs_by_tasks_route(
                 limit=body.limit,
                 offset=body.offset,
                 configurations=totals[task_id].configurations,
+                individual_trials=sorted(totals[task_id].individual_trials),
+                split_configurations={
+                    trial: config.digest if config else None
+                    for trial, config in totals[task_id].split_configurations.items()
+                },
                 grade_counts=totals[task_id].grade_counts,
                 scores_updating=totals[task_id].scores_updating,
                 scores_stale=totals[task_id].scores_stale,

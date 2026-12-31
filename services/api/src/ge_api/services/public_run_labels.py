@@ -20,8 +20,8 @@ from ge_core.models.credential import CredentialProvider
 
 DASH = "—"
 NOT_RECORDED = "Not recorded"
-#: Moves when a cell's wording changes, so every stored public run chunk is rebuilt.
-LABELS_VERSION = 2
+#: Bump when public run grouping or cell wording changes to rebuild stored chunks.
+LABELS_VERSION = 3
 #: The join of a run's several agents or models, as the web's `RUN_LIST_JOIN`.
 LIST_JOIN = " + "
 #: A self-hosted model's provider name, and the name a run routes it under.

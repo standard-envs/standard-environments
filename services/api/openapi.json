@@ -27758,7 +27758,7 @@
         "type": "string"
       },
       "RunConfigurationTotalRead": {
-        "description": "One task version's configuration totalled over every run the viewer may see,\nkeyed by the public digest or import `comparison` the page's run rows carry.",
+        "description": "One task version's configuration totalled over the viewer's eligible trials,\nkeyed by the public digest or import `comparison` the page's run rows carry.",
         "properties": {
           "best_reward": {
             "anyOf": [
@@ -35212,6 +35212,14 @@
             "title": "Has More",
             "type": "boolean"
           },
+          "individual_trials": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Individual Trials",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/RunRead"
@@ -35239,6 +35247,23 @@
             "default": false,
             "title": "Scores Updating",
             "type": "boolean"
+          },
+          "split_configurations": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Split Configurations",
+            "type": "object"
           },
           "task_id": {
             "format": "uuid",

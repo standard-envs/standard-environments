@@ -1069,9 +1069,8 @@ evidence null. Malformed historical payloads are isolated to their row instead o
 aborting a page. It locks each affected job row before reading judge selectors and
 keeps that lock through the conditional trial update; its compare-and-update guard
 also skips a row if live ingestion changed the retained payload after the page
-read. This identity is the strict grouping key for suite leaderboards: a funding
-source, resolved model, harness-version, or reasoning-effort change always
-separates results. A runner-bound Codex or Antigravity OAuth file remains
+read. A round groups trials by setup, including model, harness version and
+reasoning effort. It leaves out the judge and funding source (`ROUND_EXCLUDED_PATHS`). A runner-bound Codex or Antigravity OAuth file remains
 comparable when Harbor retains a masked path or its unexpanded `${NAME}` template,
 unless the job's agent credential names another provider; a job whose binding was
 deleted is read as the harness's one sign-in provider. The path itself is never
@@ -1081,23 +1080,23 @@ Time limits on getting ready (`agent_setup_timeout_multiplier`,
 `environment_build_timeout_multiplier`) are not identity; the task-time ones are.
 An Antigravity run launched before the `antigravity/` route prefix, as
 `google/`, `anthropic/` or `openai/<model>`, is the Antigravity provider's model
-(`ModelProvider.earlier_prefixes`). A run whose job has no judge rows takes its judge
-from the judge selectors in its grader env; an empty selector there means unset, and
+(`ModelProvider.earlier_prefixes`). A run with no judge selectors in job rows or reviewed
+launcher settings takes its judge from the grader env; an empty selector there means unset, and
 a direct judge whose provider has one sign-in kind (agy) is read as signed in with it,
 except on a GCP agent run before 2026-09-22 (`predates_gcp_role_isolation`), where
 a missing judge binding stays unproven and the run unresolved.
 A grader env's `REWARDKIT_MODEL` equal to an API judge's selector, on a job that named
 no judge model, is the runner's fill (`api_judge_model_fill`; see the verifier handoff
-in run-submission) and leaves the record and round as they were before the fill; a job
-with no judge rows reads its judge from the grader env with that fill left out. Any
+in run-submission) and leaves the record and round as they were before the fill; the grader
+env fallback also leaves out that fill. Any
 other judge selector the job never named leaves the trial unrecorded as
 `agent_option_not_accepted`, on the local Docker lane and the GCP Batch lane alike.
-Distinct agent and judge credentials remain comparable because the runner delivers
+On single-agent runs, distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
 contributed agent container. Historical GCP runs submitted before 2026-09-22 remain
 unresolved because they predate the metadata and Compose host-control guards. A fresh run remains intentionally unresolved when one
-gateway key exposes a distinct judge model; a grader-only replacement remains
-eligible because no agent phase receives that capability.
+gateway key exposes a distinct judge model. A grader-only replacement gives no agent that
+gateway key. Teams follow the [scoring rules below](#team-scoring).
 
 Why a trial has no record (issue 1777, 2026-11-13). `evaluate_configuration` in
 `evaluation_config.py` returns the record and digest, or the `UnrecordedReason` label of the
@@ -1239,7 +1238,9 @@ grader's by the regrade job's, so a regrade whose credentialed judge left it rou
 still resolves. A regrade's configuration is likewise proven under the source agent job's
 credential source (`configuration_credential_source`), not the judge's its own job carries, so
 a sign-in agent regraded by an API-key judge resolves (until 2026-11-03 it stayed unresolved),
-and `evaluation-config-backfill` re-proves a regrade whose stated source is not its source job's.
+and `evaluation-config-backfill` re-proves a regrade whose stated source differs from its source job's.
+A setup marked `launcher: "package"` is exempt from that comparison because its funding comes from
+the agent launch bindings.
 
 A run stored before the change still carries the alias as its model. Its row is not
 rewritten; `evaluation-config-backfill` names it by the endpoint model its route's entry
@@ -1780,9 +1781,8 @@ region, sized to its header and first four measured rows, with sticky column
 headers. A revoked grant shows `Graded runs unavailable.` and reads no REST, as
 the Runs list's revoked window does. A run whose stored row has not landed yet joins
 the family when it does, as every Zero run list waits for its row, and the expansion
-reads no REST for it. A purged run is not published to the family, so its outcomes are
-not in these totals; an admin's REST fallback still counts them, while
-`trial_visible_to`'s unpurged predicate hides them from other readers. A fallback continuation shares requests of at most 125 tasks at
+reads no REST for it. Both readers exclude purged jobs from configuration totals,
+including for admins. A fallback continuation shares requests of at most 125 tasks at
 matching offsets, drained serially within the expanded view; loaded rows remain
 available when scrolling upward, and a failed continuation keeps those rows
 visible with a retry action. Refreshes retain the scroll viewport, and a
@@ -2897,14 +2897,13 @@ on every request (the round statement, which includes `completed_graded_run` and
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
 task's score dimension when scored (the reward map's `score`, `reward` by default);
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
-the runs table shows `display_reward`. For `team-harness` it shows the rubric's
+the runs table shows `display_reward`. For a [team](#team-scoring) it shows the rubric's
 `reward`. An absent or errored aggregate leaves the scalar empty even when the
 table reports available dimension scores. The leaderboard and pass verdict use the same aggregate. The team
 detail reads the verdict from the same reward rows as the displayed score,
 even while saved outcomes await projection. A missing
 aggregate moves a ranked team trial to ungraded. The dataset's sentinel still
-applies to the aggregate. Other harnesses
-use `pick_reward`. A reward map
+applies to the aggregate. Solo trials use `pick_reward`. A reward map
 row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
 or its fork original's) names the dimensions. A score equal to the row's sentinel
 (sldbench, repo2rlenv-scaler: -1) never enters a mean as -1. After agent output
@@ -3225,7 +3224,11 @@ with members. It uses `display_solved` for `team-harness` and `TrialOutcome.solv
 `"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
 (`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
 
+### Team scoring
+
 A trial or step that declares seats enters team scoring even under a different harness (STA-1837).
+The lineup earns one net `reward`. With no scored aggregate the team has no score, even if
+a dataset maps a different dimension. The dataset's sentinel rule still applies.
 Ingest records `harbor_payload.lineup_digest` for a lineup that normalizes, even if ranking fails.
 The roster check in `evaluate_configuration` returns `no_model_info` for a missing or empty roster. For a hosted
 operator, ingest and configuration repair require frozen seats because an upload can name its own classes.
@@ -3240,6 +3243,51 @@ projected root, falling back to the parent itself or, without a parent, the sour
 Without member rows, ingest and configuration repair read explicit custom seats from the run's
 retained result. A bare `team-harness` result cannot supply a plan. Ingest checks the run's team
 evidence before deciding whether a regrade or replay has a complete cost.
+
+To admit a solo score, ingest, backfill and public scoring follow each grading job's
+`source_agent_job_id` and retry parent trial to their jobs. A cycle, a retry with neither
+source nor parent job, or any job with a `start_sh` key, frozen seat or first agent named
+`team-harness` rules out a solo score even without a roster. An explicit source survives
+when the replacement owns its parent trial. In-place grading alone does not identify a team.
+`team_scoring` requires Temporal on both jobs. An imported `start_sh` cannot prove a launch.
+Ingest, backfill and the worker use `package_credential_sources` for funding.
+The grading job's selectors take precedence over launcher defaults.
+
+On a private custom benchmark, a verified launch keeps its setup with any login, unknown
+funding, a shared judge login or an in-place grade. The roster, agent, environment,
+verifier and judge settings must still pass their usual checks.
+
+On every lane, another person's public team trial needs dataset proof to count toward
+Best grade, Trials and pass@k in task history, even for admins and readers with a share.
+The submitter keeps their eligible trial. Private trials keep their usual rules.
+A visible grade without proof appears separately for other readers. Both the API and
+Zero omit individual trials from configuration and import totals. See [stored run rows](run-submission.md).
+
+Dataset boards (including creator views), live published benchmarks and campaigns require
+`judge.team_public` for teams. Both jobs must be hosted without `start.sh`. The current
+grade must run separately, even if it replaces an in-place grade. Frozen grants must match the names and exact models
+of every non-scripted seat, with at least one such seat and no extra grants.
+The server accepts `byok` bindings and validated single-model proxy routes. No seat may
+use either judge's login. The judge checks must prove isolation and any required funding.
+
+The flag belongs to the grade. Round identity, judge grouping and API output omit it.
+The public scoring query, Runs grade summaries and backfill recognize recorded seats,
+`team-harness` on the trial or in the result's agent info, a truthy lineup digest or
+explicit seats in the result or a step. A result seat needs a nonblank name and an object
+value. For a repeated valid step name the last record wins.
+
+Backfill revisits team setups missing the flag. It keeps an existing lineup and requires
+proof for the same digest. It can replace an old single-agent setup when the retained
+evidence establishes a lineup. If reconstruction fails, including a regrade missing its
+source job, it keeps the stored team trial's setup and writes false.
+
+The package agent must name a Python `module:Class` in `import_path` or, when absent, `name`.
+It takes no model override or nonempty agent kwargs. A custom environment must also name
+a class and may set boolean `delete` and `kwargs.keep_containers` (defaults true and false).
+Its type may be unset, `docker` or `team`. Other environment controls must keep their defaults.
+The ordinary Docker and verifier checks still apply. The setup records `agent_options.launcher`
+as `package` and `agent_options.package_class` as the agent class. For a package environment
+it also records `environment.package_class` and both retention flags.
 
 A team run as one ordinary task ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md))
 names `team_harness.harbor:PlainTeam` as its agent, in the task's own environment, on GCP Batch and

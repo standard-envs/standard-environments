@@ -16,9 +16,11 @@ from ge_api.db.tables import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
     Task,
+    Trial,
 )
 from ge_api.services.reward_policy import pick_reward
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.team_evidence import is_team_trial_payload
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.reward_map import (
     DEFAULT_ROW,
@@ -117,6 +119,25 @@ async def reward_rows(
     """The reward map row of each task."""
     keys = await reward_keys(session, task_ids)
     return {task_id: reward_row_for_key(key) for task_id, key in keys.items()}
+
+
+def reward_agent_name(agent: str, payload: object, *, recorded_team: bool) -> str:
+    """Use the lineup's reward for a recorded team or explicit team result."""
+    if (
+        recorded_team
+        or (isinstance(payload, dict) and payload.get("lineup_digest"))
+        or is_team_trial_payload(payload, agent_name=agent)
+    ):
+        return TEAM_HARNESS
+    return agent
+
+
+def reward_agent(trial: Trial) -> str:
+    """Select the reward rule for a loaded trial, including a rosterless regrade."""
+    options = (trial.evaluation_config or {}).get("agent_options") or {}
+    return reward_agent_name(
+        trial.agent_name, trial.harbor_payload, recorded_team=bool(options.get("seats"))
+    )
 
 
 def project_trial_reward(

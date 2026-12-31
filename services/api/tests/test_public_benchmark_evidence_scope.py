@@ -14,13 +14,14 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql.base import PGCompiler
 
-from ge_api.db.tables import AnalyzeGroupStats
+from ge_api.db.tables import AnalyzeGroupStats, JobSubmission, Trial
 from ge_api.schemas import LeaderboardComparisonGroup
 from ge_api.services import (
     analyze_stats,
     canonical_task_counts,
     custom_benchmark_leaderboard,
     custom_benchmark_run_scores,
+    dataset_leaderboard,
     leaderboard_groups,
     leaderboard_model_groups,
     leaderboard_sources,
@@ -145,6 +146,80 @@ def test_private_source_group_access_preserves_admin_bypass() -> None:
         _benchmark(visibility="private"), ADMIN
     )
     assert isinstance(clause, sa.sql.elements.True_)
+
+
+@pytest.mark.parametrize(
+    "audience", ["community", "creator", "campaign", "owner", "reader"]
+)
+def test_team_grant_filters_rounds_without_dropping_regrade_roots(
+    audience: str,
+) -> None:
+    """Datasets and campaigns require proof. Private benchmarks bypass it."""
+    scope = {
+        "community": dataset_leaderboard.community_scope(BENCHMARK_ID),
+        "creator": dataset_leaderboard.creator_scope(BENCHMARK_ID, OWNER.user_id),
+        "campaign": leaderboard_groups.shared_group_scope(BENCHMARK_ID),
+        "owner": leaderboard_groups.private_group_scope(
+            BENCHMARK_ID, OWNER.user_id, OWNER
+        ),
+        "reader": leaderboard_groups.reader_group_scope(BENCHMARK_ID),
+    }[audience]
+    trials = sa.select(Trial.trial_id).join(
+        JobSubmission, JobSubmission.job_id == Trial.job_id
+    )
+    assert "team_public" not in _compile(scope.restrict_lineage(trials))
+    root = sa.orm.aliased(JobSubmission)
+    rounds = scope.restrict_rounds(trials.join(root, root.job_id == Trial.job_id), root)
+    assert rounds.whereclause is not None
+    clause = _compile(rounds.whereclause)
+    assert "'seats'] IS NULL" in clause and "'team_public'" in clause
+    assert "trials.agent_name" in clause and "'team-harness'" in clause
+    assert "'lineup_digest'" in clause and "'agent_info'" in clause
+    assert "harbor_job_config ? 'start_sh'" in clause
+    assert "harbor_job_config['agents'][0]" in clause
+    assert "job_team_seats.job_id" in clause
+    assert "source_agent_job_id" in clause and "retry_of_trial_id" in clause
+    assert "@.agent_result.metadata.team.seats" in clause
+    assert "@.step_results[*].agent_result.metadata.team.seats" in clause
+    if audience in ("owner", "reader"):
+        assert "custom_benchmarks.visibility = 'public'" in clause
+
+
+def test_solo_admission_follows_regrades_past_the_first_source() -> None:
+    """Follow stored source and parent-only links at each hop."""
+    from ge_api.services.evaluation_config_lineage import team_job
+
+    for table in (Trial, JobSubmission):
+        sql = _compile(sa.select(table.job_id, team_job(table.job_id)))
+        assert "WITH RECURSIVE" in sql
+        seed, step = sql.split(" UNION ", 1)
+        assert f".job_id = {table.__tablename__}.job_id" in seed
+        joins, verdict = step.rsplit("WHERE", 1)
+        links = joins.split("FROM scoring_jobs", 1)[1].split("WHERE", 1)[0]
+        assert "scoring_jobs.retry_of_trial_id" in links
+        assert "scoring_jobs.source_agent_job_id" in links
+        assert "CYCLE job_id" in joins
+        assert "cycled" in verdict and "job_id IS NULL" in verdict
+
+
+def test_empty_lineup_and_blank_seat_names_do_not_establish_a_team() -> None:
+    """SQL must respect Python's JSON truth values and Unicode whitespace."""
+    from ge_api.services.reward_rules import reward_agent_name
+
+    clause = _compile(dataset_leaderboard.public_team_score())
+    empty_values: tuple[object, ...] = (None, False, 0, "", [], {})
+    for empty in empty_values:
+        result = {"lineup_digest": empty}
+        assert reward_agent_name("codex", result, recorded_team=False) == "codex"
+        assert f"CAST('{json.dumps(empty)}' AS JSONB)" in clause
+    blank: dict[str, object] = {"metadata": {"team": {"seats": {"\u00a0": {}}}}}
+    for retained in (
+        {"agent_result": blank},
+        {"step_results": [{"step_name": "build", "agent_result": blank}]},
+    ):
+        assert reward_agent_name("codex", retained, recorded_team=False) == "codex"
+    assert clause.count("btrim(team_entry.key,") == 2
+    assert "\u00a0" in clause
 
 
 def test_shared_and_private_scopes_enforce_public_lineage_and_keep_3b() -> None:

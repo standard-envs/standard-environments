@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import EARLIER, Result, Scalars
-from selected_reads_support import Reads, asked, passes
+from selected_reads_support import Reads, asked, bound, passes
 
 from ge_api.db.tables import Campaign, CampaignTask, Trial
 from ge_api.services import campaign_reconcile, score_projection
@@ -92,6 +92,13 @@ def returned(owner: Campaign) -> CampaignTask:
 def _selected(column: Any, cell: CampaignTask, ran: Trial) -> Any:
     """One selected value of a tile joined to its trial: a column, or a key of the
     trial's evaluation config read as text."""
+    if column.key == "public_score":
+        assert "team_public" in bound(column)
+        config = ran.evaluation_config or {}
+        return (
+            not config.get("agent_options", {}).get("seats")
+            or config["judge"]["team_public"]
+        )
     if isinstance(column, sa.BinaryExpression):
         config = getattr(ran, str(column.left.key))
         return None if config is None else config.get(column.right.value)
@@ -294,6 +301,28 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     ):
         monkeypatch.setattr(campaign_reconcile, seam.__name__, seam)
     return state
+
+
+async def test_private_package_grade_blocks_publication_until_repair() -> None:
+    """A stale finished tile must not let a campaign publish on a private grade."""
+    owner = campaign()
+    team = setup(
+        agent_options={
+            "seats": {"lead": {"cli": "claude", "model": "claude-haiku-5-5"}},
+            "launcher": "package",
+        },
+        judge={"team_public": False},
+    )
+    session = store(owner, tiles=[tile(owner, ran(team)), tile(owner, ran(team))])
+    states = await campaign_reconcile._classify(session, [owner.campaign_id])
+    assert states[owner.campaign_id] == ("blocked", None)
+
+
+def test_repair_rechecks_finished_private_package_grades() -> None:
+    """Job repair must reconsider a held team grade even without an uncounted mark."""
+    stale = sa.and_(*campaign_reconcile._stale_cell_where())
+    assert "team_public" in bound(stale)
+    assert "trials.trial_id = campaign_tasks.trial_id" in str(stale)
 
 
 async def test_classify_sorts_each_campaign_by_its_marks_and_setups() -> None:

@@ -4,7 +4,7 @@ of runs shows the numbers of every run it may see rather than of the rows loaded
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,13 +18,18 @@ from ge_api.db.tables import (
     TrialGrade,
     TrialOutcome,
 )
-from ge_api.schemas import RunConfigurationTotalRead, RunRead
+from ge_api.schemas import (
+    EvaluationConfigurationRead,
+    RunConfigurationTotalRead,
+    RunRead,
+)
+from ge_api.services.dataset_leaderboard import public_team_score
 from ge_api.services.imported_runs import import_comparison, scored_import
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import public_evaluation_configuration
 from ge_api.services.score_state import family_states
-from ge_api.services.visibility import trial_visible_to
+from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
 from ge_core.ports.identity import Principal
 
 
@@ -36,6 +41,10 @@ class TaskRunTotals:
     grade_counts: dict[UUID, int]
     scores_updating: bool
     scores_stale: bool
+    individual_trials: frozenset[UUID] = frozenset()
+    split_configurations: Mapping[UUID, EvaluationConfigurationRead | None] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -68,11 +77,24 @@ class _Tally:
             self.best_reward, self.best_trial_id = top, top_id
 
 
+def _groupable(principal: Principal, public_listing: bool) -> sa.ColumnElement[bool]:
+    """A public trial needs public proof outside its submitter's own task history."""
+    if public_listing:
+        return public_team_score()
+    return sa.or_(
+        Trial.submitted_by.is_not_distinct_from(principal.user_id),
+        ~public_task_trial_clause(),
+        public_team_score(),
+    )
+
+
 async def _configuration_totals(
     session: AsyncSession,
     principal: Principal,
     task_ids: Sequence[UUID],
     families: Sequence[tuple[str, str]],
+    *,
+    public_listing: bool = False,
 ) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
     """Totals per task version and public digest over eligible visible outcomes."""
     best = sa.func.array_agg(
@@ -97,6 +119,8 @@ async def _configuration_totals(
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .where(
             TrialOutcome.eligible,
+            _groupable(principal, public_listing),
+            JobSubmission.purged_at.is_(None),
             # The family names the indexed rows; the version narrows within them.
             sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(families),
             TrialOutcome.task_id == sa.any_(uuid_array(task_ids)),
@@ -155,7 +179,11 @@ def _total_keys(row: RunRead) -> list[str]:
 
 
 async def _import_totals(
-    session: AsyncSession, principal: Principal, task_ids: Sequence[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    task_ids: Sequence[UUID],
+    *,
+    public_listing: bool,
 ) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
     """Totals per task version and import comparison over the viewer's scored imports,
     which `eligible` leaves out as they carry no platform attestation."""
@@ -180,6 +208,7 @@ async def _import_totals(
             JobSubmission.task_id == sa.any_(uuid_array(task_ids)),
             JobSubmission.task_id == TrialOutcome.task_id,
             JobSubmission.imported_history.is_not(None),
+            _groupable(principal, public_listing),
             JobSubmission.purged_at.is_(None),
             job_visible_to(principal),
             trial_visible_to(principal),
@@ -222,6 +251,8 @@ async def task_run_totals(
     session: AsyncSession,
     principal: Principal,
     pages: Mapping[UUID, Sequence[RunRead]],
+    *,
+    public_listing: bool = False,
 ) -> dict[UUID, TaskRunTotals]:
     """Totals, grade counts and projection state for each requested task's page."""
     rows = [row for page in pages.values() for row in page]
@@ -241,7 +272,43 @@ async def task_run_totals(
     states = await family_states(
         session, [task_id for task_id in pages if pages[task_id]]
     )
-    totals = await _configuration_totals(session, principal, versions, families)
+    totals = await _configuration_totals(
+        session, principal, versions, families, public_listing=public_listing
+    )
+    individual: frozenset[UUID] = frozenset()
+    split_configs: dict[UUID, EvaluationConfigurationRead | None] = {}
+    if trial_ids:
+        # Keep visible history separate even when no eligible total exists.
+        individual = frozenset(
+            await session.scalars(
+                sa.select(Trial.trial_id).where(
+                    Trial.trial_id == sa.any_(uuid_array(trial_ids)),
+                    ~_groupable(principal, public_listing),
+                )
+            )
+        )
+        # A run lists distinct configurations without mapping them to its trials.
+        split_ids = [
+            trial
+            for row in rows
+            if len(row.trial_ids) > 1 and not individual.isdisjoint(row.trial_ids)
+            for trial in row.trial_ids
+        ]
+        if split_ids:
+            configs = await session.execute(
+                sa.select(
+                    Trial.trial_id,
+                    Trial.evaluation_config_digest,
+                    Trial.evaluation_config,
+                ).where(
+                    Trial.trial_id == sa.any_(uuid_array(split_ids)),
+                    trial_visible_to(principal),
+                )
+            )
+            split_configs = {
+                trial: public_evaluation_configuration(digest, document)
+                for trial, digest, document in configs
+            }
     compared = {
         row.task_id
         for row in rows
@@ -250,7 +317,9 @@ async def task_run_totals(
     if compared:
         # Review (local, STA-1077): no import key can replace a hosted one. Both are
         # SHA-256 of a document, and only an import's has `executed` and `grader`.
-        totals |= await _import_totals(session, principal, sorted(compared))
+        totals |= await _import_totals(
+            session, principal, sorted(compared), public_listing=public_listing
+        )
     grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     result: dict[UUID, TaskRunTotals] = {}
     for task_id, page in pages.items():
@@ -261,6 +330,7 @@ async def task_run_totals(
             for digest in _total_keys(row)
         )
         queued, stale = states.get(task_id, (False, False))
+        listed = {trial for row in page for trial in row.trial_ids}
         result[task_id] = TaskRunTotals(
             configurations=[totals[key] for key in keys if key in totals],
             grade_counts={
@@ -271,5 +341,9 @@ async def task_run_totals(
             },
             scores_updating=queued,
             scores_stale=stale,
+            individual_trials=individual.intersection(listed),
+            split_configurations={
+                t: split_configs[t] for t in listed if t in split_configs
+            },
         )
     return result

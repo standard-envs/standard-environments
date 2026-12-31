@@ -9,7 +9,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, JSONPATH, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -55,6 +55,7 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     round_model_parameters,
 )
+from ge_api.services.evaluation_config_lineage import team_job
 from ge_api.services.leaderboard_workflows import (
     WorkflowInput,
     batch_metadata,
@@ -87,7 +88,11 @@ from ge_api.services.visibility import (
     public_task_trial_clause,
     visible_to,
 )
-from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.attempt_outcome import (
+    EXCEPTION_MESSAGE_WHITESPACE,
+    TIMEOUT_ZERO_KEY,
+)
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -116,6 +121,7 @@ _JUDGE_KEYS = (
     "model_quantization",
     "credential_source",
     "credential_provider",
+    "team_public",
 )
 _CREDENTIAL_SOURCES = tuple(source.value for source in CredentialSource)
 _CREDENTIAL_PROVIDERS = tuple(provider.value for provider in CredentialProvider)
@@ -275,6 +281,103 @@ def _member_trials(
     )
 
 
+def has_seats(config: Any) -> sa.ColumnElement[bool]:
+    """Team identity comes from the recorded seats, including under other harnesses."""
+    return sa.type_coerce(config, JSONB)["agent_options"]["seats"].is_not(None)
+
+
+def _result_roster(record: Any) -> sa.ColumnElement[bool]:
+    """Match result_team_seats: a nonblank seat name mapped to an object."""
+    seats = record["agent_result"]["metadata"]["team"]["seats"]
+    entries = sa.func.jsonb_each(
+        sa.case((sa.func.jsonb_typeof(seats) == "object", seats))
+    ).table_valued(
+        sa.column("key", sa.Text), sa.column("value", JSONB), name="team_entry"
+    )
+    return sa.exists(
+        sa.select(1)
+        .select_from(entries)
+        .where(
+            sa.func.btrim(entries.c.key, EXCEPTION_MESSAGE_WHITESPACE) != "",
+            sa.func.jsonb_typeof(entries.c.value) == "object",
+        )
+        .correlate_except(entries)
+    )
+
+
+def _step_roster(payload: Any) -> sa.ColumnElement[bool]:
+    """Match step_records: keep the last record for each valid step name."""
+    steps = payload["step_results"]
+    items = sa.func.jsonb_array_elements(
+        sa.case((sa.func.jsonb_typeof(steps) == "array", steps))
+    ).table_valued(
+        sa.column("value", JSONB), with_ordinality="ordinality", name="team_step"
+    )
+    item = items.c.value
+    name = item["step_name"].astext
+    # ge_cli_core.task_layout.is_step_name accepts one path component up to 255 bytes.
+    latest = (
+        sa.select(item)
+        .where(
+            sa.func.jsonb_typeof(item["step_name"]) == "string",
+            name.not_in(("", ".", "..")),
+            ~name.contains("/"),
+            sa.func.octet_length(name) <= 255,
+        )
+        .distinct(name)
+        .order_by(name, items.c.ordinality.desc())
+        .correlate(Trial)
+        .subquery("latest_team_step")
+    )
+    return sa.exists(
+        sa.select(1).select_from(latest).where(_result_roster(latest.c.value))
+    )
+
+
+def team_evidence() -> tuple[sa.ColumnElement[bool], ...]:
+    """SQL counterpart of reward_agent_name, including older solo-shaped setups."""
+    payload = Trial.harbor_payload
+    possible = sa.func.jsonb_path_exists(
+        payload,
+        sa.cast(
+            "$ ? (exists(@.agent_result.metadata.team.seats)"
+            " || exists(@.step_results[*].agent_result.metadata.team.seats))",
+            JSONPATH,
+        ),
+    )
+    # JSON text would turn false and zero into nonempty strings.
+    empty = [
+        sa.cast(sa.literal(value), JSONB)
+        for value in ("null", "false", "0", '""', "[]", "{}")
+    ]
+    return (
+        has_seats(Trial.evaluation_config),
+        Trial.agent_name == TEAM_HARNESS,
+        (payload["agent_info"]["name"].astext == TEAM_HARNESS).is_(True),
+        payload["lineup_digest"].not_in(empty).is_(True),
+        sa.case(
+            (possible, sa.or_(_result_roster(payload), _step_roster(payload))),
+            else_=False,
+        ),
+    )
+
+
+def public_team_score() -> sa.ColumnElement[bool]:
+    """Keep solo trials and teams with affirmative proof on this grade."""
+    return sa.or_(
+        sa.and_(~team_job(Trial.job_id), *(~fact for fact in team_evidence())),
+        (
+            Trial.evaluation_config["judge"]["team_public"]
+            == sa.func.to_jsonb(sa.true())
+        ).is_(True),
+    )
+
+
+def _round_judge() -> sa.ColumnElement[Any]:
+    """Group grades by their judge independently of team admission."""
+    return Trial.evaluation_config["judge"].op("-")(sa.literal("team_public", sa.Text))
+
+
 def community_scope(dataset_id: UUID) -> RoundScope:
     """The public scope: the dataset's public tasks, in one communal pool, each filled
     by a run of any indexed version of that task, or of its returned forks, up to the
@@ -290,7 +393,7 @@ def community_scope(dataset_id: UUID) -> RoundScope:
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
         """*statement*'s member trials that are public."""
-        return members(statement).where(public_task_trial_clause())
+        return members(statement).where(public_task_trial_clause(), public_team_score())
 
     return RoundScope(
         restrict_lineage=members,
@@ -320,6 +423,7 @@ def _datasets_counting(*only: sa.ColumnElement[bool]) -> sa.Select[tuple[UUID]]:
         JobSubmission.kind == HARBOR_RUN_KIND,
         JobSubmission.purged_at.is_(None),
         public_task_trial_clause(),
+        public_team_score(),
         *only,
     )
 
@@ -366,7 +470,7 @@ def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
         """*statement*'s member trials that are public or the creator's own run's."""
         own = sa.exists().where(launched.c.job_id == root_agent_job.job_id)
         return community.restrict_lineage(statement).where(
-            sa.or_(public_task_trial_clause(), own)
+            sa.or_(public_task_trial_clause(), own), public_team_score()
         )
 
     return replace(community, restrict_rounds=rounds)
@@ -405,6 +509,7 @@ def creator_private_families(
         JobSubmission.purged_at.is_(None),
         JobSubmission.kind == HARBOR_RUN_KIND,
         ~public_task_trial_clause(),
+        public_team_score(),
     )
     if families is not None:
         statement = statement.where(
@@ -678,7 +783,7 @@ def _round_statement(
                 # The model half is the same for every trial of a digest; the judge may
                 # differ per task, so it travels beside it.
                 _round_document(),
-                Trial.evaluation_config["judge"].label("judge"),
+                _round_judge().label("judge"),
                 round_pool.label("round_pool"),
                 root_agent_job.submitted_by.label("contributor_user_id"),
                 scope.slot_task_id.label("task_id"),
@@ -922,7 +1027,7 @@ def numbered_stored_trials(
             ),
             Trial.evaluation_config_digest.label("config_digest"),
             _round_document(),
-            Trial.evaluation_config["judge"].label("judge"),
+            _round_judge().label("judge"),
             Trial.evaluation_config["credential_source"].astext.label(
                 "credential_source"
             ),
@@ -1299,10 +1404,6 @@ async def read_round_page(
     session: AsyncSession, query: sa.Select[Any], offered: sa.Subquery
 ) -> tuple[list[Mapping[Any, Any]], dict[RoundIdentity, dict[str, Any]]]:
     """Label live rounds with their peers. Only legacy stored rows need peer labels."""
-
-    def has_seats(config: Any) -> sa.ColumnElement[bool]:
-        """A team roster can require a label shared with an off-page peer."""
-        return sa.type_coerce(config, JSONB)["agent_options"]["seats"].is_not(None)
 
     page = query.cte("round_window")
     stored = "workflows" in page.c

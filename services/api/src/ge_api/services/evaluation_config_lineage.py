@@ -25,6 +25,7 @@ from ge_api.db.tables import (
 from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     TeamClasses,
+    TeamScoring,
 )
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_cli_core.models.model_shapes import self_hosted_canonical_model
@@ -41,6 +42,7 @@ from ge_core.harbor.team_evidence import (
 from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
+    CredentialShapeRejected,
     credential_source_for,
 )
 from ge_core.models.load_settings import LOAD_SETTINGS, published_load_settings
@@ -70,6 +72,35 @@ EVALUATION_CREDENTIALS = sa.union(
     .join(UserCredential, UserCredential.credential_id == JobGatewayRoute.credential_id)
     .where(UserCredential.kind == CredentialKind.API_PROXY),
 ).subquery("evaluation_credentials")
+
+
+def team_job(job_id: Any) -> sa.Exists:
+    """A solo score requires an intact regrade chain without a package or team."""
+    job, parent = sa.orm.aliased(JobSubmission), sa.orm.aliased(Trial)
+    config = job.harbor_job_config
+    team = sa.or_(
+        config.has_key(START_SH_KEY),
+        config["agents"][0]["name"].astext == TEAM_HARNESS,
+        sa.exists().where(JobTeamSeat.job_id == job.job_id),
+    )
+    jobs = sa.select(
+        job.job_id, job.source_agent_job_id, job.retry_of_trial_id, team.label("team")
+    )
+    seed = jobs.where(job.job_id == job_id).correlate(Trial, JobSubmission)
+    walk = seed.cte("scoring_jobs", recursive=True, nesting=True)
+    source, retry = walk.c.source_agent_job_id, walk.c.retry_of_trial_id
+    # A replacement can own the original trial. Follow its explicit source then.
+    replaced = sa.case((source.is_not(None), walk.c.job_id))
+    prior = sa.func.nullif(parent.job_id, replaced)
+    walk = walk.union_all(
+        jobs.select_from(walk)
+        .outerjoin(parent, parent.trial_id == retry)
+        .outerjoin(job, job.job_id.in_((source, prior)))
+        .where(sa.or_(source.is_not(None), retry.is_not(None)))
+    ).suffix_with("CYCLE job_id SET cycled USING visited")
+    return sa.exists().where(
+        sa.or_(walk.c.team, walk.c.job_id.is_(None), sa.literal_column("cycled"))
+    )
 
 
 def package_launch(config: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -164,6 +195,90 @@ async def package_credential_sources(
             CredentialSource.UNKNOWN,
         )
     return sources
+
+
+def _granted_models(seats: Sequence[JobTeamSeat], judges: set[str]) -> dict[str, str]:
+    """Check frozen hosted grants against both judges' logins."""
+    from ge_api.services.api_proxy import validate_team_proxy_binding
+
+    models = {}
+    for seat in seats:
+        if not (grant := seat.grant):
+            continue
+        name, key, binding = seat.seat_name, str(grant.credential_id), grant.binding
+        if key in judges or not binding or not binding.get("model"):
+            return {}
+        if binding.get("route") == "byok":
+            models[name] = binding["model"]
+        elif binding.get("route") == "proxy":
+            try:
+                _, _, models[name], _ = validate_team_proxy_binding(binding)
+            except CredentialShapeRejected:
+                return {}
+        else:
+            return {}
+    return models
+
+
+async def team_scoring(
+    session: AsyncSession,
+    agent_jobs: Mapping[UUID, UUID],
+    seats: Mapping[UUID, Sequence[JobTeamSeat]],
+) -> dict[UUID, TeamScoring]:
+    """Resolve the two jobs' isolation evidence once for each team grading."""
+    from ge_api.services.jobs import start_sh_judge_env
+
+    if not agent_jobs:
+        return {}
+    ids = set(agent_jobs) | set(agent_jobs.values())
+    credentials = EVALUATION_CREDENTIALS.c
+    rows = await session.execute(
+        sa.select(
+            JobSubmission.job_id,
+            JobSubmission.orchestration,
+            JobSubmission.harbor_job_config,
+            credentials.credential_id,
+            JobSubmission.sandbox_graded_in_place,
+        )
+        .outerjoin(
+            EVALUATION_CREDENTIALS,
+            sa.and_(
+                credentials.job_id == JobSubmission.job_id,
+                credentials.job_id.in_(ids),
+                credentials.role == CredentialRole.JUDGE,
+            ),
+        )
+        .where(JobSubmission.job_id.in_(ids))
+    )
+    launches = {}
+    judges = {}
+    separate = {}
+    for job_id, orchestration, config, judge_id, in_place in rows.all():
+        # External imports copy config.json from disk, including any launcher claim.
+        if orchestration != "temporal":
+            continue
+        separate[job_id] = not in_place
+        if judge_id is not None:
+            judges[job_id] = str(judge_id)
+        if (launch := package_launch(config)) is not None:
+            launches[job_id] = launch
+    funding = await package_credential_sources(session, launches)
+    evidence = {}
+    for job, agent in agent_jobs.items():
+        if agent not in separate or job not in separate:
+            continue
+        pair = {job, agent}
+        judge_ids = {judges[key] for key in pair if key in judges}
+        # A package can use its own logins even when it also has gateway seats.
+        hosted = pair.isdisjoint(launches)
+        evidence[job] = TeamScoring(
+            package_source=funding.get(agent),
+            selectors=start_sh_judge_env(launches.get(job), {}),
+            public_models=_granted_models(seats.get(agent, ()), judge_ids)
+            if hosted and separate[job]
+            else {},
+        )
+    return evidence
 
 
 #: What a route froze for its model: the context window, the token count its agents

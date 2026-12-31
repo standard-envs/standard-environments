@@ -313,6 +313,8 @@ async def trial_grade_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> dict[UUID, TrialGradeSummary]:
     """Resolve display grades and dimension-only team results in the same batch."""
+    from ge_api.services.dataset_leaderboard import team_evidence
+
     if not trial_ids:
         return {}
     ids = sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
@@ -331,6 +333,7 @@ async def trial_grade_summaries(
         name,
         agent,
         grade_status,
+        team,
     ) in await session.execute(
         sa.select(
             Trial.trial_id,
@@ -341,11 +344,14 @@ async def trial_grade_summaries(
             Task.name,
             Trial.agent_name,
             Trial.grade_status,
+            sa.or_(*team_evidence()),
         )
         .outerjoin(Task, Task.task_id == Trial.task_id)
         .where(Trial.trial_id == ids)
     ):
-        agents[trial_id] = agent
+        # Public benchmark groups split unproven trials before choosing a fallback
+        # best grade. The individual trial still shows its team reward.
+        agents[trial_id] = TEAM_HARNESS if team else agent
         grade_statuses[trial_id] = grade_status
         tasks[trial_id] = task_id
         worked[trial_id] = bool(did_work)

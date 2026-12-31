@@ -742,7 +742,9 @@ its older reads only over a mark it saw (`_moved`). Any other row in the batch, 
 before, and so do a re-read's group boards, judge pairing, setups and benchmark boards, which
 this rule does not touch. A re-read on a private job is still a removal (`_removes`) and marks
 every holder. `ROUND_FIELDS` lists the columns the scoring and enrichment
-queries read outside `ROUND_PROJECTED`. The registry test in `test_reread_rounds.py` checks
+queries read outside `ROUND_PROJECTED`, including `trials.agent_name` for the
+[team scoring rule](run-outcome-classification.md#team-scoring).
+The registry test in `test_reread_rounds.py` checks
 those queries against both lists. A dataset with no stored totals gets
 none from such a drain (`store_task_totals` stores a whole dataset only when it is marked); it
 is read live until the start pass stores them.
@@ -1225,7 +1227,7 @@ once (the last key added to every board marked 32, production logs, 2026-12-22),
 members rebuilds once. Since 2026-12-23 (STA-1513) it includes `rounded_ties`, so every board stored
 before scores took the rounding tolerance rebuilds once. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
-listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
+listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run grouping and cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
 control worker still serving during a deployment can run that pass. On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,

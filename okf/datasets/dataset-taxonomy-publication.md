@@ -1248,7 +1248,10 @@ counts once per query. These intermediate results live only for the statement;
 they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
 
-**Stored dataset rounds (2026-11-23).** `build_dataset_rounds`
+**Stored dataset rounds (2026-11-23).** On every lane, dataset boards apply the
+[public team scoring rule](../architectures/run-outcome-classification.md#team-scoring)
+before numbering rounds, including for the creator's own runs.
+`build_dataset_rounds`
 (`services/stored_dataset_rounds.py`) scores a dataset's rounds in one statement,
 reads seat and step facts in two batches when offered rounds have counted trials, then writes
 them to `stored_dataset_rounds`, one header per dataset (its member task ids, a stable

@@ -2959,9 +2959,14 @@ that share one public digest. The response also returns `grade_counts` (trials w
 has more than one grade the viewer may see) and `scores_updating` / `scores_stale` (the
 family's projection is queued, or its last attempt failed).
 
-When that strict identity is unresolved, the table still shows
-the configured model, harness, and registry-validated configured reasoning effort;
-it does not relabel those independently known agent fields as unresolved.
+The [public Benchmarks page](../datasets/custom-benchmarks.md) applies the public
+team scoring rule to its configuration totals on every lane. A visible team grade
+without proof stays separate even when its job also has qualifying trials.
+The signed-in task history keeps the per-viewer totals above.
+
+A split row takes its model, harness and reasoning from its own configurations.
+Without one, those cells show dashes. An unsplit run with unresolved identity
+still shows its configured model, harness and registry-validated reasoning effort.
 
 Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
@@ -3686,19 +3691,21 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## A start.sh run's trial and its task (2026-12-24, STA-1585)
 
-A job whose config holds `start_sh` runs the package's own launcher, which adds files to
-its copy of the task, so the digest in the trial's `lock.json` names no task row. For a
-`harbor_run` job with that key the worker skips the digest lookup and passes ingest the
+A package's `start.sh` can add files to its copy of the task. The digest in the trial's
+`lock.json` can then differ from the stored version's. For a `harbor_run` job with
+a `start_sh` launch, the worker skips the digest lookup and passes ingest the
 job's own `task_id` (`_finish_terminal` in `ge_worker/service.py`, `slot_task_id`), as it
 does for a draft run. The trial keeps the digest it ran. The dataset and benchmark
 leaderboards count a trial only when that digest is a task version's or its group's
 recorded draft (`_member_trials` in `dataset_leaderboard.py`, `ran_in_slot` in
-`leaderboard_groups.py`), so a start.sh run, which runs on `gcpbatch` alone, is on neither.
+`leaderboard_groups.py`). A package team can therefore have a recorded setup and still miss
+a leaderboard when the digest differs.
 
-Its score is in no per-setup total either: the job names no key, so the worker ingests its
-trial with the credential source `unknown`, and `evaluate_configuration` records no setup
-for it. Its trial and reward are readable by whoever reads an ordinary run of that version,
-on the trial and in the runs lists, and the task's graded run and trial counts can include it.
+For GCP Batch package teams, ingest and `evaluation-config-backfill` derive setup funding
+from the agent's saved launch bindings and routes. A regrade uses the original agent job
+for funding. Private custom benchmarks accept shared logins and in-place grades.
+[Team scoring](run-outcome-classification.md#team-scoring) describes how dataset and live
+published boards check the original launch and the current grade.
 
 ## Where run files live (2026-10-05, #710)
 
@@ -4859,13 +4866,15 @@ covering the run's `reach`), `row` stores `DERIVED_RUN_FIELDS` from the run's op
 returns: per trial of the run whose stored outcome is filed under the job's own task, its public
 configuration digest, `eligible`, `graded` (a `score_reward`), `solved`, its `display_reward` and
 the grade trial ids of its root run trial (`TrialGrade.run_trial_id`). A trial goes in `row` or in
-its reader keys' parts as its reward does, and each grade trial follows its own `_readers`, so a
-key that reads a grade `row` does not carries the trial again with that grade. A key that reads a
-grade but not its restricted trial gets only `{"grades": [...]}` for it, which adds to an entry
-another key gave and opens no trial alone; a reader merges a trial's entries and unions the grade
-ids. `assemble_run` skips a part that holds nothing but `trial_outcomes`, since it is no share. Zero's `runs.byFamily` folds them into the totals and
-grade counts `POST /runs/by-tasks` computes per request (`run_totals.py`), held equal by
-`test_run_list_outcomes.py` for the run owner and a stranger. A grading job's share keys come
+its reader keys' parts as its reward does. Since calculation version 12, when
+`public_team_score()` rejects an unpurged public trial on any lane, the row keeps
+its reward with `eligible: false` and `individual: true`. The trial submitter's `user:` part
+supplies the original eligibility. Without a submitter there is no override.
+Each grade follows its own `_readers`. A key that adds a grade alone carries
+`{"grades": [...]}`. The browser unions grade IDs without changing eligibility.
+`assemble_run` skips outcome-only parts. Zero's `runs.byFamily` folds the outcomes
+into the totals and grade counts `POST /runs/by-tasks` computes per request
+(`run_totals.py`). A grading job's share keys come
 from `_keys` on that job, and a `live:` share of it is never followed, so a run's parts do not
 change with the batch that stores it (`test_a_runs_outcome_parts_do_not_depend_on_its_batch`, deleted in STA-107). A
 regrade's `human_preference` points at its source run's answer only in `row` when everyone reads
@@ -5006,13 +5015,13 @@ every run. `can_retry_agent` is computed per request for the reader's own runs
 reads no trial and no job total outside the checks over asked runs, because the row holds
 whether a run is graded. After the caller is authenticated a page sends two statements to a
 visitor, three to an operator (four when the page holds their own runs) and six to a signed-in
-account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
-eleven to a signed-in account: those five less the total, one statement that reads the build
-and the asked runs, the two that pin its plan (`plan_as`, below), and the three of
-`task_run_totals` (states, configurations and, when the page has trial ids, grades). A page
-holding a comparable import sends one more, for the import totals. A budget test holds each
-route to these counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
-the row's columns, the order `list_runs` uses.
+account (two for keys, one for live shares, the total, the page, retry access).
+For a nonempty by-tasks batch, `task_run_totals` reads projection states and
+configuration totals. With trial IDs it also reads grade counts and the IDs to show
+individually. For multi-trial runs containing such an ID, one more query reads
+visible trials' configurations. Each page supplies its own `individual_trials`
+and `split_configurations` so the table can regroup the remaining trials by digest.
+A comparable import adds a separate read for import totals.
 
 `GET /runs/active` takes a `cursor` and returns `next_cursor` (`ActiveRunPage`). The cursor
 holds the submit time and job id of the last run the page fetched, taken before the live rule

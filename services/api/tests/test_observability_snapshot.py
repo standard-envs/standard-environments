@@ -565,3 +565,38 @@ def test_trial_readable_builds_evidence_clause_once_per_call() -> None:
             assert cands[0] not in compiled.params.values()
             before_step, _ = sql.split("shared_source_trial", 1)
             assert not re.search(r"job_submissions_\d+\.job_id IN \(", before_step)
+
+
+def test_snapshot_scores_a_custom_lineup_by_its_net_reward() -> None:
+    """The chart keeps the team's failed aggregate even on a mapped task."""
+    from row_shape_support import scored_reward
+
+    from ge_api.schemas import TrialRewardRead
+
+    trial = _trial(
+        harbor_payload={
+            "agent_result": {
+                "metadata": {"team": {"seats": {"lead": {"cli": "claude"}}}}
+            }
+        }
+    )
+    rewards = [
+        TrialRewardRead.model_validate(scored_reward(trial.trial_id, dimension, value))
+        for dimension, value in [("quality", 1.0), ("reward", 0.0)]
+    ]
+    result = _project_trial(
+        trial,
+        RewardMapRow(score="quality", passed="quality"),
+        OWNER,
+        None,
+        rewards,
+        [],
+        None,
+        1,
+        True,
+    )
+    assert (result["reward_dimension"], result["reward"], result["solved"]) == (
+        "reward",
+        0.0,
+        False,
+    )

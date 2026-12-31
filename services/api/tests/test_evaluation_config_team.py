@@ -190,9 +190,12 @@ async def test_team_observed_efforts_recorded_in_configuration_observed_efforts(
     assert set(trial["harbor_payload"]["_ge_reasoning_efforts"]) == written
 
 
-@pytest.mark.parametrize("retained_only", [True, False])
+@pytest.mark.parametrize(
+    ("retained_only", "stamped"), [(True, False), (False, False), (True, True)]
+)
 async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
     retained_only: bool,
+    stamped: bool,
 ) -> None:
     """Rebuilding a custom team keeps its plan over the observation."""
     from types import SimpleNamespace
@@ -216,6 +219,17 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
     source_job = uuid4() if retained_only else None
     if retained_only:
         trial.harbor_payload = _codex()
+    if stamped:
+        old = evaluate_configuration(
+            _codex(),
+            credential_source=CredentialSource.OWNER_KEYS,
+            team_seats={"lead": {"cli": "pi", "model": "deepseek-flash"}},
+        )
+        assert isinstance(old, tuple)
+        trial.evaluation_config, trial.evaluation_config_digest = old
+        judge = trial.evaluation_config["judge"]
+        assert isinstance(judge, dict)
+        judge.pop("team_public")
     member: dict[str, Any] = {
         "seat_name": "lead",
         "planned_cli": "pi",
@@ -246,7 +260,7 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
                 ]
             )
         if "harbor_job_config" in sql and "job_submissions.environment" in sql:
-            return Rows([(job_id, None, source_job, "gcpbatch", FINISHED, {})])
+            return Rows([(job_id, None, source_job, "gcpbatch", FINISHED, {}, False)])
         if source_job and "job_submissions.credential_source" in sql:
             return Rows([(source_job, None, None, CredentialSource.BYO_API_KEY)])
         return Rows([])
@@ -258,8 +272,110 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
     report = await backfill_evaluation_configs(session)
     assert report.projected_trial_ids == [trial_id]
     written = session.scalar.await_args.args[0].compile().params
+    assert written["evaluation_config"]["credential_source"] == "byo_api_key"
     assert written["evaluation_config"]["agent_options"].get("seats") == {
         "lead": {"cli": "pi", "model": "deepseek-flash"}
+    }
+
+
+async def test_backfill_revisits_solo_setups_with_retained_team_results() -> None:
+    """Before #5056 an outer CLI could record its own setup for a team."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    session = AsyncMock()
+    session.scalars.return_value = []
+    await backfill_evaluation_configs(session, dry_run=True)
+    selection = session.scalars.await_args_list[0].args[0].whereclause
+    sql = str(
+        selection.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "harbor_job_config ? 'start_sh'" in sql
+    assert "job_team_seats.job_id" in sql
+    assert "team_public" in sql
+    assert "trials.agent_name" in sql and "'team-harness'" in sql
+    assert "'lineup_digest'" in sql
+    assert "@.agent_result.metadata.team.seats" in sql
+    assert "@.step_results[*].agent_result.metadata.team.seats" in sql
+
+
+@pytest.mark.parametrize("missing_source", [False, True])
+async def test_backfill_marks_a_lost_lineup_private(
+    missing_source: bool,
+) -> None:
+    """A retained lineup digest without its seat plan cannot prove an old solo stamp."""
+    from session_reads_support import Rows
+    from test_team_ingest_and_rubrics import FINISHED
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    prior = evaluate_configuration(
+        _codex(), credential_source=CredentialSource.BYO_API_KEY
+    )
+    assert isinstance(prior, tuple)
+    config, digest = prior
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=uuid4(),
+        agent_name="codex",
+        credential_source=CredentialSource.BYO_API_KEY,
+        harbor_payload={**_codex(), "lineup_digest": "sha256:" + "c" * 64},
+        evaluation_config=config,
+        evaluation_config_digest=digest,
+    )
+    session = AsyncMock()
+    session.scalars.side_effect = [[trial], []]
+
+    async def read(statement: Any) -> Rows:
+        """A regrade can retain the trial reference but lack the original job."""
+        if "job_submissions.environment" in str(statement):
+            retry = uuid4() if missing_source else None
+            return Rows([(trial.job_id, retry, None, "gcpbatch", FINISHED, {}, False)])
+        return Rows([])
+
+    session.execute.side_effect = read
+    session.scalar.return_value = trial.trial_id
+    report = await backfill_evaluation_configs(session)
+    assert report.projected_trial_ids == [trial.trial_id]
+    written = session.scalar.await_args.args[0].compile().params
+    assert written["evaluation_config_digest"] == digest
+    assert written["evaluation_config"]["judge"].get("team_public") is False
+
+
+async def test_backfill_preserves_historical_setup_after_loss_of_seat_rows() -> None:
+    """No retained plan can prove the old score public or change its stored lineup."""
+    from session_reads_support import Rows
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+
+    job_id = uuid4()
+    config, digest = _team_setup(*_job_seats(job_id))
+    config["judge"].pop("team_public", None)
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        agent_name="team-harness",
+        credential_source=CredentialSource.OWNER_KEYS,
+        harbor_payload={"agent_info": {"name": "team-harness", "version": "0.1.0"}},
+        evaluation_config=config,
+        evaluation_config_digest=digest,
+    )
+    session = AsyncMock()
+    session.scalars.side_effect = [[trial], []]
+    session.execute.return_value = Rows([])
+    session.scalar.return_value = trial.trial_id
+    report = await backfill_evaluation_configs(session)
+    assert report.projected_trial_ids == [trial.trial_id]
+    written = session.scalar.await_args.args[0].compile().params
+    assert written["evaluation_config_digest"] == digest
+    assert written["evaluation_config"] == {
+        **config,
+        "judge": {**config["judge"], "team_public": False},
     }
 
 
@@ -369,6 +485,7 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
         retry_of_trial_id=source["trial_id"] if retry else None,
         source_agent_job_id=source["job_id"],
         source_agent_provenance=None,
+        team_job=bool(stored.job_seats),
         source_payload=source["harbor_payload"] if retry else None,
         source_job_id=source["job_id"] if retry else None,
     )
@@ -405,10 +522,7 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
                     cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
                 )
             )
-        if (
-            "evaluation_credentials.credential_id" in sql
-            and "evaluation_credentials.role," not in sql
-        ):
+        if sql.startswith("SELECT evaluation_credentials.credential_id"):
             return SimpleNamespace(
                 tuples=lambda: SimpleNamespace(one_or_none=lambda: None)
             )

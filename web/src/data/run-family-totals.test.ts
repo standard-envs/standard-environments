@@ -206,6 +206,19 @@ describe("familyTotals", () => {
     expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
   });
 
+  it("keeps an individual import visible without adding its success to a matching lineup", () => {
+    const trial = "55555555-5555-4555-8555-000000000001";
+    const individual = { ...importedRow(1, {}), outcomeParts: [{ outcomes: {
+      [trial]: { ...outcome(true), eligible: false, individual: true, configuration: null },
+    } }] };
+    const { runs, totals } = familyTotals([individual, importedRow(2, {}, { solved: false })]);
+    expect(runs[0].individualTrials).toEqual([trial]);
+    expect(runs[0].trialRewards?.[trial]).toBe(1);
+    expect(totals.get(`${TASK} sha256:lineup-a`)).toMatchObject({
+      trialCount: 1, successCount: 0, bestReward: 0.4, passAtK: { "1": 0 },
+    });
+  });
+
   it("totals each imported lineup apart, from the attempts the server counts", () => {
     const { runs, totals } = familyTotals([
       importedRow(1, {}),

@@ -868,13 +868,13 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
     }
     lineage = {regrade: (trials[before].trial_id, before)}
     job_rows = [
-        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config)
+        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config, True)
         for job_id, config in configs.items()
     ]
 
     async def scalars(stmt: Any) -> list[Any]:
         """Serve the trials, and the seats of the two jobs whose agents ran."""
-        if "FROM job_team_seats" in str(stmt):
+        if stmt.column_descriptions[0]["expr"] is JobTeamSeat:
             return [*_job_seats(froze), *_job_seats(before)]
         return list(trials.values())
 
@@ -883,6 +883,11 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
         sql = str(stmt)
         if "FROM job_submissions" in sql and "credential_source" in sql:
             return Rows([(before, None, None, CredentialSource.OWNER_KEYS)])
+        if "job_submissions.orchestration" in sql:
+            return Rows(
+                (job, "temporal", configs[job], None, False)
+                for job in (before, regrade)
+            )
         return Rows(job_rows if "job_submissions.harbor_job_config" in sql else [])
 
     monkeypatch.setattr(
@@ -1552,6 +1557,7 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
                             "roll-call",
                             TEAM_HARNESS,
                             "errored",
+                            True,
                         ),
                         (
                             B,
@@ -1562,6 +1568,7 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
                             "roll-call",
                             TEAM_HARNESS,
                             "complete",
+                            True,
                         ),
                     ],
                     Rows(
@@ -2799,9 +2806,9 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         harbor_payload=spoofed_payload,
     )
     job_rows: list[tuple[Any, ...]] = [
-        (job_id, None, None, "gcp_batch", FINISHED, {}),
-        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}),
-        (missing_job_id, None, None, "gcp_batch", FINISHED, {}),
+        (job_id, None, None, "gcp_batch", FINISHED, {}, True),
+        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}, True),
+        (missing_job_id, None, None, "gcp_batch", FINISHED, {}, False),
     ]
     source_rows = [(job_id, None, None, CredentialSource.OWNER_KEYS)]
     backfill_seat_queries = 0
@@ -2809,8 +2816,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     async def bf_scalars(stmt: Any) -> list[Any]:
         """Serve trials and frozen JobTeamSeat queries for backfill dry_run."""
         nonlocal backfill_seat_queries
-        sql = str(stmt.compile(dialect=postgresql.dialect()))
-        if "FROM job_team_seats" in sql:
+        if stmt.column_descriptions[0]["expr"] is JobTeamSeat:
             backfill_seat_queries += 1
             compiled = stmt.compile(dialect=postgresql.dialect())
             wanted = {
@@ -2827,6 +2833,10 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         sql = str(stmt.compile(dialect=postgresql.dialect()))
         if "FROM job_submissions" in sql and "credential_source" in sql:
             return Rows(source_rows)
+        if "job_submissions.orchestration" in sql:
+            return Rows(
+                (job, "temporal", {}, None, False) for job in (job_id, regrade_job_id)
+            )
         if "FROM job_submissions" in sql and "harbor_job_config" in sql:
             return Rows(job_rows)
         return Rows([])
@@ -3105,3 +3115,18 @@ async def test_team_ingest_persists_scrubbed_labels_without_changing_eval_config
         "note": "token=[REDACTED]",
     }
     assert stored["agent1"]["labels"] == {"rung": "HIGH"}
+
+
+async def test_run_grade_read_identifies_teams_outside_team_harness() -> None:
+    """Read roster evidence in the batch so the outer name cannot hide a team."""
+    session = AsyncMock()
+    session.execute.side_effect = [Rows([]), Rows([])]
+    await runs.trial_grade_summaries(session, [A])
+    sql = str(
+        session.execute.await_args_list[0]
+        .args[0]
+        .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "'seats'" in sql and "'lineup_digest'" in sql
+    assert "@.agent_result.metadata.team.seats" in sql
+    assert "@.step_results[*].agent_result.metadata.team.seats" in sql

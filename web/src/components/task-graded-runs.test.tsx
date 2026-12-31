@@ -140,6 +140,79 @@ it("lists a task family's graded runs, their totals and newest first from Zero w
   expect(read).not.toHaveBeenCalled();
 });
 
+/** The base row carries a public outcome. A trial submitter can also receive a full keyed outcome. */
+function publicRow(n: number, outcomes: Record<string, object>): ZeroRunRow {
+  const stored = zeroRow(n, { outcomes });
+  return { ...stored, row: { ...stored.row as object, trial_outcomes: outcomes }, outcomeParts: [] };
+}
+
+it.each(["Zero", "REST"])("keeps unproven trials individually reachable alongside one counted grade via %s", async (source) => {
+  const individual = { ...outcome(true), eligible: false, individual: true };
+  const outcomes = { [TRIALS[0]]: individual, [TRIALS[1]]: { ...outcome(false), reward: 0.4 } };
+  const mixed = zeroRow(1, { outcomes });
+  const single = zeroRow(2, { outcomes: { [TRIALS[2]]: { ...individual, reward: 0.8 } } });
+  if (source === "Zero") {
+    vi.mocked(useZeroRunsByFamily).mockReturnValue([
+      publicRow(1, outcomes), publicRow(2, { [TRIALS[2]]: { ...individual, reward: 0.8 } }),
+    ]);
+  } else {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: [{
+      task_id: TASK_ID, has_more: false, limit: 20, offset: 0,
+      items: [
+        { ...mixed.row as object, trial_rewards: { [TRIALS[0]]: 1, [TRIALS[1]]: 0.4 } },
+        { ...single.row as object, trial_rewards: { [TRIALS[2]]: 0.8 } },
+      ],
+      individual_trials: [TRIALS[0], TRIALS[2]],
+      split_configurations: { [TRIALS[0]]: DIGEST, [TRIALS[1]]: DIGEST },
+      configurations: [{
+        task_id: TASK_ID, configuration_digest: DIGEST, trial_count: 1, graded_count: 1,
+        success_count: 0, best_reward: 0.4, best_trial_id: TRIALS[1], pass_at_k: { "1": 0 },
+      }],
+    }] })));
+  }
+  setup({ taskId: TASK_ID });
+  const table = within(await screen.findByRole("table", { name: "Graded runs" }));
+  expect(table.getAllByRole("row")).toHaveLength(4);
+  expect(table.getAllByText("0.00%")).toHaveLength(1);
+  for (const [index, grade] of ["1.00", "0.40", "0.80"].entries()) {
+    const row = table.getByText(grade).closest("tr")!;
+    expect(within(row).getByRole("link", { name: "View run" })).toHaveAttribute("href", `/trials/${TRIALS[index]}`);
+    expect(within(row).queryByText("0.00%") !== null).toBe(index === 1);
+  }
+});
+
+it("keeps sibling targets off an unresolved trial split from a mixed job", async () => {
+  const mixed = publicRow(1, {
+    [TRIALS[0]]: { ...outcome(true), eligible: false, individual: true, configuration: null },
+    [TRIALS[1]]: { ...outcome(false), reward: 0.4 },
+  });
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([{ ...mixed, row: {
+    ...mixed.row as object, evaluation_configuration_unresolved_count: 1,
+    models: ["openai/gpt-5.4"], agents: ["codex"], reasoning_efforts: ["high"],
+  } }]);
+  setup();
+  const table = within(await screen.findByRole("table", { name: "Graded runs" }));
+  const unresolved = table.getByText("1.00").closest("tr")!;
+  const resolved = table.getByText("0.40").closest("tr")!;
+  for (const label of ["gpt-5.4", "codex", "high"]) {
+    expect(unresolved).not.toHaveTextContent(label);
+    expect(resolved).toHaveTextContent(label);
+  }
+});
+
+it("does not regroup individual grades when the family has no eligible total", async () => {
+  const individual = { ...outcome(true), eligible: false, individual: true };
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([
+    publicRow(1, { [TRIALS[0]]: individual }),
+    publicRow(2, { [TRIALS[1]]: { ...individual, reward: 0.7 } }),
+  ]);
+  setup();
+  const table = within(await screen.findByRole("table", { name: "Graded runs" }));
+  expect(table.getAllByRole("row")).toHaveLength(3);
+  expect(table.getByText("0.70")).toBeInTheDocument();
+  expect(table.queryByText("pass@1")).toBeNull();
+});
+
 it("lists a family larger than one REST page without paging it", async () => {
   const read = vi.spyOn(api, "fetchTaskRunBatch");
   /** A distinct trial id for the `n`th family row. */

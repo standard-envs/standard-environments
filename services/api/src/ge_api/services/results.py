@@ -93,6 +93,7 @@ from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
     TeamClasses,
+    TeamScoring,
     UnrecordedReason,
     configuration_columns,
     configuration_credential_source,
@@ -115,7 +116,9 @@ from ge_api.services.evaluation_config_lineage import (
     scoring_seats,
     self_hosted_route_facts,
     source_agent_quantization,
+    team_job,
     team_operator_classes,
+    team_scoring,
     team_seat_config_map,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
@@ -2151,6 +2154,8 @@ class _TrialIngestionContext:
     #: Digests that gained an observed level; their pages are woken after the trials.
     labelled: set[str] = field(default_factory=set)
     team_run: bool = False
+    #: A regrade can first reveal a team through its source trial's stored seats.
+    team_scoring: dict[UUID, TeamScoring] | None = None
 
 
 async def _route_default_efforts(
@@ -2614,6 +2619,7 @@ async def ingest_trial_result(
                     JobSubmission.source_agent_provenance,
                     Trial.harbor_payload.label("source_payload"),
                     Trial.job_id.label("source_job_id"),
+                    team_job(JobSubmission.job_id).label("team_job"),
                 )
                 .outerjoin(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
                 .where(JobSubmission.job_id == job_id)
@@ -3341,25 +3347,22 @@ async def ingest_trial_result(
     if self_hosted:
         team_known = None
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
-    if is_team:
+    team_setup = (
+        is_team or bool(_job_roster) or (lineage is not None and lineage.team_job)
+    )
+    seat_job_id = source_agent_job_id or job_id
+    if team_setup:
         if _job_team_seats is not _JOB_TEAM_SEATS_UNSET:
             team_seat_rows = cast(tuple[JobTeamSeat, ...], _job_team_seats)
         else:
-            seat_job_id = (
-                source_agent_job_id
-                or (
-                    lineage.source_job_id
-                    if lineage is not None and lineage.retry_of_trial_id is not None
-                    else None
-                )
-                or job_id
-            )
+            if lineage is not None and lineage.retry_of_trial_id is not None:
+                seat_job_id = source_agent_job_id or lineage.source_job_id or job_id
             if seat_job_id is not None:
                 team_seat_rows = (
                     await load_job_team_seat_rows(session, [seat_job_id])
                 ).get(seat_job_id, ())
     write_members = (
-        is_team
+        team_setup
         and not run_members
         and (not grading_only or evidence.agent_record is not None)
     )
@@ -3385,9 +3388,16 @@ async def ingest_trial_result(
     )
     team_seats_config = (
         scoring_seats(frozen, lineup_seats if parsed else {}, _team_operator) or {}
-        if is_team
+        if team_setup
         else None
     )
+    launch = None
+    if team_setup and job_id is not None and seat_job_id is not None:
+        if context.team_scoring is None:
+            context.team_scoring = await team_scoring(
+                session, {job_id: seat_job_id}, {seat_job_id: team_seat_rows}
+            )
+        launch = context.team_scoring.get(job_id)
     evaluated = (
         evaluate_configuration(
             scrubbed_trial,
@@ -3411,6 +3421,7 @@ async def ingest_trial_result(
             agent_uses_gateway_route=agent_routed,
             team_seats=team_seats_config,
             team_operator=_team_operator,
+            team_scoring=launch,
         )
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
@@ -3721,6 +3732,7 @@ async def ingest_trial_result(
                 agent_uses_gateway_route=agent_routed,
                 team_seats=team_seats_config,
                 team_operator=_team_operator,
+                team_scoring=launch,
             )
             if source_quantization_proven
             else UnrecordedReason.REGRADE_SOURCE_UNPROVEN

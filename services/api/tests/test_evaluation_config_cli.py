@@ -78,3 +78,5 @@ async def test_evaluation_config_backfill_reselects_old_proxy_model_names() -> N
         "(trials.evaluation_config ->> 'model_provider') = 'api-proxy' AND "
         "(((trials.evaluation_config ->> 'model_name')) LIKE 'proxy-' || '%%'"
     ) in where
+    assert "'seats'] IS NOT NULL" in where
+    assert "'team_public'] IS NULL" in where

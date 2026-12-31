@@ -584,7 +584,8 @@ fails is logged (`unsourced listing ask failed`) and the worker serves on while 
 backoff of 5, 10, 20, then every 30 seconds, until an ask succeeds or the worker stops. The same ask covers
 each listing whose `shape` digest is missing or differs from `_SHAPE_DIGEST`, the hash of the `PublicLeaderboard`,
 `PublicAnalysis`, `PublicMeasures` and `PublicByTask` JSON schemas with their titles and descriptions removed, plus the By task chunk format, size and `MEASURED` keys and the run cells' `LABELS_VERSION` (`public_run_labels`), so a field, type, chunk format, measure or cell wording change moves it and a
-docstring edit does not; a wording change also moves every run chunk's fingerprint, so that pass rebuilds the stored run cells of a listing with no new runs. That pass rebuilds the three parts whatever their source digests say, and a run going does not hold it (2026-11-16): a stored `analysis` or `measures` part under an older shape is built again at once from the scores so far, as a listing with no part yet is, and the pass records the current shape, so a deployed field reaches a listing whose run is long. Both are read from the trials (`public_sectors`, and `public_measures`, which reads the stored board only while it carries no mark), not from the held board's statistics, so the rebuild has every new field. The rebuilt part then holds again for the run's end as above, and a part already on the current shape is held exactly as before. Until 2026-11-16 a part under an older shape was held with the rest and the shape was recorded only after the run's end, so a field added by #1947 (`means`, `thin`) was missing from the stored `analysis` of a listing with a run going. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
+docstring edit does not. Changing `LABELS_VERSION` also moves every run chunk's fingerprint.
+Version 3 rebuilds the groups under the public team rule even when the scores have stayed the same. That pass rebuilds the three parts whatever their source digests say, and a run going does not hold it (2026-11-16): a stored `analysis` or `measures` part under an older shape is built again at once from the scores so far, as a listing with no part yet is, and the pass records the current shape, so a deployed field reaches a listing whose run is long. Both are read from the trials (`public_sectors`, and `public_measures`, which reads the stored board only while it carries no mark), not from the held board's statistics, so the rebuild has every new field. The rebuilt part then holds again for the run's end as above, and a part already on the current shape is held exactly as before. Until 2026-11-16 a part under an older shape was held with the rest and the shape was recorded only after the run's end, so a field added by #1947 (`means`, `thin`) was missing from the stored `analysis` of a listing with a run going. The start-up ask (`ask_unsourced_listings`) is the only reader of the unrecorded shape; it asks one pass per control worker start, as before, and no other pass is added. The `tasks` and `runs` parts are not covered: a field added to `PublicTaskChunk` asks no pass at
 start-up and lands on a listing's next pass for any reason, since every pass rebuilds the `tasks` parts, and one added
 to `PublicRunChunk` lands only when that chunk's fingerprint moves. With no run going, the pass that rewrites the `leaderboard` part rewrites this one too. This
 delays a result a signed-out visitor expects, on every lane alike: while any such run on a member's family is going, the
@@ -658,8 +659,14 @@ limits each row rather than total egress; each chunk repeats the groups and adds
 
 The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
 listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
-its model, harness and reasoning instead. Another account's run that a stranger can see does count, and it moves the public
-numbers. Details, trial links, votes, selection, task contents, files, the Queued line and a run's token breakdown stay
+its model, harness and reasoning instead. On every lane, **Show all graded runs** includes visible grades from other accounts.
+A team trial without [public scoring proof](../architectures/run-outcome-classification.md#team-scoring)
+gets its own row without pass@k. It has no effect on the group's trial count, best grade or
+pass@k. When a run splits, the page checks the configurations of the remaining visible trials
+to decide whether they belong with other runs. Each split row uses its own configurations
+for model, harness and reasoning. Without one, those cells show dashes.
+Even when the group lacks a stored total,
+its best grade comes from the remaining trials. Details, trial links, votes, selection, task contents, files, the Queued line and a run's token breakdown stay
 in the app. Each `leaderboard` row carries its tokens per round split into input, cached and output (2026-11-14), which
 the page does not draw yet, and no reasoning tokens, since a leaderboard row's usage (`LeaderboardRoundUsage`) records none. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
@@ -1773,9 +1780,11 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   jobs offer deletion, on their first child row for grouped histories and on the
   summary for a single job. Since 2026-11-30 (STA-300) a group's round count, best grade and
   pass@k fold from the outcome parts `runs.byFamily` publishes for the task family,
-  so they cover every run the viewer may see; where no replica answers, they come
-  from the server's per-configuration totals (`POST /runs/by-tasks`
-  `configurations`) instead. There is no "partial history" or "loaded rounds" label any more. Opening a
+  or come from `POST /runs/by-tasks` where no replica answers. On every execution
+  lane, a public team trial without [public scoring proof](../architectures/run-outcome-classification.md#team-scoring)
+  appears individually for readers other than its submitter. It contributes to
+  none of those totals for them, even when it shares a job with a qualifying trial.
+  The private benchmark's own leaderboard keeps its separate rules. Opening a
   trial expansion still loads remaining pages serially so every child row can be listed. The
   pass@k columns are Harbor's ladder (pass@1, powers of two, pass@n), the same as
   the leaderboards. A run with several configurations, or an unresolved one, has no
@@ -2740,6 +2749,12 @@ coverage. Known one-sided token counts remain in partial totals.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.
+A team contributes one net `reward` per qualifying trial. On a private benchmark the owner
+and readers with access can compare teams across CLI, API, OAuth and proxy logins, including
+a shared judge login or an in-place grade. Publishing applies the
+[public team checks](../architectures/run-outcome-classification.md#team-scoring) before
+round numbering, including for the owner, while the benchmark is live.
+
 A configuration qualifies when each selected task has one eligible grade. Its nth eligible
 sample per task forms round n, in the shared eligible-trial ordering; a re-run from a later
 or subset run group is simply a further sample. The mean counts complete rounds only (an
