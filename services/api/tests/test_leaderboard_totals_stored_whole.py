@@ -40,6 +40,7 @@ from ge_api.services.dataset_leaderboard import (
     public_team_score,
     unbuilt_boards_showing,
 )
+from ge_api.services.evaluation_config_lineage import team_job
 from ge_api.services.leaderboard_groups import private_group_scope
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.visibility import public_task_trial_clause
@@ -304,7 +305,11 @@ KEPT = [
 def _dataset_kept() -> list[str]:
     """The full public admission clause must precede dataset round numbering."""
     proof = _alone(Trial, public_team_score())
+    job_check = _alone(Trial, ~team_job(Trial.job_id))
+    assert "harbor_job_config ? 'start_sh'" in job_check
+    assert "job_team_seats.job_id" in job_check
     assert proof.startswith(
+        f"{job_check} AND "
         "trials.evaluation_config['agent_options']['seats'] IS NULL AND "
     )
     assert proof.endswith(
