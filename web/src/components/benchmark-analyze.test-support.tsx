@@ -205,11 +205,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
-/** Check the narrow layout names each value in its own cell without repeating the label to screen readers. */
-export function expectCompactLabels(value: HTMLElement, labels: string[]) {
+/** Verify each cell has a named column header in its own table, including expanded rounds. */
+export function expectColumnHeaders(value: HTMLElement, labels: string[]) {
   const row = value.closest("tr")!;
-  const cells = Array.from(row.cells).slice(0, labels.length);
-  expect(cells.map((cell) => cell.querySelector(':scope > span[aria-hidden="true"]')?.textContent)).toEqual(labels);
+  const head = row.closest("table")!.tHead;
+  expect(head).toHaveClass("sticky", "top-0", "bg-elev", "whitespace-nowrap");
+  expect(head).toBeVisible();
+  expect(row.cells).toHaveLength(labels.length);
+  labels.forEach((label, index) => {
+    const header = head!.rows[0].cells[index];
+    expect(header).toHaveAttribute("scope", "col");
+    expect(header).toHaveAccessibleName(label);
+  });
 }
 
 /** Open SE Analyze, where a public benchmark picks its runs; its Metrics tab is the stored board. */

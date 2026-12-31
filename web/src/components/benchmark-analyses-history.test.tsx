@@ -1,4 +1,4 @@
-import { expectCompactLabels, FIRST, mount, openAnalyze } from "./benchmark-analyze.test-support";
+import { expectColumnHeaders, FIRST, mount, openAnalyze } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -52,7 +52,7 @@ it("lists drifted jobs and pooled run-group analyses on a custom benchmark with 
   const section = summary.closest("details")!;
   expect((await within(section).findAllByText("ready"))[0].className).toContain("text-ok");
   const links = within(section).getAllByRole("link", { name: "Open" });
-  expectCompactLabels(links[0], ["Started", "Target", "Plugin", "Model", "Status"]);
+  expectColumnHeaders(links[0], ["Started", "Target", "Plugin", "Model", "Status", "Actions"]);
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     `/benchmarks/analyses/${drifted}`,
     `/benchmarks/analyses/${pooled}`,

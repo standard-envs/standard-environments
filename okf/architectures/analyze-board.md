@@ -2540,8 +2540,8 @@ history list even when there are no reports (STA-1288, ADR-0049). Opening it
 enables the read. Closing it pauses reads. A 401, 403 or 404 hides cached
 reports and the empty notice until a successful read.
 
-On SE Analyze, the run and model tables and both report histories stack their cells
-in narrow panels. Column labels appear with the values in each stacked row.
+On SE Analyze, the run and model tables and both report histories keep their column
+headers visible on narrow screens. Scroll sideways inside a table to see more columns.
 The report picker and actions wrap together. Open and resolved issue counts
 stay visible when the reader folds [Issues](../strategy/ge-analyze-implementation.md).
 
