@@ -756,6 +756,7 @@ __all__ = [
     "BenchmarkPublicScoreSnapshot",
     "BenchmarkSearchMetric",
     "TaskPublicScoreSnapshot",
+    "TaskSearchMcp",
     "TaskSearchMetric",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
@@ -910,7 +911,7 @@ from ge_api.db.tables.stored_rounds import (
     StoredDatasetRoundRow,
     StoredDatasetRounds,
 )
-from ge_api.db.tables.task_metadata import TaskMetadataDocument
+from ge_api.db.tables.task_metadata import TaskMetadataDocument, TaskSearchMcp
 from ge_api.db.tables.task_qa import (
     TaskQaEvent,
     TaskQaProposal,

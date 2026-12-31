@@ -6,14 +6,20 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql.dml import Delete, Insert
 
 from ge_api.db.tables import (
     Task,
     TaskMetadataDocument,
 )
 from ge_api.db.tables.task_metadata import SEARCH_TEXT
+from ge_api.services import task_metadata_import
 from ge_api.services.task_metadata_import import import_task_metadata
 
 GENERATOR = {"plugin": "0.1.6", "model": "claude-haiku-5-5", "prompt_sha256": "ab12"}
@@ -87,6 +93,102 @@ async def _run(session, storage, path: Path, **kwargs):
 
 async def _document(session, task: Task) -> TaskMetadataDocument | None:
     """The stored document for *task*, read fresh from the database."""
-    task_id = sa.inspect(task).identity[0]  # the import expired the loaded objects
+    identity = sa.inspect(task).identity
+    assert identity is not None
     session.expire_all()
-    return await session.get(TaskMetadataDocument, task_id)
+    return await session.get(TaskMetadataDocument, identity[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("servers", "apply", "existing_servers", "outcome", "expected_names"),
+    [
+        (
+            [{"name": " Example "}, {"name": "Example"}],
+            True,
+            None,
+            "written",
+            ["Example"],
+        ),
+        ([], True, [{"name": "Example"}], "replaced", []),
+        ([{"name": "Example"}], True, [{"name": "Example"}], "unchanged", None),
+        ([{"name": "Example"}], False, None, "written", None),
+    ],
+)
+async def test_import_projects_named_mcps_in_the_document_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    servers: list[dict[str, str]],
+    apply: bool,
+    existing_servers: list[dict[str, str]] | None,
+    outcome: str,
+    expected_names: list[str] | None,
+) -> None:
+    """Commit the exact task's named MCPs with the source document."""
+    task_id = UUID(int=1)
+    digest = _digest("bundle")
+    instruction = hashlib.sha256(b"instruction").hexdigest()
+    record = _record("sample", "example", instruction, mcp={"servers": servers})
+    target = task_metadata_import._Target(task_id, digest, digest)
+    monkeypatch.setattr(
+        task_metadata_import,
+        "_resolve",
+        AsyncMock(return_value=({"sample"}, {("sample", "example"): [target]})),
+    )
+    monkeypatch.setattr(
+        task_metadata_import, "_instruction_sha256", AsyncMock(return_value=instruction)
+    )
+    session = AsyncMock()
+    session.scalars.return_value = []
+    if existing_servers is not None:
+        stored = dict(record, mcp={"servers": existing_servers})
+        generator = stored.pop("generator")
+        session.scalars.return_value = [
+            TaskMetadataDocument(
+                task_id=task_id,
+                digest=digest,
+                instruction_sha256=instruction,
+                document=stored,
+                generator=generator,
+            )
+        ]
+    writes: list[Insert | Delete] = []
+    commits: list[tuple[Insert | Delete, ...]] = []
+
+    async def execute(statement: Insert | Delete) -> None:
+        """Capture the mutation sent to the database."""
+        writes.append(statement)
+
+    async def commit() -> None:
+        """Record the transaction's mutations at its commit boundary."""
+        commits.append(tuple(writes))
+        writes.clear()
+
+    session.execute.side_effect = execute
+    session.commit.side_effect = commit
+    report = await import_task_metadata(
+        session, MagicMock(), _write(tmp_path / "metadata.jsonl", record), apply=apply
+    )
+
+    assert report.counts == {outcome: 1}
+    assert not writes
+    if expected_names is None:
+        assert commits == []
+        return
+    assert len(commits) == 1
+    documents, *projections = commits[0]
+    assert isinstance(documents.table, sa.Table)
+    assert documents.table.name == "task_metadata_documents"
+    assert len(projections) == 1
+    projection = projections[0]
+    assert isinstance(projection.table, sa.Table)
+    assert projection.table.name == "task_search_mcps"
+    params = projection.compile(dialect=postgresql.dialect()).params
+    assert params is not None
+    bound = tuple(params.values())
+    if expected_names:
+        assert projection.is_insert
+        assert bound == (task_id, digest, expected_names)
+    else:
+        assert projection.is_delete
+        assert bound == ([task_id],)

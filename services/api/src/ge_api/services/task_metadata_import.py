@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     TaskMetadataDocument,
 )
 from ge_api.services.dataset_filters import current_publication_ids
+from ge_api.services.task_search_mcps import write_task_search_mcps
 from ge_cli_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.bundle import bundle_view
 from ge_core.ports.storage import ObjectStorage
@@ -307,7 +308,9 @@ async def import_task_metadata(
             )
         }
         rows = []
-        for record, target in fresh:
+        projections = []
+        # Lock the source rows in the same order as the backfill.
+        for record, target in sorted(fresh, key=lambda pair: pair[1].task_id):
             values = {
                 "task_id": target.task_id,
                 "digest": target.digest,
@@ -324,6 +327,7 @@ async def import_task_metadata(
             else:
                 report.add("replaced")
             rows.append(values)
+            projections.append((target.task_id, target.digest, record.document))
         if apply and rows:
             statement = insert(TaskMetadataDocument).values(rows)
             await session.execute(
@@ -339,6 +343,7 @@ async def import_task_metadata(
                     },
                 )
             )
+            await write_task_search_mcps(session, projections)
             await session.commit()
         else:
             await session.rollback()  # a dry or empty chunk holds nothing open
