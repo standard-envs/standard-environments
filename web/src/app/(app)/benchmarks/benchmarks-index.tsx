@@ -44,35 +44,28 @@ const noSubscription = () => () => undefined;
 /** Whether the page was opened to start a campaign, as the Campaigns tab links it. */
 const startLinked = () => new URLSearchParams(window.location.search).get("campaign") === "start";
 
-/**
- * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
- *
- * This used to group by domain at the top level: every benchmark appeared
- * once per domain its tasks covered, next to a *global* domain tally
- * (`GET /tasks/facets?field=domain`) that had no idea which benchmark the row
- * was under. Pairing a global count against a per-benchmark row is how
- * "Investment Banking · 160" ended up next to a 14-task benchmark — the 160
- * belonged to whichever benchmark actually owned that domain, not the one on
- * screen. A taxonomy breakdown is a fact about one benchmark, so it now lives
- * one click away at `/benchmarks/[id]`, computed from that benchmark's own
- * tasks only.
- */
-/** Hydrate one Search v2 benchmark hit from the Zero catalog map, falling back safely during replication lag. */
-function hydrateBenchmarkHit(hit: BenchmarkHit, entry?: DatasetSummary): DatasetSummary {
-  if (entry) return { ...entry, matchingTaskCount: hit.matching_task_count };
+/** Hydrate one Search v2 benchmark hit from the Zero catalog map, marking placeholders when absent. */
+function hydrateBenchmarkHit(hit: BenchmarkHit, entry?: DatasetSummary): {
+  readonly benchmark: DatasetSummary;
+  readonly hydrated: boolean;
+} {
+  if (entry) return { benchmark: { ...entry, matchingTaskCount: hit.matching_task_count }, hydrated: true };
   return {
-    id: hit.dataset_id,
-    org: "",
-    name: hit.dataset_id,
-    version: null,
-    taskCount: hit.visible_member_count,
-    scoredRunCount: 0,
-    matchingTaskCount: hit.matching_task_count,
-    licenseExpression: null,
-    sourceRevision: null,
-    description: null,
-    sourcePublishedAt: null,
-    derived: false,
+    hydrated: false,
+    benchmark: {
+      id: hit.dataset_id,
+      org: "",
+      name: hit.dataset_id,
+      version: null,
+      taskCount: hit.visible_member_count,
+      scoredRunCount: 0,
+      matchingTaskCount: hit.matching_task_count,
+      licenseExpression: null,
+      sourceRevision: null,
+      description: null,
+      sourcePublishedAt: null,
+      derived: false,
+    },
   };
 }
 
@@ -102,7 +95,7 @@ export function BenchmarksIndex() {
   );
   const rankedRows = useMemo(
     /** Hydrate Search v2 hits in strict server relevance order. */
-    () => (ranked.data ? ranked.items.map(/** Pair each hit with its hydrated summary. */ (hit) => ({ hit, benchmark: hydrateBenchmarkHit(hit, catalogById.get(hit.dataset_id)) })) : undefined),
+    () => (ranked.data ? ranked.items.map(/** Pair each hit with its hydrated summary and status. */ (hit) => ({ hit, ...hydrateBenchmarkHit(hit, catalogById.get(hit.dataset_id)) })) : undefined),
     [ranked.data, ranked.items, catalogById],
   );
   const filtered = Boolean(urlState.q || hasFilter);
@@ -116,7 +109,12 @@ export function BenchmarksIndex() {
     : queryView(ranked, { keepsData: (error) => !accessFailure(error) && !isSearchUnavailableError(error) });
   useMarkContent(view === "content");
   const derived = rows?.some((row) => row.derived) ?? false;
-  const startable = useMemo(() => startableBenchmarks(rows), [rows]);
+  const startableRows = useMemo(
+    /** Restrict campaign targets to hydrated summaries so unhydrated placeholders are never offered. */
+    () => (legacyActive ? benchmarks.data?.items : rankedRows?.filter(/** Keep hydrated summaries only. */ (entry) => entry.hydrated).map(/** Extract the summary. */ (entry) => entry.benchmark)),
+    [legacyActive, benchmarks.data?.items, rankedRows],
+  );
+  const startable = useMemo(() => startableBenchmarks(startableRows), [startableRows]);
   const linkedStart = useSyncExternalStore(noSubscription, startLinked, () => false);
   const [startFor, setStartFor] = useState<string | null>(null);
   const [startClosed, setStartClosed] = useState(false);
@@ -177,6 +175,13 @@ export function BenchmarksIndex() {
           </p>
         ) : null}
 
+        {!legacyActive && catalog.error && ranked.items.length > 0 ? (
+          <p role="alert" className="mt-3 text-xs text-err">
+            Benchmark metadata could not be loaded.{" "}
+            <button type="button" className="text-accent underline" onClick={() => void catalog.refetch()}>Retry</button>
+          </p>
+        ) : null}
+
         {/* An empty answer is still content, so a search with no match says "0 benchmarks found". */}
         {view === "content" ? (
           legacyActive ? <LibraryResultLine query={benchmarks} count={count} /> : <ResultLine count={count} />
@@ -226,11 +231,12 @@ export function BenchmarksIndex() {
                     startHeld={startLaunching}
                   />
                 ))
-                : rankedRows!.map(({ hit, benchmark }) => (
+                : rankedRows!.map(({ hit, benchmark, hydrated }) => (
                   <BenchmarkCard
                     key={hit.dataset_id}
                     benchmark={benchmark}
                     rankedHit={hit}
+                    hydrated={hydrated}
                     hasTaskFilter={hasFilter}
                     onStartCampaign={setStartFor}
                     startHeld={startLaunching}
@@ -288,25 +294,25 @@ export function publishedLine(value: string, timeZone?: string): string {
   }).format(date)}`;
 }
 
-/** One benchmark's card: its summary, optional ranked badges, and Start A Campaign unless derived. */
+/** One benchmark's card: its summary, optional ranked badges, and Start A Campaign unless derived or unhydrated. */
 function BenchmarkCard({
   benchmark,
   rankedHit,
+  hydrated = true,
   hasTaskFilter = false,
   onStartCampaign,
   startHeld,
 }: {
   benchmark: DatasetSummary;
   rankedHit?: BenchmarkHit;
+  hydrated?: boolean;
   hasTaskFilter?: boolean;
   onStartCampaign: (datasetId: string) => void;
   startHeld: boolean;
 }) {
   const license = knownLicense(benchmark.licenseExpression);
   const hasMatchingCount = benchmark.matchingTaskCount !== null && benchmark.matchingTaskCount !== undefined;
-  const heading = !benchmark.org && benchmark.name === benchmark.id
-    ? benchmark.id
-    : prettyBenchmarkName(benchmark);
+  const heading = !hydrated ? benchmark.id : prettyBenchmarkName(benchmark);
   const empiricalBand = rankedHit?.empirical_metrics?.difficulty_band;
   const showRankedMatching = rankedHit ? (rankedHit.matching_task_count > 0 || hasTaskFilter) : false;
   const chips = [
@@ -331,9 +337,11 @@ function BenchmarkCard({
         </div>
       </div>
 
-      <span className="block truncate font-mono text-[11px] text-faint" title={slugLine(benchmark)}>
-        {slugLine(benchmark)}
-      </span>
+      {hydrated ? (
+        <span className="block truncate font-mono text-[11px] text-faint" title={slugLine(benchmark)}>
+          {slugLine(benchmark)}
+        </span>
+      ) : null}
 
       {rankedHit ? (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -350,26 +358,30 @@ function BenchmarkCard({
               : `${rankedHit.visible_member_count} tasks`)
             : `${hasMatchingCount ? `${benchmark.matchingTaskCount} matching tasks · ` : ""}${benchmark.taskCount} tasks${hasMatchingCount ? " total" : ""}`}
         </span>
-        <span className="text-accent">
-          {benchmark.scoredRunCount} scored runs
-        </span>
+        {hydrated ? (
+          <span className="text-accent">
+            {benchmark.scoredRunCount} scored runs
+          </span>
+        ) : null}
       </div>
 
-      {benchmark.sourcePublishedAt ? (
+      {hydrated && benchmark.sourcePublishedAt ? (
         <span className="font-mono text-[10.5px] text-faint">
           {publishedLine(benchmark.sourcePublishedAt)}
         </span>
       ) : null}
 
-      {benchmark.description ? (
-        <p className="line-clamp-2 text-[12px] leading-snug text-muted" title={benchmark.description}>
-          {benchmark.description}
-        </p>
-      ) : (
-        <p className="text-[12px] italic text-faint">No description yet.</p>
-      )}
+      {hydrated ? (
+        benchmark.description ? (
+          <p className="line-clamp-2 text-[12px] leading-snug text-muted" title={benchmark.description}>
+            {benchmark.description}
+          </p>
+        ) : (
+          <p className="text-[12px] italic text-faint">No description yet.</p>
+        )
+      ) : null}
       </Link>
-      {benchmark.id !== DERIVED_CORPUS_ID && !benchmark.derived ? (
+      {hydrated && benchmark.id !== DERIVED_CORPUS_ID && !benchmark.derived ? (
         <div className="flex flex-wrap gap-2 border-t border-border-soft px-3 py-2 pl-4">
           <Button type="button" size="sm" disabled={startHeld} onClick={() => onStartCampaign(benchmark.id)}>
             Start A Campaign

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SearchFacetCounts } from "@/components/search/types";
 import { type DatasetFacets, type DatasetFilters } from "@/data/dataset-client";
@@ -65,12 +65,16 @@ export function rankedFacetsToDatasetFacets(
 /** Read and update `/benchmarks` filter state in the browser URL. */
 export function useBenchmarkFilters() {
   const search = useSyncExternalStore(subscribe, () => window.location.search, () => "");
-  const urlState = parseSearchV2Url(new URLSearchParams(search));
-  const filters: DatasetFilters = {
-    q: urlState.q,
-    domain: urlState.filters.domain,
-    capability: urlState.filters.capability,
-  };
+  const urlState = useMemo(
+    /** Memoize parsed URL state on the location search string for stable downstream hook deps. */
+    () => parseSearchV2Url(new URLSearchParams(search)),
+    [search],
+  );
+  const filters: DatasetFilters = useMemo(
+    /** Project legacy `DatasetFilters` from the memoized ranked URL state. */
+    () => ({ q: urlState.q, domain: urlState.filters.domain, capability: urlState.filters.capability }),
+    [urlState],
+  );
 
   /** Patch any Search v2 URL parameter while keeping unrelated params intact. */
   function updateUrlState(patch: RankedUrlPatch, clear = false) {

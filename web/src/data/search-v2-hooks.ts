@@ -100,6 +100,8 @@ function useRankedSearchPages<Hit>(
   );
   const keyHash = hashKey(queryKey);
   const requestQuery = useMemo(/** Build client request params from URL state. */ () => toSearchQuery(state), [state]);
+  // Review note: STA-1347-N spec bounds automatic stale/invalid-cursor resets to once per
+  // query key so a persistently broken cursor never triggers an infinite reset loop.
   const autoResetKeysRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
   const [resetNoticeKey, setResetNoticeKey] = useState<string | null>(null);

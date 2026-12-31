@@ -670,10 +670,10 @@ describe("BenchmarksPage Search v2", () => {
     expect(search).toHaveBeenNthCalledWith(2, expect.objectContaining({ q: "finance", cursor: "page-2" }), expect.any(Object));
   });
 
-  it("renders a minimal fallback card when a ranked hit is temporarily absent from catalog", async () => {
+  it("renders a minimal fallback card without invented counts or campaign actions when a ranked hit is absent from catalog", async () => {
     const missingId = "99999999-9999-4999-8999-999999999999";
     window.history.replaceState(null, "", "/benchmarks?q=newsuite");
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection());
+    vi.spyOn(datasetApi, "fetchDatasets").mockRejectedValue(new Error("Catalog unavailable"));
     vi.spyOn(searchV2Api, "searchBenchmarks").mockResolvedValue({
       items: [{
         dataset_id: missingId,
@@ -690,11 +690,16 @@ describe("BenchmarksPage Search v2", () => {
 
     renderPage();
 
-    expect(await screen.findByRole("heading", { level: 2, name: missingId })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: new RegExp(missingId) })).toHaveAttribute("href", `/benchmarks/${missingId}`);
-    expect(screen.getByText("3 matching tasks")).toBeInTheDocument();
-    expect(screen.getByText("3 matching of 12 tasks")).toBeInTheDocument();
-    expect(screen.queryByText(`/${missingId}`)).not.toBeInTheDocument();
+    const card = await screen.findByRole("article");
+    expect(within(card).getByRole("heading", { level: 2, name: missingId })).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: new RegExp(missingId) })).toHaveAttribute("href", `/benchmarks/${missingId}`);
+    expect(within(card).getByText("3 matching tasks")).toBeInTheDocument();
+    expect(within(card).getByText("3 matching of 12 tasks")).toBeInTheDocument();
+    expect(within(card).queryByText(`/${missingId}`)).not.toBeInTheDocument();
+    expect(within(card).queryByText(/scored runs/)).not.toBeInTheDocument();
+    expect(within(card).queryByText("No description yet.")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Start A Campaign" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark metadata could not be loaded.");
   });
 
   it("falls back to legacy catalog with status banner on 503 search_unavailable for plain keywords and recovers on Retry", async () => {
