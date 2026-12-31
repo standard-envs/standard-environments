@@ -236,7 +236,7 @@ async def test_bad_manifest(pair: Pair, tmp_path: Path) -> None:
 
 
 async def test_default_uses_available_space(pair: Pair, tmp_path: Path) -> None:
-    """Existing files above half the shared tmpfs must not impose a default quota."""
+    """The reader can load a pair alongside 256 MiB of existing files."""
     storage, _, digest, _ = pair
     root = tmp_path / "reader"
     root.mkdir()

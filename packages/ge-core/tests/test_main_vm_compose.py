@@ -633,6 +633,8 @@ def test_each_control_plane_service_writes_only_capped_memory() -> None:
 
         assert target == SCRATCH, name
         assert re.fullmatch(r"\d+[mg]", options["size"]), (name, options)
+        # A reload keeps v1 and two Search v2 pairs alongside the staged archive.
+        assert options["size"] == ("1280m" if name == "api" else "512m"), name
         assert options["mode"] == "0700", (name, options)
         assert options["uid"] == options["gid"] == _image_user(), (name, options)
 
