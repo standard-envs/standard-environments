@@ -44,6 +44,7 @@ OWN = (
     "AND organizations.kind = 'shared')))"
 )
 MEMBER_TASK = (
+    "tasks.organization_id IS NOT NULL AND "
     f"tasks.organization_id IN {OWN} "
     f"AND tasks.generated_origin IS DISTINCT FROM '{GENERATED_ORIGIN_UNAPPROVED}'"
 )

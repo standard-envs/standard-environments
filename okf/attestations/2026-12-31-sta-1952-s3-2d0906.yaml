@@ -62,3 +62,9 @@
   status: pass
   method: "Re-read the added run-list seat-score paragraph against capture_sql and complete_grade after clarifying reward status and key changes; the rest of the note was not re-read."
   details: "Clarify which reward writes create a counted marker."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1952-s3"
+  at: "2026-12-31T03:29:00.815334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for member_task and organization_id IS NOT NULL, and read the REST/Zero rule at lines 228-252 against member_task and the updated test; the rest of the note was not read."
