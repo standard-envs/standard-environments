@@ -2530,7 +2530,8 @@ rules for the sender:
   round may not see it.
 
 **Workflow outcomes (STA-1940).** An owner or mapped key can send `outcomes` on a
-whole-run end with or without the event. A session-only end rejects the field.
+whole-run end with or without the event. A session-only end rejects a report.
+The API treats `outcomes: null` like an omitted field, including on a session close.
 `se workflow done --outcomes '<JSON>'` takes the report itself. A deferred end
 keeps the report by run name on its lead until that pending end clears.
 
@@ -2540,6 +2541,9 @@ Use an empty array for totals alone. Each seat repeats those seven fields beside
 `seat` (name), `models` (list of names) and `pr_rounds` (nonnegative integer).
 `ge_cli_core.workflow_outcomes` rejects extra fields, NUL or unpaired surrogates
 in labels, home paths in seat names and paths or environment names in model labels.
+The CLI masks labels before sending or saving a pending end. The API does the same
+before storing a report. When the trace scrubber detects a credential in a seat
+or model name, the whole name becomes `[redacted:credential]`.
 
 The first non-null report fills `trace_runs.outcomes` under the run lock. A later
 end can supply a missing report even after the event, but cannot replace one.

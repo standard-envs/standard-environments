@@ -204,7 +204,7 @@ class RunEnd(BaseModel):
         """Require the CLI and the session together, or neither."""
         if (self.cli is None) != (self.session is None):
             raise ValueError("cli and session go together")
-        if self.session is not None and "outcomes" in self.model_fields_set:
+        if self.session is not None and self.outcomes is not None:
             raise ValueError("outcomes belong to the whole run")
         require_indexable(lane=self.lane, run=self.run)
         require_indexable(cli=self.cli, session=self.session)
@@ -468,7 +468,7 @@ async def end_run(
         row.ended_at = now
     reported = False
     if outcomes is not None and row.outcomes is None:
-        row.outcomes = outcomes.model_dump()
+        row.outcomes = await asyncio.to_thread(outcomes.masked_dump)
         reported = True
     owner_id = await _record_volume(session, workflow_id, named)
     if ending or run_ends or reported:

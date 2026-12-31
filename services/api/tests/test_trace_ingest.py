@@ -1792,6 +1792,62 @@ async def test_the_end_route_takes_the_owners_event_and_says_when_there_was_none
     assert row.se_key_prefix == "abc123"
 
 
+async def test_null_outcomes_close_only_the_named_session(
+    client: httpx.AsyncClient, database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A client serializing an absent report as null can still end a session."""
+    batch = _batch(1, 1)
+    await _add(database, store, batch)
+    body = dict(run=batch.run, cli=batch.cli, session=batch.session, outcomes=None)
+    response = await client.post(f"/workflows/{WORKFLOW}/end", json=body)
+    assert response.status_code == 200
+    assert database.session is not None and database.session.ended_at is not None
+    assert database.run is not None and database.run.ended_at is None
+    assert database.run.outcomes is None
+
+
+@pytest.mark.parametrize("event", [True, False])
+async def test_outcome_labels_are_masked_before_storage_and_sharing(
+    client: httpx.AsyncClient,
+    database: Database,
+    store: LocalNamedObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+    event: bool,
+) -> None:
+    """A shared run shows the masked seat and model alongside the original counts."""
+    await _add(database, store, _batch(1, 1))
+    counts = dict(
+        outcome=1, round=2, finding=0, reopen=0, regression=0, mistake=0, wrong=0
+    )
+    seat = dict(
+        counts,
+        seat=CREDENTIAL,
+        models=["example/model", CREDENTIAL + "/model"],
+        pr_rounds=2,
+    )
+    body = json.loads(_event()) if event else {"run": "r"}
+    body["outcomes"] = {"counts": counts, "seats": [seat]}
+    path = f"/workflows/{WORKFLOW}"
+    sent = await client.post(f"{path}/end", json=body)
+    assert sent.status_code == 200
+    assert database.run is not None
+    client._transport.app.dependency_overrides[deps.get_current_user] = lambda: (  # type: ignore[attr-defined]
+        Principal(user_id="sharee", role=Role.CONTRIBUTOR)
+    )
+    monkeypatch.setattr(
+        workflows.trace_reads, "opens_workflow", AsyncMock(return_value=False)
+    )
+    detail = await client.get(f"{path}/runs/{database.run.run_id}")
+    assert detail.status_code == 200
+    masked = "[redacted:credential]"
+    expected = {
+        "counts": counts,
+        "seats": [dict(seat, seat=masked, models=["example/model", masked])],
+    }
+    assert database.run.outcomes == expected
+    assert detail.json()["outcomes"] == expected
+
+
 @pytest.mark.parametrize("event", [True, False])
 async def test_first_whole_run_outcomes_survive_retries(
     client: httpx.AsyncClient,

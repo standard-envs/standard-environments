@@ -1075,7 +1075,7 @@ def test_done_preserves_run_outcomes(
     counts = dict(
         outcome=2, round=3, finding=0, reopen=0, regression=0, mistake=0, wrong=0
     )
-    report = {"counts": counts, "seats": []}
+    report: dict[str, Any] = {"counts": counts, "seats": []}
     invalid = dict(report, counts=dict(counts, round=True))
     refused = runner.invoke(app, [*done, "--outcomes", json.dumps(invalid)])
     assert refused.exit_code != 0 and not platform.ends
@@ -1083,8 +1083,16 @@ def test_done_preserves_run_outcomes(
         assert runner.invoke(app, done).exit_code == 0
     if retry != "named":
         platform.next_end_status.append(503)
-    sent = runner.invoke(app, [*done, "--outcomes", json.dumps(report)])
+    supplied = report
+    if retry == "hook":
+        credential = "sk-ant-api03-" + "A1b2C3d4" * 11 + "-abcdefAA"
+        seat = dict(counts, seat="[redacted:credential]", models=["model"], pr_rounds=3)
+        report["seats"] = [seat]
+        supplied = dict(report, seats=[dict(seat, seat=credential)])
+    sent = runner.invoke(app, [*done, "--outcomes", json.dumps(supplied)])
     assert sent.exit_code == (0 if retry == "named" else 1), sent.output
+    if retry == "hook":
+        assert state.leads(root, WORKFLOW)[0][1]["end_outcomes"][path.stem] == report
     event = {
         "type": "workflow.run.ended",
         "version": 1,

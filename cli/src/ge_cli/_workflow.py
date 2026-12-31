@@ -590,7 +590,7 @@ def done(
     """End the named run, the calling session's run, or the sole open run."""
     try:
         report = (
-            WorkflowOutcomes.model_validate_json(outcomes).model_dump()
+            WorkflowOutcomes.model_validate_json(outcomes).masked_dump()
             if outcomes is not None
             else None
         )

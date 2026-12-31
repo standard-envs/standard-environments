@@ -1,9 +1,11 @@
 """Graded event counts a workflow can supply when it ends a run (ADR-0093)."""
 
 import re
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from ge_cli_core.scrubber import scrub, scrub_structure
 
 _Count = Annotated[int, Field(ge=0)]
 _INVALID_TEXT = re.compile(r"[\x00\ud800-\udfff]")
@@ -17,6 +19,11 @@ _PATH_OR_ENV = re.compile(
     r"(?<![A-Za-z0-9._-])(?:~|\.{1,2})?/[^\s/]|~[A-Za-z0-9._-]+/"
     r"|[A-Za-z]:\\|\$\{?[A-Za-z_]|\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\b"
 )
+
+
+def _mask_label(value: str) -> str:
+    """Mask the whole label so a suffix like /model cannot turn into a path."""
+    return value if scrub(value) == value else "[redacted:credential]"
 
 
 class OutcomeCounts(BaseModel):
@@ -70,3 +77,8 @@ class WorkflowOutcomes(BaseModel):
 
     counts: OutcomeCounts
     seats: list[SeatOutcomes]
+
+    def masked_dump(self) -> dict[str, Any]:
+        """Mask credential-shaped labels before saving a pending end or a run."""
+        report: dict[str, Any] = scrub_structure(self.model_dump(), _mask_label)
+        return report
