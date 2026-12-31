@@ -183,6 +183,8 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
         # Harbor keeps terminal usage even if incomplete. Calls can omit subagents.
         usage = terminal or self.summed
         if not self.terminal:
+            # Without a checkpoint, flat totals have no session ID or terminal flag.
+            # A same-file terminal replaces them to avoid counting open calls twice.
             self.total_usage = self.active_cost_usd = self.legacy_tokens = None
         if event.get("sessionId"):
             self.start_session(event["sessionId"])
