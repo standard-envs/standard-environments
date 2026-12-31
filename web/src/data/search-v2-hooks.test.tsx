@@ -336,7 +336,7 @@ describe("useRankedBenchmarkSearch and useRankedTaskSearch", () => {
     expect(second.result.current.isUnavailable).toBe(false);
   });
 
-  it("forwards omitDisplayMetrics only for signed-in benchmark callers and separates the cache key", async () => {
+  it("forwards omitDisplayMetrics for signed-in callers, keeps loaded pages on Zero connect, and refetches metrics in place on disconnect", async () => {
     const search = vi.spyOn(client, "searchBenchmarks")
       .mockResolvedValueOnce(benchmarkPage(["11111111-1111-4111-8111-111111111111"]))
       .mockResolvedValueOnce(benchmarkPage(["22222222-2222-4222-8222-222222222222"]))
@@ -356,10 +356,18 @@ describe("useRankedBenchmarkSearch and useRankedTaskSearch", () => {
       expect.any(Object),
     );
 
+    // Zero disconnects after an omitted fetch: refetch full metrics in place without clearing items first.
     rerender({ userId: "user-1", omit: false });
+    expect(result.current.items[0]?.dataset_id).toBe("11111111-1111-4111-8111-111111111111");
     await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("22222222-2222-4222-8222-222222222222"));
     expect(search.mock.calls[1]![0]).not.toHaveProperty("omitDisplayMetrics", true);
 
+    // Zero reconnects after a full fetch: keep loaded results without a redundant refetch.
+    rerender({ userId: "user-1", omit: true });
+    expect(result.current.items[0]?.dataset_id).toBe("22222222-2222-4222-8222-222222222222");
+    expect(search).toHaveBeenCalledTimes(2);
+
+    // Anonymous viewer never sends omitDisplayMetrics even if omit=true is passed.
     rerender({ userId: "", omit: true });
     await waitFor(() => expect(result.current.items[0]?.dataset_id).toBe("33333333-3333-4333-8333-333333333333"));
     expect(search.mock.calls[2]![0]).not.toHaveProperty("omitDisplayMetrics", true);

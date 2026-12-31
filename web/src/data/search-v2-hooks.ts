@@ -88,9 +88,8 @@ export function searchV2QueryKey(
   surface: "benchmarks" | "tasks",
   devUserId: string,
   state: RankedUrlState,
-  omitDisplayMetrics = false,
 ) {
-  return ["search-v2", surface, devUserId, state.datasetId ?? "", state.q, state.filters, omitDisplayMetrics] as const;
+  return ["search-v2", surface, devUserId, state.datasetId ?? "", state.q, state.filters] as const;
 }
 
 /** O(1) cursor-recovery state scoped strictly to the currently active query key. */
@@ -112,12 +111,13 @@ function useRankedSearchPages<Hit>(
   const client = useQueryClient();
   const queryKey = useMemo(
     /** Keep one stable query key identity for this surface, viewer, and filter state. */
-    () => searchV2QueryKey(surface, devUserId, state, omitDisplayMetrics),
-    [surface, devUserId, state, omitDisplayMetrics],
+    () => searchV2QueryKey(surface, devUserId, state),
+    [surface, devUserId, state],
   );
   const keyHash = hashKey(queryKey);
   const requestQuery = useMemo(/** Build client request params from URL state. */ () => toSearchQuery(state), [state]);
   const recoveryRef = useRef<ActiveCursorRecovery>({ keyHash, latestBinding: null, blockedBinding: null });
+  const omittedKeyRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const [previousKeyHash, setPreviousKeyHash] = useState(keyHash);
   const [resetNoticeKey, setResetNoticeKey] = useState<string | null>(null);
@@ -133,8 +133,9 @@ function useRankedSearchPages<Hit>(
     return () => { mountedRef.current = false; };
   }, []);
 
-  useEffect(/** Reset O(1) cursor-recovery state whenever the active query key changes. */ () => {
+  useEffect(/** Reset O(1) cursor-recovery and omitted-metrics state whenever the active query key changes. */ () => {
     recoveryRef.current = { keyHash, latestBinding: null, blockedBinding: null };
+    omittedKeyRef.current = null;
   }, [keyHash]);
 
   useLiveSubjects([enabled && liveSubject.searchV2], queryKey);
@@ -147,9 +148,11 @@ function useRankedSearchPages<Hit>(
       signal,
     }) => {
       try {
+        if (omitDisplayMetrics && recoveryRef.current.keyHash === keyHash) omittedKeyRef.current = keyHash;
         const page = await fetcher({ ...requestQuery, cursor: pageParam }, { signal });
         const recovery = recoveryRef.current;
         if (recovery.keyHash === keyHash) {
+          if (!omitDisplayMetrics) omittedKeyRef.current = null;
           const sig = bindingSignature(page.revision);
           if (sig) recovery.latestBinding = sig;
           if (pageParam !== null || (recovery.blockedBinding !== null && sig !== null && recovery.blockedBinding !== sig)) {
@@ -188,6 +191,12 @@ function useRankedSearchPages<Hit>(
 
   const rawFetchNextPage = query.fetchNextPage;
   const rawRefetch = query.refetch;
+  useEffect(/** Refetch full metrics in place when Zero disconnects after an omitted fetch. */ () => {
+    if (enabled && !omitDisplayMetrics && omittedKeyRef.current === keyHash) {
+      omittedKeyRef.current = null;
+      void rawRefetch();
+    }
+  }, [enabled, keyHash, omitDisplayMetrics, rawRefetch]);
   const fetchNextPage = useCallback(/** Clear any prior recovery notice before loading the next page. */ () => {
     setResetNoticeKey((current) => (current === keyHash ? null : current));
     return rawFetchNextPage();
