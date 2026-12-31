@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1347-zero-metrics"
+  at: "2026-12-31T05:36:19.603894Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Zero display links, ranked search, search-v2, search_v2, metric table names, named search queries, task_keys and publication.json. Read matching lines, skipped the rest."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1347-zero-metrics"
+  at: "2026-12-31T05:36:19.603894Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Zero display links, ranked search, search-v2, search_v2, metric table names, named search queries, task_keys and publication.json. Read matching lines, skipped the rest."

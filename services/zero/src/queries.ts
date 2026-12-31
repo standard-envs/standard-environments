@@ -267,6 +267,12 @@ const heldMemberRows = (rows: CanonicalTaskRows, keys: string[] | undefined) =>
 const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => heldMemberRows(filteredMemberRows(args), keys);
 /** The key every active account holds (`SIGNED_IN_KEY`, `task_keys.py`). */
 export const SIGNED_IN_KEY = 'audience:signed_in';
+/** Accept the same GUIDs as the ranked HTTP client. */
+const searchArgs = z.strictObject({ids: z.array(z.guid().toLowerCase()).min(1)});
+/** The server requires the signed-in audience. Local evaluation keeps the IDs the server synced. */
+function searchIds(ids: string[], {keys}: SyncContext) {
+  return keys && !keys.includes(SIGNED_IN_KEY) ? [] : ids;
+}
 // The per-row key check keeps Zero from counting in SQL (12,000 members: about 1 s with it, 10 ms without, 2026-12-29). A holder of
 // the signed-in key skips it, as `task_keys.py` gives every benchmark-visible task that key (pinned in `test_task_keys.py`).
 /** The filtered benchmark-visible members that the viewer can open. */
@@ -760,6 +766,17 @@ export const coreQueryDefinitions = {
     // that benchmark to GET /tasks/facets on every visit.
     taskFacets: defineQuery(taskFacetArgs, /** Benchmark-visible domain or category counts for tasks the viewer can open. */ ({args, ctx}) =>
       openMemberRows({datasetId: args.datasetId, domain: args.domain, category: args.category}, ctx.keys).groupBy(args.field).count()),
+  },
+  search: {
+    benchmarks: defineQuery(searchArgs, /** A ranked page's current publications and signed-in summaries. */ ({args, ctx}) =>
+      zql.canonicalDatasetPublications.where('datasetId', 'IN', searchIds(args.ids, ctx)).where('isCurrent', true)
+        .related('metrics', /** Keep publications without measurements. */ rows => rows.where('audience', 'signed_in'))),
+    tasks: defineQuery(searchArgs, /** Compact visible task versions and their signed-in summaries. */ ({args, ctx}) => {
+      const {keys} = ctx;
+      const rows = zql.searchTasks.where('taskId', 'IN', searchIds(args.ids, ctx));
+      const visible = keys ? rows.whereExists('keys', /** A read key the viewer holds. */ held => held.where('key', 'IN', keys)) : rows;
+      return visible.related('metrics', /** Keep tasks without measurements. */ metrics => metrics.where('audience', 'signed_in'));
+    }),
   },
   tasks: {
     // A task is read through its stored keys (`task_keys.py`); a client has no keys and keeps what the server synced.
