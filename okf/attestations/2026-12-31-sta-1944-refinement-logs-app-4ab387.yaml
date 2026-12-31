@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0128-hosted-eval-team-drafts.md"
+  by: "codex/sta-1944-refinement-logs-app"
+  at: "2026-12-31T01:59:52.694063Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched ADR-0128 for refinement-client and team-editor, located evalTeamDraftSchema and checkEvalTeam, and checked the client diff for eval, team and draft changes. It adds the Logs read. Did not read the team editor or verify the eval flow."

@@ -166,6 +166,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("reads the API's extended format 1 logs and drops fields the drawer does not use", async () => {
+  const at = "2026-12-30T19:40:00Z";
+  const batch = { state: "RUNNING", timestamps: {}, created_at: at };
+  mockFetch(200, {
+    format: 1, display: "Logs",
+    refinement_logs: {
+      progress: [{ phase: "plan", text: "Queued", at, step: 1 }],
+      activity: [], batch, finished: false,
+    },
+  });
+  await expect(readRefinementLogs(WF, { round_id: "shop-web-1" })).resolves.toEqual({
+    progress: [{ phase: "plan", text: "Queued", at }], activity: [], batch,
+  });
+});
+
 it("rejects an unsupported logs format and a malformed Batch timestamp", async () => {
   const lines = { progress: [], activity: [] };
   const selector = { round_id: "shop-web-1" };

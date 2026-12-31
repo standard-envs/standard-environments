@@ -2749,13 +2749,13 @@ export async function fetchPullRequestState(workflowId: string, roundId: string,
 }
 
 const logTime = z.iso.datetime({ offset: true, local: true });
-const logLine = z.strictObject({ phase: z.enum(["plan", "build"]), text: z.string() });
-const logDocument = z.strictObject({
+const logLine = z.object({ phase: z.enum(["plan", "build"]), text: z.string() });
+const logDocument = z.object({
   format: z.literal(1),
-  refinement_logs: z.strictObject({
+  refinement_logs: z.object({
     progress: z.array(logLine.extend({ at: logTime })),
     activity: z.array(logLine),
-    batch: z.strictObject({
+    batch: z.object({
       state: z.string(),
       timestamps: z.record(z.string(), logTime),
       created_at: logTime.optional(),
