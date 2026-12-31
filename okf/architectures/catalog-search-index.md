@@ -53,13 +53,15 @@ covers:
   - "services/worker/tests/test_search_v2_build_job.py"
   - "services/worker/src/ge_worker/workflows/search_v2.py"
   - "services/worker/tests/test_search_v2_workflow.py"
+  - "services/api/src/ge_api/routers/search.py"
+  - "services/api/tests/test_search_v2_http.py"
 ---
 
 # Catalog search index
 
 Search v2 publishes separate positional Benchmark and Task indexes as one
 generation under [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md).
-The ranked API will return results and exact facets together for keywords,
+The ranked API returns results and exact facets together for keywords,
 advanced filters and Task Search. Live Library browsing stays on Zero.
 
 ## Search v2 input revisions
@@ -271,10 +273,32 @@ bucket by setting both inclusive bounds to its median in seconds.
 The service reads public timings for visitors and account timings for
 signed-in viewers. A missing median contributes no runtime bucket.
 
-Pass a positive page size and a signing key. The cursor binds the
-normalized search, viewer, revision, relevance order, ordered result IDs
-and next position with HMAC-SHA256. On `InvalidSearchCursor`, restart
-from the first page.
+## Ranked HTTP search
+
+`GET /search/benchmarks` and `GET /search/tasks` use `OptionalUser`. A visitor
+can search without credentials. An invalid credential returns 401. The API
+passes the viewer to `query_search_v2` on each page and marks responses
+`private, no-store`.
+
+Both routes accept `q`, repeatable `app_slug`, `mcp`, `domain`, `capability`
+and `difficulty`, and inclusive `min_runtime_sec` and `max_runtime_sec` bounds.
+Use a benchmark hit's `dataset_id` with the same filters on Task Search to
+inspect its matching versions. The page includes `items`, `total`, `facets`,
+`revision` and `next_cursor`. The positive `limit` defaults to 50 and is
+clamped to the API's configured maximum page size.
+
+Set `GE_API_SEARCH_CURSOR_SIGNING_SECRET` to at least 32 random bytes.
+If unset or empty, the API uses `GE_API_ZERO_SIGNING_SECRET` even when
+Zero is off. It derives a cursor key with a search-specific HMAC-SHA256 label.
+The service signs the next position, ordered result digest and a keyed
+digest of the normalized request, viewer, revision binding and relevance
+order. Pass `next_cursor` as `cursor` until it is null.
+
+| HTTP status and detail.code | When it occurs | Client action |
+|---|---|---|
+| 400 `invalid_cursor` | Cursor signature fails verification | Discard the cursor |
+| 409 `stale_cursor` | A signed cursor's binding or result order changed | Restart at the first page |
+| 503 `search_unavailable` | No active reader or the selected secret is absent or shorter than 32 bytes | Retry later |
 
 ## Current v1 index
 

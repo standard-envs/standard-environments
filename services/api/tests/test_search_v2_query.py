@@ -29,6 +29,7 @@ from ge_api.services.search_v2_query import (
     InvalidSearchCursor,
     SearchV2Page,
     SearchV2Query,
+    StaleSearchCursor,
     TaskHit,
     query_search_v2,
 )
@@ -402,18 +403,19 @@ async def test_phrase_order_and_cursor_binding(tmp_path: Path) -> None:
         last = await read(cursor)
         assert [h.task_id.int for h in _tasks(last)] == [4]
         assert last.total == 3 and last.next_cursor is None
-        with pytest.raises(InvalidSearchCursor):
+        with pytest.raises(StaleSearchCursor):
             await read(cursor, access=4)
-        with pytest.raises(InvalidSearchCursor):
+        with pytest.raises(StaleSearchCursor):
             await read(cursor, request=replace(query, q="mail"))
-        with pytest.raises(InvalidSearchCursor):
+        with pytest.raises(StaleSearchCursor):
             await read(
                 cursor, principal=Principal(user_id="viewer", role=Role.CONTRIBUTOR)
             )
-        with pytest.raises(InvalidSearchCursor):
+        with pytest.raises(InvalidSearchCursor) as error:
             await read(cursor + "!")
+        assert not isinstance(error.value, StaleSearchCursor)
         rows.pop()
-        with pytest.raises(InvalidSearchCursor):
+        with pytest.raises(StaleSearchCursor):
             await read(cursor)
 
 

@@ -120,7 +120,11 @@ class SearchV2Page:
 
 
 class InvalidSearchCursor(ValueError):
-    """Restart pagination when the search or its authorized order changes."""
+    """The supplied continuation could not be authenticated."""
+
+
+class StaleSearchCursor(InvalidSearchCursor):
+    """The authenticated continuation no longer matches this search or its order."""
 
 
 def _selections(query: SearchV2Query) -> dict[str, tuple[str, ...]]:
@@ -504,30 +508,42 @@ def _rank(
     return hits, facets
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _CursorContext:
+    """Keep the binding opaque and authenticate it together with the position."""
+
+    binding: str
+    key: bytes
+
+    def signature(self, data: str) -> str:
+        """Verify authenticity independently of the current viewer and revision."""
+        return hmac.new(self.key, b"page\0" + data.encode(), "sha256").hexdigest()
+
+
 def _cursor_context(
     normalized: dict[str, Any],
     principal: Principal | None,
     revision: SearchV2RequestRevision,
     signing_key: bytes,
-) -> hmac.HMAC:
+) -> _CursorContext:
     """Sign request semantics without putting viewer or query text in the token."""
     viewer = (principal.user_id, principal.role) if principal else None
     context = (_ORDER, normalized, viewer, asdict(revision.binding))
-    return hmac.new(
-        signing_key, json.dumps(context, default=str, sort_keys=True).encode(), "sha256"
-    )
+    data = json.dumps(context, default=str, sort_keys=True).encode()
+    binding = hmac.new(signing_key, b"binding\0" + data, "sha256").hexdigest()
+    return _CursorContext(binding, signing_key)
 
 
-def _resume(cursor: str | None, context: hmac.HMAC) -> tuple[int, str | None]:
+def _resume(cursor: str | None, context: _CursorContext) -> tuple[int, str | None]:
     """Reject a stale binding or altered position before requesting any hits."""
     if cursor is None:
         return 0, None
     data, _, signature = cursor.rpartition(".")
-    position, _, order = data.partition(".")
-    context = context.copy()
-    context.update(data.encode())
-    if not hmac.compare_digest(context.hexdigest().encode(), signature.encode()):
-        raise InvalidSearchCursor("Restart this search.")
+    if not hmac.compare_digest(context.signature(data).encode(), signature.encode()):
+        raise InvalidSearchCursor("Invalid search cursor.")
+    position, order, binding = data.split(".")
+    if not hmac.compare_digest(context.binding, binding):
+        raise StaleSearchCursor("Restart this search.")
     return int(position), order
 
 
@@ -536,7 +552,7 @@ def _page(
     facets: _Facets,
     revision: SearchV2RequestRevision,
     limit: int,
-    context: hmac.HMAC,
+    context: _CursorContext,
     resume: tuple[int, str | None],
 ) -> SearchV2Page:
     """Bind continuation to the ordered IDs even when live rows change mid-build."""
@@ -553,11 +569,10 @@ def _page(
                 digest.update(hit.digest.encode())
         order = digest.hexdigest()
         if expected is not None and order != expected:
-            raise InvalidSearchCursor("Restart this search.")
+            raise StaleSearchCursor("Restart this search.")
         if stop < len(hits):
-            data = f"{stop}.{order}"
-            context.update(data.encode())
-            cursor = f"{data}.{context.hexdigest()}"
+            data = f"{stop}.{order}.{context.binding}"
+            cursor = f"{data}.{context.signature(data)}"
     return SearchV2Page(tuple(hits[start:stop]), len(hits), facets, revision, cursor)
 
 
