@@ -45,6 +45,8 @@ covers:
   - "services/api/src/ge_api/services/search_v2_query.py"
   - "services/api/tests/test_search_v2_query.py"
   - "services/api/migrations/versions/20261229_search_v2_index_versions.py"
+  - "services/api/migrations/versions/20261231_benchmark_search_tables.py"
+  - "services/api/tests/test_benchmark_search_tables.py"
   - "services/api/src/ge_api/services/search_v2_sync.py"
   - "services/api/tests/test_search_v2_sync.py"
   - "services/worker/src/ge_worker/search_v2.py"
@@ -80,6 +82,23 @@ Search v2 publishes separate positional Benchmark and Task indexes as one
 generation under [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md).
 The ranked API returns results and exact facets together for keywords,
 advanced filters and Task Search. Live Library browsing stays on Zero.
+
+## Ranked search tables for Zero
+
+The schema for the [ADR-0119 amendment](../adrs/adr-0119-ranked-dual-tantivy-search.md#amendment-on-2026-12-31)
+stores word scores and packed hits in `benchmark_search_words`, and counts and packed
+ordinals by axis in `benchmark_search_facets`. `task_search_keyed` uses an exact
+task-version foreign key. `benchmark_search_digests` records each publication's build
+digest. The tables await the Cloud Run writer and the first fill before Zero publication.
+
+Changes to dataset text, publications, membership, pinned task versions,
+member metadata, MCP names, search metrics, taxonomy assignments and finished
+trials or outcomes append IDs to `benchmark_search_stale`. The queue can retain a
+deleted publication's ID. A pinned task's visibility, review state or supersession
+can mark its current publication. Writes that append marks send
+`search_v2_content_changed` at commit. An outcome update
+that sets just `projected_at` skips the trigger. The writer release will use
+pending marks in the launch, reconnect and completion checks.
 
 ## Search v2 input revisions
 
