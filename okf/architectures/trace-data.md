@@ -421,7 +421,11 @@ list of strings with no `user.*` or `unknown` entry (seen in Codex 0.179.0 as
 a `system` step with no cancel mark (stop messages matching `tells_of_stop` take precedence
 and keep their cancel mark), without inspecting message text in `_is_injected_context` or
 changing `_holds`, switch handling, or turn starts. Live previews of Harbor trials
-(`codex_projection.py` directly) keep Harbor's `user` label.
+(`codex_projection.py` directly) keep Harbor's `user` label. Their token total
+includes earlier sessions when a context clear starts a new session (STA-1951).
+After a rewind the new rollout contributes its own count even with the same
+session ID. Within one file a lower count for the active ID is treated as a replay.
+See the [worker loop](../runbooks/worker-loop.md) for session boundaries.
 Only files under `sessions` in the hook's own Codex home are read, never through a link.
 Plain `codex` runs every terminal's hooks in one shared process with the variables of the
 terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about

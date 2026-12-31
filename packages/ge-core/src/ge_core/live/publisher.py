@@ -50,8 +50,10 @@ from ge_core.live_trajectory import (
     read_latest_step_batch,
     read_meta,
     remove_tail_cursor,
+    remove_usage_state,
     write_authoritative,
     write_meta,
+    write_usage_state,
 )
 
 Scrub = Callable[[str], str]
@@ -298,7 +300,8 @@ class LiveTrialPublisher:
             ) or (published.agent_extra if published is not None else {})
             estimated_cost = (
                 result.projection.estimated_cost_usd
-                if result.projection.estimated_cost_usd is not None
+                if result.usage_state is not None
+                or result.projection.estimated_cost_usd is not None
                 else published.estimated_cost_usd
                 if published is not None
                 else previous.estimated_cost_usd
@@ -307,7 +310,8 @@ class LiveTrialPublisher:
             )
             total_tokens = (
                 result.projection.total_tokens
-                if result.projection.total_tokens is not None
+                if result.usage_state is not None
+                or result.projection.total_tokens is not None
                 else published.total_tokens
                 if published is not None
                 else previous.total_tokens
@@ -321,21 +325,25 @@ class LiveTrialPublisher:
                 or published.evidence_digests != evidence_digests
             ):
                 try:
-                    append_step_batch(
-                        trial,
-                        LiveStepBatch(
-                            stream_ref=stream_ref,
-                            cursor=result.cursor,
-                            steps=steps,
-                            last_step_id=next_last_step_id,
-                            model_name=safe_model_name,
-                            agent_version=safe_agent_version,
-                            agent_extra=safe_agent_extra,
-                            estimated_cost_usd=estimated_cost,
-                            total_tokens=total_tokens,
-                            evidence_digests=evidence_digests,
-                        ),
+                    batch = LiveStepBatch(
+                        stream_ref=stream_ref,
+                        cursor=result.cursor,
+                        steps=steps,
+                        last_step_id=next_last_step_id,
+                        model_name=safe_model_name,
+                        agent_version=safe_agent_version,
+                        agent_extra=safe_agent_extra,
+                        estimated_cost_usd=estimated_cost,
+                        total_tokens=total_tokens,
+                        evidence_digests=evidence_digests,
                     )
+                    if result.usage_state is not None:
+                        usage_state = {
+                            k: _safe_label(v, scrub) if k.endswith("model_name") else v
+                            for k, v in result.usage_state.items()
+                        }
+                        write_usage_state(trial, published, batch, usage_state)
+                    append_step_batch(trial, batch)
                 except LiveStreamFull as exc:
                     self._full_trials[trial] = stream_ref
                     raise TailLimitError(LIVE_PAUSED) from exc
@@ -585,6 +593,7 @@ class LiveTrialPublisher:
         if previous is not None and previous.state in _TERMINAL_STATES:
             if previous.state is not state or previous.trial_id != trial_id:
                 raise ValueError("terminal publication identity changed")
+            remove_usage_state(trial)
             return previous.model_copy(
                 update={
                     "authoritative_trajectory": read_authoritative(
@@ -656,6 +665,7 @@ class LiveTrialPublisher:
                 authoritative_trajectory=authoritative,
             )
             durable = write_meta(trial, meta)
+            remove_usage_state(trial)
             return durable
         finally:
             self.release(trial)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -15,6 +16,14 @@ logger = logging.getLogger(__name__)
 
 ProjectionState = LiveStreamState
 CostEstimator = Callable[[str | None, dict[str, Any]], float | None]
+
+COST_TOKEN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_write_input_tokens",
+    "cached_input_tokens",
+    "cache_write_1h_input_tokens",
+)
 
 #: Deltas joined into one string at a time: 25 MB of 8-character deltas measured
 #: 172 MiB held separately (worker RSS +359 MiB) and 24 MiB joined.
@@ -34,7 +43,7 @@ def _tool_output_text(output: Any) -> str | None:
         and output
         and all(
             isinstance(block, dict)
-            and block.get("type") in _TEXT_PART_TYPES
+            and _rollout_type(block) in _TEXT_PART_TYPES
             and isinstance(block.get("text"), str)
             for block in output
         )
@@ -55,14 +64,17 @@ def estimate_cost(
     except Exception:
         logger.debug("unable to estimate live cost", exc_info=True)
         return None
-    if (
-        isinstance(candidate, (int, float))
-        and not isinstance(candidate, bool)
-        and candidate >= 0
-        and math.isfinite(candidate)
-    ):
-        return float(candidate)
-    return None
+    return clean_cost(candidate)
+
+
+def clean_cost(candidate: Any) -> float | None:
+    """Accept finite nonnegative dollar amounts, including zero."""
+    if isinstance(candidate, bool) or not isinstance(candidate, (int, float)):
+        return None
+    try:
+        return float(candidate) if candidate >= 0 and math.isfinite(candidate) else None
+    except OverflowError:
+        return None
 
 
 def join_loose_parts(parts: list[str], loose: int, separator: str = "") -> int:
@@ -111,7 +123,202 @@ class TailLimitError(ValueError):
     """A native stream cannot be followed live; its full text appears at the end."""
 
 
-class IncrementalCodexProjector:
+class MalformedRolloutRecord(TailLimitError):
+    """The rollout record itself cannot be decoded or projected."""
+
+
+def _rollout_type(item: dict[str, Any]) -> Any:
+    """Reject unhashable response and content types before a set lookup."""
+    kind = item.get("type")
+    if isinstance(kind, (dict, list)):
+        raise MalformedRolloutRecord("invalid native response type")
+    return kind
+
+
+class NativeProjector:
+    """Native projectors wait for an explicit boundary before flushing."""
+
+    def flush_idle(self) -> list[dict[str, Any]]:
+        """Keep the unfinished turn until the agent closes it."""
+        return []
+
+
+class SessionUsageAccumulator(NativeProjector):
+    """Keep a sealed prefix and one active session."""
+
+    token_fields: tuple[str, ...] = ("total_tokens",)
+
+    def __init__(self, estimator: CostEstimator | None) -> None:
+        """Start without a usage sample or price."""
+        self._estimate_cost = estimator
+        self.model_name: str | None = None
+        self.sealed_tokens: int | None = None
+        self.tokens_unknown = False
+        self.sealed_cost_usd: float | None = None
+        self.cost_unknown = False
+        self.active_id: str | None = None
+        self.active_incomplete = False
+        self.total_usage: dict[str, Any] | None = None
+        self.active_cost_usd: float | None = None
+        self.active_model_name: str | None = None
+        self.legacy_tokens: int | None = None
+
+    def start_session(self, key: Any) -> bool:
+        """Seal usage and return true on a new identity or anonymous start."""
+        digest = (
+            hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
+            if isinstance(key, str) and key
+            else None
+        )
+        if digest is not None and digest == self.active_id:
+            return False
+        self.seal_usage()
+        self.active_id = digest
+        return True
+
+    def seal_usage(self) -> None:
+        """Add completed usage to the running totals and reset the counters."""
+        if (
+            self.total_usage is not None
+            or self.active_cost_usd is not None
+            or self.active_incomplete
+        ):
+            self.sealed_cost_usd = self.session_cost()
+            self.sealed_tokens = self.session_tokens()
+            self.tokens_unknown = self.sealed_tokens is None
+            self.cost_unknown = self.sealed_cost_usd is None
+        self.active_incomplete = False
+        self.total_usage = None
+        self.active_model_name = None
+        self.active_cost_usd = None
+        self.legacy_tokens = None
+
+    @property
+    def pending_reported_cost(self) -> float | None:
+        """The active named session's reported price before its first count."""
+        if self.active_id is not None and self.total_usage is None:
+            return self.active_cost_usd
+        return None
+
+    def record_usage(
+        self, usage: Any, cost: Any = None, *, cost_reported: bool = False
+    ) -> None:
+        """Merge cumulative counters, recognizing a reset without an explicit ID."""
+        sample = self._counters(usage)
+        price = clean_cost(cost)
+        if not sample and price is None and not cost_reported:
+            return
+        old = self.total_usage or {}
+        drops = any(v < old.get(k, 0) for k, v in sample.items())
+        if drops and self.active_id is None:
+            self.start_session(None)
+            old = {}
+            drops = False
+        growing = any(v > old.get(k, 0) for k, v in sample.items())
+        if sample:
+            self.total_usage = old | {
+                k: max(v, old.get(k, 0)) for k, v in sample.items()
+            }
+        if growing or sample == self.total_usage:
+            self.active_incomplete = sample != self.total_usage
+            self.active_model_name = self.model_name
+            self.legacy_tokens = None
+        if (cost_reported or growing or not old) and price is None:
+            self.active_cost_usd = None
+            # Retracting a cost-only report still leaves a gap in both totals.
+            if self.total_usage is None:
+                self.active_incomplete = True
+        if price is not None and not drops:
+            self.active_cost_usd = max(self.active_cost_usd or 0, price)
+
+    def _counters(self, usage: Any) -> dict[str, int]:
+        """Retain the native counters used for comparison and pricing."""
+        if not isinstance(usage, dict):
+            return {}
+        return {
+            k: usage[k]
+            for k in (*COST_TOKEN_FIELDS, *self.token_fields, "total_tokens")
+            if type(usage.get(k)) is int and usage[k] >= 0
+        }
+
+    def session_tokens(self) -> int | None:
+        """Keep the total unknown if a priced session lacks a token count."""
+        if self.tokens_unknown:
+            return None
+        active = self.total_usage or {}
+        counts = [active[k] for k in self.token_fields if k in active]
+        count = sum(counts) if counts else active.get("total_tokens")
+        if count is None:
+            if self.active_cost_usd is not None or self.active_incomplete:
+                return None
+            return self.sealed_tokens
+        return (self.sealed_tokens or 0) + count
+
+    def session_cost(self) -> float | None:
+        """Return the combined price when each session has one."""
+        if self.cost_unknown:
+            return None
+        price = self.active_cost_usd
+        if (
+            self.legacy_tokens is not None
+            and self.session_tokens() != self.legacy_tokens
+        ):
+            price = None
+        if self.active_incomplete and price is None:
+            return None
+        if self.total_usage is not None and price is None:
+            price = estimate_cost(
+                self._estimate_cost,
+                self.active_model_name or self.model_name,
+                dict(self.total_usage),
+            )
+            if price is None:
+                return None
+        if price is None:
+            return self.sealed_cost_usd
+        return clean_cost((self.sealed_cost_usd or 0) + price)
+
+    def export_state(self) -> dict[str, Any]:
+        """Save the current counter baseline and completed sessions' totals."""
+        return dict(
+            model_name=self.model_name,
+            sealed_tokens=self.sealed_tokens,
+            tokens_unknown=self.tokens_unknown,
+            sealed_cost_usd=self.sealed_cost_usd,
+            cost_unknown=self.cost_unknown,
+            active_id=self.active_id,
+            active_incomplete=self.active_incomplete,
+            active_usage=self.total_usage,
+            active_model_name=self.active_model_name,
+            active_cost_usd=self.active_cost_usd,
+            legacy_tokens=self.legacy_tokens,
+        )
+
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
+        """Resume a checkpoint or a legacy batch containing flat totals."""
+        self.model_name = state.get("model_name")
+        self.sealed_tokens = state.get("sealed_tokens")
+        self.tokens_unknown = state.get("tokens_unknown", False)
+        self.sealed_cost_usd = state.get("sealed_cost_usd")
+        self.cost_unknown = state.get("cost_unknown", False)
+        self.active_id = state.get("active_id")
+        self.active_model_name = state.get("active_model_name")
+        self.active_cost_usd = state.get(
+            "active_cost_usd", state.get("estimated_cost_usd")
+        )
+        self.active_incomplete = state.get("active_incomplete", False)
+        self.total_usage = self._counters(state.get("active_usage")) or None
+        self.legacy_tokens = state.get("legacy_tokens", state.get("total_tokens"))
+        if self.legacy_tokens is not None:
+            self.total_usage = {"total_tokens": self.legacy_tokens}
+        # A flat count cannot serve as a baseline for separate input/output buckets.
+        if rotated or (
+            "total_tokens" in state and "total_tokens" not in self.token_fields
+        ):
+            self.start_session(None)
+
+
+class IncrementalCodexProjector(SessionUsageAccumulator):
     """Incremental state machine matching Harbor's Codex grouping semantics."""
 
     def __init__(
@@ -125,11 +332,9 @@ class IncrementalCodexProjector:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
-        self._estimate_cost = estimate_cost
-        self.model_name: str | None = None
+        super().__init__(estimate_cost)
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
-        self.total_usage: dict[str, Any] | None = None
         self.pending_parts: list[str] = []
         self.loose_parts = 0  # messages since `pending_parts` was last joined
         self.pending_timestamp: str | None = None
@@ -154,9 +359,11 @@ class IncrementalCodexProjector:
         steps: list[dict[str, Any]] = []
         try:
             event = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             if strict:
-                raise TailLimitError("native log contains malformed JSON") from exc
+                raise MalformedRolloutRecord(
+                    "native log contains malformed JSON"
+                ) from exc
             return steps
         if not isinstance(event, dict):
             return steps
@@ -178,18 +385,7 @@ class IncrementalCodexProjector:
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
-        total_tokens = None
-        estimated_cost = None
-        if self.total_usage is not None:
-            value = self.total_usage.get("total_tokens")
-            total_tokens = (
-                value
-                if isinstance(value, int) and not isinstance(value, bool)
-                else None
-            )
-            estimated_cost = estimate_cost(
-                self._estimate_cost, self.model_name, dict(self.total_usage)
-            )
+        """Combine completed steps with usage across the rollout sessions."""
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -199,11 +395,15 @@ class IncrementalCodexProjector:
                 "extra": self.agent_extra,
             },
             steps=steps,
-            total_tokens=total_tokens,
-            estimated_cost_usd=estimated_cost,
+            total_tokens=self.session_tokens(),
+            estimated_cost_usd=self.session_cost(),
         )
 
     def _consume_session_meta(self, payload: dict[str, Any]) -> None:
+        """Read the session boundary and CLI metadata."""
+        # Codex rewinds start a new file (trace-data.md). Within one file a
+        # repeated ID may replay lower counters and must not count them twice.
+        self.start_session(payload.get("id"))
         version = payload.get("cli_version")
         if isinstance(version, str):
             self.agent_version = version
@@ -215,13 +415,14 @@ class IncrementalCodexProjector:
     def _consume_event_message(
         self, payload: dict[str, Any], steps: list[dict[str, Any]]
     ) -> None:
+        """Record cumulative usage and close completed turns."""
         kind = payload.get("type")
         if kind == "token_count":
             info = payload.get("info")
             if isinstance(info, dict):
                 usage = info.get("total_token_usage")
                 if isinstance(usage, dict):
-                    self.total_usage = usage
+                    self.record_usage(usage)
             if self.saw_model_output:
                 self._flush_pending(steps)
         elif kind == "task_complete":
@@ -239,7 +440,7 @@ class IncrementalCodexProjector:
         timestamp: Any,
         steps: list[dict[str, Any]],
     ) -> None:
-        kind = payload.get("type")
+        kind = _rollout_type(payload)
         if kind == "message":
             role = payload.get("role", "user")
             content = payload.get("content")

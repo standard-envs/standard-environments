@@ -15,6 +15,7 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    SessionUsageAccumulator,
     join_loose_parts,
 )
 
@@ -47,9 +48,16 @@ class ClaudeCodeProjector:
         )
 
 
-class IncrementalClaudeCodeProjector:
+class IncrementalClaudeCodeProjector(SessionUsageAccumulator):
     """Fold `claude --output-format=stream-json` lines into ATIF steps: one
     assistant `message.id` is one step, as Harbor's session converter does."""
+
+    token_fields = (
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "output_tokens",
+    )
 
     def __init__(
         self,
@@ -61,14 +69,10 @@ class IncrementalClaudeCodeProjector:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
-        # Taken for the factory protocol, unused: the cost shown is the CLI's own, and
-        # the live estimator reads Codex's cache keys, missing Claude's cache tokens.
-        self._estimate_cost = estimate_cost
-        self.model_name: str | None = None
+        # Claude reports its own cost including cache tokens.
+        super().__init__(None)
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
-        self.total_usage: dict[str, Any] | None = None
-        self.total_cost_usd: float | None = None
         self.pending_id: str | None = None
         self.pending_timestamp: str | None = None
         self.pending_model: str | None = None
@@ -115,6 +119,7 @@ class IncrementalClaudeCodeProjector:
         """Fold one parsed event, appending the steps it completes."""
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
+            self.start_session(event.get("session_id"))
             self._consume_init(event)
         elif kind == "assistant":
             message = event.get("message")
@@ -129,6 +134,7 @@ class IncrementalClaudeCodeProjector:
             self._consume_result(event)
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
+        """Combine completed steps with the totals from Claude results."""
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -138,8 +144,8 @@ class IncrementalClaudeCodeProjector:
                 "extra": self.agent_extra,
             },
             steps=steps,
-            total_tokens=_total_tokens(self.total_usage),
-            estimated_cost_usd=self.total_cost_usd,
+            total_tokens=self.session_tokens(),
+            estimated_cost_usd=self.session_cost(),
         )
 
     def _consume_init(self, event: dict[str, Any]) -> None:
@@ -254,12 +260,14 @@ class IncrementalClaudeCodeProjector:
         return {} if flag is None else {"extra": {"tool_result_is_error": flag}}
 
     def _consume_result(self, event: dict[str, Any]) -> None:
-        usage = event.get("usage")
-        if isinstance(usage, dict):
-            self.total_usage = usage
-        cost = event.get("total_cost_usd")
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
-            self.total_cost_usd = float(cost)
+        """Read cumulative usage and the cost Claude reports for this session."""
+        if event.get("session_id"):
+            self.start_session(event["session_id"])
+        self.record_usage(
+            event.get("usage"),
+            event.get("total_cost_usd", self.pending_reported_cost),
+            cost_reported="total_cost_usd" in event,
+        )
 
     def _append_pending(self, parts: list[str], value: Any) -> None:
         """Add one non-empty block to *parts*, joining batches with a blank line."""
@@ -857,17 +865,6 @@ def _metrics(usage: Any) -> dict[str, Any] | None:
     if extra:
         metrics["extra"] = extra
     return metrics
-
-
-def _total_tokens(usage: Any) -> int | None:
-    if not isinstance(usage, dict):
-        return None
-    return (
-        _count(usage.get("input_tokens"))
-        + _count(usage.get("cache_read_input_tokens"))
-        + _count(usage.get("cache_creation_input_tokens"))
-        + _count(usage.get("output_tokens"))
-    )
 
 
 def _count(value: Any) -> int:

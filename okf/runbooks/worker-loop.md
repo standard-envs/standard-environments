@@ -265,10 +265,43 @@ than a growing if-chain: Codex reads its rollout JSONL tree with
 (stream-json) and grok-build fold their own `agent/<name>.txt` in place, since
 Harbor's goose ATIF otherwise collapses a whole run into one oversize step
 (tickets 181, 414). grok-build's projector (2026-10-19) folds `thought` deltas into the next
-step's reasoning and reads `usage`, `end` and `error` as Harbor does: the latest terminal total
-and Grok's reported cost replace the calls' sum and estimate, so at each `end` the live tokens
-equal the trial's, and so does the cost unless Grok marks it `cost_is_partial`, which is not shown. A restored tail adds new calls to its published token total; its cost
-stays the last published value until a terminal `end` or `error` reports Grok's. The raw tailer
+step's reasoning. Its `end` or `error` total takes precedence over the session's
+call sum. Grok's `cost_is_partial` flag rules out both the reported amount and
+an estimate for that report.
+
+For live Codex rollout and exec logs, Claude Code and Grok Build, the worker keeps
+one active session and the totals of earlier sessions (STA-1951). A different ID,
+an anonymous start or a decrease in any comparable anonymous counter closes
+the active session. Replays within the active named session keep the higher
+counters. A return to A after B starts another session. In Codex exec,
+`turn.started` begins a new count even on the same thread. Two completed
+turns of 100 and 20 tokens then contribute 120 tokens.
+
+A replacement file starts a new count and inherits the last reported CLI
+version. In Grok Build the old file's terminal total stays in the sum while
+the new file's calls accrue. Its own terminal total replaces those calls.
+In the same file, a valid `usage` record after `end` or `error` starts a fresh
+sum when it names a different `sessionId`. A late call with the same ID or
+no ID leaves the terminal total in place.
+
+If a Claude Code or Grok Build session reports a cost but has no token count,
+the worker keeps the price and publishes a null token total. A count for that
+session, including zero, can fill the gap until the next session starts.
+The first count for the active named session keeps its reported price if
+the update omits the price. An invalid or partial price clears the retained
+amount even when the report repeats or omits the counters. Later growth
+without a price or estimate also leaves the cost unknown.
+If the next session starts before the count arrives, the token total stays
+unknown across restarts.
+
+Before switching to a newer rollout, Codex drains the previous file in bounded
+reads, including a complete last JSON record without a newline. It skips a torn
+last record. If a record is malformed, the worker publishes the valid steps
+and usage before it and skips the damaged suffix. With no progress to publish,
+it switches immediately. An unexpected read or projector failure leaves the
+published cursor on the old file for the next attempt.
+
+The raw tailer
 passes the live cost estimator to every structured projector, as the codex tailer does, and also
 the configured model, which codex instead reads from its own events. The tail opens a log through `O_NOFOLLOW` directory descriptors and reads it
 only as a single-link regular file that group and others cannot write (`live/native_tail.py`). It
@@ -2355,6 +2388,14 @@ to drop. Each one's source is a data row, so the next harness is a row:
   publishes `committed_tokens`, the run total less the usage counted since the last flush.
   The total saved beside a cursor held before a pending turn or usage therefore leaves
   that usage out, and a restart that replays it counts it once.
+  The universal projector prices the committed usage. It carries earlier costs
+  separately so a partial call cannot borrow counters from a priced call.
+  When a file is replaced, the projector keeps the token total and carries
+  the cost of the committed usage. If that usage cannot be priced, the total
+  cost stays unknown even if the new file supplies the missing counters or model.
+  The checkpoint keeps the model at the cursor separately from the model
+  that priced the last usage, so a restart after Antigravity's `init` preserves
+  the model for the pending response.
   A finished fold flushes everything first, so its total counts every usage. The step
   does not change the message an antigravity `result.response` replay is trimmed against.
   The web viewer

@@ -10,14 +10,30 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ge_cli_core.codex_projection import (
+    COST_TOKEN_FIELDS,
     CostEstimator,
     Projection,
     ProjectionState,
+    clean_cost,
     estimate_cost,
     join_loose_parts,
 )
 
 _FALLBACK_RESULT = "[no result recorded in live preview]"
+COST_USAGE_KEYS = frozenset(
+    (
+        *COST_TOKEN_FIELDS,
+        "total_tokens",
+        "total",
+        "totalTokens",
+        "input",
+        "output",
+        "prompt_tokens",
+        "completion_tokens",
+        "inputTokens",
+        "outputTokens",
+    )
+)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _DECORATION = re.compile(r"^[\s│┃|─━┌┐└┘├┤┬┴┼╭╮╰╯═╔╗╚╝╠╣╦╩╬+\-=*#~_.·…]*$")
 _SEGMENT = re.compile(r"^([^\[\]]*)(?:\[([^\]]*)\])?$")
@@ -477,6 +493,13 @@ class UniversalProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.total_tokens: int | None = None
+        self.committed_usage: dict[str, int] | None = None
+        self.unemitted_usage: dict[str, int] = {}
+        self.committed_model_name: str | None = None
+        self.cursor_model_name: str | None = None
+        self.unemitted_model_name: str | None = None
+        self.carried_cost_usd: float | None = None
+        self.cost_unknown = False
         self.unemitted_tokens = 0  # counted since the last flush, no step out yet
         self.pending_text: list[str] = []
         self.pending_thinking: list[str] = []
@@ -523,8 +546,18 @@ class UniversalProjector:
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
-        """Project one log line into the steps it completes; JSON events and prose both
-        count."""
+        """Keep the model at the cursor even when the next turn is still pending."""
+        before = self.model_name
+        was_pending = self.has_pending
+        steps = self._project_line(line)
+        if not self.has_pending:
+            self.cursor_model_name = self.model_name
+        elif steps or not was_pending:
+            self.cursor_model_name = before
+        return steps
+
+    def _project_line(self, line: str) -> list[dict[str, Any]]:
+        """Project JSON events and prose into completed steps."""
         steps: list[dict[str, Any]] = []
         if not line:
             self._flush_prose(steps)
@@ -560,12 +593,88 @@ class UniversalProjector:
             return True
         return not self.pending_unanswered_call_ids
 
+    def export_state(self) -> dict[str, Any]:
+        """Checkpoint only the usage whose records will not replay."""
+        return dict(
+            total_tokens=self.committed_tokens,
+            model_name=self.cursor_model_name if self.has_pending else self.model_name,
+            committed_model_name=self.committed_model_name,
+            committed_usage=self.committed_usage,
+            carried_cost_usd=self.carried_cost_usd,
+            cost_unknown=self.cost_unknown,
+        )
+
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
+        """Restore the prior price and the last counters still available to price."""
+        self.total_tokens = state.get("total_tokens")
+        self.cursor_model_name = self.model_name = state.get("model_name")
+        self.committed_model_name = state.get("committed_model_name", self.model_name)
+        self.carried_cost_usd = state.get(
+            "carried_cost_usd", state.get("estimated_cost_usd")
+        )
+        self.cost_unknown = state.get(
+            "cost_unknown", bool(self.total_tokens) and self.carried_cost_usd is None
+        )
+        usage = state.get("committed_usage")
+        if usage:
+            if self._estimate_cost is None:
+                self.cost_unknown = True
+            else:
+                self.committed_usage = {
+                    k: usage[k] for k in COST_USAGE_KEYS if k in usage
+                }
+        if rotated and self.committed_usage:
+            self._seal_cost(self._committed_cost())
+
+    def _seal_cost(self, price: float | None) -> None:
+        """Carry the cumulative price and retire the counters that produced it."""
+        self.carried_cost_usd = price
+        self.cost_unknown = self.cost_unknown or price is None
+        self.committed_usage = None
+
+    def _committed_cost(self) -> float | None:
+        """Add the last committed group to the price carried from earlier groups."""
+        if self.cost_unknown:
+            return None
+        if not self.committed_usage:
+            return self.carried_cost_usd
+        price = estimate_cost(
+            self._estimate_cost, self.committed_model_name, dict(self.committed_usage)
+        )
+        return (
+            None if price is None else clean_cost((self.carried_cost_usd or 0) + price)
+        )
+
+    def _commit_usage(self) -> None:
+        """Keep partial groups from inheriting previously priced fields."""
+        model = self.unemitted_model_name or self.model_name
+        if not self.committed_model_name:
+            self.committed_model_name = model
+        if self.unemitted_usage:
+            if self.committed_usage:
+                price = self._committed_cost()
+                # Complementary input/output counts can complete a partial group.
+                components = {"input_tokens", "output_tokens"}
+                partial = components.intersection(self.committed_usage)
+                if (
+                    price is not None
+                    or model != self.committed_model_name
+                    or len(partial) != 1
+                    or not components.intersection(self.unemitted_usage)
+                ):
+                    self._seal_cost(price)
+            merged = dict(self.committed_usage or {})
+            for key, value in self.unemitted_usage.items():
+                merged[key] = merged.get(key, 0) + value
+            self.committed_usage = merged
+            self.committed_model_name = model
+        elif self.unemitted_tokens:
+            self.cost_unknown = True
+        self.unemitted_usage = {}
+        self.unemitted_model_name = None
+
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
-        cost = None
-        if self.total_usage is not None:
-            cost = estimate_cost(
-                self._estimate_cost, self.model_name, dict(self.total_usage)
-            )
+        """Price the same committed records as the token total."""
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
@@ -576,7 +685,7 @@ class UniversalProjector:
             },
             steps=steps,
             total_tokens=self.committed_tokens,
-            estimated_cost_usd=cost,
+            estimated_cost_usd=self._committed_cost(),
         )
 
     # -- lines ------------------------------------------------------------------
@@ -728,12 +837,18 @@ class UniversalProjector:
         totals."""
         self.pending_usage = usage
         total = self.total_usage or {}
-        # Every numeric field is summed as the agent CLI reported it, for the cost
-        # estimator; a usage object is the CLI's own output, so no key budget is kept.
+        # Keep the full diagnostic totals separate from the fixed pricing fields.
+        self.unemitted_model_name = self.model_name
         for key, value in usage.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             total[key] = total.get(key, 0) + value
+            if (
+                self._estimate_cost is not None
+                and key in COST_USAGE_KEYS
+                and isinstance(value, int)
+            ):
+                self.unemitted_usage[key] = self.unemitted_usage.get(key, 0) + value
         self.total_usage = total
         counted = _usage_total(usage)
         if counted is not None:
@@ -791,6 +906,7 @@ class UniversalProjector:
         self.pending_calls_by_id = {}
         self.pending_results = {}
         self.pending_unanswered_call_ids = set()
+        self._commit_usage()
         self.pending_usage = None
         self.unemitted_tokens = 0
         self.pending_delta = False

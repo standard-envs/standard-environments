@@ -2,22 +2,70 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from ge_cli_core.claude_code_projection import IncrementalClaudeCodeProjector
 from ge_cli_core.codex_exec_projection import IncrementalCodexExecProjector
 from ge_cli_core.codex_projection import (
+    COST_TOKEN_FIELDS,
     CostEstimator,
     IncrementalCodexProjector,
     Projection,
+    clean_cost,
 )
 from ge_cli_core.goose_projection import IncrementalGooseProjector
-from ge_cli_core.grok_build_projection import IncrementalGrokBuildProjector
+from ge_cli_core.grok_build_projection import GrokUsage, IncrementalGrokBuildProjector
 from ge_cli_core.harness_shapes import HARNESS_SHAPES
 from ge_cli_core.live_models import LiveTier
-from ge_cli_core.universal_projection import shaped
+from ge_cli_core.universal_projection import COST_USAGE_KEYS, shaped
+
+
+def _valid_usage_field(key: str, value: Any) -> bool:
+    """Reject damaged counters and prices without coercing their JSON types."""
+    match key:
+        case "tokens_unknown" | "cost_unknown" | "active_incomplete" | "terminal":
+            return isinstance(value, bool)
+        case "total_tokens" | "sealed_tokens" | "legacy_tokens":
+            return value is None or (type(value) is int and value >= 0)
+        case "active_cost_usd" | "sealed_cost_usd" | "carried_cost_usd":
+            return value is None or clean_cost(value) is not None
+        case "model_name" | "active_model_name" | "committed_model_name":
+            return value is None or (
+                isinstance(value, str) and not re.search(r"[\ud800-\udfff]", value)
+            )
+        case "active_id":
+            return value is None or (
+                isinstance(value, str)
+                and re.fullmatch("[0-9a-f]{64}", value) is not None
+            )
+        case "active_usage" | "committed_usage" | "summed":
+            if value is None:
+                return True
+            if not isinstance(value, dict) or any(
+                type(n) is not int or n < 0 for n in value.values()
+            ):
+                return False
+            if key == "summed":
+                return value.keys() == GrokUsage.model_fields.keys()
+            if key == "committed_usage":
+                return value.keys() <= COST_USAGE_KEYS
+            return value.keys() <= {
+                *COST_TOKEN_FIELDS,
+                *IncrementalCodexProjector.token_fields,
+                *IncrementalClaudeCodeProjector.token_fields,
+            }
+        case _:
+            return False
+
+
+def valid_usage_state(state: dict[str, Any]) -> bool:
+    """Check persisted fields before a projector or a later batch uses them."""
+    return "model_name" in state and all(
+        _valid_usage_field(key, value) for key, value in state.items()
+    )
 
 
 class IncrementalProjector(Protocol):
@@ -35,6 +83,15 @@ class IncrementalProjector(Protocol):
     def feed_line(
         self, line: str, *, strict: bool = False
     ) -> list[dict[str, object]]: ...
+
+    def export_state(self) -> dict[str, Any]:
+        """Return accounting at the cursor."""
+
+    def restore_state(self, state: dict[str, Any], *, rotated: bool = False) -> None:
+        """Resume at the cursor or carry prior totals into a replacement file."""
+
+    def flush_idle(self) -> list[dict[str, Any]]:
+        """Emit steps that need no further input."""
 
     def snapshot(self, steps: list[dict[str, object]]) -> Projection: ...
 

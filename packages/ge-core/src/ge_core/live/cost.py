@@ -8,6 +8,8 @@ import os
 import re
 from typing import Any
 
+from ge_cli_core.codex_projection import COST_TOKEN_FIELDS
+
 # Live previews must not turn worker startup into a network dependency. Operators
 # can explicitly opt back into LiteLLM's remote map, while the default remains
 # the versioned map shipped with the pinned package.
@@ -19,14 +21,6 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
 logger = logging.getLogger(__name__)
-
-_TOKEN_FIELDS = (
-    "input_tokens",
-    "output_tokens",
-    "cache_write_input_tokens",
-    "cached_input_tokens",
-    "cache_write_1h_input_tokens",
-)
 
 # USD per token: input, output, 5-minute write, 1-hour write, cache read.
 # The bundled list wins where it has the model, except for the Google rows
@@ -209,7 +203,7 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         return None
 
     tokens: dict[str, int] = {}
-    for field in _TOKEN_FIELDS:
+    for field in COST_TOKEN_FIELDS:
         value = usage.get(field, 0)
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             return None
