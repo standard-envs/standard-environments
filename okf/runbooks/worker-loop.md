@@ -2386,6 +2386,9 @@ to drop. Each one's source is a data row, so the next harness is a row:
   that usage out, and a restart that replays it counts it once.
   The universal projector prices the committed usage. It carries earlier costs
   separately so a partial call cannot borrow counters from a priced call.
+  When a file is replaced, the projector keeps the token total and carries
+  the cost of the committed usage. If that usage cannot be priced, the total
+  cost stays unknown even if the new file supplies the missing counters or model.
   The checkpoint keeps the model at the cursor separately from the model
   that priced the last usage, so a restart after Antigravity's `init` preserves
   the model for the pending response.

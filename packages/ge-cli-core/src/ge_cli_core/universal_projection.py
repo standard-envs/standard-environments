@@ -623,6 +623,14 @@ class UniversalProjector:
                 self.committed_usage = {
                     k: usage[k] for k in _COST_USAGE_KEYS if k in usage
                 }
+        if rotated and self.committed_usage:
+            self._seal_cost(self._committed_cost())
+
+    def _seal_cost(self, price: float | None) -> None:
+        """Carry the cumulative price and retire the counters that produced it."""
+        self.carried_cost_usd = price
+        self.cost_unknown = self.cost_unknown or price is None
+        self.committed_usage = None
 
     def _committed_cost(self) -> float | None:
         """Add the last committed group to the price carried from earlier groups."""
@@ -654,9 +662,7 @@ class UniversalProjector:
                     or len(partial) != 1
                     or not components.intersection(self.unemitted_usage)
                 ):
-                    self.carried_cost_usd = price
-                    self.cost_unknown = price is None
-                    self.committed_usage = None
+                    self._seal_cost(price)
             merged = dict(self.committed_usage or {})
             for key, value in self.unemitted_usage.items():
                 merged[key] = merged.get(key, 0) + value

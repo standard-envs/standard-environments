@@ -180,6 +180,7 @@ class IncrementalGrokBuildProjector(SessionUsageAccumulator):
     def _finish_session(self, event: dict[str, Any]) -> None:
         """Replace running calls with the terminal total."""
         terminal = _usage(event)
+        # Harbor keeps terminal usage even if incomplete. Calls can omit subagents.
         usage = terminal or self.summed
         if not self.terminal:
             self.total_usage = self.active_cost_usd = self.legacy_tokens = None

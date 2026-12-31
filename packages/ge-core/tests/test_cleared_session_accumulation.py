@@ -332,7 +332,7 @@ def test_pending_price_stays_behind_cursor(tmp_path: Path) -> None:
 def test_pi_rotation_preserves_pricing_inputs(
     tmp_path: Path, restart: bool, case: str
 ) -> None:
-    """Model and unpriced usage can reach a later file independently."""
+    """A replacement inherits the model but cannot reprice earlier usage."""
     first_model = None if case == "late-model" else "priced"
     first_usage = (
         {"input_tokens": 80}
@@ -354,7 +354,7 @@ def test_pi_rotation_preserves_pricing_inputs(
         pub = _publisher()
     second = pub.publish(tmp_path, job_id=_JOB, agent_name="pi")
     assert second.total_tokens == 100
-    assert second.estimated_cost_usd == pytest.approx(1)
+    assert second.estimated_cost_usd == (1 if case == "omitted-model" else None)
 
 
 @pytest.mark.parametrize("with_price", [False, True])
@@ -893,3 +893,32 @@ def test_antigravity_init_model_survives_pending_response(
     result = _publisher().publish(tmp_path, job_id=_JOB, agent_name=kind)
     assert result.total_tokens == (120 if switch else 20)
     assert result.estimated_cost_usd == (None if switch else pytest.approx(0.2))
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("rotate", [False, True])
+@pytest.mark.parametrize("first", ["input_tokens", "output_tokens"])
+def test_pi_complementary_counts_require_the_same_file(
+    tmp_path: Path, restart: bool, rotate: bool, first: str
+) -> None:
+    """Complementary counters can complete a price within one file."""
+    other = "output_tokens" if first == "input_tokens" else "input_tokens"
+    path = _log(tmp_path, "pi", _pi({first: 80}, "priced"))
+    pub = _publisher()
+    initial = pub.publish(tmp_path, job_id=_JOB, agent_name="pi")
+    assert (initial.total_tokens, initial.estimated_cost_usd) == (80, None)
+    (_rotate if rotate else _append)(path, _pi({other: 20}, "priced"))
+    if restart:
+        pub = _publisher()
+    result = pub.publish(tmp_path, job_id=_JOB, agent_name="pi")
+    batch = read_latest_step_batch(tmp_path)
+    assert batch is not None
+    expected = None if rotate else 1.0
+    assert (result.total_tokens, result.estimated_cost_usd) == (100, expected)
+    assert (batch.total_tokens, batch.estimated_cost_usd) == (100, expected)
+    _append(path, _session("pi", "c", 10))
+    resumed = _publisher().publish(tmp_path, job_id=_JOB, agent_name="pi")
+    assert (resumed.total_tokens, resumed.estimated_cost_usd) == (
+        110,
+        None if rotate else pytest.approx(1.1),
+    )

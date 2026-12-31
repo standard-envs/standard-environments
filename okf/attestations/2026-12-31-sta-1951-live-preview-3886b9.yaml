@@ -94,3 +94,9 @@
   kind: reread
   status: pass
   method: "Checked the late-count paragraph against the shared accumulator, Claude and Grok terminal events and structured publication. Replayed local cost-only results, omitted prices and later growth with and without publisher restart."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T05:38:58.255886Z"
+  kind: reread
+  status: pass
+  method: "Checked the replacement rule against Universal restore and pricing, cached rotation and durable recovery. Replayed partial counts, omitted and late models, same-file completion and restarts on local Pi logs."
