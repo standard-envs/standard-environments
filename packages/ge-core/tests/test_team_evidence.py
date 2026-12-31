@@ -1554,3 +1554,148 @@ role = "builder"
         "extra": "kept",
     }
     assert dict(merged["builder"].labels) == {"rung": "MEDIUM"}
+
+
+_IDLE = {"cli": "claude", "exit": "not_started"}
+_RAN = {"cli": "claude", "launch_utc": _LAUNCH, "exit": 0}
+
+
+def _seat_hub(
+    agent: Path,
+    record: dict[str, Any] | None,
+    *,
+    messages: object = (),
+    usage: object = None,
+    ended: str | None = "all finished",
+) -> None:
+    """One `agent/` folder's hub logs: a lead that ran, and `dev`'s own *record*."""
+    seats = {"lead": _RAN} | ({"dev": record} if record is not None else {})
+    _write_json(agent / "hub" / "lifecycle.json", {"ended": ended, "seats": seats})
+    if messages is not None:
+        _write_json(agent / "hub" / "messages.json", messages)
+    if usage is not None:
+        _write_json(agent / "hub" / "usage.json", {"agents": usage})
+
+
+def _dev_use(trial: Path, result: dict[str, Any] | None = None) -> tuple[str, str]:
+    """What the trial stores of whether `dev` did any work, and why."""
+    found = parse_team_evidence(trial, result, planned_seats={"dev": _PLAN})
+    (dev,) = [m for m in found.members if m.seat_name == "dev"]
+    return dev.activity_state, dev.activity_provenance
+
+
+_TO_DEV = [{"n": 1, "from": "lead", "to": ["dev"], "text": "hi"}]
+_FROM_DEV = [{"n": 1, "from": "dev", "to": ["lead"], "text": "hi"}]
+_NO_KEY = {"cli": "claude", "startup_error": "no key"}
+
+
+@pytest.mark.parametrize(
+    ("record", "logs", "expected"),
+    [
+        (_RAN, {"usage": {"dev": {"requests": 2}}}, ("used", "requests")),
+        (_IDLE, {"usage": {"dev": {"requests": 2}}}, ("used", "requests")),
+        (_RAN, {"usage": {"dev": {"tokens": {"output": 3}}}}, ("used", "tokens")),
+        (_RAN, {"messages": _FROM_DEV}, ("used", "sent_message")),
+        ({**_RAN, "cli": "script"}, {}, ("used", "script_ran")),
+        (_IDLE, {}, ("not_used", "not_started")),
+        (_IDLE, {"messages": _TO_DEV}, ("not_used", "not_started")),
+        (_NO_KEY, {}, ("not_used", "startup_failed")),
+        (None, {}, ("not_used", "unassigned")),
+        ({**_RAN, "assigned": False}, {"usage": {}}, ("not_used", "unassigned")),
+        (_IDLE, {"messages": None}, ("unknown", "not_started,no_messages")),
+        (None, {"ended": None}, ("unknown", "unassigned,unfinished_log")),
+        ({**_RAN, "assigned": False}, {}, ("unknown", "unassigned,no_usage")),
+        (
+            {**_RAN, "assigned": False},
+            {"usage": {}, "messages": _TO_DEV},
+            ("unknown", "unassigned,was_assigned"),
+        ),
+        (_RAN, {"usage": {}}, ("unknown", "no_work_recorded")),
+        (_RAN, {"usage": {"dev": {"requests": 0}}}, ("unknown", "no_work_recorded")),
+    ],
+)
+def test_a_seat_is_not_used_only_when_whole_logs_say_it_never_worked(
+    tmp_path: Path,
+    record: dict[str, Any] | None,
+    logs: dict[str, Any],
+    expected: tuple[str, str],
+) -> None:
+    """Any work is use, a silent finished seat is unknown, and so is a missing log."""
+    _seat_hub(tmp_path / "agent", record, **logs)
+    assert _dev_use(tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    ("trace", "expected"),
+    [
+        (
+            _trajectory("dev", cli="claude", model="m", steps=2),
+            ("used", "turns"),
+        ),
+        ("torn", ("unknown", "not_started,trace_without_turns")),
+    ],
+    ids=["turns", "unreadable"],
+)
+def test_a_trace_contradicts_a_seat_that_never_started(
+    tmp_path: Path, trace: object, expected: tuple[str, str]
+) -> None:
+    """A trace nothing can read is a doubt, and one with turns is work."""
+    _seat_hub(tmp_path / "agent", _IDLE)
+    _write_json(tmp_path / "agent" / "dev" / "trajectory.json", trace)
+    assert _dev_use(tmp_path) == expected
+
+
+def test_a_run_without_team_logs_knows_no_seats_use(tmp_path: Path) -> None:
+    """Neither a result's own word nor the plan alone makes a seat not used."""
+    team = {"team": {"seats": {"dev": _IDLE}}}
+    result = {"agent_result": {"metadata": team}}
+    assert _dev_use(tmp_path, result) == (
+        "unknown",
+        "not_started,no_lifecycle,unfinished_log,no_messages",
+    )
+    (planned,) = merge_team_member_evidence((), planned_seats={"dev": _PLAN})
+    assert planned.activity_state == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("steps", "second", "expected"),
+    [
+        (["plan", "build"], _IDLE, ("not_used", "not_started")),
+        (["plan", "build"], _NO_KEY, ("not_used", "not_started,startup_failed")),
+        (["plan", "build"], _RAN, ("unknown", "no_usage")),
+        (["plan", "build", None], _IDLE, ("unknown", "not_started,missing_step")),
+        (["plan", "build", "build"], _IDLE, ("unknown", "not_started,missing_step")),
+        (["plan", "build", "lost"], _IDLE, ("unknown", "not_started,missing_step")),
+    ],
+    ids=["idle", "two reasons", "one unknown", "unnamed", "repeated", "no logs"],
+)
+def test_a_seat_is_not_used_over_steps_only_when_every_step_says_so(
+    tmp_path: Path,
+    steps: list[str | None],
+    second: dict[str, Any],
+    expected: tuple[str, str],
+) -> None:
+    """A step that left no record of the seat could hold its work."""
+    for name, record in (("plan", _IDLE), ("build", second)):
+        _seat_hub(tmp_path / "steps" / name / "agent", record)
+    result = {
+        "step_results": [
+            {"step_name": name, "agent_execution": {"started_at": _LAUNCH}}
+            for name in steps
+        ]
+    }
+    assert _dev_use(tmp_path, result) == expected
+
+
+def test_work_in_one_step_or_a_step_without_an_agent_settles_a_seats_use(
+    tmp_path: Path,
+) -> None:
+    """One used step outweighs idle ones, and a step Harbor skipped expects nothing."""
+    _seat_hub(tmp_path / "steps" / "plan" / "agent", _IDLE)
+    skipped = {"step_name": "build", "agent_skipped": True}
+    result = {"step_results": [{"step_name": "plan"}, skipped]}
+    assert _dev_use(tmp_path, result) == ("not_used", "not_started")
+    build = tmp_path / "steps" / "build" / "agent"
+    _seat_hub(build, _RAN, usage={"dev": {"requests": 1}})
+    result = {"step_results": [{"step_name": "plan"}, {"step_name": "build"}]}
+    assert _dev_use(tmp_path, result) == ("used", "requests")

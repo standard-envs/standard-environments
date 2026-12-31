@@ -77,3 +77,26 @@ def test_duplicate_and_unnamed_steps_avoid_explicit_names() -> None:
         "check[1]/value": 3,
         "step[3]/value": 4,
     }
+
+
+def test_declared_seat_scores_are_no_team_dimension_on_the_trial_or_a_step() -> None:
+    """Seat keys leave the root and step maps, and a bad one fails no team grade."""
+    seats = {"seat_scores/agent1": 0.0, "seat_scores/agent2": None}
+    declared = {"reward": 0.5, "seat_scores_v1": 1, **seats}
+    undeclared = {"reward": 1, "seat_scores/agent1": 0.25}
+    payload = {
+        "verifier_result": {"rewards": declared},
+        "step_results": [
+            {"step_name": "plan", "verifier_result": {"rewards": declared}},
+            {"step_name": "build", "verifier_result": {"rewards": undeclared}},
+        ],
+    }
+    assert collect_reward_dimensions(payload) == (
+        {
+            "reward": 0.5,
+            "plan/reward": 0.5,
+            "build/reward": 1.0,
+            "build/seat_scores/agent1": 0.25,
+        },
+        True,
+    )

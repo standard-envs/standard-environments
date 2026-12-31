@@ -221,6 +221,32 @@ def test_snapshot_keeps_only_chart_payload_fields_and_step_fields() -> None:
     }
 
 
+def test_a_steps_snapshot_rewards_leave_out_declared_seat_scores() -> None:
+    """The charts and the export list a step's rewards as the team's dimensions."""
+    seats = {"seat_scores_v1": 1, "seat_scores/lead": 0.5, "seat_not_used/dev": 1}
+    undeclared = {"rewards": {"reward": 1, "seat_scores/lead": 0.5}}
+    steps = [
+        {
+            "verifier_result": {
+                "rewards": {"reward": 0.25, **seats},
+                "reward_valid": True,
+            }
+        },
+        {"verifier_result": undeclared},
+        {"verifier_result": {"rewards": None}},
+        {"verifier_result": None},
+    ]
+    trial = _trial(harbor_payload={"step_results": steps})
+    job = JobSubmission(job_id=trial.job_id, purged_at=None)
+
+    projected = _project(trial, job=job)["harbor_payload"]["step_results"]
+
+    assert projected == [
+        {"verifier_result": {"rewards": {"reward": 0.25}, "reward_valid": True}},
+        *steps[1:],
+    ]
+
+
 def test_a_stranger_gets_no_snapshot_payload_or_operator_path() -> None:
     """Public trial fields do not expose the owner's path or retained payload."""
     trial = _trial(

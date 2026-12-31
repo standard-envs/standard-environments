@@ -45,6 +45,7 @@ _MODULES = (
     "ge_cli_core.harbor.safe_read",
     "ge_cli_core.harbor.scaffold",
     "ge_cli_core.harbor.scoring",
+    "ge_cli_core.harbor.seat_scores",
     "ge_cli_core.harbor.supervisor",
     "ge_cli_core.harbor.task_identity",
     "ge_cli_core.harbor.task_instruction",

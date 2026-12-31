@@ -7,6 +7,7 @@ checked on a laptop and on the server is checked by one definition.
 - `ge_cli_core.trace_layout`: the layout check for an uploaded group of native traces.
 - `ge_cli_core.credential_channel`: the validated wire contract for one Harbor credential role.
 - `ge_cli_core.harbor.scoring`: what the main score of a trial means.
+- `ge_cli_core.harbor.seat_scores`: the score a grader gave each seat of a team, and the rewards left for the team.
 - `ge_cli_core.harbor.pin`: the pinned Harbor, read from the installed metadata, and
   `PinNotDeclared` where `ge-core`, which declares it, is not installed.
 - `ge_cli_core.task_path`: the `Path` calls a task reader makes, and the error for a file over its cap.

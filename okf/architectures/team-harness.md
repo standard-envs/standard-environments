@@ -49,6 +49,7 @@ The runner image supplies the execution tools. The task image supplies the envir
 | Who supplied the CLI? | Read the member's setup line. For a task default, a plugin may install the CLI, the image may supply it, or Harbor may install it. A replacement uses the selected harness's setup. [ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md) describes the launch rules and exceptions. |
 | What did Harbor skip? | “Skipping install, using the agent in the image” is the installed agent's setup message. Harbor skips its own install call and still runs configuration. A plugin may already have installed the program during this trial. The message cannot tell you how the task image was built. |
 | What did the member actually use? | Compare planned and observed CLI, model and effort by member name. Open its `agent/<member>/trajectory.json` when retained. An outer agent's `options_model` message concerns that class's extra arguments. The named member entries travel in the seat file. |
+| Did the member do any work? | Read `activity_state` and `activity_provenance` on its `trial_team_members` row. This launch writes no `usage.json`, so a member that was launched and left no work on record is `unknown`. See [seat use](run-outcome-classification.md#seat-scores-and-seat-use). |
 
 A public network policy explains messages about ignored additional allowlists. Network access and image construction are separate decisions. The verifier may grade in place or in a separate phase. Check the grade and individual criteria even when the job succeeded.
 

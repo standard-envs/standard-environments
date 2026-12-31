@@ -9,6 +9,8 @@ from typing import Any
 
 from harbor.environments.base import EgressPolicyFatalError
 
+from ge_cli_core.harbor.seat_scores import team_rewards
+
 _FATAL_EGRESS_ERROR = EgressPolicyFatalError.__name__
 
 
@@ -33,7 +35,8 @@ def collect_reward_dimensions(
     *,
     failed_attempt_rewrite: bool = False,
 ) -> tuple[dict[str, float], bool]:
-    """Return finite reward dimensions and whether any explicit reward map exists."""
+    """Return the team's finite reward dimensions, which leave out declared seat
+    scores, and whether any explicit reward map exists."""
     if is_fatal_egress_trial(trial_result):
         return {}, False
     steps = trial_result.get("step_results") or []
@@ -56,7 +59,7 @@ def collect_reward_dimensions(
             return
         else:
             raise ValueError("verifier rewards must be an object")
-        for dimension, value in rewards.items():
+        for dimension, value in team_rewards(rewards).items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError("reward values must be numeric")
             try:

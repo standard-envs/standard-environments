@@ -26,6 +26,7 @@ from ge_api.services.regrade import (
     resolve_regrade_roots,
 )
 from ge_api.services.replacement_recheck import ask_recheck
+from ge_api.services.seat_grades import withdraw_seat_grades
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -175,6 +176,7 @@ async def _fail_one_attempt(
             kind="agent_failed",
         )
     )
+    await withdraw_seat_grades(session, trial.trial_id)
     # A failed attempt has no scored criteria; clear stale rows so /trials
     # never renders pass/fail rows for it, matching the live ingest path.
     await session.execute(

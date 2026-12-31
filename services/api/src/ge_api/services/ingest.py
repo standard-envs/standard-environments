@@ -193,6 +193,7 @@ from ge_api.services.results import (
     _read_trial_results,
     ingest_job_result,
 )
+from ge_cli_core.harbor.seat_scores import team_rewards
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import get_settings
 from ge_core.models.catalog import ComponentKind, ImageOrigin
@@ -1679,7 +1680,7 @@ async def _classify_trial(
         ) is not None
 
     rewards = (payload.get("verifier_result") or {}).get("rewards") or {}
-    outcome.reward_count = len(rewards)
+    outcome.reward_count = len(team_rewards(rewards))
     outcome.status = (
         "already_indexed"
         if await session.get(Trial, outcome.trial_id) is not None

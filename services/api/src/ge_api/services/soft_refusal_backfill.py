@@ -22,7 +22,13 @@ from harbor.models.trial.result import ExceptionInfo
 from harbor.trial.verification import ungraded_verdict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Trial, TrialCriterionResult, TrialReward
+from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
+    TrialCriterionResult,
+    TrialReward,
+    TrialSeatGradeReport,
+)
 
 # Review (#2083, lock helper owned by another pass), shown invalid: the job-before-trial
 # lock order is defined once and verifier-details backfill already imports it; moving it
@@ -197,6 +203,11 @@ async def _repair(
     )
     await session.execute(
         sa.delete(TrialReward).where(TrialReward.trial_id == trial_id)
+    )
+    await session.execute(
+        sa.delete(TrialSeatGradeReport).where(
+            TrialSeatGradeReport.grade_trial_id == trial_id
+        )
     )
     for dimension, value in (verdict.rewards or {}).items():
         session.add(

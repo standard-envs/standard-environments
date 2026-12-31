@@ -3,6 +3,8 @@
 import math
 from typing import Any, NamedTuple
 
+from ge_cli_core.harbor.seat_scores import team_rewards
+
 
 class Points(NamedTuple):
     """Earned points and the maximum on the executed rubric."""
@@ -33,6 +35,7 @@ def history_score(
     criteria: list[dict[str, Any]] | None,
 ) -> Points | None:
     """Keep authored totals and verify weighted points where a full breakdown exists."""
+    values = dict(team_rewards(values))
     if "reward" in values:
         total = values["reward"]
         if not _unit(total):

@@ -27,6 +27,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
+from ge_cli_core.harbor.seat_scores import team_rewards
 from ge_cli_core.native_projection_registry import agent_log_name
 from ge_core.bundle import task_reference
 from ge_core.harbor.batch_evidence import strict_tree_digest
@@ -400,7 +401,7 @@ def historical_aggregate_payload(trial_dir: Path) -> str | None:
                 }
             ],
         }
-        for dimension, value in sorted(rewards.items())
+        for dimension, value in sorted(team_rewards(rewards).items())
     }
     return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 

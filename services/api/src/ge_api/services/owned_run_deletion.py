@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     TrialMetricProjection,
     TrialRecord,
     TrialReward,
+    TrialSeatGradeReport,
     TrialTranscriptProjection,
 )
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
@@ -452,6 +453,11 @@ async def delete_owned_runs(
             )
             await session.execute(
                 sa.delete(TrialReward).where(TrialReward.trial_id.in_(trial_ids))
+            )
+            await session.execute(
+                sa.delete(TrialSeatGradeReport).where(
+                    TrialSeatGradeReport.grade_trial_id.in_(trial_ids)
+                )
             )
             await session.execute(
                 sa.delete(TrialCriterionResult).where(

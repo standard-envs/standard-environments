@@ -25,12 +25,15 @@ from ge_cli_core.team import (
     workflow,
 )
 from ge_core.harbor.harness_releases import bare_version
+from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import metric_number, trajectory_metrics
 from ge_core.task_tree import ManifestPath, TaskPath
 
 LifecycleStatus = Literal[
     "completed", "unassigned", "startup_failed", "errored", "timed_out", "unknown"
 ]
+#: Whether a seat did any work, `unknown` where the logs cannot rule it out.
+ActivityState = Literal["used", "not_used", "unknown"]
 _CLEAN_ENDINGS = frozenset({"all finished", "orchestrator finished"})
 _TIMEOUT_ENDINGS = frozenset({"timeout", "timed_out"})
 _MAX_INT32 = (1 << 31) - 1
@@ -86,6 +89,9 @@ class TeamMemberEvidence:
     unpriced_requests: int | None = None
     trace_digest: str | None = None
     labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    activity_state: ActivityState = "unknown"
+    #: The `seat_use` reasons behind the state, joined by commas.
+    activity_provenance: str = "no_record"
 
 
 @dataclass(frozen=True, slots=True)
@@ -558,6 +564,72 @@ class StepRecords:
         return SeatActivity(status, active, cnt, n_steps, startup_err, worked, counts)
 
 
+def seat_use(
+    records: StepRecords, seat: str, did: SeatActivity, *, traced: bool, metered: bool
+) -> tuple[ActivityState, str]:
+    """Whether *seat* did any work in one step, and why. *traced* says it left a trace
+    file, readable or not, and *metered* that the hub's call count was read."""
+    life, res = records.lives.get(seat, {}), records.named.get(seat, {})
+    calls = records.usage.get(seat) or TeamUsageSummary()
+    exits = (life.get("exit"), res.get("exit"))
+    exited = any(type(code) is int for code in exits)
+    launched = _text(life.get("launch_utc")) is not None
+    scripted = _text(life.get("cli"), res.get("cli")) == "script"
+    work = {
+        "requests": calls.requests,
+        "tokens": calls.n_input_tokens or calls.n_output_tokens,
+        "turns": did.n_steps,
+        "sent_message": seat in records.messages.senders,
+        "script_ran": scripted and launched and exited,
+    }
+    if found := [reason for reason, seen in work.items() if seen]:
+        return "used", ",".join(found)
+    idle = {
+        "not_started": any(map(is_unstarted_exit, exits)),
+        "startup_failed": did.status == "startup_failed",
+        "unassigned": did.status == "unassigned"
+        or life.get("assigned", res.get("assigned")) is False,
+    }
+    # A seat that ran could have called a model or been given work; one that never
+    # did needs only the launcher's word and a silent message log.
+    ran = launched or (exited and did.status != "startup_failed")
+    doubts = {
+        "no_lifecycle": not records.lives,
+        "unfinished_log": seat not in records.lives
+        and _text(records.lifecycle.get("ended")) is None,
+        "no_messages": not records.messages.present,
+        "trace_without_turns": traced,
+        "no_usage": ran and not metered,
+        "was_assigned": ran and bool(did.assignment_count),
+    }
+    # The first is the launcher's own word; a status can follow from it.
+    reasons = [reason for reason, seen in idle.items() if seen][:1]
+    against = [reason for reason, seen in doubts.items() if seen]
+    if reasons and not against:
+        return "not_used", ",".join(reasons)
+    return "unknown", ",".join([*reasons, *against]) or "no_work_recorded"
+
+
+def _merged_use(
+    rows: Sequence[TeamMemberEvidence], whole: bool
+) -> tuple[ActivityState, str]:
+    """A seat's use over a trial's steps: any work is use, and only a *whole* record of
+    idle steps is none."""
+    states = {row.activity_state for row in rows}
+    state: ActivityState = (
+        "used"
+        if "used" in states
+        else "not_used"
+        if whole and states == {"not_used"}
+        else "unknown"
+    )
+    deciding = [row for row in rows if row.activity_state == state] or rows
+    reasons = [r for row in deciding for r in row.activity_provenance.split(",")]
+    if state == "unknown" and not whole:
+        reasons.append("missing_step")
+    return state, ",".join(dict.fromkeys(reasons))
+
+
 def _first_launch(step: TaskPath, root: TaskPath) -> str:
     """`first_launch` of a step's folder."""
     read = _read_json(step / "agent" / "hub" / "lifecycle.json", root)
@@ -584,8 +656,11 @@ def _total(rows: Sequence[Any], field: str) -> Any:
     return None if not values or None in values else sum(values)
 
 
-def _merge_member(rows: Sequence[TeamMemberEvidence]) -> TeamMemberEvidence:
-    """One seat's row for the whole trial, from its rows in step order."""
+def _merge_member(
+    rows: Sequence[TeamMemberEvidence], whole: bool
+) -> TeamMemberEvidence:
+    """One seat's row for the whole trial, from its rows in step order; *whole* says
+    that every step has one."""
 
     def last(field: str) -> Any:
         """The latest known value, one from a step with a trace before any other."""
@@ -622,11 +697,13 @@ def _merge_member(rows: Sequence[TeamMemberEvidence]) -> TeamMemberEvidence:
         _int32(_total(rows, "unpriced_requests")),
         last("trace_digest"),
         MappingProxyType(merged_labels),
+        *_merged_use(rows, whole),
     )
 
 
-def _merge_steps(steps: Sequence[TeamEvidence]) -> TeamEvidence:
-    """One team's evidence for the whole trial, from its steps in order."""
+def _merge_steps(steps: Sequence[TeamEvidence], expected: int) -> TeamEvidence:
+    """One team's evidence for the whole trial, from its steps in order, of the
+    *expected* number that ran an agent."""
     seats: dict[str, list[TeamMemberEvidence]] = {}
     for step in steps:
         for member in step.members:
@@ -637,7 +714,10 @@ def _merge_steps(steps: Sequence[TeamEvidence]) -> TeamEvidence:
     # A step without usage had no seat that worked, so it has no tokens to miss.
     worked = [step.usage for step in steps if step.usage]
     return TeamEvidence(
-        members=tuple(_merge_member(seats[seat]) for seat in sorted(seats)),
+        members=tuple(
+            _merge_member(seats[seat], len(seats[seat]) >= expected)
+            for seat in sorted(seats)
+        ),
         usage=TeamUsageSummary(
             *_added_tokens(worked),
             _total(usage, "cost_usd"),
@@ -689,7 +769,15 @@ def parse_team_evidence(
         if step.has_artifact_evidence or step.usage or result_team_seats(record):
             steps.append(step)
     if steps:
-        return _merge_steps(steps)
+        # A step with no usable name is in no record, so the count is the result's own.
+        listed = (result_payload or {}).get("step_results")
+        ran = [
+            step
+            for step in steps_with_agent(listed if isinstance(listed, list) else ())
+            if isinstance(step, Mapping)
+            and (step.get("agent_result") or step.get("agent_execution"))
+        ]
+        return _merge_steps(steps, max(len(ran), len(steps)))
     whole, _ = _parse_agent_folder(
         trial_dir, "agent", result_payload, planned_seats, None, logged or {}
     )
@@ -812,6 +900,9 @@ def _parse_agent_folder(
         cnt = 0 if status == "unassigned" and cnt is None else cnt
         tf = t or {}
         cost, unpriced = seat_recorded_cost(tf, us)
+        use = seat_use(
+            records, seat, did, traced=seat in trajs, metered="agents" in usage_doc
+        )
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
         # The CLI's own word, then what its launcher passed on. A log needs its trace,
@@ -846,6 +937,7 @@ def _parse_agent_folder(
                 unpriced,
                 tf.get("digest"),
                 labels,
+                *use,
             )
         )
     total_usage = parse_usage(usage_doc.get("total"))

@@ -423,10 +423,12 @@ async def _fill_team_seats(
                 if value:
                     seat.labels = {**(seat.labels or {}), **value}
                 continue
-            # "unknown" is stored only where nothing is, never over a stored value.
+            # "unknown" is stored only where nothing is, never over a stored value, and
+            # the reasons for a seat's use go with the state they gave.
+            told = row["activity_state"] if column == "activity_provenance" else value
             if (counted and column in _SEAT_FIGURES) or (
                 value is not None
-                and (value != "unknown" or getattr(seat, column) is None)
+                and (told != "unknown" or getattr(seat, column) is None)
             ):
                 setattr(seat, column, value)
     facts = [

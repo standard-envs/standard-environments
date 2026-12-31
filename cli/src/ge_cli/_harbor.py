@@ -31,6 +31,7 @@ from ge_cli_core.harbor.safe_read import (
     resolve_chosen_root,
 )
 from ge_cli_core.harbor.scoring import NoMainScore, main_score
+from ge_cli_core.harbor.seat_scores import team_rewards
 from ge_cli_core.harbor.supervisor import PROCESS_GROUP_GRACE_SECONDS
 from ge_cli_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -385,7 +386,7 @@ def _find_reward_file(trial: Path) -> Path | None:
 
 
 def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
-    """Read the newest trial's reward from reward.json, else Harbor's one-number
+    """The team's rewards in the newest trial's reward.json, else Harbor's one-number
     reward.txt, never borrowing from an older trial when the latest has none."""
     try:
         base = resolve_chosen_root(job_dir)
@@ -413,9 +414,13 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     if not isinstance(data, dict):
         raise InvalidRewardFile(f"{path.name} must contain a JSON object")
 
+    team = team_rewards(data)
     rewards: dict[str, float] = {}
     for name, value in data.items():
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        # Harbor reads a JSON true as 1.0, so a declared seat value may be one.
+        if (isinstance(value, bool) and name in team) or not isinstance(
+            value, (int, float)
+        ):
             raise InvalidRewardFile(
                 f"{path.name}: reward {name!r} is not a finite number"
             )
@@ -423,6 +428,7 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
         if not math.isfinite(number):
             raise InvalidRewardFile(f"{path.name}: reward {name!r} is not finite")
         rewards[str(name)] = number
+    rewards = dict(team_rewards(rewards))
     if not rewards:
         raise EmptyRewardFile(f"{path.name} contains no rewards")
     return rewards

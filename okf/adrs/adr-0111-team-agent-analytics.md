@@ -127,6 +127,28 @@ they were.
    The Leaderboard applies seat and score predicates before slicing the page. Grouping runs over the
    rows the page loaded. A named step adds its score to the table and becomes the score-range input.
 
+## How a grader gives each seat a score
+
+A grader declares its seat scores in the same flat `reward.json` as the team's reward:
+
+```json
+{"reward": 0.75, "seat_scores_v1": 1, "seat_scores/agent1": 0.5, "seat_not_used/agent2": 1}
+```
+
+- `seat_scores_v1` is the number 1. Without it, a key with a slash is an ordinary dimension of the team.
+- `seat_scores/<seat>` is a finite number. `seat_not_used/<seat>` is 1. A seat takes one of the two, and a seat
+  left out is ungraded, which is neither 0 nor not used.
+- `<seat>` is the seat's name in the run, percent-encoded as UTF-8. Ingest redacts a name that looks like a
+  credential, as it does in the seat's own row, and then looks for it in the team. An unknown seat, a seat named
+  twice or any other value makes the whole declaration `malformed` and stores no seat.
+- Every value is a number because Harbor refuses a `reward.json` that holds a null, a string or an object, and the
+  whole grade fails with it.
+- In a task with steps, Harbor either copies the last step's map or takes each key's mean, with a missing key as 0.
+  The trial's record does not say which. A map that equals the last step's and cannot be the mean is a copy and is
+  read as it stands. Any other is read as a mean, so an agent that a step left out is ungraded even where the task
+  copies and the two maps happen to be equal. From a mean, a seat is stored only when every step scored it or every step
+  marked it not used, and a step with no declaration, or one that never ran, makes the report `unavailable`.
+
 ## Why the queue row looks as it does
 
 Seat-grade storage permits at most one `trial_seat_grade_reports` row per grading trial and
@@ -136,7 +158,8 @@ Nullable `activity_state` and `activity_provenance` columns on `trial_team_membe
 can hold root-seat activity evidence. Writes to either grade table and changes to these
 member columns queue a drain-only refresh when watched values change and the trial
 joins a task; the member changes also notify open pages.
-The raw grade tables are not published to Zero. Ingest and display follow in later slices.
+The raw grade tables are not published to Zero. Ingest fills them and the member columns
+([how](../architectures/run-outcome-classification.md#seat-scores-and-seat-use)). Display follows in a later slice.
 
 - **It names the job.** A `drain_only` row with a job is a metric re-read: it ends no run, and while the run
   is going it only holds the board's mark. A row with no job marks every board of the task family.
