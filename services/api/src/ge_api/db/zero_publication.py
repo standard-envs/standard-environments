@@ -207,16 +207,19 @@ COPIES_READABLE = sa.text(
     "WHERE n.nspname = :schema AND c.relname = 'backfilling' "
     "AND has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT')"
 )
-#: The tables with a column Zero has yet to copy, or changed since the last transaction
-#: a slot of Zero's confirmed: Zero lists a copy only once it reads the announcement.
-UNCOPIED = sa.text(
-    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-    "WHERE n.nspname = 'public' AND c.relname = ANY(:tables) AND (EXISTS ("
+# Review note (2026-12-31): an inactive slot counts, since Zero's own is inactive while
+# Zero is down with the announcement unread. Zero drops one left inactive for 5 minutes.
+#: Per table: whether Zero lists a column to copy, and the ages in transactions of the
+#: table's last change and of the oldest one a slot of Zero's has yet to confirm.
+COPY_STATE = sa.text(
+    "SELECT c.relname, EXISTS ("
     f'SELECT 1 FROM {quote(CHANGE_SCHEMA)}."backfilling" b '
-    'WHERE b."schema" = n.nspname AND b."table" = c.relname) OR EXISTS ('
-    "SELECT 1 FROM pg_replication_slots s WHERE NOT s.temporary "
-    "AND s.database = current_database() AND starts_with(s.slot_name, :slots) "
-    "AND age(s.catalog_xmin) >= age(c.xmin)))"
+    'WHERE b."schema" = n.nspname AND b."table" = c.relname), age(c.xmin), ('
+    "SELECT max(age(s.catalog_xmin)) FROM pg_replication_slots s "
+    "WHERE NOT s.temporary AND s.database = current_database() "
+    "AND starts_with(s.slot_name, :slots)) "
+    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = 'public' AND c.relname = ANY(:tables)"
 )
 
 
@@ -230,10 +233,16 @@ def still_copying(
     lent = [table for (table,) in rows if table in listed]
     if not connection.scalar(COPIES_READABLE, {"schema": CHANGE_SCHEMA}):
         return lent
-    uncopied = connection.execute(
-        UNCOPIED, {"tables": lent, "slots": f"{SHARD_SCHEMA}_"}
+    states = connection.execute(
+        COPY_STATE, {"tables": lent, "slots": f"{SHARD_SCHEMA}_"}
     )
-    return sorted(table for (table,) in uncopied)
+    # Zero lists a copy only once it reads the announcement, so a slot that has not
+    # passed the change that lent the permissions may still have a copy to come.
+    return sorted(
+        table
+        for table, pending, changed, unread in states
+        if pending or (unread is not None and unread >= changed)
+    )
 
 
 def revoke_statements(

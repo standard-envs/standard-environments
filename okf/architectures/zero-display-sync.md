@@ -818,7 +818,7 @@ keeps them).
 `openShard` in `services/zero/src/in-place.ts` opens the schema at each launcher start once Zero has created it: it sets
 `shardConfig."ddlDetection"` to whether the schema is at the version the pinned Zero writes.
 At that version it also grants the migrator what `converge` uses there, with `SELECT` on Zero's
-list of pending copies once that table exists, and compares the published
+list of pending copies, and compares the published
 table and column names with Zero's stored list, or with every replica's first-copy list when
 detection was off until then. On a difference nobody announced the change, so it sets Zero's
 `resetRequired` flag and Zero copies afresh. An error

@@ -41,9 +41,7 @@ export async function openShard(sql: postgres.Sql): Promise<void> {
     await tx.unsafe(`GRANT USAGE ON SCHEMA ${SHARD} TO ${migrator}`);
     await tx.unsafe(`GRANT SELECT, UPDATE ON ${SHARD}."publishedSchema" TO ${migrator}`);
     await tx.unsafe(`GRANT SELECT ON ${SHARD}."shardConfig" TO ${migrator}`);
-    // Converge keeps a table's copy permissions while Zero lists it here. Zero creates the list after its first full copy.
-    const [{pending}] = await tx.unsafe(`SELECT to_regclass('${CHANGES}."backfilling"') IS NOT NULL AS pending`);
-    if (!pending) return;
+    // Converge keeps a table's copy permissions while Zero lists it here. Zero creates this schema before its own.
     await tx.unsafe(`GRANT USAGE ON SCHEMA ${CHANGES} TO ${migrator}`);
     await tx.unsafe(`GRANT SELECT ON ${CHANGES}."backfilling" TO ${migrator}`);
   }).catch(/** Leave Zero to start as it is. */ error => console.error('could not open Zero to changes in place', error));

@@ -266,6 +266,11 @@ def test_a_type_only_change_moves_the_generation_at_the_next_real_commit(
 HELD = {"runs": ["run_id", "score"], "tasks": ["task_id"]}
 
 
+#: A table's row in `COPY_STATE`: a listed column, the table's age, the slot's age.
+PENDING = (True, 9, 2)
+COPIED = (False, 9, 2)
+
+
 class Catalog:
     """Postgres as converge meets it: what the publication and the login hold, and
     every statement that changed something, in order."""
@@ -277,8 +282,8 @@ class Catalog:
         self.told = HELD
         self.selects: list[tuple[str, str | None]] = []
         self.maintained: list[str] = []
-        #: The tables `UNCOPIED` finds, or None before the launcher opened that read.
-        self.uncopied: list[str] | None = []
+        #: What `COPY_STATE` says of a table, or None before that read is open.
+        self.copies: dict[str, tuple[bool, int, int | None]] | None = {}
         self.changes: list[str] = []
 
     def execute(self, statement, parameters=None):
@@ -288,10 +293,10 @@ class Catalog:
             return list(self.selects)
         if statement is zero_publication.MAINTAINED_TABLES:
             return [(table,) for table in self.maintained]
-        if statement is zero_publication.UNCOPIED:
-            assert self.uncopied is not None, "read a table the migrator cannot use"
-            asked = parameters["tables"]
-            return [(table,) for table in self.uncopied if table in asked]
+        if statement is zero_publication.COPY_STATE:
+            assert self.copies is not None, "read a table the migrator cannot use"
+            assert parameters["slots"] == "ge_display_0_", "another app's slots"
+            return [(t, *self.copies.get(t, COPIED)) for t in parameters["tables"]]
         if "FROM pg_publication_tables" in sql:
             return [(table, list(columns)) for table, columns in HELD.items()]
         if sql.startswith("SELECT 1 FROM"):
@@ -307,7 +312,7 @@ class Catalog:
         if statement is zero_publication.SHARD_OPEN:
             return self.ready
         if statement is zero_publication.COPIES_READABLE:
-            return self.uncopied is not None
+            return self.copies is not None
         return "zero_publication_revisions"
 
     def index(self, part: str) -> int:
@@ -436,10 +441,27 @@ def test_a_table_zero_is_still_copying_keeps_both_permissions() -> None:
     retry was refused (2026-12-31); a table already copied still loses them."""
     catalog = Catalog()
     lend(catalog, "runs", "tasks")
-    catalog.uncopied = ["runs"]
+    catalog.copies = {"runs": PENDING}
     done = zero_publication.converge(catalog, listing(HELD))
     assert catalog.revokes() == taken_back("tasks")
     assert "runs" in done and "tasks" not in done
+
+
+@pytest.mark.parametrize(
+    ("unread", "kept"),
+    [(10, True), (9, True), (8, False), (None, False)],
+    ids=["slot behind", "slot at the change", "slot past it", "no slot"],
+)
+def test_no_pending_column_is_proof_only_once_zero_read_the_change(
+    unread, kept
+) -> None:
+    """While Zero is down it lists nothing for a table it was just told of, so a
+    migrate run then would cut off a copy that has yet to start."""
+    catalog = Catalog()
+    lend(catalog, "runs")
+    catalog.copies = {"runs": (False, 9, unread)}
+    zero_publication.converge(catalog, listing(HELD))
+    assert catalog.revokes() == ([] if kept else taken_back("runs"))
 
 
 def test_permissions_stay_while_converge_cannot_see_zeros_copies() -> None:
@@ -447,18 +469,20 @@ def test_permissions_stay_while_converge_cannot_see_zeros_copies() -> None:
     that the copy finished."""
     catalog = Catalog()
     lend(catalog, "runs")
-    catalog.uncopied = None
+    catalog.copies = None
     done = zero_publication.converge(catalog, listing(HELD))
     assert catalog.revokes() == []
     assert "runs" in done
 
 
-@pytest.mark.parametrize("uncopied", [["tasks"], None], ids=["pending", "unreadable"])
-def test_a_table_no_longer_published_loses_both_permissions(uncopied) -> None:
+@pytest.mark.parametrize(
+    "copies", [{"tasks": PENDING}, None], ids=["pending", "unreadable"]
+)
+def test_a_table_no_longer_published_loses_both_permissions(copies) -> None:
     """Zero has no copy left to finish of a table the release takes away."""
     catalog = Catalog()
     lend(catalog, "tasks")
-    catalog.uncopied = uncopied
+    catalog.copies = copies
     zero_publication.converge(catalog, listing({"runs": HELD["runs"]}))
     maintain, columns = catalog.revokes()
     assert maintain == f'REVOKE MAINTAIN ON "tasks" FROM "{GRANTEE}"'
@@ -469,7 +493,7 @@ def test_a_second_addition_leaves_the_first_ones_copy_its_permissions() -> None:
     """Two releases close together each add a table; neither copy may be cut off."""
     catalog = Catalog()
     lend(catalog, "runs")
-    catalog.uncopied = ["runs"]
+    catalog.copies = {"runs": PENDING}
     zero_publication.converge(catalog, listing({**HELD, "new": ["id"]}))
     assert catalog.revokes() == []
     grants = [sql for sql in catalog.changes if "GRANT MAINTAIN" in sql]

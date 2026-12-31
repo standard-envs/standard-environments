@@ -45,19 +45,18 @@ grants do not allow.
    them on a table it still publishes while any of these holds:
    - Zero lists a column of the table in `"ge_display_0/cdc"."backfilling"`. Zero deletes those
      rows when the copy completes.
-   - A permanent slot of Zero's has not confirmed the transaction that last changed the table's
-     `pg_class` row, which lending does. Zero adds the rows above only when it reads the
-     announcement, so before that a missing row proves nothing.
+   - A permanent slot of Zero's, active or not, has not confirmed the transaction that last
+     changed the table's `pg_class` row, which lending does. Zero adds the rows above only when
+     it reads the announcement, so before that a missing row proves nothing.
    - Converge cannot read `backfilling`, because no launcher with this rule has started yet.
 3. **The launcher opens Zero's schema.** At each start, as the schema's owner, it turns on
    `ddlDetection` when the schema is at the version the pinned Zero writes, and off otherwise,
    because Zero's upgrade fails under this login with it on. At that version it grants the migrator
    `USAGE` on `ge_display_0`, `SELECT, UPDATE` on `publishedSchema` and `SELECT` on
-   `shardConfig`. Once Zero has created its change log it also grants `USAGE` on
-   `ge_display_0/cdc` and `SELECT` on `backfilling`, which holds table and column names. It
-   grants nothing on `changeLog`, which holds rows. These stay granted. The tables hold no user
-   data, but `publishedSchema` holds the secret Zero checks on each announced change, which
-   `update_schemas()` reads as its caller.
+   `shardConfig`, and since 2026-12-31 (STA-1347) `USAGE` on `ge_display_0/cdc` and `SELECT` on
+   its `backfilling`. It grants nothing on `changeLog` there, which holds rows. These stay
+   granted. The tables hold no user data, but `publishedSchema` holds the secret Zero checks on
+   each announced change, which `update_schemas()` reads as its caller.
 4. **Everything else copies afresh.** A removal, a schema the launcher has not opened, or a
    publication that differs from Zero's stored list moves the generation and notifies as before.
 5. **A change nobody announced copies afresh.** With detection on, Zero does not compare the

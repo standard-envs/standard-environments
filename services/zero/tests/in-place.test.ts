@@ -20,12 +20,11 @@ const PENDING_GRANTS = [
 ];
 
 /** Run openShard against a shard at one version (undefined: no shard yet), detection on or not, and return the statements that changed something. */
-async function opened(version: number | undefined, told = list(NOW), copied: ReturnType<typeof list>[] = [], on = true, pending = true): Promise<string[]> {
+async function opened(version: number | undefined, told = list(NOW), copied: ReturnType<typeof list>[] = [], on = true): Promise<string[]> {
   const changes: string[] = [];
   const answers = {
     /** Answer the catalog reads and record every change. */
     async unsafe(text: string) {
-      if (text.includes('"backfilling"') && text.startsWith('SELECT')) return [{pending}];
       if (text.includes('to_regclass')) return [{exists: version !== undefined}];
       if (text.includes('"dataVersion"')) return [{version}];
       if (text.startsWith('SELECT "ddlDetection"')) return [{on}];
@@ -53,14 +52,6 @@ test('a shard at the pinned version turns detection on and lets the migrator ann
     `GRANT SELECT ON "ge_display_0"."shardConfig" TO "${MIGRATOR}"`,
     ...PENDING_GRANTS,
   ]);
-});
-
-test('a shard whose first copy never finished still opens, without the list of pending copies', async () => {
-  // Zero creates that table only after its first copy; granting on it would undo everything else.
-  const changes = await opened(SHARD_SCHEMA_VERSION, list(NOW), [], true, false);
-  assert.ok(changes.includes('UPDATE "ge_display_0"."shardConfig" SET "ddlDetection" = true'));
-  assert.ok(changes.includes(`GRANT USAGE ON SCHEMA "ge_display_0" TO "${MIGRATOR}"`));
-  assert.deepEqual(changes.filter(change => change.includes('/cdc')), []);
 });
 
 const RESET = 'UPDATE "ge_display_0/cdc"."replicationConfig" SET "resetRequired" = true';
