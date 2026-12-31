@@ -450,6 +450,8 @@ mise run control-plane:db:rollback
 
 The rollback reapplies grants only for the runtime login, so afterwards run `grant_developer.sql`
 as the migrator once per contributor, with `developer_user` set to that contributor's database user.
+For a database with the ranked tables and builder login, reapply the
+[search job grants](main-vm.md#search-v2-build-job) before the next build.
 
 After any Cloud SQL write is accepted, freeze both databases and export the
 target before deciding a recovery direction. Do not use the rollback command

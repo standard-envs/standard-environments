@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     Dataset,
     Task,
     TaskMetadataDocument,
+    TaskSearchMcp,
     TaskSearchMetric,
     TaskTaxonomyAssignment,
 )
@@ -1405,6 +1406,28 @@ def build_task_snapshot_query() -> sa.Select[Any]:
         sa.or_(visible_to(None), community),
         community=community,
         fork=sa.literal(False),
+    )
+
+
+def zero_task_snapshot_query(task_ids: Collection[UUID]) -> sa.Select[Any]:
+    """Read a writer-selected batch of pinned or key-protected task versions."""
+    ids = uuid_array(task_ids)
+    return (
+        _task_query(
+            Task.task_id == sa.any_(ids),
+            community=sa.literal(False),
+            fork=sa.literal(False),
+            assignment_task_ids=ids,
+        )
+        .add_columns(TaskSearchMcp.names)
+        .outerjoin_from(
+            Task,
+            TaskSearchMcp,
+            sa.and_(
+                TaskSearchMcp.task_id == Task.task_id,
+                TaskSearchMcp.digest == Task.digest,
+            ),
+        )
     )
 
 

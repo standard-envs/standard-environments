@@ -125,7 +125,7 @@ async def task_run_times(
             sa.or_(TrialOutcome.no_answer.is_not(True), agent_worked_sql(Trial)),
             TrialOutcome.failure_class.is_distinct_from("system"),
             JobSubmission.purged_at.is_(None),
-            ~sa.exists().where(
+            ~sa.exists(root_job.job_id).where(
                 root_job.job_id == Trial.job_id, root_job.purged_at.is_not(None)
             ),
             # Keys are per job; a trial kept to its owner stays hidden in a shared run.

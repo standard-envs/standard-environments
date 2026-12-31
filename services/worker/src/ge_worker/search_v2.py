@@ -8,11 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from ge_api.services.search_v2_revisions import read_search_v2_revisions
-from ge_api.services.search_v2_sync import (
-    latest_compatible_search_v2_manifest,
-    search_v2_build_owed,
-)
+from ge_api.services.search_v2_sync import search_v2_build_owed
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.adapters.cloud_run_jobs import CloudRunJobs, ExecutionState
 from ge_worker.activity_heartbeat import heartbeating
@@ -32,7 +28,8 @@ class BuildHandle:
     """Temporal retains the launch result across waiter restarts."""
 
     execution: str
-    target_content_generation: int
+    # Older Temporal histories include the retired manifest generation.
+    target_content_generation: int | None = None
 
 
 @dataclass
@@ -51,33 +48,22 @@ class SearchV2Activities:
         async with heartbeating():
             try:
                 async with self.sessions() as session:
-                    revisions = await read_search_v2_revisions(session)
-                    if not await search_v2_build_owed(session, revisions=revisions):
+                    if not await search_v2_build_owed(session):
                         return None
             except Exception as exc:
                 raise ApplicationError(
                     "Search build check failed before launch", type=CHECK_FAILED
                 ) from exc
             execution = await self.jobs.run_template()
-            return BuildHandle(execution, revisions.content_generation)
+            return BuildHandle(execution)
 
     @activity.defn(name="search_v2_wait")
     async def wait(self, handle: BuildHandle, deadline: float) -> bool:
-        """Verify execution and publication, then report whether more work is owed."""
+        """After provider success, schedule another pass for outstanding projections."""
         async with heartbeating():
             await self._follow(handle.execution, deadline)
             async with self.sessions() as session:
-                row = await latest_compatible_search_v2_manifest(session)
-                if (
-                    row is None
-                    or row.content_generation < handle.target_content_generation
-                ):
-                    raise ApplicationError(
-                        "Search build did not publish the requested generation",
-                        type=BUILD_FAILED,
-                        non_retryable=True,
-                    )
-                return await search_v2_build_owed(session, row=row)
+                return await search_v2_build_owed(session)
 
     def _job(self) -> CloudRunJobs:
         """Require trusted coordinates for reads and cancellation after restart."""

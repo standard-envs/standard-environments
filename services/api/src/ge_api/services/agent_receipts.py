@@ -96,7 +96,7 @@ def _parent_job(job: Any) -> sa.ColumnElement[Any]:
         .where(
             RunGroupAttemptExecution.job_id == job.job_id,
             RunGroupAttemptExecution.attempt_number > 0,
-            ~sa.exists().where(
+            ~sa.exists(RunGroupAttemptCurrentExecution.job_id).where(
                 RunGroupAttemptCurrentExecution.job_id
                 == RunGroupAttemptExecution.predecessor_job_id
             ),
@@ -142,7 +142,7 @@ def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
         .where(
             replaces_its_ancestors(retry),
             # Rounds reach a retry only through one of its trials.
-            sa.exists().where(Trial.job_id == retry.job_id),
+            sa.exists(Trial.job_id).where(Trial.job_id == retry.job_id),
             retry_parent.c.job_id.is_not(None),
         )
         .cte("superseded_agent_jobs", recursive=True)

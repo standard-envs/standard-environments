@@ -1766,7 +1766,7 @@ latency before changing the worker count.
 
 ## Search v2 builds
 
-Find the execution name and target content generation in the control
+Find the execution name in the control
 workflow's `search_v2_build` result. For a matching `ge-run-events` entry,
 the worker commits a `search-v2:execution:<full name>` notification on
 `ge_worker_queues` before acknowledging delivery. The waiter subscribes
@@ -1774,8 +1774,8 @@ before its first GET and reads again on that notification or reconnect.
 If the event is lost, it makes a final read 28 minutes into the 30-minute
 pass. A read already in progress at the cutoff counts as that read.
 
-Check the provider outcome and the [published generation](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2)
-separately. A failed execution can leave a committed version. On workflow
+After provider success, the waiter checks for [pending work](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2).
+A failed execution can leave committed rows and unprocessed marks. On workflow
 cancellation or expiry with an unsettled execution, `search_v2_cancel`
 requests cancellation by the recorded name. Check the execution before
 assuming it stopped. A lost launch result leaves no name for cleanup.

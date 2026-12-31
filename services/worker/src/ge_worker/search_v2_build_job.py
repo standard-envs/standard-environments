@@ -1,28 +1,20 @@
-"""Publish a Search v2 index pair in a single Cloud Run task."""
+"""Write ranked search projections in one Cloud Run task."""
 
 import argparse
 import asyncio
 import logging
-from contextlib import AsyncExitStack
 
 from ge_api.db.session import dispose_engine, get_sessionmaker
-from ge_api.services.search_v2_sync import publish_and_announce
-from ge_core.adapters.factory import build_object_storage
-from ge_core.config import get_settings
+from ge_api.services.zero_search_build import build_zero_search
 
 
 async def _build() -> None:
-    """Publish the pair and commit its ready notice before closing the clients."""
-    settings = get_settings()
-    async with AsyncExitStack() as resources:
-        resources.push_async_callback(dispose_engine)
-        sessions = get_sessionmaker()
-        storage = build_object_storage(settings)
-        if hasattr(storage, "close"):
-            resources.push_async_callback(storage.close)
-        await publish_and_announce(
-            sessions, storage, settings.data_dir / "search-v2-build"
-        )
+    """Release the connection pool even when the build fails."""
+    try:
+        counts = await build_zero_search(get_sessionmaker())
+        logging.info("Ranked search writes: %s", counts)
+    finally:
+        await dispose_engine()
 
 
 def main(argv: list[str] | None = None) -> None:

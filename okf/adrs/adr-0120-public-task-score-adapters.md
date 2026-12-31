@@ -396,9 +396,11 @@ control harnesses (`nop`, `oracle`), blank model keys, and rewards outside
 `[0, 1]`. Internal GE observed runtimes delegate directly to
 `task_run_times.task_run_times(..., run_keys=...)` using each audience's run
 keys (sharing its lineage pooling and filters, with no separate `agent_name`
-filter). Full rollups evaluate current canonical publication members, tasks
-with `task_public_score_snapshots`, and tasks with direct visible internal GE
-trials (`Trial.task_id`); `--benchmark NAME` restricts evaluation and
+filter). Full rollups include current canonical publication members,
+non-superseded tasks outside current pins, tasks with public snapshots and
+tasks with qualifying internal trials. This lets a standalone fork inherit
+its family's runtime. The [ranked writer](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2)
+runs a full rollup. The CLI's `--benchmark NAME` restricts evaluation and
 stale-row pruning to that current publication and its pinned members.
 
 Multiple public snapshot revisions for the same source key
