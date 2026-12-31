@@ -12,11 +12,14 @@ from uuid import UUID, uuid4
 import pytest
 
 import ge_api.services.cli_run_artifacts as cli_run_artifacts
+from ge_api.services.cli_run_artifact_storage import store_cli_trial_artifacts
 from ge_api.services.cli_run_artifacts import (
     DatasetPublicationTarget,
     _heredoc_analysis_content,
     inventory_cli_runs,
 )
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import decode_layer_manifest
 
 
 def _catalog(root: Path, *, readiness: str = "runnable") -> Path:
@@ -2240,6 +2243,165 @@ def test_symlinked_analyze_job_reports_its_own_ref(tmp_path: Path) -> None:
     assert issue.code == "run_evidence_invalid"
     assert issue.detail == "artifact reference escapes its configured root"
     assert issue.artifact_ref == "jobs/example/analyze/run-1"
+
+
+def _link_analyze_job(jobs_root: Path, target: Path) -> str:
+    """Move the accepted analyzer job to *target* and leave a link in its place."""
+    analysis = jobs_root / "example/analyze/run-1"
+    target.parent.mkdir(parents=True)
+    analysis.rename(target)
+    analysis.symlink_to(target, target_is_directory=True)
+    return "jobs/example/analyze/run-1"
+
+
+def test_analyze_job_linked_to_its_twin_path_is_accepted(tmp_path: Path) -> None:
+    """A link to the same relative path under the twin root reads as that job."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    twin_root = tmp_path / "twin"
+    twin_job = twin_root / "example/analyze/run-1"
+    analysis_ref = _link_analyze_job(jobs_root, twin_job)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root, jobs_twin_root=twin_root)
+
+    assert inventory.issues == ()
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 3
+    assert {trial.analysis.job_ref for trial in dataset.trials} == {analysis_ref}
+    assert {trial.analysis.source_job_dir for trial in dataset.trials} == {twin_job}
+
+
+def test_source_job_linked_to_its_twin_path_is_accepted(tmp_path: Path) -> None:
+    """The twin rule covers the source job, not only its analyzer."""
+    catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
+    twin_root = tmp_path / "twin"
+    twin_job = twin_root / "example/source/run-1"
+    twin_job.parent.mkdir(parents=True)
+    source = jobs_root / "example/source/run-1"
+    source.rename(twin_job)
+    source.symlink_to(twin_job, target_is_directory=True)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root, jobs_twin_root=twin_root)
+
+    assert inventory.issues == ()
+    [dataset] = inventory.datasets
+    assert {trial.job_ref for trial in dataset.trials} == {source_ref}
+    assert {trial.source_job_dir for trial in dataset.trials} == {twin_job}
+
+
+def test_twin_link_is_refused_without_a_twin_root(tmp_path: Path) -> None:
+    """The default keeps refusing a link that leaves the jobs root."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_ref = _link_analyze_job(jobs_root, tmp_path / "twin/example/analyze/run-1")
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "artifact reference escapes its configured root"
+    assert issue.artifact_ref == analysis_ref
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "twin/other/analyze/run-1",
+        "twin/example/analyze/run-2",
+        "twin/example/analyze/run-1/nested",
+        "outside/example/analyze/run-1",
+    ],
+)
+def test_link_off_the_exact_twin_path_is_refused(tmp_path: Path, target: str) -> None:
+    """A twin root admits one path per reference, never the rest of its tree."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_ref = _link_analyze_job(jobs_root, tmp_path / target)
+
+    inventory = inventory_cli_runs(
+        catalog_root, jobs_root, jobs_twin_root=tmp_path / "twin"
+    )
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "artifact reference escapes its configured root"
+    assert issue.artifact_ref == analysis_ref
+
+
+def test_twin_path_that_links_elsewhere_is_refused(tmp_path: Path) -> None:
+    """A second link at the twin path cannot carry the reference further."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    twin_job = tmp_path / "twin/example/analyze/run-1"
+    analysis_ref = _link_analyze_job(jobs_root, twin_job)
+    elsewhere = tmp_path / "twin/scratch"
+    twin_job.rename(elsewhere)
+    twin_job.symlink_to(elsewhere, target_is_directory=True)
+
+    inventory = inventory_cli_runs(
+        catalog_root, jobs_root, jobs_twin_root=tmp_path / "twin"
+    )
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.detail == "artifact reference escapes its configured root"
+    assert issue.artifact_ref == analysis_ref
+
+
+def test_link_inside_a_twin_analyze_job_is_refused(tmp_path: Path) -> None:
+    """Reaching a job through its twin keeps the no-links-inside rule."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    twin_job = tmp_path / "twin/example/analyze/run-1"
+    analysis_ref = _link_analyze_job(jobs_root, twin_job)
+    report = twin_job / "analysis-0/artifacts/analysis.json"
+    outside = tmp_path / "outside.json"
+    report.rename(outside)
+    report.symlink_to(outside)
+
+    inventory = inventory_cli_runs(
+        catalog_root, jobs_root, jobs_twin_root=tmp_path / "twin"
+    )
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analysis job contains a symlinked evidence path"
+    assert issue.artifact_ref == analysis_ref
+
+
+async def test_twin_analyze_job_passes_the_protected_upload_checks(
+    tmp_path: Path,
+) -> None:
+    """Protected upload refuses linked parents, so a twin must arrive resolved."""
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    twin_root = tmp_path / "twin"
+    _link_analyze_job(jobs_root, twin_root / "example/analyze/run-1")
+    [dataset] = inventory_cli_runs(
+        catalog_root, jobs_root, jobs_twin_root=twin_root
+    ).datasets
+    analysis = dataset.trials[0].analysis
+    trial_name = analysis.source_trial_dir.name
+    checks = analysis.report["checks"]
+    report = {"checks": {**checks, "task_specification": checks["reward_hacking"]}}
+    storage = LocalFileStorage(tmp_path / "objects")
+
+    stored = await store_cli_trial_artifacts(
+        storage,
+        tmp_path / "cache",
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=analysis.source_job_dir,
+        source_trial_dir=analysis.source_trial_dir,
+        evidence_policy="numeric-grading-v1",
+        evidence_role="analysis",
+        agent_name=analysis.agent,
+        analysis_report=report,
+        source_analysis_report_path=analysis.source_report_path,
+        expected_analysis_report_digest=analysis.report_digest,
+        expected_trial_digest=analysis.trial_digest,
+        expected_job_digest=analysis.job_digest,
+    )
+
+    manifest = decode_layer_manifest(await storage.get_bytes(stored.snapshot_digest))
+    assert f"{trial_name}/analysis.json" in {entry.path for entry in manifest}
 
 
 def test_missing_analyzer_ref_keeps_the_source_job_ref(tmp_path: Path) -> None:
