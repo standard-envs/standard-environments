@@ -1718,6 +1718,10 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         # commits; deleting a publication cascades to its word set and chunks.
         "benchmark_search_documents",
         "benchmark_search_metrics",
+        # The Cloud Run writer owns these projections after the publication commits.
+        "benchmark_search_digests",
+        "benchmark_search_facets",
+        "benchmark_search_words",
         "campaigns",
         "cli_job_imports",
         "completed_rounds",

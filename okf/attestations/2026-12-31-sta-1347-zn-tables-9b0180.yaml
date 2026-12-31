@@ -52,3 +52,9 @@
   kind: reread
   status: pass
   method: "Read the revised search metrics sentence against both migration routes and their unfiltered old/new projections. The signed-in runtime requirement comes from the agreed writer contract. The rest of the note is outside this reread."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1347-zn-tables"
+  at: "2026-12-31T16:21:14.028358Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the source listing and Test polling families passage for test_harbor_dataset_import.py. The change classifies three writer-owned tables in the publication census test and touches no waits or concurrency checks. The rest of the note is outside this reread."
