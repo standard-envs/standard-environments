@@ -327,26 +327,43 @@ async def test_acknowledge_only_covered_marks_after_publication(
     """Leave late IDs and failed builds pending, including a lower sequence ID."""
     dataset = uuid4()
     sessions = MagicMock()
-    metrics, snapshot, ack = (MagicMock(spec=AsyncSession) for _ in range(3))
-    metrics.scalars.return_value = [2, 3]
+    rollup_read, rollup_write, snapshot, ack = (
+        MagicMock(spec=AsyncSession) for _ in range(4)
+    )
+    rollup_read.scalars.return_value = [2, 3]
     snapshot.execute.side_effect = [
         Result(),
         Result([(1, dataset), (2, dataset), (3, UUID(int=0)), (4, dataset)]),
     ]
-    first, last = MagicMock(), MagicMock()
-    first.__aenter__.return_value = metrics
-    last.__aenter__.return_value = ack
-    sessions.begin.side_effect = [first, last]
-    sessions.return_value.__aenter__.return_value = snapshot
-    refresh = AsyncMock()
-    monkeypatch.setattr(builder, "rollup_search_metrics", refresh)
+    read_ctx, snap_ctx, write_ctx, ack_ctx = (MagicMock() for _ in range(4))
+    read_ctx.__aenter__.return_value = rollup_read
+    snap_ctx.__aenter__.return_value = snapshot
+    write_ctx.__aenter__.return_value = rollup_write
+    ack_ctx.__aenter__.return_value = ack
+    sessions.side_effect = [read_ctx, snap_ctx]
+    sessions.begin.side_effect = [write_ctx, ack_ctx]
+
+    non_empty_plan = rollup.SearchMetricsRollupPlan(
+        report=rollup.SearchMetricsRollupReport(applied=False),
+        task_upserts=(),
+        stale_tasks=((uuid4(), "public"),),
+        benchmark_upserts=(),
+        stale_benchmarks=(),
+    )
+    planner = AsyncMock(return_value=non_empty_plan)
+    applier = AsyncMock()
+    monkeypatch.setattr(builder, "plan_search_metrics_rollup", planner)
+    monkeypatch.setattr(builder, "apply_search_metrics_rollup", applier)
 
     async def publish(
         _snapshot: AsyncSession, _sessions: object, changed: set[UUID], *, full: bool
     ) -> dict[str, int]:
-        """Check the transaction boundary before simulating a publication result."""
-        refresh.assert_awaited_once_with(metrics, apply=True)
-        first.__aexit__.assert_awaited_once()
+        """Check transaction boundaries before simulating a publication result."""
+        planner.assert_awaited_once_with(rollup_read)
+        read_ctx.__aexit__.assert_awaited_once()
+        applier.assert_awaited_once_with(rollup_write, non_empty_plan)
+        write_ctx.__aexit__.assert_awaited_once()
+        rollup_write.execute.assert_not_awaited()
         ack.execute.assert_not_awaited()
         assert changed == {dataset}
         if fails:
@@ -366,15 +383,71 @@ async def test_acknowledge_only_covered_marks_after_publication(
         assert sorted(ids) == [2, 3]
 
 
+async def test_build_reads_rollup_in_read_only_repeatable_read_and_skips_noop_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rollup planning runs READ ONLY; a zero-diff plan skips any write tx."""
+    sessions = MagicMock()
+    read_sessions: list[MagicMock] = []
+    write_sessions: list[MagicMock] = []
+
+    def open_read() -> MagicMock:
+        """Create a read-only session context manager recording executed SQL."""
+        sess = MagicMock(spec=AsyncSession)
+        sess.scalars.return_value = []
+        sess.execute.return_value = Result()
+        read_sessions.append(sess)
+        ctx = MagicMock()
+        ctx.__aenter__.return_value = sess
+        return ctx
+
+    def open_write() -> MagicMock:
+        """Create a write transaction context manager recording executed SQL."""
+        sess = MagicMock(spec=AsyncSession)
+        sess.scalars.return_value = []
+        sess.execute.return_value = Result()
+        write_sessions.append(sess)
+        ctx = MagicMock()
+        ctx.__aenter__.return_value = sess
+        return ctx
+
+    sessions.side_effect = open_read
+    sessions.begin.side_effect = open_write
+    monkeypatch.setattr(builder, "_publish", AsyncMock(return_value={"keyed": 0}))
+    empty_plan = rollup.SearchMetricsRollupPlan(
+        report=rollup.SearchMetricsRollupReport(applied=False),
+        task_upserts=(),
+        stale_tasks=(),
+        benchmark_upserts=(),
+        stale_benchmarks=(),
+    )
+    applier = AsyncMock()
+    monkeypatch.setattr(
+        builder, "plan_search_metrics_rollup", AsyncMock(return_value=empty_plan)
+    )
+    monkeypatch.setattr(builder, "apply_search_metrics_rollup", applier)
+
+    await builder._build(sessions, full=False)
+    assert len(read_sessions) == 2
+    assert len(write_sessions) == 0
+    applier.assert_not_awaited()
+    first_sql = str(read_sessions[0].execute.await_args_list[0].args[0])
+    assert first_sql == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+
+
 async def test_metric_reads_do_not_require_entire_trial_or_job_rows() -> None:
-    """Column grants must suffice for candidate, score and timing subqueries."""
+    """Column grants must suffice for scoped and bulk candidate/score/timing reads."""
     task = uuid4()
     session = MagicMock(spec=AsyncSession)
     session.scalars.return_value = Result()
     session.execute.return_value = Result()
     await rollup._load_scope(session, benchmark=None)
     await rollup.task_run_times(session, [task])
-    queries = [rollup.build_internal_ge_scores_query([task], "signed_in")]
+    await rollup.bulk_task_run_times(session, [task])
+    queries = [
+        rollup.build_internal_ge_scores_query([task], "signed_in"),
+        rollup.build_internal_ge_scores_query(None, "signed_in"),
+    ]
     queries.extend(call.args[0] for call in session.execute.await_args_list)
     worked = []
     for stmt in queries:
@@ -389,7 +462,7 @@ async def test_metric_reads_do_not_require_entire_trial_or_job_rows() -> None:
         ):
             assert f"SELECT * FROM {table}" not in sql
 
-    assert len(worked) == 2
+    assert len(worked) == 3
     for sql in worked:
         assert "public.trial_agent_worked.trial_id = trials.trial_id" in sql
         assert "public.trial_agent_worked.agent_worked" in sql

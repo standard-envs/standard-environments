@@ -258,9 +258,12 @@ The API ignores late `search_v2_index_ready` notices. Access notices still
 
 The job runs `python -m ge_worker.search_v2_build_job`. Its `--selftest`
 checks imports. For a manual build use `uv run ge-ingest zero-search-build`.
-Both take the same advisory lock. The builder commits a full
+Both take the same advisory lock. The builder plans a full
 [metrics rollup](../adrs/adr-0120-public-task-score-adapters.md#audience-separated-search-metrics-rollup)
-before reading marks and catalog data in a new repeatable-read snapshot.
+and reads `benchmark_search_stale` mark IDs in a `REPEATABLE READ READ ONLY`
+transaction, applies metric diffs when non-empty in a `READ COMMITTED`
+transaction, and then reads marks and catalog data in a new
+`REPEATABLE READ READ ONLY` snapshot.
 
 - Rebuild marked current publications and those missing a digest. Include
   siblings that share a task with a changed publication and repair differences
@@ -282,9 +285,12 @@ before reading marks and catalog data in a new repeatable-read snapshot.
   pins again. If a packed task is no longer among them, write nothing for that
   publication. The change that hid it left a mark after the snapshot, so the
   next build picks it up.
-- After the writes commit, delete the exact mark IDs visible both at the
-  end of the rollup and in the catalog snapshot. This includes marks from
-  the rollup itself. A lower ID can commit late and still need another pass.
+- After the writes commit, delete the exact mark IDs visible both in the
+  rollup read snapshot and in the catalog snapshot. Marks added after the
+  rollup read snapshot (including trigger marks from metric writes) remain
+  for a follow-up pass; a run with zero metric diffs skips the metric write
+  transaction and drains all covered marks. A lower ID can commit late and
+  still need another pass.
 
 ## Loading a Search v2 pair
 

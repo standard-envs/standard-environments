@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import math
+import time
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from itertools import batched
 from statistics import mean
@@ -43,10 +45,13 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.task_run_times import (
     RunTimes,
+    bulk_task_run_times,
     spread,
     task_run_times,
     trial_agent_worked,
 )
+
+logger = logging.getLogger(__name__)
 
 MetricAudience = Literal["public", "signed_in"]
 MetricSource = Literal["internal_ge", "public_leaderboard", "blended"]
@@ -67,6 +72,8 @@ _CONTROL_AGENTS: tuple[str, ...] = (NOP_AGENT, ORACLE_AGENT)
 UPSERT_BATCH_SIZE = 500
 #: Task ID chunk size for `task_run_times` and internal score batch queries.
 QUERY_TASK_BATCH_SIZE = 5000
+#: Shared advisory lock key serializing `build_zero_search` and CLI rollup `--apply`.
+ROLLUP_ADVISORY_LOCK_KEY = "zero-search-build"
 
 _TASK_DATA_COLUMNS = (
     "digest",
@@ -226,6 +233,27 @@ class SearchMetricsRollupReport:
                 a: self.task_metrics[a].as_json() for a in METRIC_AUDIENCES
             },
         }
+
+
+@dataclass(frozen=True, slots=True)
+class SearchMetricsRollupPlan:
+    """Planned metric diffs computed from one consistent read snapshot."""
+
+    report: SearchMetricsRollupReport
+    task_upserts: tuple[TaskMetricRow, ...]
+    stale_tasks: tuple[tuple[UUID, MetricAudience], ...]
+    benchmark_upserts: tuple[BenchmarkMetricRow, ...]
+    stale_benchmarks: tuple[tuple[UUID, MetricAudience], ...]
+
+    @property
+    def has_changes(self) -> bool:
+        """Whether applying this plan writes any task or benchmark metric row."""
+        return bool(
+            self.task_upserts
+            or self.stale_tasks
+            or self.benchmark_upserts
+            or self.stale_benchmarks
+        )
 
 
 def audience_run_keys(audience: MetricAudience) -> tuple[str, ...]:
@@ -525,16 +553,96 @@ def compute_benchmark_metric(
     )
 
 
+def _internal_ge_score_predicates(
+    allowed_keys: Sequence[str],
+    root_trial: Any,
+    outcome_trial: Any,
+    root_job: Any,
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """Shared audience, score-validity, purge, retry, and control-agent filters."""
+    return (
+        TrialOutcome.authoritative.is_(True),
+        TrialOutcome.outcome_class == "scored",
+        TrialOutcome.score_reward.is_not(None),
+        TrialOutcome.score_reward >= 0.0,
+        TrialOutcome.score_reward <= 1.0,
+        JobSubmission.purged_at.is_(None),
+        ~sa.exists(root_job.job_id).where(
+            root_job.job_id == root_trial.job_id,
+            root_job.purged_at.is_not(None),
+        ),
+        root_trial.owner_only.is_(False),
+        outcome_trial.owner_only.is_(False),
+        root_trial.agent_name.notin_(_CONTROL_AGENTS),
+        ~replaced_by_retry(),
+        sa.exists().where(
+            RunListKey.job_id == TrialOutcome.job_id,
+            RunListKey.key.in_(allowed_keys),
+        ),
+    )
+
+
 def build_internal_ge_scores_query(
-    task_ids: Sequence[UUID], audience: MetricAudience
+    task_ids: Sequence[UUID] | None, audience: MetricAudience
 ) -> sa.Select[Any]:
     """Select audience-scoped internal GE scored trials via `pinned_version_of`."""
     allowed_keys = list(audience_run_keys(audience))
     pinned = aliased(Task, name="pinned_task")
-    ran = run_family("ran")
     root_trial = aliased(Trial, name="root_trial")
     outcome_trial = aliased(Trial, name="outcome_trial")
     root_job = aliased(JobSubmission, name="root_job")
+    predicates = _internal_ge_score_predicates(
+        allowed_keys, root_trial, outcome_trial, root_job
+    )
+    if task_ids is None:
+        scored_trials = (
+            sa.select(
+                root_trial.task_id,
+                TrialOutcome.root_trial_id,
+                root_trial.model_provider,
+                root_trial.resolved_model_name,
+                root_trial.model_name,
+                root_trial.evaluation_config["model_name"].astext.label(
+                    "eval_config_model_name"
+                ),
+                TrialOutcome.score_reward,
+            )
+            .select_from(TrialOutcome)
+            .join(root_trial, root_trial.trial_id == TrialOutcome.root_trial_id)
+            .join(outcome_trial, outcome_trial.trial_id == TrialOutcome.trial_id)
+            .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
+            .where(*predicates)
+            .distinct()
+            .cte("scored_trials")
+            .prefix_with("MATERIALIZED")
+        )
+        ran_all = run_family("ran_all")
+        ran = (
+            sa.select(
+                ran_all.c.task_id,
+                ran_all.c.org,
+                ran_all.c.name,
+                ran_all.c.version,
+            )
+            .where(ran_all.c.task_id.in_(sa.select(scored_trials.c.task_id)))
+            .subquery("ran")
+        )
+        return (
+            sa.select(
+                pinned.task_id,
+                scored_trials.c.root_trial_id,
+                scored_trials.c.model_provider,
+                scored_trials.c.resolved_model_name,
+                scored_trials.c.model_name,
+                scored_trials.c.eval_config_model_name,
+                scored_trials.c.score_reward,
+            )
+            .select_from(scored_trials)
+            .join(ran, ran.c.task_id == scored_trials.c.task_id)
+            .join(pinned, pinned_version_of(ran.c, pinned))
+            .distinct()
+        )
+    ran = run_family("ran")
     return (
         sa.select(
             pinned.task_id,
@@ -555,24 +663,7 @@ def build_internal_ge_scores_query(
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .where(
             pinned.task_id == sa.any_(uuid_array(sorted(set(task_ids)))),
-            TrialOutcome.authoritative.is_(True),
-            TrialOutcome.outcome_class == "scored",
-            TrialOutcome.score_reward.is_not(None),
-            TrialOutcome.score_reward >= 0.0,
-            TrialOutcome.score_reward <= 1.0,
-            JobSubmission.purged_at.is_(None),
-            ~sa.exists(root_job.job_id).where(
-                root_job.job_id == root_trial.job_id,
-                root_job.purged_at.is_not(None),
-            ),
-            root_trial.owner_only.is_(False),
-            outcome_trial.owner_only.is_(False),
-            root_trial.agent_name.notin_(_CONTROL_AGENTS),
-            ~replaced_by_retry(),
-            sa.exists().where(
-                RunListKey.job_id == TrialOutcome.job_id,
-                RunListKey.key.in_(allowed_keys),
-            ),
+            *predicates,
         )
         .distinct()
     )
@@ -738,31 +829,45 @@ async def _load_scope(
 
 
 async def _load_task_public_snapshots(
-    session: AsyncSession, task_ids: Sequence[UUID]
+    session: AsyncSession,
+    task_ids: Sequence[UUID],
+    *,
+    full_catalog: bool = False,
 ) -> dict[tuple[UUID, str], PublicEvidence]:
     """Load and merge `task_public_score_snapshots` for *task_ids*."""
     if not task_ids:
         return {}
+    allowed_ids = set(task_ids)
+    base_stmt = sa.select(
+        TaskPublicScoreSnapshot.task_id,
+        TaskPublicScoreSnapshot.digest,
+        TaskPublicScoreSnapshot.benchmark,
+        TaskPublicScoreSnapshot.source_adapter,
+        TaskPublicScoreSnapshot.source_url,
+        TaskPublicScoreSnapshot.source_revision,
+        TaskPublicScoreSnapshot.imported_at,
+        TaskPublicScoreSnapshot.per_model_scores,
+        TaskPublicScoreSnapshot.typical_runtime_sec,
+    )
     grouped: dict[tuple[UUID, str], list[SnapshotEvidence]] = defaultdict(list)
-    for chunk in batched(sorted(set(task_ids)), QUERY_TASK_BATCH_SIZE):
-        rows = (
-            await session.execute(
-                sa.select(
-                    TaskPublicScoreSnapshot.task_id,
-                    TaskPublicScoreSnapshot.digest,
-                    TaskPublicScoreSnapshot.benchmark,
-                    TaskPublicScoreSnapshot.source_adapter,
-                    TaskPublicScoreSnapshot.source_url,
-                    TaskPublicScoreSnapshot.source_revision,
-                    TaskPublicScoreSnapshot.imported_at,
-                    TaskPublicScoreSnapshot.per_model_scores,
-                    TaskPublicScoreSnapshot.typical_runtime_sec,
-                ).where(
-                    TaskPublicScoreSnapshot.task_id == sa.any_(uuid_array(list(chunk)))
+    if full_catalog:
+        row_batches = [(await session.execute(base_stmt)).all()]
+    else:
+        row_batches = [
+            (
+                await session.execute(
+                    base_stmt.where(
+                        TaskPublicScoreSnapshot.task_id
+                        == sa.any_(uuid_array(list(chunk)))
+                    )
                 )
-            )
-        ).all()
+            ).all()
+            for chunk in batched(sorted(allowed_ids), QUERY_TASK_BATCH_SIZE)
+        ]
+    for rows in row_batches:
         for row in rows:
+            if row.task_id not in allowed_ids:
+                continue
             grouped[(row.task_id, row.digest)].append(
                 SnapshotEvidence(
                     (row.benchmark, row.source_adapter, row.source_url),
@@ -813,19 +918,38 @@ async def _load_benchmark_public_snapshots(
 
 
 async def _load_internal_scores(
-    session: AsyncSession, task_ids: Sequence[UUID], audience: MetricAudience
+    session: AsyncSession,
+    task_ids: Sequence[UUID],
+    audience: MetricAudience,
+    *,
+    full_catalog: bool = False,
 ) -> dict[UUID, dict[str, float]]:
     """Aggregate audience-visible internal GE scored trials per `(task_id, model)`."""
     if not task_ids:
         return {}
+    allowed_ids = set(task_ids)
     by_task_model: dict[UUID, dict[str, list[float]]] = defaultdict(
         lambda: defaultdict(list)
     )
-    for chunk in batched(sorted(set(task_ids)), QUERY_TASK_BATCH_SIZE):
-        rows = (
-            await session.execute(build_internal_ge_scores_query(list(chunk), audience))
-        ).all()
+    if full_catalog:
+        row_batches = [
+            (
+                await session.execute(build_internal_ge_scores_query(None, audience))
+            ).all()
+        ]
+    else:
+        row_batches = [
+            (
+                await session.execute(
+                    build_internal_ge_scores_query(list(chunk), audience)
+                )
+            ).all()
+            for chunk in batched(sorted(allowed_ids), QUERY_TASK_BATCH_SIZE)
+        ]
+    for rows in row_batches:
         for row in rows:
+            if row.task_id not in allowed_ids:
+                continue
             model_key = resolve_trial_model_key(
                 resolved_model_name=row.resolved_model_name,
                 model_name=row.model_name,
@@ -844,12 +968,18 @@ async def _load_internal_scores(
 
 
 async def _load_internal_runtimes(
-    session: AsyncSession, task_ids: Sequence[UUID], audience: MetricAudience
+    session: AsyncSession,
+    task_ids: Sequence[UUID],
+    audience: MetricAudience,
+    *,
+    full_catalog: bool = False,
 ) -> dict[UUID, RunTimes]:
-    """Load audience-scoped observed runtimes via `task_run_times` in batches."""
+    """Load audience-scoped observed runtimes in one bulk pass or scoped batches."""
     if not task_ids:
         return {}
     keys = audience_run_keys(audience)
+    if full_catalog:
+        return await bulk_task_run_times(session, task_ids, run_keys=keys)
     merged: dict[UUID, RunTimes] = {}
     for chunk in batched(sorted(set(task_ids)), QUERY_TASK_BATCH_SIZE):
         merged.update(await task_run_times(session, list(chunk), run_keys=keys))
@@ -908,29 +1038,42 @@ def _tally_diff[RowT: (TaskMetricRow, BenchmarkMetricRow)](
     return to_upsert, stale_keys
 
 
-async def rollup_search_metrics(
-    session: AsyncSession, *, apply: bool = False, benchmark: str | None = None
-) -> SearchMetricsRollupReport:
-    """Recompute audience-separated task and benchmark search metrics idempotently."""
-    report = SearchMetricsRollupReport(applied=apply, benchmark=benchmark)
+async def plan_search_metrics_rollup(
+    session: AsyncSession, *, benchmark: str | None = None
+) -> SearchMetricsRollupPlan:
+    """Read catalog evidence and compute metric diffs without writing rows."""
+    t0 = time.monotonic()
+    full_catalog = benchmark is None
+    report = SearchMetricsRollupReport(applied=False, benchmark=benchmark)
     dataset_ids, members_by_dataset, task_digests = await _load_scope(
         session, benchmark=benchmark
     )
+    scope_s = time.monotonic() - t0
     ordered_task_ids = sorted(task_digests)
     empty_public = PublicEvidence(model_scores={}, typical_runtime_sec=None)
 
-    task_public = await _load_task_public_snapshots(session, ordered_task_ids)
+    t_pub = time.monotonic()
+    task_public = await _load_task_public_snapshots(
+        session, ordered_task_ids, full_catalog=full_catalog
+    )
     benchmark_public = await _load_benchmark_public_snapshots(session, dataset_ids)
+    public_snap_s = time.monotonic() - t_pub
 
     task_rows: list[TaskMetricRow] = []
     benchmark_rows: list[BenchmarkMetricRow] = []
+    scores_s = 0.0
+    runtimes_s = 0.0
     for audience in METRIC_AUDIENCES:
+        t_scores = time.monotonic()
         internal_scores = await _load_internal_scores(
-            session, ordered_task_ids, audience
+            session, ordered_task_ids, audience, full_catalog=full_catalog
         )
+        scores_s += time.monotonic() - t_scores
+        t_runtimes = time.monotonic()
         internal_runtimes = await _load_internal_runtimes(
-            session, ordered_task_ids, audience
+            session, ordered_task_ids, audience, full_catalog=full_catalog
         )
+        runtimes_s += time.monotonic() - t_runtimes
         computed_tasks: dict[tuple[UUID, str], TaskMetricComputation] = {}
         for task_id in ordered_task_ids:
             digest = task_digests[task_id]
@@ -964,6 +1107,7 @@ async def rollup_search_metrics(
             if bench_row is not None:
                 benchmark_rows.append(bench_row)
 
+    t_existing = time.monotonic()
     existing_tasks = await _load_existing_metrics(
         session,
         TaskSearchMetric,
@@ -978,21 +1122,63 @@ async def rollup_search_metrics(
         _BENCHMARK_DATA_COLUMNS,
         dataset_ids if benchmark is not None else None,
     )
+    existing_s = time.monotonic() - t_existing
     task_upserts, stale_tasks = _tally_diff(
         task_rows, existing_tasks, report.task_metrics
     )
     benchmark_upserts, stale_benchmarks = _tally_diff(
         benchmark_rows, existing_benchmarks, report.benchmark_metrics
     )
-    if not apply:
-        return report
+    logger.info(
+        "Search metrics rollup plan: scope=%.3fs snapshots=%.3fs scores=%.3fs "
+        "runtimes=%.3fs existing=%.3fs total=%.3fs datasets=%d tasks=%d "
+        "diffs=(task_upserts=%d stale_tasks=%d bench_upserts=%d stale_bench=%d)",
+        scope_s,
+        public_snap_s,
+        scores_s,
+        runtimes_s,
+        existing_s,
+        time.monotonic() - t0,
+        len(dataset_ids),
+        len(ordered_task_ids),
+        len(task_upserts),
+        len(stale_tasks),
+        len(benchmark_upserts),
+        len(stale_benchmarks),
+    )
+    return SearchMetricsRollupPlan(
+        report=report,
+        task_upserts=tuple(task_upserts),
+        stale_tasks=tuple(stale_tasks),
+        benchmark_upserts=tuple(benchmark_upserts),
+        stale_benchmarks=tuple(stale_benchmarks),
+    )
 
-    for task_batch in batched(task_upserts, UPSERT_BATCH_SIZE):
+
+async def apply_search_metrics_rollup(
+    session: AsyncSession, plan: SearchMetricsRollupPlan
+) -> SearchMetricsRollupReport:
+    """Apply planned task and benchmark metric upserts and deletes in batches."""
+    for task_batch in batched(plan.task_upserts, UPSERT_BATCH_SIZE):
         await session.execute(build_task_metrics_upsert(list(task_batch)))
-    for stale_task_batch in batched(stale_tasks, UPSERT_BATCH_SIZE):
+    for stale_task_batch in batched(plan.stale_tasks, UPSERT_BATCH_SIZE):
         await session.execute(build_task_metrics_delete(list(stale_task_batch)))
-    for bench_batch in batched(benchmark_upserts, UPSERT_BATCH_SIZE):
+    for bench_batch in batched(plan.benchmark_upserts, UPSERT_BATCH_SIZE):
         await session.execute(build_benchmark_metrics_upsert(list(bench_batch)))
-    for stale_bench_batch in batched(stale_benchmarks, UPSERT_BATCH_SIZE):
+    for stale_bench_batch in batched(plan.stale_benchmarks, UPSERT_BATCH_SIZE):
         await session.execute(build_benchmark_metrics_delete(list(stale_bench_batch)))
-    return report
+    return replace(plan.report, applied=True)
+
+
+async def rollup_search_metrics(
+    session: AsyncSession, *, apply: bool = False, benchmark: str | None = None
+) -> SearchMetricsRollupReport:
+    """Recompute audience-separated task and benchmark search metrics idempotently."""
+    if apply:
+        # Serialize CLI `--apply` with `build_zero_search`'s decoupled plan/apply.
+        lock = sa.func.hashtext(ROLLUP_ADVISORY_LOCK_KEY)
+        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(lock)))
+    plan = await plan_search_metrics_rollup(session, benchmark=benchmark)
+    if not apply:
+        return plan.report
+    return await apply_search_metrics_rollup(session, plan)

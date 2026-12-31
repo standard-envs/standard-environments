@@ -4,10 +4,13 @@ signed-in account sees, pooled across each task's versions and forks."""
 from __future__ import annotations
 
 from datetime import timedelta
-from uuid import UUID
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import FINISHED, _group, _trial
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     CustomBenchmark,
@@ -15,8 +18,14 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services.run_list_rows import store_runs
+from ge_api.services.run_visibility import account_run_keys, audience_keys
 from ge_api.services.score_projection import project_family
-from ge_api.services.task_run_times import spread
+from ge_api.services.task_run_times import (
+    RunTimes,
+    build_bulk_task_run_times_query,
+    bulk_task_run_times,
+    spread,
+)
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
 )
@@ -82,3 +91,63 @@ def test_spread_interpolates_as_postgres_does() -> None:
     """`percentile_cont` takes the value a fraction of the way between neighbours."""
     assert spread([100.0, 200.0, 300.0]) == (200.0, 280.0)
     assert spread([42.0]) == (42.0, 42.0)
+
+
+def test_build_bulk_task_run_times_query_structure_and_audience_keys() -> None:
+    """Bulk runtime SQL starts from visible trials with audience & root bounds."""
+    pub_sql = str(
+        build_bulk_task_run_times_query(audience_keys(None)).compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    si_sql = str(
+        build_bulk_task_run_times_query(account_run_keys()).compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "'audience:public'" in pub_sql
+    assert "'audience:signed_in'" not in pub_sql
+    assert "'bench:open'" not in pub_sql
+    for key in ("'audience:public'", "'audience:signed_in'", "'bench:open'"):
+        assert key in si_sql
+    for sql in (pub_sql, si_sql):
+        assert "visible_trials AS MATERIALIZED" in sql
+        assert "ran_tasks AS MATERIALIZED" in sql
+        assert "lineage_times AS MATERIALIZED" in sql
+        assert "lineage_members" in sql
+        assert "forked_from_digest IS NULL OR NOT (EXISTS" in sql
+        assert "trial_agent_worked" in sql
+        assert "trials.owner_only IS false" in sql
+        assert "harbor_payload" not in sql
+        assert "n_output_tokens" not in sql
+
+
+async def test_bulk_task_run_times_filters_ids_and_prefers_agent_timing() -> None:
+    """Bulk decode filters to requested IDs, prefers agent over wall, handles empty."""
+    kept_agent, kept_wall, skipped_id, zero_id = (uuid4() for _ in range(4))
+    rows = [
+        (kept_agent, "org", "a", 3, 12.5, 20.0, 3, 50.0, 70.0),
+        (kept_wall, "org", "b", 0, None, None, 2, 45.0, 60.0),
+        (skipped_id, "org", "c", 1, 9.0, 9.0, 1, 15.0, 15.0),
+        (zero_id, "org", "d", 0, None, None, 0, None, None),
+    ]
+    result = SimpleNamespace(tuples=lambda: rows)
+    session = SimpleNamespace(execute=AsyncMock(return_value=result))
+
+    # Empty task_ids or empty run_keys short-circuits without querying.
+    assert await bulk_task_run_times(session, []) == {}  # type: ignore[arg-type]
+    assert await bulk_task_run_times(session, [kept_agent], run_keys=()) == {}  # type: ignore[arg-type]
+    session.execute.assert_not_awaited()
+
+    filtered = await bulk_task_run_times(
+        session,  # type: ignore[arg-type]
+        [kept_agent, kept_wall, zero_id],
+        run_keys=audience_keys(None),
+    )
+    assert filtered == {
+        kept_agent: RunTimes(3, 12.5, 20.0, "agent", "org/a"),
+        kept_wall: RunTimes(2, 45.0, 60.0, "whole_trial", "org/b"),
+    }
+
+    unfiltered = await bulk_task_run_times(session, run_keys=account_run_keys())  # type: ignore[arg-type]
+    assert set(unfiltered) == {kept_agent, kept_wall, skipped_id}

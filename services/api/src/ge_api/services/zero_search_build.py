@@ -1,5 +1,7 @@
 """Build ranked Zero projections from a consistent catalog snapshot."""
 
+import logging
+import time
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import replace
@@ -19,7 +21,9 @@ from ge_api.db.tables import BenchmarkSearchWord as Word
 from ge_api.db.tables import TaskSearchKeyed as Keyed
 from ge_api.services.search_metrics_rollup import (
     QUERY_TASK_BATCH_SIZE,
-    rollup_search_metrics,
+    ROLLUP_ADVISORY_LOCK_KEY,
+    apply_search_metrics_rollup,
+    plan_search_metrics_rollup,
     standalone_versions,
 )
 from ge_api.services.search_v2_projection import (
@@ -44,6 +48,7 @@ type Sessions = async_sessionmaker[AsyncSession]
 
 #: One benchmark's lock, which `benchmark_search_withdraw_narrow` takes too.
 LOCK_PREFIX = "zero-search:"
+logger = logging.getLogger(__name__)
 
 
 def _targets(
@@ -294,12 +299,23 @@ async def _publish(
 
 
 async def _build(sessions: Sessions, *, full: bool) -> dict[str, int]:
-    """Commit metric changes first, retaining marks for runs the rollup missed."""
-    async with sessions.begin() as rollup:
-        await rollup.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-        await rollup_search_metrics(rollup, apply=True)
-        covered = set(await rollup.scalars(sa.select(Stale.mark_id)))
+    """Plan metrics read-only, apply diffs read-committed, then publish projections."""
+    t0 = time.monotonic()
+    async with sessions() as rollup_read:
+        await rollup_read.execute(
+            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        )
+        plan = await plan_search_metrics_rollup(rollup_read)
+        covered = set(await rollup_read.scalars(sa.select(Stale.mark_id)))
+    rollup_read_s = time.monotonic() - t0
 
+    t1 = time.monotonic()
+    if plan.has_changes:
+        async with sessions.begin() as rollup_write:
+            await apply_search_metrics_rollup(rollup_write, plan)
+    rollup_write_s = time.monotonic() - t1
+
+    t2 = time.monotonic()
     async with sessions() as snapshot:
         await snapshot.execute(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -312,12 +328,28 @@ async def _build(sessions: Sessions, *, full: bool) -> dict[str, int]:
         # UUID zero asks for keyed tasks, which are refreshed on every build.
         changed = set(marks.values()) - {UUID(int=0)}
         counts = await _publish(snapshot, sessions, changed, full=full)
+    publish_s = time.monotonic() - t2
 
     # IDs can commit out of order. A late lower ID still needs its own pass.
-    if processed := covered.intersection(marks):
+    t3 = time.monotonic()
+    processed = covered.intersection(marks)
+    if processed:
         async with sessions.begin() as writer:
             ids = sa.literal(list(processed), sa.ARRAY(sa.BigInteger))
             await writer.execute(sa.delete(Stale).where(Stale.mark_id == sa.any_(ids)))
+    ack_s = time.monotonic() - t3
+    logger.info(
+        "Zero search build complete: rollup_read=%.3fs rollup_write=%.3fs "
+        "(applied=%s) publish=%.3fs ack=%.3fs marks=%d/%d counts=%s",
+        rollup_read_s,
+        rollup_write_s,
+        plan.has_changes,
+        publish_s,
+        ack_s,
+        len(processed),
+        len(marks),
+        counts,
+    )
     return counts
 
 
@@ -325,7 +357,7 @@ async def build_zero_search(
     sessions: Sessions, *, full: bool = False
 ) -> dict[str, int]:
     """Serialize CLI and Cloud Run writers without locking catalog inputs."""
-    lock = sa.func.hashtext("zero-search-build")
+    lock = sa.func.hashtext(ROLLUP_ADVISORY_LOCK_KEY)
     async with sessions.kw["bind"].connect() as connection:
         await connection.execute(sa.select(sa.func.pg_advisory_lock(lock)))
         try:

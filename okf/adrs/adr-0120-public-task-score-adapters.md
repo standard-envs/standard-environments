@@ -393,15 +393,22 @@ scoped to each audience's run keys, match pinned task versions through
 non-authoritative or non-`scored` outcomes, purged grading or root jobs,
 `owner_only` root or outcome trials, retried attempts (`replaced_by_retry`),
 control harnesses (`nop`, `oracle`), blank model keys, and rewards outside
-`[0, 1]`. Internal GE observed runtimes delegate directly to
-`task_run_times.task_run_times(..., run_keys=...)` using each audience's run
-keys (sharing its lineage pooling and filters, with no separate `agent_name`
-filter). Full rollups include current canonical publication members,
-non-superseded tasks outside current pins, tasks with public snapshots and
-tasks with qualifying internal trials. This lets a standalone fork inherit
-its family's runtime. The [ranked writer](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2)
-runs a full rollup. The CLI's `--benchmark NAME` restricts evaluation and
-stale-row pruning to that current publication and its pinned members.
+`[0, 1]`. Internal GE observed runtimes delegate to
+`task_run_times.bulk_task_run_times(..., run_keys=...)` for full rollups
+(`benchmark is None`, paired with single-query reads of
+`task_public_score_snapshots` and `build_internal_ge_scores_query(None, ...)`
+filtered to candidate task IDs in Python) and to
+`task_run_times.task_run_times(..., run_keys=...)` for `--benchmark NAME`
+scoped runs, using each audience's run keys (sharing lineage pooling and
+filters, with no separate `agent_name` filter). Full rollups include current
+canonical publication members, non-superseded tasks outside current pins,
+tasks with public snapshots and tasks with qualifying internal trials. This
+lets a standalone fork inherit its family's runtime. The
+[ranked writer](../architectures/catalog-search-index.md#publishing-and-refreshing-search-v2)
+splits `plan_search_metrics_rollup` (`REPEATABLE READ READ ONLY`) from
+`apply_search_metrics_rollup` (`READ COMMITTED`, skipped when the plan has no
+diffs). The CLI's `--benchmark NAME` restricts evaluation and stale-row
+pruning to that current publication and its pinned members.
 
 Multiple public snapshot revisions for the same source key
 (`(benchmark, source_adapter, source_url)` for tasks, `(source_adapter,
@@ -432,7 +439,9 @@ total_task_count >= 0.5`; full-benchmark total snapshots require only
 `model_count >= 2`.
 
 Run `ge-ingest search-metrics rollup [--apply | --dry-run] [--benchmark
-NAME]` (default `--dry-run`) to inspect or write changes. Upserts guard
+NAME]` (default `--dry-run`) to inspect or write changes; `--apply` takes
+`pg_advisory_xact_lock(hashtext('zero-search-build'))` to serialize with the
+ranked writer's decoupled plan/apply pass. Upserts guard
 no-op writes with `ON CONFLICT (...) DO UPDATE ... WHERE (...) IS DISTINCT
 FROM (...)` so unchanged rollups leave `updated_at` and
 `search_v2_revisions.content_generation` unchanged. Stale rows whose evidence
