@@ -122,7 +122,7 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     ):
         assert steps[name]["run"].strip() == guard
         assert steps[name]["env"]["GH_TOKEN"] == "${{ github.token }}"
-    auth = steps["google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"]
+    auth = steps["google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77"]
     assert auth["with"] == {
         "workload_identity_provider": "${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}",
         "service_account": "${{ env.GCP_MIGRATOR_SERVICE_ACCOUNT }}",
@@ -141,7 +141,7 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     assert names.index(
         "Require main's migrations and successful CI before authentication"
     ) < names.index(
-        "google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"
+        "google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77"
     )
 
 
@@ -1330,7 +1330,7 @@ def test_migrate_hosted_checkout_and_assembly_match_build_contract() -> None:
     }
     reader = steps["Authorize checkout of the selected hosted revision"]
     assert reader["uses"] == (
-        "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+        "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e"
     )
     assert reader["with"]["app-id"] == "${{ vars.HOSTED_READER_APP_ID }}"
     assert reader["with"]["private-key"] == "${{ secrets.HOSTED_READER_PRIVATE_KEY }}"
@@ -1385,7 +1385,7 @@ def test_migrate_zero_publication_steps_gate_on_hosted_commit_and_precede_db() -
             "Require main's migrations and successful CI before authentication"
         )
         < names.index(
-            "google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"
+            "google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77"
         )
         < names.index("Start the migrator proxy")
         < names.index("Upgrade and verify the database")

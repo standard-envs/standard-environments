@@ -19,7 +19,7 @@
     "astro": "7.5.2",
     "linkedom": "0.18.15",
     "typescript": "6.0.3",
-    "wrangler": "4.176.1"
+    "wrangler": "4.176.2"
   },
   "pnpm": {
     "overrides": {
@@ -29,7 +29,8 @@
       "gaxios@^7": "7.1.4",
       "undici@^7": "7.30.1",
       "undici@^8": "8.12.3",
-      "uuid": "11.1.1"
+      "uuid": "11.1.1",
+      "ws": "8.23.4"
     }
   },
   "type": "module",

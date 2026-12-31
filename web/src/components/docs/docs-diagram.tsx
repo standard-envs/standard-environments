@@ -11,12 +11,12 @@ function diagramRuntime(): Promise<DiagramRuntime> {
   runtime ??= Promise.all([import("mermaid"), import("dompurify")]).then(/** Configure the loaded renderer and sanitizer. */ ([module, sanitizer]) => {
     const mermaid = module.default;
     mermaid.initialize({
-      startOnLoad: false, securityLevel: "strict", htmlLabels: false,
+      startOnLoad: false, securityLevel: "strict",
       suppressErrorRendering: true, maxTextSize: 20_000, maxEdges: 200,
       theme: "base", fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Inter, sans-serif",
       themeVariables: { background: "#ffffff", primaryColor: "#f6f8fa", primaryBorderColor: "#d5dbe1", primaryTextColor: "#10151b", secondaryColor: "#f6f8fa", tertiaryColor: "#ffffff", lineColor: "#7a8590", fontSize: "14px" },
-      flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 32, padding: 12 },
-      secure: ["secure", "securityLevel", "htmlLabels", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "themeVariables", "fontFamily", "flowchart"],
+      flowchart: { nodeSpacing: 28, rankSpacing: 32, padding: 12 },
+      secure: ["secure", "securityLevel", "imageLabels", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "themeVariables", "fontFamily", "flowchart"],
     });
     return { mermaid, purify: sanitizer.default };
   }).catch(/** Allow a later diagram to retry a failed runtime load. */ (error: unknown) => {

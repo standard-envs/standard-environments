@@ -162,20 +162,33 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("ramp-up/pnpm-lock.yaml", "zod", "4.6.6", True),
         ("ramp-up/pnpm-lock.yaml", "@xmldom/xmldom", "0.9.12", True),
         ("ramp-up/pnpm-lock.yaml", "katex", "0.18.2", True),
-        ("ramp-up/pnpm-lock.yaml", "minimatch", "11.0.8", True),
+        ("ramp-up/pnpm-lock.yaml", "minimatch", "11.0.25", True),
         ("ramp-up/pnpm-lock.yaml", "parse5", "8.1.1", False),
         ("landing/pnpm-lock.yaml", "css-what", "8.1.0", True),
         ("landing/pnpm-lock.yaml", "domutils", "4.1.0", True),
-        ("web/pnpm-lock.yaml", "es-toolkit", "1.53.1", False),
         ("ramp-up/pnpm-lock.yaml", "es-toolkit", "1.53.1", False),
         ("motion/pnpm-lock.yaml", "postcss-selector-parser", "7.1.8", False),
         ("landing/pnpm-lock.yaml", "uuid", "11.1.1", True),
         ("web/pnpm-lock.yaml", "uuid", "11.1.1", True),
         ("services/zero/package-lock.json", "uuid", "11.1.1", True),
-        ("landing/pnpm-lock.yaml", "ws", "8.23.0", False),
-        ("motion/pnpm-lock.yaml", "ws", "8.23.0", False),
-        ("web/pnpm-lock.yaml", "ws", "8.23.0", False),
-        ("services/zero/package-lock.json", "ws", "8.23.0", False),
+        # Dependabot 2026-12-31: okf/research/dependabot-2026-12-31.md.
+        ("landing/pnpm-lock.yaml", "ws", "8.23.4", True),
+        ("motion/pnpm-lock.yaml", "ws", "8.23.4", True),
+        ("web/pnpm-lock.yaml", "ws", "8.23.4", False),
+        ("services/zero/package-lock.json", "ws", "8.23.4", False),
+        ("web/pnpm-lock.yaml", "js-yaml", "4.3.3", False),
+        ("motion/pnpm-lock.yaml", "js-yaml", "4.3.3", False),
+        ("scripts/polling_guard/parser/pnpm-lock.yaml", "js-yaml", "4.3.3", False),
+        ("web/pnpm-lock.yaml", "@grpc/grpc-js", "1.14.6", False),
+        ("landing/pnpm-lock.yaml", "@grpc/grpc-js", "1.14.6", False),
+        *(
+            (lock, "@isaacs/nonrecursive-glob-match", "1.1.11", False)
+            for lock in (
+                "web/pnpm-lock.yaml",
+                "ramp-up/pnpm-lock.yaml",
+                "scripts/polling_guard/parser/pnpm-lock.yaml",
+            )
+        ),
         ("web/pnpm-lock.yaml", "systeminformation", "5.33.16", False),
         ("services/zero/package-lock.json", "systeminformation", "5.33.16", False),
         ("motion/pnpm-lock.yaml", "terser", "5.51.3", False),
@@ -211,7 +224,7 @@ MAJOR_FLOORS = {
     # 7.1.4 drops rimraf, which locked vulnerable glob 10 and minimatch 9.
     "gaxios": {7: Version("7.1.4"), 8: Version("8.0.0")},
     # No open advisory covers minimatch 3.x; its row keeps the copy ESLint locks.
-    "minimatch": {3: Version("3.1.5"), 11: Version("11.0.8")},
+    "minimatch": {3: Version("3.1.5"), 11: Version("11.0.25")},
     "semver": {6: Version("6.3.2"), 7: Version("7.8.6")},
 }
 LOCK_MAJORS = {

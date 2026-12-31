@@ -91,7 +91,8 @@ with `{ slug, blockId }`. The default `DocsTableExtension` returns `null` with n
 suggestion renderers omit the callback.
 
 Mermaid diagrams render locally into sanitized SVG images, in a white theme set at
-initialization that a diagram's own directives cannot change. Configuration
+initialization that a diagram's own directives cannot change. Mermaid 13 always draws
+labels as SVG text, and the sanitizer drops any `foreignObject`. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
 remain supported. Plain diagram labels, including round and diamond nodes, and
 descriptions, sequence messages and notes, and supported state and pie labels may

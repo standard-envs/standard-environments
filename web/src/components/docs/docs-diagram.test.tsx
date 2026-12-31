@@ -13,9 +13,9 @@ beforeEach(/** Reset the renderer and blob URL stubs. */ () => {
 });
 
 describe("documentation diagrams", /** Cover rendering, safety and cleanup. */ () => {
-  it("uses strict local rendering with HTML labels and automatic document scanning disabled", /** Check strict Mermaid initialization and SVG metadata. */ async () => {
+  it("uses strict local rendering with automatic document scanning disabled", /** Check strict Mermaid initialization and SVG metadata. */ async () => {
     const result = await renderDocsDiagram("flowchart LR\n  A --> B", "diagram-security");
-    expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({ securityLevel: "strict", htmlLabels: false, startOnLoad: false, suppressErrorRendering: true }));
+    expect(mermaid.initialize).toHaveBeenCalledWith(expect.objectContaining({ securityLevel: "strict", startOnLoad: false, suppressErrorRendering: true }));
     expect(result).toMatchObject({ title: "Evaluation loop", description: "Evaluation loop. A task leads to a run and then evaluation.", width: 500, height: 200 });
   });
 
@@ -59,7 +59,7 @@ describe("documentation diagrams", /** Cover rendering, safety and cleanup. */ (
 
   it("renders ordinary Mermaid colors while rejecting CSS escape obfuscation before rendering", /** Check safe colors survive and escaped resources are rejected. */ async () => {
     const actual = await vi.importActual<typeof import("mermaid")>("mermaid");
-    actual.default.initialize({ securityLevel: "strict", htmlLabels: false, startOnLoad: false, flowchart: { htmlLabels: false } });
+    actual.default.initialize({ securityLevel: "strict", startOnLoad: false });
     const nativeBBox = Object.getOwnPropertyDescriptor(SVGElement.prototype, "getBBox");
     const nativeTextLength = Object.getOwnPropertyDescriptor(SVGElement.prototype, "getComputedTextLength");
     Object.defineProperty(SVGElement.prototype, "getComputedTextLength", { configurable: true, value: /** Supply text measurement missing in jsdom. */ () => 100 });
@@ -67,9 +67,9 @@ describe("documentation diagrams", /** Cover rendering, safety and cleanup. */ (
     mermaid.render.mockImplementation(actual.default.render);
     try {
       const result = await renderDocsDiagram("flowchart LR\nA[Styled]-->B[Classed]\nstyle A fill:red\nclassDef highlighted fill:blue\nclass B highlighted\nlinkStyle 0 stroke:green", "diagram-safe-colors");
-      expect(result.svg).toMatch(/fill:\s*red/);
-      expect(result.svg).toMatch(/fill:\s*blue/);
-      expect(result.svg).toMatch(/stroke:\s*green/);
+      expect(result.svg).toMatch(/<rect[^>]*fill="red"/);
+      expect(result.svg).toMatch(/<rect[^>]*fill="blue"/);
+      expect(result.svg).toMatch(/<path[^>]*stroke="green"/);
       const calls = mermaid.render.mock.calls.length;
       for (const directive of ["style A fill:ur\\6c(test)", "classDef x fill:ur\\6c(test)", "linkStyle 0 stroke:ur\\6c(test)"]) {
         await expect(renderDocsDiagram(`flowchart LR\nA-->B\n${directive}`, "diagram-escaped-css")).rejects.toThrow("text and shapes");

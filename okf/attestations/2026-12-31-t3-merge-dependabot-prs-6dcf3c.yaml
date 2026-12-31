@@ -1,0 +1,126 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:24.891126Z"
+  kind: reread
+  status: pass
+  method: "Re-read the editor, media and Mermaid passages and the BlockNote pin sentence against docs-editor-image.ts, docs-editor-schema.ts, docs-diagram.tsx, web/package.json and the npm release dates, and rendered three diagrams in Chrome. The rest of each note was not read."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:24.891126Z"
+  kind: reread
+  status: pass
+  method: "Re-read the editor, media and Mermaid passages and the BlockNote pin sentence against docs-editor-image.ts, docs-editor-schema.ts, docs-diagram.tsx, web/package.json and the npm release dates, and rendered three diagrams in Chrome. The rest of each note was not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:24.891126Z"
+  kind: reread
+  status: pass
+  method: "Re-read the editor, media and Mermaid passages and the BlockNote pin sentence against docs-editor-image.ts, docs-editor-schema.ts, docs-diagram.tsx, web/package.json and the npm release dates, and rendered three diagrams in Chrome. The rest of each note was not read."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:26.892296Z"
+  kind: reread
+  status: pass
+  method: "Read the pnpm release-age exception and floor-row steps against the changed pnpm-workspace.yaml files and test_aikido_dependency_floors.py. The rest was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/architectures/live-events.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/research/package-updates-2026-12-28.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:36:28.825166Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only dependency manifests, locks and three Zero test imports changed. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:37:59.939364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only two action pins, landing's wrangler and motion's ws override moved. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:37:59.939364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only two action pins, landing's wrangler and motion's ws override moved. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:37:59.939364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only two action pins, landing's wrangler and motion's ws override moved. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:37:59.939364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only two action pins, landing's wrangler and motion's ws override moved. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:37:59.939364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only two action pins, landing's wrangler and motion's ws override moved. Searched each note for the moved package names; did not re-read the notes or check their other claims."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/merge-dependabot-prs"
+  at: "2026-12-31T08:37:59.939364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Only two action pins, landing's wrangler and motion's ws override moved. Searched each note for the moved package names; did not re-read the notes or check their other claims."
