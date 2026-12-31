@@ -77,6 +77,17 @@ test('trial_keys replicates the two columns a trial is read through', /** Pin th
   assert.deepEqual(committed.tables.find((entry: {table: string}) => entry.table === 'trial_keys')?.columns, ['key', 'trial_id']);
 });
 
+test('trial seat scores publish sanitized parts and pending markers, not raw grades', /** Pin the seat-score allowlist. */ () => {
+  const columns = /** Find a table's published columns. */ (name: string) => committed.tables.find((entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('trial_seat_score_parts'), [
+    'grade_job_id', 'grade_purged', 'grade_trial_id', 'part', 'payload', 'root_job_id', 'root_purged',
+    'root_trial_id', 'subject_job_id', 'subject_purged', 'subject_trial_id',
+  ]);
+  assert.deepEqual(columns('trial_seat_score_pending'), ['ask_id', 'job_id', 'scope']);
+  assert.equal(columns('trial_seat_grade_reports'), undefined);
+  assert.equal(columns('trial_seat_grades'), undefined);
+});
+
 test('run_group_keys replicates the two columns a group is read through, and the asks stay out', /** Pin the group key allowlist. */ () => {
   const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
   assert.deepEqual(columns('run_group_keys'), ['group_id', 'key']);

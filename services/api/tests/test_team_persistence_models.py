@@ -573,13 +573,30 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
 
 
 def test_the_efforts_migration_installs_the_ask_the_run_list_registers() -> None:
-    """Its frozen trigger text is what the registry's own entry builds."""
+    """The original ask and added capture together cover the registered columns."""
     table, seeds, columns = next(
         ask for ask in run_list_rows.ASK_TABLES if ask[0] == "trial_team_members"
     )
     module = _load_migration(_EFFORTS_MIGRATION)
-    built = run_list_rows.ask_sql(table, run_list_rows.ask_key(table), seeds, columns)
+    original = tuple(column for column in columns if column != "activity_state")
+    built = run_list_rows.ask_sql(table, run_list_rows.ask_key(table), seeds, original)
     assert (module.FUNCTION, *module.TRIGGERS) == built
+    capture = _load_migration(
+        _MIGRATION.with_name("20261231_trial_seat_score_parts.py")
+    )
+    source = next(source for source in capture.SOURCES if source[0] == table)
+    assert source == (table, run_list_rows.ask_key(table), seeds, columns)
+
+
+def test_run_list_asks_watch_seat_score_inputs() -> None:
+    """Seat activity and grade changes ask the same lineage to refresh."""
+    watched = {
+        table: set(columns) for table, _seeds, columns in run_list_rows.ASK_TABLES
+    }
+    assert "activity_state" in watched["trial_team_members"]
+    assert "grade_status" in watched["trials"]
+    assert {"contract_version", "status"} <= watched["trial_seat_grade_reports"]
+    assert {"score", "grader_not_used"} <= watched["trial_seat_grades"]
 
 
 def test_the_binding_migration_matches_the_orm_and_scans_without_a_lock(

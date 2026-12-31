@@ -291,6 +291,7 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "evaluation_config_unrecorded",
             "exception_type",
             "finished_at",
+            "grade_status",
             "harbor_payload",
             "job_id",
             "n_output_tokens",
@@ -304,7 +305,17 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "trial_team_members",
         _TRIAL_JOBS.format(trial="{r}.trial_id"),
-        ("observed_reasoning", "planned_cli", "planned_reasoning"),
+        ("activity_state", "observed_reasoning", "planned_cli", "planned_reasoning"),
+    ),
+    (
+        "trial_seat_grade_reports",
+        _TRIAL_JOBS.format(trial="{r}.grade_trial_id"),
+        ("contract_version", "status"),
+    ),
+    (
+        "trial_seat_grades",
+        _TRIAL_JOBS.format(trial="{r}.grade_trial_id"),
+        ("score", "grader_not_used"),
     ),
     (
         "trial_outcomes",

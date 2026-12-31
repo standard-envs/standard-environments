@@ -49,6 +49,7 @@ sources:
   - resource: "infra/control-plane/dev/zero.tf"
   - resource: "scripts/zero_runtime_inputs.py"
 covers:
+  - "services/api/migrations/versions/20261231_trial_seat_score_parts.py"
   - "services/api/src/ge_api/db/zero_publication.py"
   - "services/api/migrations/versions/20261203_plugin_source_displays.py"
   - "services/api/src/ge_api/db/tables/zero_publication.py"
@@ -859,6 +860,15 @@ the field parses with it absent and `effortLabel` (`web/src/lib/effort-label.ts`
 for a REST read. The effort backfill marks every stored page and board that shows a default effort
 (`mark_default_effort_pages`), the owner's rebuild writes the level, and the public listing's
 `leaderboard` part, rebuilt by `refresh_listed` after it, follows.
+
+## Trial seat-score storage
+
+The seat-score migration creates `trial_seat_score_parts` for root activity, a counted
+grade overlay and regrade-to-root links, and `trial_seat_score_pending` for scoped
+source-change markers. Zero publishes these tables and their key relationships; raw
+seat-grade reports and rows remain outside the publication. The tables are created empty;
+this migration adds no named query, projection writer or score display. A later writer
+must rebuild affected roots and acknowledge markers before a reader uses the parts.
 
 ## Leaderboard filters
 

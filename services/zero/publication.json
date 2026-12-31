@@ -1124,6 +1124,30 @@
       ]
     },
     {
+      "table": "trial_seat_score_parts",
+      "columns": [
+        "grade_job_id",
+        "grade_purged",
+        "grade_trial_id",
+        "part",
+        "payload",
+        "root_job_id",
+        "root_purged",
+        "root_trial_id",
+        "subject_job_id",
+        "subject_purged",
+        "subject_trial_id"
+      ]
+    },
+    {
+      "table": "trial_seat_score_pending",
+      "columns": [
+        "ask_id",
+        "job_id",
+        "scope"
+      ]
+    },
+    {
       "table": "user_credentials",
       "columns": [
         "admin_credential_id",
