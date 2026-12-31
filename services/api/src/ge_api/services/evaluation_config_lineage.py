@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobSubmission,
     JobTeamSeat,
+    PluginRunGatewayRoute,
     Trial,
     TrialTeamMember,
     UserCredential,
@@ -49,6 +50,7 @@ from ge_core.models.load_settings import LOAD_SETTINGS, published_load_settings
 from ge_core.models.market import CredentialSource
 from ge_core.models.sampling import SAMPLING_FIELDS
 from ge_core.models.start_env import JUDGE_ENV_PREFIX
+from ge_core.run_plugins import seat_role
 
 # Proxy agents bind the credential to their gateway route. Judges and direct
 # agents bind it to the job. Use the same evidence on ingestion and backfill.
@@ -220,6 +222,65 @@ def _granted_models(seats: Sequence[JobTeamSeat], judges: set[str]) -> dict[str,
     return models
 
 
+def _package_granted_models(
+    launch: Mapping[str, Any],
+    grading: Mapping[str, Any] | None,
+    judges: set[str],
+    routes: Mapping[str, tuple[UUID | None, str]],
+) -> dict[str, str]:
+    """Prove the launcher exposes only reviewed selectors and scoped seat routes."""
+    from ge_api.services.jobs import start_sh_judge_env
+
+    for selected in (launch, grading):
+        if selected is None:
+            continue
+        env = selected.get("env") or {}
+        if not isinstance(env, Mapping):
+            return {}
+        if any(
+            not isinstance(name, str)
+            or not isinstance(entry, Mapping)
+            or set(entry) != {"value"}
+            or not isinstance(entry["value"], str)
+            for name, entry in env.items()
+        ):
+            return {}
+        selectors = start_sh_judge_env(selected, {})
+        if any(
+            value["value"]
+            and (
+                name.startswith(JUDGE_ENV_PREFIX)
+                or selectors.get(name) != value["value"]
+            )
+            for name, value in env.items()
+        ):
+            return {}
+    grants = launch.get("gateway_seats") or {}
+    if not isinstance(grants, Mapping):
+        return {}
+    models = {}
+    for name, grant in grants.items():
+        if not isinstance(name, str) or not isinstance(grant, Mapping):
+            return {}
+        binding = grant.get("binding")
+        if not isinstance(binding, Mapping) or binding.get("route") != "byok":
+            return {}
+        model, key = binding.get("model"), grant.get("credential_id")
+        if not isinstance(model, str) or not model or not isinstance(key, str):
+            return {}
+        try:
+            credential_id = UUID(key)
+        except ValueError:
+            return {}
+        if str(credential_id) in judges or routes.get(seat_role(name)) != (
+            credential_id,
+            model,
+        ):
+            return {}
+        models[name] = model
+    return models
+
+
 async def team_scoring(
     session: AsyncSession,
     agent_jobs: Mapping[UUID, UUID],
@@ -251,7 +312,7 @@ async def team_scoring(
         .where(JobSubmission.job_id.in_(ids))
     )
     launches = {}
-    judges = {}
+    judges: dict[UUID, set[str]] = {}
     separate = {}
     for job_id, orchestration, config, judge_id, in_place in rows.all():
         # External imports copy config.json from disk, including any launcher claim.
@@ -259,24 +320,42 @@ async def team_scoring(
             continue
         separate[job_id] = not in_place
         if judge_id is not None:
-            judges[job_id] = str(judge_id)
+            judges.setdefault(job_id, set()).add(str(judge_id))
         if (launch := package_launch(config)) is not None:
             launches[job_id] = launch
     funding = await package_credential_sources(session, launches)
+    routes: dict[UUID, dict[str, tuple[UUID | None, str]]] = {}
+    if package_jobs := set(agent_jobs.values()) & launches.keys():
+        route_rows = await session.execute(
+            sa.select(
+                PluginRunGatewayRoute.run_id,
+                PluginRunGatewayRoute.role,
+                PluginRunGatewayRoute.credential_id,
+                PluginRunGatewayRoute.cli_model,
+            ).where(PluginRunGatewayRoute.run_id.in_(package_jobs))
+        )
+        for job_id, role, credential_id, model in route_rows.all():
+            routes.setdefault(job_id, {})[role] = (credential_id, model)
     evidence = {}
     for job, agent in agent_jobs.items():
         if agent not in separate or job not in separate:
             continue
         pair = {job, agent}
-        judge_ids = {judges[key] for key in pair if key in judges}
-        # A package can use its own logins even when it also has gateway seats.
+        judge_ids = set().union(*(judges.get(key, set()) for key in pair))
         hosted = pair.isdisjoint(launches)
+        package = launches.get(agent)
+        if package is not None and separate[job]:
+            models = _package_granted_models(
+                package, launches.get(job), judge_ids, routes.get(agent, {})
+            )
+        elif hosted and separate[job]:
+            models = _granted_models(seats.get(agent, ()), judge_ids)
+        else:
+            models = {}
         evidence[job] = TeamScoring(
             package_source=funding.get(agent),
             selectors=start_sh_judge_env(launches.get(job), {}),
-            public_models=_granted_models(seats.get(agent, ()), judge_ids)
-            if hosted and separate[job]
-            else {},
+            public_models=models,
         )
     return evidence
 

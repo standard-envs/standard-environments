@@ -3269,11 +3269,15 @@ A visible grade without proof appears separately for other readers. Both the API
 Zero omit individual trials from configuration and import totals. See [stored run rows](run-submission.md).
 
 Dataset boards (including creator views), live published benchmarks and campaigns require
-`judge.team_public` for teams. Both jobs must be hosted without `start.sh`. The current
-grade must run separately, even if it replaces an in-place grade. Frozen grants must match the names and exact models
+`judge.team_public` for teams. The current grade must run separately, even if it replaces
+an in-place grade. Frozen grants must match the names and exact models
 of every non-scripted seat, with at least one such seat and no extra grants.
 The server accepts `byok` bindings and validated single-model proxy routes. No seat may
 use either judge's login. The judge checks must prove isolation and any required funding.
+For a `start.sh` team, the agent job's saved BYOK grants must match their frozen gateway
+routes by seat, credential and exact model. The agent and grading launch envs take no
+saved credentials; their nonempty values must match reviewed judge selectors, and
+`JUDGE_ENV_*` values must be empty. An imported launch cannot prove these grants.
 
 The flag belongs to the grade. Round identity, judge grouping and API output omit it.
 The public scoring query, Runs grade summaries and backfill recognize recorded seats,
@@ -3281,10 +3285,12 @@ The public scoring query, Runs grade summaries and backfill recognize recorded s
 explicit seats in the result or a step. A result seat needs a nonblank name and an object
 value. For a repeated valid step name the last record wins.
 
-Backfill revisits team setups missing the flag. It keeps an existing lineup and requires
+Backfill revisits team setups missing the flag and separately graded package setups with
+a false flag and nonempty gateway grants. It keeps an existing lineup and requires
 proof for the same digest. It can replace an old single-agent setup when the retained
 evidence establishes a lineup. If reconstruction fails, including a regrade missing its
-source job, it keeps the stored team trial's setup and writes false.
+source job, it keeps the stored team trial's setup and writes false. An unchanged package
+record is not written again.
 
 The package agent must name a Python `module:Class` in `import_path` or, when absent, `name`.
 It takes no model override or nonempty agent kwargs. A custom environment must also name

@@ -40,7 +40,10 @@ test("renderLlmsTxt lists setup once and renders public guide entries dynamicall
   assert.ok(text.includes("The catalog lists 306 open benchmarks (as of the latest site build)."));
   assert.match(text, /Use My benchmarks to create a private suite/);
   assert.match(text, /Package teams launched with start[.]sh count on private custom benchmarks/);
-  assert.match(text, /Dataset boards, live published benchmarks, and campaigns require hosted teams/);
+  assert.match(text, /Dataset boards, live published benchmarks, and campaigns require model-locked seat grants and a separate grader/);
+  assert.match(text, /Package teams also need matching gateway routes, no saved launcher logins, and no nonempty launcher values outside reviewed judge selectors/);
+  assert.match(text, /Neither the original nor replacement judge may share a seat's login/);
+  assert.doesNotMatch(text, /Package teams do not rank there/);
   assert.doesNotMatch(text, /Author tasks in the browser/);
   assert.ok(text.includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
   assert.ok(text.includes("[Blog](https://standardenvs.com/blog/)"));

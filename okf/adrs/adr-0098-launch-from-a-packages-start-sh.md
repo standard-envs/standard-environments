@@ -293,11 +293,13 @@ A private custom benchmark counts one net reward per eligible lineup trial for b
 package and hosted teams ([STA-1946](https://linear.app/standard-environments/issue/STA-1946)).
 Any login can count, even when the launcher grades the run or shares the judge's login.
 
-Teams launched by `start.sh` do not rank on dataset boards, live published benchmarks
-or campaigns. Even with gateway seats and a separate regrade, the launcher can use
-another login. Those boards require a hosted team with model-locked seat grants and
-a separate grader. See [team scoring](../architectures/run-outcome-classification.md#team-scoring)
-for the checks from [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
+Teams launched by `start.sh` can rank on dataset boards, live published benchmarks
+and campaigns when every non-scripted seat has a matching, model-locked gateway route
+and the current grade runs separately. Neither judge's login may match a seat grant.
+The agent and grading launches must contain no saved launcher credentials, and their
+nonempty plain values must be reviewed judge selectors; `JUDGE_ENV_*` values must be
+empty. See [team scoring](../architectures/run-outcome-classification.md#team-scoring)
+for the remaining checks from [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
 
 What the launcher leaves behind is what any team run leaves: the same files, in the same
 places, read by the same code (`team_evidence.py`). Only the writer differs, since the

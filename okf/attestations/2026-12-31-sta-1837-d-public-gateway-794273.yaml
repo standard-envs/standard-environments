@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1837-d"
+  at: "2026-12-31T14:35:35.667849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the summary decision and searched for package admission; no package scoring rule is stated. Deployment and input loading were not verified."
+  details: "The llms summary describes package-team public admission; generation is unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1837-d"
+  at: "2026-12-31T14:35:42.452686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the llms.txt generation paragraph and searched landing references; this edit changes summary text, not deployment. The rest of the runbook was not read."
+  details: "The llms summary describes package-team public admission."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-d"
+  at: "2026-12-31T14:35:49.291453Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for package scoring and read the package-launch guide paragraph; the Runs scoring copy changes, not launcher authoring. The rest of the note was not read."
+  details: "The Runs guide describes gateway-locked package-team public admission."

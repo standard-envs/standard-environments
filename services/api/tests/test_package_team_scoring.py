@@ -123,6 +123,13 @@ async def _project(
             "gateway-empty": agent_key,
             "gateway-selectors": agent_key,
             "gateway-invalid-selector": agent_key,
+            "gateway-missing-route": agent_key,
+            "gateway-wrong-route-model": agent_key,
+            "gateway-wrong-route-key": agent_key,
+            "regrade-gateway-clean": agent_key,
+            "gateway-extra-judge": agent_key,
+            "regrade-gateway-extra-judge": agent_key,
+            "gateway-empty-judge-env": agent_key,
             "regrade-gateway-plain": agent_key,
             "regrade-gateway-in-place-source": agent_key,
             "gateway": judge,
@@ -153,6 +160,8 @@ async def _project(
         launch["start_sh"]["env"]["HF_TOKEN"] = {"credential": str(launcher_proxy)}
     if case == "gateway-judge-env":
         launch["start_sh"]["env"]["JUDGE_ENV_SETTING"] = {"value": "setting"}
+    if case == "gateway-empty-judge-env":
+        launch["start_sh"]["env"]["JUDGE_ENV_SETTING"] = {"value": ""}
     if case in ("gateway-selectors", "gateway-invalid-selector", "gateway-plain"):
         launch["start_sh"]["env"].update(TOLD)
         provider = CredentialProvider.ANTHROPIC
@@ -266,8 +275,26 @@ async def _project(
     async def read(stmt: Any, params: Any = None) -> Any:
         """Serve one job's rows and both judge bindings for a replacement."""
         sql = str(stmt)
-        if "job_submissions.orchestration" in sql and "evaluation_credentials" in sql:
+        if "plugin_run_gateway_routes" in sql:
+            grant = launch.get("start_sh", {}).get("gateway_seats", {}).get("lead")
+            if grant is None or case == "gateway-missing-route":
+                return Rows([])
             return Rows(
+                [
+                    (
+                        source_id,
+                        "seat/lead",
+                        uuid4()
+                        if case == "gateway-wrong-route-key"
+                        else UUID(grant["credential_id"]),
+                        "wrong"
+                        if case == "gateway-wrong-route-model"
+                        else grant["binding"]["model"],
+                    )
+                ]
+            )
+        if "job_submissions.orchestration" in sql and "evaluation_credentials" in sql:
+            rows = [
                 (
                     key,
                     orchestration,
@@ -276,7 +303,10 @@ async def _project(
                     in_place and key == source_id,
                 )
                 for key in {source_id, job_id}
-            )
+            ]
+            if case.endswith("extra-judge"):
+                rows.append((source_id, orchestration, launch, agent_key, in_place))
+            return Rows(rows)
         if sql.startswith("SELECT evaluation_credentials.credential_id"):
             return SimpleNamespace(
                 tuples=lambda: SimpleNamespace(one_or_none=lambda: None)
@@ -485,24 +515,42 @@ async def test_unrestricted_launch_keeps_private_team_score(
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+async def test_gateway_locked_package_is_public_when_separately_graded(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A package with only model-locked seats can earn public admission."""
+    row = await _project(
+        monkeypatch, path, "gateway-clean", model="anthropic/claude-haiku-5-5"
+    )
+    assert row["evaluation_config"]["judge"]["team_public"] is True
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
 @pytest.mark.parametrize(
     ("case", "public"),
     [
-        ("gateway-clean", False),
+        ("gateway-clean", True),
         ("gateway-task-token", False),
         ("gateway", False),
         ("regrade-gateway-original", False),
         ("regrade-gateway-new", False),
         ("gateway-mismatch", False),
         ("gateway-in-place", False),
-        ("regrade-gateway-in-place-source", False),
+        ("regrade-gateway-in-place-source", True),
         ("gateway-raw", False),
         ("gateway-judge-env", False),
         ("gateway-plain", False),
-        ("gateway-empty", False),
-        ("gateway-selectors", False),
+        ("gateway-empty", True),
+        ("gateway-selectors", True),
         ("gateway-invalid-selector", False),
         ("regrade-gateway-plain", False),
+        ("gateway-missing-route", False),
+        ("gateway-wrong-route-model", False),
+        ("gateway-wrong-route-key", False),
+        ("regrade-gateway-clean", True),
+        ("gateway-extra-judge", False),
+        ("regrade-gateway-extra-judge", False),
+        ("gateway-empty-judge-env", True),
         ("platform-proxy", True),
         ("platform-shared", False),
         ("platform-missing", False),
@@ -511,7 +559,7 @@ async def test_unrestricted_launch_keeps_private_team_score(
 async def test_public_team_requires_exact_grants_and_independent_grade(
     monkeypatch: pytest.MonkeyPatch, path: str, case: str, public: bool
 ) -> None:
-    """Public grades require a hosted team with isolated, model-locked seats."""
+    """Public grades require isolated, model-locked seats."""
     model = (
         "claude-haiku-5-5"
         if case.startswith("platform")
