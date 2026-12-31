@@ -22,7 +22,12 @@ from test_team_ingest_and_rubrics import (
 )
 
 from ge_api.db.tables import Trial
-from ge_api.services import replacement_failure, results
+from ge_api.services import (
+    owned_run_deletion,
+    replacement_failure,
+    results,
+    soft_refusal_backfill,
+)
 from ge_api.services.cli_evidence_policy import numeric_rewards
 from ge_api.services.cli_run_artifact_storage import historical_aggregate_payload
 from ge_api.services.evaluation_config_lineage import RunTeam
@@ -281,6 +286,74 @@ async def test_a_replacement_failed_later_loses_its_seat_scores(
     assert session.reports[failed]["status"] == "unavailable"
     assert session.seats == {kept: _STORED}
     assert session.reports[kept] == _REPORT
+
+
+async def test_a_repaired_refusal_has_no_seat_scores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal's 0 replaces the grade that scored the seats, and no other grade."""
+    kept, refused = uuid4(), uuid4()
+    session = _Session()
+    for trial_id in (kept, refused):
+        await _ingest(session, trial_id, _GRADE)
+    trial = Trial(trial_id=refused, harbor_payload=_team_payload(trial_id=refused))
+    for name, value in (
+        ("scalar", AsyncMock(side_effect=[trial, "model"])),
+        ("scalars", AsyncMock(return_value=[])),
+        ("flush", AsyncMock()),
+        ("add", lambda _row: None),
+    ):
+        monkeypatch.setattr(session, name, value, raising=False)
+    for name in ("_locked_submissions", "patch_payload", "backfill_evaluation_configs"):
+        monkeypatch.setattr(soft_refusal_backfill, name, AsyncMock())
+    error = soft_refusal_backfill.AgentSafetyRefusalError("refused")
+    assert await soft_refusal_backfill._repair(
+        cast(AsyncSession, session), refused, error
+    )
+    assert session.reports == {kept: _REPORT}
+    assert session.seats == {kept: _STORED}
+
+
+async def test_deleting_a_run_deletes_its_seat_grades_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The deleted run's own trials lose their seats; another run's grade stays."""
+    gone, kept = uuid4(), uuid4()
+    trials = {gone: uuid4(), kept: uuid4()}
+    reports = set(trials.values())
+
+    async def execute(stmt: Any) -> None:
+        """Apply a seat-report delete to the trials of the job that it names."""
+        table = getattr(getattr(stmt, "table", None), "name", "")
+        if isinstance(stmt, sa.Delete) and table == "trial_seat_grade_reports":
+            [job_id] = stmt.compile().params.values()
+            reports.discard(trials[job_id])
+
+    session = AsyncMock(execute=execute, add=lambda _row: None)
+    session.scalars.return_value = []
+    job = SimpleNamespace(
+        job_id=gone,
+        environment="docker",
+        status=SimpleNamespace(value="succeeded"),
+        purged_at=None,
+    )
+    for name, value in (
+        ("lock_job_identities", set()),
+        ("preview_job_ids", [gone]),
+        ("_consume_preview", SimpleNamespace(job_ids=[gone])),
+        ("_eligible", [job]),
+        ("_children_first", [gone]),
+        ("_purge_bucket", 0),
+        ("_purge_local", 0),
+        ("delete_job_displays", None),
+        ("_record_outcome", None),
+    ):
+        monkeypatch.setattr(owned_run_deletion, name, AsyncMock(return_value=value))
+    done = await owned_run_deletion.delete_owned_runs(
+        session, "owner", "token", live_relay_store=AsyncMock(), data_root=tmp_path
+    )
+    assert done["deleted_job_ids"] == [gone]
+    assert reports == {trials[kept]}
 
 
 async def test_a_seats_use_is_stored_beside_its_lifecycle() -> None:
