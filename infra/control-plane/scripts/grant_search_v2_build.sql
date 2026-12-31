@@ -20,8 +20,10 @@ TO :"builder_user";
 GRANT SELECT (job_id, purged_at, retry_of_job_id, retry_of_trial_id, status)
     ON public.job_submissions TO :"builder_user";
 GRANT SELECT (trial_id, job_id, task_id, agent_name, owner_only, model_provider,
-    resolved_model_name, model_name, evaluation_config, n_output_tokens, harbor_payload)
+    resolved_model_name, model_name, evaluation_config)
     ON public.trials TO :"builder_user";
+REVOKE SELECT (harbor_payload, n_output_tokens) ON public.trials FROM :"builder_user";
+GRANT SELECT ON public.trial_agent_worked TO :"builder_user";
 GRANT SELECT (trial_id, job_id, root_trial_id, task_org, task_name, score_reward,
     authoritative, outcome_class, no_answer, failure_class)
     ON public.trial_outcomes TO :"builder_user";

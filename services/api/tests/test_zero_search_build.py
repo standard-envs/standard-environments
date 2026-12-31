@@ -20,6 +20,7 @@ from ge_api.services.zero_search_codec import (
     unpack_hits,
     unpack_ordinals,
 )
+from ge_api.testing import API_ROOT
 from ge_core.models.task import TaskVisibility
 
 
@@ -288,11 +289,37 @@ async def test_metric_reads_do_not_require_entire_trial_or_job_rows() -> None:
     await rollup.task_run_times(session, [task])
     queries = [rollup.build_internal_ge_scores_query([task], "signed_in")]
     queries.extend(call.args[0] for call in session.execute.await_args_list)
+    worked = []
     for stmt in queries:
         sql = " ".join(str(stmt).split())
+        if "trial_outcomes.outcome_class !=" in sql:
+            worked.append(sql)
+        assert "harbor_payload" not in sql and "n_output_tokens" not in sql
         for table in (
             "job_submissions",
             "trials",
             "run_group_attempt_current_executions",
         ):
             assert f"SELECT * FROM {table}" not in sql
+
+    assert len(worked) == 2
+    for sql in worked:
+        assert "public.trial_agent_worked.trial_id = trials.trial_id" in sql
+        assert "public.trial_agent_worked.agent_worked" in sql
+
+
+def test_builder_grants_exclude_raw_trial_results() -> None:
+    """Builder grants expose the work flag and revoke old raw trial reads."""
+    script = (
+        API_ROOT.parents[1] / "infra/control-plane/scripts/grant_search_v2_build.sql"
+    )
+    sql = " ".join(script.read_text().split())
+    revoke = (
+        "REVOKE SELECT (harbor_payload, n_output_tokens) "
+        'ON public.trials FROM :"builder_user";'
+    )
+    assert revoke in sql
+    remaining = sql.replace(revoke, "")
+    assert "harbor_payload" not in remaining and "n_output_tokens" not in remaining
+    assert "GRANT SELECT ON public.trials TO" not in remaining
+    assert 'GRANT SELECT ON public.trial_agent_worked TO :"builder_user";' in remaining

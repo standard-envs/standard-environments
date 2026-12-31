@@ -1880,14 +1880,17 @@ authorize a needed image build; no VM process receives the publication private k
 
 ## Search v2 build job
 
-After Terraform creates the builder login and the ranked tables exist, run
+After Terraform creates the builder login and migrations install the ranked
+tables and `trial_agent_worked` view, run
 `infra/control-plane/scripts/grant_search_v2_build.sql` with psql
 as the migrator on the application database. Set the psql variables
 `database_name` and `builder_user` from the control-plane outputs
 `database_name` and `search_v2_builder_database_user` respectively.
 Reapply it for existing logins when switching from the manifest writer.
-The script grants metric and projection writes, stale mark processing
-and revision updates. It revokes manifest insertion and grants `MAINTAIN`
+The script grants read access to the view and revokes direct reads of
+`trials.harbor_payload` and `trials.n_output_tokens`. It grants metric and
+projection writes, stale mark processing and revision updates.
+It revokes manifest insertion and grants `MAINTAIN`
 for the metric triggers' lock on `search_v2_index_versions`.
 
 Before Zero publication, run `uv run ge-ingest zero-search-build --full`

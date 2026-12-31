@@ -41,8 +41,12 @@ from ge_api.services.run_visibility import (
     pinned_version_of,
     run_family,
 )
-from ge_api.services.task_run_times import RunTimes, spread, task_run_times
-from ge_api.services.trial_policy import agent_worked_sql
+from ge_api.services.task_run_times import (
+    RunTimes,
+    spread,
+    task_run_times,
+    trial_agent_worked,
+)
 
 MetricAudience = Literal["public", "signed_in"]
 MetricSource = Literal["internal_ge", "public_leaderboard", "blended"]
@@ -711,7 +715,7 @@ async def _load_scope(
                     TrialOutcome.outcome_class != "void",
                     sa.or_(
                         TrialOutcome.outcome_class == "scored",
-                        agent_worked_sql(Trial),
+                        trial_agent_worked(),
                     ),
                     JobSubmission.purged_at.is_(None),
                     ~sa.exists(root_job.job_id).where(
