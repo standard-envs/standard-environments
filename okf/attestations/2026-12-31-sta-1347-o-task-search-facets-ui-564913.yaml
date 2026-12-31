@@ -94,3 +94,33 @@
   kind: reread
   status: pass
   method: "Compared the Task Search and contextual guide passages with buildOptions, SignedInResults, docsRouteTarget, DocsDock, the pending reveal observer and the page target. Did not reread unrelated sections."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T12:33:09.659087Z"
+  kind: reread
+  status: pass
+  method: "Checked the ranked paging, withdrawal and guide passages against both route components, the benchmark seed and target, useRankedDisplay, RankedResults, useRankedSearchPages and the Zero ranked hooks. Did not reread unrelated sections."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T12:33:09.659087Z"
+  kind: reread
+  status: pass
+  method: "Checked the ranked paging, withdrawal and guide passages against both route components, the benchmark seed and target, useRankedDisplay, RankedResults, useRankedSearchPages and the Zero ranked hooks. Did not reread unrelated sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T12:33:09.659087Z"
+  kind: reread
+  status: pass
+  method: "Checked the ranked paging, withdrawal and guide passages against both route components, the benchmark seed and target, useRankedDisplay, RankedResults, useRankedSearchPages and the Zero ranked hooks. Did not reread unrelated sections."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T12:34:26.721439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched zero-display-sync.md links, ranked, withdrawn, /benchmarks/tasks, Task Search, search-v2, both Load more labels, useRankedDisplay and RankedResults. Did not reread the complete campaign or comparison notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1347-o-task-search-facets-ui"
+  at: "2026-12-31T12:34:26.721439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched zero-display-sync.md links, ranked, withdrawn, /benchmarks/tasks, Task Search, search-v2, both Load more labels, useRankedDisplay and RankedResults. Did not reread the complete campaign or comparison notes."

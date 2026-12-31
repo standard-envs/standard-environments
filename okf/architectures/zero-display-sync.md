@@ -897,8 +897,8 @@ Ungraded.
 
 ## Ranked search display
 
-The signed-in display hooks in `web/src/data/search-v2-zero.ts` take one page of
-[ranked hits](catalog-search-index.md) and keep the server order.
+The signed-in display hooks in `web/src/data/search-v2-zero.ts` take the loaded
+[ranked hits](catalog-search-index.md#ranked-paging-and-withdrawals) in server order.
 When using `useZeroRankedBenchmarks`, pass `omitDisplayMetrics: true` to
 `searchBenchmarks` to skip the [API summary lookup](catalog-search-index.md#ranked-http-search).
 Under [ADR-0124](../adrs/adr-0124-every-page-reads-from-zero.md), the server

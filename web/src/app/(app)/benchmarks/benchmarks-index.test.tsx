@@ -1095,6 +1095,35 @@ describe("BenchmarksPage Search v2", () => {
     expect(screen.getByText("1 benchmarks found")).toBeInTheDocument();
   });
 
+  it("holds the ranked Library pager through Zero hydration and honors withdrawals offline", /** Hide a withdrawn publication after disconnect. */ async () => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(AGENCY_BENCH, APEX_AGENTS));
+    const first = { dataset_id: AGENCY_BENCH.id, matching_task_count: 1, visible_member_count: 14, reason: { kind: "member" as const } };
+    const second = { ...first, dataset_id: APEX_AGENTS.id };
+    const page = { total: 3, facets: {}, revision };
+    vi.spyOn(searchV2Api, "searchBenchmarks")
+      .mockResolvedValueOnce({ ...page, items: [first], next_cursor: "more" })
+      .mockResolvedValueOnce({ ...page, items: [second], next_cursor: "last" });
+    zeroReplica.rankedBenchmarks = /** Wait on the larger read. */ (_, hits) =>
+      hits.length === 1 ? { status: "live", items: [first] } : { status: "pending", items: [] };
+    const view = renderPage();
+    const more = await screen.findByRole("button", { name: "Load more benchmarks" });
+    await userEvent.setup().click(more);
+    expect(await screen.findByText("loading…")).toBeVisible();
+    expect(more).toHaveFocus();
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    zeroReplica.rankedBenchmarks = /** Withdraw the first publication. */ () => ({ status: "withdrawn", items: [second] });
+    view.rerender(<BenchmarksPage />);
+    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeVisible();
+    expect(more).toHaveFocus();
+    zeroReplica.rankedBenchmarks = undefined;
+    view.rerender(<BenchmarksPage />);
+    expect(screen.queryByRole("heading", { name: "Agency Bench" })).toBeNull();
+    expect(screen.queryByText("3 benchmarks found")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeVisible();
+  });
+
   it("sends omitDisplayMetrics only when signed in with a connected unrevoked Zero client and refetches metrics on disconnect", async () => {
     window.history.replaceState(null, "", "/benchmarks?q=finance");
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));

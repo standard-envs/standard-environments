@@ -3,7 +3,6 @@
 import { BenchmarkSections } from "@/components/benchmark-sections";
 import { ResultLine } from "@/components/result-line";
 import { SearchFacetFilterBar, TaskSearchResultCard } from "@/components/search";
-import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { TileGrid } from "@/components/ui/tile-grid";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -16,8 +15,10 @@ import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { accessFailure } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
+import { taskPageHref } from "@/lib/task-links";
 
 import { KeywordSearch, useBenchmarkFilters } from "../benchmark-filters";
+import { RankedResults, useRankedDisplay } from "../ranked-results";
 
 /** Read the benchmark header only while searching a specific publication. */
 function BenchmarkScope({ datasetId, viewer }: { datasetId: string; viewer: string }) {
@@ -35,50 +36,39 @@ interface ResultsProps {
 function SignedInResults({ viewer, ...props }: ResultsProps & { viewer: string }) {
   const { ranked } = props;
   const display = useZeroRankedTasks(viewer, ranked.items);
-  if (display.status === "pending") return <p className="text-sm text-muted">Loading tasks…</p>;
-  const items = display.status === "unavailable" ? ranked.items : display.items;
-  let total: number | undefined = ranked.total;
-  if (display.status === "withdrawn") {
-    total = ranked.hasNextPage ? undefined : items.length;
-  }
-  return <TaskResults {...props} items={items} total={total} />;
+  const visible = useRankedDisplay(ranked, display);
+  return <TaskResults {...props} {...visible} />;
 }
 
 /** Keep the next page reachable even when every loaded result has been withdrawn. */
 function TaskResults({ ranked, onSelectBenchmark, items, total }: ResultsProps & {
-  items: readonly TaskHit[];
+  items: readonly TaskHit[] | undefined;
   total: number | undefined;
 }) {
-  useMarkContent(true);
+  useMarkContent(items !== undefined);
   return (
-    <>
+    <RankedResults ranked={ranked} pending={!items} label="Load more tasks">
       {total !== undefined ? <ResultLine count={`${total} ${total === 1 ? "task" : "tasks"} found`} /> : null}
-      {items.length ? (
+      {!items ? <p className="text-sm text-muted">Loading tasks…</p> : null}
+      {items?.length ? (
         <TileGrid>
           {items.map(/** Link a task to its workbench and offer its publication as a scope or destination. */ (hit) => (
             <TaskSearchResultCard
               key={hit.task_id}
               hit={hit}
-              taskHref={`/tasks/${encodeURIComponent(hit.task_id)}`}
+              taskHref={taskPageHref(hit.task_id)}
               benchmarkHref={!onSelectBenchmark && hit.benchmark_id ? `/benchmarks/${encodeURIComponent(hit.benchmark_id)}` : undefined}
               onSelectBenchmark={onSelectBenchmark}
             />
           ))}
         </TileGrid>
-      ) : (
+      ) : null}
+      {items?.length === 0 ? (
         <p className="text-sm text-muted">
           {ranked.hasNextPage ? "No visible tasks on the loaded pages." : "No tasks match this search."}
         </p>
-      )}
-      {ranked.hasNextPage ? (
-        <div className="flex justify-center">
-          <Button type="button" disabled={ranked.isFetching}
-            onClick={/** Request the next ranked page. */ () => void ranked.fetchNextPage()}>
-            {ranked.isFetchingNextPage ? "Loading…" : "Load more tasks"}
-          </Button>
-        </div>
       ) : null}
-    </>
+    </RankedResults>
   );
 }
 

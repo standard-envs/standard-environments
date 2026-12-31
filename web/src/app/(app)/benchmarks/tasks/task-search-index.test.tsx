@@ -143,10 +143,11 @@ it("waits for Zero then shows live badges and measured runtime", /** Prevent a f
   expect(screen.getByText(/Runtime 15/)).toBeVisible();
 });
 
+const survivor = { ...hit, task_id: "33333333-3333-4333-8333-333333333333", title: "Survivor", digest: "sha256:b" };
+
 it("keeps paging after complete withdrawal and counts only survivors at the end", /** Never recover a withdrawn row from HTTP. */ async () => {
-  const next = { ...hit, task_id: "33333333-3333-4333-8333-333333333333", title: "Survivor", digest: "sha256:b" };
   vi.mocked(api.searchTasks).mockResolvedValueOnce({ ...page, total: 2, next_cursor: "more" })
-    .mockResolvedValueOnce({ ...page, items: [next], total: 2 });
+    .mockResolvedValueOnce({ ...page, items: [survivor], total: 2 });
   vi.mocked(replica.useZeroRankedTasks).mockImplementation(/** Withdraw the first page. */ (_, hits) => ({
     status: "withdrawn", items: hits.slice(1),
   }));
@@ -159,6 +160,62 @@ it("keeps paging after complete withdrawal and counts only survivors at the end"
   expect(await screen.findByText("Survivor")).toBeVisible();
   expect(screen.getByText("1 task found")).toBeVisible();
   expect(screen.queryByText("Send mail")).toBeNull();
+});
+
+it("keeps the task pager focused and reserves the loaded height while Zero checks the final page", /** Hide both HTTP hits. */ async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1250);
+  vi.mocked(api.searchTasks).mockResolvedValueOnce({ ...page, total: 2, next_cursor: "more" })
+    .mockResolvedValueOnce({ ...page, total: 2, items: [survivor] });
+  const display = vi.mocked(replica.useZeroRankedTasks).mockImplementation(/** Hold the expanded listener. */ (_, hits) =>
+    hits.length === 1 ? { status: "live", items: [{ ...hit, title: "Live mail" }] } : { status: "pending", items: [] });
+  const view = mount();
+  const more = await screen.findByRole("button", { name: "Load more tasks" });
+  expect(screen.getByText("Live mail")).toBeVisible();
+  more.focus();
+  fireEvent.click(more);
+  await waitFor(/** Wait for the second HTTP page. */ () => expect(display).toHaveBeenCalledWith(PRESETS.contributor.userId, [hit, survivor]));
+  expect(more).toHaveFocus();
+  expect(more).toHaveAttribute("aria-disabled", "true");
+  expect(more).toHaveTextContent("Loading…");
+  expect(screen.getByText("Loading tasks…").closest("[aria-busy=true]")).toHaveStyle({ minHeight: "1250px" });
+  expect(screen.queryByRole("article")).toBeNull();
+  fireEvent.click(more);
+  expect(api.searchTasks).toHaveBeenCalledTimes(2);
+  display.mockReturnValue({ status: "withdrawn", items: [survivor] });
+  view.rerender(<TaskSearchPage />);
+  expect(screen.getByText("Survivor")).toBeVisible();
+  expect(more).not.toBeInTheDocument();
+});
+
+it("keeps withdrawals across disconnect, append and remount until an identical HTTP refresh", /** Preserve the cached viewer's exclusion. */ async () => {
+  const first = { ...page, total: 3, items: [hit, survivor], next_cursor: "more" };
+  const last = { ...page, total: 3, items: [{ ...hit, task_id: "44444444-4444-4444-8444-444444444444", title: "Later" }] };
+  vi.mocked(api.searchTasks).mockImplementation(/** Repeat the same two pages on refresh. */ async ({ cursor }) => cursor ? last : first);
+  const display = vi.mocked(replica.useZeroRankedTasks).mockReturnValue({ status: "withdrawn", items: [survivor] });
+  const { Wrapper, client } = liveWrapper();
+  client.setDefaultOptions({ queries: { staleTime: Infinity, retry: false } });
+  history.replaceState(null, "", "/benchmarks/tasks?q=mail");
+  const view = render(<TaskSearchPage />, { wrapper: Wrapper });
+  expect(await screen.findByText("Survivor")).toBeVisible();
+  display.mockReturnValue({ status: "unavailable", items: [] });
+  view.rerender(<TaskSearchPage />);
+  expect(screen.queryByText("Send mail")).toBeNull();
+  expect(screen.queryByText("3 tasks found")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Load more tasks" }));
+  expect(await screen.findByText("Later")).toBeVisible();
+  expect(screen.getByText("2 tasks found")).toBeVisible();
+  view.unmount();
+  render(<TaskSearchPage />, { wrapper: Wrapper });
+  expect(screen.getByText("Survivor")).toBeVisible();
+  expect(screen.queryByText("Send mail")).toBeNull();
+  act(/** Switch to a separate viewer's search. */ () => setIdentity(PRESETS.lab));
+  expect(await screen.findByText("Send mail")).toBeVisible();
+  act(/** Return to the original cached pages. */ () => setIdentity(PRESETS.contributor));
+  expect(screen.getByText("Later")).toBeVisible();
+  expect(screen.queryByText("Send mail")).toBeNull();
+  await act(/** Revalidate the cached search. */ async () => { await client.refetchQueries({ queryKey: ["search-v2"] }); });
+  expect(await screen.findByText("Send mail")).toBeVisible();
+  expect(screen.getByText("3 tasks found")).toBeVisible();
 });
 
 it("clears cached cards on access failure", /** Reject the continuation after showing page one. */ async () => {

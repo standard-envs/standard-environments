@@ -14,7 +14,7 @@ import type { BenchmarkHit, TaskHit } from "./search-v2-client";
 type Publication = QueryResultType<typeof queries.search.benchmarks>[number];
 type Task = QueryResultType<typeof queries.search.tasks>[number];
 type WaitingStatus = "pending" | "unavailable" | "withdrawn";
-type RankedDisplay<Hit> = { status: WaitingStatus | "live"; items: Hit[] };
+export type RankedDisplay<Hit> = { status: WaitingStatus | "live"; items: Hit[] };
 
 /** Open the current publications named by one ranked page. */
 function openBenchmarks(zero: Zero<Schema>, ids: string): ZeroFileView {

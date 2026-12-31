@@ -61,6 +61,7 @@ covers:
   - "web/src/data/search-v2-url.test.ts"
   - "web/src/data/search-v2-hooks.ts"
   - "web/src/data/search-v2-hooks.test.tsx"
+  - "web/src/app/(app)/benchmarks/ranked-results.tsx"
   - "web/src/app/(app)/benchmarks/tasks/page.tsx"
   - "web/src/app/(app)/benchmarks/tasks/task-search-index.tsx"
   - "web/src/app/(app)/benchmarks/tasks/task-search-index.test.tsx"
@@ -410,6 +411,19 @@ replication lag, render `SearchMatchReasonBadge` and an optional
 `useDatasets`/`useDatasetFacets` with a `role="status"` banner and Retry when
 no advanced filter is active (or a `role="alert"` banner with Retry and
 `Clear advanced filters` when an advanced filter is active).
+
+### Ranked paging and withdrawals
+
+In the Library and Task Search, `RankedResults` measures the result area on
+Load more. It reserves that height and keeps the button focusable while
+Zero checks the expanded list. The pending view hides the cards.
+
+`useRankedDisplay` records withdrawn publication IDs and task ID/digest pairs
+against the first HTTP page of each viewer's search. On disconnect, the
+cached fallback omits those hits. When it drops hits, it hides the total
+until the last page, then counts the survivors. Appending a page or
+remounting a cached search keeps the exclusions. A successful refresh
+replaces the first page even if the response has identical content.
 
 ### Task Search
 
