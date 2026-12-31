@@ -132,7 +132,8 @@ def parse_seat_scores(
         alike = set.intersection(*(set(keys.items()) for keys in named))
         grades = tuple(
             SeatGrade(
-                seat, None if key.startswith(NOT_USED_PREFIX) else _number(root[key])
+                seat,
+                None if key.startswith(NOT_USED_PREFIX) else _number(root.get(key)),
             )
             for seat, key in sorted(alike)
         )

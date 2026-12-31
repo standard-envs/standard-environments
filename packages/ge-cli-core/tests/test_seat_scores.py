@@ -135,6 +135,15 @@ def test_a_mean_over_steps_keeps_only_seats_that_each_step_graded_alike() -> Non
     assert found.detail == "seats not graded alike in every step: 2"
 
 
+def test_a_trial_map_without_a_seat_its_steps_score_is_malformed() -> None:
+    """Harbor's mean has every step's keys, but an uploaded record may not."""
+    steps = (_declared(s_agent1=1), _declared(s_agent1=0))
+    found = parse_seat_scores(
+        _trial({"reward": 1, "seat_scores_v1": 1}, *steps), ROSTER
+    )
+    assert found is not None and (found.status, found.grades) == ("malformed", ())
+
+
 def test_the_last_steps_own_map_is_read_as_the_trials() -> None:
     """The `final` strategy copies the last step, whatever earlier steps said."""
     first, last = {"reward": 0}, _declared(s_agent1=0.25)

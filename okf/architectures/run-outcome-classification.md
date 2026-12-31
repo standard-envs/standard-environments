@@ -3167,9 +3167,12 @@ A team grader can give each seat its own score in `reward.json`. [ADR-0111](../a
 has the keys and the rules for a task with steps. When a reward map has the `seat_scores_v1` key, `team_rewards`
 (`ge_cli_core/harbor/seat_scores.py`) leaves that key and the seat keys out of the team's dimensions, so they
 are never a `trial_rewards` row, a main score, an imported criterion or a point. The step rewards in the Analyze snapshot
-(`_team_grade` in `services/observability.py`) and the reward count of an import report leave them out too. A map without
-the key keeps every dimension, one named `seat_scores/...` included. The stored `harbor_payload` and the run-analysis
-plugin's files keep the grader's whole map.
+(`_team_grade` in `services/observability.py`) and the reward count of an import report leave them out too. So do `se run`
+and the local gate, through `read_reward` in `ge_cli/_harbor.py`, where a file that scores only seats counts as having no
+rewards. A map without the key keeps every dimension, one named `seat_scores/...` included.
+
+Three records keep the grader's whole map: the stored `harbor_payload` with `reward.json` itself, the run-analysis
+plugin's evidence, and the provenance file of a gateway smoke run (`_gateway_smoke.py`).
 
 Ingest stores the seats under the grading trial's own id (`store_seat_grades` in `services/seat_grades.py`) whenever
 the record decides the grade. It deletes that trial's report, then writes what this record declares:

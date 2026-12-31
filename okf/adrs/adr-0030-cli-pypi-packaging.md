@@ -186,6 +186,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   - The verifier image copies and installs `packages/ge-cli-core` with `ge-core`, `--no-deps`.
     The Temporal sandbox passes `ge_cli_core` through, as it does `ge_core`. Images built from
     `uv export` get it as a `ge-core` dependency.
+- **`ge-cli-core`, seat scores (STA-1952).** `harbor/seat_scores` holds the rule for the seat scores a team
+  grader declares ([ADR-0111](adr-0111-team-agent-analytics.md)), so the CLI and the platform share it. `se run` and
+  the local gate load a reward file through `read_reward` in `ge_cli/_harbor.py`, which returns the team's rewards alone.
 - **`ge-cli-core`, second slice (STA-793).** Two leaves, with five modules that need them.
   - `ge_cli_core.task_path` holds `TaskPath` and `FileTooLarge`, the error `safe_read` raises
     for a file over its cap, and `ge_core.task_tree` re-exports both.

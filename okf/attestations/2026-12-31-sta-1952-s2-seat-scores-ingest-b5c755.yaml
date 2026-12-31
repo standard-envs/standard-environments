@@ -54,3 +54,17 @@
   status: pass
   method: "Re-read the first and last paragraphs of Seat scores and seat use against _team_grade and _project_trial in observability.py, _classify_trial in ingest.py, _fill_team_seats in task_history.py, and ra_metrics.step_records, which copies a step's whole reward map. The rest of the note was not re-read."
   details: "Local review: the Analyze snapshot and import report leave out declared seat scores, and a repeated import keeps a seat's state with its reasons."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T01:20:27.400926Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first two paragraphs of Seat scores and seat use against read_reward and its callers in ge_cli/_harbor.py, main.py and _gate.py, write of PROVENANCE.md in _gateway_smoke.py, and ra_metrics.step_records and ra_plan.py. The rest of the note was not re-read."
+  details: "se run and the local gate leave out declared seat scores; the three records that keep the grader's whole map are named."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1952-s2-seat-scores-ingest"
+  at: "2026-12-31T01:23:39.273129Z"
+  kind: reread
+  status: pass
+  method: "Read the new bullet against harbor/seat_scores.py, read_reward in ge_cli/_harbor.py, its two callers in main.py and _gate.py, and every importer of seat_scores. The rest of the note was not re-read."
+  details: "Names the shared seat-score module and that the CLI loads the team's rewards alone."
