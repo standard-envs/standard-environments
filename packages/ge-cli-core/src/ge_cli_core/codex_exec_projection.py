@@ -78,6 +78,8 @@ class IncrementalCodexExecProjector(SessionUsageAccumulator):
         kind = event.get("type")
         if kind == "error" and isinstance(event.get("message"), str):
             self._emit(steps, message=f"Error: {event['message']}")
+        elif kind == "turn.started":
+            self.seal_usage()
         elif kind == "turn.completed" and isinstance(event.get("usage"), dict):
             self.record_usage(event["usage"])
         elif kind == "thread.started":

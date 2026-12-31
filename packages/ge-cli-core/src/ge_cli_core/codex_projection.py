@@ -159,11 +159,15 @@ class SessionUsageAccumulator(NativeProjector):
         )
         if digest is not None and digest == self.active_id:
             return
+        self.seal_usage()
+        self.active_id = digest
+
+    def seal_usage(self) -> None:
+        """Add completed usage to the running totals and reset the counters."""
         if self.total_usage is not None or self.active_cost_usd is not None:
             self.sealed_cost_usd = self.session_cost()
             self.sealed_tokens = self.session_tokens()
             self.cost_unknown = self.sealed_cost_usd is None
-        self.active_id = digest
         self.active_incomplete = False
         self.total_usage = None
         self.active_model_name = None

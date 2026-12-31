@@ -273,7 +273,9 @@ For live Codex rollout and exec logs, Claude Code and Grok Build, the worker kee
 one active session and the totals of earlier sessions (STA-1951). A different ID,
 an anonymous start or a decrease in any comparable anonymous counter closes
 the active session. Replays within the active named session keep the higher
-counters. A return to A after B starts another session.
+counters. A return to A after B starts another session. In Codex exec,
+`turn.started` begins a new count even on the same thread. Two completed
+turns of 100 and 20 tokens then contribute 120 tokens.
 Before switching to a newer rollout, Codex drains the previous file in bounded
 reads, including a complete last JSON record without a newline. It skips a torn
 last record and discards speculative progress if projecting the old file fails.

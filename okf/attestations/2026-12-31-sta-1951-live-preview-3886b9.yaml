@@ -40,3 +40,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the projector imports and the read-a-trial-run-end reference. Checked Step projectors and the trial guide paragraph, without rereading release procedures or other guides."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1951-live-preview"
+  at: "2026-12-31T02:47:31.213825Z"
+  kind: reread
+  status: pass
+  method: "Checked the Exec turn paragraph against turn.started and seal_usage. Ran 87 focused tests including two turns on one thread, with and without publisher restart. No live CLI run."

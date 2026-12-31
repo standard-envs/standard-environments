@@ -23,6 +23,7 @@ from ge_core.live_trajectory import (
     read_latest_step_batch,
     read_steps,
 )
+from ge_core.plugin_exec import parse_usage
 
 _JOB = uuid4()
 _FILES = {
@@ -517,3 +518,49 @@ def test_missing_estimator_keeps_incomplete_cost_unknown(tmp_path: Path) -> None
         tmp_path, job_id=_JOB, agent_name="pi"
     )
     assert (result.total_tokens, result.estimated_cost_usd) == (120, None)
+
+
+@pytest.mark.parametrize(("resume", "second"), [(False, 20), (True, 120)])
+def test_exec_turns_in_one_thread(tmp_path: Path, resume: bool, second: int) -> None:
+    """Explicit exec turns add even when a continuation repeats the thread ID."""
+    thread = {"type": "thread.started", "thread_id": "same"}
+
+    def turn(n: int) -> str:
+        """Write a complete exec turn with the CLI's per-turn usage."""
+        return _events(
+            {"type": "turn.started"},
+            {
+                "type": "item.completed",
+                "item": {"id": str(n), "type": "agent_message", "text": str(n)},
+            },
+            {
+                "type": "turn.completed",
+                "usage": {"input_tokens": n, "output_tokens": 0},
+            },
+        )
+
+    path = _log(tmp_path, "codex", _events(thread) + turn(100))
+    pub = _publisher()
+    pub.publish(tmp_path, job_id=_JOB, agent_name="codex", model_name="priced")
+    if resume:
+        pub = _publisher()
+        _append(path, _events(thread))
+    _append(path, turn(second))
+    result = pub.publish(tmp_path, job_id=_JOB, agent_name="codex", model_name="priced")
+    assert parse_usage(path) == {"input_tokens": 100 + second, "output_tokens": 0}
+    assert [s["message"] for s in read_steps(tmp_path)] == ["100", str(second)]
+    assert result.total_tokens == 100 + second
+    assert result.estimated_cost_usd == pytest.approx(1 + second / 100)
+    _append(
+        path,
+        _events(
+            thread,
+            {
+                "type": "turn.completed",
+                "usage": {"input_tokens": 1, "output_tokens": 0},
+            },
+        ),
+    )
+    replay = _publisher().publish(tmp_path, job_id=_JOB, agent_name="codex")
+    assert replay.total_tokens == 100 + second
+    assert replay.estimated_cost_usd == pytest.approx(1 + second / 100)
