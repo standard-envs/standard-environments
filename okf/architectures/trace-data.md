@@ -956,6 +956,22 @@ answers 404 `Eval not found` before calling the service. Invalid filters answer 
 an unconfigured service answers 404, and an unreachable or erroring service answers 503
 with the same sentence as the other refinement reads.
 
+**Saved Eval library artifacts** ([ADR-0132](../adrs/adr-0132-eval-library-artifacts.md)).
+For every lane, `GET /refinement/eval-artifacts` signs the caller as owner with no
+workflows. It forwards supplied `section`, `q`, `before` and positive `limit` values.
+The service accepts up to 500 items per page and defaults to 50. Send
+`next` back as `before` with the same filters. The section is `eval-plans`, `edd`,
+`state-packs` or `eval-builds`. Append `/{section}/{id}` to read the manifest.
+The app checks IDs against `^[a-z0-9][a-z0-9._-]*$`. The service enforces the
+96-character maximum. Append `/file` with `path` for a preview or
+`/archive` for a streamed gzip tar. Both require the manifest's `revision` as 64
+lowercase hexadecimal digits. A pack lists `files` and `scenario_files` separately.
+
+Without a service address these routes return 404. With one, an anonymous request
+gets 401. Missing and foreign artifacts both give 404. A changed revision or
+unavailable artifact gives 409, invalid selectors give 422 and a service outage
+before streaming gives 503. Discard a download that breaks off.
+
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
 UUID for owner-only isolation, and refreshes live on `refinement_evals:<user_id>`. Missing

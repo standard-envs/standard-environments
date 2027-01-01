@@ -3709,6 +3709,10 @@ published boards check the original launch and the current grade.
 
 ## Where run files live (2026-10-05, #710)
 
+Saved [Eval library artifacts](../adrs/adr-0132-eval-library-artifacts.md)
+belong to the owner's refinement storage across lanes. The app streams the selected
+revision from the refinement service without staging a copy in a run folder.
+
 The GCP Batch launcher reads temporary gateway seat keys from its private per-job
 secret and writes them to `.env` on the agent VM. A separate grader payload excludes
 those names. The agent secret is retired on phase advance.

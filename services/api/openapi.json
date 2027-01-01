@@ -58624,6 +58624,346 @@
         ]
       }
     },
+    "/refinement/eval-artifacts": {
+      "get": {
+        "description": "List the caller's saved artifacts, with counts and the next page cursor.",
+        "operationId": "listEvalArtifacts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "eval-plans",
+                    "edd",
+                    "state-packs",
+                    "eval-builds"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Section"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Listevalartifacts",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Revision changed or artifact unavailable"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "List Eval Artifacts",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/{section}/{id}": {
+      "get": {
+        "description": "Read the current manifest for one saved artifact.",
+        "operationId": "getEvalArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "enum": [
+                "eval-plans",
+                "edd",
+                "state-packs",
+                "eval-builds"
+              ],
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getevalartifact",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Revision changed or artifact unavailable"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Get Eval Artifact",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/{section}/{id}/archive": {
+      "get": {
+        "description": "Download a saved artifact as a gzip-compressed tar at its current revision.",
+        "operationId": "downloadEvalArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "enum": [
+                "eval-plans",
+                "edd",
+                "state-packs",
+                "eval-builds"
+              ],
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Revision changed or artifact unavailable"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Download Eval Artifact",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-artifacts/{section}/{id}/file": {
+      "get": {
+        "description": "Preview a file listed in the selected revision.",
+        "operationId": "getEvalArtifactFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "enum": [
+                "eval-plans",
+                "edd",
+                "state-packs",
+                "eval-builds"
+              ],
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[^\\x00]*$",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getevalartifactfile",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "404": {
+            "description": "Eval artifact not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Revision changed or artifact unavailable"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Get Eval Artifact File",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/eval-library": {
       "get": {
         "description": "The service's page of the caller's Eval library tasks and project summaries.",

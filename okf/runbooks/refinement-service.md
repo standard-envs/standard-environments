@@ -98,6 +98,12 @@ The owner's Eval library reads (`GET /refinement/eval-library` and
 library routes (STA-1860). With an older service they fail rather than returning an empty library.
 The app forwards the filters with the same owner-only claim as an eval read; malformed cursors
 and task IDs answer 404 `Eval not found` before the service is called.
+
+[Saved Eval library artifacts](../adrs/adr-0132-eval-library-artifacts.md) require
+the service's `/v1/eval-artifacts` reads. Check the signed owner's list and manifest
+first. For a 409 on preview or download, compare the requested revision to a fresh
+manifest. A matching revision can still return 409 if the artifact is unavailable.
+
 Make variation (STA-1897) needs the service's `GET /v1/eval-library/{source}/variation`
 and `variation_of` support on `POST /v1/evals` (STA-1885). If the seed read fails, the eval
 page omits Make variation and the form reports the variation as unavailable.

@@ -106,6 +106,9 @@ STA-1886 (2026-12-29) adds two operations tagged `refinement`, both called from 
 
 STA-1871 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (`page-read`).
 
+STA-2067 adds four GETs under `/refinement/eval-artifacts`. The list, manifest and
+file preview are `api-read`. The gzip download is `file-or-stream`.
+
 STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
 
 STA-2071 (2027-01-01) adds ten operations tagged `refinement` under `/refinement/edd`: six `api-read` and four `write`. Three of the reads are POSTs that store nothing (`brief`, `validate`, `scaffold-preview`), so each has a `routes` mark. No web data file calls them yet.

@@ -5,11 +5,12 @@ and what the app keeps for it: credentials, databases (ADR-0092), staged setting
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
+from anyio import CancelScope
 from fastapi import (
     APIRouter,
     Depends,
@@ -19,6 +20,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import StreamingResponse
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -71,6 +73,7 @@ from ge_api.services.refinement_service import (
     BAD_LOG_SELECTOR,
     NO_SUCH_LOGS,
     UNAVAILABLE,
+    OpenArchive,
 )
 from ge_api.services.trace_ingest import Lane as TraceLane
 from ge_api.services.traces import (
@@ -1712,6 +1715,122 @@ async def get_refinement_eval_variation(
         _own(principal.user_id),
         f"/v1/eval-library/{source}/variation",
         missing=NO_SUCH_EVAL,
+    )
+
+
+ArtifactSection = Literal["eval-plans", "edd", "state-packs", "eval-builds"]
+ArtifactId = Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9._-]*$")]
+ArtifactRevision = Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]
+ArtifactText = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
+_ARTIFACT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"description": "Sign-in required"},
+    404: {"description": "Eval artifact not found, or refinement is not set up"},
+    409: {"description": "Revision changed or artifact unavailable"},
+    422: _REFUSED[422],
+}
+
+
+def _artifact_owner(principal: CurrentUser, response: Response) -> OwnedWorkflows:
+    """Scope saved artifacts to the caller and keep responses out of caches."""
+    response.headers["Cache-Control"] = "no-store"
+    return _own(principal.user_id)
+
+
+ArtifactOwner = Annotated[OwnedWorkflows, Depends(_artifact_owner)]
+
+
+@router.get("/eval-artifacts", responses=_ARTIFACT_RESPONSES)
+async def list_eval_artifacts(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection | None = None,
+    q: ArtifactText | None = None,
+    before: str | None = None,
+    limit: Annotated[int | None, Query(ge=1)] = None,
+) -> dict[str, Any]:
+    """List the caller's saved artifacts, with counts and the next page cursor."""
+    params: dict[str, str | int] = {}
+    if section is not None:
+        params["section"] = section
+    if q is not None:
+        params["q"] = q
+    if before is not None:
+        params["before"] = before
+    if limit is not None:
+        params["limit"] = limit
+    return await refinement.read_artifact(owner, "/v1/eval-artifacts", params)
+
+
+@router.get("/eval-artifacts/{section}/{id}", responses=_ARTIFACT_RESPONSES)
+async def get_eval_artifact(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection,
+    id: ArtifactId,
+) -> dict[str, Any]:
+    """Read the current manifest for one saved artifact."""
+    return await refinement.read_artifact(owner, f"/v1/eval-artifacts/{section}/{id}")
+
+
+@router.get("/eval-artifacts/{section}/{id}/file", responses=_ARTIFACT_RESPONSES)
+async def get_eval_artifact_file(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection,
+    id: ArtifactId,
+    revision: ArtifactRevision,
+    path: ArtifactText,
+) -> dict[str, Any]:
+    """Preview a file listed in the selected revision."""
+    return await refinement.read_artifact(
+        owner,
+        f"/v1/eval-artifacts/{section}/{id}/file",
+        {"revision": revision, "path": path},
+    )
+
+
+async def _artifact_archive(
+    owner: ArtifactOwner,
+    refinement: Refinement,
+    section: ArtifactSection,
+    id: ArtifactId,
+    revision: ArtifactRevision,
+) -> AsyncIterator[OpenArchive]:
+    """Close the service stream when the response ends, including on disconnect."""
+    archive = await refinement.artifact_archive(
+        owner, f"/v1/eval-artifacts/{section}/{id}/archive", revision
+    )
+    try:
+        yield archive
+    finally:
+        with CancelScope(shield=True):
+            await archive.aclose()
+
+
+@router.get(
+    "/eval-artifacts/{section}/{id}/archive",
+    response_class=StreamingResponse,
+    responses={
+        **_ARTIFACT_RESPONSES,
+        200: {
+            "content": {
+                "application/gzip": {"schema": {"type": "string", "format": "binary"}}
+            }
+        },
+    },
+)
+async def download_eval_artifact(
+    archive: Annotated[OpenArchive, Depends(_artifact_archive)],
+) -> StreamingResponse:
+    """Download a saved artifact as a gzip-compressed tar at its current revision."""
+    return StreamingResponse(
+        archive.pieces,
+        media_type="application/gzip",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="artifact.tar.gz"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

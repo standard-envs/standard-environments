@@ -50,7 +50,7 @@ class _NoAnswer(Exception):
 
 @dataclass(frozen=True)
 class OpenArchive:
-    """A workflow's tar as the service sends it; *pieces* raises if it breaks off."""
+    """An open tar stream whose *pieces* raises if the transfer breaks off."""
 
     pieces: AsyncIterator[bytes]
     #: Hangs up, whether or not all of it came.
@@ -280,24 +280,9 @@ class RefinementService:
         """All the service keeps of the owner's one workflow, None when that is nothing,
         or 503. No limit of its own on the call, as for an *unhurried* one."""
         owner, path = workflows.owner_id, f"/v1/workflows/{workflows.workflow_ids[0]}"
-        try:
-            headers = await self._headers(owner, workflows)
-            async with AsyncExitStack() as opened:
-                client = await opened.enter_async_context(
-                    httpx.AsyncClient(transport=self._transport, timeout=None)
-                )
-                reply = await opened.enter_async_context(
-                    client.stream("GET", f"{self._url}{path}/archive", headers=headers)
-                )
-                if reply.status_code == httpx.codes.OK:
-                    return OpenArchive(reply.aiter_bytes(), opened.pop_all().aclose)
-                await reply.aread()
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise _unavailable(
-                workflows, _NoAnswer(f"the call: {type(exc).__name__}")
-            ) from None
-        except _NoAnswer as exc:
-            raise _unavailable(workflows, exc) from None
+        reply = await self._open_archive(workflows, f"{path}/archive")
+        if isinstance(reply, OpenArchive):
+            return reply
         # A 404 is also what a service without this address says, so ask what it holds.
         if (
             reply.status_code == httpx.codes.NOT_FOUND
@@ -305,6 +290,57 @@ class RefinementService:
         ):
             return None
         raise _unavailable(workflows, _NoAnswer(f"status {reply.status_code}"))
+
+    async def read_artifact(
+        self,
+        owner: OwnedWorkflows,
+        path: str,
+        params: dict[str, str | int] | None = None,
+    ) -> dict[str, Any]:
+        """Read an owner's saved artifacts, a manifest or a file preview."""
+        try:
+            headers = await self._headers(owner.owner_id, owner)
+            reply = await self._call("GET", path, headers, params=params)
+            _artifact_refusal(reply)
+            return _records(reply)
+        except _NoAnswer as exc:
+            raise _unavailable(owner, exc) from None
+
+    async def artifact_archive(
+        self, owner: OwnedWorkflows, path: str, revision: str
+    ) -> OpenArchive:
+        """Open a pinned download without looking up a workflow."""
+        reply = await self._open_archive(owner, path, {"revision": revision})
+        if isinstance(reply, OpenArchive):
+            return reply
+        _artifact_refusal(reply)
+        raise _unavailable(owner, _NoAnswer(f"status {reply.status_code}"))
+
+    async def _open_archive(
+        self, workflows: OwnedWorkflows, path: str, params: dict[str, str] | None = None
+    ) -> OpenArchive | httpx.Response:
+        """Hand off the open stream on success and read only refusals into memory."""
+        try:
+            headers = await self._headers(workflows.owner_id, workflows)
+            async with AsyncExitStack() as opened:
+                client = await opened.enter_async_context(
+                    httpx.AsyncClient(transport=self._transport, timeout=None)
+                )
+                reply = await opened.enter_async_context(
+                    client.stream(
+                        "GET", self._url + path, headers=headers, params=params
+                    )
+                )
+                if reply.status_code == httpx.codes.OK:
+                    return OpenArchive(reply.aiter_bytes(), opened.pop_all().aclose)
+                await reply.aread()
+                return reply
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise _unavailable(
+                workflows, _NoAnswer(f"the call: {type(exc).__name__}")
+            ) from None
+        except _NoAnswer as exc:
+            raise _unavailable(workflows, exc) from None
 
     async def _headers(
         self, viewer_id: str, workflows: OwnedWorkflows, *, may_act: bool | None = None
@@ -387,6 +423,16 @@ def _refuse(reply: httpx.Response, missing: str | None, *codes: int) -> None:
     _refuse_missing(reply, missing)
     if reply.status_code in codes:
         raise HTTPException(reply.status_code, _sentence(reply))
+
+
+def _artifact_refusal(reply: httpx.Response) -> None:
+    """Keep missing, stale and invalid artifact selectors distinct from outages."""
+    _refuse(
+        reply,
+        "Eval artifact not found",
+        httpx.codes.CONFLICT,
+        httpx.codes.UNPROCESSABLE_ENTITY,
+    )
 
 
 def _records(reply: httpx.Response) -> dict[str, Any]:
