@@ -14,6 +14,7 @@ sources:
   - "web/src/app/(app)/tasks/edd/edd-agent-loop-view.tsx"
   - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
   - "web/src/app/(app)/tasks/edd/edd-repos-panel.tsx"
+  - "web/src/components/repo-imports.tsx"
   - "web/src/app/(app)/tasks/edd/edd-types.ts"
   - "web/src/app/(app)/tasks/edd/edd-workspace.tsx"
 related:
@@ -26,6 +27,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2109"
   - "https://linear.app/standard-environments/issue/STA-2089"
   - "https://linear.app/standard-environments/issue/STA-2113"
+  - "https://linear.app/standard-environments/issue/STA-2116"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -90,6 +92,19 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    keeps the board locked until both reads settle, even if the viewer switches boards. Refusals appear
    in the panel while the board remains open.
    Restoring the iteration form's saved values clears its draft guard.
+
+   **Generate board from repos** requires at least one attachment. Writers review the
+   connected GitHub name for each source ID and the branch and folder from its stored
+   path. A missing selection or connection blocks generation and leaves removal available.
+   Adding a deleted source again creates a new source ID. Remove the old attachment
+   and scan the current connection to include the repository again.
+   Confirmation compares the ordered source IDs, names, branches and folders with the
+   review. A mismatch requires another review.
+
+   `useRepoSources` accepts a Zero list immediately unless a write has expired.
+   While waiting for Zero or refreshing through REST, the panel suspends generation
+   even with cached rows. A failed REST read offers Retry. A matching answer lets the
+   writer continue the open review.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
    refinement write. They return 429 if the owner or process is busy and 503

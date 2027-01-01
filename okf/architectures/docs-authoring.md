@@ -74,6 +74,8 @@ repository, generating a board and detaching a repository (STA-2089).
 The EDD section explains the browser controls for scanning and removing repositories,
 where to connect a repository, how to clear drafts, and when to retry a conflict
 (STA-2113).
+It also explains how to review the GitHub selections for **Generate board from repos**
+and recover from a failed lookup or a changed selection (STA-2116).
 The Hub guide describes the owner-only Eval Planner catalog and draft API, its
 search filters, draft actions, version conflicts and live notice (STA-2072).
 It also describes workflow trace search, scope, checks, conversion and the

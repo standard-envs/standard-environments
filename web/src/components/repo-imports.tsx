@@ -307,17 +307,25 @@ export function useRepoSources(enabled = true) {
   const zero = useZeroRepoSources(enabled);
   const rows = Array.isArray(zero) ? zero : undefined;
   const expired = useWriteExpired(repoSourcesWriteKey(identity.userId), rows);
+  const fromZero = rows !== undefined && !expired;
+  const useFallback = enabled && !fromZero && zero !== ZERO_PENDING;
   const rest = useQuery({
     queryKey: repoImportKeys.sources(identity.userId),
     queryFn: /** REST answers when no replica rows are held. */ ({ signal }) => fetchRepoSources(signal),
-    enabled: enabled && (rows === undefined || expired) && zero !== ZERO_PENDING,
+    enabled: useFallback,
   });
-  const fromZero = rows !== undefined;
   const base = rows ? rows.map(repoSourceFromZero) : rest.data;
   // A connect or remove answer stays shown until its commit reaches the replica or its one shot ends.
   const writes = usePendingWrites<RepoSource[] | undefined>(repoSourcesWriteKey(identity.userId), rows);
   const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
-  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
+  // A REST refresh can keep stale rows or outlast the fallback itself.
+  let lookupState: "waiting" | "failed" | "ready" = "waiting";
+  if (fromZero) lookupState = "ready";
+  else if (useFallback && rest.fetchStatus === "idle") {
+    if (rest.isError) lookupState = "failed";
+    else if (rest.data !== undefined) lookupState = "ready";
+  }
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data, lookupState };
 }
 
 /** One replica import row in the page's shape, with its review-supported folder count. */

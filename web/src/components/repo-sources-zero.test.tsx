@@ -4,10 +4,11 @@ import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import type { RepoSource } from "@/data/repo-sources-client";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroRepoSource } from "@/lib/zero-reads";
 
 /** The replica's repository rows for this test. */
-const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | undefined }));
+const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | typeof ZERO_PENDING | undefined }));
 
 vi.mock("@/lib/zero-reads", () => ({
   REPO_IMPORTS_WINDOW: 20,
@@ -111,6 +112,61 @@ it("reads the list over REST when the replica holds no rows", /** No replica row
   const { result } = renderHook(() => useRepoSources(), { wrapper });
   await waitFor(() => expect(result.current.data).toEqual([]));
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("waits on a cached refresh until live Zero takes over", { timeout: 1000 }, /** Keep REST pending through takeover. */ async () => {
+  const refresh = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json([PAGE_SOURCE])).mockReturnValue(refresh.promise));
+  const { result, rerender } = renderHook(() => useRepoSources(), { wrapper });
+  await waitFor(() => expect(result.current.data).toEqual([PAGE_SOURCE]));
+  void result.current.refetch();
+  await waitFor(() => expect(result.current.isFetching).toBe(true));
+  expect(result.current.lookupState).toBe("waiting");
+  replica.sources = [{ ...SOURCE, fullName: "acme/renamed" }];
+  rerender();
+  expect(result.current.isFetching).toBe(true);
+  expect(result.current.lookupState).toBe("ready");
+  expect(result.current.data?.[0].full_name).toBe("acme/renamed");
+  refresh.resolve(Response.json([]));
+  await waitFor(() => expect(result.current.isFetching).toBe(false));
+  expect(result.current.data?.[0].full_name).toBe("acme/renamed");
+});
+
+it("distinguishes a failed cached lookup from its retry and an empty answer", { timeout: 1000 }, /** Keep the previous error through retry. */ async () => {
+  const retry = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json([PAGE_SOURCE]))
+    .mockResolvedValueOnce(Response.json({}, { status: 503 })).mockReturnValue(retry.promise));
+  const { result, rerender } = renderHook(() => useRepoSources(), { wrapper });
+  await waitFor(() => expect(result.current.data).toEqual([PAGE_SOURCE]));
+  await result.current.refetch();
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(result.current.data).toEqual([PAGE_SOURCE]);
+  expect(result.current.lookupState).toBe("failed");
+  void result.current.refetch();
+  await waitFor(() => expect(result.current.isFetching).toBe(true));
+  expect(result.current.lookupState).toBe("waiting");
+  retry.resolve(Response.json([]));
+  await waitFor(() => expect(result.current.data).toEqual([]));
+  expect(result.current.lookupState).toBe("ready");
+  replica.sources = ZERO_PENDING;
+  rerender();
+  expect(result.current.lookupState).toBe("waiting");
+});
+
+it("requires REST after an unconfirmed removal expires", { timeout: 1000 }, /** The old Zero list stays visible during recovery. */ async () => {
+  replica.sources = [SOURCE];
+  vi.useFakeTimers();
+  markRepoWrite("alice", PAGE_SOURCE, "remove");
+  vi.advanceTimersByTime(PENDING_WRITE_MS);
+  vi.useRealTimers();
+  const read = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(read.promise));
+  const { result } = renderHook(() => useRepoSources(), { wrapper });
+  expect(result.current.data?.[0].source_id).toBe(SOURCE.sourceId);
+  expect(result.current.lookupState).toBe("waiting");
+  read.resolve(Response.json([]));
+  await waitFor(() => expect(result.current.data).toEqual([]));
+  expect(result.current.lookupState).toBe("ready");
 });
 
 it("keeps a repository write until the replica carries its fields", /** A stale row is not the write. */ () => {
