@@ -7,6 +7,7 @@ import { datasetJson, DatasetRequestError } from "./dataset-client";
 
 /** What is safe in the proxy's address. How long an id may be is the service's rule. */
 const BOARD_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const REPO_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** The proxy answers 422 for a port base outside this before it calls the service. */
 const portBaseSchema = z.number().int().min(1024).max(64500);
@@ -28,6 +29,14 @@ export function assertEddBoardId(boardId: string): string {
     );
   }
   return boardId;
+}
+
+/** A repository id the proxy will forward, or an error before the request. */
+export function assertEddRepoId(repoId: string): string {
+  if (!REPO_ID_RE.test(repoId)) {
+    throw new Error(`invalid repository id ${JSON.stringify(repoId)}`);
+  }
+  return repoId;
 }
 
 /** The address of one board, rejected before the request when the id is not forwardable. */
@@ -89,6 +98,24 @@ export const createEddBoardInputSchema = z
   })
   .strict();
 export type CreateEddBoardInput = z.infer<typeof createEddBoardInputSchema>;
+
+export const eddRepoRoleSchema = z.enum(["target_repo", "template", "legacy_agent", "recon_notes"]);
+export type EddRepoRole = z.infer<typeof eddRepoRoleSchema>;
+
+export const scanEddRepoInputSchema = z.object({
+  repo_source_id: z.string().uuid(),
+  folder: z.string().nullable().optional(),
+  ref: z.string().nullable().optional(),
+  role: eddRepoRoleSchema.nullable().optional(),
+  notes: z.string().optional(),
+}).strict();
+export type ScanEddRepoInput = z.infer<typeof scanEddRepoInputSchema>;
+
+export const generateEddBoardInputSchema = z.object({
+  repos: z.array(scanEddRepoInputSchema).min(1),
+  include_agent_placeholder: z.boolean().optional(),
+}).strict();
+export type GenerateEddBoardInput = z.infer<typeof generateEddBoardInputSchema>;
 
 export const logEddIterationInputSchema = z
   .object({
@@ -175,6 +202,28 @@ export async function createEddBoard(input: CreateEddBoardInput): Promise<EddBoa
   return eddBoardSchema.parse(
     await datasetJson("/refinement/edd/boards", undefined, false, "POST", body),
   );
+}
+
+/** Attach or refresh a connected repository on a board. */
+export async function scanEddRepo(boardId: string, input: ScanEddRepoInput): Promise<EddBoard> {
+  const body = scanEddRepoInputSchema.parse(input);
+  return eddBoardSchema.parse(
+    await datasetJson(boardPath(boardId, "/repos/scan-repo"), undefined, false, "POST", body),
+  );
+}
+
+/** Generate a board from connected repositories. */
+export async function generateEddBoard(boardId: string, input: GenerateEddBoardInput): Promise<EddBoard> {
+  const body = generateEddBoardInputSchema.parse(input);
+  return eddBoardSchema.parse(
+    await datasetJson(boardPath(boardId, "/generate"), undefined, false, "POST", body),
+  );
+}
+
+/** Remove one repository from a board. */
+export async function removeEddRepo(boardId: string, repoId: string): Promise<EddBoard> {
+  const tail = `/repos/${encodeURIComponent(assertEddRepoId(repoId))}`;
+  return eddBoardSchema.parse(await datasetJson(boardPath(boardId, tail), undefined, false, "DELETE"));
 }
 
 /** The board after the service merges these fields over its own. */

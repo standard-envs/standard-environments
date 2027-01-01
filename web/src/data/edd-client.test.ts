@@ -3,14 +3,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatasetRequestError } from "./dataset-client";
 import {
   assertEddBoardId,
+  assertEddRepoId,
   createEddBoard,
   deleteEddBoard,
   fetchEddBoard,
   fetchEddBoards,
   fetchEddTemplates,
+  generateEddBoard,
   logEddIteration,
   previewEddBrief,
   previewEddScaffold,
+  removeEddRepo,
+  scanEddRepo,
   updateEddBoard,
   validateEddBoard,
 } from "./edd-client";
@@ -63,7 +67,85 @@ describe("assertEddBoardId", () => {
   });
 });
 
+describe("assertEddRepoId", () => {
+  it.each(["", "../etc", ".repo", "-repo", "repo/name", "repo name", "repo\n", "répo"])(
+    "rejects invalid repository id %j",
+    (id) => expect(() => assertEddRepoId(id)).toThrow(/repository id/),
+  );
+
+  it.each(["a", "0", "Repo_1.name-2"])("accepts repository id %j", (id) => {
+    expect(assertEddRepoId(id)).toBe(id);
+  });
+});
+
 describe("edd client", () => {
+  it("scans a repository and retains the returned board fields", async () => {
+    answer(200, BOARD);
+    expect(scanEddRepo).toEqual(expect.any(Function));
+    const input = { repo_source_id: "12402b0d-41c1-4ceb-8fdc-93ea72337c72" };
+    const got = await scanEddRepo("board-1", input);
+    const [call] = calls();
+    expect(call).toMatchObject({ method: "POST", url: "/api/ge/refinement/edd/boards/board-1/repos/scan-repo" });
+    expect(JSON.parse(call?.body ?? "")).toEqual(input);
+    expect(got).toEqual(BOARD);
+  });
+
+  it("generates a board with multiple repository selectors", async () => {
+    answer(200, BOARD);
+    const input = {
+      repos: [
+        { repo_source_id: "12402b0d-41c1-4ceb-8fdc-93ea72337c72", folder: null, ref: "feature/a", role: "template" as const, notes: "example" },
+        { repo_source_id: "a7c5e1fb-3b0e-4169-b37d-5c9dd7bc77f8", role: null },
+      ],
+      include_agent_placeholder: false,
+    };
+    expect(await generateEddBoard("board-1", input)).toEqual(BOARD);
+    expect(calls()[0]).toMatchObject({ method: "POST", url: "/api/ge/refinement/edd/boards/board-1/generate" });
+    expect(JSON.parse(calls()[0]?.body ?? "")).toEqual(input);
+  });
+
+  it("removes a repository with an encoded safe id", async () => {
+    answer(200, BOARD);
+    const id = "Repo_1.name-2";
+    expect(await removeEddRepo("board-1", id)).toEqual(BOARD);
+    expect(calls()[0]).toEqual({ method: "DELETE", url: "/api/ge/refinement/edd/boards/board-1/repos/Repo_1.name-2", body: undefined });
+  });
+
+  it.each(["target_repo", "template", "legacy_agent", "recon_notes"] as const)(
+    "accepts the %s repository role", async (role) => {
+      answer(200, BOARD);
+      await scanEddRepo("board-1", { repo_source_id: "12402b0d-41c1-4ceb-8fdc-93ea72337c72", role });
+      expect(JSON.parse(calls()[0]?.body ?? "").role).toBe(role);
+    },
+  );
+
+  it("rejects invalid inputs before any request", async () => {
+    answer(200, BOARD);
+    const source = { repo_source_id: "12402b0d-41c1-4ceb-8fdc-93ea72337c72" };
+    await expect(scanEddRepo("bad/id", source)).rejects.toThrow(/board id/);
+    await expect(generateEddBoard("bad/id", { repos: [source] })).rejects.toThrow(/board id/);
+    await expect(removeEddRepo("bad/id", "repo")).rejects.toThrow(/board id/);
+    await expect(removeEddRepo("board-1", "../repo")).rejects.toThrow(/repository id/);
+    await expect(scanEddRepo("board-1", { repo_source_id: "bad" })).rejects.toThrow();
+    await expect(scanEddRepo("board-1", { ...source, extra: true } as never)).rejects.toThrow();
+    await expect(scanEddRepo("board-1", { ...source, role: "unknown" } as never)).rejects.toThrow();
+    await expect(generateEddBoard("board-1", { repos: [] })).rejects.toThrow();
+    await expect(generateEddBoard("board-1", { repos: [{ ...source, extra: true }] } as never)).rejects.toThrow();
+    await expect(generateEddBoard("board-1", { repos: [source], extra: true } as never)).rejects.toThrow();
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
+  it.each([404, 409, 422, 502, 503])("propagates HTTP %s for repository actions", async (status) => {
+    const source = { repo_source_id: "12402b0d-41c1-4ceb-8fdc-93ea72337c72" };
+    for (const action of [
+      () => scanEddRepo("board-1", source),
+      () => generateEddBoard("board-1", { repos: [source] }),
+      () => removeEddRepo("board-1", "repo"),
+    ]) {
+      answer(status, { detail: "refused" });
+      await expect(action()).rejects.toMatchObject({ name: "DatasetRequestError", status, message: "refused" });
+    }
+  });
   it("reads the template list", async () => {
     answer(200, { templates: [{ id: "blank", name: "Blank", extra: 1 }] });
     const got = await fetchEddTemplates();
