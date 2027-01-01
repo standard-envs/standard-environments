@@ -156,7 +156,7 @@ it("drops stale content and an open confirmation after a live 404 and keeps rece
   expect(screen.queryByRole("button", { name: "Confirm delete" })).toBeNull();
 });
 
-it.each([200, 503])("replays the exact save after an unreadable or failed HTTP %i despite a version change", async (status) => {
+it.each([200, 408, 429, 503])("replays the exact save after an unreadable or failed HTTP %i despite a version change", async (status) => {
   const { routes, writes } = open("&plan=shop", { ["POST " + SAVE]: () => new Response("?", { status }) });
   fireEvent.click(await screen.findByLabelText("Include Builder scaffold"));
   press("Save to library");

@@ -23,6 +23,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { replaceUrl } from "@/lib/url-view";
 
+import { artifactWriteFailure } from "../eval-artifact-write";
 import { EvalPlannerCatalog } from "./eval-planner-catalog";
 
 type View = "catalog" | "plan";
@@ -66,7 +67,7 @@ function message(error: unknown): string {
 
 /** A lost reply, server failure or unreadable success may follow a committed write. */
 function uncertain(error: unknown): boolean {
-  return !(error instanceof DatasetRequestError) || error.status < 400 || error.status >= 500;
+  return !(error instanceof DatasetRequestError) || artifactWriteFailure(error).recovery === "retry";
 }
 
 /** Show the owner's Planner section in Workspace. */
@@ -318,7 +319,7 @@ function Draft({ detail, state, busy, deleteError, onSave, onDelete, onReload }:
           <span className="break-all font-mono text-xs text-muted">{receipt.revision}</span>
         </div>
       )}
-      {state?.error && <Failure text={message(state.error)} />}
+      {state?.error && <Failure text={artifactWriteFailure(state.error).message} />}
       {state?.retry && state.retry.expected_version !== version && (
         <p className="text-sm text-err">Retry uses version {state.retry.expected_version}.</p>
       )}
