@@ -48,7 +48,9 @@ live event stream; the app adds no polling.
 ## Workspace
 
 Open `/tasks?section=eval-planner` for the App Library. A `plan` parameter
-selects the Plan view unless `view=catalog` or `view=plan` specifies the view.
+selects Plan unless `view` is `catalog`, `plan`, `traces`, `convert`, `seeds`
+or `previews`. An unrecognized view uses the same default. Changing a draft from
+Convert, Seeds or Previews keeps that view.
 The workspace checks ID syntax before reading a draft. A malformed ID or a
 404 on a draft read, refresh, save or delete shows “Draft not found.” in Plan
 without retry, save or delete controls for that draft.
@@ -61,6 +63,12 @@ offers Reload draft before the owner tries again.
 
 The App Library and draft controls share the workspace's refinement status
 check. The standalone catalog checks availability when it mounts.
+
+Traces lists the owner's workflows and searches the selected workflow's recorded
+sessions. A selected session stays in the view until the workflow changes; it
+does not change the draft. Convert and Seeds display the selected draft's data.
+Previews renders a brief, scaffold or gym for the selected draft and version.
+These three views prompt for a draft when none is selected.
 
 ## Rollout
 

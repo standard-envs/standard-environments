@@ -18,6 +18,7 @@ import {
   ARTIFACT_ID_PATTERN, EvalArtifactConflictError, refinementKeys, saveEvalPlanArtifact,
   type SaveEvalPlanArtifactRequest,
 } from "@/data/refinement-client";
+import { fetchTraceFolders, traceKeys } from "@/data/traces-client";
 import { accessFailure } from "@/lib/benchmark-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
@@ -25,9 +26,16 @@ import { replaceUrl } from "@/lib/url-view";
 
 import { artifactWriteFailure } from "../eval-artifact-write";
 import { ConfiguredCatalogBrowser } from "./eval-planner-catalog";
+import { EvalPlannerConversion } from "./eval-planner-conversion";
+import { EvalPlannerPreviews } from "./eval-planner-previews";
+import { EvalPlannerSeeds } from "./eval-planner-seeds";
+import { EvalPlannerTraces } from "./eval-planner-traces";
 
-type View = "catalog" | "plan";
-const views = [["catalog", "App Library"], ["plan", "Plan"]] as const;
+const views = [
+  ["catalog", "App Library"], ["plan", "Plan"], ["traces", "Traces"],
+  ["convert", "Convert"], ["seeds", "Seeds"], ["previews", "Previews"],
+] as const;
+type View = (typeof views)[number][0];
 
 /** Keep the section and guide parameters when changing the visible draft or view. */
 function show(plan: string | null, view: View) {
@@ -87,8 +95,8 @@ function Workspace({ userId }: { userId: string }) {
   const id = params.get("plan");
   const selected = id !== null && validId(id);
   const requested = params.get("view");
-  let view: View = id === null ? "catalog" : "plan";
-  if (requested === "catalog" || requested === "plan") view = requested;
+  const view: View = views.find(([value]) => value === requested)?.[0] ?? (id === null ? "catalog" : "plan");
+  const planView = view === "plan" || view === "convert" || view === "seeds" || view === "previews";
 
   const client = useQueryClient();
   const prefix = ["eval-planner", userId] as const;
@@ -105,7 +113,7 @@ function Workspace({ userId }: { userId: string }) {
   const missing = id !== null && (!selected || draft.data === null);
   const detail = selected && !missing && !accessFailure(draft.error) ? draft.data : undefined;
   const listReady = queryView(list, { keepsData: !accessFailure(list.error) }) === "content";
-  useMarkContent(view === "plan" && listReady && (id === null || !!detail));
+  useMarkContent(planView && listReady && (id === null || !!detail));
 
   const [creating, setCreating] = useState(false);
   const pendingCreates = useRef(new Map<string, CreateEvalPlanInput>());
@@ -205,7 +213,7 @@ function Workspace({ userId }: { userId: string }) {
     <>
       <div className="surface-card grid min-w-0 gap-3 p-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <div role="group" aria-label="Eval planner views" className="flex gap-1">
+          <div role="group" aria-label="Eval planner views" className="flex flex-wrap gap-1">
             {views.map(([value, label]) => (
               <Button key={value} aria-pressed={value === view} variant={value === view ? "secondary" : "ghost"}
                 onClick={() => show(id, value)}>{label}</Button>
@@ -216,7 +224,7 @@ function Workspace({ userId }: { userId: string }) {
             {plans?.length === 0 && id === null && <span className="text-sm text-muted">No drafts yet.</span>}
             {plans && (plans.length > 0 || id !== null) && (
               <select aria-label="Draft" className="input min-w-0 max-w-full text-sm" value={id ?? ""}
-                onChange={(event) => show(event.target.value, "plan")}>
+                onChange={(event) => show(event.target.value, view === "catalog" ? "plan" : view)}>
                 <option value="" disabled>Choose a draft</option>
                 {id && !plans.some((plan) => plan.id === id) && <option value={id}>{id}</option>}
                 {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name || plan.id}</option>)}
@@ -229,12 +237,16 @@ function Workspace({ userId }: { userId: string }) {
         {creating && <NewDraft request={requestDraft} onCreate={created} onClose={() => setCreating(false)} />}
       </div>
       {view === "catalog" && <ConfiguredCatalogBrowser userId={userId} listReady={listReady} />}
-      {view === "plan" && id === null && !!plans?.length && <p className="text-sm text-muted">Choose a draft to inspect it.</p>}
-      {view === "plan" && missing && <Failure text="Draft not found." />}
-      {view === "plan" && selected && draft.isPending && <p role="status" className="text-sm text-muted">Loading draft…</p>}
-      {view === "plan" && selected && draft.isError && !missing && (
+      {view === "traces" && <Traces userId={userId} listReady={listReady} />}
+      {planView && id === null && (view !== "plan" || !!plans?.length) && <p className="text-sm text-muted">Choose a draft to inspect it.</p>}
+      {planView && missing && <Failure text="Draft not found." />}
+      {planView && selected && draft.isPending && <p role="status" className="text-sm text-muted">Loading draft…</p>}
+      {planView && selected && draft.isError && !missing && (
         <Failure text={message(draft.error)} onRetry={() => void draft.refetch()} />
       )}
+      {view === "convert" && detail && <EvalPlannerConversion key={detail.plan.id} plan={detail.plan} />}
+      {view === "seeds" && detail && <EvalPlannerSeeds plan={detail.plan} />}
+      {view === "previews" && detail && <EvalPlannerPreviews userId={userId} planId={detail.plan.id} planVersion={detail.version} />}
       {view === "plan" && detail && (
         <Draft key={detail.plan.id} detail={detail} state={state} deleteError={deletion?.error}
           onDelete={(version) => confirm(detail.plan.id, version)} busy={save.isPending || remove.isPending}
@@ -250,6 +262,46 @@ function Workspace({ userId }: { userId: string }) {
           }}
         />
       )}
+    </>
+  );
+}
+
+/** Choose an owned workflow and inspect its recorded sessions. */
+function Traces({ userId, listReady }: { userId: string; listReady: boolean }) {
+  const key = traceKeys.folders(userId);
+  const folders = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolders(signal), retry: false });
+  useLiveSubjects([liveSubject.traceFolders(userId)], key);
+  const [choice, setChoice] = useState<string | null>(null);
+  const owned = accessFailure(folders.error) ? [] : (folders.data ?? []).filter((folder) => folder.owner_id === userId);
+  const workflowId = owned.some((folder) => folder.folder_id === choice) ? choice : owned[0]?.folder_id ?? null;
+  useMarkContent(listReady && queryView(folders, { keepsData: !accessFailure(folders.error) }) === "content");
+
+  return (
+    <div className="grid min-w-0 gap-3">
+      {folders.isPending && <p role="status" className="text-sm text-muted">Loading workflows…</p>}
+      {folders.isError && <Failure text={message(folders.error)} onRetry={() => void folders.refetch()} />}
+      {owned.length > 0 && (
+        <label className="grid gap-1 text-sm">Workflow
+          <select aria-label="Workflow" className="input max-w-full" value={workflowId ?? ""}
+            onChange={(event) => setChoice(event.target.value)}>
+            {owned.map((folder) => <option key={folder.folder_id} value={folder.folder_id}>{folder.name}</option>)}
+          </select>
+        </label>
+      )}
+      {!folders.isPending && (!folders.isError || owned.length > 0) && (
+        <TraceSelection key={workflowId} userId={userId} workflowId={workflowId} />
+      )}
+    </div>
+  );
+}
+
+/** Keep session selection local to the displayed workflow. */
+function TraceSelection({ userId, workflowId }: { userId: string; workflowId: string | null }) {
+  const [session, setSession] = useState<string | null>(null);
+  return (
+    <>
+      <EvalPlannerTraces userId={userId} workflowId={workflowId} selectedSessionId={session} onSelect={setSession} />
+      {session && <p className="break-all text-sm text-accent">Selected session: {session}</p>}
     </>
   );
 }

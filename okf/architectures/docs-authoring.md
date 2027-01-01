@@ -77,6 +77,7 @@ It also describes workflow trace search, scope, checks, conversion and the
 three stateless Planner previews (STA-2095).
 The Eval planner section (`tasks-eval-planner`, STA-2108) explains catalog search
 and filters, draft selection, creation, saving, retry, reload and confirmed deletion.
+It also describes the Traces, Convert, Seeds and Previews views (STA-2112).
 
 The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
 distill the cited OKF notes in application navigation order and are maintained manually.

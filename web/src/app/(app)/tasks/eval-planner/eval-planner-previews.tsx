@@ -112,10 +112,7 @@ function Failure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   );
 }
 
-/**
- * Read-only brief, scaffold and gym previews for one owned plan.
- * Nothing mounts it yet: the Hub section that will is a separate ticket.
- */
+/** Read-only brief, scaffold and gym previews for one owned plan. */
 export function EvalPlannerPreviews({ userId, planId, planVersion }: { userId: string; planId: string; planVersion?: number }) {
   const [mode, setMode] = useState<(typeof MODES)[number]>("brief");
   const [stage, setStage] = useState<typeof evalPlanBriefStageSchema._output>("scaffold_gaps");
