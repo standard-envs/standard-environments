@@ -436,3 +436,37 @@ it.each([
   expect(screen.queryByText(/could not be displayed/)).not.toBeInTheDocument();
   expect(screen.getByText(label)).toBeVisible();
 });
+
+it("keeps unreadable gap data out of matches unless the action flag settles the row", async () => {
+  const user = userEvent.setup();
+  const plan = samplePlan({
+    items: [
+      { node_id: "billing", gaps: "Review API" },
+      { node_id: "orders", missing_methods: null },
+      { node_id: "catalog", gaps: [null, " "] },
+      { node_id: "storage", gaps: {}, missing_methods: ["put"] },
+      { node_id: "queue", gaps: ["Retry failed deliveries"], missing_methods: {} },
+      { node_id: "search", needs_agent_action: true, gaps: null },
+      { node_id: "cache", needs_agent_action: false, gaps: ["Optional"], missing_methods: null },
+      { node_id: "db", gaps: [], missing_methods: [] },
+      { node_id: "worker" },
+    ],
+  });
+  render(<EvalPlannerConversion plan={plan} />);
+
+  expect(screen.getByText("3 conversion entries could not be displayed.")).toBeVisible();
+  const summary = within(screen.getByRole("region", { name: "Conversion summary" }));
+  expect(summary.getByText("In scope").parentElement).toHaveTextContent("In scope6");
+  expect(summary.getByText("Unresolved gaps").parentElement).toHaveTextContent("Unresolved gaps3");
+  expect(summary.getByText("Matched").parentElement).toHaveTextContent("Matched3");
+  expect(screen.queryByText(/^(billing|orders|catalog)$/)).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Unresolved gaps 3" }));
+  expect(screen.getByText("put")).toBeVisible();
+  expect(screen.getByText("Retry failed deliveries")).toBeVisible();
+  expect(screen.getByText("search")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Matched 3" }));
+  expect(screen.getByText("cache")).toBeVisible();
+  expect(screen.getByText("db")).toBeVisible();
+  expect(screen.getByText("worker")).toBeVisible();
+});

@@ -26,7 +26,7 @@ type ConversionItem = {
   match_source: string; match_name: string; match_path: string; method: string; intercept_mode: string;
   hardcoded_host: string; missing_methods: string[]; gaps: string[]; wiring_notes: string[];
   prompt_notes: string[]; conflict_notes: string[]; human_notes: HumanNote[]; summary: string;
-  needs_agent_action: boolean | null; candidates: Candidate[];
+  needs_agent_action: boolean; candidates: Candidate[];
 };
 
 const RESOLUTION_META = new Map<string, readonly [string, Tone]>([
@@ -62,11 +62,6 @@ function asText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** Keep non-empty strings from an unknown array. */
-function asStringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.map(asText).filter(Boolean) : [];
-}
-
 /** Count each invalid row or supplied non-array, leaving omitted lists empty. */
 function parseList<T>(raw: unknown, parse: (row: unknown) => T | null): { items: T[]; dropped: number } {
   if (!Array.isArray(raw)) return { items: [], dropped: raw === undefined ? 0 : 1 };
@@ -75,12 +70,6 @@ function parseList<T>(raw: unknown, parse: (row: unknown) => T | null): { items:
     return parsed ? [parsed] : [];
   });
   return { items, dropped: raw.length - items.length };
-}
-
-/** Use the converter's action flag when boolean, otherwise check gaps and missing methods. */
-function isGap(item: ConversionItem): boolean {
-  if (item.needs_agent_action !== null) return item.needs_agent_action;
-  return item.gaps.length > 0 || item.missing_methods.length > 0;
 }
 
 /** Map a resolution key to its display label and Chip tone. */
@@ -119,12 +108,17 @@ function parseCandidate(row: unknown): Candidate | null {
   return { id, name, tier: asText(row.tier), path: asText(row.path) };
 }
 
-/** Read a component from `_match_node()` and default blank fidelity to extended. */
+/** Classify a component from its action flag or readable gap evidence. */
 function parseItem(row: unknown): ConversionItem | null {
   if (!isRecord(row)) return null;
   const nodeId = asText(row.node_id);
   const label = asText(row.label);
   if (!nodeId && !label) return null;
+  const gaps = parseList(row.gaps, asText);
+  const methods = parseList(row.missing_methods, asText);
+  const action = typeof row.needs_agent_action === "boolean" ? row.needs_agent_action : null;
+  const hasGap = gaps.items.length > 0 || methods.items.length > 0;
+  if (action === null && !hasGap && (gaps.dropped || methods.dropped)) return null;
   return {
     node_id: nodeId || label,
     label: label || nodeId,
@@ -132,12 +126,13 @@ function parseItem(row: unknown): ConversionItem | null {
     fidelity: asText(row.fidelity) || "extended", resolution: asText(row.resolution),
     match_source: asText(row.match_source), match_name: asText(row.match_name), match_path: asText(row.match_path),
     method: asText(row.method), intercept_mode: asText(row.intercept_mode), hardcoded_host: asText(row.hardcoded_host),
-    missing_methods: asStringList(row.missing_methods), gaps: asStringList(row.gaps),
-    wiring_notes: asStringList(row.wiring_notes), prompt_notes: asStringList(row.prompt_notes),
-    conflict_notes: asStringList(row.conflict_notes),
+    missing_methods: methods.items, gaps: gaps.items,
+    wiring_notes: parseList(row.wiring_notes, asText).items,
+    prompt_notes: parseList(row.prompt_notes, asText).items,
+    conflict_notes: parseList(row.conflict_notes, asText).items,
     human_notes: parseList(row.human_notes, parseHumanNote).items,
     summary: asText(row.summary),
-    needs_agent_action: typeof row.needs_agent_action === "boolean" ? row.needs_agent_action : null,
+    needs_agent_action: action ?? hasGap,
     candidates: parseList(row.candidates, parseCandidate).items,
   };
 }
@@ -220,8 +215,8 @@ export function EvalPlannerConversion({
     );
   }
 
-  const gapItems = conversion.items.filter(isGap);
-  const matchedItems = conversion.items.filter((item) => !isGap(item));
+  const gapItems = conversion.items.filter((item) => item.needs_agent_action);
+  const matchedItems = conversion.items.filter((item) => !item.needs_agent_action);
   const rows = { all: conversion.items, gaps: gapItems, matched: matchedItems };
   const visibleItems = rows[filter];
   const emptyText = conversion.items.length === 0 && filter === "all"
@@ -328,7 +323,7 @@ function ConversionRow({ item }: { item: ConversionItem }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <Chip tone={resTone}>{resLabel}</Chip>
           <Chip tone={fidTone}>{fidLabel}</Chip>
-          {isGap(item) ? <Chip tone="err">Action needed</Chip> : null}
+          {item.needs_agent_action ? <Chip tone="err">Action needed</Chip> : null}
         </div>
       </div>
       {hasMeta ? (
