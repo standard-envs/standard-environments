@@ -25,6 +25,7 @@ type EddPart = "nodes" | "paths" | "log";
 /** One board's unsaved work, with a save status for each part. */
 export interface EddDraft {
   nodes: EddEdits; paths: EddEdits; log: EddLogDraft; status: Record<EddPart, EddSaveStatus>;
+  savedLog?: EddLogDraft;
 }
 
 const EMPTY_DRAFT: EddDraft = {
@@ -35,6 +36,11 @@ const EMPTY_DRAFT: EddDraft = {
   },
   status: { nodes: {}, paths: {}, log: {} },
 };
+
+/** Whether the iteration form changed since its last successful submission or discard. */
+export function logDraftIsDirty(draft: EddDraft): boolean {
+  return draft.log !== (draft.savedLog ?? EMPTY_DRAFT.log);
+}
 
 /** Lay *edits* over the raw records, leaving every record without an edit exactly as it arrived. */
 function applyEdits(raw: unknown, edits: EddEdits): unknown[] {
@@ -93,8 +99,11 @@ export function useEddDrafts() {
     },
 
     /** Drop one part's edits. */
-    discard(boardId: string, part: "nodes" | "paths") {
-      change(boardId, (draft) => ({ [part]: {}, status: { ...draft.status, [part]: {} } }));
+    discard(boardId: string, part: EddPart) {
+      change(boardId, (draft) => ({
+        [part]: part === "log" ? (draft.savedLog ?? EMPTY_DRAFT.log) : {},
+        status: { ...draft.status, [part]: {} },
+      }));
     },
 
     /** Forget a deleted board's draft. */
@@ -108,10 +117,12 @@ export function useEddDrafts() {
       try {
         await send();
         // Clearing the whole part drops nothing newer: every control that edits it is disabled while it is busy.
-        change(boardId, (draft) => ({
-          [part]: part === "log" ? { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} } : {},
-          status: { ...draft.status, [part]: { saved: true } },
-        }));
+        change(boardId, (draft) => {
+          const status = { ...draft.status, [part]: { saved: true } };
+          if (part !== "log") return { [part]: {}, status };
+          const log = { ...draft.log, summary: "", what_broke: "", fix_plan: "", path_results: {} };
+          return { log, savedLog: log, status };
+        });
       } catch (error) {
         change(boardId, (draft) => ({ status: { ...draft.status, [part]: { error: eddErrorMessage(error, refusal) } } }));
       }

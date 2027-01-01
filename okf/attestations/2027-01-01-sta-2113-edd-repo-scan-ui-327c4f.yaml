@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0133-hosted-edd-whiteboard.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T16:09:45.372900Z"
+  kind: reread
+  status: pass
+  method: "Read the new Hub paragraph against edd-repos-panel.tsx, edd-workspace.tsx, edd-drafts.tsx and the proxy logical path in refinement_edd.py. The rest of the ADR was outside this scoped reread."
+  details: "The selected EDD board lists its repositories and gives writers scan, generate and remove controls with draft protection and board cache refresh."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T16:13:09.558681Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD mentions against the Workspace guide tasks-edd-repos-p block, the ADR-0133 repository controls paragraph, and the workspace draft guard. Other sections were outside this reread."
+  details: "The Workspace guide explains the repository write flow. The prior Hub ADR points to the EDD ADR for the panel and its draft guard."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "codex/sta-2113"
+  at: "2027-01-01T16:13:09.558681Z"
+  kind: reread
+  status: pass
+  method: "Read the EDD mentions against the Workspace guide tasks-edd-repos-p block, the ADR-0133 repository controls paragraph, and the workspace draft guard. Other sections were outside this reread."
+  details: "The Workspace guide explains the repository write flow. The prior Hub ADR points to the EDD ADR for the panel and its draft guard."

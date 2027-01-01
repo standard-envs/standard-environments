@@ -19,10 +19,11 @@ import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
 import { EddAgentLoopView } from "./edd-agent-loop-view";
-import { nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
+import { logDraftIsDirty, nodesUpdate, pathsUpdate, useEddDrafts } from "./edd-drafts";
 import { EddSavedLink, EddSaveModal, useEddLibrary } from "./edd-library";
 import { EddPaperMarkdown } from "./edd-paper-markdown";
 import { EddPathsView } from "./edd-paths-view";
+import { EddReposPanel, useEddRepoWrites } from "./edd-repos-panel";
 import { EddScaffoldModal } from "./edd-scaffold-modal";
 import { EddSeedView } from "./edd-seed-view";
 import {
@@ -68,6 +69,7 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   // A deleted board is ignored only until the URL moves off it.
   if (deletedId && urlId !== deletedId) setDeletedId(null);
   const activeBoardId = (urlId === deletedId ? null : urlId) || defaultId;
+  const repoWrites = useEddRepoWrites(userId, activeBoardId);
   const boardQuery = useQuery({
     queryKey: eddKeys.board(userId, activeBoardId ?? ""),
     queryFn: ({ signal }) => fetchEddBoard(activeBoardId!, signal),
@@ -153,6 +155,15 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
   const board = openId ? boardQuery.data : undefined;
   const unlisted = activeBoardId && !boards.some((item) => item.id === activeBoardId) ? activeBoardId : null;
   const draft = drafts.draftOf(activeBoardId ?? "");
+  const pathsDirty = Object.keys(draft.paths).length > 0;
+  const nodesDirty = Object.keys(draft.nodes).length > 0;
+  const logDirty = logDraftIsDirty(draft);
+  const boardBusy = Object.values(draft.status).some((status) => status.busy)
+    || (board && library.saveOf(board).busy) || (deleting?.id === activeBoardId && deleting.busy);
+  const boardCanWrite = canWrite && !repoWrites.busy;
+  const repoGuard = boardBusy ? "Wait for the current board change to finish."
+    : pathsDirty || nodesDirty || logDirty ? "Save or discard unsaved board edits before changing repositories."
+    : undefined;
 
   return (
     <div className="grid min-w-0 gap-3">
@@ -175,9 +186,9 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" className="button-secondary" onClick={() => setScaffoldOpen(true)}>Validate &amp; Compose</button>
               <button type="button" className="button-secondary" onClick={() => setBriefStage("design_and_build")}>Brief</button>
-              {board ? <button type="button" className="button-secondary" onClick={() => setSaveOpen(true)}>Save to library</button> : null}
+              {board ? <button type="button" className="button-secondary" disabled={repoWrites.busy} onClick={() => setSaveOpen(true)}>Save to library</button> : null}
               {board ? <EddSavedLink board={board} /> : null}
-              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
+              {canWrite ? <button type="button" className="button-secondary gap-1.5 text-err" disabled={repoWrites.busy} onClick={() => setDeleting({ id: openId })}><Trash2 className="size-3.5" aria-hidden="true" />Delete board</button> : null}
             </div>
           ) : null}
         </div>
@@ -205,23 +216,24 @@ function ConfiguredEddWorkspace({ userId, canWrite }: { userId: string; canWrite
       {board ? (
         <div className="grid min-w-0 gap-3">
           {boardQuery.isError ? <Failure text={`Could not refresh board: ${eddErrorMessage(boardQuery.error, "request failed")}`} onRetry={() => void boardQuery.refetch()} /> : null}
+          <EddReposPanel key={board.id} board={board} canWrite={canWrite} guard={repoGuard} writes={repoWrites} />
           {view === "paths" ? (
             <EddPathsView
-              board={{ ...board, ...pathsUpdate(board, draft.paths) }} canWrite={canWrite} dirty={Object.keys(draft.paths).length > 0} status={draft.status.paths}
+              board={{ ...board, ...pathsUpdate(board, draft.paths) }} canWrite={boardCanWrite} dirty={pathsDirty} status={draft.status.paths}
               onEdit={(id, patch) => drafts.edit(board.id, "paths", id, patch)} onSave={() => saveEdits(board.id, "paths")} onDiscard={() => drafts.discard(board.id, "paths")}
             />
           ) : null}
           {view === "seed" ? (
             <EddSeedView
-              board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={canWrite} dirty={Object.keys(draft.nodes).length > 0} status={draft.status.nodes}
+              board={{ ...board, ...nodesUpdate(board, draft.nodes) }} canWrite={boardCanWrite} dirty={nodesDirty} status={draft.status.nodes}
               onEdit={(id, patch) => drafts.edit(board.id, "nodes", id, patch)} onSave={() => saveEdits(board.id, "nodes")} onDiscard={() => drafts.discard(board.id, "nodes")}
               onOpenBrief={() => setBriefStage("seed_world")} onOpenScaffold={() => setScaffoldOpen(true)}
             />
           ) : null}
           {view === "agent" ? (
             <EddAgentLoopView
-              board={board} canWrite={canWrite} draft={draft.log} status={draft.status.log}
-              onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board)} onOpenBrief={setBriefStage}
+              board={board} canWrite={boardCanWrite} draft={draft.log} dirty={logDirty} status={draft.status.log}
+              onEdit={(patch) => drafts.editLog(board.id, patch)} onSubmit={() => logIteration(board)} onDiscard={() => drafts.discard(board.id, "log")} onOpenBrief={setBriefStage}
             />
           ) : null}
           {view === "board" ? <EddBoardSummary board={board} /> : null}

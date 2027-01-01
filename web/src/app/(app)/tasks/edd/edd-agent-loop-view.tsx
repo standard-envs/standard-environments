@@ -16,10 +16,10 @@ import {
 
 /** Stage briefs, iteration logging form, and reverse-chronological journal for an EDD board. */
 export function EddAgentLoopView({
-  board, canWrite, draft, status, onEdit, onSubmit, onOpenBrief,
+  board, canWrite, draft, dirty, status, onEdit, onSubmit, onDiscard, onOpenBrief,
 }: {
-  board: EddBoard; canWrite: boolean; draft: EddLogDraft; status: EddSaveStatus;
-  onEdit: (patch: Partial<EddLogDraft>) => void; onSubmit: () => void; onOpenBrief: (stage: EddBriefStage) => void;
+  board: EddBoard; canWrite: boolean; draft: EddLogDraft; dirty: boolean; status: EddSaveStatus;
+  onEdit: (patch: Partial<EddLogDraft>) => void; onSubmit: () => void; onDiscard: () => void; onOpenBrief: (stage: EddBriefStage) => void;
 }) {
   const paths = boardPaths(board);
   const iterations = [...boardIterations(board)].reverse();
@@ -83,7 +83,8 @@ export function EddAgentLoopView({
           ) : null}
           {status.error ? <Failure text={status.error} /> : null}
           {canWrite ? (
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              {dirty && <button type="button" className="button-secondary" disabled={busy} onClick={onDiscard}>Discard iteration draft</button>}
               <button type="submit" className="button-primary gap-1.5" disabled={busy || empty}>
                 <Plus className="size-3.5" aria-hidden="true" />{busy ? "Logging…" : "Log iteration"}
               </button>

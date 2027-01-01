@@ -17,6 +17,8 @@ import { EddWorkspace } from "./edd-workspace";
 
 // Next re-renders `useSearchParams` readers when page code calls history.replaceState, as here.
 const urlListeners = vi.hoisted(() => new Set<() => void>());
+const useRepoSources = vi.hoisted(() => vi.fn());
+vi.mock("@/components/repo-imports", () => ({ useRepoSources }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   /** Subscribe to the URL writes the patched history reports. */
@@ -26,6 +28,14 @@ vi.mock("next/navigation", async () => {
 const replaceState = window.history.replaceState.bind(window.history);
 
 const USER_ID = "user-edd-1";
+const REPO_SOURCE_ID = "ee5247d1-8c14-453b-aa9e-66bb475828a7";
+const ATTACHED_REPO = {
+  id: "example-payments", name: "example/payments", source_kind: "tree", role: "target_repo", notes: "",
+  source_id: REPO_SOURCE_ID, path: REPO_SOURCE_ID + "/branch/topic%2Fui",
+  commit_sha: "79f0bcdb43b7043ad7d944ebb953d060356d26617",
+  last_scanned_at: "2027-01-01T01:00:00Z",
+  discovered: [{ id: "api", label: "Payments API", source_kind: "dockerfile", suggested_node_kind: "http_service" }],
+};
 
 /** Build a sample EDD board matching the hosted service document shape. */
 function sampleBoard(overrides: Partial<EddBoard> = {}): EddBoard {
@@ -115,6 +125,13 @@ function renderWorkspace(options?: {
 }
 
 beforeEach(() => {
+  useRepoSources.mockReset().mockReturnValue({
+    data: [{
+      source_id: REPO_SOURCE_ID, full_name: "example/payments", installation_id: 42, github_repo_id: 77,
+      default_branch: "main", manifest_path: "se.toml", created_at: "2027-01-01T00:00:00Z",
+      snapshot: null, snapshot_stale_at: null, benchmarks: [],
+    }],
+  });
   window.history.replaceState = (...args: Parameters<History["replaceState"]>) => { replaceState(...args); urlListeners.forEach((listener) => listener()); };
   vi.spyOn(statusClient, "fetchRefinementStatus").mockResolvedValue({ configured: true });
   vi.spyOn(eddClient, "fetchEddTemplates").mockResolvedValue({
@@ -141,6 +158,183 @@ afterEach(() => {
 });
 
 describe("EddWorkspace", () => {
+  it("scans a GitHub branch and regenerates from the stored selection", async () => {
+    const attached = sampleBoard({ repos: [ATTACHED_REPO] });
+    const scan = vi.spyOn(eddClient, "scanEddRepo").mockImplementation(async () => {
+      vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(attached);
+      return attached;
+    });
+    const generated = sampleBoard({ repos: [ATTACHED_REPO], paths: [{ id: "regenerated", name: "Regenerated checkout" }] });
+    const generate = vi.spyOn(eddClient, "generateEddBoard").mockImplementation(async () => {
+      vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(generated);
+      return generated;
+    });
+
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    expect(panel.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.change(panel.getByLabelText("Branch"), { target: { value: " topic/ui " } });
+    fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
+
+    expect(await panel.findByText("1 discovered item")).toBeVisible();
+    expect(panel.getByText("topic/ui")).toBeVisible();
+    expect(scan).toHaveBeenCalledWith("payments-eval", { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" });
+    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Generate board from repos" })).getByRole("button", { name: "Confirm generation" }));
+
+    expect(await screen.findByDisplayValue("Regenerated checkout")).toBeVisible();
+    expect(generate).toHaveBeenCalledWith("payments-eval", { repos: [{ repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" }] });
+  });
+
+  it("removes an unreplayable attachment before generating from every GitHub selection", async () => {
+    const legacy = { id: "portable-fixture", name: "Portable fixture", role: "template", path: "fixture", discovered: [] };
+    const defaultScope = {
+      ...ATTACHED_REPO, id: "example-payments-2", path: REPO_SOURCE_ID + "/default/services/pay%20ments", discovered: [],
+    };
+    const updated = sampleBoard({ repos: [defaultScope, ATTACHED_REPO] });
+    const read = vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [defaultScope, legacy, ATTACHED_REPO] }));
+    const list = vi.mocked(eddClient.fetchEddBoards);
+    const remove = vi.spyOn(eddClient, "removeEddRepo").mockImplementation(async () => {
+      read.mockResolvedValue(updated);
+      return updated;
+    });
+    const generate = vi.spyOn(eddClient, "generateEddBoard").mockResolvedValue(updated);
+    const { client } = renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+
+    expect(panel.getByText("Default branch")).toBeVisible();
+    expect(panel.getByText("services/pay ments")).toBeVisible();
+    expect(panel.getByText("Generation requires a GitHub scan selection for each attached repository.")).toBeVisible();
+    expect(panel.getByRole("button", { name: "Generate board from repos" })).toBeDisabled();
+    const removeButton = panel.getByRole("button", { name: "Remove repo Portable fixture" });
+    fireEvent.click(removeButton);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Remove repository" })).getByRole("button", { name: "Cancel" }));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(removeButton);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Remove repository" })).getByRole("button", { name: "Confirm removal" }));
+    await waitFor(() => expect(panel.queryByText("Portable fixture")).not.toBeInTheDocument());
+
+    expect(remove).toHaveBeenCalledWith("payments-eval", "portable-fixture");
+    expect(client.getQueryData(eddKeys.board(USER_ID, "payments-eval"))).toEqual(updated);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(2);
+    fireEvent.click(panel.getByRole("button", { name: "Generate board from repos" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Generate board from repos" })).getByRole("button", { name: "Confirm generation" }));
+    await waitFor(() => expect(generate).toHaveBeenCalledWith("payments-eval", { repos: [
+      { repo_source_id: REPO_SOURCE_ID, folder: "services/pay ments" },
+      { repo_source_id: REPO_SOURCE_ID, ref: "topic/ui" },
+    ] }));
+  });
+
+  it.each([
+    [404, "Repository source not found", /Repository source not found/],
+    [409, "Refinement did not accept the request.", /Review the board and repository selection/],
+    [429, "Repository scans are busy. Try again later.", /Repository scans are busy/],
+    [503, "GitHub App is unavailable", /Refinement is unavailable/],
+  ])("shows the %s scan refusal inline and leaves the board editable", async (status, message, shown) => {
+    const read = vi.mocked(eddClient.fetchEddBoard);
+    const scan = vi.spyOn(eddClient, "scanEddRepo").mockRejectedValue(new DatasetRequestError(message, status));
+    renderWorkspace();
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
+
+    expect(await panel.findByRole("alert")).toHaveTextContent(shown);
+    expect(scan).toHaveBeenCalledExactlyOnceWith("payments-eval", { repo_source_id: REPO_SOURCE_ID });
+    expect(read).toHaveBeenCalledTimes(status === 404 || status === 409 ? 2 : 1);
+    expect(screen.getByLabelText("Path name")).toBeEnabled();
+    expect(panel.getByRole("button", { name: "Scan GitHub repo" })).toBeEnabled();
+  });
+
+  it("shows the attached repository details without write actions in read-only mode", async () => {
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(sampleBoard({ repos: [ATTACHED_REPO] }));
+    renderWorkspace({ canWrite: false });
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+
+    expect(panel.getByText("example/payments")).toBeVisible();
+    expect(panel.getByText("topic/ui")).toBeVisible();
+    expect(panel.getByText("1 discovered item")).toBeVisible();
+    expect(panel.queryByRole("button")).not.toBeInTheDocument();
+    expect(panel.queryByLabelText("GitHub repository")).not.toBeInTheDocument();
+    expect(useRepoSources).toHaveBeenCalledWith(false);
+  });
+
+  it("blocks repository writes until path, seed and iteration drafts are saved or discarded", async () => {
+    const board = sampleBoard({ repos: [ATTACHED_REPO] });
+    vi.mocked(eddClient.fetchEddBoard).mockResolvedValue(board);
+    const log = vi.spyOn(eddClient, "logEddIteration").mockResolvedValue(board);
+    renderWorkspace();
+    const path = await screen.findByLabelText("Path name");
+    const panel = within(screen.getByRole("region", { name: "Repositories" }));
+    const generate = panel.getByRole("button", { name: "Generate board from repos" });
+    const remove = panel.getByRole("button", { name: "Remove repo example/payments, topic/ui" });
+    const scan = panel.getByRole("button", { name: "Scan GitHub repo" });
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    expect(scan).toBeEnabled();
+
+    fireEvent.change(path, { target: { value: "Unsaved path" } });
+    fireEvent.click(screen.getByRole("button", { name: "Seed First" }));
+    expect(panel.getByText("Save or discard unsaved board edits before changing repositories.")).toBeVisible();
+    expect(generate).toBeDisabled();
+    expect(remove).toBeDisabled();
+    expect(scan).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Fake Data Specification"), { target: { value: "Seed draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Paths & Probes" }));
+    expect(screen.getByLabelText("Path name")).toHaveValue("Unsaved path");
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(generate).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Seed First" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(generate).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Agent Loop & Briefs" }));
+    const model = screen.getByLabelText("Model / Harness");
+    fireEvent.change(model, { target: { value: "Reusable harness" } });
+    expect(generate).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Summary"), { target: { value: "First iteration" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log iteration" }));
+    await waitFor(() => expect(generate).toBeEnabled());
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(model).toHaveValue("Reusable harness");
+    fireEvent.change(model, { target: { value: "Draft harness" } });
+    expect(generate).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Discard iteration draft" }));
+    expect(model).toHaveValue("Reusable harness");
+    expect(generate).toBeEnabled();
+  });
+
+  it("keeps the request and write lock on the submitted board when switching boards", { timeout: 1000 }, async () => {
+    const first = sampleBoard();
+    const second = sampleBoard({ id: "alerts-eval", name: "Alerts Eval", repos: [] });
+    const read = vi.mocked(eddClient.fetchEddBoard).mockImplementation(async (id) => id === second.id ? second : first);
+    vi.mocked(eddClient.fetchEddBoards).mockResolvedValue({ boards: [first, second] });
+    const scanResult = Promise.withResolvers<EddBoard>();
+    const scan = vi.spyOn(eddClient, "scanEddRepo").mockReturnValue(scanResult.promise);
+    const { client } = renderWorkspace();
+
+    const panel = within(await screen.findByRole("region", { name: "Repositories" }));
+    fireEvent.change(panel.getByLabelText("GitHub repository"), { target: { value: REPO_SOURCE_ID } });
+    fireEvent.click(panel.getByRole("button", { name: "Scan GitHub repo" }));
+    expect(await panel.findByText("Updating repositories…")).toBeVisible();
+    expect(screen.getByLabelText("Path name")).toBeDisabled();
+    const picker = screen.getByLabelText("EDD board");
+    fireEvent.change(picker, { target: { value: second.id } });
+    expect(await screen.findByLabelText("Path name")).toBeEnabled();
+    fireEvent.change(picker, { target: { value: first.id } });
+    expect(await screen.findByLabelText("Path name")).toBeDisabled();
+
+    const updated = sampleBoard({ repos: [ATTACHED_REPO] });
+    read.mockImplementation(async (id) => id === second.id ? second : updated);
+    await act(async () => scanResult.resolve(updated));
+    expect(await screen.findByText("1 discovered item")).toBeVisible();
+    expect(scan).toHaveBeenCalledExactlyOnceWith(first.id, { repo_source_id: REPO_SOURCE_ID });
+    expect(screen.getByLabelText("Path name")).toBeEnabled();
+    fireEvent.change(picker, { target: { value: second.id } });
+    expect(await screen.findByText("No repositories attached.")).toBeVisible();
+    expect(client.getQueryData(eddKeys.board(USER_ID, second.id))).toEqual(second);
+  });
+
   it("shows unavailable state when refinement is not configured", async () => {
     vi.mocked(statusClient.fetchRefinementStatus).mockResolvedValue({ configured: false });
     const listSpy = vi.mocked(eddClient.fetchEddBoards);

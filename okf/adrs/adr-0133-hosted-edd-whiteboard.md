@@ -11,6 +11,10 @@ sources:
   - "services/api/src/ge_api/services/refinement_service.py"
   - "services/api/src/ge_api/services/refinement_claim.py"
   - "web/src/app/(app)/tasks/edd/edd-library.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-agent-loop-view.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-drafts.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-repos-panel.tsx"
+  - "web/src/app/(app)/tasks/edd/edd-workspace.tsx"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/architectures/live-events.md"
@@ -20,6 +24,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-2104"
   - "https://linear.app/standard-environments/issue/STA-2109"
   - "https://linear.app/standard-environments/issue/STA-2089"
+  - "https://linear.app/standard-environments/issue/STA-2113"
 ---
 
 # ADR-0133: The app proxies the hosted EDD whiteboard for its owner
@@ -73,6 +78,14 @@ The app reaches it through `/refinement/edd`, which forwards to the service's
    DELETE `repos/{repo_id}` takes the board's repository ID. It starts with an
    ASCII letter or digit and may also contain dots, hyphens and underscores.
    Invalid characters give 404. The service checks length.
+   In Hub, the Repositories panel lists saved attachments for readers and writers.
+   Writers scan their GitHub connections through the shared repository source query.
+   Generation reuses the source ID, branch and folder in each attachment's stored logical path.
+   An attachment without a replayable scan selection blocks whole-board generation and can still be removed.
+   Generation and removal ask for confirmation. Local path, seed and iteration edits and
+   in-progress board changes block repository writes. A repository write suspends the selected
+   board's edit controls until it answers. Success publishes the returned board and refreshes
+   the detail and list. A 404 or 409 also refreshes both, and refusals appear in the panel.
 7. **Scan capacity.** Both POST routes that scan repositories hold one
    [scanner slot](adr-0131-authorized-repository-tree-scans.md) through the
    refinement write. They return 429 if the owner or process is busy and 503
