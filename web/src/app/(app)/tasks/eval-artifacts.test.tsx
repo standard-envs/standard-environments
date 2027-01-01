@@ -329,7 +329,6 @@ it("shows separate files and scenario_files tables, previews text/binary/truncat
   expect(issues?.textContent).toContain("4");
 
   const expectedCmd = `se eval pull 'state-packs' 'demo-pack' --revision '${REV_ONE}'`;
-  const expectedCmd = `se eval pull 'state-packs' 'demo-pack' --revision '${REV_ONE}'`;
   expect(screen.getByText(expectedCmd)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Copy command" }));
   expect(writeText).toHaveBeenCalledWith(expectedCmd);
