@@ -31,6 +31,7 @@ from ge_cli import (
     _sandbox_schedule,
     _sandbox_template,
 )
+from ge_cli._eval import app as eval_app
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
@@ -109,6 +110,7 @@ trace_app = typer.Typer(
 )
 app.add_typer(trace_app, name="trace")
 app.add_typer(workflow_app, name="workflow")
+app.add_typer(eval_app, name="eval")
 
 criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True
